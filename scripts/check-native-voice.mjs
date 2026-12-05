@@ -315,15 +315,10 @@ async function checkVoice(theme, width, avatarOnly = false) {
         await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
     };
     const said = words => shown(page, words).first().waitFor({ state: 'attached', timeout: 15000 });
-    // A toast is one element that reads its kind and then its sentence. It is dismissed before the check goes on,
-    // as a person would, since it stands over the corner the composer's buttons are in.
-    const toast = words => page.getByText(words, { exact: false }).first();
+    // Recording errors appear above the conversation and clear on their own.
+    const toast = words => page.getByLabel(`Error ${words}`, { exact: false });
     const told = async words => {
         await toast(words).waitFor({ state: 'attached', timeout: 15000 });
-    };
-    const dismiss = async words => {
-        await button('Dismiss').first().dispatchEvent('click');
-        await toast(words).waitFor({ state: 'detached', timeout: 5000 });
     };
     const until = async (condition, what) => {
         const deadline = Date.now() + 15000;
@@ -437,7 +432,6 @@ async function checkVoice(theme, width, avatarOnly = false) {
     await told('Sample: the speech provider did not answer. Try again.');
     assert.equal(await field.inputValue(), `${transcript} Edited.`);
     await snap('composer-failure');
-    await dismiss('Sample: the speech provider did not answer. Try again.');
     scene.transcribe = 'ok';
 
     // Reading a reply aloud.

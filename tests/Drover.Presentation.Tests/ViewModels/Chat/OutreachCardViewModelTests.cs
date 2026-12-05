@@ -45,7 +45,7 @@ public sealed class OutreachCardViewModelTests : ViewModelTest
 
         card.ShowsDismissals.Should().BeTrue();
         card.NotNowLabel.Should().Be("Not now");
-        card.StopRemindingLabel.Should().Be("Stop reminding me about this");
+        card.StopRemindingLabel.Should().Be("Stop reminders");
         card.NotNowName.Should().Contain("Not now");
         card.StopRemindingName.Should().Contain("Stop reminding me");
     }

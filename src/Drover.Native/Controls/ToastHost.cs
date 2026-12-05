@@ -1,40 +1,66 @@
 namespace Drover.Native.Controls;
 
 /// <summary>
-/// Where toasts show: the lower trailing corner, over the screen and never blocking it. The quiet ones are read
-/// out when there is a pause; an error interrupts. A toast a person is reading or reaching for stays.
+/// The screen and its notifications. A pending action has space above the screen, and ordinary feedback floats
+/// below the header without taking pointer input.
 /// </summary>
 public sealed class ToastHost : Grid
 {
     #region Private Fields
 
-    private readonly StackPanel quiet = new() { Spacing = Tokens.Number("DvSpace2") };
+    private const int MessageLines = 3;
 
-    private readonly StackPanel errors = new() { Spacing = Tokens.Number("DvSpace2") };
+    // Keep the slots in the tree. Uno's browser accessibility can leave descendants of a shown-again slot hidden.
+    private readonly Grid actionSlot = new();
 
-    private readonly HashSet<long> shown = [];
+    private readonly Grid feedbackSlot = new()
+    {
+        IsHitTestVisible = false,
+        VerticalAlignment = VerticalAlignment.Top,
+    };
 
     private ToastHostViewModel? model;
+
+    private long? actionId;
+
+    private long? feedbackId;
+
+    private Control? previousFocus;
 
     #endregion
 
     #region Constructors
 
-    public ToastHost()
+    public ToastHost(FrameworkElement screen)
     {
-        HorizontalAlignment = HorizontalAlignment.Right;
-        VerticalAlignment = VerticalAlignment.Bottom;
-        Margin = new(Tokens.Number("DvSpace4"));
-        MaxWidth = Tokens.Number("DvToastWidth");
-        AutomationProperties.SetName(this, "Notifications");
-        AutomationProperties.SetLiveSetting(quiet, AutomationLiveSetting.Polite);
-        AutomationProperties.SetLiveSetting(errors, AutomationLiveSetting.Assertive);
+        RowDefinitions.Add(new() { Height = GridLength.Auto });
+        RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
 
-        var lists = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
-        lists.Children.Add(quiet);
-        lists.Children.Add(errors);
-        Children.Add(lists);
-        ActualThemeChanged += (_, _) => Show();
+        var inset = Tokens.Number("DvSpace3");
+        var header = Tokens.Number("DvSpace7") + Tokens.Number("DvSpace4");
+        actionSlot.Margin = new(inset, 0, inset, 0);
+        feedbackSlot.Margin = new(inset, header, inset, 0);
+        actionSlot.MaxWidth = feedbackSlot.MaxWidth = Tokens.Number("DvToastWidth");
+        AutomationProperties.SetName(actionSlot, "Notification action");
+
+        // The browser keeps descendants relative to their nearest accessible container as the action row moves the page.
+        var page = new Grid();
+        AutomationProperties.SetName(page, "Current screen");
+        page.Children.Add(screen);
+        SetRow(page, 1);
+        SetRow(feedbackSlot, 1);
+        Children.Add(page);
+        Children.Add(actionSlot);
+        Children.Add(feedbackSlot);
+
+        actionSlot.GettingFocus += (_, args) =>
+        {
+            if (args.OldFocusedElement is Control control && !InsideAction(control))
+            {
+                previousFocus = control;
+            }
+        };
+        actionSlot.LostFocus += (_, _) => Refresh();
     }
 
     #endregion
@@ -50,7 +76,6 @@ public sealed class ToastHost : Grid
             model?.Changed -= Refresh;
             model = value;
             model?.Changed += Refresh;
-
             Show();
         }
     }
@@ -64,79 +89,142 @@ public sealed class ToastHost : Grid
 
     private void Show()
     {
-        Fill(quiet, model?.Quiet ?? []);
-        Fill(errors, model?.Errors ?? []);
-        shown.IntersectWith((model?.Quiet ?? []).Concat(model?.Errors ?? []).Select(toast => toast.Id));
-    }
+        var toasts = model?.Toasts ?? [];
+        var focused = XamlRoot is { } root && InsideAction(FocusManager.GetFocusedElement(root) as DependencyObject);
+        var actions = toasts.Where(toast => toast.Action is not null);
+        var held = focused ? actions.FirstOrDefault(toast => toast.Id == actionId) : null;
+        var action = held ?? actions.MinBy(toast => toast.Action!.Until ?? DateTimeOffset.MaxValue);
+        var feedback = toasts.LastOrDefault(toast => toast.Action is null);
+        var restoreFocus = focused && actionId != action?.Id;
+        var actionButton = Draw(actionSlot, action, ref actionId);
+        Draw(feedbackSlot, feedback, ref feedbackId);
 
-    private void Fill(StackPanel list, IReadOnlyList<ToastMessage> toasts)
-    {
-        list.Children.Clear();
-        foreach (var toast in toasts)
+        if (restoreFocus)
         {
-            var card = Card(toast);
-            list.Children.Add(card);
+            (actionButton ?? previousFocus)?.Focus(FocusState.Programmatic);
+        }
 
-            if (shown.Add(toast.Id))
-            {
-                Motion.FadeIn(card);
-                FrameworkElementAutomationPeer.FromElement(list)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-            }
+        if (action is null)
+        {
+            previousFocus = null;
         }
     }
 
-    private Border Card(ToastMessage toast)
+    private PlainButton? Draw(Grid slot, ToastMessage? toast, ref long? shownId)
     {
-        var message = Styles.Text(null);
-        if (ToastHostViewModel.KindWord(toast.Kind) is { } kind)
+        if (shownId == toast?.Id)
         {
-            message.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+            return null;
+        }
+
+        slot.Children.Clear();
+        shownId = toast?.Id;
+        if (toast is null)
+        {
+            return null;
+        }
+
+        var tone = toast.Kind switch
+        {
+            ToastKind.Success => "DvOk",
+            ToastKind.Warning => "DvWarn",
+            ToastKind.Error => "DvDanger",
+            _ => "DvLine",
+        };
+        var message = Styles.Text(null, "DvTextLabel");
+        message.VerticalAlignment = VerticalAlignment.Center;
+        message.TextWrapping = TextWrapping.Wrap;
+        message.TextTrimming = TextTrimming.CharacterEllipsis;
+        message.MaxLines = MessageLines;
+        message.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightBody"];
+        var kind = ToastHostViewModel.KindWord(toast.Kind);
+        Microsoft.UI.Xaml.Documents.Run? status = null;
+        if (kind is not null)
+        {
+            status = new()
             {
                 Text = $"{kind} ",
                 FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"],
-                Foreground = Tokens.Brush(this, toast.Kind is ToastKind.Error ? "DvDanger" : "DvWarn"),
-            });
+            };
+            message.Inlines.Add(status);
         }
 
         message.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = toast.Message });
+        message.Margin = Tokens.Space("DvSpace3", "DvSpace2");
+        message.IsHitTestVisible = false;
+        AutomationProperties.SetName(message, kind is null ? toast.Message : $"{kind} {toast.Message}");
+        AutomationProperties.SetLiveSetting(message, toast.Kind is ToastKind.Error ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
 
-        var actions = new StackPanel
+        // The surface and text have no hit target. Leave the grid background unset so only its buttons can be hit.
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        var surface = new Border
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = Tokens.Number("DvSpace2"),
-            HorizontalAlignment = HorizontalAlignment.Right,
+            IsHitTestVisible = false,
+            BorderThickness = new(Tokens.Number("DvBorder")),
+            CornerRadius = new(Tokens.Number("DvRadiusControl")),
         };
-        if (toast.Action is { } action)
+        surface.WhenShownOrRethemed(() =>
         {
-            var act = new Button { Content = action.Label };
-            if (action.Name is not null)
-            {
-                AutomationProperties.SetName(act, action.Name);
-            }
+            surface.Background = Tokens.Brush(surface, "DvBg2");
+            surface.BorderBrush = Tokens.Brush(surface, tone);
+            status?.Foreground = surface.BorderBrush;
+        });
+        SetColumnSpan(surface, row.ColumnDefinitions.Count);
+        row.Children.Add(surface);
+        row.Children.Add(message);
 
-            act.Click += async (_, _) => await model!.Act(toast);
-            actions.Children.Add(act);
+        var act = toast.Action is { } action ? AddActions(row, toast, action) : null;
+        slot.Children.Add(row);
+        Motion.FadeIn(row);
+
+        var peer = FrameworkElementAutomationPeer.FromElement(message)
+            ?? FrameworkElementAutomationPeer.CreatePeerForElement(message);
+        peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        return act;
+    }
+
+    private PlainButton AddActions(Grid row, ToastMessage toast, ToastAction action)
+    {
+        var gap = Tokens.Number("DvSpace1");
+        row.Margin = new(0, gap, 0, gap);
+        var act = new PlainButton
+        {
+            Content = action.Label,
+            FontSize = Tokens.Number("DvText13"),
+            Padding = Tokens.Space("DvSpace2", "DvSpace1"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetName(act, action.Name ?? action.Label);
+        act.Click += async (_, _) => await model!.Act(toast);
+        var dismiss = new IconButton
+        {
+            Icon = IconName.Close,
+            Label = $"Dismiss: {toast.Message}",
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(dismiss, "Dismiss");
+        dismiss.Click += (_, _) => model?.Dismiss(toast);
+        SetColumn(act, 1);
+        SetColumn(dismiss, 2);
+        row.Children.Add(act);
+        row.Children.Add(dismiss);
+        return act;
+    }
+
+    private bool InsideAction(DependencyObject? element)
+    {
+        for (var node = element; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (ReferenceEquals(node, actionSlot))
+            {
+                return true;
+            }
         }
 
-        var dismiss = new Button { Content = "Dismiss" };
-        dismiss.Click += (_, _) => model?.Dismiss(toast);
-        actions.Children.Add(dismiss);
-
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
-        column.Children.Add(message);
-        column.Children.Add(actions);
-
-        var card = new Border
-        {
-            Child = column,
-            Padding = new(Tokens.Number("DvSpace3")),
-            BorderThickness = new(Tokens.Number("DvBorder")),
-            CornerRadius = new(Tokens.Number("DvRadiusCard")),
-            Background = Tokens.Brush(this, "DvBg2"),
-            BorderBrush = Tokens.Brush(this, "DvLine"),
-        };
-        card.GotFocus += (_, _) => model?.Hold(toast);
-        return card;
+        return false;
     }
 
     #endregion

@@ -33,7 +33,7 @@ DroverHand checks the bot's permissions on the server every time it calls a tool
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/conversation-light.png" />
-    <img src="docs/images/readme/conversation-dark.png" width="900" alt="DroverHand in a browser with a sample conversation. The status bar below the message field shows the current model and the latest reply's input and output tokens." />
+    <img src="docs/images/readme/conversation-dark.png" width="900" alt="DroverHand in a browser with a sample conversation. The status bar below the message field shows the current model." />
   </picture>
 </p>
 

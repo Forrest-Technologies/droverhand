@@ -1,12 +1,14 @@
 namespace Drover.Ui.Components;
 
 /// <summary>
-/// Holds the toasts on screen. Routine confirmations clear after a short delay. Warnings, errors and actions stay
-/// available for the person reading them.
+/// Keeps recent feedback and actions such as Undo. Repeated feedback refreshes one toast. Feedback expires on its
+/// own; actions stay available until used, dismissed or withdrawn at their deadline.
 /// </summary>
 public sealed class ToastService(TimeProvider time)
 {
     #region Private Fields
+
+    private const int RecentFeedback = 3;
 
     private static readonly TimeSpan toastLifetime = TimeSpan.FromSeconds(6);
 
@@ -28,21 +30,43 @@ public sealed class ToastService(TimeProvider time)
 
     public void Show(string message, ToastKind kind = ToastKind.Info, ToastAction? action = null)
     {
-        var toast = new ToastMessage(Interlocked.Increment(ref lastId), message, kind, action);
-        ImmutableInterlocked.Update(ref toasts, items => items.Add(toast));
+        var id = Interlocked.Increment(ref lastId);
+        var toast = new ToastMessage(id, message, kind, action) { Revision = id };
+        ImmutableInterlocked.Update(ref toasts, items =>
+        {
+            if (action is not null)
+            {
+                return items.Add(toast);
+            }
 
-        Changed?.Invoke();
+            var duplicate = items.FindLastIndex(item => item.Action is null && item.Kind == kind && item.Message == message);
+            toast = toast with { Id = duplicate < 0 ? id : items[duplicate].Id };
+            return AddFeedback(duplicate < 0 ? items : items.RemoveAt(duplicate), toast);
+        });
+
         _ = Expire(toast);
+        Changed?.Invoke();
     }
 
-    public void Dismiss(long id) => Remove(id, automatic: false);
+    public void Dismiss(long id) => Remove(toast => toast.Id == id);
 
-    /// <summary>Keep a toast on screen once someone focuses one of its controls.</summary>
-    public void Hold(long id) => UpdateToast(id, toast => toast with { Held = true });
+    /// <summary>Claims the action only while that same offer is still available.</summary>
+    public bool TakeAction(ToastMessage toast) =>
+        toast.Action is not null && Remove(item => item.Id == toast.Id && item.Action == toast.Action);
 
     #endregion
 
     #region Private Methods
+
+    private static ImmutableList<ToastMessage> AddFeedback(ImmutableList<ToastMessage> items, ToastMessage toast)
+    {
+        if (items.Count(item => item.Action is null) >= RecentFeedback)
+        {
+            items = items.RemoveAt(items.FindIndex(item => item.Action is null));
+        }
+
+        return items.Add(toast);
+    }
 
     private async Task Expire(ToastMessage toast)
     {
@@ -59,44 +83,31 @@ public sealed class ToastService(TimeProvider time)
                 await Task.Delay(left, time);
             }
 
-            if (!WithdrawAction(toast.Id))
+            if (!ImmutableInterlocked.Update(ref toasts, items =>
+                {
+                    var index = items.FindIndex(item => item.Id == toast.Id);
+                    return index < 0 ? items : AddFeedback(items.RemoveAt(index), toast with { Action = null });
+                }))
             {
                 return;
             }
+
+            Changed?.Invoke();
         }
 
-        if (toast.Kind is ToastKind.Info or ToastKind.Success)
-        {
-            await Task.Delay(toastLifetime, time);
-            Remove(toast.Id, automatic: true);
-        }
+        await Task.Delay(toastLifetime, time);
+        Remove(item => item.Id == toast.Id && item.Revision == toast.Revision);
     }
 
-    private bool WithdrawAction(long id)
+    private bool Remove(Predicate<ToastMessage> match)
     {
-        if (!UpdateToast(id, toast => toast with { Action = null }))
+        if (!ImmutableInterlocked.Update(ref toasts, items => items.RemoveAll(match)))
         {
             return false;
         }
 
         Changed?.Invoke();
         return true;
-    }
-
-    private bool UpdateToast(long id, Func<ToastMessage, ToastMessage> update) =>
-        ImmutableInterlocked.Update(ref toasts, items =>
-        {
-            var index = items.FindIndex(toast => toast.Id == id);
-            return index < 0 ? items : items.SetItem(index, update(items[index]));
-        });
-
-    private void Remove(long id, bool automatic)
-    {
-        if (ImmutableInterlocked.Update(ref toasts, items =>
-                items.RemoveAll(toast => toast.Id == id && (!automatic || !toast.Held))))
-        {
-            Changed?.Invoke();
-        }
     }
 
     #endregion

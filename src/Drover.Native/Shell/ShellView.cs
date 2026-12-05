@@ -35,8 +35,7 @@ public sealed class ShellView : Grid
         theme = services.GetRequiredService<ThemeModel>();
         appearanceModel = ActivatorUtilities.CreateInstance<AppearanceViewModel>(services);
 
-        Children.Add(frame);
-        Children.Add(new ToastHost { Model = ActivatorUtilities.CreateInstance<ToastHostViewModel>(services) });
+        Children.Add(new ToastHost(frame) { Model = ActivatorUtilities.CreateInstance<ToastHostViewModel>(services) });
         Children.Add(new RetiredAppRequest(ActivatorUtilities.CreateInstance<RetiredAppViewModel>(services)));
 #if ANDROID || __IOS__
         // Keep the window background under the system bars and the controls inside their visible bounds.

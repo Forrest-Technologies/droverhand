@@ -17,9 +17,9 @@ public sealed class SideChatList : Grid
         Most = 90,
     };
 
-    private readonly Button more = new() { Content = "More side chats", Kind = ButtonKind.Quiet };
+    private readonly PlainButton more = PagingButton("More side chats");
 
-    private readonly Button newer = new() { Content = "Newer side chats", Kind = ButtonKind.Quiet };
+    private readonly PlainButton newer = PagingButton("Newer side chats");
 
     private readonly TextBlock problem = Styles.Text(null, "DvTextCaption");
 
@@ -111,6 +111,15 @@ public sealed class SideChatList : Grid
 
     #region Private Methods
 
+    private static PlainButton PagingButton(string label) => new()
+    {
+        Content = label,
+        FontSize = Tokens.Number("DvText13"),
+        HorizontalAlignment = HorizontalAlignment.Left,
+        Ink = "DvText2",
+        Padding = Tokens.Space("DvSpace3", "DvSpace1"),
+    };
+
     // A row is kept for as long as its side chat is listed, so the focus stays on it while the list changes around it.
     private void Show()
     {
@@ -188,7 +197,7 @@ public sealed class SideChatList : Grid
         var selected = chat.Id == SelectedId;
         link.Content = content;
         link.Address = chat.Href;
-        link.Padding = Tokens.Space("DvSpace3", "DvSpace2");
+        link.Padding = Tokens.Space("DvSpace3", "DvSpace1");
         link.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[selected ? "DvWeightLabel" : "DvWeightBody"];
         ArrowKeyZone.SetIsItem(link, true);
         link.ShowCurrent(selected);

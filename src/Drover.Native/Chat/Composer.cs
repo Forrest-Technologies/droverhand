@@ -66,9 +66,9 @@ public sealed class Composer : Grid
 
     // Saying a message: the microphone, which is Stop while it records, the way to throw the recording away, and
     // beside them the time recorded or that the words are being written down.
-    private readonly Button microphone = new() { VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly PlainButton microphone = new() { VerticalAlignment = VerticalAlignment.Bottom };
 
-    private readonly Button discard = new() { VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly PlainButton discard = new() { VerticalAlignment = VerticalAlignment.Bottom };
 
     private readonly TextBlock voiceStatus = Styles.Text(null, "DvTextLabel");
 
@@ -273,7 +273,7 @@ public sealed class Composer : Grid
     {
         var size = Tokens.Number(Targets.IsCoarse ? "DvText16" : "DvText14");
         var line = size * Tokens.Number("DvLeadingText");
-        var block = Tokens.Number(Targets.IsCoarse ? "DvSpace3" : "DvSpace2");
+        var block = Tokens.Number("DvSpace2");
         var inside = new Thickness(Tokens.Number("DvSpace3"), block, Tokens.Number("DvSpace3"), block);
 
         field.Padding = inside;
@@ -324,7 +324,7 @@ public sealed class Composer : Grid
         voiceStatus.TextWrapping = TextWrapping.NoWrap;
         discard.Visibility = microphone.Visibility = voiceStatus.Visibility = Visibility.Collapsed;
 
-        var pad = Tokens.Number("DvSpace2");
+        var pad = Tokens.Number("DvSpace1");
         frame.Padding = new(pad);
         frame.Children.Add(row);
     }
@@ -332,7 +332,7 @@ public sealed class Composer : Grid
     // An icon and the word for what the button does. The icon takes the color the button's words have.
     // Send and Stop are known by their icons. Each keeps its name in words, as its accessible name and its tooltip, and
     // a full touch target whatever the pointer, since it is the composer's main action.
-    private static Icon IconOnly(Button button, IconName icon, string label)
+    private static Icon IconOnly(Pressable button, IconName icon, string label)
     {
         var mark = new Icon { NameOfIcon = icon, Size = 20, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         button.Content = mark;
@@ -442,7 +442,8 @@ public sealed class Composer : Grid
     {
         var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
         var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
-        column.Padding = new(inline, Tokens.Number("DvSpace3"), inline, Tokens.Number("DvSpace3"));
+        var block = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
+        column.Padding = new(inline, block, inline, block);
 
         if (phone == phoneLayout)
         {
@@ -465,7 +466,7 @@ public sealed class Composer : Grid
     private void Paint()
     {
         frame.Fill = Tokens.Brush(this, "DvBg1");
-        frame.Edge = Tokens.Brush(this, focusWithin || (model?.Dropping ?? false) ? "DvEmber" : "DvText3");
+        frame.Edge = Tokens.Brush(this, focusWithin || (model?.Dropping ?? false) ? "DvEmber" : "DvLine");
         field.Foreground = Tokens.Brush(this, model?.Disabled is true ? "DvText3" : "DvText");
         placeholder.Foreground = Tokens.Brush(this, "DvText3");
         focusLine.Background = fieldFocused ? Tokens.Brush(this, "DvEmber") : null;

@@ -1,7 +1,7 @@
 namespace Drover.Presentation.ViewModels;
 
 /// <summary>
-/// The toasts on screen, in two lists as the host reads them out: the quiet ones, and the errors that interrupt.
+/// The latest feedback and the first available action, with errors announced assertively.
 /// </summary>
 public sealed partial class ToastHostViewModel : ObservableObject, IDisposable
 {
@@ -30,7 +30,9 @@ public sealed partial class ToastHostViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<ToastMessage> Errors => [.. toasts.Toasts.Where(toast => toast.Kind is ToastKind.Error)];
 
-    /// <summary>Raised when the lists changed. It can come from any thread; the host moves to its own.</summary>
+    public IReadOnlyList<ToastMessage> Toasts => toasts.Toasts;
+
+    /// <summary>Raised when the toasts changed. It can come from any thread; the host moves to its own.</summary>
     public event Action? Changed;
 
     #endregion
@@ -42,6 +44,7 @@ public sealed partial class ToastHostViewModel : ObservableObject, IDisposable
     /// <summary>The word that carries the kind. The color only repeats it.</summary>
     public static string? KindWord(ToastKind kind) => kind switch
     {
+        ToastKind.Success => "Success",
         ToastKind.Warning => "Warning",
         ToastKind.Error => "Error",
         _ => null,
@@ -49,18 +52,14 @@ public sealed partial class ToastHostViewModel : ObservableObject, IDisposable
 
     public void Dismiss(ToastMessage toast) => toasts.Dismiss(toast.Id);
 
-    /// <summary>A toast a person is reading or reaching for stays until they dismiss it.</summary>
-    public void Hold(ToastMessage toast) => toasts.Hold(toast.Id);
-
     /// <summary>Dismissed first, so the action cannot be chosen twice while it runs.</summary>
     public Task Act(ToastMessage toast)
     {
-        if (toast.Action is not { } action)
+        if (toast.Action is not { } action || !toasts.TakeAction(toast))
         {
             return Task.CompletedTask;
         }
 
-        toasts.Dismiss(toast.Id);
         return action.Run();
     }
 

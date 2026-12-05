@@ -6,7 +6,7 @@ namespace Drover.Ui.Components;
 /// </summary>
 public sealed record ToastMessage(long Id, string Message, ToastKind Kind, ToastAction? Action = null)
 {
-    internal bool Held { get; init; }
+    internal long Revision { get; init; }
 }
 
 

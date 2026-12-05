@@ -2,7 +2,7 @@ namespace Drover.Native.Chat;
 
 /// <summary>
 /// The footer inside a message the bot wrote on its own: a small "On its own" label, then two chips, Useful and Less
-/// of this. On a message about something still open it also has Not now and Stop reminding me about this. A prepared
+/// of this. On a message about something still open it also has Not now and Stop reminders. A prepared
 /// draft puts the approval and its actions ahead of feedback. After the person puts the message down the chips
 /// collapse to one line.
 /// </summary>
@@ -267,14 +267,19 @@ public sealed class OutreachRow : Grid
 
     #region Nested Types
 
-    // One chip: quiet words in a round box. A chip that records a feeling is a toggle, pressed while it is chosen.
+    // One chip: a quiet text action. A chip that records a feeling is a toggle, pressed while it is chosen.
     private sealed class Chip : PlainButton
     {
         #region Private Fields
 
         private readonly bool toggles;
 
-        private readonly TextBlock words = Styles.Text(null, "DvText12");
+        private readonly TextBlock words = new()
+        {
+            FontFamily = Tokens.FontUi,
+            FontSize = Tokens.Number("DvText13"),
+            TextWrapping = TextWrapping.Wrap,
+        };
 
         #endregion
 
@@ -283,14 +288,10 @@ public sealed class OutreachRow : Grid
         public Chip(bool toggles)
         {
             this.toggles = toggles;
-            words.TextWrapping = TextWrapping.Wrap;
             Content = words;
-            Fill = "DvBg2";
-            HoverFill = "DvBg3";
-            Line = "DvLine";
-            Ink = "DvText2";
+            Ink = HoverInk = "DvText2";
+            MinWidth = Targets.Minimum;
             RingInside = true;
-            MinHeight = Targets.Minimum;
             Padding = new(Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"), 0);
         }
 
@@ -314,8 +315,8 @@ public sealed class OutreachRow : Grid
             ToolTipService.SetToolTip(this, name);
             IsEnabled = enabled;
             Pressed = toggles && pressed;
-            Fill = Pressed ? "DvBg3" : "DvBg2";
-            Ink = Pressed ? "DvText" : "DvText2";
+            Fill = Pressed ? "DvBg3" : null;
+            Ink = HoverInk = Pressed ? "DvText" : "DvText2";
 
             if (Frame is not null)
             {

@@ -425,7 +425,7 @@ Differences from the web client in these pieces, each seen in the pictures in `d
 
 ## The shell
 
-- **Start.** `App` builds the services (`AppServices.Build()`), starts the platform's side (`PlatformShell.Start`), and shows `ShellView`: a `Frame` for the screen and the `ToastHost` over it.
+- **Start.** `App` builds the services (`AppServices.Build()`), starts the platform's side (`PlatformShell.Start`), and shows `ShellView`: a `Frame` for the screen and the `ToastHost` at the top of the safe area. The host shows the newest six-second feedback and one pending action, giving priority to the earliest deadline unless focus is already on an action. Feedback passes pointer input through. A pending action has its own row above the page, so its buttons never cover the screen beneath it.
 - **Services.** `Shell/AppServices.cs` is the one place services are registered. `AddPlatform()` is defined once in `Device/PlatformServices.cs` and once in `Platforms/WebAssembly/PlatformServices.cs`, and adds what differs. A view model is not registered: a screen makes its own with `Make<T>()`, which fills the constructor from the services.
 - **Addresses.** `Shell/Screens.cs` is the one place a screen is given its address patterns. They include every page address the retired web client had, so a link someone kept still opens; `NativeScreensTests` fails when one is missing. `RouteTable` matches literal segments before ids and ids before free text, and hands the screen a `RouteMatch` with the path parameters, the query, and the fragment.
 - **Going somewhere.** Ask the `Navigator`: `navigator.NavigateTo(Addresses.Bots)`, or with `replace: true` to leave no step behind. In XAML use `<dv:Link Address="/bots" Text="..." />`. Never navigate the frame directly.

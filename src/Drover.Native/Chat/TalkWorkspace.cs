@@ -66,7 +66,7 @@ internal sealed class TalkWorkspace : Grid
 
     private readonly Border mainHeader = new();
 
-    private readonly Grid mainHeaderRow = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
+    private readonly Grid mainHeaderRow = new() { ColumnSpacing = Tokens.Number("DvSpace1") };
 
     private readonly IconLink back = new() { Icon = IconName.ArrowLeft, Label = "Back to conversations", Address = Addresses.Home };
 
@@ -367,6 +367,9 @@ internal sealed class TalkWorkspace : Grid
         AutomationProperties.SetAccessibilityView(railSlash, AccessibilityView.Raw);
         AutomationProperties.SetAutomationId(sideCallButton, "SideChatCall");
         sideCallButton.Click += async (_, _) => await StartSideCall();
+        sideActions.Trigger.Fill = sideActions.Trigger.Line = null;
+        sideActions.Trigger.Padding = Tokens.Space("DvSpace1", "DvSpace1");
+        sideActions.Trigger.MinWidth = Targets.Minimum;
         sideActions.Items.Add(SaveItem(ConversationSaver.MarkdownLabel, ExportFormats.Markdown, side: true));
         sideActions.Items.Add(SaveItem(ConversationSaver.JsonLabel, ExportFormats.Json, side: true));
         deleteSideChatItem.Selected += (_, _) => model.AskToDeleteOpenSideChat();
@@ -440,13 +443,10 @@ internal sealed class TalkWorkspace : Grid
 
     private static FacetLink NewSideChatLink() => new()
     {
-        Fill = "DvBg2",
         HoverFill = "DvBg3",
-        CurrentFill = "DvBg3",
-        Edge = "DvText3",
-        HoverEdge = "DvText2",
-        CurrentEdge = "DvText2",
-        Ink = "DvText",
+        Ink = "DvEmber",
+        HoverInk = "DvEmber",
+        FontSize = Tokens.Number("DvText13"),
         HorizontalAlignment = HorizontalAlignment.Left,
         HorizontalContentAlignment = HorizontalAlignment.Center,
         Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0),
@@ -685,6 +685,8 @@ internal sealed class TalkWorkspace : Grid
         if (menu is null || menuBot != shown.Id)
         {
             menu = new() { VerticalAlignment = VerticalAlignment.Center };
+            menu.Trigger.Fill = menu.Trigger.Line = null;
+            menu.Trigger.Padding = Tokens.Space("DvSpace1", "DvSpace1");
             more.Content = menu;
         }
 
@@ -822,12 +824,16 @@ internal sealed class TalkWorkspace : Grid
         var add = NewSideChatLink();
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
         content.Children.Add(new Icon { NameOfIcon = IconName.Plus, VerticalAlignment = VerticalAlignment.Center });
-        content.Children.Add(new TextBlock { Text = "New side chat", VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock
+        {
+            Text = "New side chat",
+            FontSize = add.FontSize,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
         add.Content = content;
-        add.Margin = new(Tokens.Number("DvSpace3"), 0, 0, 0);
         AutomationProperties.SetName(add, "New side chat");
 
-        var column = new StackPanel { Tag = nameof(SideChatList), Spacing = Tokens.Number("DvSpace3") };
+        var column = new StackPanel { Tag = nameof(SideChatList), Spacing = Tokens.Number("DvSpace1") };
         column.Children.Add(hintBox);
         column.Children.Add(chats);
         column.Children.Add(add);
@@ -1007,7 +1013,8 @@ internal sealed class TalkWorkspace : Grid
         back.Visibility = Shown(!crewBeside);
         crewNotice.Visibility = Shown(!crewBeside);
         var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
-        mainHeader.Padding = new(inline, Tokens.Number("DvSpace2"), inline, Tokens.Number("DvSpace2"));
+        var block = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
+        mainHeader.Padding = new(inline, block, inline, block);
     }
 
     private bool FooterFitsOneRow(double listWidth)
@@ -1047,7 +1054,7 @@ internal sealed class TalkWorkspace : Grid
     {
         if (menu is not null && ActualWidth > 0)
         {
-            menu.Trigger.MinWidth = ActualWidth < (double)Styles.Dictionary["DvBreakPhone"] ? Tokens.Number("DvTargetTouch") : 0;
+            menu.Trigger.MinWidth = ActualWidth < (double)Styles.Dictionary["DvBreakPhone"] ? Tokens.Number("DvTargetTouch") : Targets.Minimum;
         }
     }
 

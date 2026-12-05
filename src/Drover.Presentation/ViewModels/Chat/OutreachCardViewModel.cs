@@ -149,7 +149,7 @@ public sealed class OutreachCardViewModel : ObservableObject
 
     public string NotNowLabel => "Not now";
 
-    public string StopRemindingLabel => "Stop reminding me about this";
+    public string StopRemindingLabel => "Stop reminders";
 
     /// <summary>Where the approval card for a prepared draft opens.</summary>
     public string? DraftAddress => DraftThreadId is { } draft ? Addresses.SideChat(botId, draft) : null;
