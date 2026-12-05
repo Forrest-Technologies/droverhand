@@ -51,6 +51,153 @@ public sealed class RunConversationTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_message_that_steers_a_long_run_keeps_every_step_the_run_already_took()
+    {
+        var tools = new TestTools()
+            .Add("test.fast", ToolSensitivity.Read, """{"step":"done"}""")
+            .AddGated("test.lookup", ToolSensitivity.Read, """{"answer":42}""");
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "test_fast")],
+            [new ToolCallOutput("c2", "test_fast")],
+            [new ToolCallOutput("c3", "test_fast")],
+            [new ToolCallOutput("c4", "test_lookup")],
+            [new TextOutput("Done, in French: quarante-deux.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        world.StartHost();
+        var threadId = await world.NewThread();
+        var runId = await world.Post(threadId, "Do the work");
+        await tools.Paused.WaitAsync(patience, RunWorld.Token);
+
+        var steer = await world.PostRaw(threadId, "Answer in French");
+        tools.OpenGate();
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        RunWorld.Summaries(await world.ReadMessages(threadId)).Should().Equal(
+            "user: Do the work",
+            "assistant: call c1 test_fast",
+            """tool: result c1 {"step":"done"}""",
+            "assistant: call c2 test_fast",
+            """tool: result c2 {"step":"done"}""",
+            "assistant: call c3 test_fast",
+            """tool: result c3 {"step":"done"}""",
+            "assistant: call c4 test_lookup",
+            """tool: result c4 {"answer":42}""",
+            "user: Answer in French",
+            "assistant: Done, in French: quarante-deux.");
+        script.Requests[^1].Select(seen => seen.Summary).Should().Equal(
+            [
+                "Do the work",
+                "call c1 test_fast", """c1 = {"step":"done"}""",
+                "call c2 test_fast", """c2 = {"step":"done"}""",
+                "call c3 test_fast", """c3 = {"step":"done"}""",
+                "call c4 test_lookup", """c4 = {"answer":42}""",
+                "Answer in French",
+            ],
+            "steering adds to the run's work; it never takes the model back to the person's earlier message");
+        steer.Message!.Id.Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_sliding_window_never_drops_the_work_of_a_run_that_a_message_steered()
+    {
+        var tools = new TestTools()
+            .Add("test.fast", ToolSensitivity.Read, """{"step":"done"}""")
+            .AddGated("test.lookup", ToolSensitivity.Read, """{"answer":42}""");
+        var script = new ScriptedModel(
+            [new TextOutput("Earlier answer.")],
+            [new ToolCallOutput("c1", "test_fast")],
+            [new ToolCallOutput("c2", "test_lookup")],
+            [new ToolCallOutput("c3", "test_fast")],
+            [new TextOutput("Done, in French: quarante-deux.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.MemorySettings = new MemorySettings { Compaction = CompactionStrategy.SlidingWindow, CompactAtTokens = 1, KeepRecentMessages = 1 };
+            return true;
+        });
+        world.StartHost();
+        var threadId = await world.NewThread();
+        (await world.WaitForStatus(await world.Post(threadId, "Earlier task"), RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        var runId = await world.Post(threadId, "Do the work");
+        await tools.Paused.WaitAsync(patience, RunWorld.Token);
+
+        await world.PostRaw(threadId, "Answer in French");
+        tools.OpenGate();
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        script.Requests[^1].Select(seen => seen.Summary).Should().Equal(
+            [
+                "Do the work",
+                "call c1 test_fast", """c1 = {"step":"done"}""",
+                "call c2 test_lookup", """c2 = {"answer":42}""",
+                "Answer in French",
+                "call c3 test_fast", """c3 = {"step":"done"}""",
+            ],
+            "the window drops earlier turns, and a steering message is part of the run's turn, not a new one that pushes the run's work out");
+    }
+
+    [Fact]
+    public async Task Two_messages_that_steer_a_run_of_many_parallel_calls_with_large_results_keep_all_of_its_work()
+    {
+        var large = $$"""{"text":"{{new string('x', 4000)}}"}""";
+        var tools = new TestTools()
+            .Add("test.fast", ToolSensitivity.Read, large)
+            .AddGated("test.lookup", ToolSensitivity.Read, """{"answer":42}""");
+        var steps = 30;
+        var steeredAt = 12;
+        List<ModelOutput[]> outputs =
+        [
+            .. Enumerable.Range(1, steps).Select(step => new ModelOutput[]
+            {
+                new ToolCallOutput($"c{step}a", "test_fast"),
+                new ToolCallOutput($"c{step}b", step == steeredAt ? "test_lookup" : "test_fast"),
+            }),
+            [new TextOutput("Done.")],
+        ];
+        var script = new ScriptedModel([.. outputs]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.MemorySettings = new MemorySettings { Compaction = CompactionStrategy.SlidingWindow, CompactAtTokens = 1, KeepRecentMessages = 1 };
+            return true;
+        });
+        world.StartHost();
+        var threadId = await world.NewThread();
+        var runId = await world.Post(threadId, "Do the work");
+        await tools.Paused.WaitAsync(patience, RunWorld.Token);
+
+        await world.PostRaw(threadId, "Answer in French");
+        await world.PostRaw(threadId, "And be brief");
+        tools.OpenGate();
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        List<string> expected = ["Do the work"];
+        foreach (var step in Enumerable.Range(1, steps))
+        {
+            expected.Add($"call c{step}a test_fast");
+            expected.Add($"call c{step}b {(step == steeredAt ? "test_lookup" : "test_fast")}");
+            expected.Add($"c{step}a = {large}");
+            expected.Add($"c{step}b = {(step == steeredAt ? """{"answer":42}""" : large)}");
+
+            if (step == steeredAt)
+            {
+                expected.Add("Answer in French");
+                expected.Add("And be brief");
+            }
+        }
+
+        var seen = script.Requests[^1].Select(message => message.Summary).ToList();
+        seen.Should().HaveCount(expected.Count, "the model is given every step the run took, before and after it was steered");
+        seen.Where(summary => !summary.StartsWith("call ", StringComparison.Ordinal)).Should().Equal(
+            expected.Where(summary => !summary.StartsWith("call ", StringComparison.Ordinal)));
+        (await world.ReadMessages(threadId)).Where(message => message.Role is MessageRole.Tool).SelectMany(message => message.Parts.OfType<ToolResultPart>())
+            .Should().HaveCount(steps * 2, "every result is stored once");
+        (await world.ReadRuns(threadId)).Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task A_steering_message_that_arrives_after_the_last_step_starts_the_next_run()
     {
         var script = new ScriptedModel([new TextOutput("First answer.")], [new TextOutput("Second answer.")]);
@@ -201,6 +348,105 @@ public sealed class RunConversationTests(PostgresServer postgres)
     #endregion
 
     #region Approval
+
+    [Fact]
+    public async Task A_message_that_steers_a_run_waiting_for_approval_keeps_the_work_before_it()
+    {
+        var tools = new TestTools()
+            .Add("test.fast", ToolSensitivity.Read, """{"step":"done"}""")
+            .Add("test.write", ToolSensitivity.Write, """{"written":true}""")
+            .RequirePerson("test.write");
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "test_fast")],
+            [new ToolCallOutput("c2", "test_fast")],
+            [new ToolCallOutput("c3", "test_write")],
+            [new ToolCallOutput("c4", "test_fast")],
+            [new TextOutput("Written, briefly.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        await world.Grant("test.write", GrantEffect.Ask);
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.MemorySettings = new MemorySettings { Compaction = CompactionStrategy.SlidingWindow, CompactAtTokens = 1, KeepRecentMessages = 1 };
+            return true;
+        });
+        world.StartHost();
+        var threadId = await world.NewThread();
+        var runId = await world.Post(threadId, "Write the file");
+        (await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Failed)).StatusReason.Should().Be(RunReasons.AwaitingApproval);
+        var asked = RunWorld.Data<ToolApprovalRequested>(
+            (await world.ReadEvents(runId)).Single(stored => stored.Type == RunEventTypes.ToolApprovalRequested));
+
+        var steer = await world.PostRaw(threadId, "Be brief");
+        steer.Run!.Id.Should().Be(runId);
+        (await world.Decide(asked.ToolCallId, approved: true)).Outcome.Should().Be(DecisionOutcome.Recorded);
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        RunWorld.Summaries(await world.ReadMessages(threadId)).Should().Equal(
+            "user: Write the file",
+            "assistant: call c1 test_fast",
+            """tool: result c1 {"step":"done"}""",
+            "assistant: call c2 test_fast",
+            """tool: result c2 {"step":"done"}""",
+            "assistant: call c3 test_write",
+            """tool: result c3 {"written":true}""",
+            "user: Be brief",
+            "assistant: call c4 test_fast",
+            """tool: result c4 {"step":"done"}""",
+            "assistant: Written, briefly.");
+        script.Requests[^1].Select(seen => seen.Summary).Should().Equal(
+            "Write the file",
+            "call c1 test_fast", """c1 = {"step":"done"}""",
+            "call c2 test_fast", """c2 = {"step":"done"}""",
+            "call c3 test_write", """c3 = {"written":true}""",
+            "Be brief",
+            "call c4 test_fast", """c4 = {"step":"done"}""");
+        (await world.ReadRuns(threadId)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_run_taken_over_after_a_message_steered_it_keeps_every_step_and_the_message()
+    {
+        var tools = new TestTools()
+            .Add("test.fast", ToolSensitivity.Read, """{"step":"done"}""")
+            .AddGated("test.lookup", ToolSensitivity.Read, """{"answer":42}""");
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "test_fast")],
+            [new ToolCallOutput("c2", "test_fast")],
+            [new ToolCallOutput("c3", "test_lookup")],
+            [new TextOutput("Done, in French: quarante-deux.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        var first = world.StartHost();
+        var threadId = await world.NewThread();
+        var runId = await world.Post(threadId, "Do the work");
+        await tools.Paused.WaitAsync(patience, RunWorld.Token);
+        await world.PostRaw(threadId, "Answer in French");
+        var deadWorker = first.WorkerId;
+
+        await first.Kill();
+        tools.OpenGate();
+        world.StartHost();
+        await world.ExpireLeaseOf(deadWorker, runId);
+        var run = await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        script.Requests[^1].Select(seen => seen.Summary).Should().Equal(
+            "Do the work",
+            "call c1 test_fast", """c1 = {"step":"done"}""",
+            "call c2 test_fast", """c2 = {"step":"done"}""",
+            "call c3 test_lookup", """c3 = {"answer":42}""",
+            "Answer in French");
+        RunWorld.Summaries(await world.ReadMessages(threadId)).Should().Equal(
+            "user: Do the work",
+            "assistant: call c1 test_fast",
+            """tool: result c1 {"step":"done"}""",
+            "assistant: call c2 test_fast",
+            """tool: result c2 {"step":"done"}""",
+            "assistant: call c3 test_lookup",
+            """tool: result c3 {"answer":42}""",
+            "user: Answer in French",
+            "assistant: Done, in French: quarante-deux.");
+    }
 
     [Fact]
     public async Task An_approved_call_runs_once_and_the_run_finishes()
