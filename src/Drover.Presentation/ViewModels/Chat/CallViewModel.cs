@@ -168,6 +168,14 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     public bool Muted => muted;
 
+    /// <summary>True while the bot's live video is asked for. A call starts with it only from Video call.</summary>
+    public bool VideoOn { get; private set; }
+
+    /// <summary>The call can show this bot's live face: the bot has one, and this device shows moving pictures.</summary>
+    public bool OffersVideo => Bot is { } bot && OffersVideoWith(bot);
+
+    public string VideoLabel => VideoOn ? VoiceWords.TurnVideoOff : VoiceWords.TurnVideoOn;
+
     /// <summary>True while the words of the exchange under way are shown. Hidden until asked for.</summary>
     public bool WordsShown { get; private set; }
 
@@ -193,21 +201,34 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Reads what the space can call with, once.</summary>
     public Task Open() => voice.Load();
 
+    /// <summary>The Video call button shows beside Call for a bot with a live face, on a device that shows it.</summary>
+    public bool OffersVideoWith(BotSummary bot) => bot.Avatar?.LiveFace is true && connection.ShowLiveAvatar?.Invoke() is true;
+
     /// <summary>
-    /// Calls the bot of a conversation. The server is asked first, so a call it would not take is said in its own
-    /// sentence and nothing is opened; the microphone is asked for only once the call is connected.
+    /// Calls the bot of a conversation, with its live video when <paramref name="video"/> is true and the bot has a
+    /// face. The server is asked first, so a call it would not take is said in its own sentence and nothing is opened;
+    /// the microphone is asked for only once the call is connected. Asked again during a call, the surface comes back,
+    /// and a video call asked for during a voice call turns the video on.
     /// </summary>
-    public async Task Start(BotSummary bot, Guid? threadId)
+    public async Task Start(BotSummary bot, Guid? threadId, bool video = false)
     {
         if (InCall)
         {
             Shrunk = false;
             Changed();
+
+            if (video && !VideoOn)
+            {
+                await ToggleVideo();
+            }
+
             return;
         }
 
         await Release();
         (Bot, ThreadId, Problem, NeedsModel, maxMinutes) = (bot, threadId, null, false, null);
+        VideoOn = video && OffersVideoWith(bot);
+        var askedVideo = VideoOn;
         (PersonWords, BotWords, elapsed, muted, WordsShown, Shrunk) = (string.Empty, string.Empty, string.Empty, false, false, false);
         (answering, answerWhole, droppingAnswer) = (false, false, false);
         Show(CallState.Connecting);
@@ -224,8 +245,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         try
         {
             // Each step's result is kept only if the person has not hung up while it was on its way.
-            var connected = await api.OpenCall(
-                space, thread, connection.Connect, liveAvatar: connection.ShowLiveAvatar?.Invoke() is true, leaving);
+            var connected = await api.OpenCall(space, thread, connection.Connect, liveAvatar: askedVideo, leaving);
 
             if (leaving.IsCancellationRequested)
             {
@@ -234,6 +254,12 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
             }
 
             call = connected;
+
+            // The video was switched while the call was on its way.
+            if (VideoOn != askedVideo)
+            {
+                await SendVideo(connected);
+            }
             var speaker = await playback.OpenCall(PcmAudio.SampleRate, leaving);
 
             if (leaving.IsCancellationRequested)
@@ -263,6 +289,28 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     {
         muted = !muted;
         Changed();
+    }
+
+    /// <summary>
+    /// Switches between a voice call and a video call without hanging up. The server opens or closes the bot's live
+    /// face; the voice goes on throughout, and the bot's picture stands in until the video's first frame.
+    /// </summary>
+    public async Task ToggleVideo()
+    {
+        if (!InCall || !OffersVideo)
+        {
+            return;
+        }
+
+        VideoOn = !VideoOn;
+        (AvatarFrame, AvatarNote) = (null, null);
+        Changed();
+
+        // Still connecting, the switch is sent once the call is open.
+        if (call is { } connected)
+        {
+            await SendVideo(connected);
+        }
     }
 
     public void ToggleWords()
@@ -390,13 +438,13 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
                 BotSaid(said.Text);
                 break;
-            case VoiceCallAvatarFrame frame:
+            case VoiceCallAvatarFrame frame when VideoOn:
                 AvatarFrame = frame.Jpeg;
                 OnPropertyChanged(nameof(AvatarFrame));
                 break;
-            case VoiceCallAvatarUnavailable:
-                AvatarFrame = null;
-                AvatarNote = VoiceWords.AvatarUnavailable;
+            case VoiceCallAvatarUnavailable when VideoOn:
+                // The video is off now, so the camera button can ask for it again.
+                (VideoOn, AvatarFrame, AvatarNote) = (false, null, VoiceWords.AvatarUnavailable);
                 Changed();
                 break;
             case VoiceCallFailed failed:
@@ -631,6 +679,19 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         }
 
         asked?.Dispose();
+    }
+
+    private async Task SendVideo(VoiceCall connected)
+    {
+        try
+        {
+            await connected.ShowVideo(VideoOn, calling?.Token ?? CancellationToken.None);
+        }
+        catch (Exception gone) when (gone is WebSocketException or IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // The reader of the call's events says that it is over.
+            logger.LogDebug("The video switch was not sent ({Reason})", gone.GetType().Name);
+        }
     }
 
     private void Tick()

@@ -59,6 +59,10 @@ public sealed class VoiceCall(WebSocket socket) : IAsyncDisposable
     public Task Interrupt(int heardMilliseconds, CancellationToken cancellationToken = default) =>
         Send(new VoiceCallFrame(VoiceCallMessages.Interrupt) { HeardMs = Math.Max(0, heardMilliseconds) }, cancellationToken);
 
+    /// <summary>Turns the bot's live video on or off while the call goes on. The server opens or closes the avatar session.</summary>
+    public Task ShowVideo(bool on, CancellationToken cancellationToken = default) =>
+        Send(new VoiceCallFrame(on ? VoiceCallMessages.VideoOn : VoiceCallMessages.VideoOff), cancellationToken);
+
     /// <summary>Asks the server to end the call. The events end with <see cref="VoiceCallEnded"/>.</summary>
     public Task HangUp(CancellationToken cancellationToken = default) =>
         Send(new VoiceCallFrame(VoiceCallMessages.Hangup), cancellationToken);

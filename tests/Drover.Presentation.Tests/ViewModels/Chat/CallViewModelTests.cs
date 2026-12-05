@@ -14,6 +14,8 @@ public sealed class CallViewModelTests : VoiceTest
     private static readonly BotSummary bot = new(
         Guid.Parse("0196f1a0-0000-7000-8000-0000000000e2"), "Sample bot", "sample-bot", "Sample instructions", ConnectionId, "sample-model", "active");
 
+    private static readonly BotSummary facedBot = bot with { Avatar = new BotAvatarBody(null, null, LiveFace: true) };
+
     private static readonly string callPath = $"{Space}/threads/{threadId}/call";
 
     private readonly ScriptedCall line = new();
@@ -80,9 +82,81 @@ public sealed class CallViewModelTests : VoiceTest
     }
 
     [Fact]
+    public async Task Video_call_shows_only_for_a_bot_with_a_live_face_on_a_device_that_shows_it()
+    {
+        var model = await Opened();
+        model.OffersVideoWith(facedBot).Should().BeTrue();
+        model.OffersVideoWith(bot).Should().BeFalse("the bot has no live face");
+
+        var still = await Opened(showsVideo: false);
+        still.OffersVideoWith(facedBot).Should().BeFalse("this device does not show moving pictures");
+    }
+
+    [Fact]
+    public async Task Call_is_a_voice_call_even_with_a_bot_that_has_a_live_face()
+    {
+        var model = await Connected(facedBot);
+
+        connectedTo!.Query.Should().NotContain("avatar");
+        model.VideoOn.Should().BeFalse();
+        model.VideoLabel.Should().Be(VoiceWords.TurnVideoOn);
+    }
+
+    [Fact]
+    public async Task Video_call_asks_for_the_live_face()
+    {
+        var model = await Connected(facedBot, video: true);
+
+        connectedTo!.Query.Should().Contain("avatar=1");
+        model.VideoOn.Should().BeTrue();
+        model.VideoLabel.Should().Be(VoiceWords.TurnVideoOff);
+    }
+
+    [Fact]
+    public async Task The_video_switches_on_and_off_during_the_call_without_hanging_up()
+    {
+        var model = await Ready(facedBot);
+
+        await model.ToggleVideo();
+        model.VideoOn.Should().BeTrue();
+        line.FramesSent.Select(frame => frame.Type).Should().Equal(VoiceCallMessages.VideoOn);
+        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [1, 2, 3] });
+        await Until(() => model.AvatarFrame is not null);
+
+        await model.ToggleVideo();
+        model.VideoOn.Should().BeFalse();
+        model.AvatarFrame.Should().BeNull("the bot's picture stands in again");
+        line.FramesSent.Select(frame => frame.Type).Should().Equal(VoiceCallMessages.VideoOn, VoiceCallMessages.VideoOff);
+
+        // A picture already on its way when the video went off is not shown.
+        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [4, 5, 6] });
+        line.Play(1, 2, 3, 4);
+        await Until(() => model.State is CallState.Speaking);
+        model.AvatarFrame.Should().BeNull();
+        model.InCall.Should().BeTrue();
+
+        // Pressing Video call during a voice call turns the video on.
+        await model.Start(facedBot, threadId, video: true);
+        model.VideoOn.Should().BeTrue();
+        line.FramesSent.Select(frame => frame.Type).Should().Equal(VoiceCallMessages.VideoOn, VoiceCallMessages.VideoOff, VoiceCallMessages.VideoOn);
+        Server.Requests.Count(request => request.Path == callPath).Should().Be(1, "no second call is started");
+    }
+
+    [Fact]
+    public async Task A_bot_without_a_live_face_has_no_video_to_switch()
+    {
+        var model = await Ready();
+
+        await model.ToggleVideo();
+
+        model.VideoOn.Should().BeFalse();
+        line.FramesSent.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Avatar_frames_and_unavailability_preserve_the_live_voice_call()
     {
-        var model = await Connected();
+        var model = await Connected(facedBot, video: true);
         Capture.Listening.Should().BeFalse();
         line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [1, 2, 3] });
         await Until(() => model.AvatarFrame is not null);
@@ -99,6 +173,7 @@ public sealed class CallViewModelTests : VoiceTest
         await Until(() => model.AvatarNote is not null);
         model.AvatarFrame.Should().BeNull();
         model.AvatarNote.Should().Be(VoiceWords.AvatarUnavailable);
+        model.VideoOn.Should().BeFalse("the camera button can ask for the video again");
         model.InCall.Should().BeTrue();
         model.Problem.Should().BeNull();
     }
@@ -396,10 +471,10 @@ public sealed class CallViewModelTests : VoiceTest
 
     #region Private Methods
 
-    private async Task<CallViewModel> Opened()
+    private async Task<CallViewModel> Opened(bool showsVideo = true)
     {
         var model = new CallViewModel(
-            Voice, Api, Session, Capture, Playback, new CallConnection(Connect), Ui, Time, NullLogger<CallViewModel>.Instance);
+            Voice, Api, Session, Capture, Playback, new CallConnection(Connect, () => showsVideo), Ui, Time, NullLogger<CallViewModel>.Instance);
         var last = string.Empty;
         model.PropertyChanged += (_, _) =>
         {
@@ -417,18 +492,18 @@ public sealed class CallViewModelTests : VoiceTest
     }
 
     // The server would take the call, and the socket is the scripted one.
-    private async Task<CallViewModel> Connected()
+    private async Task<CallViewModel> Connected(BotSummary? called = null, bool video = false)
     {
         Offer(listen: Filled("sample-whisper"), speak: Filled("sample-tts"), live: Filled("sample-realtime"));
         Server.Answer("GET", callPath, HttpStatusCode.UpgradeRequired);
         var model = await Opened();
-        await model.Start(bot, threadId);
+        await model.Start(called ?? bot, threadId, video);
         return model;
     }
 
-    private async Task<CallViewModel> Ready()
+    private async Task<CallViewModel> Ready(BotSummary? called = null)
     {
-        var model = await Connected();
+        var model = await Connected(called);
         line.Say(new(VoiceCallMessages.Ready) { Model = "sample-realtime", Voice = "sample-voice" });
         await Until(() => model.State is CallState.Listening);
         return model;

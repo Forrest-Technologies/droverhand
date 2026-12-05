@@ -86,6 +86,9 @@ internal sealed class TalkWorkspace : Grid
     // A live call with the bot. It shows wherever a spoken message can be recorded or a model can hold a call.
     private readonly IconButton callButton = new() { Icon = IconName.Phone, Label = VoiceWords.Call, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
 
+    // The same call with the bot's live face. It shows beside Call for a bot that has one.
+    private readonly IconButton videoCallButton = new() { Icon = IconName.Camera, Label = VoiceWords.VideoCall, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+
     private readonly CallViewModel call;
 
     private readonly CallSurface callSurface;
@@ -125,6 +128,14 @@ internal sealed class TalkWorkspace : Grid
     {
         Icon = IconName.Phone,
         Label = VoiceWords.Call,
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+    };
+
+    private readonly IconButton sideVideoCallButton = new()
+    {
+        Icon = IconName.Camera,
+        Label = VoiceWords.VideoCall,
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
@@ -322,7 +333,7 @@ internal sealed class TalkWorkspace : Grid
         botSettings.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         botSettings.Click += (_, _) => model.OpenBotSettings();
 
-        GridLength[] widths = [auto, new(1, GridUnitType.Star), auto, auto, auto, auto];
+        GridLength[] widths = [auto, new(1, GridUnitType.Star), auto, auto, auto, auto, auto];
         foreach (var width in widths)
         {
             mainHeaderRow.ColumnDefinitions.Add(new() { Width = width });
@@ -332,9 +343,11 @@ internal sealed class TalkWorkspace : Grid
         AutomationProperties.SetAutomationId(botSettings, "TalkBotSettings");
         AutomationProperties.SetAutomationId(sideChats, "TalkSideChats");
         AutomationProperties.SetAutomationId(callButton, "TalkCall");
+        AutomationProperties.SetAutomationId(videoCallButton, "TalkVideoCall");
         sideChats.Click += (_, _) => OpenSideChats();
-        callButton.Click += async (_, _) => await StartCall();
-        FrameworkElement[] parts = [back, botSettings, paused, callButton, sideChats, more];
+        callButton.Click += async (_, _) => await StartCall(video: false);
+        videoCallButton.Click += async (_, _) => await StartCall(video: true);
+        FrameworkElement[] parts = [back, botSettings, paused, callButton, videoCallButton, sideChats, more];
         foreach (var part in parts)
         {
             SetColumn(part, mainHeaderRow.Children.Count);
@@ -366,7 +379,9 @@ internal sealed class TalkWorkspace : Grid
         AutomationProperties.SetHeadingLevel(railTitle, AutomationHeadingLevel.Level1);
         AutomationProperties.SetAccessibilityView(railSlash, AccessibilityView.Raw);
         AutomationProperties.SetAutomationId(sideCallButton, "SideChatCall");
-        sideCallButton.Click += async (_, _) => await StartSideCall();
+        AutomationProperties.SetAutomationId(sideVideoCallButton, "SideChatVideoCall");
+        sideCallButton.Click += async (_, _) => await StartSideCall(video: false);
+        sideVideoCallButton.Click += async (_, _) => await StartSideCall(video: true);
         sideActions.Items.Add(SaveItem(ConversationSaver.MarkdownLabel, ExportFormats.Markdown, side: true));
         sideActions.Items.Add(SaveItem(ConversationSaver.JsonLabel, ExportFormats.Json, side: true));
         deleteSideChatItem.Selected += (_, _) => model.AskToDeleteOpenSideChat();
@@ -378,7 +393,8 @@ internal sealed class TalkWorkspace : Grid
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        FrameworkElement[] parts = [railUp, railBot, railSlash, railTitle, sideCallButton, sideActions];
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        FrameworkElement[] parts = [railUp, railBot, railSlash, railTitle, sideCallButton, sideVideoCallButton, sideActions];
         foreach (var part in parts)
         {
             SetColumn(part, row.Children.Count);
@@ -626,20 +642,21 @@ internal sealed class TalkWorkspace : Grid
         paused.Visibility = Shown(ChatRows.IsPaused(shown));
         sideChats.Label = model.SideChatsLabel;
         callButton.Visibility = Shown(call.OffersCall && model.MainPane is { ReadOnly: false });
+        videoCallButton.Visibility = Shown(callButton.Visibility is Visibility.Visible && call.OffersVideoWith(shown));
         callSurface.ThreadId = model.MainPane?.ThreadId;
         DrawMenu(shown);
     }
 
     // Calls the bot of the main conversation. A call the server would not take is said on the call's surface.
-    private async Task StartCall()
+    private async Task StartCall(bool video)
     {
         if (model.Shown is { } shown && model.MainPane is { } pane)
         {
-            await call.Start(shown, pane.ThreadId);
+            await call.Start(shown, pane.ThreadId, video);
         }
     }
 
-    private async Task StartSideCall()
+    private async Task StartSideCall(bool video)
     {
         if (model.Shown is not { } shown || model.SidePane is not { } pane)
         {
@@ -652,7 +669,7 @@ internal sealed class TalkWorkspace : Grid
             && model.Side is SideView.Chat or SideView.New;
         if (threadId is { } thread && stillShown)
         {
-            await call.Start(shown, thread);
+            await call.Start(shown, thread, video);
         }
     }
 
@@ -751,6 +768,7 @@ internal sealed class TalkWorkspace : Grid
         var callPane = model.Side is SideView.Chat or SideView.New ? model.SidePane : null;
         var offersCall = callPane is { ReadOnly: false, Loading: false, LoadFailed: false, Missing: false };
         sideCallButton.Visibility = Shown(call.OffersCall && offersCall);
+        sideVideoCallButton.Visibility = Shown(call.OffersCall && offersCall && call.OffersVideoWith(shown));
         sideCallSurface.ThreadId = offersCall ? callPane?.ThreadId : null;
 
         // What is beside the conversation is made again for a different bot, and a conversation for a different one.

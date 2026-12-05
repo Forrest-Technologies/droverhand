@@ -42,7 +42,7 @@ public sealed class VoiceCallAvatarFrameTests
             Options = null!,
         };
         var session = new VoiceCallSession(plan, new SilentVoice(), socket, null!, new FakeTimeProvider(), NullLogger.Instance);
-        session.UseAvatar(call);
+        session.UseAvatar(() => call, startOn: true);
         var running = session.Run(CancellationToken.None, ending.Token);
 
         var initialFrame = await NextFrame(socket, ending.Token);

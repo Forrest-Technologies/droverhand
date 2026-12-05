@@ -104,7 +104,8 @@ public static class BotViews
 
     /// <summary>A bot's look as the API returns it.</summary>
     public static BotAvatarBody ToBody(this BotAvatar avatar) =>
-        new(avatar.Emoji, avatar.FileId, avatar.SheetFileId, avatar.Sheet?.ToBody());
+        new(avatar.Emoji, avatar.FileId, avatar.SheetFileId, avatar.Sheet?.ToBody(),
+            LiveFace: avatar.SimliFaceId is not null || avatar.TalkingAvatarId is not null);
 
     /// <summary>A sheet as the API carries it.</summary>
     public static SpriteSheetBody ToBody(this SpriteSheet sheet) =>

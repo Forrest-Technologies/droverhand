@@ -42,12 +42,16 @@ public sealed record BotDetail(
 /// </summary>
 public sealed record BotVoiceBody(VoiceChoiceBody? Speak, VoiceChoiceBody? Live);
 
-/// <summary>A bot's picture and animated sheet: a file, a short symbol, or neither. With neither, the bot's drawn character is shown.</summary>
+/// <summary>
+/// A bot's picture and animated sheet: a file, a short symbol, or neither. With neither, the bot's drawn character is
+/// shown. <see cref="LiveFace"/> says the bot has a live video face to call with; the server sets it and ignores it in a request.
+/// </summary>
 public sealed record BotAvatarBody(
     string? Emoji,
     Guid? FileId,
     Guid? SheetFileId = null,
-    SpriteSheetBody? Sheet = null);
+    SpriteSheetBody? Sheet = null,
+    bool LiveFace = false);
 
 /// <summary>Model options in provider-neutral names. A null leaves the choice to the model.</summary>
 public sealed record ModelSettingsBody(

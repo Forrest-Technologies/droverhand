@@ -90,10 +90,8 @@ public static class VoiceCallEndpoint
             await using var guard = SessionGuard.Start(context);
             using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping, guard.Ended);
             var call = new VoiceCallSession(plan, session, socket, voice, time, loggers.CreateLogger(typeof(VoiceCallEndpoint)));
-            if (context.Request.Query["avatar"] == "1")
-            {
-                call.UseAvatar(avatars.ForCall(plan, loggers.CreateLogger<CallAvatars>()));
-            }
+            var avatarLog = loggers.CreateLogger<CallAvatars>();
+            call.UseAvatar(() => avatars.ForCall(plan, avatarLog), startOn: context.Request.Query["avatar"] == "1");
 
             await call.Run(lifetime.ApplicationStopping, ending.Token);
         }

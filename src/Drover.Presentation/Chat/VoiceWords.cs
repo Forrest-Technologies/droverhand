@@ -62,6 +62,12 @@ public static class VoiceWords
 
     public const string Call = "Call";
 
+    public const string VideoCall = "Video call";
+
+    public const string TurnVideoOn = "Turn video on";
+
+    public const string TurnVideoOff = "Turn video off";
+
     public const string Mute = "Mute";
 
     public const string Unmute = "Unmute";
