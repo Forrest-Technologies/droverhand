@@ -10,6 +10,8 @@ public enum IconName
     Attach,
     Box,
     BoxOn,
+    Camera,
+    CameraOff,
     Check,
     ChevronDown,
     ChevronUp,

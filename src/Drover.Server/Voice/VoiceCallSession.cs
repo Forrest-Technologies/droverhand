@@ -67,7 +67,18 @@ public sealed class VoiceCallSession(
     // After work was handed over, what the model says is about that work until the person speaks again.
     private bool speakingOfWork;
 
+    // Opens the bot's live face for this call, or gives null when it has none the space can show.
+    private Func<CallAvatar?>? openAvatar;
+
+    private bool videoAtStart;
+
+    // The live face showing now, or null while the video is off. Turned on and off by the person's side only.
     private CallAvatar? avatar;
+
+    // The session at the provider behind the face showing now, and every one before it, each waiting for the last.
+    private Task avatarRun = Task.CompletedTask;
+
+    private readonly List<CancellationTokenSource> avatarStops = [];
 
     private byte[]? pendingAvatarFrame;
 
@@ -75,7 +86,11 @@ public sealed class VoiceCallSession(
 
     #region Public Methods
 
-    internal void UseAvatar(CallAvatar? liveAvatar) => avatar = liveAvatar;
+    /// <summary>
+    /// Lets the call show the bot's live face. <paramref name="startOn"/> starts the call with it, and the call's voice
+    /// waits for its first picture so the two begin together; either way the person can turn it on or off at any time.
+    /// </summary>
+    internal void UseAvatar(Func<CallAvatar?> open, bool startOn) => (openAvatar, videoAtStart) = (open, startOn);
 
     /// <summary>
     /// Runs the call until someone hangs up, the provider ends it, the time limit is reached, or
@@ -90,20 +105,16 @@ public sealed class VoiceCallSession(
         using var sendStop = new CancellationTokenSource();
         var sending = Send(sendStop.Token);
         var avatarReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var showingAvatar = avatar?.Run(frame =>
+        var ready = videoAtStart && StartVideo(running.Token, pictured =>
         {
-            QueueAvatarFrame(frame);
-            if (avatarReady.TrySetResult())
+            if (avatarReady.TrySetResult() && pictured)
             {
                 logger.LogInformation("Live call in thread {ThreadId} received its first usable avatar picture in {ElapsedMs} ms",
                     plan.ThreadId, (long)time.GetElapsedTime(started).TotalMilliseconds);
             }
-        }, () =>
-        {
-            AvatarUnavailable();
-            avatarReady.TrySetResult();
-        }, running.Token);
-        var ready = showingAvatar is null ? Task.CompletedTask : avatarReady.Task;
+        })
+            ? avatarReady.Task
+            : Task.CompletedTask;
         Task[] sides = [Upstream(ready, running.Token), Downstream(ready, running.Token), Limit(began, running.Token)];
 
         try
@@ -129,10 +140,12 @@ public sealed class VoiceCallSession(
 
         await running.CancelAsync();
         await Settle(sides);
-        if (showingAvatar is not null)
+        await Settle([avatarRun]);
+        foreach (var stop in avatarStops)
         {
-            await Settle([showingAvatar]);
+            stop.Dispose();
         }
+
         await Finish(sending, sendStop);
 
         // Waiting for a run stops with the call; the run itself goes on, and its reply is in the conversation.
@@ -151,7 +164,7 @@ public sealed class VoiceCallSession(
 
     #region The Three Sides
 
-    /// <summary>The person's side: microphone audio as binary frames, and interrupt or hang up as JSON.</summary>
+    /// <summary>The person's side: microphone audio as binary frames, and interrupt, hang up or video on and off as JSON.</summary>
     private async Task Upstream(Task avatarReady, CancellationToken cancellationToken)
     {
         var buffer = new byte[MaxAudioFrameBytes];
@@ -202,9 +215,21 @@ public sealed class VoiceCallSession(
                 return;
             }
 
+            if (command.Type is VoiceCallMessages.VideoOn)
+            {
+                StartVideo(cancellationToken);
+                continue;
+            }
+
+            if (command.Type is VoiceCallMessages.VideoOff)
+            {
+                StopVideo();
+                continue;
+            }
+
             if (command.Type is VoiceCallMessages.Interrupt)
             {
-                avatar?.Interrupt();
+                Volatile.Read(ref avatar)?.Interrupt();
                 await model.Interrupt(Math.Max(0, command.HeardMs ?? 0), cancellationToken);
             }
         }
@@ -278,7 +303,12 @@ public sealed class VoiceCallSession(
         {
             if (frame.AvatarVideo)
             {
-                var jpeg = Interlocked.Exchange(ref pendingAvatarFrame, null);
+                // A picture still waiting when the video was turned off is not sent.
+                if (Interlocked.Exchange(ref pendingAvatarFrame, null) is not { } jpeg)
+                {
+                    continue;
+                }
+
                 await SendNow(new VoiceCallFrame(VoiceCallMessages.AvatarFrame) { Jpeg = jpeg }, cancellationToken);
                 continue;
             }
@@ -313,7 +343,7 @@ public sealed class VoiceCallSession(
     {
         cardsInTurn = 0;
         // The client hears the bot again from here, so the avatar speaks again too.
-        avatar?.Resume();
+        Volatile.Read(ref avatar)?.Resume();
 
         if (!Queue(new VoiceCallFrame(VoiceCallMessages.PersonSaid) { Text = text }))
         {
@@ -336,7 +366,7 @@ public sealed class VoiceCallSession(
 
     private async Task<bool> BotSaid(string text, CancellationToken cancellationToken)
     {
-        avatar?.Resume();
+        Volatile.Read(ref avatar)?.Resume();
 
         if (!Queue(new VoiceCallFrame(VoiceCallMessages.BotSaid) { Text = text }))
         {
@@ -572,11 +602,87 @@ public sealed class VoiceCallSession(
 
     #endregion
 
+    #region Video
+
+    /// <summary>
+    /// Opens the bot's live face for the call, unless it is showing already. A face the bot does not have, or one the
+    /// provider stops showing, is said with <c>avatar_unavailable</c>, and the call goes on with its voice.
+    /// <paramref name="settled"/> is told once, when the first picture arrives (true) or the face will show none (false).
+    /// </summary>
+    private bool StartVideo(CancellationToken cancellationToken, Action<bool>? settled = null)
+    {
+        if (Volatile.Read(ref avatar) is not null)
+        {
+            return true;
+        }
+
+        if (openAvatar?.Invoke() is not { } next)
+        {
+            AvatarUnavailable();
+            return false;
+        }
+
+        var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        avatarStops.Add(stop);
+        Volatile.Write(ref avatar, next);
+        avatarRun = ShowFace(next, avatarRun, settled, stop.Token);
+        return true;
+    }
+
+    /// <summary>Closes the face's session at the provider. Pictures still on their way are dropped.</summary>
+    private void StopVideo()
+    {
+        if (Interlocked.Exchange(ref avatar, null) is null)
+        {
+            return;
+        }
+
+        avatarStops[^1].Cancel();
+        Volatile.Write(ref pendingAvatarFrame, null);
+    }
+
+    private async Task ShowFace(CallAvatar face, Task before, Action<bool>? settled, CancellationToken cancellationToken)
+    {
+        // A face turned off a moment ago may still be closing its session, and a provider holds one per key at a time.
+        await before.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        var pictured = false;
+
+        try
+        {
+            await face.Run(frame =>
+            {
+                if (!ReferenceEquals(Volatile.Read(ref avatar), face))
+                {
+                    return;
+                }
+
+                QueueAvatarFrame(frame);
+                if (!pictured)
+                {
+                    pictured = true;
+                    settled?.Invoke(true);
+                }
+            }, () =>
+            {
+                if (ReferenceEquals(Interlocked.CompareExchange(ref avatar, null, face), face))
+                {
+                    AvatarUnavailable();
+                }
+            }, cancellationToken);
+        }
+        finally
+        {
+            settled?.Invoke(false);
+        }
+    }
+
+    #endregion
+
     #region Frames
 
     private bool QueueAudio(ReadOnlyMemory<byte> samples)
     {
-        avatar?.Speak(samples);
+        Volatile.Read(ref avatar)?.Speak(samples);
         return Queue(new Frame(samples, Binary: true));
     }
 
@@ -611,7 +717,7 @@ public sealed class VoiceCallSession(
         return false;
     }
 
-    /// <summary>A frame that is not one of the two commands is ignored, as an unknown command is.</summary>
+    /// <summary>A frame that cannot be read is ignored, as an unknown command is.</summary>
     private VoiceCallFrame? ReadCommand(ReadOnlySpan<byte> text)
     {
         try
