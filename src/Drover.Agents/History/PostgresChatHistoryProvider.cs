@@ -30,7 +30,8 @@ namespace Drover.Agents.History;
 /// A bot whose compaction is summarization is given, on a main thread that has a summary, the summary as a labeled
 /// first message and then only the messages after it. The summary is Drover's own column on the thread, read fresh
 /// for each model call; nothing is read from the framework's session. For a sliding window the framework drops the oldest messages from
-/// the outgoing copy of history once it reaches the bot's token threshold.
+/// the outgoing copy of history once it reaches the bot's token threshold. It drops whole turns, and a run's own work
+/// counts as one turn however often its person steered it, so steering never drops what the run already did.
 /// </para>
 /// </remarks>
 public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) : ChatHistoryProvider
@@ -132,7 +133,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
 
         List<ChatMessage> given = [.. shown.Select(message => message.ToChatMessage(files, readableReferences))];
 
-        given = await Compact(given, cancellationToken);
+        given = await Compact(given, TurnsInRun(shown, given), cancellationToken);
 
         if (summary is not null)
         {
@@ -171,7 +172,28 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         }
     }
 
-    private async Task<List<ChatMessage>> Compact(List<ChatMessage> history, CancellationToken cancellationToken)
+    /// <summary>
+    /// How many turns the sliding window would see inside this run's own part of the history, past the one it starts
+    /// in: every user-role message after the run's first message, which is a message that steered it, another of its
+    /// person's messages it placed when it began, or a handoff note. <paramref name="given"/> holds
+    /// <paramref name="shown"/> as the model reads it, one for one.
+    /// </summary>
+    private int TurnsInRun(IReadOnlyList<Message> shown, IReadOnlyList<ChatMessage> given)
+    {
+        var first = shown
+            .Select((message, index) => (message, index))
+            .FirstOrDefault(pair => pair.message.Id == run.Execution.TriggerMessageId || pair.message.RunId == run.Execution.RunId);
+
+        return first.message is null ? 0 : given.Skip(first.index + 1).Count(message => message.Role == ChatRole.User);
+    }
+
+    /// <summary>
+    /// The history with its oldest turns dropped once it reaches the bot's threshold. The window counts turns by the
+    /// person's messages, so a message that steered this run would make the run's own work an older turn and drop it,
+    /// and the model would start the task again as if it had done nothing. The run's work is one turn however often it
+    /// was steered: each turn inside it keeps one more.
+    /// </summary>
+    private async Task<List<ChatMessage>> Compact(List<ChatMessage> history, int turnsInRun, CancellationToken cancellationToken)
     {
         var bot = run.Execution.Bot;
         if (bot.CompactAtTokens is not { } threshold || history.Count == 0 || bot.Compaction is not CompactionStrategy.SlidingWindow)
@@ -180,7 +202,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         }
 
         var trigger = FrameworkCompaction.CompactionTriggers.TokensExceed(threshold);
-        var keep = Math.Max(1, bot.KeepRecentMessages ?? CompactionThreshold.DefaultKeepRecentMessages);
+        var keep = Math.Max(1, bot.KeepRecentMessages ?? CompactionThreshold.DefaultKeepRecentMessages) + turnsInRun;
         var strategy = new FrameworkCompaction.SlidingWindowCompactionStrategy(trigger, keep);
         return [.. await FrameworkCompaction.CompactionProvider.CompactAsync(strategy, history, logger, cancellationToken)];
     }

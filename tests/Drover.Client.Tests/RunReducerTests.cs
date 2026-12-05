@@ -255,6 +255,26 @@ public sealed class RunReducerTests
     }
 
     [Fact]
+    public void A_message_that_steered_a_step_stands_before_that_steps_reply()
+    {
+        var log = Load(Restart);
+        var view = RunReducer.Apply(Start(log), log);
+        var replyId = Guid.CreateVersion7();
+        var steer = Pending(steers: true) with { Position = 7 };
+        var reply = new MessageResponse(replyId, steer.ThreadId, 8, "assistant", view.RunId, [new MessagePartResponse("text") { Text = "Shorter, then." }], DateTimeOffset.UnixEpoch);
+
+        // The server starts the step, and once its reply is in, announces the messages the step took before the reply.
+        var started = RunReducer.Apply(view, After(view, RunEventTypes.StepStarted, new StepChanged(9, replyId)));
+        var delivered = RunReducer.Apply(started, After(started, RunEventTypes.MessageDelivered, new MessageDelivered(steer)));
+        var completed = RunReducer.Apply(delivered, After(delivered, RunEventTypes.MessageCompleted, new MessageCompleted(reply)));
+
+        delivered.Messages.Select(message => message.Id).Should().Equal([.. view.Messages.Select(message => message.Id), steer.Id, replyId]);
+        completed.Messages.Select(message => message.Id).Should().Equal(
+            [.. view.Messages.Select(message => message.Id), steer.Id, replyId],
+            "the reply answered the steering message, as the stored conversation orders them");
+    }
+
+    [Fact]
     public void A_stored_message_a_schedule_sent_keeps_which_schedule_and_its_time()
     {
         var scheduleId = Guid.CreateVersion7();

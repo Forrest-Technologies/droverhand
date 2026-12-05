@@ -1800,6 +1800,70 @@ public sealed class TalkViewModelTests : WorkspaceTest
     }
 
     [Fact]
+    public async Task A_message_that_steers_a_long_run_keeps_its_work_on_screen_before_the_reply_it_steered()
+    {
+        List<MessageResponse> earlier = [Said("user", "Sample question") with { Position = 1 }, Said("assistant", "Sample answer") with { Position = 2 }];
+        var asked = Said("user", "Do the work") with { Position = 3 };
+        Server.Answer("GET", $"{Space}/threads/{threadId}/messages", earlier);
+        Server.Answer("POST", $"{Space}/threads/{threadId}/messages", new SendMessageResponse(asked, Run("queued")), HttpStatusCode.Accepted);
+        var events = Server.Stream($"{Space}/runs/{runId}/events");
+        await Go($"/talk/{botId}");
+        await Until(() => MainPane.Messages.Should().HaveCount(2));
+        await Send(() => MainPane, "Do the work");
+        var seq = 0L;
+        await events.Send(Event(++seq, RunEventTypes.RunStarted, new RunStatusChanged("running", null, null, 1, null)));
+        List<MessageResponse> work = [];
+        for (var step = 1; step <= 50; step++)
+        {
+            var call = Guid.CreateVersion7();
+            var message = new MessageResponse(
+                Guid.CreateVersion7(),
+                threadId,
+                3 + step,
+                "assistant",
+                runId,
+                [new("text") { Text = $"Step {step}" }, new("tool_call") { ToolCallId = call, ToolName = "time_now", Arguments = "{}" }],
+                DateTimeOffset.UnixEpoch);
+            work.Add(message);
+            await events.Send(Event(++seq, RunEventTypes.StepStarted, new StepChanged(step, message.Id)));
+            await events.Send(Event(++seq, RunEventTypes.MessageCompleted, new MessageCompleted(message)));
+            await events.Send(Event(++seq, RunEventTypes.ToolRequested, new ToolRequested(call, "time_now", "Check the time", "{}", "allow")));
+            await events.Send(Event(++seq, RunEventTypes.ToolCompleted, new ToolCompleted(call, "succeeded", false, "Noon", 5)));
+        }
+
+        await Until(() => MainPane.Messages.Should().Contain(message => message.Text == "Step 50"));
+        string[] steps = [.. work.Select(message => message.Parts[0].Text!)];
+
+        var steering = Said("user", "Keep it short") with { Position = null, Steers = true };
+        Server.Answer("POST", $"{Space}/threads/{threadId}/messages", new SendMessageResponse(steering, Run("running")), HttpStatusCode.Accepted);
+        await Do(() =>
+        {
+            MainPane.Composer.Text = "Keep it short";
+            return MainPane.Composer.Send();
+        });
+        await Until(() => MainPane.Messages[^1].Pending.Should().BeTrue());
+        MainPane.Messages.Select(message => message.Text).Should().Equal(["Sample question", "Sample answer", "Do the work", .. steps, "Keep it short"]);
+
+        // The server opens the next step, then announces the steering message it took just before the step's reply.
+        var reply = new MessageResponse(Guid.CreateVersion7(), threadId, 55, "assistant", runId, [new("text") { Text = "Short answer" }], DateTimeOffset.UnixEpoch);
+        await events.Send(Event(++seq, RunEventTypes.StepStarted, new StepChanged(51, reply.Id)));
+        await events.Send(Event(++seq, RunEventTypes.MessageDelivered, new MessageDelivered(steering with { Position = 54 })));
+        await events.Send(Event(++seq, RunEventTypes.MessageCompleted, new MessageCompleted(reply)));
+        string[] whole = ["Sample question", "Sample answer", "Do the work", .. steps, "Keep it short", "Short answer"];
+        await Until(() => MainPane.Messages.Select(message => message.Text).Should().Equal(whole));
+        MainPane.Messages.AllTools().Should().HaveCount(50, "every call the run made stays on screen");
+
+        List<MessageResponse> stored = [.. earlier, asked, .. work, steering with { Position = 54 }, reply];
+        Server.Answer("GET", $"{Space}/threads/{threadId}/messages", stored);
+        await events.Send(Event(++seq, RunEventTypes.RunCompleted, new RunStatusChanged("completed", null, null, 1, null)));
+        await events.End();
+
+        await Until(() => (MainPane.Composer.ShowsStop, MainPane.Composer.ShowsSend).Should().Be((false, true)));
+        await Until(() => MainPane.Messages.Select(message => message.Text).Should().Equal(whole));
+        MainPane.Messages.AllTools().Should().HaveCount(50);
+    }
+
+    [Fact]
     public async Task A_run_that_fails_ends_the_conversation_with_what_failed_and_says_it_aloud()
     {
         var events = RunStarts();

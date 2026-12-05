@@ -38,7 +38,7 @@ public static class RunReducer
         RunEventTypes.StepDiscarded => DiscardMessage(view, RunEventTypes.Read<StepChanged>(stored)),
         RunEventTypes.MessageDelta => AppendDelta(view, RunEventTypes.Read<MessageDelta>(stored), stored.CreatedAt),
         RunEventTypes.MessageCompleted => CompleteMessage(view, RunEventTypes.Read<MessageCompleted>(stored).Message),
-        RunEventTypes.MessageDelivered => CompleteMessage(view, RunEventTypes.Read<MessageDelivered>(stored).Message),
+        RunEventTypes.MessageDelivered => DeliverMessage(view, RunEventTypes.Read<MessageDelivered>(stored).Message),
         RunEventTypes.ToolRequested => RequestTool(view, RunEventTypes.Read<ToolRequested>(stored), stored.CreatedAt),
         RunEventTypes.ToolApprovalRequested => AwaitApproval(view, RunEventTypes.Read<ToolApprovalRequested>(stored)),
         RunEventTypes.ToolApproved => ChangeTool(view, RunEventTypes.Read<ToolDecided>(stored).ToolCallId, tool => tool with { State = "approved", ApprovedByPerson = true }),
@@ -115,6 +115,20 @@ public static class RunReducer
         var index = view.Messages.FindIndex(message => message.Id == stored.Id);
         var completed = MessageView.From(stored) with { Step = index < 0 ? null : view.Messages[index].Step };
         return view with { Messages = index < 0 ? view.Messages.Add(completed) : view.Messages.SetItem(index, completed) };
+    }
+
+    // A delivered message was taken by the step still open, so it stands before that step's reply, as the stored
+    // conversation orders them. The server announces it only once the reply is in, after the step began.
+    private static RunView DeliverMessage(RunView view, MessageResponse stored)
+    {
+        if (view.Messages.Any(message => message.Id == stored.Id))
+        {
+            return CompleteMessage(view, stored);
+        }
+
+        var open = view.Messages.FindIndex(message => message.IsStreaming);
+        var delivered = MessageView.From(stored);
+        return view with { Messages = open < 0 ? view.Messages.Add(delivered) : view.Messages.Insert(open, delivered) };
     }
 
     // The event names the suggestion and the message. The sentence arrives with the message, so the view
