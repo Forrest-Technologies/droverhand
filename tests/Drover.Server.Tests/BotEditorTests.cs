@@ -55,7 +55,8 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
         Names<ScreenReaderBody>().Should().BeEquivalentTo(Names<ScreenReader>());
         Names<BuildLimitsBody>().Should().BeEquivalentTo(Names<BuildLimits>());
         Names<RunLimitsBody>().Should().BeEquivalentTo(Names<RunLimits>());
-        Names<BotAvatarBody>().Concat([nameof(BotDetail.SimliFaceId), nameof(BotDetail.TalkingAvatarId)])
+        // LiveFace is worked out by the server from the face ids, so it has no column of its own.
+        Names<BotAvatarBody>().Except([nameof(BotAvatarBody.LiveFace)]).Concat([nameof(BotDetail.SimliFaceId), nameof(BotDetail.TalkingAvatarId)])
             .Should().BeEquivalentTo(Names<BotAvatar>());
         request.Should().Contain(nameof(BotDetail.SimliFaceId));
         request.Should().Contain(nameof(BotDetail.TalkingAvatarId));
@@ -110,7 +111,7 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
             {
                 edit.Name,
                 edit.Handle,
-                edit.Avatar,
+                Avatar = edit.Avatar! with { LiveFace = true },
                 SimliFaceId = (Guid?)simliFaceId,
                 edit.DescriptionForBots,
                 edit.Instructions,
