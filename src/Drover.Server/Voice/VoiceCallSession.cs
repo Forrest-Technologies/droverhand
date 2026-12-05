@@ -71,6 +71,11 @@ public sealed class VoiceCallSession(
 
     private byte[]? pendingAvatarFrame;
 
+    // Guards the ready flag and the placeholder together, so the ready frame is always queued before any picture.
+    private readonly object frameGate = new();
+
+    private bool readyQueued;
+
     #endregion
 
     #region Public Methods
@@ -222,6 +227,16 @@ public sealed class VoiceCallSession(
         }))
         {
             return;
+        }
+
+        // The ready frame is queued, so a picture that arrived before it may now be queued behind it.
+        lock (frameGate)
+        {
+            readyQueued = true;
+            if (pendingAvatarFrame is not null)
+            {
+                QueueAvatarPlaceholder();
+            }
         }
 
         await foreach (var happened in model.Read(cancellationToken))
@@ -582,9 +597,21 @@ public sealed class VoiceCallSession(
 
     private void QueueAvatarFrame(byte[] jpeg)
     {
-        // Replace the waiting picture until the sender reaches its queue entry.
-        if (Interlocked.Exchange(ref pendingAvatarFrame, jpeg) is null
-            && !outgoing.Writer.TryWrite(new Frame(default, Binary: false, AvatarVideo: true)))
+        lock (frameGate)
+        {
+            // Replace the waiting picture until the sender reaches its queue entry. Before the ready frame is
+            // queued the picture is only held, so the ready frame is always the first frame written.
+            if (Interlocked.Exchange(ref pendingAvatarFrame, jpeg) is null && readyQueued)
+            {
+                QueueAvatarPlaceholder();
+            }
+        }
+    }
+
+    // Called under the gate. Writes the queue entry that makes the sender send the waiting picture.
+    private void QueueAvatarPlaceholder()
+    {
+        if (!outgoing.Writer.TryWrite(new Frame(default, Binary: false, AvatarVideo: true)))
         {
             Volatile.Write(ref pendingAvatarFrame, null);
         }
