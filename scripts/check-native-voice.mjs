@@ -147,6 +147,8 @@ try {
 }
 
 async function checkVoice(theme, width, avatarOnly = false) {
+    // Only a bot with a live face offers a video call.
+    const shownBot = avatarOnly ? { ...bot, avatar: { liveFace: true } } : bot;
     const scene = { options: 'all', role: 'owner', transcribe: 'ok', callRefusal: null };
     const requests = { transcribe: [], speak: [], sent: 0 };
     let simliConnected = false;
@@ -259,8 +261,8 @@ async function checkVoice(theme, width, avatarOnly = false) {
         }
         else if (address.endsWith('/model-connections')) { body = [connection]; }
         else if (address.endsWith(`/model-connections/${connectionId}/models`)) { body = []; }
-        else if (address.endsWith('/bots')) { body = [bot]; }
-        else if (address.endsWith(`/bots/${botId}`)) { body = bot; }
+        else if (address.endsWith('/bots')) { body = [shownBot]; }
+        else if (address.endsWith(`/bots/${botId}`)) { body = shownBot; }
         else if (address.endsWith(`/bots/${botId}/notify`)) { body = { notifies: false }; }
         else if (address.endsWith(`/bots/${botId}/sandbox`)) { body = { available: false, hasSandbox: false, desktop: false, state: 'none' }; }
         else if (address.endsWith(`/bots/${botId}/threads`) && method === 'POST') {
@@ -346,7 +348,8 @@ async function checkVoice(theme, width, avatarOnly = false) {
     async function checkAvatar() {
         progress(`live avatar ${width} ${theme}`);
         await open(`/talk/${botId}`);
-        await press('Call');
+        await button('Call').waitFor({ state: 'attached', timeout: 60000 });
+        await press('Video call');
         await until(() => call.line !== null, 'the call socket that requests an avatar');
         assert.equal(new URL(call.line.url()).searchParams.get('avatar'), '1');
         await snap('avatar-connecting');
@@ -369,6 +372,15 @@ async function checkVoice(theme, width, avatarOnly = false) {
         await press('Shrink the call');
         await face.waitFor({ state: 'hidden' });
         await press('Expand the call');
+        await face.waitFor({ state: 'visible' });
+        // Video switches off and back on without hanging up, and the server hears each switch.
+        await press('Turn video off');
+        await face.waitFor({ state: 'hidden' });
+        await until(() => call.frames.some(frame => frame.type === 'video_off'), 'the call to ask for no video');
+        await page.getByRole('heading', { name: 'Listening', exact: true }).waitFor({ state: 'attached' });
+        await press('Turn video on');
+        await until(() => call.frames.some(frame => frame.type === 'video_on'), 'the call to ask for video again');
+        call.line.send(JSON.stringify({ type: 'avatar_frame', jpeg }));
         await face.waitFor({ state: 'visible' });
         call.line.send(JSON.stringify({ type: 'avatar_unavailable' }));
         await face.waitFor({ state: 'hidden' });
