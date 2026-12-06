@@ -44,6 +44,21 @@ public sealed class RecordedHandler(RecordedFixture fixture) : HttpMessageHandle
         }
     }
 
+    /// <summary>
+    /// The requests seen so far as the sandbox suite reads them: the method and path without the host, and whether
+    /// the call could change anything, which for an HTTP adapter is every method but GET.
+    /// </summary>
+    public IReadOnlyList<SandboxCall> Calls()
+    {
+        lock (gate)
+        {
+            return [.. Requests.Select(request => SandboxCallOf(request.Method, request.Uri))];
+        }
+    }
+
+    public static SandboxCall SandboxCallOf(HttpMethod method, Uri uri) =>
+        new($"{method.Method} {uri.AbsolutePath}", method != HttpMethod.Get);
+
     #endregion
 
     #region Interface Implementations
