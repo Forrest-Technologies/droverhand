@@ -18,6 +18,36 @@ public sealed class NativeFilePreviewViewModelTests
         model.IsSupported.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("image/jpeg", true, null, false)]
+    [InlineData("image/png", false, null, true)]
+    [InlineData("text/plain", false, "Some text.", false)]
+    [InlineData("text/plain", false, "flowchart TD\nA --> B", true)]
+    [InlineData("text/markdown", false, "# Heading", true)]
+    [InlineData("text/vnd.mermaid", false, "graph LR", true)]
+    [InlineData("application/pdf", false, null, true)]
+    [InlineData("application/zip", false, null, false)]
+    [InlineData("audio/mpeg", false, null, false)]
+    public async Task Offers_a_separate_preview_only_where_it_can_add_a_view(
+        string contentType, bool inlinePicture, string? text, bool offersPreview)
+    {
+        var reads = 0;
+        var file = MakeFile("attachment", contentType, fromBot: false);
+        var model = new NativeFilePreviewViewModel
+        {
+            File = inlinePicture ? file with { Width = 50, Height = 50 } : file with { Preview = text },
+            ReadPreview = (_, _) =>
+            {
+                reads++;
+                return Task.FromResult(new NativeFilePreview(Markdown: "Sample"));
+            },
+        };
+
+        model.IsSupported.Should().Be(offersPreview);
+        await model.Toggle();
+        reads.Should().Be(offersPreview ? 1 : 0);
+    }
+
     [Fact]
     public async Task Opens_markdown_preview_with_remote_image_converted_to_visible_link_and_releases_on_close()
     {

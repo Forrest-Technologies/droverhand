@@ -314,6 +314,10 @@ const sampleFile = {
 };
 const panelFile = {
     id: '0196f1a0-0000-7000-8000-000000000008', name: 'sample-panel.png',
+    contentType: 'image/png', kind: 'image', size: 80, width: 16, height: 16,
+};
+const oldPanelFile = {
+    id: '0196f1a0-0000-7000-8000-000000000018', name: 'sample-older-panel.png',
     contentType: 'image/png', kind: 'image', size: 80,
 };
 const retryPicture = {
@@ -330,10 +334,10 @@ const concurrentPictures = Array.from({ length: 4 }, (_, index) => ({
     contentType: 'image/png', kind: 'image', size: 80, width: 16, height: 16,
 }));
 const exchangedFiles = [
-    {
-        file: panelFile, threadId: thread.id, messageId: messages[0].id,
+    ...[panelFile, oldPanelFile].map(file => ({
+        file, threadId: thread.id, messageId: messages[0].id,
         inMainConversation: true, fromBot: true, sharedAt: thread.lastActivityAt,
-    },
+    })),
     {
         file: { id: htmlFileId, name: 'report.html', contentType: 'text/html', kind: 'other', size: 128 },
         threadId: thread.id, messageId: messages[0].id,
@@ -346,6 +350,7 @@ messages[0].parts.push({ kind: 'file', fileId: sampleFile.id, file: sampleFile }
 messages[0].parts.push(...concurrentPictures.map(file => ({ kind: 'file', fileId: file.id, file })));
 messages[0].parts.push({ kind: 'file', fileId: retryPicture.id, file: retryPicture });
 messages[0].parts.push({ kind: 'file', fileId: exhaustedPicture.id, file: exhaustedPicture });
+messages[0].parts.push({ kind: 'file', fileId: oldPanelFile.id, file: oldPanelFile });
 const searchTopMessageId = '0196f1a0-0000-7000-8000-000000000101';
 const searchBottomMessageId = '0196f1a0-0000-7000-8000-000000000125';
 const unusableReplyId = '0196f1a0-0000-7000-8000-000000000204';
@@ -1292,6 +1297,9 @@ try {
                     }
                 }
                 else if (address.endsWith(`/files/${panelFile.id}/native-preview`)) {
+                    body = { image: samplePng };
+                }
+                else if (address.endsWith(`/files/${oldPanelFile.id}/native-preview`)) {
                     body = { image: panelPreviewBroken ? 'iVBORw0KGgo=' : samplePng };
                 }
                 else if (address.endsWith(`/files/${retryPicture.id}/native-preview`)) {
@@ -1894,8 +1902,7 @@ try {
                         'The picture request limit should hold while the backlog drains.');
                     heldConcurrentPictures.splice(0).forEach(release => release());
                     for (const file of concurrentPictures) {
-                        await page.locator(`[role="img"][aria-label="${file.name}"]`)
-                            .waitFor({ state: 'attached', timeout: 10000 });
+                        await checkSingleInlinePicture(page, file);
                     }
                     const retryDeadline = Date.now() + 10000;
                     while (retryPictureRequests < 2 && Date.now() < retryDeadline) {
@@ -2409,16 +2416,16 @@ try {
                         await checkHtmlPreviewContainment(page, previewFrameRequests, revokedPreviewGrants, () => externalBeaconRequests);
                     }
                     await openBeside(page, 'Files');
-                    const panelPreview = page.getByRole('button', { name: 'Preview sample-panel.png', exact: true });
-                    const closePanel = page.getByRole('button', { name: 'Close preview of sample-panel.png' });
-                    const requestPath = `/api/spaces/${spaceId}/files/${panelFile.id}/native-preview`;
-                    // A file card can read the same preview path to draw its own picture. Let any such read settle
-                    // first, so the only preview request counted below is the one the toggle sends.
+                    await checkSingleInlinePicture(page, panelFile);
+                    const panelPicturePath = `/api/spaces/${spaceId}/files/${panelFile.id}/native-preview`;
+                    assert.equal(previewRequestCount(panelPicturePath), 1, 'The Files panel reads its inline picture once.');
+
+                    const panelPreview = page.getByRole('button', { name: `Preview ${oldPanelFile.name}`, exact: true });
+                    const closePanel = page.getByRole('button', { name: `Close preview of ${oldPanelFile.name}`, exact: true });
+                    const requestPath = `/api/spaces/${spaceId}/files/${oldPanelFile.id}/native-preview`;
                     await panelPreview.waitFor({ state: 'attached', timeout: 10000 });
-                    await waitUntilSettled(requestPath);
                     for (const state of ['picture', 'picture-error']) {
                         panelPreviewBroken = state === 'picture-error';
-                        const shownBefore = await page.locator('[role="img"][aria-label="sample-panel.png"]').count();
                         const before = previewRequestCount(requestPath);
                         const answer = page.waitForResponse(reply => reply.request().method() === 'GET'
                             && new URL(reply.url()).pathname === requestPath);
@@ -2427,9 +2434,8 @@ try {
                         await answer;
                         // The preview shows its picture, or its decode failure, only once the answer is drawn.
                         if (state === 'picture') {
-                            await page.waitForFunction(
-                                ({ name, count }) => document.querySelectorAll(`[role="img"][aria-label="${name}"]`).length > count,
-                                { name: 'sample-panel.png', count: shownBefore }, { timeout: 10000 });
+                            await page.getByRole('img', { name: oldPanelFile.name, exact: true })
+                                .waitFor({ state: 'attached', timeout: 10000 });
                         } else {
                             await waitForShown(page, 'Could not decode this picture. Download the file to keep it.');
                         }
@@ -2443,6 +2449,17 @@ try {
                     panelPreviewBroken = false;
                 }
                 if (name === 'bot-editor') {
+                    const more = page.getByRole('button', { name: 'More', exact: true });
+                    await more.dispatchEvent('click');
+                    const selectParent = page.getByRole('menuitem', { name: 'Select parent', exact: true });
+                    await selectParent.waitFor({ state: 'attached', timeout: 10000 });
+                    await selectParent.dispatchEvent('click');
+                    const parentDialog = page.getByRole('heading', { name: 'Select parent', exact: true });
+                    await parentDialog.waitFor({ state: 'attached', timeout: 10000 });
+                    const close = page.getByRole('button', { name: 'Close', exact: true });
+                    assert.equal(await close.count(), 1, 'The parent picker has one Close button.');
+                    await close.press('Enter');
+                    await parentDialog.waitFor({ state: 'detached', timeout: 10000 });
                     await checkBotSectionState(page);
                     await checkLeavingWithEdits(page, address);
                 }
@@ -3144,22 +3161,22 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
         requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
     // One real mouse click opening the preview is the smallest proof that message list hit-testing came back.
-    const previewRetry = page.getByRole('button', { name: 'Preview sample-retry.png', exact: true });
-    const closeRetry = page.getByRole('button', { name: 'Close preview of sample-retry.png', exact: true });
+    const preview = page.getByRole('button', { name: `Preview ${oldPanelFile.name}`, exact: true });
+    const closePreview = page.getByRole('button', { name: `Close preview of ${oldPanelFile.name}`, exact: true });
     // Attachments and the phone toolbar can leave this older message behind the composer.
-    const messageBottom = await previewRetry.evaluate(button =>
+    const messageBottom = await preview.evaluate(button =>
         button.closest('.uno-semantic-scroll-port')?.getBoundingClientRect().bottom);
     assert.ok(messageBottom, 'The preview belongs to a scrollable message list.');
-    const previewBox = await showOnCanvas(page, previewRetry, page.viewportSize().height - messageBottom + 24);
+    const previewBox = await showOnCanvas(page, preview, page.viewportSize().height - messageBottom + 24);
     assert.ok(previewBox.y + previewBox.height <= messageBottom, 'The preview is above the composer.');
     await page.mouse.click(previewBox.x + previewBox.width / 2, previewBox.y + previewBox.height / 2);
-    await closeRetry.waitFor({ state: 'attached', timeout: 5000 }).catch(cause => {
+    await closePreview.waitFor({ state: 'attached', timeout: 5000 }).catch(cause => {
         throw new Error('The message list did not open a file preview by mouse click after a cancelled drag.', { cause });
     });
     // Close by keyboard, as the other preview checks do, so a canvas click on the expanded card is not needed.
-    await closeRetry.press('Space');
-    await closeRetry.waitFor({ state: 'detached', timeout: 5000 });
-    await previewRetry.waitFor({ state: 'attached', timeout: 5000 });
+    await closePreview.press('Space');
+    await closePreview.waitFor({ state: 'detached', timeout: 5000 });
+    await preview.waitFor({ state: 'attached', timeout: 5000 });
 
     const more = page.getByRole('button', { name: 'More options', exact: true });
     const moreBox = await more.boundingBox({ timeout: 5000 });
@@ -3269,6 +3286,12 @@ async function checkStopBounds(page, width) {
         await page.getByRole('button', { name: 'Send', exact: true }).dispatchEvent('click');
         await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
         await settled(`a run in progress at ${width} px`, ['Stop', 'More options']);
+
+        const live = page.locator('[xamlautomationid="LiveStrip"]');
+        await live.and(page.locator('[aria-label^="Thinking"]')).waitFor({ state: 'attached', timeout: 10000 });
+        const bar = page.locator('[xamlautomationid="ConversationStatus"]');
+        await bar.waitFor({ state: 'attached', timeout: 10000 });
+        assert.doesNotMatch(await bar.innerText(), /thinking/i, 'The live strip owns the state when its ticker is on.');
     } finally {
         await close();
     }
@@ -3839,13 +3862,13 @@ async function waitForPreviewLoaded(page) {
     await shown(page, 'Loading preview.').waitFor({ state: 'detached', timeout: 10000 });
 }
 
-// Waits until no request to this path is still open, so a later count starts from a quiet page.
-async function waitUntilSettled(requestPath) {
-    const deadline = Date.now() + 10000;
-    while ([...unsettledRequests].some(request => new URL(request.url()).pathname === requestPath)) {
-        assert(Date.now() < deadline, `A request to ${requestPath} is still open after 10 s.`);
-        await new Promise(resolve => setTimeout(resolve, 50));
-    }
+async function checkSingleInlinePicture(page, file) {
+    const image = page.getByRole('img', { name: file.name, exact: true });
+    await image.waitFor({ state: 'attached', timeout: 10000 });
+    assert.equal(await image.count(), 1, `${file.name} has one inline picture.`);
+    assert.equal(await page.getByRole('button', { name: `Preview ${file.name}`, exact: true }).count(), 0);
+    await page.getByRole('link', { name: `Download ${file.name}`, exact: true })
+        .waitFor({ state: 'attached', timeout: 10000 });
 }
 
 // The exact search request, registered before the typing that triggers it. The hybrid text field updates its value
@@ -4999,7 +5022,9 @@ async function checkProjectMoveFlow(page, width, theme) {
     await page.getByText('You have no other conversations to move here.', { exact: true })
         .waitFor({ state: 'attached', timeout: 10000 });
     await page.screenshot({ path: path.join(pictures, `project-move-empty-${width}-${theme}.png`) });
-    await page.getByRole('button', { name: 'Done', exact: true }).dispatchEvent('click');
+    const closeMove = page.getByRole('button', { name: 'Close', exact: true });
+    assert.equal(await page.getByRole('button', { name: 'Done', exact: true }).count(), 0);
+    await closeMove.dispatchEvent('click');
     const conversation = page.getByRole('link', { name: 'Quarterly planning', exact: true });
     await conversation.waitFor({ state: 'attached', timeout: 5000 });
 

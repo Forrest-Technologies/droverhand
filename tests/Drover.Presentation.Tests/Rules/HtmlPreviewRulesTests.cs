@@ -25,16 +25,13 @@ public sealed class HtmlPreviewRulesTests
     }
 
     [Fact]
-    public void A_native_head_refuses_before_requesting_a_preview_grant()
+    public void Only_the_browser_head_offers_or_requests_contained_html_preview()
     {
         var source = NativeSource("Chat", "FileCard.cs");
-        var browserGate = source.IndexOf("if (OperatingSystem.IsBrowser())", StringComparison.Ordinal);
-        var previewRequest = source.IndexOf("await model.Preview()", browserGate, StringComparison.Ordinal);
-        var refusal = source.IndexOf("model.RefusePreview()", browserGate, StringComparison.Ordinal);
 
-        browserGate.Should().BePositive();
-        previewRequest.Should().BeGreaterThan(browserGate);
-        refusal.Should().BeGreaterThan(previewRequest);
+        source.Should().Contain("openPreview.Visibility = OperatingSystem.IsBrowser() && model.CanPreview");
+        source.Should().MatchRegex(
+            @"if \(OperatingSystem\.IsBrowser\(\)\)\s*\{\s*openPreview\.Click \+= async \(_, _\) => await model\.Preview\(\);\s*\}");
     }
 
     #endregion

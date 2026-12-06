@@ -365,7 +365,6 @@ public sealed partial class BotEditorPage : Screen
     private Dialog ChoosingParent()
     {
         choosingParent.Body = BotParts.Column("DvSpace3", Styles.Text(BotEditorViewModel.SelectParentCause, "DvTextParagraph"), parentRows);
-        choosingParent.Actions = BotParts.Action(BotEditorViewModel.CloseLabel, () => Model.SetChoosingParent(false));
         choosingParent.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) =>
         {
             if (!showing && choosingParent.Open != Model.ChoosingParent)

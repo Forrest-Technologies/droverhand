@@ -80,6 +80,13 @@ public sealed record LiveWork(IReadOnlyList<TrailMark> Trail, int Earlier, strin
 
     #region Public Methods
 
+    /// <summary>The state text the selected live display already provides above the composer.</summary>
+    public string? DisplayedState(LivenessStyle style) =>
+        !Shown || EndedAt is not null ? null
+        : style.Ticker ? State
+        : style.Edge && Edge is LiveEdge.Waiting ? ConversationStatusViewModel.WaitingForYou
+        : null;
+
     public TimeSpan? Elapsed(DateTimeOffset now) =>
         BeganAt is { } began ? TimeSpan.FromTicks(Math.Max(0, ((EndedAt ?? now) - began).Ticks))
         : Queued || EndedAt is not null ? TimeSpan.Zero : null;

@@ -215,6 +215,8 @@ public sealed class MessageList : Grid
 
     #region Properties
 
+    internal LiveStrip RunIndicator => live;
+
     /// <summary>What the list shows: set by the conversation it belongs to.</summary>
     public MessageListViewModel? Model
     {

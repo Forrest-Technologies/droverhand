@@ -126,17 +126,10 @@ public sealed class FileCard : Grid
         download.RegisterPropertyChangedCallback(Control.ForegroundProperty, (_, _) => downloadMark.Foreground = download.Foreground);
         download.Click += (_, _) => OpenFile(toKeep: true);
 
-        openPreview.Click += async (_, _) =>
+        if (OperatingSystem.IsBrowser())
         {
-            if (OperatingSystem.IsBrowser())
-            {
-                await model.Preview();
-            }
-            else
-            {
-                model.RefusePreview();
-            }
-        };
+            openPreview.Click += async (_, _) => await model.Preview();
+        }
 
         previewDialog.Body = previewSurface;
         previewDialog.RegisterPropertyChangedCallback(Dialog.OpenProperty, async (_, _) =>
@@ -269,7 +262,9 @@ public sealed class FileCard : Grid
         caption.Text = model.Caption ?? string.Empty;
         caption.Visibility = model.Caption is null ? Visibility.Collapsed : Visibility.Visible;
 
-        openPreview.Visibility = model.CanPreview ? Visibility.Visible : Visibility.Collapsed;
+        openPreview.Visibility = OperatingSystem.IsBrowser() && model.CanPreview
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         openPreview.Content = model.PreviewLabel;
         openPreview.IsEnabled = !model.Previewing;
         AutomationProperties.SetName(openPreview, model.PreviewButtonName);

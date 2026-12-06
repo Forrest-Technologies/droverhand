@@ -15,6 +15,21 @@ public sealed class LiveWorkTests
     #region Public Methods
 
     [Theory]
+    [InlineData("trail-ticker", false, "Thinking")]
+    [InlineData("ticker", false, "Thinking")]
+    [InlineData("trail", false, null)]
+    [InlineData("edge", false, null)]
+    [InlineData("edge", true, "Waiting for you")]
+    [InlineData("all", true, "Waiting for you")]
+    public void Identifies_the_state_already_readable_in_the_live_strip(string style, bool waiting, string? label)
+    {
+        var work = LiveWork.Of(new([asked], Working: true, Thinking: !waiting, Waiting: waiting));
+
+        work.DisplayedState(LivenessStyle.Of(style)).Should().Be(label);
+        LiveWork.Rest.DisplayedState(LivenessStyle.Of(style)).Should().BeNull();
+    }
+
+    [Theory]
     [InlineData("completed")]
     [InlineData("failed")]
     [InlineData("cancelled")]
