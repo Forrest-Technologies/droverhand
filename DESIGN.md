@@ -48,14 +48,14 @@ Dark is primary: the app is dark until a person chooses light or asks it to foll
 
 | Role | Token | Dark | Light |
 | --- | --- | --- | --- |
-| App background | `--dv-bg-0` | `#0B0C0E` | `#F6F6F7` |
-| Panel | `--dv-bg-1` | `#131417` | `#FFFFFF` |
-| Card, a bot's bubble | `--dv-bg-2` | `#1B1D21` | `#EEEEF0` |
-| Hover, selected | `--dv-bg-3` | `#25282D` | `#E2E3E6` |
-| Decorative line | `--dv-line` | `#2F333A` | `#D3D5DA` |
+| App background | `--dv-bg-0` | `#16181C` | `#F6F6F7` |
+| Panel | `--dv-bg-1` | `#1C1F24` | `#FFFFFF` |
+| Card, a bot's bubble | `--dv-bg-2` | `#24282E` | `#EEEEF0` |
+| Hover, selected | `--dv-bg-3` | `#2E333B` | `#E2E3E6` |
+| Decorative line | `--dv-line` | `#383E47` | `#D3D5DA` |
 | Text | `--dv-text` | `#EDEEF0` | `#131518` |
 | Secondary text | `--dv-text-2` | `#B6BAC2` | `#454A53` |
-| Captions | `--dv-text-3` | `#8C9198` | `#5F636A` |
+| Captions | `--dv-text-3` | `#9DA2AA` | `#5F636A` |
 | Human intent | `--dv-ember` | `#F08D5F` | `#A24A1C` |
 | A person's bubble | `bubble`, worked out from `ember`, not in the token files | `#4D352D` | `#E6C8BB` |
 | Bot activity | `--dv-ion` | `#6BD8DE` | `#006E73` |
@@ -81,7 +81,11 @@ Three accent colors is the limit, and each has one meaning. No gradients as deco
 Use a frame where it separates content or clarifies an interactive boundary. A picture attachment uses the picture as its main surface, with a quiet row for the filename and file actions. Review existing colors, outlines, and surfaces when they obscure the hierarchy. Change them where it improves the workflow and check the affected themes.
 
 - Spacing on a 4 px base: 4, 8, 12, 16, 24, 32, 48.
-- The frame is round: controls use modest rounded corners, and cards, message bubbles and the composer round all four corners by 18 px, sheets and dialogs by 24. One class, `Facet`, draws every frame in the corner language of the theme in use. In Night Yard the frame is faceted: two cut corners (top left, bottom right), 6 px on controls and 10 px on larger frames, echoing the bot heads.
+- The frame is round: controls use modest rounded corners, and controls by 8 px, cards, message bubbles and the composer by 14, sheets and dialogs by 20. The three sizes are a scale: a frame is always rounder than what it holds. One class, `Facet`, draws every frame in the corner language of the theme in use. In Night Yard the frame is faceted: two cut corners (top left, bottom right), 6 px on controls and 10 px on larger frames, echoing the bot heads.
+- A surface is told apart by its fill first. A resting button, card, note, or chip sits on a lighter fill with the decorative line (`line`). The brighter boundary (`edge`, derived by the theme at 3:1 against the app background and the panel) is for a control a person types in or picks from: fields, text areas, selects, segmented controls, an off switch, an open disclosure. Caption gray (`text-3`) is a text color and never a border.
+- A state does not ring a whole card. Waiting, done, and failed are said in words by a badge or a line of colored text inside the card. The ring of a card is reserved for the live edge of running work and for a failure that stays.
+- A badge is a small filled chip: caption size, label weight, on the hover surface, its words in the state color, no outline, no oval.
+- No frame inside a frame inside a frame. Two boxes deep at most; a third level is spacing, a rule, or a heading.
 - Depth comes from a lighter surface and a 1 px line. Two levels. No soft drop shadows, no blur panels.
 - Light is not depth. Bloom belongs to the four live states and is never used to lift a surface.
 - Surfaces are plain. In Night Yard the working area (the conversation, the setup screens, the two bold screens) sits on a faint dot grid, the yard.
@@ -146,6 +150,12 @@ These are the habits that make an interface look generated. Each one is checked 
 
 - No emoji as decoration or as icons. (test)
 - No glow, pulse, or dot that is not reporting a live state. (test: looping animation only inside the four state classes)
+- The machine face is for what the machine wrote: tool names, arguments, commands, output, code, addresses. Names of bots and people, statuses, counts, captions, and labels are in the interface face.
+- A link on a line of its own is told apart by the intent color and label weight. Its underline appears under the pointer or the keyboard's focus. Links inside a paragraph of a message keep their underline.
+- A menu's actions each start with a mark, and an action that removes something is in the danger color. A menu button that is only a mark has no box; a floating list takes the control edge, since nothing else lifts it.
+- The composer's plus offers two ways to add something: "Add photo or video", which opens the device's photos and videos, and "Attach file", which opens every file.
+- A row of choices always carries its title ("Reasoning effort", "Built-in web search"), at every width. A long model name takes two lines at most; a name given as a path shows its last part on the status line and whole in the picker.
+- A list of sources or links is a list of rows, each a title over its site, not a paragraph of large underlined accent text.
 - No badge above a heading, no "new" or "beta" pills, no sparkle or wand icons to signal intelligence.
 - No colored stripe down the side of a card to make it look designed.
 - No arrow on a button unless it navigates. No icon without a job.

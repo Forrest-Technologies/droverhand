@@ -85,8 +85,8 @@ public sealed class StatusNote : Grid
     {
         var (edge, ink, mark) = Kind switch
         {
-            NoteKind.Ok => ("DvOk", "DvText", "DvOk"),
-            NoteKind.Danger => ("DvDanger", "DvText", "DvDanger"),
+            NoteKind.Ok => ("DvLine", "DvText", "DvOk"),
+            NoteKind.Danger => ("DvLine", "DvText", "DvDanger"),
             _ => ("DvLine", "DvText2", "DvText2"),
         };
 

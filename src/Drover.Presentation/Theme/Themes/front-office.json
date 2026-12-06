@@ -46,9 +46,9 @@
     },
     "registration": false,
     "radius": {
-      "control": 10,
-      "card": 18,
-      "sheet": 24
+      "control": 8,
+      "card": 14,
+      "sheet": 20
     },
     "line": 1,
     "iconStroke": 1.75
@@ -85,21 +85,21 @@
       "chroma": 0.1
     },
     "color": {
-      "bg-0": "#0B0C0E",
-      "bg-1": "#131417",
-      "bg-2": "#1B1D21",
-      "bg-3": "#25282D",
-      "line": "#2F333A",
+      "bg-0": "#16181C",
+      "bg-1": "#1C1F24",
+      "bg-2": "#24282E",
+      "bg-3": "#2E333B",
+      "line": "#383E47",
       "text": "#EDEEF0",
       "text-2": "#B6BAC2",
-      "text-3": "#8C9198",
+      "text-3": "#9DA2AA",
       "ember": "#F08D5F",
       "ion": "#6BD8DE",
       "violet": "#D398E0",
       "ok": "#6AD18A",
       "warn": "#E2C157",
       "danger": "#F47B76",
-      "on-accent": "#0B0C0E",
+      "on-accent": "#16181C",
       "hue-0": "#ED9CB5",
       "hue-1": "#F19F91",
       "hue-2": "#E7A875",

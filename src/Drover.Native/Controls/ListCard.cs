@@ -258,7 +258,7 @@ public sealed class ListCard : StackPanel
     {
         var hovering = hovered && opened is not null;
         frame.Fill = Tokens.Brush(this, hovering ? "DvBg2" : "DvBg1");
-        frame.Edge = Tokens.Brush(this, hovering ? "DvText3" : "DvLine");
+        frame.Edge = Tokens.Brush(this, hovering ? "DvEdge" : "DvLine");
         frame.Ring = focused && opened is not null ? Tokens.Brush(this, "DvEmber") : null;
     }
 

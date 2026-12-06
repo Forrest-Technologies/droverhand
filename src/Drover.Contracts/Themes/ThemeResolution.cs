@@ -22,6 +22,13 @@ public static class ThemeResolution
     // the panel surface: a tint dark enough in a dark mode, and pale enough in a light one, for text to stand on.
     private const double BubbleShare = 0.3;
 
+    // The boundary of a control needs 3:1 against the surface it stands on, not the 4.5:1 of text.
+    private const double EdgeMinimum = 3;
+
+    private const double EdgeStep = 0.05;
+
+    private static readonly string[] edgeSurfaces = ["bg-0", "bg-1"];
+
     #endregion
 
     #region Public Methods
@@ -42,6 +49,27 @@ public static class ThemeResolution
             : colors["bg-2"];
     }
 
+    /// <summary>
+    /// The boundary of a control that needs one to be found, such as a field: the caption color mixed into the panel
+    /// surface by the least share that still stands 3:1 off the app and panel surfaces, where fields stand. A line as bright as text makes
+    /// every control shout, and the decorative line is too faint to find a field by.
+    /// </summary>
+    public static Rgb Edge(ThemeFile theme, ColorMode mode)
+    {
+        var colors = theme.In(mode).Colors;
+
+        for (var share = EdgeStep; share < 1; share += EdgeStep)
+        {
+            var edge = colors["text-3"].MixWith(colors["bg-1"], share);
+            if (edgeSurfaces.All(surface => WcagContrast.Ratio(edge, colors[surface]) >= EdgeMinimum))
+            {
+                return edge;
+            }
+        }
+
+        return colors["text-3"];
+    }
+
     #endregion
 
     #region Private Methods
@@ -54,6 +82,7 @@ public static class ThemeResolution
         resolved["yard-dot"] = Argb.At(colors["line"], theme.Surfaces.YardStrength);
         resolved["list"] = Argb.Opaque(theme.Surfaces.Levels == 3 ? colors["bg-1"] : colors["bg-0"]);
         resolved["bubble"] = Argb.Opaque(Bubble(theme, mode));
+        resolved["edge"] = Argb.Opaque(Edge(theme, mode));
 
         return resolved;
     }

@@ -264,7 +264,7 @@ public sealed class AppearanceChoices : StackPanel
             Height = edge,
             CornerRadius = new(Tokens.Number("DvRadiusFull")),
             Background = new SolidColorBrush(Shown(accent).ToColor()),
-            BorderBrush = Tokens.Brush(this, "DvText3"),
+            BorderBrush = Tokens.Brush(this, "DvEdge"),
             BorderThickness = new(Tokens.Number("DvBorder")),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -279,7 +279,7 @@ public sealed class AppearanceChoices : StackPanel
 
         var option = Option(
             $"accent:{accent.Id}", content, accent.InUse, accent.AccessibleName, () => model.ChooseAccent(accent.Id));
-        option.Line = "DvText3";
+        option.Line = "DvEdge";
         option.HorizontalAlignment = HorizontalAlignment.Left;
         return option;
     }

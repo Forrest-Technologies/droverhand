@@ -31,7 +31,7 @@ internal sealed class NativeFilePreviewControl : StackPanel
 
     private readonly IconButton nextPage = new() { Icon = IconName.ChevronRight, Label = "Next PDF page" };
 
-    private readonly TextBlock pageCaption = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock pageCaption = Styles.Text(null, "DvTextCaption");
 
     private readonly Border pdfCard = new()
     {
@@ -178,7 +178,7 @@ internal sealed class NativeFilePreviewControl : StackPanel
                 var description = string.IsNullOrWhiteSpace(edge.Label)
                     ? $"{fromLabel} -> {toLabel}"
                     : $"{fromLabel} -> {toLabel} ({edge.Label})";
-                var line = Styles.Text(description, "DvTextMono");
+                var line = Styles.Text(description, "DvTextCaption");
                 edges.Children.Add(line);
             }
 

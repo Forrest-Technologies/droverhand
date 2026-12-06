@@ -17,6 +17,10 @@ internal static class PickedFiles
     // Words in a format's name that say it holds a picture, for one the device lists and does not hand over.
     private static readonly string[] pictureWords = ["image", "png", "jpeg", "bitmap", "dib", "tiff"];
 
+    // The pictures and videos a phone's camera and gallery hold, by the endings a chooser filters on.
+    private static readonly string[] mediaTypes =
+        [".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".mp4", ".mov", ".webm", ".m4v", ".3gp"];
+
     #endregion
 
     #region Public Methods
@@ -26,6 +30,12 @@ internal static class PickedFiles
     /// Nothing chosen is nothing handed over.
     /// </summary>
     public static async Task<HandedFiles> Choose() => await HandedFiles.ReadFirst(await OpenChooser(), Described);
+
+    /// <summary>
+    /// Opens the device's chooser at its photos and videos, for a message. A phone answers with its gallery; a desktop
+    /// with a file chooser that lists pictures and videos. What is chosen is handed over as any file is.
+    /// </summary>
+    public static async Task<HandedFiles> ChooseMedia() => await HandedFiles.ReadFirst(await OpenChooser(mediaTypes), Described);
 
     /// <summary>Opens the device's file chooser for a project, which takes every file chosen.</summary>
     public static async Task<IReadOnlyList<IPickedFile>> ChooseAll()
@@ -117,10 +127,22 @@ internal static class PickedFiles
 
     #region Private Methods
 
-    private static async Task<IReadOnlyList<Windows.Storage.StorageFile>> OpenChooser()
+    private static async Task<IReadOnlyList<Windows.Storage.StorageFile>> OpenChooser(string[]? types = null)
     {
         var chooser = new Windows.Storage.Pickers.FileOpenPicker();
-        chooser.FileTypeFilter.Add("*");
+        if (types is null)
+        {
+            chooser.FileTypeFilter.Add("*");
+        }
+        else
+        {
+            chooser.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary;
+            foreach (var type in types)
+            {
+                chooser.FileTypeFilter.Add(type);
+            }
+        }
+
         return await chooser.PickMultipleFilesAsync() ?? [];
     }
 

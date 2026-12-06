@@ -11,7 +11,7 @@ public sealed class BootThemeTests : IAsyncLifetime
 {
     #region Private Fields
 
-    private const string Dark = "rgb(11, 12, 14)";
+    private const string Dark = "rgb(22, 24, 28)";
 
     private const string Light = "rgb(246, 246, 247)";
 

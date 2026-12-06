@@ -351,7 +351,7 @@ public sealed class MarkdownView : StackPanel
             Height = size,
             CornerRadius = new(Tokens.Number("DvFocusWidth")),
             BorderThickness = new(task.Done ? 0 : Tokens.Number("DvBorder")),
-            BorderBrush = Tokens.Brush(this, "DvText3"),
+            BorderBrush = Tokens.Brush(this, "DvEdge"),
             Background = Tokens.Brush(this, task.Done ? "DvText2" : "DvBg3"),
             VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -589,7 +589,7 @@ public sealed class MarkdownView : StackPanel
             {
                 Content = PlaceholderLabel(image),
                 Fill = "DvBg2",
-                Line = "DvText3",
+                Line = "DvEdge",
                 Padding = Tokens.Space("DvSpace3", "DvSpace1"),
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"],

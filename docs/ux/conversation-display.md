@@ -37,7 +37,7 @@ The model name is the chip. When an effort is in effect and the model takes it, 
 bot's own model and the bot's effort, it shows the bot's effort. The name is cut short before the effort is, so
 `High` is always readable. The chip's accessible name is `Model for this conversation: {model}, reasoning effort {Level}`.
 
-The composer's plus button opens Attach file in a popup above the button. Opening it leaves the composer
+The composer's plus button opens Add photo or video and Attach file in a popup above the button. Opening it leaves the composer
 in place. Selecting an action closes its popup. Escape and a press outside dismiss it as well.
 
 Selecting a usage segment opens **Usage for this reply**, which identifies the model that wrote the reply.

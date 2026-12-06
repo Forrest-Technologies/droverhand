@@ -515,12 +515,12 @@ public sealed class Timeline : StackPanel
     private static string? EdgeOf(TimelineNode node, bool isOpen) => node.Event switch
     {
         { State: TimelineState.Live, Kind: TimelineKind.Delegation } => "DvViolet",
-        { State: TimelineState.Live, Kind: TimelineKind.Tool } => isOpen ? "DvText3" : null,
+        { State: TimelineState.Live, Kind: TimelineKind.Tool } => isOpen ? "DvEdge" : null,
         { State: TimelineState.Live } => "DvIon",
         { State: TimelineState.Failed } => "DvDanger",
         { State: TimelineState.Waiting } => "DvWarn",
         { Kind: TimelineKind.Delegation or TimelineKind.Answer } => "DvViolet",
-        _ => isOpen ? "DvText3" : null,
+        _ => isOpen ? "DvEdge" : null,
     };
 
     private AvatarState HeadState(int lane) =>

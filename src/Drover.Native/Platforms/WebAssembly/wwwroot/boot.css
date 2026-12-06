@@ -3,7 +3,7 @@
    The colors are the first surface of the default theme (front-office.json): dark, light and black. */
 html,
 .uno-loader {
-    background-color: #0B0C0E;
+    background-color: #16181C;
 }
 
 html[data-theme="black"],

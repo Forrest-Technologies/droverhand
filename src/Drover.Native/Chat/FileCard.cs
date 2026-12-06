@@ -45,7 +45,7 @@ public sealed class FileCard : Grid
 
     private readonly TextBlock name = Styles.Text(null);
 
-    private readonly TextBlock facts = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock facts = Styles.Text(null, "DvTextCaption");
 
     private readonly FlowPanel deviceActions = new() { Gap = Tokens.Number("DvSpace1"), VerticalAlignment = VerticalAlignment.Center };
 

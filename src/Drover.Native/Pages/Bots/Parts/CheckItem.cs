@@ -68,7 +68,7 @@ public sealed class CheckItem : CheckBox
             Resources[$"CheckBoxCheckBackgroundStrokeChecked{state}"] = ember;
             Resources[$"CheckBoxCheckGlyphForegroundChecked{state}"] = Tokens.Brush(this, "DvOnAccent");
             Resources[$"CheckBoxCheckBackgroundFillUnchecked{state}"] = Tokens.Brush(this, "DvBg0");
-            Resources[$"CheckBoxCheckBackgroundStrokeUnchecked{state}"] = Tokens.Brush(this, "DvText3");
+            Resources[$"CheckBoxCheckBackgroundStrokeUnchecked{state}"] = Tokens.Brush(this, "DvEdge");
             Resources[$"CheckBoxForegroundUnchecked{state}"] = Tokens.Brush(this, "DvText");
             Resources[$"CheckBoxForegroundChecked{state}"] = Tokens.Brush(this, "DvText");
             Resources[$"CheckBoxBackgroundUnchecked{state}"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);

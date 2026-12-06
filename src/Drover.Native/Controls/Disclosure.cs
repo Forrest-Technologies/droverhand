@@ -17,7 +17,7 @@ public sealed class Disclosure : Grid
 
     private readonly ContentPresenter status = new() { VerticalAlignment = VerticalAlignment.Center };
 
-    private readonly TextBlock summary = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock summary = Styles.Text(null, "DvTextCaption");
 
     private readonly Icon mark = new() { VerticalAlignment = VerticalAlignment.Center };
 
@@ -127,7 +127,7 @@ public sealed class Disclosure : Grid
     }
 
     // The edge's color when nothing marks it.
-    private string Resting => Open ? "DvText3" : "DvLine";
+    private string Resting => Open ? "DvEdge" : "DvLine";
 
     /// <summary>Whether the section is open. It can be bound both ways.</summary>
     public bool Open

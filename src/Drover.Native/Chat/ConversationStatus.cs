@@ -144,7 +144,7 @@ public sealed class ConversationStatus : Border
 
     private static TextBlock Text() => new()
     {
-        FontFamily = Tokens.FontMono,
+        FontFamily = Tokens.FontUi,
         FontSize = Tokens.Number("DvText12"),
         TextWrapping = TextWrapping.NoWrap,
         TextTrimming = TextTrimming.CharacterEllipsis,
@@ -198,7 +198,7 @@ public sealed class ConversationStatus : Border
         Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         modelButton.Visibility = canPick ? Visibility.Visible : Visibility.Collapsed;
         current.Visibility = canPick ? Visibility.Collapsed : Visibility.Visible;
-        current.Text = name ?? string.Empty;
+        current.Text = name is null ? string.Empty : Short(name);
         ToolTipService.SetToolTip(current, name);
         if (canPick)
         {
@@ -223,7 +223,7 @@ public sealed class ConversationStatus : Border
         var label = shown.ChipLabel.Length > 0 ? shown.ChipLabel : FallbackChip;
         var dot = label.LastIndexOf(EffortSeparator, StringComparison.Ordinal);
         var (words, effort) = dot > 0 ? (label[..dot], label[dot..]) : (label, string.Empty);
-        modelWords.Text = words;
+        modelWords.Text = Short(words);
         modelEffort.Text = effort;
         modelEffort.Visibility = effort.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         modelButton.IsEnabled = !shown.ChoosingModel;
@@ -235,6 +235,14 @@ public sealed class ConversationStatus : Border
                 : $"{ComposerViewModel.ModelLabel}: {words}, reasoning effort {effort[EffortSeparator.Length..]}");
         ToolTipService.SetToolTip(modelButton, label);
         FitName();
+    }
+
+    // A model named by a path (maker, then model) shows the model alone on this one line. The tooltip and the
+    // accessible name keep the whole name, and so does the picker.
+    private static string Short(string name)
+    {
+        var slash = name.LastIndexOf('/');
+        return slash >= 0 && slash < name.Length - 1 ? name[(slash + 1)..] : name;
     }
 
     private void PaintFigures(IEnumerable<StatusPart> parts, ReplyUsageViewModel? usage)

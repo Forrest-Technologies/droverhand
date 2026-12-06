@@ -26,7 +26,7 @@ public sealed class CallSurface : Grid
 
     private readonly TextBlock word = Styles.Text(null, "DvTextH3");
 
-    private readonly TextBlock clock = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock clock = Styles.Text(null, "DvTextCaption");
 
     private readonly StackPanel state = new() { VerticalAlignment = VerticalAlignment.Center };
 

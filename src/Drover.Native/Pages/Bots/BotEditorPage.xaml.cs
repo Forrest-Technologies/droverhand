@@ -312,7 +312,7 @@ public sealed partial class BotEditorPage : Screen
     private Facet SaveBar()
     {
         saveBar.Role = FacetRole.Frame;
-        saveBar.WhenShownOrRethemed(() => (saveBar.Edge, saveBar.Fill) = (Tokens.Brush(saveBar, "DvText3"), Tokens.Brush(saveBar, "DvBg2")));
+        saveBar.WhenShownOrRethemed(() => (saveBar.Edge, saveBar.Fill) = (Tokens.Brush(saveBar, "DvLine"), Tokens.Brush(saveBar, "DvBg2")));
         AutomationProperties.SetAccessibilityView(saveWords, AccessibilityView.Raw);
         saveState.Children.Add(saveProblem);
         saveState.Children.Add(saveWords);

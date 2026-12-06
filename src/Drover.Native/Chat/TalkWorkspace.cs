@@ -101,9 +101,9 @@ internal sealed class TalkWorkspace : Grid
 
     private readonly IconLink railUp = new();
 
-    private readonly TextBlock railBot = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock railBot = Styles.Text(null, "DvTextCaption");
 
-    private readonly TextBlock railSlash = Styles.Text("/", "DvTextMono");
+    private readonly TextBlock railSlash = Styles.Text("/", "DvTextCaption");
 
     private readonly Menu sideActions = new()
     {
@@ -114,7 +114,11 @@ internal sealed class TalkWorkspace : Grid
         Visibility = Visibility.Collapsed,
     };
 
-    private readonly MenuItem deleteSideChatItem = new() { Content = "Delete side chat", OpensFlyout = true };
+    private readonly MenuItem deleteSideChatItem = MenuItem.Marked(IconName.Remove, "Delete side chat", removes: true, opensFlyout: true);
+
+    // The bot has one screen, whichever conversation it works in, so a side chat offers the same way to it the main
+    // conversation does, under the same name.
+    private readonly MenuItem sideScreenItem = MenuItem.Marked(IconName.Screen, "Screen");
 
     private readonly Dialog deleteSideChatDialog;
 
@@ -388,6 +392,13 @@ internal sealed class TalkWorkspace : Grid
         sideActions.Items.Add(SaveItem(ConversationSaver.MarkdownLabel, ExportFormats.Markdown, side: true));
         sideActions.Items.Add(SaveItem(ConversationSaver.JsonLabel, ExportFormats.Json, side: true));
         deleteSideChatItem.Selected += (_, _) => model.AskToDeleteOpenSideChat();
+        sideScreenItem.Selected += (_, _) =>
+        {
+            if (model.Shown is { } shown)
+            {
+                model.OpenSide(Addresses.Screen(shown.Id));
+            }
+        };
 
         var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -535,6 +546,15 @@ internal sealed class TalkWorkspace : Grid
     {
         sideActions.Visibility = Shown(model.Side is SideView.Chat && model.SidePane?.ThreadId is not null);
         var callUsesSideChat = call.InCall && call.ThreadId == model.SidePane?.ThreadId;
+        if (model.OffersScreen && !sideActions.Items.Contains(sideScreenItem))
+        {
+            sideActions.Items.Insert(0, sideScreenItem);
+        }
+        else if (!model.OffersScreen)
+        {
+            sideActions.Items.Remove(sideScreenItem);
+        }
+
         if (model.CanDeleteOpenSideChat && !callUsesSideChat && !sideActions.Items.Contains(deleteSideChatItem))
         {
             sideActions.Items.Add(deleteSideChatItem);
@@ -685,17 +705,17 @@ internal sealed class TalkWorkspace : Grid
             return;
         }
 
-        (string Label, string Address, Func<SideView?, bool> IsOpen)[] wanted =
+        (IconName Mark, string Label, string Address, Func<SideView?, bool> IsOpen)[] wanted =
         [
-            ("Activity", Addresses.Activity(shown.Id), side => side is SideView.Activity),
-            ("Summary", Addresses.Summary(shown.Id), side => side is SideView.Summary),
-            ("Memory", Addresses.Memory(shown.Id), side => side is SideView.Memory),
-            ("Initiative", Addresses.Initiative(shown.Id), _ => false),
+            (IconName.Tool, "Activity", Addresses.Activity(shown.Id), side => side is SideView.Activity),
+            (IconName.File, "Summary", Addresses.Summary(shown.Id), side => side is SideView.Summary),
+            (IconName.Memory, "Memory", Addresses.Memory(shown.Id), side => side is SideView.Memory),
+            (IconName.Thought, "Initiative", Addresses.Initiative(shown.Id), _ => false),
             .. model.OffersScreen
-                ? [("Screen", Addresses.Screen(shown.Id), side => side is SideView.Screen)]
-                : Array.Empty<(string, string, Func<SideView?, bool>)>(),
-            ("Files", Addresses.Files(shown.Id), side => side is SideView.Files),
-            (model.SideChatsLabel, Addresses.SideChats(shown.Id), side => side is SideView.List or SideView.New or SideView.Chat),
+                ? [(IconName.Screen, "Screen", Addresses.Screen(shown.Id), side => side is SideView.Screen)]
+                : Array.Empty<(IconName, string, string, Func<SideView?, bool>)>(),
+            (IconName.Attach, "Files", Addresses.Files(shown.Id), side => side is SideView.Files),
+            (IconName.SideChats, model.SideChatsLabel, Addresses.SideChats(shown.Id), side => side is SideView.List or SideView.New or SideView.Chat),
         ];
 
         // A different bot gets a menu of its own, which asks afresh whether that bot may notify the person.
@@ -709,7 +729,7 @@ internal sealed class TalkWorkspace : Grid
 
         (menuBot, menuItems) = (shown.Id, items);
         menuWays.Clear();
-        menuWays.AddRange(wanted.Select(way => (way.IsOpen, Item(way.Label, way.Address))));
+        menuWays.AddRange(wanted.Select(way => (way.IsOpen, Item(way.Mark, way.Label, way.Address))));
         menu.Items =
         [
             .. menuWays.Select(way => way.Item),
@@ -728,9 +748,9 @@ internal sealed class TalkWorkspace : Grid
         }
     }
 
-    private MenuItem Item(string label, string address)
+    private MenuItem Item(IconName mark, string label, string address)
     {
-        var item = new MenuItem { Content = label };
+        var item = MenuItem.Marked(mark, label);
         item.Selected += (_, _) => model.OpenSide(address);
         return item;
     }
@@ -746,7 +766,7 @@ internal sealed class TalkWorkspace : Grid
 
     private MenuItem SaveItem(string label, string format, bool side = false)
     {
-        var item = new MenuItem { Content = label };
+        var item = MenuItem.Marked(IconName.Download, label);
         item.Selected += async (_, _) =>
             await saver.Save((side ? model.SidePane : model.MainPane)?.ThreadId, format, PlatformFiles.SaveText);
         return item;

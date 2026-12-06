@@ -109,7 +109,7 @@ public sealed class ChatEntry : ContentControl
 
     private readonly Avatar head = new() { Size = 48 };
 
-    private readonly TextBlock name = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock name = Styles.Text(null, "DvTextCaption");
 
 
     private readonly Link run = new() { Text = "Show activity", MinHeight = Targets.Minimum };
@@ -799,7 +799,7 @@ public sealed class ChatEntry : ContentControl
 
             foreach (var action in actions)
             {
-                var item = new MenuItem { Content = ChatRows.ActionLabel(action, message), HorizontalContentAlignment = HorizontalAlignment.Left };
+                var item = MenuItem.Marked(ActionMark(action), ChatRows.ActionLabel(action, message), action is MessageAction.Delete);
                 item.Selected += async (_, _) => await Choose(action);
                 more.Items.Add(item);
             }
@@ -913,6 +913,15 @@ public sealed class ChatEntry : ContentControl
 
         press.Handled = true;
     }
+
+    private static IconName ActionMark(MessageAction action) => action switch
+    {
+        MessageAction.Reply => IconName.Conversation,
+        MessageAction.Copy => IconName.Copy,
+        MessageAction.EditText or MessageAction.EditResend => IconName.Edit,
+        MessageAction.AnotherReply => IconName.Regenerate,
+        _ => IconName.Remove,
+    };
 
     private bool OpenMenu(Windows.Foundation.Point? place)
     {

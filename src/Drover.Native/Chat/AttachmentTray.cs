@@ -78,7 +78,7 @@ public sealed class AttachmentTray : StackPanel
         name.TextWrapping = TextWrapping.NoWrap;
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
-        var status = Styles.Text(null, "DvTextMono");
+        var status = Styles.Text(null, "DvTextCaption");
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(name);
         words.Children.Add(status);

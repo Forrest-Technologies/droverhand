@@ -25,7 +25,7 @@ internal sealed partial class DialogSurface
 
     private readonly TextBlock title = Styles.Text(null, "DvTextH3");
 
-    private readonly PlainButton close = new() { Content = "Close", Line = "DvText3" };
+    private readonly PlainButton close = new() { Content = "Close", Line = "DvEdge" };
 
     private readonly Border header = new();
 

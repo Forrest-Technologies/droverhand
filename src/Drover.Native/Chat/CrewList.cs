@@ -197,7 +197,7 @@ public sealed class CrewList : Grid
 
         private readonly AttentionNote attention = new();
 
-        private readonly TextBlock paused = Styles.Text("Paused", "DvTextMono");
+        private readonly TextBlock paused = Styles.Text("Paused", "DvTextCaption");
 
         private readonly Grid wires = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left };
 

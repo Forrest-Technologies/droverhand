@@ -25,6 +25,29 @@ public sealed class MenuItem : PlainButton
 
     #endregion
 
+    #region Public Methods
+
+    /// <summary>
+    /// An item with a mark before its words, so a list of actions can be told apart at a glance. An action that
+    /// removes something is in the color of danger, and its words still say what it removes.
+    /// </summary>
+    public static MenuItem Marked(IconName icon, string label, bool removes = false, bool opensFlyout = false)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace3") };
+        content.Children.Add(new Icon { NameOfIcon = icon, VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        var item = new MenuItem { Content = content, HorizontalContentAlignment = HorizontalAlignment.Left, OpensFlyout = opensFlyout };
+        if (removes)
+        {
+            (item.Ink, item.HoverInk) = ("DvDanger", "DvDanger");
+        }
+
+        AutomationProperties.SetName(item, label);
+        return item;
+    }
+
+    #endregion
+
     #region Private Methods
 
     internal void RaiseSelected() => Selected?.Invoke(this, EventArgs.Empty);

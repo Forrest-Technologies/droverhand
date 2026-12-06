@@ -186,7 +186,7 @@ public sealed class TextArea : StackPanel
     private void Paint()
     {
         frame.Fill = Tokens.Brush(this, "DvBg0");
-        frame.Edge = Tokens.Brush(this, focused ? "DvEmber" : "DvText3");
+        frame.Edge = Tokens.Brush(this, focused ? "DvEmber" : "DvEdge");
         frame.Ring = focused ? Tokens.Brush(this, "DvEmber") : null;
         input.Foreground = Tokens.Brush(this, Disabled ? "DvText3" : "DvText");
         placeholder.Foreground = Tokens.Brush(this, "DvText3");

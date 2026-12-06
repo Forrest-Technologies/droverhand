@@ -13,7 +13,7 @@ public sealed class SummaryPanel : Grid
 
     private readonly TextBlock hint = Styles.Text(null, "DvTextSecondary");
 
-    private readonly TextBlock facts = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock facts = Styles.Text(null, "DvTextCaption");
 
     private readonly StatusNote stays = new();
 

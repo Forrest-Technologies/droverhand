@@ -120,10 +120,10 @@ public sealed class ThemeAccentTests
     }
 
     [Theory]
-    [InlineData("\"control\": 10,\n      \"card\": 18", "\"control\": 7,\n      \"card\": 18", "shape.radius.control")]
-    [InlineData("\"control\": 10,\n      \"card\": 18", "\"control\": 23,\n      \"card\": 18", "shape.radius.control")]
-    [InlineData("\"card\": 18", "\"card\": 25", "shape.radius.card")]
-    [InlineData("\"sheet\": 24", "\"sheet\": 29", "shape.radius.sheet")]
+    [InlineData("\"control\": 8,\n      \"card\": 14", "\"control\": 7,\n      \"card\": 14", "shape.radius.control")]
+    [InlineData("\"control\": 8,\n      \"card\": 14", "\"control\": 23,\n      \"card\": 14", "shape.radius.control")]
+    [InlineData("\"card\": 14", "\"card\": 25", "shape.radius.card")]
+    [InlineData("\"sheet\": 20", "\"sheet\": 29", "shape.radius.sheet")]
     [InlineData("\"control\": 0,\n      \"frame\": 0", "\"control\": 4,\n      \"frame\": 0", "shape.cut.control")]
     [InlineData("\"registration\": false", "\"registration\": true", "shape.registration")]
     public void A_rounded_theme_outside_its_bounds_is_refused(string from, string to, string names)
@@ -176,9 +176,9 @@ public sealed class ThemeAccentTests
         var text = File.ReadAllText(Path.Combine(Repository.ThemeFolder, "front-office.json"));
 
         ThemeFileReader.Read(text, "front-office").Shape.Should().BeEquivalentTo(
-            new ThemeShape(CornerLanguage.Rounded, new(0, 0), false, 10, 18, 24, 1, 1.75));
+            new ThemeShape(CornerLanguage.Rounded, new(0, 0), false, 8, 14, 20, 1, 1.75));
         ThemeGates.CheckFile(text.Replace("\"rounded\"", "\"square\""), "front-office")
-            .Should().Contain(failure => failure.Gate == ThemeGate.Bounds && failure.What.Contains("shape.radius.control"));
+            .Should().Contain(failure => failure.Gate == ThemeGate.Bounds && failure.What.Contains("shape.radius.card"));
         ThemeGates.CheckFile(text.Replace("\"bubbles\"", "\"cards\""), "front-office")
             .Should().Contain(failure => failure.Gate == ThemeGate.Bounds && failure.What.Contains("surfaces.conversation"));
     }

@@ -58,7 +58,7 @@ public sealed partial class MeetBotPage : Screen
             var result = new StackPanel { Spacing = Tokens.Number("DvSpace4") };
             result.Children.Add(new Avatar { BotName = bot.Name, Hue = BotIdentity.Hue(bot.Id), Size = (int)Tokens.Number("DvAvatar96") });
             result.Children.Add(Styles.Text(bot.Name, "DvTextH2"));
-            result.Children.Add(Styles.Text(bot.Model, "DvTextMono"));
+            result.Children.Add(Styles.Text(bot.Model, "DvTextCaption"));
             result.Children.Add(Styles.Text($"{bot.Name} is ready. It is at the top of your crew. Bots it makes, and bots you add, work beneath it."));
             result.Children.Add(new Link { Text = $"Talk to {bot.Name}", Address = Addresses.Talk(bot.Id) });
             return result;

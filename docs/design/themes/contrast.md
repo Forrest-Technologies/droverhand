@@ -11,20 +11,20 @@ it one level down. A person's bubble is the card surface, or a tint of `ember` w
 
 | Mode | Foreground | On | Lowest | Where | Needs |
 | --- | --- | --- | --- | --- | --- |
-| dark | `text` | every surface | 12.74 | `bg-3` | 4.5 |
-| dark | `text-2` | every surface | 7.60 | `bg-3` | 4.5 |
-| dark | `text-3` | every surface | 4.66 | `bg-3` | 4.5 |
-| dark | `ember` | every surface | 6.11 | `bg-3` | 4.5 |
-| dark | `ion` | every surface | 8.80 | `bg-3` | 4.5 |
-| dark | `violet` | every surface | 6.58 | `bg-3` | 4.5 |
-| dark | `ok` | every surface | 7.82 | `bg-3` | 4.5 |
-| dark | `warn` | every surface | 8.45 | `bg-3` | 4.5 |
-| dark | `danger` | every surface | 5.59 | `bg-3` | 4.5 |
-| dark | `hue-0 to hue-11` | every surface | 7.06 | `bg-3` | 4.5 |
-| dark | `control edge (text-3)` | every surface | 4.66 | `bg-3` | 3 |
-| dark | `on-accent` | ember | 8.09 | `ember` | 4.5 |
-| dark | `text` | a person's bubble | 9.71 | `#4D352D` | 4.5 |
-| dark | `text-2` | a person's bubble | 5.79 | `#4D352D` | 4.5 |
+| dark | `text` | every surface | 10.94 | `bg-3` | 4.5 |
+| dark | `text-2` | every surface | 6.53 | `bg-3` | 4.5 |
+| dark | `text-3` | every surface | 4.95 | `bg-3` | 4.5 |
+| dark | `ember` | every surface | 5.25 | `bg-3` | 4.5 |
+| dark | `ion` | every surface | 7.56 | `bg-3` | 4.5 |
+| dark | `violet` | every surface | 5.65 | `bg-3` | 4.5 |
+| dark | `ok` | every surface | 6.72 | `bg-3` | 4.5 |
+| dark | `warn` | every surface | 7.26 | `bg-3` | 4.5 |
+| dark | `danger` | every surface | 4.80 | `bg-3` | 4.5 |
+| dark | `hue-0 to hue-11` | every surface | 6.06 | `bg-3` | 4.5 |
+| dark | `control edge (text-3)` | every surface | 4.95 | `bg-3` | 3 |
+| dark | `on-accent` | ember | 7.35 | `ember` | 4.5 |
+| dark | `text` | a person's bubble | 8.49 | `#553E37` | 4.5 |
+| dark | `text-2` | a person's bubble | 5.07 | `#553E37` | 4.5 |
 | dark | `visor` | every head | 3.17 | `head-0` | 3 |
 | dark | `visor-lit` | every head | 3.42 | `head-6` | 3 |
 | dark | `visor-failed` | every head | 3.50 | `head-6` | 3 |
@@ -45,20 +45,20 @@ it one level down. A person's bubble is the card surface, or a tint of `ember` w
 | light | `visor` | every head | 3.17 | `head-0` | 3 |
 | light | `visor-lit` | every head | 3.42 | `head-6` | 3 |
 | light | `visor-failed` | every head | 3.50 | `head-6` | 3 |
-| black | `text` | every surface | 14.54 | `bg-3` | 4.5 |
-| black | `text-2` | every surface | 8.67 | `bg-3` | 4.5 |
-| black | `text-3` | every surface | 5.32 | `bg-3` | 4.5 |
-| black | `ember` | every surface | 6.98 | `bg-3` | 4.5 |
-| black | `ion` | every surface | 10.05 | `bg-3` | 4.5 |
-| black | `violet` | every surface | 7.50 | `bg-3` | 4.5 |
-| black | `ok` | every surface | 8.92 | `bg-3` | 4.5 |
-| black | `warn` | every surface | 9.64 | `bg-3` | 4.5 |
-| black | `danger` | every surface | 6.38 | `bg-3` | 4.5 |
-| black | `hue-0 to hue-11` | every surface | 8.06 | `bg-3` | 4.5 |
-| black | `control edge (text-3)` | every surface | 5.32 | `bg-3` | 3 |
-| black | `on-accent` | ember | 8.09 | `ember` | 4.5 |
-| black | `text` | a person's bubble | 10.67 | `#462F26` | 4.5 |
-| black | `text-2` | a person's bubble | 6.37 | `#462F26` | 4.5 |
+| black | `text` | every surface | 12.76 | `bg-3` | 4.5 |
+| black | `text-2` | every surface | 7.61 | `bg-3` | 4.5 |
+| black | `text-3` | every surface | 5.77 | `bg-3` | 4.5 |
+| black | `ember` | every surface | 6.12 | `bg-3` | 4.5 |
+| black | `ion` | every surface | 8.82 | `bg-3` | 4.5 |
+| black | `violet` | every surface | 6.59 | `bg-3` | 4.5 |
+| black | `ok` | every surface | 7.83 | `bg-3` | 4.5 |
+| black | `warn` | every surface | 8.46 | `bg-3` | 4.5 |
+| black | `danger` | every surface | 5.60 | `bg-3` | 4.5 |
+| black | `hue-0 to hue-11` | every surface | 7.07 | `bg-3` | 4.5 |
+| black | `control edge (text-3)` | every surface | 5.77 | `bg-3` | 3 |
+| black | `on-accent` | ember | 7.35 | `ember` | 4.5 |
+| black | `text` | a person's bubble | 9.18 | `#503931` | 4.5 |
+| black | `text-2` | a person's bubble | 5.48 | `#503931` | 4.5 |
 | black | `visor` | every head | 3.17 | `head-0` | 3 |
 | black | `visor-lit` | every head | 3.42 | `head-6` | 3 |
 | black | `visor-failed` | every head | 3.50 | `head-6` | 3 |

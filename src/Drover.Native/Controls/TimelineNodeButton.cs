@@ -13,7 +13,7 @@ internal sealed class TimelineNodeButton : Pressable
 
     private readonly TextBlock label = Styles.Text(null);
 
-    private readonly TextBlock summary = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock summary = Styles.Text(null, "DvTextCaption");
 
     private readonly Badge state = new() { Wraps = true };
 
