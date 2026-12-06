@@ -163,6 +163,23 @@ public sealed class PolicyServiceTests(PostgresServer postgres) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_space_and_bot_limit_are_narrowed_by_an_operator_set_ceiling()
+    {
+        await using var provider = Build(DeploymentPolicy.SelfHosted with { MaxStepsPerRun = 100 });
+        await using var scope = provider.CreateAsyncScope();
+        var policies = scope.ServiceProvider.GetRequiredService<PolicyService>();
+
+        policies.Runs(new SpaceSettings()).MaxSteps.Should().Be(100, "the operator's ceiling is the space's own default");
+        policies.Runs(new SpaceSettings { MaxStepsPerRun = 5000 }).MaxSteps.Should().Be(100, "a space cannot raise the operator's ceiling");
+        policies.Runs(new SpaceSettings { MaxStepsPerRun = 8 }).MaxSteps.Should().Be(8, "a lower space value is kept");
+
+        var ceilings = policies.Runs(new SpaceSettings());
+        ceilings.NarrowedBy(new RunLimits()).MaxSteps.Should().Be(100, "a bot with no limit of its own gets the ceiling");
+        ceilings.NarrowedBy(new RunLimits { MaxSteps = 5000 }).MaxSteps.Should().Be(100, "a bot cannot raise the ceiling");
+        ceilings.NarrowedBy(new RunLimits { MaxSteps = 4 }).MaxSteps.Should().Be(4, "a lower bot value is kept");
+    }
+
+    [Fact]
     public async Task A_space_can_only_lower_the_unmetered_model_call_bound()
     {
         await using var provider = Build(DeploymentPolicy.SelfHosted);
