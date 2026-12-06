@@ -1,0 +1,36 @@
+# Fails a pull request into develop whose body names no issue. Runs when the body is
+# edited, so it is its own workflow: the main checks should not rerun for a body edit.
+# It checks out nothing and runs no code from the pull request.
+name: pr-body
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches: [develop]
+
+permissions: {}
+
+concurrency:
+  group: pr-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  keyword:
+    name: Pull request names its issue
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    env:
+      PR_BODY: ${{ github.event.pull_request.body }}
+    steps:
+      - name: Require Closes or Part of
+        shell: bash
+        run: |
+          set -euo pipefail
+          body="$(printf '%s' "${PR_BODY:-}" | perl -0pe 's/<!--.*?-->//gs')"
+          if printf '%s\n' "$body" | grep -iEq '^[[:space:]]*(closes|part of)[[:space:]]+#[0-9]+'; then
+            exit 0
+          fi
+          echo "::error title=No issue named::Start the body with 'Closes #n' when every acceptance criterion of the issue is met. Otherwise write 'Part of #n' and list under it the criteria this change does not meet."
+          exit 1
