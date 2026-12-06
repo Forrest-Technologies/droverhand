@@ -18,9 +18,17 @@ namespace Drover.Engine.Sandboxes;
 /// idempotency key without making one. The row is first retired, due at once, so a creation still finishing records
 /// its provider id on it; the next pass destroys whatever that id names, or marks the row destroyed when there is
 /// none.</item>
+/// <item>A retired sandbox another provider made is marked destroyed without asking any provider, since its id means
+/// nothing to this one, and counted on <see cref="SandboxAvailability.LeftAtPreviousProvider"/> for the status
+/// page.</item>
 /// </list>
 /// </remarks>
-public sealed class SandboxSweep(RunScopes scopes, ISandboxProvider provider, TimeProvider time, ILogger<SandboxSweep> logger)
+public sealed class SandboxSweep(
+    RunScopes scopes,
+    ISandboxProvider provider,
+    SandboxAvailability availability,
+    TimeProvider time,
+    ILogger<SandboxSweep> logger)
 {
     #region Constants
 
@@ -83,6 +91,7 @@ public sealed class SandboxSweep(RunScopes scopes, ISandboxProvider provider, Ti
         return row switch
         {
             { State: SandboxState.Creating } => await TakeOutOfUse(tenant, row, now, cancellationToken),
+            { State: SandboxState.Retiring } when IsForeign(row) => await LeaveAtPreviousProvider(tenant, row, cancellationToken),
             { State: SandboxState.Retiring } when row.RetireAfter <= now => await Destroy(tenant, row, now, cancellationToken),
             { State: SandboxState.Retiring } when row.ExpiresAt > now => await Pause(tenant, row, now, cancellationToken),
             _ => false,
@@ -104,6 +113,32 @@ public sealed class SandboxSweep(RunScopes scopes, ISandboxProvider provider, Ti
         }
 
         return changed;
+    }
+
+    /// <summary>
+    /// A retired sandbox another provider made: marked destroyed with its token deleted, and no provider asked, then
+    /// counted, because the previous provider may still hold it.
+    /// </summary>
+    private async Task<bool> LeaveAtPreviousProvider(RunTenant tenant, Sandbox found, CancellationToken cancellationToken)
+    {
+        if (!await Forget(tenant, found.Id, cancellationToken))
+        {
+            return false;
+        }
+
+        // A row that never got a provider id, such as an interrupted creation, left nothing at any provider.
+        if (found.ProviderSandboxId.Length == 0)
+        {
+            return true;
+        }
+
+        availability.CountLeftAtPreviousProvider();
+        logger.LogWarning(
+            "Retired sandbox {SandboxId} of bot {BotId} was made by provider {Kind}, which this server no longer uses; it was taken out of use",
+            found.Id,
+            found.OwnerBotId,
+            found.Provider);
+        return true;
     }
 
     /// <summary>Destroys the sandbox at the provider, then deletes its token and marks the row destroyed.</summary>
@@ -198,6 +233,9 @@ public sealed class SandboxSweep(RunScopes scopes, ISandboxProvider provider, Ti
                 return true;
             },
             cancellationToken);
+
+    /// <summary>Whether another provider made this sandbox. Its id is never sent to this server's provider.</summary>
+    private bool IsForeign(Sandbox sandbox) => !string.Equals(sandbox.Provider, provider.Kind, StringComparison.Ordinal);
 
     /// <summary>A handle for the provider's control plane. Pausing and destroying need no access token, so it has none.</summary>
     private static SandboxHandle HandleOf(Sandbox sandbox) =>

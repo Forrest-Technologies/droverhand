@@ -225,12 +225,57 @@ public sealed class ConfiguredSandboxStatusApiTests(PostgresServer postgres) : S
         row.Summary.Should().Contain("Configured").And.NotContain("E2B").And.NotContain("e2b").And.NotContain(key);
     }
 
+    [Fact]
+    public async Task The_sandbox_row_counts_sandboxes_left_at_a_previous_provider()
+    {
+        var (client, session, _) = await SetUpFirstAccount();
+        await SeedSandboxOfAnotherProvider(session.Spaces[0].Id, session.UserId);
+
+        await Services.GetRequiredService<SandboxSweep>().Sweep(Token);
+        var response = await client.Get($"/api/spaces/{session.Spaces[0].Id}/status");
+        var row = (await response.Content.ReadFromJsonAsync<StatusReport>(Token))!.Rows.Single(found => found.Name == "Sandboxes");
+
+        row.State.Should().Be("warning");
+        row.Summary.Should().Be(
+            "Configured. 1 sandbox made by a provider this server no longer uses was taken out of use. It may still exist at that provider: remove it there.");
+        row.Summary.Should().NotContain("previous").And.NotContain("e2b").And.NotContain(key);
+    }
+
     #endregion
 
     #region Overrides
 
     protected override IReadOnlyDictionary<string, string?> Settings =>
         new Dictionary<string, string?>(base.Settings) { [SandboxServiceExtensions.KeySetting] = key };
+
+    #endregion
+
+    #region Private Methods
+
+    /// <summary>A removed bot's retired sandbox, made by a provider this server no longer uses.</summary>
+    private async Task SeedSandboxOfAnotherProvider(Guid spaceId, Guid userId)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var provider = scope.ServiceProvider;
+        provider.GetRequiredService<TenantContext>().Set(spaceId, userId);
+        await using var work = await provider.GetRequiredService<TenantScope>().Begin(Token);
+        var db = provider.GetRequiredService<DroverDbContext>();
+        var connection = new ModelConnection { SpaceId = spaceId, Name = "Model", Kind = "openai-compatible", BaseUrl = "https://models.example.test/v1" };
+        var bot = new Bot { SpaceId = spaceId, Name = "Left", Handle = "left", ModelConnectionId = connection.Id, Model = "sample", Status = BotStatus.Removed };
+        db.ModelConnections.Add(connection);
+        db.Bots.Add(bot);
+        db.Sandboxes.Add(new Sandbox
+        {
+            SpaceId = spaceId,
+            OwnerBotId = bot.Id,
+            Provider = "previous",
+            ProviderSandboxId = "previous-sandbox-1",
+            State = SandboxState.Retiring,
+            RetireAfter = Time.GetUtcNow().AddDays(7),
+            ExpiresAt = Time.GetUtcNow().AddMinutes(10),
+        });
+        await work.Commit(Token);
+    }
 
     #endregion
 }

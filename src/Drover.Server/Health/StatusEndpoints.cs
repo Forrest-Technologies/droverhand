@@ -179,6 +179,12 @@ public static class StatusEndpoints
     /// <summary>Whether bots can have sandboxes here. Only that: never which provider, and never anything of its key.</summary>
     private static StatusRow Sandboxes(SandboxAvailability sandboxes)
     {
+        if (sandboxes is { IsConfigured: true, LeftAtPreviousProvider: > 0 and var left })
+        {
+            return Row(Server, "Sandboxes", Warning,
+                $"Configured. {left} {(left == 1 ? "sandbox" : "sandboxes")} made by a provider this server no longer uses {(left == 1 ? "was" : "were")} taken out of use. {(left == 1 ? "It" : "They")} may still exist at that provider: remove {(left == 1 ? "it" : "them")} there.");
+        }
+
         if (sandboxes.IsConfigured)
         {
             return Row(Server, "Sandboxes", Ok, "Configured. Bots given a sandbox can run code in it.");

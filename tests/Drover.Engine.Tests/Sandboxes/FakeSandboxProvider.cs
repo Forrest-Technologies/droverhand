@@ -50,6 +50,9 @@ public sealed class FakeSandboxProvider : ISandboxProvider
 
     public ConcurrentQueue<SandboxHandle> Destroys { get; } = new();
 
+    /// <summary>Every provider sandbox id any call named, in order, including ids this provider never made.</summary>
+    public ConcurrentQueue<string> Named { get; } = new();
+
     /// <summary>The provider ids whose destruction fails, as when the provider is down.</summary>
     public ConcurrentDictionary<string, bool> FailingDestroys { get; } = new(StringComparer.Ordinal);
 
@@ -145,10 +148,13 @@ public sealed class FakeSandboxProvider : ISandboxProvider
         }
     }
 
-    public Task<SandboxInfo> Describe(SandboxHandle sandbox, CancellationToken cancellationToken) =>
-        Task.FromResult(sandboxes.TryGetValue(sandbox.ProviderSandboxId, out var found) && found.State is not ProviderSandboxState.Gone
+    public Task<SandboxInfo> Describe(SandboxHandle sandbox, CancellationToken cancellationToken)
+    {
+        Named.Enqueue(sandbox.ProviderSandboxId);
+        return Task.FromResult(sandboxes.TryGetValue(sandbox.ProviderSandboxId, out var found) && found.State is not ProviderSandboxState.Gone
             ? new SandboxInfo(found.State, new Dictionary<string, string>(), null)
             : new SandboxInfo(ProviderSandboxState.Gone, new Dictionary<string, string>(), null));
+    }
 
     public Task KeepAlive(SandboxHandle sandbox, TimeSpan idle, CancellationToken cancellationToken)
     {
@@ -193,6 +199,7 @@ public sealed class FakeSandboxProvider : ISandboxProvider
 
     public Task Destroy(SandboxHandle sandbox, CancellationToken cancellationToken)
     {
+        Named.Enqueue(sandbox.ProviderSandboxId);
         Destroys.Enqueue(sandbox);
 
         if (FailingDestroys.ContainsKey(sandbox.ProviderSandboxId))
@@ -280,6 +287,8 @@ public sealed class FakeSandboxProvider : ISandboxProvider
     /// <summary>The provider's record, checked against the handle as a real adapter checks its metadata.</summary>
     private FakeSandbox Check(SandboxHandle sandbox)
     {
+        Named.Enqueue(sandbox.ProviderSandboxId);
+
         if (!sandboxes.TryGetValue(sandbox.ProviderSandboxId, out var found) || found.State is ProviderSandboxState.Gone)
         {
             throw new SandboxProviderException(SandboxFailure.NotFound, "The sandbox does not exist.");

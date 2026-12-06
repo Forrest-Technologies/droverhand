@@ -87,6 +87,7 @@ public sealed class SandboxSweepLiveTests(PostgresServer postgres)
         new SandboxSweep(
                 host.Services.GetRequiredService<RunScopes>(),
                 host.Services.GetRequiredService<ISandboxProvider>(),
+                host.Services.GetRequiredService<SandboxAvailability>(),
                 new LaterTime(later),
                 host.Services.GetRequiredService<ILogger<SandboxSweep>>())
             .Sweep(RunWorld.Token);

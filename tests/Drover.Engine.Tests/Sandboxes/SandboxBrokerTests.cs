@@ -1289,6 +1289,101 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
     #endregion
 
+    #region A Previous Provider
+
+    [Fact]
+    public async Task A_sandbox_made_by_another_provider_is_replaced_on_next_use_without_calling_the_provider()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var host = world.StartHost();
+        var broker = host.Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, world.BotId), null, "/home/user/notes.txt", "left behind", RunWorld.Token);
+        var old = await MadeByAnotherProvider(world);
+        provider.Named.Clear();
+
+        var result = await broker.Run(Call(world, world.BotId), null, "ls", null, null, RunWorld.Token);
+
+        result.ExitCode.Should().Be(0);
+        result.NewSandbox.Should().BeTrue("the person and the model are told the old sandbox and its files are gone");
+        provider.Created.Should().Be(2);
+        provider.Named.Should().NotContain(old.ProviderSandboxId, "this provider may hold a sandbox of its own with that id");
+        var rows = await world.Read(db => db.Sandboxes.AsNoTracking().OrderBy(sandbox => sandbox.Id).ToListAsync(RunWorld.Token));
+        rows.Select(sandbox => (sandbox.Provider, sandbox.State)).Should().Equal(
+            ("previous", SandboxState.Destroyed),
+            ("fake", SandboxState.Running));
+        rows[0].AccessSecretId.Should().BeNull();
+        (await world.Read(db => db.Secrets.AnyAsync(secret => secret.Id == old.AccessSecretId, RunWorld.Token))).Should().BeFalse("its token is deleted");
+        host.Services.GetRequiredService<SandboxAvailability>().LeftAtPreviousProvider.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Turning_off_a_sandbox_of_another_provider_clears_the_row()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        var old = await MadeByAnotherProvider(world);
+        provider.Named.Clear();
+
+        var turnedOff = await broker.TurnOff(Person(world), RunWorld.Token);
+
+        turnedOff.Should().BeFalse("as for a bot with no sandbox");
+        provider.Named.Should().BeEmpty();
+        provider.Destroys.Should().BeEmpty();
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        row.State.Should().Be(SandboxState.Destroyed);
+        (await world.Read(db => db.Secrets.AnyAsync(secret => secret.Id == old.AccessSecretId, RunWorld.Token))).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("pause")]
+    [InlineData("resume")]
+    public async Task Pausing_or_resuming_a_sandbox_of_another_provider_answers_as_for_a_bot_with_no_sandbox(string control)
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        await MadeByAnotherProvider(world);
+        provider.Named.Clear();
+
+        var done = control == "pause"
+            ? await broker.Pause(Person(world), RunWorld.Token)
+            : await broker.Resume(Person(world), RunWorld.Token);
+
+        done.Should().BeFalse();
+        provider.Named.Should().BeEmpty();
+        provider.Created.Should().Be(1, "nothing is made without a use");
+        (await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token))).State.Should().Be(SandboxState.Destroyed);
+    }
+
+    [Fact]
+    public async Task A_retired_sandbox_of_another_provider_is_cleared_on_next_use_without_calling_the_provider()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        var old = await MadeByAnotherProvider(world, SandboxState.Retiring);
+        provider.Named.Clear();
+
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+
+        provider.Named.Should().NotContain(old.ProviderSandboxId);
+        provider.Destroys.Should().BeEmpty();
+        var rows = await world.Read(db => db.Sandboxes.AsNoTracking().OrderBy(sandbox => sandbox.Id).ToListAsync(RunWorld.Token));
+        rows.Select(sandbox => sandbox.State).Should().Equal(SandboxState.Destroyed, SandboxState.Running);
+        rows[0].AccessSecretId.Should().BeNull();
+    }
+
+    #endregion
+
     #region Sandbox Fixtures
 
     private static async IAsyncEnumerable<CommandOutput> FailWith(SandboxProviderException failure)
@@ -1430,6 +1525,24 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         await world.Connect("Web", TrustLevel.Untrusted);
         await world.Grant("fetch", GrantEffect.Allow);
     }
+
+    /// <summary>
+    /// Marks the bot's sandbox as made by a provider the server no longer uses, as after an operator changed providers,
+    /// in <paramref name="state"/>; a retiring one is due now. The fake provider still holds a sandbox with its id.
+    /// </summary>
+    private static Task<Sandbox> MadeByAnotherProvider(RunWorld world, SandboxState state = SandboxState.Running) =>
+        world.Read(async db =>
+        {
+            var row = await db.Sandboxes.SingleAsync(sandbox => sandbox.OwnerBotId == world.BotId, RunWorld.Token);
+            row.Provider = "previous";
+            row.State = state;
+            row.RetireAfter = state is SandboxState.Retiring ? DateTimeOffset.UtcNow.AddMinutes(-1) : row.RetireAfter;
+            return row;
+        });
+
+    /// <summary>The world's person acting on the bot's own sandbox.</summary>
+    private static SandboxCaller Person(RunWorld world) =>
+        new(world.Hosts[^1].Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId), world.BotId);
 
     /// <summary>A tool call of the bot in a run of the world's person, made directly, outside any model step.</summary>
     private static BuiltinToolCall Call(RunWorld world, Guid botId) =>
