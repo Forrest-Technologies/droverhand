@@ -582,7 +582,7 @@ Built bottom up. Each issue is one pull request.
 - [ ] Bot text with markdown, a link or an emoji code is drawn as that literal text (`AgentCardTests.Bot_text_is_plain_text`).
 - [ ] Every state of section 5 has its exact words (`AgentCardTests.Each_state_has_its_exact_words`, one case per row).
 - [ ] A reopened conversation draws the same cards with the same answers (`AgentCardTests.A_reopened_conversation_draws_the_same_cards_and_answers`).
-- [ ] An answer to one card leaves the other cards of the same run answerable, and a typed message closes every unanswered card (`tests/Drover.Engine.Tests`, `CardAnswersTests.Answering_one_of_three_cards_from_a_run_leaves_the_other_two_answerable`, `CardAnswersTests.A_typed_message_after_the_cards_closes_every_unanswered_card`; `tests/Drover.Presentation.Tests`, `AgentCardsTests.Sibling_cards_stay_open_in_the_client_after_one_is_answered`).
+- [ ] An answer to one card leaves the other cards of the same run answerable, and a typed message closes every unanswered card (`tests/Drover.Engine.Tests`, `CardAnswersTests.Answering_one_of_three_cards_from_a_run_leaves_the_other_two_answerable`, `CardAnswersTests.A_typed_message_after_the_cards_closes_every_unanswered_card`; `tests/Drover.Presentation.Tests`, `AgentCardTests.Sibling_cards_stay_open_in_the_client_after_one_is_answered`).
 - [ ] Every card in `src/Drover.Native/Chat` is drawn in `CardFrame` (`NativeInterfaceRuleTests.Every_card_in_a_conversation_uses_the_card_frame`).
 - [ ] At 360 px every kind fits with no sideways scroll of the conversation, by keyboard and touch, at 200 percent text (`tests/Drover.Native.UITests`, `AgentCardChecks.Every_kind_fits_at_360_and_works_by_keyboard`).
 - [ ] No card uses `ion` or `violet`, and nothing on a card animates.
