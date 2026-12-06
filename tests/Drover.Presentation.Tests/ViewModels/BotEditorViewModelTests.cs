@@ -2106,6 +2106,7 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         RuleWords.Intro.Should().Be(
             "Rules apply to chats and routines. Text matches catch common forms.");
         editor.RulesPart.Loading.Should().BeFalse();
+        editor.RulesPart.IntroShown.Should().BeTrue();
         string[] labels = [RuleWords.Intro, editor.RulesPart.TryHint, RulesSectionViewModel.StartersLegend];
         labels.Should().NotContain(text =>
             text.Contains("hard limit", StringComparison.Ordinal) || text.Contains("never leaks", StringComparison.Ordinal) || text.Contains("guarantees that", StringComparison.Ordinal));

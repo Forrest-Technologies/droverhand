@@ -149,6 +149,12 @@ public abstract class RuleSuggestionApiTestBase(PostgresServer postgres) : Serve
         InSpace(person.SpaceId, person.UserId, services =>
             services.GetRequiredService<DroverDbContext>().RuleSuggestions.SingleAsync(suggestion => suggestion.MessageId == messageId, Token));
 
+    protected Task SetRole((string Email, string Password, Guid UserId, Guid SpaceId) person, MembershipRole role) =>
+        InSpace(person.SpaceId, person.UserId, services =>
+            services.GetRequiredService<DroverDbContext>().Memberships
+                .Where(member => member.SpaceId == person.SpaceId && member.UserId == person.UserId)
+                .ExecuteUpdateAsync(set => set.SetProperty(member => member.Role, role), Token));
+
     protected static string StatementKey(string statement) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(statement.Trim().ToLowerInvariant()))).ToLowerInvariant();
 
@@ -383,18 +389,35 @@ public sealed class RuleSuggestionApiTests(PostgresServer postgres) : RuleSugges
         var sent = await SendAndWait(client, alice.SpaceId, thread.Id, AskFirst);
         await SeedSuggestion(alice, thread.Id, sent.Message.Id, bot.Id);
         var stored = await ReadSuggestion(alice, sent.Message.Id);
-        await InSpace(alice.SpaceId, alice.UserId, services =>
-        {
-            var db = services.GetRequiredService<DroverDbContext>();
-            return db.Memberships.Where(member => member.SpaceId == alice.SpaceId && member.UserId == alice.UserId)
-                .ExecuteUpdateAsync(set => set.SetProperty(member => member.Role, MembershipRole.Member), Token);
-        });
+        await SetRole(alice, MembershipRole.Member);
 
         var answered = await client.Post($"{Space(alice.SpaceId)}/rule-suggestions/{stored.Id}/answer", new AnswerRuleSuggestionRequest("yes"));
 
         answered.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await ReadSuggestion(alice, sent.Message.Id)).Should().Match<RuleSuggestion>(suggestion =>
             suggestion.Status == RuleSuggestionStatus.Closed && suggestion.ClosedReason == "no_longer_editor");
+    }
+
+    [Fact]
+    public async Task A_member_answering_yes_for_all_bots_adds_no_rule()
+    {
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice.Email, alice.Password);
+        var bot = await CreateBot(client, alice.SpaceId);
+        var thread = await OpenMain(client, alice.SpaceId, bot.Id);
+        var sent = await SendAndWait(client, alice.SpaceId, thread.Id, AskFirst);
+        await SeedSuggestion(alice, thread.Id, sent.Message.Id, bot.Id);
+        var stored = await ReadSuggestion(alice, sent.Message.Id);
+        await SetRole(alice, MembershipRole.Member);
+
+        var answered = await client.Post($"{Space(alice.SpaceId)}/rule-suggestions/{stored.Id}/answer", new AnswerRuleSuggestionRequest("yes", AllBots: true));
+
+        answered.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ReadSuggestion(alice, sent.Message.Id)).Should().Match<RuleSuggestion>(suggestion =>
+            suggestion.Status == RuleSuggestionStatus.Closed && suggestion.RuleId == null && !suggestion.ForAllBots);
+        await SetRole(alice, MembershipRole.Owner);
+        (await GetFor<List<BotRuleResponse>>(client, $"{Space(alice.SpaceId)}/rules")).Should().BeEmpty("a member cannot add a rule for all bots");
+        (await GetFor<List<BotRuleResponse>>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/rules")).Should().BeEmpty("nor one for the bot");
     }
 
     [Fact]

@@ -20,6 +20,8 @@ public sealed class RulesPanel : Grid
 
     private readonly StackPanel loaded = new() { Spacing = Tokens.Number("DvSpace4") };
 
+    private readonly TextBlock intro = BotParts.Hint(RuleWords.Intro);
+
     private readonly TextBlock patternsOff = BotParts.Hint(RuleWords.WrittenPatternsOff);
 
     private readonly HiddenStatus announcement = new();
@@ -140,7 +142,7 @@ public sealed class RulesPanel : Grid
         tryFrame = new Border { Child = tryIt, Padding = new(0, Tokens.Number("DvSpace4"), 0, 0), BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0) };
         tryFrame.WhenShownOrRethemed(() => tryFrame.BorderBrush = Tokens.Brush(tryFrame, "DvLine"));
 
-        foreach (var child in new UIElement[] { BotParts.Hint(RuleWords.Intro), patternsOff, sentenceOffer, inherited, own, replyNote, starts, form, tryFrame })
+        foreach (var child in new UIElement[] { intro, patternsOff, sentenceOffer, inherited, own, replyNote, starts, form, tryFrame })
         {
             loaded.Children.Add(child);
         }
@@ -185,6 +187,7 @@ public sealed class RulesPanel : Grid
             return;
         }
 
+        intro.Shown(part.IntroShown);
         patternsOff.Shown(!part.WrittenPatterns);
         ShowSentence();
         announcement.Say(part.Announcement);
@@ -239,7 +242,12 @@ public sealed class RulesPanel : Grid
             starters.Children.Clear();
             foreach (var starter in part.Starters)
             {
-                starters.Children.Add(BotParts.Action(starter.Label, () => _ = part.AddStarter(starter)));
+                // A long starter wraps inside its button instead of running past the edge of a phone screen. The
+                // margin keeps a wrapped label off the frame and leaves a one line button at the target height.
+                var button = BotParts.Action(starter.Label, () => _ = part.AddStarter(starter));
+                var space = Tokens.Number("DvSpace1");
+                button.Content = new TextBlock { Text = starter.Label, TextWrapping = TextWrapping.Wrap, Margin = new(0, space, 0, space) };
+                starters.Children.Add(button);
             }
         }
 

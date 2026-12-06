@@ -170,6 +170,9 @@ public sealed class RulesSectionViewModel(IRuleHolder holder, SessionState sessi
     /// <summary>Whether these are the space's rules for all bots, which show a lock and no bot's tools.</summary>
     public bool ForAllBots => holder.ForAllBots;
 
+    /// <summary>The bot editor's opening line. The Rules screen says what these rules are above the panel instead.</summary>
+    public bool IntroShown => !ForAllBots;
+
     public bool SentenceFieldShown => !ForAllBots && CanChange && holder.SentenceRules == SentenceRuleOffer.Available && Draft is null && SentenceDraft is null;
 
     public bool ConnectModelShown => !ForAllBots && CanChange && holder.SentenceRules == SentenceRuleOffer.NoDecisionModel && Draft is null && SentenceDraft is null;

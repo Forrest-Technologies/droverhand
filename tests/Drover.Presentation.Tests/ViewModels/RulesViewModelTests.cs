@@ -33,6 +33,7 @@ public sealed class RulesViewModelTests : ViewModelTest
         screen.NoRulesShown.Should().BeFalse();
         var part = screen.Part;
         part.ForAllBots.Should().BeTrue();
+        part.IntroShown.Should().BeFalse("the screen's own paragraph says what these rules are");
         part.OwnTitle.Should().Be("Rules for all bots");
         part.Own.Select(rule => rule.Name).Should().Equal("Sample locked rule", "Sample rule off for one bot");
         part.Inherited.Should().BeEmpty("on the Rules screen each rule is the screen's own, with its controls");
