@@ -18,6 +18,8 @@ public sealed class FakeSandboxProvider : ISandboxProvider
 
     private int created;
 
+    private int keepAlives;
+
     #endregion
 
     #region Properties
@@ -38,6 +40,9 @@ public sealed class FakeSandboxProvider : ISandboxProvider
 
     /// <summary>How many sandboxes were really made. A repeated idempotency key makes none.</summary>
     public int Created => created;
+
+    /// <summary>How many keep-alives were asked for, failed ones included.</summary>
+    public int KeepAlives => keepAlives;
 
     public ConcurrentQueue<SandboxSpec> Specs { get; } = new();
 
@@ -62,8 +67,11 @@ public sealed class FakeSandboxProvider : ISandboxProvider
     /// <summary>When set, every set of the network rules fails with this failure, as the provider would.</summary>
     public SandboxProviderException? NetworkPolicyFailure { get; set; }
 
-    /// <summary>When set, every keep-alive fails with this failure, as the provider would.</summary>
-    public SandboxProviderException? KeepAliveFailure { get; set; }
+    /// <summary>When set, every keep-alive fails with this exception: a provider failure, or anything else an adapter could throw.</summary>
+    public Exception? KeepAliveFailure { get; set; }
+
+    /// <summary>Awaited before a keep-alive, so a test can make the provider hang on one.</summary>
+    public Func<CancellationToken, Task>? BeforeKeepAlive { get; set; }
 
     /// <summary>When set, every check of a handle finds another group's metadata.</summary>
     public bool MetadataMismatch { get; set; }
@@ -156,15 +164,21 @@ public sealed class FakeSandboxProvider : ISandboxProvider
             : new SandboxInfo(ProviderSandboxState.Gone, new Dictionary<string, string>(), null));
     }
 
-    public Task KeepAlive(SandboxHandle sandbox, TimeSpan idle, CancellationToken cancellationToken)
+    public async Task KeepAlive(SandboxHandle sandbox, TimeSpan idle, CancellationToken cancellationToken)
     {
+        Interlocked.Increment(ref keepAlives);
+
+        if (BeforeKeepAlive is { } before)
+        {
+            await before(cancellationToken);
+        }
+
         if (KeepAliveFailure is { } failure)
         {
             throw failure;
         }
 
         Check(sandbox).KeptFor = idle;
-        return Task.CompletedTask;
     }
 
     public async Task Pause(SandboxHandle sandbox, CancellationToken cancellationToken)

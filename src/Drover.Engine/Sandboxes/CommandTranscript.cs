@@ -25,6 +25,9 @@ public sealed class CommandTranscript(IReadOnlyList<string> secrets, int keepPer
     /// <summary>Some output was left out of <see cref="Stdout"/> or <see cref="Stderr"/>.</summary>
     public bool Truncated => stdout.Truncated || stderr.Truncated;
 
+    /// <summary>Some output was handed on to the run, so it may already be stored as a <c>tool.output</c> event.</summary>
+    public bool Streamed { get; private set; }
+
     #endregion
 
     #region Public Methods
@@ -70,6 +73,7 @@ public sealed class CommandTranscript(IReadOnlyList<string> secrets, int keepPer
     {
         if (text.Length > 0)
         {
+            Streamed = true;
             await output(new ToolOutputChunk(stream.Name, text));
         }
     }
