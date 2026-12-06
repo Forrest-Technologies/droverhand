@@ -23,6 +23,7 @@ global using Drover.Adapters.Conformance.Agents;
 global using Drover.Contracts.Auth;
 global using Drover.Contracts.Bots;
 global using Drover.Contracts.Files;
+global using Drover.Contracts.Instructions;
 global using Drover.Contracts.Models;
 global using Drover.Contracts.Projects;
 global using Drover.Contracts.Sandboxes;

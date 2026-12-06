@@ -19,6 +19,7 @@ public static class SpaceEndpoints
         space.MapGet("/secrets", ListSecrets).RequireSpaceRole(MembershipRole.Admin).WithName("ListSecrets");
         space.MapModelFallbackEndpoints();
         space.MapModelPickerEndpoints();
+        space.MapSpaceInstructionEndpoints();
 
         // Model connections choose their own filter: testing one waits on the provider and must not hold a scope.
         root.MapModelConnectionEndpoints();

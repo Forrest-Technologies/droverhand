@@ -224,8 +224,8 @@ public sealed class E2BWireTests
         create.Json.GetProperty("timeout").GetInt32().Should().Be(120);
         create.Json.GetProperty("autoPause").GetBoolean().Should().BeTrue();
         create.Json.GetProperty("autoPauseMemory").GetBoolean().Should().BeTrue();
-        create.Json.GetProperty("metadata").GetProperty("drover.space").GetString().Should().Be(E2BRig.SpaceId.ToString("D"));
-        create.Json.GetProperty("metadata").GetProperty("drover.group").GetString().Should().Be(E2BRig.SharingGroupId.ToString("D"));
+        create.Json.GetProperty("metadata").GetProperty(SandboxMetadata.Space).GetString().Should().Be(E2BRig.SpaceId.ToString("D"));
+        create.Json.GetProperty("metadata").GetProperty(SandboxMetadata.Group).GetString().Should().Be(E2BRig.SharingGroupId.ToString("D"));
         create.Json.GetProperty("network").GetProperty("allowPublicTraffic").GetBoolean().Should().BeFalse();
         create.Json.GetProperty("network").GetProperty("denyOut").GetArrayLength().Should().Be(5);
         create.Json.TryGetProperty("envVars", out _).Should().BeFalse();
@@ -414,6 +414,34 @@ public sealed class E2BWireTests
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 
         provider.GetRequiredService<ISandboxProvider>().Kind.Should().Be("e2b");
+    }
+
+    #endregion
+
+    #region Capabilities
+
+    [Fact]
+    public void E2B_claims_a_desktop_all_three_networks_and_a_hard_boundary()
+    {
+        var capabilities = E2BRig.Start(SandboxScenarios.ReportsWhatItCanDo).Subject.Provider.Capabilities;
+
+        capabilities.Desktop.Should().BeTrue("a desktop template is set by default");
+        capabilities.Networks.Should().BeEquivalentTo([NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open]);
+        capabilities.PauseKeepsProcesses.Should().BeTrue();
+        capabilities.HardBoundary.Should().BeTrue();
+        E2BSandboxProvider.HardBoundary.Should().Be(capabilities.HardBoundary, "registration reads the constant before any provider exists");
+    }
+
+    [Fact]
+    public async Task A_desktop_is_refused_when_no_desktop_template_is_set()
+    {
+        var rig = E2BRig.Start(SandboxScenarios.RefusesWhatItDoesNotClaim, options => options.DesktopTemplate = string.Empty);
+
+        var create = () => rig.Subject.Provider.Create(rig.Subject.Spec with { Desktop = true }, CancellationToken.None);
+
+        rig.Subject.Provider.Capabilities.Desktop.Should().BeFalse();
+        (await create.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.NotSupported);
+        rig.Handler.Requests.Should().BeEmpty("nothing is asked of the provider for a sandbox it cannot make");
     }
 
     #endregion
@@ -807,8 +835,8 @@ public sealed class E2BWireTests
             ["endAt"] = "2026-11-21T10:00:00Z",
             ["metadata"] = new JsonObject
             {
-                ["drover.space"] = E2BRig.SpaceId.ToString("D"),
-                ["drover.group"] = E2BRig.SharingGroupId.ToString("D"),
+                [SandboxMetadata.Space] = E2BRig.SpaceId.ToString("D"),
+                [SandboxMetadata.Group] = E2BRig.SharingGroupId.ToString("D"),
             },
         }.ToJsonString();
 

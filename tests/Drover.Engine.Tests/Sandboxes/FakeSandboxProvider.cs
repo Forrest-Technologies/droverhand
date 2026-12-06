@@ -24,6 +24,18 @@ public sealed class FakeSandboxProvider : ISandboxProvider
 
     public string Kind => "fake";
 
+    /// <summary>What the provider says it can do. Everything, unless a test narrows it.</summary>
+    public SandboxCapabilities Capabilities { get; set; } = Everything;
+
+    /// <summary>A screen, every network setting, programs kept over a pause, and a hard boundary.</summary>
+    public static SandboxCapabilities Everything { get; } = new()
+    {
+        Desktop = true,
+        Networks = new HashSet<NetworkAccess> { NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open },
+        PauseKeepsProcesses = true,
+        HardBoundary = true,
+    };
+
     /// <summary>How many sandboxes were really made. A repeated idempotency key makes none.</summary>
     public int Created => created;
 

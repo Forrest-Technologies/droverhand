@@ -35,6 +35,12 @@ public sealed class Bot : ISpaceOwned
     /// <summary>Whether an owner or admin allows this bot to take initiative for any person.</summary>
     public bool InitiativeAllowed { get; set; } = true;
 
+    /// <summary>
+    /// True keeps the space's instructions out of this bot's runs, for a bot whose job conflicts with them. The style
+    /// of the person it answers still applies.
+    /// </summary>
+    public bool IgnoresSpaceInstructions { get; set; }
+
     public string Instructions { get; set; } = string.Empty;
 
     public Guid ModelConnectionId { get; set; }

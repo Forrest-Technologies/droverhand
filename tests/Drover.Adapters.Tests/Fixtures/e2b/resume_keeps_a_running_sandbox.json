@@ -1,0 +1,161 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written from the E2B OpenAPI document (spec/openapi.yml) and envd source read on 2026-12-06. Connect on a running sandbox answers 200 with the creation's body and only moves endAt later. No live key was available, so no answers were captured; replace this file with a capture from E2BLiveConformanceTests. Ids and tokens use the rig's placeholders.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes",
+      "status": 201,
+      "body": {
+        "alias": "base",
+        "clientID": "fixtureclient",
+        "envdAccessToken": "fixture-envd-token",
+        "envdVersion": "0.10.2",
+        "sandboxID": "fixturesandbox0000001",
+        "templateID": "fixturetemplate",
+        "trafficAccessToken": "fixture-traffic-token"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/sandboxes/fixturesandbox0000001",
+      "body": {
+        "alias": "base",
+        "clientID": "fixtureclient",
+        "cpuCount": 2,
+        "endAt": "2026-12-06T10:02:00.000000000Z",
+        "envdAccessToken": "fixture-envd-token",
+        "envdVersion": "0.10.2",
+        "lifecycle": {
+          "autoResume": false,
+          "onTimeout": "pause"
+        },
+        "memoryMB": 512,
+        "metadata": {
+          "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+          "drover.space": "0193a8f0-0000-7000-8000-000000000001"
+        },
+        "network": {
+          "allowPublicTraffic": false
+        },
+        "sandboxID": "fixturesandbox0000001",
+        "startedAt": "2026-12-06T10:00:00.000000000Z",
+        "state": "running",
+        "templateID": "fixturetemplate"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/files",
+      "body": [
+        {
+          "name": "data.bin",
+          "path": "/home/user/probe/data.bin",
+          "type": "file"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/sandboxes/fixturesandbox0000001",
+      "body": {
+        "alias": "base",
+        "clientID": "fixtureclient",
+        "cpuCount": 2,
+        "endAt": "2026-12-06T10:02:00.000000000Z",
+        "envdAccessToken": "fixture-envd-token",
+        "envdVersion": "0.10.2",
+        "lifecycle": {
+          "autoResume": false,
+          "onTimeout": "pause"
+        },
+        "memoryMB": 512,
+        "metadata": {
+          "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+          "drover.space": "0193a8f0-0000-7000-8000-000000000001"
+        },
+        "network": {
+          "allowPublicTraffic": false
+        },
+        "sandboxID": "fixturesandbox0000001",
+        "startedAt": "2026-12-06T10:00:00.000000000Z",
+        "state": "running",
+        "templateID": "fixturetemplate"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/sandboxes/fixturesandbox0000001",
+      "body": {
+        "alias": "base",
+        "clientID": "fixtureclient",
+        "cpuCount": 2,
+        "endAt": "2026-12-06T10:02:00.000000000Z",
+        "envdAccessToken": "fixture-envd-token",
+        "envdVersion": "0.10.2",
+        "lifecycle": {
+          "autoResume": false,
+          "onTimeout": "pause"
+        },
+        "memoryMB": 512,
+        "metadata": {
+          "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+          "drover.space": "0193a8f0-0000-7000-8000-000000000001"
+        },
+        "network": {
+          "allowPublicTraffic": false
+        },
+        "sandboxID": "fixturesandbox0000001",
+        "startedAt": "2026-12-06T10:00:00.000000000Z",
+        "state": "running",
+        "templateID": "fixturetemplate"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/sandboxes/fixturesandbox0000001/connect",
+      "body": {
+        "alias": "base",
+        "clientID": "fixtureclient",
+        "envdAccessToken": "fixture-envd-token",
+        "envdVersion": "0.10.2",
+        "sandboxID": "fixturesandbox0000001",
+        "templateID": "fixturetemplate",
+        "trafficAccessToken": "fixture-traffic-token"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/sandboxes/fixturesandbox0000001",
+      "body": {
+        "alias": "base",
+        "clientID": "fixtureclient",
+        "cpuCount": 2,
+        "endAt": "2026-12-06T10:03:00.000000000Z",
+        "envdAccessToken": "fixture-envd-token",
+        "envdVersion": "0.10.2",
+        "lifecycle": {
+          "autoResume": false,
+          "onTimeout": "pause"
+        },
+        "memoryMB": 512,
+        "metadata": {
+          "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+          "drover.space": "0193a8f0-0000-7000-8000-000000000001"
+        },
+        "network": {
+          "allowPublicTraffic": false
+        },
+        "sandboxID": "fixturesandbox0000001",
+        "startedAt": "2026-12-06T10:00:00.000000000Z",
+        "state": "running",
+        "templateID": "fixturetemplate"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/files",
+      "bytes_base64": "aGVsbG8A/wE="
+    }
+  ]
+}

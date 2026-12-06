@@ -58,6 +58,18 @@ public static class RunTimelines
                 .Where(part => part.Kind is "text")
                 .Select(part => part.Text));
 
+    /// <summary>What instructions a run was given besides its bot's own, by name: the space's blocks, then whose style.</summary>
+    public static string AddedSummary(RunMoment moment) =>
+        string.Join("; ", new[] { moment.Text, StyleOf(moment) }.OfType<string>());
+
+    /// <summary>Whose style a run carried, in words, or null when it carried none.</summary>
+    public static string? StyleOf(RunMoment moment) => moment.Outcome switch
+    {
+        InstructionsApplied.PersonStyle => "the person's own style",
+        InstructionsApplied.SpaceStyle => "the space's default style",
+        _ => null,
+    };
+
     #endregion
 
     #region Private Methods
@@ -73,7 +85,7 @@ public static class RunTimelines
     {
         var bot = tree.Bots.GetValueOrDefault(moment.RunId);
         var over = !tree.RunOf(moment.RunId).IsActive;
-        var took = moment is { Kind: not (RunMomentKind.Answer or RunMomentKind.Rule), EndedAt: { } ended } ? ended - moment.At : (TimeSpan?)null;
+        var took = moment is { Kind: not (RunMomentKind.Answer or RunMomentKind.Rule or RunMomentKind.Instructions), EndedAt: { } ended } ? ended - moment.At : (TimeSpan?)null;
         var card = CardOf(tree, moment, results);
         var (label, state, summary) = moment.Kind switch
         {
@@ -82,6 +94,7 @@ public static class RunTimelines
             RunMomentKind.Approval => Approval(moment, card, over),
             RunMomentKind.Delegation => Delegation(tree, moment, card, over),
             RunMomentKind.Answer => Answer(moment),
+            RunMomentKind.Instructions => ("Given added instructions", TimelineState.Done, AddedSummary(moment)),
             _ => ("A rule applied", TimelineState.Done, moment.Text),
         };
 
@@ -159,6 +172,7 @@ public static class RunTimelines
         RunMomentKind.Approval => TimelineKind.Waiting,
         RunMomentKind.Delegation => TimelineKind.Delegation,
         RunMomentKind.Answer => TimelineKind.Answer,
+        RunMomentKind.Instructions => TimelineKind.Instructions,
         _ => TimelineKind.Rule,
     };
 

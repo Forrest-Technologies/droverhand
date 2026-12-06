@@ -27,12 +27,23 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
 
     private ScriptedModelProvider? model;
 
+    /// <summary>A sandbox provider for the server, when a test sets one before its first request.</summary>
+    private MemorySandboxProvider? sandboxes;
+
     #endregion
 
     #region Overrides
 
-    protected override void ConfigureServices(IServiceCollection services) =>
+    protected override void ConfigureServices(IServiceCollection services)
+    {
         services.AddSingleton<IModelClientProvider>(_ => model ??= new ScriptedModelProvider(script));
+
+        if (sandboxes is not null)
+        {
+            services.AddSingleton<ISandboxProvider>(sandboxes);
+            services.AddSandboxTools();
+        }
+    }
 
     #endregion
 
@@ -96,7 +107,8 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
             AcceptsBotRequests: false,
             SuggestRules: false,
             InitiativeAllowed: false,
-            Voice: new BotVoiceBody(new VoiceChoiceBody(second.Id, "reader", " nova "), new VoiceChoiceBody(second.Id, "caller")))
+            Voice: new BotVoiceBody(new VoiceChoiceBody(second.Id, "reader", " nova "), new VoiceChoiceBody(second.Id, "caller")),
+            IgnoresSpaceInstructions: true)
         {
             SimliFaceId = simliFaceId.ToString(),
         };
@@ -127,6 +139,7 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
                 AcceptsBotRequests = false,
                 InitiativeAllowed = false,
                 Voice = new BotVoiceBody(new VoiceChoiceBody(second.Id, "reader", "nova"), new VoiceChoiceBody(second.Id, "caller")),
+                IgnoresSpaceInstructions = true,
                 Status = "active",
                 Depth = 0,
                 CreatedByUserId = (Guid?)alice.UserId,
@@ -624,6 +637,88 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
 
         var cleared = await PutFor<BotDetail>(asAlice, at, Nothing() with { SandboxSettings = new SandboxSettingsBody("off", [], null, true) });
         cleared.SandboxSettings.ScreenReader.Should().BeNull("the bot's own model reads the screen again");
+    }
+
+    [Fact]
+    public async Task The_sandbox_options_follow_the_provider_as_well_as_the_rules()
+    {
+        sandboxes = new MemorySandboxProvider
+        {
+            Capabilities = MemorySandboxProvider.Everything with
+            {
+                Desktop = false,
+                Networks = new HashSet<NetworkAccess> { NetworkAccess.Off },
+                PauseKeepsProcesses = false,
+            },
+        };
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var bot = await CreateBot(client, alice.SpaceId);
+
+        var response = await client.Get($"{Space(alice.SpaceId)}/bots/{bot.Id}/sandbox/options");
+        var body = await response.Content.ReadAsStringAsync(Token);
+        var options = JsonSerializer.Deserialize<BotSandboxOptions>(body, JsonSerializerOptions.Web)!;
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        options.Available.Should().BeTrue();
+        options.Desktop.Should().BeFalse("the server's rules allow a screen, and the provider has none");
+        options.OpenNetwork.Should().BeFalse("the server's rules allow the open internet, and the provider cannot give it");
+        options.Networks.Should().Equal("off");
+        options.PauseKeepsProcesses.Should().BeFalse();
+        body.Should().NotContain($"\"{sandboxes.Kind}\"", "no answer names the provider");
+    }
+
+    [Fact]
+    public async Task The_sandbox_options_list_every_network_a_provider_with_all_of_them_offers_in_order()
+    {
+        sandboxes = new MemorySandboxProvider();
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var bot = await CreateBot(client, alice.SpaceId);
+
+        var options = await GetFor<BotSandboxOptions>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/sandbox/options");
+
+        options.Should().Match<BotSandboxOptions>(found => found.Desktop && found.OpenNetwork && found.PauseKeepsProcesses);
+        options.Networks.Should().Equal("off", "allowlist", "open");
+    }
+
+    [Fact]
+    public async Task Saving_a_setting_the_provider_cannot_do_is_refused_in_words()
+    {
+        sandboxes = new MemorySandboxProvider
+        {
+            Capabilities = MemorySandboxProvider.Everything with
+            {
+                Desktop = false,
+                Networks = new HashSet<NetworkAccess> { NetworkAccess.Off },
+            },
+        };
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var bot = await CreateBot(client, alice.SpaceId);
+        var at = $"{Space(alice.SpaceId)}/bots/{bot.Id}/definition";
+
+        List<(string What, SandboxSettingsBody Settings, string Expected)> refused =
+        [
+            ("a screen", new SandboxSettingsBody("off", [], null, Desktop: true),
+                "This server's sandbox provider has no sandboxes with a screen. Turn Desktop off."),
+            ("named hosts", new SandboxSettingsBody("allowlist", ["example.com"], null),
+                "This server's sandbox provider cannot limit a sandbox to named hosts. Choose Off."),
+            ("the open internet", new SandboxSettingsBody("open", [], null),
+                "This server's sandbox provider cannot give a sandbox the open internet. Choose Off."),
+        ];
+
+        foreach (var (what, settings, expected) in refused)
+        {
+            var response = await client.Put(at, Nothing() with { SandboxPolicy = "private", SandboxSettings = settings });
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, what);
+            (await Title(response)).Should().Be(expected, what);
+        }
+
+        var after = await GetFor<BotDetail>(client, at);
+        after.SandboxSettings.Should().Match<SandboxSettingsBody>(found => found.Network == "off" && !found.Desktop, "a refused setting is not stored");
+        var allowed = await PutFor<BotDetail>(client, at, Nothing() with { SandboxPolicy = "private", SandboxSettings = new SandboxSettingsBody("off", [], null) });
+        allowed.SandboxPolicy.Should().Be("private", "what the provider can do is saved");
     }
 
     #endregion

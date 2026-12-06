@@ -481,6 +481,32 @@ public sealed class SandboxControlTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task The_status_says_whether_pausing_keeps_programs()
+    {
+        var narrow = new FakeSandboxProvider { Capabilities = FakeSandboxProvider.Everything with { PauseKeepsProcesses = false } };
+        await using var keeps = await ControlWorld(new FakeSandboxProvider());
+        await using var loses = await ControlWorld(narrow);
+
+        var kept = (await Control(keeps).GetStatus(keeps.SpaceId, keeps.UserId, keeps.BotId, RunWorld.Token)).Value!;
+        var lost = (await Control(loses).GetStatus(loses.SpaceId, loses.UserId, loses.BotId, RunWorld.Token)).Value!;
+
+        kept.PauseKeepsProcesses.Should().BeTrue();
+        lost.PauseKeepsProcesses.Should().BeFalse("this provider keeps only files over a pause");
+    }
+
+    [Fact]
+    public async Task The_state_says_no_screen_is_offered_when_the_provider_has_none()
+    {
+        var provider = DesktopProvider();
+        provider.Capabilities = FakeSandboxProvider.Everything with { Desktop = false };
+        await using var world = await ControlWorld(provider, desktop: true);
+
+        var status = (await Control(world).GetStatus(world.SpaceId, world.UserId, world.BotId, RunWorld.Token)).Value!;
+
+        status.Should().Match<BotSandboxStatus>(found => !found.Desktop && !found.DesktopOffered, "the provider has no screen to give");
+    }
+
+    [Fact]
     public async Task A_bot_without_a_sandbox_still_hears_whether_the_server_offers_screens()
     {
         await using var world = await ControlWorld(new FakeSandboxProvider(), SandboxPolicy.None, policy: DeploymentPolicy.SelfHosted with { AllowDesktopSandboxes = false });

@@ -58,6 +58,8 @@ public sealed class DroverDbContext : IdentityUserContext<User, Guid, UserClaim,
 
     public DbSet<Project> Projects => Set<Project>();
 
+    public DbSet<SpaceInstruction> SpaceInstructions => Set<SpaceInstruction>();
+
     public DbSet<ModelConnection> ModelConnections => Set<ModelConnection>();
 
     public DbSet<DecisionConnection> DecisionConnections => Set<DecisionConnection>();
@@ -93,6 +95,8 @@ public sealed class DroverDbContext : IdentityUserContext<User, Guid, UserClaim,
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
 
     public DbSet<UserAppearance> UserAppearances => Set<UserAppearance>();
+
+    public DbSet<UserOutputStyle> UserOutputStyles => Set<UserOutputStyle>();
 
     public DbSet<BotPushMute> BotPushMutes => Set<BotPushMute>();
 

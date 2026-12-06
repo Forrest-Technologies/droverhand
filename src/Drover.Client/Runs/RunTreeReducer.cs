@@ -49,6 +49,7 @@ public static class RunTreeReducer
         RunEventTypes.DelegationStarted => HandOver(tree, stored, RunEventTypes.Read<DelegationStarted>(stored)),
         RunEventTypes.DelegationCompleted => TakeBack(tree, stored, RunEventTypes.Read<DelegationCompleted>(stored)),
         RunEventTypes.RuleFired => ApplyRule(tree, stored, RunEventTypes.Read<RuleFired>(stored)),
+        RunEventTypes.InstructionsApplied => AddInstructions(tree, stored, RunEventTypes.Read<InstructionsApplied>(stored)),
         _ => tree,
     };
 
@@ -107,6 +108,15 @@ public static class RunTreeReducer
             Outcome = fired.Effect,
             Text = fired.RuleName,
             Why = fired.Why,
+        });
+
+    // Names only: the log never holds the text of what was added.
+    private static RunTreeView AddInstructions(RunTreeView tree, RunEventResponse stored, InstructionsApplied applied) =>
+        Open(tree, new(FromSeq(stored.Seq), stored.RunId, RunMomentKind.Instructions, stored.CreatedAt)
+        {
+            EndedAt = stored.CreatedAt,
+            Outcome = applied.Style,
+            Text = applied.Blocks.Count > 0 ? string.Join(", ", applied.Blocks) : null,
         });
 
     private static RunTreeView Open(RunTreeView tree, RunMoment moment) =>

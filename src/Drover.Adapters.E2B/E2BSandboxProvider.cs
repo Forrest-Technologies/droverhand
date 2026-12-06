@@ -2,9 +2,9 @@ namespace Drover.Adapters.E2B;
 
 /// <summary>
 /// Sandboxes at E2B, through Drover's own client for E2B's published REST API and in-sandbox daemon. Every operation on
-/// an existing sandbox first reads the provider's record and refuses unless its <c>drover.space</c> and
-/// <c>drover.group</c> metadata match the handle: the control plane needs only the API key and an id, so this check,
-/// not the access token, is what keeps one group's handle off another group's sandbox there.
+/// an existing sandbox first reads the provider's record and refuses unless its <see cref="SandboxMetadata.Space"/>
+/// and <see cref="SandboxMetadata.Group"/> metadata match the handle: the control plane needs only the API key and an
+/// id, so this check, not the access token, is what keeps one group's handle off another group's sandbox there.
 /// </summary>
 public sealed partial class E2BSandboxProvider(
     IHttpClientFactory httpClients,
@@ -16,17 +16,32 @@ public sealed partial class E2BSandboxProvider(
 
     public const string ProviderKind = "e2b";
 
+    /// <summary>
+    /// Each E2B sandbox is its own virtual machine. Registration reads this before any provider object exists, and
+    /// <see cref="Capabilities"/> says the same.
+    /// </summary>
+    public const bool HardBoundary = true;
+
     public const string ApiClientName = "drover-e2b-api";
 
     public const string EnvdClientName = "drover-e2b-envd";
 
-    public const string SpaceKey = "drover.space";
-
-    public const string GroupKey = "drover.group";
-
     private readonly ControlPlaneClient api = new(httpClients, options.Value, logger);
 
     private readonly EnvdClient envd = new(httpClients, options.Value, time, logger);
+
+    /// <summary>
+    /// A screen whenever a desktop template is configured, and every network setting. Pausing keeps running programs:
+    /// E2B snapshots the sandbox's memory. When that snapshot cannot be used it resumes from disk and the programs are
+    /// lost, so this is the general answer, not a promise for every resume.
+    /// </summary>
+    private readonly SandboxCapabilities capabilities = new()
+    {
+        Desktop = !string.IsNullOrEmpty(options.Value.DesktopTemplate),
+        Networks = new HashSet<NetworkAccess> { NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open },
+        PauseKeepsProcesses = true,
+        HardBoundary = HardBoundary,
+    };
 
     #endregion
 
@@ -34,12 +49,19 @@ public sealed partial class E2BSandboxProvider(
 
     public string Kind => ProviderKind;
 
+    public SandboxCapabilities Capabilities => capabilities;
+
     #endregion
 
     #region Interface Implementations
 
     public async Task<SandboxHandle> Create(SandboxSpec spec, CancellationToken cancellationToken)
     {
+        if (spec.Desktop && !capabilities.Desktop)
+        {
+            throw NoDesktop();
+        }
+
         var request = new NewSandboxRequest(
             spec.Image ?? (spec.Desktop ? options.Value.DesktopTemplate : options.Value.Template),
             Seconds(spec.IdleTimeout),
@@ -207,11 +229,11 @@ public sealed partial class E2BSandboxProvider(
     private static bool Matches(SandboxDetailReply detail, SandboxHandle sandbox) =>
         detail.SandboxId == sandbox.ProviderSandboxId
         && detail.Metadata is { } metadata
-        && metadata.GetValueOrDefault(SpaceKey) == sandbox.SpaceId.ToString("D")
-        && metadata.GetValueOrDefault(GroupKey) == sandbox.SharingGroupId.ToString("D");
+        && metadata.GetValueOrDefault(SandboxMetadata.Space) == sandbox.SpaceId.ToString("D")
+        && metadata.GetValueOrDefault(SandboxMetadata.Group) == sandbox.SharingGroupId.ToString("D");
 
     private static Dictionary<string, string> Metadata(Guid spaceId, Guid sharingGroupId) =>
-        new() { [SpaceKey] = spaceId.ToString("D"), [GroupKey] = sharingGroupId.ToString("D") };
+        new() { [SandboxMetadata.Space] = spaceId.ToString("D"), [SandboxMetadata.Group] = sharingGroupId.ToString("D") };
 
     #endregion
 
@@ -232,6 +254,9 @@ public sealed partial class E2BSandboxProvider(
         logger.LogDebug("The provider reported sandbox state {State}", detail.State);
         return ProviderSandboxState.Running;
     }
+
+    private static SandboxProviderException NoDesktop() =>
+        new(SandboxFailure.NotSupported, "No desktop template is set, so this server cannot make a sandbox with a screen.");
 
     /// <summary>E2B's time-to-live is whole seconds, at least one.</summary>
     private static int Seconds(TimeSpan duration) =>

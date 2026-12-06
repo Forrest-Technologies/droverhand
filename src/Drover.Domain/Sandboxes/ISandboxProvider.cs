@@ -4,18 +4,31 @@ namespace Drover.Domain.Sandboxes;
 /// An isolated computer a bot can work in, at one provider. Only the sandbox broker calls this. Every operation on an
 /// existing sandbox first checks the provider's own record of the sandbox against the handle, and refuses with
 /// <see cref="SandboxFailure.HandleMismatch"/> when the space or sharing group differ.
+/// An operation on a sandbox the provider no longer has fails with <see cref="SandboxFailure.NotFound"/>, except
+/// <see cref="Describe"/>, which answers <see cref="ProviderSandboxState.Gone"/>, and <see cref="Destroy"/>, which
+/// succeeds. A relative path is under the sandbox user's home folder.
 /// Failures are <see cref="SandboxProviderException"/>; no provider type leaves the adapter.
 /// </summary>
 public interface ISandboxProvider
 {
     string Kind { get; }
 
+    /// <summary>What this provider can do. The same answer for the life of the process.</summary>
+    SandboxCapabilities Capabilities { get; }
+
+    /// <summary>
+    /// Makes a sandbox. Creating twice with the same <see cref="SandboxSpec.IdempotencyKey"/> returns the same sandbox.
+    /// The provider stores the spec's space and sharing group (<see cref="SandboxMetadata"/>) so every later operation
+    /// can check them.
+    /// </summary>
     Task<SandboxHandle> Create(SandboxSpec spec, CancellationToken cancellationToken);
 
     /// <summary>The provider's record of the sandbox. One the provider no longer has is <see cref="ProviderSandboxState.Gone"/>.</summary>
     Task<SandboxInfo> Describe(SandboxHandle sandbox, CancellationToken cancellationToken);
 
-    /// <summary>Keeps a running sandbox for <paramref name="idle"/> from now. After that the provider pauses it.</summary>
+    /// <summary>
+    /// Keeps a running sandbox for <paramref name="idle"/> from now. After that the provider pauses it, keeping its files.
+    /// </summary>
     Task KeepAlive(SandboxHandle sandbox, TimeSpan idle, CancellationToken cancellationToken);
 
     /// <summary>Pauses the sandbox, keeping its files. Pausing a paused sandbox is not an error.</summary>
@@ -23,7 +36,8 @@ public interface ISandboxProvider
 
     /// <summary>
     /// Resumes a paused sandbox, or keeps a running one, for <paramref name="idle"/> from now. The provider may issue a
-    /// new access token, so the returned handle replaces the one passed in.
+    /// new access token, so the returned handle replaces the one passed in. Resuming a running sandbox only keeps it
+    /// longer.
     /// </summary>
     // CA1716 flags "Resume" because it is a Visual Basic keyword. Drover is C# only, and Resume is the operation's
     // name in the design (docs/architecture/07-sandbox.md) and at every provider.

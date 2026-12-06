@@ -17,6 +17,7 @@ public sealed class BotService(
     AuditLog audit,
     PolicyService policies,
     SandboxRepository sandboxes,
+    SandboxAvailability sandboxProvider,
     ModelFallbackService fallbacks,
     TimeProvider time,
     ILogger<BotService> logger)
@@ -334,6 +335,7 @@ public sealed class BotService(
         bot.AcceptsBotRequests = edit.AcceptsBotRequests ?? bot.AcceptsBotRequests;
         bot.SuggestRules = edit.SuggestRules ?? bot.SuggestRules;
         bot.InitiativeAllowed = edit.InitiativeAllowed ?? bot.InitiativeAllowed;
+        bot.IgnoresSpaceInstructions = edit.IgnoresSpaceInstructions ?? bot.IgnoresSpaceInstructions;
         bot.Instructions = edit.Instructions;
         bot.ModelConnectionId = edit.ModelConnectionId;
         bot.Model = edit.Model.Trim();
@@ -397,6 +399,7 @@ public sealed class BotService(
             AcceptsBotRequests = source.AcceptsBotRequests,
             SuggestRules = source.SuggestRules,
             InitiativeAllowed = source.InitiativeAllowed,
+            IgnoresSpaceInstructions = source.IgnoresSpaceInstructions,
             CreatedByUserId = actorUserId,
         };
         var sharedWith = await bots.ListSandboxShares(id, cancellationToken);
@@ -568,6 +571,7 @@ public sealed class BotService(
             bot.AcceptsBotRequests,
             bot.SuggestRules,
             bot.InitiativeAllowed,
+            bot.IgnoresSpaceInstructions,
             bot.Status,
         });
 
@@ -1023,6 +1027,27 @@ public sealed class BotService(
         return FindSandboxSettingsProblem(bot.Id, policy, settings, edit.SandboxSharedWith, cancellationToken);
     }
 
+    private string? FindProviderProblem(SandboxSettings settings)
+    {
+        if (settings.Desktop && !sandboxProvider.OffersDesktop)
+        {
+            return "This server's sandbox provider has no sandboxes with a screen. Turn Desktop off.";
+        }
+
+        if (sandboxProvider.OffersNetwork(settings.Network))
+        {
+            return null;
+        }
+
+        // Only the settings the provider has, and the operator allows, are named as the way out.
+        var open = sandboxProvider.OffersNetwork(NetworkAccess.Open) && policies.Deployment.AllowOpenSandboxNetwork;
+        var named = sandboxProvider.OffersNetwork(NetworkAccess.Allowlist);
+
+        return settings.Network is NetworkAccess.Allowlist
+            ? $"This server's sandbox provider cannot limit a sandbox to named hosts. Choose {(open ? "Off or Open" : "Off")}."
+            : $"This server's sandbox provider cannot give a sandbox the open internet. Choose {(named ? "Off or Named hosts" : "Off")}.";
+    }
+
     private async Task<string?> FindSandboxSettingsProblem(
         Guid botId,
         SandboxPolicy policy,
@@ -1048,6 +1073,13 @@ public sealed class BotService(
         if (settings.Desktop && !policies.Deployment.AllowDesktopSandboxes)
         {
             return "This server does not offer sandboxes with a screen. Turn Desktop off.";
+        }
+
+        // After the operator's rules, what the server's provider can do: a setting it would refuse at first use is
+        // refused now, while the person is still in the editor.
+        if (FindProviderProblem(settings) is { } providerProblem)
+        {
+            return providerProblem;
         }
 
         if (settings.AllowedHosts.Count > MaxAllowedHosts)

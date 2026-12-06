@@ -54,7 +54,8 @@ public static class BotViews
             bot.AcceptsBotRequests,
             bot.SuggestRules,
             bot.InitiativeAllowed,
-            bot.Voice is { } voice ? new BotVoiceBody(ToBody(voice.Speak), ToBody(voice.Live)) : null)
+            bot.Voice is { } voice ? new BotVoiceBody(ToBody(voice.Speak), ToBody(voice.Live)) : null,
+            bot.IgnoresSpaceInstructions)
         {
             SimliFaceId = bot.Avatar.SimliFaceId,
             TalkingAvatarId = bot.Avatar.TalkingAvatarId,
@@ -96,6 +97,7 @@ public static class BotViews
             AcceptsBotRequests = request.AcceptsBotRequests,
             SuggestRules = request.SuggestRules,
             InitiativeAllowed = request.InitiativeAllowed,
+            IgnoresSpaceInstructions = request.IgnoresSpaceInstructions,
             SimliFaceId = request.SimliFaceId,
             TalkingAvatarId = request.TalkingAvatarId,
             Voice = request.Voice is { } voice ? Read(voice) : bot.Voice,

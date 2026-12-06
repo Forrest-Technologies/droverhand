@@ -132,6 +132,12 @@ public sealed partial class BotEditorViewModel : ObservableObject
     /// <summary>The models the chosen connection lists, or null while they load.</summary>
     public IReadOnlyList<ModelCatalogResponse>? Models { get; private set; }
 
+    /// <summary>What the space adds after this bot's own instructions, read only here. Null when it could not be read.</summary>
+    public SpaceInstructionsResponse? SpaceAdds { get; private set; }
+
+    /// <summary>The space's blocks that are on, as their names and words, in the order bots read them.</summary>
+    public IReadOnlyList<SpaceInstructionBlock> SpaceBlocks => [.. SpaceAdds?.Blocks.Where(block => block.Enabled && block.Text.Length > 0) ?? []];
+
     public IReadOnlyList<ScreenReaderChoice>? Readers { get; private set; }
 
     public IReadOnlyList<BotToolEntry>? Tools { get; internal set; }
@@ -297,6 +303,18 @@ public sealed partial class BotEditorViewModel : ObservableObject
     public static string HandleHint => "Lower-case letters, digits, and hyphens. Other bots and people address it by this.";
 
     public static string PurposeHint => "Other bots read this to decide when to hand it work.";
+
+    public static string SpaceAddsTitle => "What the space adds";
+
+    public static string SpaceAddsAbout => "Every bot in this space reads these after its own instructions. Your style comes last.";
+
+    public static string SpaceAddsNone => "The space adds no instructions.";
+
+    public static string SpaceAddsLink => "Change space instructions";
+
+    public static string IgnoreSpaceLabel => "Ignore the space's instructions";
+
+    public static string IgnoreSpaceAbout => "This bot will not read the blocks above. Each person's style still applies.";
 
     public static string InstructionsHint => "What it does and how it answers. The model reads this before every conversation.";
 
@@ -553,6 +571,7 @@ public sealed partial class BotEditorViewModel : ObservableObject
 
         (Saved, Draft, baseline, Models, Tools, Schedules, Rules, Readers) = (null, null, null, null, null, null, null, null);
         RunLimitOptions = null;
+        SpaceAdds = null;
         (LoadProblem, SaveProblem, ActionProblem, NotPermitted, Missing, JustSaved, EditingHandle) = (null, null, null, false, false, false, false);
         foreach (var section in open.ToList())
         {
@@ -567,6 +586,9 @@ public sealed partial class BotEditorViewModel : ObservableObject
             var bot = await api.GetBotDefinition(SpaceId, BotId);
             Connections = await api.ListModelConnections(SpaceId);
             OtherBots = [.. (await api.ListBots(SpaceId)).Where(other => other.Id != BotId)];
+            // Read before the form shows: the space's blocks sit above the sections, so reading them later would move
+            // every section down under the person's pointer.
+            SpaceAdds = await ReadSpaceAdds();
             Show(bot);
             Notify();
             Models = await api.ListModels(SpaceId, bot.ModelConnectionId);
@@ -1222,6 +1244,19 @@ public sealed partial class BotEditorViewModel : ObservableObject
             problem => ActionProblem = problem);
 
     // The editor works without them: a space whose extensions cannot be read offers the starters Drover has and no more.
+    private async Task<SpaceInstructionsResponse?> ReadSpaceAdds()
+    {
+        try
+        {
+            return await api.GetSpaceInstructions(SpaceId);
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogInformation(exception, "What the space adds is left out of the {Screen} screen", nameof(BotEditorViewModel));
+            return null;
+        }
+    }
+
     private async Task<IReadOnlyList<RuleStarter>> ReadExtensionStarters()
     {
         try

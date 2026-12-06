@@ -128,6 +128,9 @@ public sealed class BotDraft
 
     public bool InitiativeAllowed { get; set; } = true;
 
+    /// <summary>True keeps the space's instructions out of this bot's runs. The person's style still applies.</summary>
+    public bool IgnoresSpaceInstructions { get; set; }
+
     /// <summary>The model and voice that read this bot's replies aloud, or null to speak as the space does.</summary>
     public VoiceChoiceBody? SpeaksWith { get; set; }
 
@@ -190,6 +193,7 @@ public sealed class BotDraft
         AcceptsBotRequests = bot.AcceptsBotRequests,
         SuggestRules = bot.SuggestRules,
         InitiativeAllowed = bot.InitiativeAllowed,
+        IgnoresSpaceInstructions = bot.IgnoresSpaceInstructions,
         SpeaksWith = bot.Voice?.Speak,
         CallsWith = bot.Voice?.Live,
     };
@@ -295,7 +299,8 @@ public sealed class BotDraft
             AcceptsBotRequests: AcceptsBotRequests,
             SuggestRules: SuggestRules,
             InitiativeAllowed: InitiativeAllowed,
-            Voice: new BotVoiceBody(SpeaksWith, CallsWith))
+            Voice: new BotVoiceBody(SpeaksWith, CallsWith),
+            IgnoresSpaceInstructions: IgnoresSpaceInstructions)
         {
             SimliFaceId = ChangedAvatar(UsesTalkingAvatar ? string.Empty : SimliFaceId, savedSimliFaceId),
             TalkingAvatarId = ChangedAvatar(UsesTalkingAvatar ? TalkingAvatarId : string.Empty, savedTalkingAvatarId),

@@ -25,8 +25,12 @@ public sealed class E2BLiveConformanceTests : SandboxProviderConformance, IAsync
 
     #region Public Methods
 
+    /// <summary>The scenarios for what the live provider claims with the default options: every one, desktop included.</summary>
+    public static TheoryData<string> Claimed { get; } =
+        ScenariosFor(E2BRig.Claims());
+
     [Theory(Explicit = true)]
-    [MemberData(nameof(Scenarios), MemberType = typeof(SandboxProviderConformance))]
+    [MemberData(nameof(Claimed))]
     public Task Passes_against_the_live_service(string scenario) => RunScenario(scenario);
 
     public async ValueTask DisposeAsync()
@@ -61,6 +65,7 @@ public sealed class E2BLiveConformanceTests : SandboxProviderConformance, IAsync
         {
             options.ApiKey = ReadKey();
             options.Domain = ReadDomain();
+            E2BRig.ForScenario(scenario)?.Invoke(options);
         });
         collection.AddHttpClient(E2BSandboxProvider.ApiClientName).AddHttpMessageHandler(() => new LiveTap(sandboxes));
         collection.AddHttpClient(E2BSandboxProvider.EnvdClientName).AddHttpMessageHandler(() => new LiveTap(sandboxes));
@@ -77,7 +82,15 @@ public sealed class E2BLiveConformanceTests : SandboxProviderConformance, IAsync
             IdleTimeout = TimeSpan.FromMinutes(2),
         };
 
-        return new SandboxUnderTest(services.GetRequiredService<ISandboxProvider>(), spec, "/home/user/drover-conformance", sandboxes.Sent);
+        var provider = services.GetRequiredService<ISandboxProvider>();
+
+        return new SandboxUnderTest(
+            provider,
+            spec,
+            E2BRig.DesktopSpec(provider, spec with { IdempotencyKey = Guid.NewGuid() }),
+            "/home/user/drover-conformance",
+            sandboxes.Calls,
+            duration => Task.Delay(duration, TestContext.Current.CancellationToken));
     }
 
     #endregion

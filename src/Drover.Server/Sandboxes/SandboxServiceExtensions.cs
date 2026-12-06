@@ -29,20 +29,36 @@ public static class SandboxServiceExtensions
             return services;
         }
 
-        // E2B runs each sandbox in its own virtual machine, a hard isolation boundary.
-        if (!policy.SandboxAdapters.Allows(hardBoundary: true))
+        var section = configuration.GetSection(Section);
+        return services.AddSandboxProvider(
+            policy,
+            E2BSandboxProvider.HardBoundary,
+            adapter => adapter.AddE2BSandboxProvider(options =>
+            {
+                options.ApiKey = key;
+                options.Domain = section["Domain"] is { Length: > 0 } domain ? domain : options.Domain;
+                options.Template = section["Template"] is { Length: > 0 } template ? template : options.Template;
+                options.DesktopTemplate = section["DesktopTemplate"] is { Length: > 0 } desktop ? desktop : options.DesktopTemplate;
+            }));
+    }
+
+    /// <summary>
+    /// Registers one sandbox adapter with <paramref name="register"/>, then the sandbox tools and the sweep, unless
+    /// the deployment policy allows hard isolation boundaries only and the adapter does not declare one. The adapter
+    /// declares its boundary as a constant, because this runs before any provider object exists.
+    /// </summary>
+    public static IServiceCollection AddSandboxProvider(
+        this IServiceCollection services,
+        DeploymentPolicy policy,
+        bool hardBoundary,
+        Action<IServiceCollection> register)
+    {
+        if (!policy.SandboxAdapters.Allows(hardBoundary))
         {
             return services;
         }
 
-        var section = configuration.GetSection(Section);
-        services.AddE2BSandboxProvider(options =>
-        {
-            options.ApiKey = key;
-            options.Domain = section["Domain"] is { Length: > 0 } domain ? domain : options.Domain;
-            options.Template = section["Template"] is { Length: > 0 } template ? template : options.Template;
-            options.DesktopTemplate = section["DesktopTemplate"] is { Length: > 0 } desktop ? desktop : options.DesktopTemplate;
-        });
+        register(services);
         services.AddSandboxTools();
 
         // Retired sandboxes and interrupted creations are cleared up whether or not their bot is used again.
