@@ -249,7 +249,7 @@ public static class BotEditorEndpoints
 
     private static async Task<Ok<ScheduleCheckResponse>> CheckSchedule(Guid botId, ScheduleCheckBody body, HttpContext context, ScheduleService schedules)
     {
-        var check = await schedules.Check(botId, body.Cron ?? string.Empty, body.TimeZone ?? string.Empty, body.ScheduleId, context.RequestAborted);
+        var check = await schedules.Check(botId, body.Cron ?? string.Empty, body.TimeZone ?? string.Empty, body.ScheduleId, body.Enabled ?? true, context.RequestAborted);
         return TypedResults.Ok(new ScheduleCheckResponse(check.Problem, check.Next));
     }
 

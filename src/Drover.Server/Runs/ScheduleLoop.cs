@@ -52,6 +52,35 @@ public sealed class ScheduleLoop(
 
     #endregion
 
+    #region Clock Warnings
+
+    /// <summary>
+    /// Logs a warning when the runner's last pass found the clocks too far apart for the claim, unless one was logged
+    /// less than <see cref="ClockWarningEvery"/> ago.
+    /// </summary>
+    internal void WarnWhenClocksDiffer()
+    {
+        if (runner.ClockAhead is not { } ahead || ScheduleRunner.ClaimsWith(ahead))
+        {
+            return;
+        }
+
+        var now = time.GetUtcNow();
+
+        if (lastClockWarningAt is { } last && now - last < ClockWarningEvery && now >= last)
+        {
+            return;
+        }
+
+        lastClockWarningAt = now;
+        logger.LogWarning(
+            "This server's clock is {Minutes} minutes {Direction} the database's, so due schedules are not claimed",
+            ScheduleRunner.WholeMinutes(ahead),
+            ahead > TimeSpan.Zero ? "ahead of" : "behind");
+    }
+
+    #endregion
+
     #region Private Methods
 
     private async Task SendOnce(CancellationToken stoppingToken)
@@ -71,27 +100,6 @@ public sealed class ScheduleLoop(
         {
             logger.LogWarning("Looking for due schedules failed: {Failure}", failure.GetType().Name);
         }
-    }
-
-    private void WarnWhenClocksDiffer()
-    {
-        if (runner.ClockAhead is not { } ahead || ScheduleRunner.ClaimsWith(ahead))
-        {
-            return;
-        }
-
-        var now = time.GetUtcNow();
-
-        if (lastClockWarningAt is { } last && now - last < ClockWarningEvery && now >= last)
-        {
-            return;
-        }
-
-        lastClockWarningAt = now;
-        logger.LogWarning(
-            "This server's clock is {Minutes} minutes {Direction} the database's, so due schedules are not claimed",
-            ScheduleRunner.WholeMinutes(ahead),
-            ahead > TimeSpan.Zero ? "ahead of" : "behind");
     }
 
     private async Task CheckInitiativeOnce(CancellationToken stoppingToken)

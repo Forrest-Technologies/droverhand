@@ -16,8 +16,8 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     #region Public Methods
 
     /// <summary>
-    /// Makes additions of schedules to one space take turns until the transaction ends, so two additions count the
-    /// space's schedules one after the other. Spaces never wait on each other.
+    /// Makes saves of schedules in one space take turns until the transaction ends, so two saves count the space's
+    /// schedules, and compare with the bot's others, one after the other. Spaces never wait on each other.
     /// </summary>
     public Task LockSpaceSchedules(CancellationToken cancellationToken) =>
         db.Database.ExecuteSqlAsync(

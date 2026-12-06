@@ -136,6 +136,9 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
 
     public bool SavedOffShown => EditedId is null;
 
+    /// <summary>Whether saving would leave the routine on: a new one is saved off, an edited one keeps its state.</summary>
+    public bool SavesOn => EditedId is not null && editedEnabled;
+
     public string SaveLabel => EditedId is null
         ? IsDailyReview ? "Add daily review" : "Add routine"
         : IsDailyReview ? "Save daily review" : "Save routine";
@@ -251,7 +254,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
 
         try
         {
-            var check = await api.CheckBotSchedule(editor.SpaceId, editor.BotId, new ScheduleCheckBody(cron, TimeZone.Trim(), EditedId));
+            var check = await api.CheckBotSchedule(editor.SpaceId, editor.BotId, new ScheduleCheckBody(cron, TimeZone.Trim(), EditedId, SavesOn));
 
             if (asked == checks)
             {
@@ -282,7 +285,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
             return;
         }
 
-        var body = new BotScheduleBody(RoutineWords.Cron(When), TimeZone.Trim(), Prompt, ThreadMode, EditedId is not null && editedEnabled);
+        var body = new BotScheduleBody(RoutineWords.Cron(When), TimeZone.Trim(), Prompt, ThreadMode, SavesOn);
         FormProblem = await Send(async () =>
         {
             var saved = EditedId is { } id

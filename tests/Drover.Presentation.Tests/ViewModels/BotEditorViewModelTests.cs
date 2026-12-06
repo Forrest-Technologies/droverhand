@@ -1515,6 +1515,33 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task A_time_is_checked_as_the_routine_being_edited_and_as_on_or_off_the_way_it_would_be_saved()
+    {
+        Server.Answer("POST", $"{bot}/schedules/check", new ScheduleCheckResponse(null, []));
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+        var on = Routine(enabled: true);
+
+        part.Add();
+        await part.ChangeWhen(RoutineWhenFields.SetTime(part.When, "10:15")!);
+        var newOne = Server.Sent("POST", $"{bot}/schedules/check").Last();
+        part.CancelForm();
+        part.Edit(on);
+        await part.ChangeWhen(RoutineWhenFields.SetTime(part.When, "10:15")!);
+        var edited = Server.Sent("POST", $"{bot}/schedules/check").Last();
+        part.CancelForm();
+        part.Edit(Routine(enabled: false));
+        await part.ChangeWhen(RoutineWhenFields.SetTime(part.When, "10:15")!);
+        var editedOff = Server.Sent("POST", $"{bot}/schedules/check").Last();
+
+        newOne.Should().Contain("\"scheduleId\":null").And.Contain("\"enabled\":false", "a new routine is saved off");
+        edited.Should().Contain($"\"scheduleId\":\"{on.Id}\"", "the routine is not compared with its own old time")
+            .And.Contain("\"enabled\":true");
+        editedOff.Should().Contain($"\"scheduleId\":\"{on.Id}\"").And.Contain("\"enabled\":false");
+    }
+
+    [Fact]
     public async Task A_routine_the_server_refuses_on_save_says_why_by_the_buttons()
     {
         const string Refusal = "A space on this server holds at most 2 schedules. Remove one first.";

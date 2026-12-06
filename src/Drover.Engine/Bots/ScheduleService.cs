@@ -82,11 +82,12 @@ public sealed class ScheduleService(
     /// <summary>
     /// Checks a time as saving it on would: the sentence a save would refuse it with, or its next three times in UTC.
     /// Lets the editor explain an expression it cannot put in words before anything is saved. The time is compared
-    /// with the bot's other routines that are on, leaving out <paramref name="scheduleId"/>, the one being edited.
+    /// with the bot's other routines that are on, leaving out <paramref name="scheduleId"/>, the one being edited. A time
+    /// saved off (<paramref name="enabled"/> false) is not compared, as a save would not compare it.
     /// </summary>
-    public async Task<ScheduleCheck> Check(Guid botId, string cron, string timeZone, Guid? scheduleId, CancellationToken cancellationToken)
+    public async Task<ScheduleCheck> Check(Guid botId, string cron, string timeZone, Guid? scheduleId, bool enabled, CancellationToken cancellationToken)
     {
-        var edit = new ScheduleEdit(cron, timeZone, string.Empty, ScheduleThreadMode.SameThread, true);
+        var edit = new ScheduleEdit(cron, timeZone, string.Empty, ScheduleThreadMode.SameThread, enabled);
         var now = time.GetUtcNow();
 
         if ((FindTimeProblem(edit, now) ?? await FindIntervalProblem(botId, scheduleId, edit, cancellationToken)) is { } problem)
@@ -118,13 +119,16 @@ public sealed class ScheduleService(
             return ScheduleChange.NotFound;
         }
 
+        // Taken before the interval check reads the bot's other routines, so two saves at once take turns and the
+        // second sees the first.
+        await schedules.LockSpaceSchedules(cancellationToken);
+
         if (await FindProblem(botId, null, edit, cancellationToken) is { } problem)
         {
             return new ScheduleChange(null, problem);
         }
 
         var maxPerSpace = deployment.Value.Rules.MaxSchedulesPerSpace;
-        await schedules.LockSpaceSchedules(cancellationToken);
 
         if (await schedules.CountSchedules(cancellationToken) >= maxPerSpace)
         {
@@ -177,6 +181,12 @@ public sealed class ScheduleService(
 
             var turnedOff = TurnOffForOwner(schedule, edit, actor.UserId);
             return turnedOff.Schedule is { } kept ? await WithLastRun(kept, cancellationToken) : turnedOff;
+        }
+
+        if (edit.Enabled)
+        {
+            // A routine that will be on is checked against the bot's others, so saves at once take turns.
+            await schedules.LockSpaceSchedules(cancellationToken);
         }
 
         if (await FindProblem(botId, scheduleId, edit, cancellationToken) is { } problem)

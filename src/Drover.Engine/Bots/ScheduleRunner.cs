@@ -66,8 +66,11 @@ public sealed class ScheduleRunner(RunScopes scopes, TimeProvider time, ILogger<
     /// <summary>Whether the database accepts a claim from a clock this far ahead of its own (behind when negative).</summary>
     public static bool ClaimsWith(TimeSpan clockAhead) => clockAhead <= MostAhead && clockAhead >= -MostBehind;
 
-    /// <summary>A difference between the clocks in whole minutes, at least one, for a sentence.</summary>
-    public static int WholeMinutes(TimeSpan clockAhead) => Math.Max(1, (int)Math.Round(Math.Abs(clockAhead.TotalMinutes)));
+    /// <summary>
+    /// A difference between the clocks in whole minutes, rounded up, for a sentence. Only a difference the claim refuses
+    /// is said, and that is more than a minute, so it always reads as two minutes or more and never as inside the range.
+    /// </summary>
+    public static int WholeMinutes(TimeSpan clockAhead) => (int)Math.Ceiling(Math.Abs(clockAhead.TotalMinutes));
 
     /// <summary>
     /// Claims the due schedules and sends each. Returns how many were handled. Each pass first reads the database's

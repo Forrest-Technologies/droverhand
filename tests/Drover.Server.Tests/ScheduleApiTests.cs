@@ -175,6 +175,7 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
 
         var listed = await GetFor<List<BotScheduleResponse>>(bob, $"{Space(spaceId)}/schedules/mine");
         var turnedOff = await PostFor<BotScheduleResponse>(bob, $"{Space(spaceId)}/schedules/mine/{first}/turn-off", null, HttpStatusCode.OK);
+        var onRemovedBotTurnedOff = await bob.Post($"{Space(spaceId)}/schedules/mine/{onRemovedBot}/turn-off", null);
         var afterwards = await GetFor<List<BotScheduleResponse>>(bob, $"{Space(spaceId)}/schedules/mine");
         var audit = await InSpace(spaceId, bobId, db => db.AuditLog.AsNoTracking()
             .Where(entry => entry.Action == "bot.schedule_changed").ToListAsync(Token));
@@ -182,6 +183,7 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
         listed.Select(schedule => schedule.Id).Should().BeEquivalentTo([first, second], "only bob's routines, and none on a removed bot");
         listed.Should().NotContain(schedule => schedule.Id == alicesOwn.Id || schedule.Id == onRemovedBot);
         turnedOff.Should().Match<BotScheduleResponse>(schedule => schedule.Id == first && !schedule.Enabled && schedule.NextRunAt == null);
+        onRemovedBotTurnedOff.StatusCode.Should().Be(HttpStatusCode.NotFound, "a removed bot's routine is not one of theirs to see");
         afterwards.Single(schedule => schedule.Id == first).Enabled.Should().BeFalse();
         afterwards.Single(schedule => schedule.Id == second).Enabled.Should().BeTrue();
         audit.Should().ContainSingle().Which.Should().Match<AuditLogEntry>(entry => entry.ActorId == bobId && entry.TargetId == botId);

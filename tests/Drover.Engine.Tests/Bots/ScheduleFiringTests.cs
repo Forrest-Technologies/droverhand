@@ -792,7 +792,7 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
 
         var created = await Create(world, host, cron);
         var changed = await Edit(world, host, world.UserId, existing.Id, new ScheduleEdit(cron, "UTC", Prompt, ScheduleThreadMode.SameThread, true));
-        var checkedTime = await AsPerson(world, host, world.UserId, services => services.GetRequiredService<ScheduleService>().Check(world.BotId, cron, "UTC", null, RunWorld.Token));
+        var checkedTime = await AsPerson(world, host, world.UserId, services => services.GetRequiredService<ScheduleService>().Check(world.BotId, cron, "UTC", null, true, RunWorld.Token));
 
         new[] { created.Problem, changed.Problem, checkedTime.Problem }.Should().OnlyContain(problem => problem == Sentence);
         created.Schedule.Should().BeNull();
@@ -808,7 +808,7 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
 
         var created = await Create(world, host, "0 0 29 2 *");
-        var checkedTime = await AsPerson(world, host, world.UserId, services => services.GetRequiredService<ScheduleService>().Check(world.BotId, "0 0 29 2 *", "UTC", null, RunWorld.Token));
+        var checkedTime = await AsPerson(world, host, world.UserId, services => services.GetRequiredService<ScheduleService>().Check(world.BotId, "0 0 29 2 *", "UTC", null, true, RunWorld.Token));
 
         created.Problem.Should().BeNull();
         (created.Schedule!.NextRunAt!.Value.Month, created.Schedule.NextRunAt.Value.Day).Should().Be((2, 29));
@@ -985,7 +985,7 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         var twiceAtNine = await Create(world, host, "0,10 9 * * *");
         var quarterly = await Create(world, host, "*/15 * * * *");
         var checkedFirst = await AsPerson(world, host, world.UserId, services =>
-            services.GetRequiredService<ScheduleService>().Check(world.BotId, "*/5 * * * *", "UTC", null, RunWorld.Token));
+            services.GetRequiredService<ScheduleService>().Check(world.BotId, "*/5 * * * *", "UTC", null, true, RunWorld.Token));
 
         checkedFirst.Should().Match<ScheduleCheck>(check => check.Problem == tooOften.Problem && check.Next.Count == 0,
             "checking a time before saving it refuses it with the sentence a save would");
@@ -1096,6 +1096,61 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         stillOff.Should().Match<BotSchedule>(row => !row.Enabled && row.NextRunAt == null);
         turnedOffByAnotherAdmin.Problem.Should().BeNull("turning a routine off is never refused");
         (await ReadSchedule(world, second.Id)).Enabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Routines_added_to_one_bot_at_the_same_moment_are_checked_against_each_other()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = HostUnder(world, clock, DeploymentPolicy.Hosted);
+
+        // Each is within fifteen minutes of every other, so whichever saves first, the rest are refused.
+        var changes = await Together(world, host, 3, (services, index) => services.GetRequiredService<ScheduleService>()
+            .Create(world.BotId, new ScheduleEdit($"{index * 5} 9 * * *", "UTC", Prompt, ScheduleThreadMode.NewThread, true), world.UserId, RunWorld.Token));
+
+        changes.Where(change => change.Problem == null).Should().ContainSingle("two saves at once take turns");
+        changes.Where(change => change.Problem != null).Should().OnlyContain(change => change.Problem == WithTheOthers);
+        (await ListSchedules(world, host)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Routines_of_one_bot_turned_on_at_the_same_moment_are_checked_against_each_other()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = HostUnder(world, clock, DeploymentPolicy.Hosted);
+        List<Guid> ids = [];
+
+        for (var index = 0; index < 3; index++)
+        {
+            var added = await AddSchedule(world, host, world.UserId, $"{index * 5} 9 * * *", ScheduleThreadMode.NewThread);
+            await Edit(world, host, world.UserId, added.Id, new ScheduleEdit(added.Cron, "UTC", Prompt, ScheduleThreadMode.NewThread, false));
+            ids.Add(added.Id);
+        }
+
+        var changes = await Together(world, host, ids.Count, (services, index) => services.GetRequiredService<ScheduleService>()
+            .Update(world.BotId, ids[index], new ScheduleEdit($"{index * 5} 9 * * *", "UTC", Prompt, ScheduleThreadMode.NewThread, true), world.UserId, RunWorld.Token));
+
+        changes.Where(change => change.Problem == null).Should().ContainSingle("two saves at once take turns");
+        (await ListSchedules(world, host)).Where(view => view.Schedule.Enabled).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_check_of_a_routine_saved_off_is_not_compared_with_the_others()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = HostUnder(world, clock, DeploymentPolicy.Hosted);
+        await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.NewThread);
+
+        var on = await Check(world, host, "5 9 * * *");
+        var off = await Check(world, host, "5 9 * * *", enabled: false);
+        var offAlone = await Check(world, host, "*/5 * * * *", enabled: false);
+
+        on.Problem.Should().Be(WithTheOthers);
+        off.Should().Match<ScheduleCheck>(check => check.Problem == null && check.Next.Count == 3, "a routine saved off is saved without the comparison");
+        offAlone.Problem.Should().BeNull("a save off is not checked for the interval at all");
     }
 
     [Fact]
@@ -1385,9 +1440,9 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         AsPerson(world, host, world.UserId, services => services.GetRequiredService<ScheduleService>()
             .Create(botId, new ScheduleEdit(cron, "UTC", Prompt, ScheduleThreadMode.NewThread, true), world.UserId, RunWorld.Token));
 
-    private static Task<ScheduleCheck> Check(RunWorld world, EngineHost host, string cron, Guid? scheduleId = null) =>
+    private static Task<ScheduleCheck> Check(RunWorld world, EngineHost host, string cron, Guid? scheduleId = null, bool enabled = true) =>
         AsPerson(world, host, world.UserId, services =>
-            services.GetRequiredService<ScheduleService>().Check(world.BotId, cron, "UTC", scheduleId, RunWorld.Token));
+            services.GetRequiredService<ScheduleService>().Check(world.BotId, cron, "UTC", scheduleId, enabled, RunWorld.Token));
 
     /// <summary>A host whose clock is <paramref name="clock"/> and whose deployment rules are <paramref name="rules"/>.</summary>
     private static EngineHost HostUnder(RunWorld world, MovableClock clock, DeploymentPolicy rules) =>
@@ -1435,6 +1490,38 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         world.Read(db => db.BotSchedules.AsNoTracking().SingleAsync(schedule => schedule.Id == scheduleId, RunWorld.Token));
 
     /// <summary>A request's tenant scope on the given host, as the person, around one call.</summary>
+    /// <summary>
+    /// Runs <paramref name="count"/> pieces of work as the world's person, each in its own transaction, all begun before
+    /// any of them starts, so they overlap as saves from two people at once do.
+    /// </summary>
+    private static async Task<T[]> Together<T>(RunWorld world, EngineHost host, int count, Func<IServiceProvider, int, Task<T>> work)
+    {
+        var begun = new CountdownEvent(count);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<T> One(int index)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<TenantContext>().Set(world.SpaceId, world.UserId);
+            await using var transaction = await scope.ServiceProvider.GetRequiredService<TenantScope>().Begin(RunWorld.Token);
+
+            if (begun.Signal())
+            {
+                start.SetResult();
+            }
+
+            await start.Task;
+            var result = await work(scope.ServiceProvider, index);
+            await transaction.Commit(RunWorld.Token);
+            return result;
+        }
+
+        using (begun)
+        {
+            return await Task.WhenAll(Enumerable.Range(0, count).Select(index => Task.Run(() => One(index))));
+        }
+    }
+
     private static async Task<T> AsPerson<T>(RunWorld world, EngineHost host, Guid userId, Func<IServiceProvider, Task<T>> work)
     {
         await using var scope = host.Services.CreateAsyncScope();

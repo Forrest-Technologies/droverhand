@@ -195,6 +195,13 @@ public sealed class DeploymentPolicyTests
             .Should().Be(PolicyRule.NoLimit);
         (DeploymentPolicy.Hosted with { MaxSchedulesPerBot = 21 }).FindLoosenedRules(DeploymentPolicy.Hosted)
             .Should().Equal(nameof(DeploymentPolicy.MaxSchedulesPerBot));
+
+        foreach (var notAValue in new[] { 0, -1 })
+        {
+            (DeploymentPolicy.SelfHosted with { MaxSchedulesPerBot = notAValue })
+                .FindProblems(DeploymentPolicy.SelfHostedName, DeploymentPolicy.SelfHosted, null, new ServerFacts(false, false))
+                .Should().Contain($"{nameof(DeploymentPolicy.MaxSchedulesPerBot)} is not one of the values this rule has.", "a count of {0} stops the server at start", notAValue);
+        }
     }
 
     [Fact]

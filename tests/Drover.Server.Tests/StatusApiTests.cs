@@ -148,6 +148,53 @@ public sealed class StatusApiTests(PostgresServer postgres) : ServerTestBase(pos
         ahead.Summary.Should().StartWith("This server's clock is 2 minutes ahead of the database's");
     }
 
+    [Fact]
+    public async Task The_clock_warning_comes_again_only_after_ten_minutes()
+    {
+        const string Warning = "This server's clock is";
+        var mine = new LogCapture();
+        using var loggers = LoggerFactory.Create(builder => builder.AddProvider(mine));
+        Time.Advance(TimeSpan.FromMinutes(5));
+        var runner = Services.GetRequiredService<ScheduleRunner>();
+        var loop = new ScheduleLoop(runner, Services.GetRequiredService<InitiativeRunner>(), Time, loggers.CreateLogger<ScheduleLoop>());
+        await runner.SendDue(Token);
+        int Warnings() => mine.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Text.StartsWith(Warning, StringComparison.Ordinal));
+
+        loop.WarnWhenClocksDiffer();
+        var afterTheFirstPass = Warnings();
+        Time.Advance(ScheduleLoop.ClockWarningEvery - TimeSpan.FromSeconds(1));
+        loop.WarnWhenClocksDiffer();
+        var justBeforeTenMinutes = Warnings();
+        Time.Advance(TimeSpan.FromSeconds(1));
+        loop.WarnWhenClocksDiffer();
+        var atTenMinutes = Warnings();
+
+        afterTheFirstPass.Should().Be(1);
+        justBeforeTenMinutes.Should().Be(1, "the warning is not repeated within ten minutes");
+        atTenMinutes.Should().Be(2, "ten minutes after the last warning it comes again");
+    }
+
+    [Theory]
+    [InlineData(60, "ok", null)]
+    [InlineData(61, "problem", "This server's clock is 2 minutes ahead of the database's")]
+    [InlineData(89, "problem", "This server's clock is 2 minutes ahead of the database's")]
+    [InlineData(-3600, "ok", null)]
+    [InlineData(-3601, "problem", "This server's clock is 61 minutes behind the database's")]
+    public void The_scheduler_row_holds_both_ends_of_the_range_the_claim_accepts(int secondsAhead, string state, string? start)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        var row = StatusEndpoints.Scheduler(now.AddSeconds(-20), TimeSpan.FromSeconds(secondsAhead), now);
+
+        row.State.Should().Be(state);
+        ScheduleRunner.ClaimsWith(TimeSpan.FromSeconds(secondsAhead)).Should().Be(state == "ok");
+
+        if (start is not null)
+        {
+            row.Summary.Should().StartWith(start, "a difference past the range never reads as inside it");
+        }
+    }
+
     #endregion
 
     #region Private Methods
