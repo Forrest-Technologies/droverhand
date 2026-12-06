@@ -26,6 +26,12 @@ public sealed record ChatMessage(string Key, bool FromPerson, string Text, bool 
 
     public string? SentBy { get; init; }
 
+    /// <summary>
+    /// What another system sent with the call that started a routine, as text. It is material from outside, shown
+    /// apart from the message and closed until a person opens it.
+    /// </summary>
+    public string? ReceivedWithCall { get; init; }
+
     public QuoteView? Quote { get; init; }
 
     public bool MayReply { get; init; }

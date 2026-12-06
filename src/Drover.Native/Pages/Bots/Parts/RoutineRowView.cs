@@ -22,6 +22,20 @@ public sealed class RoutineRowView : Grid
 
     private readonly TextBlock next = Fact();
 
+    private readonly TextBlock address = BotParts.Mono();
+
+    private readonly CopyButton copyAddress = new() { Label = RoutineRowViewModel.CopyAddress, Ink = "DvText2", VerticalAlignment = VerticalAlignment.Top };
+
+    private readonly Grid addressLine;
+
+    private readonly TextBlock calls = Fact();
+
+    private readonly Grid callsLine;
+
+    private readonly Disclosure howToCall = new() { Title = RoutineRowViewModel.HowToCallTitle, Inset = "DvSpace3" };
+
+    private readonly CodeBlock command = new() { CodeLanguage = "sh", CopyLabel = "Copy command" };
+
     private readonly TextBlock last = Fact();
 
     private readonly Link lastLink = Quiet(RoutineRowViewModel.OpenThatConversation);
@@ -33,6 +47,8 @@ public sealed class RoutineRowView : Grid
     private readonly FlowPanel actions = new() { Gap = Tokens.Number("DvSpace2") };
 
     private readonly Switch runsOnItsOwn = new() { Label = RoutineRowViewModel.SwitchLabel };
+
+    private readonly Button replaceSecret;
 
     private readonly Button runOnce;
 
@@ -75,9 +91,10 @@ public sealed class RoutineRowView : Grid
         runOnce = BotParts.Action(RoutineRowViewModel.RunOnce, () => _ = part.AskToRunOnce(this.schedule));
         change = BotParts.Action(RoutineRowViewModel.Change, () => part.Edit(this.schedule));
         remove = BotParts.Action(RoutineRowViewModel.Remove, () => part.AskToRemove(this.schedule), ButtonKind.Danger);
+        replaceSecret = BotParts.Action(RoutineRowViewModel.ReplaceSecret, () => part.AskToReplaceSecret(this.schedule));
         actions.Margin = new(0, Tokens.Number("DvSpace1"), 0, 0);
 
-        foreach (var control in new UIElement[] { runsOnItsOwn, runOnce, change, remove })
+        foreach (var control in new UIElement[] { runsOnItsOwn, runOnce, change, replaceSecret, remove })
         {
             actions.Children.Add(control);
         }
@@ -88,8 +105,22 @@ public sealed class RoutineRowView : Grid
         var lastLine = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         lastLine.Children.Add(last);
         lastLine.Children.Add(lastLink);
-        var facts = BotParts.Column("DvSpace1", Line(RoutineRowViewModel.NextTerm, next), Line(RoutineRowViewModel.LastTerm, lastLine));
-        frame.Children.Add(BotParts.Column("DvSpace2", head, prompt, readWhole, facts, started, actions, onlyTheMaker, problem));
+        // An address has no spaces to wrap at, so it wraps anywhere and can be selected, and its copy button sits beside it.
+        address.TextWrapping = TextWrapping.Wrap;
+        address.IsTextSelectionEnabled = true;
+        copyAddress.Text = () => row?.Address ?? string.Empty;
+        var addressBody = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
+        addressBody.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        addressBody.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(copyAddress, 1);
+        addressBody.Children.Add(address);
+        addressBody.Children.Add(copyAddress);
+        addressLine = Line(RoutineRowViewModel.AddressTerm, addressBody);
+        callsLine = Line(RoutineRowViewModel.CallsTerm, calls);
+        howToCall.Body = BotParts.Column("DvSpace2", BotParts.Hint(RoutineRowViewModel.HowToCallHint), command);
+        var facts = BotParts.Column(
+            "DvSpace1", addressLine, Line(RoutineRowViewModel.NextTerm, next), callsLine, Line(RoutineRowViewModel.LastTerm, lastLine));
+        frame.Children.Add(BotParts.Column("DvSpace2", head, prompt, readWhole, facts, howToCall, started, actions, onlyTheMaker, problem));
     }
 
     #endregion
@@ -109,17 +140,26 @@ public sealed class RoutineRowView : Grid
         AutomationProperties.SetItemStatus(readWhole, row.WholePrompt ? "Expanded" : "Collapsed");
         AutomationProperties.SetHelpText(readWhole, row.Sentence);
         next.Show(row.Next);
+        addressLine.Shown(row.Address is not null && row.CanChange);
+        address.Show(row.Address);
+        AutomationProperties.SetHelpText(copyAddress, row.Sentence);
+        callsLine.Shown(row.CallCounts is not null);
+        calls.Show(row.CallCounts);
+        howToCall.Shown(row.HowToCall is not null && row.CanChange);
+        command.Code = row.HowToCall ?? string.Empty;
         last.Show(row.Last);
         lastLink.Shown(row.Routine.LastRun?.ConversationHref is not null).Address = row.Routine.LastRun?.ConversationHref;
         started.Shown(row.StartedHref is not null);
         startedLink.Address = row.StartedHref;
         actions.Shown(row.CanChange);
+        runsOnItsOwn.Label = row.Switch;
         runsOnItsOwn.About = row.SwitchAbout;
         runsOnItsOwn.Show(row.Routine.Enabled);
-        runsOnItsOwn.IsEnabled = runOnce.IsEnabled = change.IsEnabled = remove.IsEnabled = !row.Busy;
+        runsOnItsOwn.IsEnabled = runOnce.IsEnabled = change.IsEnabled = remove.IsEnabled = replaceSecret.IsEnabled = !row.Busy;
         change.Shown(row.CanRewrite);
+        replaceSecret.Shown(row.IsCalled);
 
-        foreach (var button in new[] { runOnce, change, remove })
+        foreach (var button in new[] { runOnce, change, replaceSecret, remove })
         {
             AutomationProperties.SetHelpText(button, row.Sentence);
         }

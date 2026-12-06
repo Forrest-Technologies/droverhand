@@ -14,6 +14,12 @@ public sealed class RoutineForm : NamedGroup
 
     private readonly TextArea prompt;
 
+    private readonly Select starts;
+
+    private readonly TextBlock calledHint = BotParts.Hint(RoutinesSectionViewModel.CalledHint);
+
+    private readonly StatusNote callsOff = new() { Kind = NoteKind.Info };
+
     private readonly RoutineWhenView when;
 
     private readonly Select where;
@@ -42,6 +48,7 @@ public sealed class RoutineForm : NamedGroup
         this.part = part;
         EditedId = part.EditedId;
         prompt = new TextArea { Rows = 3, Value = part.Prompt }.OnChanged(() => showing, value => part.Prompt = value);
+        starts = new Select { Label = RoutinesSectionViewModel.StartsLabel }.OnChanged(() => showing, value => _ = part.ChooseTrigger(value));
         when = new RoutineWhenView(part);
         where = new Select { Label = RoutinesSectionViewModel.WhereLabel }.OnChanged(() => showing, value =>
         {
@@ -56,7 +63,8 @@ public sealed class RoutineForm : NamedGroup
 
         foreach (var child in new UIElement[]
         {
-            legend, reviewHint, prompt, when, BotParts.Column("DvSpace1", where, quietHint), savedOff, problem, actions,
+            legend, reviewHint, prompt, BotParts.Column("DvSpace1", starts, calledHint), callsOff, when,
+            BotParts.Column("DvSpace1", where, quietHint), savedOff, problem, actions,
         })
         {
             Children.Add(child);
@@ -80,6 +88,11 @@ public sealed class RoutineForm : NamedGroup
         legend.Show(part.FormLegend);
         Describe(part.FormLegend);
         prompt.Label = part.PromptLabel;
+        starts.Shown(part.StartsShown);
+        starts.Show(RoutinesSectionViewModel.Starts, part.Trigger);
+        calledHint.Shown(part.StartsShown && part.IsCalled);
+        callsOff.Show(part.CallsOffWords);
+        when.Shown(!part.IsCalled);
         when.Show();
         where.Shown(!part.IsDailyReview);
         where.Show(RoutinesSectionViewModel.ThreadModes, part.ThreadMode);

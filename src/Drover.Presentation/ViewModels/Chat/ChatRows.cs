@@ -262,6 +262,13 @@ public static class ChatRows
     }
 
     /// <summary>Said under a message sent while the bot works, until the bot has read it.</summary>
+    /// <summary>The name of what another system sent with a routine's call, shown closed under the routine's message.</summary>
+    public const string ReceivedWithCall = "Received with the call";
+
+    public const string CopyReceived = "Copy what was received";
+
+    public const string NothingReceived = "The call had no body.";
+
     public static string Pending(string botName) => $"Sent. {botName} reads it at its next step.";
 
     /// <summary>What a bot's reply says it is doing while it arrives: thinking until its words begin, then writing.</summary>

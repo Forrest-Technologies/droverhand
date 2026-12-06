@@ -62,6 +62,16 @@ public sealed partial class DroverApi
     public Task<ScheduleCheckResponse> CheckBotSchedule(Guid spaceId, Guid botId, ScheduleCheckBody time, CancellationToken cancellationToken = default) =>
         Post<ScheduleCheckResponse>($"{Space(spaceId)}/bots/{botId}/schedules/check", time, cancellationToken);
 
+    /// <summary>The full address another system calls a routine at, from the path the server gives.</summary>
+    public string RoutineCallAddress(string callPath) => new Uri(http.BaseAddress!, callPath).ToString();
+
+    public Task<RoutineOptionsResponse> GetRoutineOptions(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
+        Get<RoutineOptionsResponse>($"{Space(spaceId)}/bots/{botId}/schedules/options", cancellationToken);
+
+    /// <summary>Makes a new secret for a routine started by a call; the old one stops working at once. The answer holds the new secret, once.</summary>
+    public Task<BotScheduleResponse> ReplaceRoutineCallSecret(Guid spaceId, Guid botId, Guid scheduleId, CancellationToken cancellationToken = default) =>
+        Post<BotScheduleResponse>($"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}/call-secret", null, cancellationToken);
+
     public Task<ScheduleRunOnceResponse> RunBotScheduleOnce(Guid spaceId, Guid botId, Guid scheduleId, CancellationToken cancellationToken = default) =>
         Post<ScheduleRunOnceResponse>($"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}/run-once", null, cancellationToken);
 
