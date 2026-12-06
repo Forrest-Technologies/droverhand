@@ -42,8 +42,13 @@ public sealed record BotScheduleResponse(
 /// </summary>
 public sealed record ScheduleRunOnceResponse(Guid ThreadId, Guid? RunId);
 
-/// <summary>A time to check before it is saved: a five-field cron expression in an IANA time zone.</summary>
-public sealed record ScheduleCheckBody(string? Cron, string? TimeZone);
+/// <summary>
+/// A time to check before it is saved: a five-field cron expression in an IANA time zone. <c>ScheduleId</c> names the
+/// routine being edited, so the time is not compared with that routine's own old time; null for a new one.
+/// <c>Enabled</c> is whether the routine would be saved on; one saved off is not compared with the bot's others, as
+/// the save would not compare it. Null reads as on.
+/// </summary>
+public sealed record ScheduleCheckBody(string? Cron, string? TimeZone, Guid? ScheduleId = null, bool? Enabled = null);
 
 /// <summary>
 /// What saving that time would come to: the sentence the server would refuse it with, or the next times it runs, in

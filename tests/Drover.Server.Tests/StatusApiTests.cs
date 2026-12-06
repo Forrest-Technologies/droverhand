@@ -100,14 +100,99 @@ public sealed class StatusApiTests(PostgresServer postgres) : ServerTestBase(pos
     {
         var now = DateTimeOffset.UtcNow;
 
-        var never = StatusEndpoints.Scheduler(null, now);
-        var lately = StatusEndpoints.Scheduler(now.AddSeconds(-40), now);
-        var stopped = StatusEndpoints.Scheduler(now.AddMinutes(-12), now);
+        var never = StatusEndpoints.Scheduler(null, null, now);
+        var lately = StatusEndpoints.Scheduler(now.AddSeconds(-40), TimeSpan.Zero, now);
+        var stopped = StatusEndpoints.Scheduler(now.AddMinutes(-12), TimeSpan.Zero, now);
 
         never.Should().Match<StatusRow>(row => row.Name == "Scheduler" && row.State == "warning" && row.CheckedAt == null);
         lately.Should().Match<StatusRow>(row => row.State == "ok" && row.CheckedAt == now.AddSeconds(-40));
         stopped.Should().Match<StatusRow>(row => row.State == "problem" && row.CheckedAt == now.AddMinutes(-12));
         stopped.Summary.Should().Be("Last looked for due schedules 12 minutes ago, so schedules are not being sent. Check the server log.");
+    }
+
+    [Fact]
+    public async Task The_scheduler_row_says_when_the_clocks_differ()
+    {
+        const string Warning = "This server's clock is 5 minutes ahead of the database's, so due schedules are not claimed";
+        Time.Advance(TimeSpan.FromMinutes(5));
+        var (client, session, _) = await SetUpFirstAccount();
+        var watch = Stopwatch.StartNew();
+
+        while (!Logs.Entries.Any(entry => entry.Text.Contains(Warning, StringComparison.Ordinal)) && watch.Elapsed < TimeSpan.FromSeconds(20))
+        {
+            await Task.Delay(50, Token);
+        }
+
+        await Services.GetRequiredService<ScheduleRunner>().SendDue(Token);
+        var row = Row(await Status(client, session.Spaces[0].Id), "Scheduler");
+
+        Logs.Entries.Where(entry => entry.Text.Contains(Warning, StringComparison.Ordinal)).Should()
+            .ContainSingle("the scheduler warns once, and not again for ten minutes")
+            .Which.Level.Should().Be(LogLevel.Warning);
+        row.Should().Match<StatusRow>(found => found.State == "problem" && found.Summary ==
+            "This server's clock is 5 minutes ahead of the database's, so routines are not being sent. Set both clocks from the same time source.");
+    }
+
+    [Fact]
+    public void The_scheduler_row_reads_as_working_while_the_clocks_are_close_and_says_which_way_they_differ_when_they_are_not()
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        var close = StatusEndpoints.Scheduler(now.AddSeconds(-20), TimeSpan.FromSeconds(40), now);
+        var behind = StatusEndpoints.Scheduler(now.AddSeconds(-20), TimeSpan.FromMinutes(-90), now);
+        var ahead = StatusEndpoints.Scheduler(now.AddSeconds(-20), TimeSpan.FromMinutes(2), now);
+
+        close.Should().Match<StatusRow>(row => row.State == "ok" && row.Summary == "Working. Schedules that come due are sent within a minute.");
+        behind.Should().Match<StatusRow>(row => row.State == "problem" && row.Summary ==
+            "This server's clock is 90 minutes behind the database's, so routines are not being sent. Set both clocks from the same time source.");
+        ahead.Summary.Should().StartWith("This server's clock is 2 minutes ahead of the database's");
+    }
+
+    [Fact]
+    public async Task The_clock_warning_comes_again_only_after_ten_minutes()
+    {
+        const string Warning = "This server's clock is";
+        var mine = new LogCapture();
+        using var loggers = LoggerFactory.Create(builder => builder.AddProvider(mine));
+        Time.Advance(TimeSpan.FromMinutes(5));
+        var runner = Services.GetRequiredService<ScheduleRunner>();
+        var loop = new ScheduleLoop(runner, Services.GetRequiredService<InitiativeRunner>(), Time, loggers.CreateLogger<ScheduleLoop>());
+        await runner.SendDue(Token);
+        int Warnings() => mine.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Text.StartsWith(Warning, StringComparison.Ordinal));
+
+        loop.WarnWhenClocksDiffer();
+        var afterTheFirstPass = Warnings();
+        Time.Advance(ScheduleLoop.ClockWarningEvery - TimeSpan.FromSeconds(1));
+        loop.WarnWhenClocksDiffer();
+        var justBeforeTenMinutes = Warnings();
+        Time.Advance(TimeSpan.FromSeconds(1));
+        loop.WarnWhenClocksDiffer();
+        var atTenMinutes = Warnings();
+
+        afterTheFirstPass.Should().Be(1);
+        justBeforeTenMinutes.Should().Be(1, "the warning is not repeated within ten minutes");
+        atTenMinutes.Should().Be(2, "ten minutes after the last warning it comes again");
+    }
+
+    [Theory]
+    [InlineData(60, "ok", null)]
+    [InlineData(61, "problem", "This server's clock is 2 minutes ahead of the database's")]
+    [InlineData(89, "problem", "This server's clock is 2 minutes ahead of the database's")]
+    [InlineData(-3600, "ok", null)]
+    [InlineData(-3601, "problem", "This server's clock is 61 minutes behind the database's")]
+    public void The_scheduler_row_holds_both_ends_of_the_range_the_claim_accepts(int secondsAhead, string state, string? start)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        var row = StatusEndpoints.Scheduler(now.AddSeconds(-20), TimeSpan.FromSeconds(secondsAhead), now);
+
+        row.State.Should().Be(state);
+        ScheduleRunner.ClaimsWith(TimeSpan.FromSeconds(secondsAhead)).Should().Be(state == "ok");
+
+        if (start is not null)
+        {
+            row.Summary.Should().StartWith(start, "a difference past the range never reads as inside it");
+        }
     }
 
     #endregion

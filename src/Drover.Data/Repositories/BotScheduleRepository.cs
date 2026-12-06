@@ -16,8 +16,8 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     #region Public Methods
 
     /// <summary>
-    /// Makes additions of schedules to one space take turns until the transaction ends, so two additions count the
-    /// space's schedules one after the other. Spaces never wait on each other.
+    /// Makes saves of schedules in one space take turns until the transaction ends, so two saves count the space's
+    /// schedules, and compare with the bot's others, one after the other. Spaces never wait on each other.
     /// </summary>
     public Task LockSpaceSchedules(CancellationToken cancellationToken) =>
         db.Database.ExecuteSqlAsync(
@@ -48,6 +48,26 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     public Task<BotSchedule?> GetScheduleForUpdate(Guid botId, Guid id, CancellationToken cancellationToken) =>
         db.BotSchedules.SingleOrDefaultAsync(schedule => schedule.Id == id && schedule.BotId == botId, cancellationToken);
 
+    /// <summary>
+    /// The schedules in the transaction's space that run as <paramref name="ownerUserId"/>, across its bots, leaving out
+    /// those of removed bots. Row-level security only keeps spaces apart, so the owner filter is the access check.
+    /// </summary>
+    public Task<List<BotSchedule>> ListSchedulesOwnedBy(Guid ownerUserId, CancellationToken cancellationToken) =>
+        OwnedBy(db.BotSchedules.AsNoTracking(), ownerUserId)
+            .OrderBy(schedule => schedule.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>The schedule, tracked, when it runs as <paramref name="ownerUserId"/> and its bot is not removed.</summary>
+    public Task<BotSchedule?> GetOwnedScheduleForUpdate(Guid ownerUserId, Guid id, CancellationToken cancellationToken) =>
+        OwnedBy(db.BotSchedules, ownerUserId).SingleOrDefaultAsync(schedule => schedule.Id == id, cancellationToken);
+
+    /// <summary>
+    /// The database's own clock. The claim compares the caller's moment with it, so the scheduler reads it to say when
+    /// the two differ. It reads no table, so it needs no tenant.
+    /// </summary>
+    public Task<DateTimeOffset> ReadDatabaseClock(CancellationToken cancellationToken) =>
+        db.Database.SqlQuery<DateTimeOffset>($"SELECT now() AS \"Value\"").SingleAsync(cancellationToken);
+
     /// <summary>The schedule, tracked and locked until the transaction ends, so two firings of it take turns.</summary>
     public async Task<BotSchedule?> LockSchedule(Guid id, CancellationToken cancellationToken) =>
         (await db.BotSchedules.FromSql($"SELECT * FROM bot_schedules WHERE id = {id} FOR UPDATE").ToListAsync(cancellationToken))
@@ -71,6 +91,14 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     public void Add(BotSchedule schedule) => db.BotSchedules.Add(schedule);
 
     public void Remove(BotSchedule schedule) => db.BotSchedules.Remove(schedule);
+
+    #endregion
+
+    #region Private Methods
+
+    private IQueryable<BotSchedule> OwnedBy(IQueryable<BotSchedule> schedules, Guid ownerUserId) =>
+        schedules.Where(schedule => schedule.OwnerUserId == ownerUserId
+            && db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed));
 
     #endregion
 }

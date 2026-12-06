@@ -247,9 +247,9 @@ public static class BotEditorEndpoints
             ? TypedResults.Ok(found.Select(schedule => schedule.ToResponse()).ToList())
             : TypedResults.NotFound();
 
-    private static Ok<ScheduleCheckResponse> CheckSchedule(ScheduleCheckBody body, ScheduleService schedules)
+    private static async Task<Ok<ScheduleCheckResponse>> CheckSchedule(Guid botId, ScheduleCheckBody body, HttpContext context, ScheduleService schedules)
     {
-        var check = schedules.Check(body.Cron ?? string.Empty, body.TimeZone ?? string.Empty);
+        var check = await schedules.Check(botId, body.Cron ?? string.Empty, body.TimeZone ?? string.Empty, body.ScheduleId, body.Enabled ?? true, context.RequestAborted);
         return TypedResults.Ok(new ScheduleCheckResponse(check.Problem, check.Next));
     }
 

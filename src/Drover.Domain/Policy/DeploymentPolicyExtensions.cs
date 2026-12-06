@@ -133,6 +133,7 @@ public static class DeploymentPolicyExtensions
         {
             MinScheduleIntervalMinutes = DeploymentPolicy.HostedMinScheduleIntervalMinutes,
             MaxSchedulesPerSpace = DeploymentPolicy.HostedMaxSchedulesPerSpace,
+            MaxSchedulesPerBot = DeploymentPolicy.HostedMaxSchedulesPerBot,
         };
 
     public static DeploymentPolicy WithPacedInitiative(this DeploymentPolicy policy) =>

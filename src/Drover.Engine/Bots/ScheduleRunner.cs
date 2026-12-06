@@ -27,6 +27,8 @@ public sealed class ScheduleRunner(RunScopes scopes, TimeProvider time, ILogger<
 
     private long lastPassTicks;
 
+    private long clockAheadTicks = long.MinValue;
+
     #endregion
 
     #region Properties
@@ -37,6 +39,22 @@ public sealed class ScheduleRunner(RunScopes scopes, TimeProvider time, ILogger<
     /// <summary>How long a claim holds a schedule. Sending one takes a short transaction, far less than this.</summary>
     public static TimeSpan ClaimFor { get; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How far a caller's clock may run ahead of the database's and still claim. <c>sys.claim_due_schedules</c>
+    /// refuses a moment further ahead, so no caller can claim early.
+    /// </summary>
+    public static TimeSpan MostAhead { get; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>How far a caller's clock may run behind the database's and still claim.</summary>
+    public static TimeSpan MostBehind { get; } = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// This server's clock less the database's, as the last pass read them, or null before the first pass has. Outside
+    /// <see cref="ClaimsWith"/> no due schedule is claimed.
+    /// </summary>
+    public TimeSpan? ClockAhead =>
+        Interlocked.Read(ref clockAheadTicks) is var ticks and not long.MinValue ? new TimeSpan(ticks) : null;
+
     /// <summary>When this server last finished a pass, or null when it has not finished one since it started.</summary>
     public DateTimeOffset? LastPassAt =>
         Interlocked.Read(ref lastPassTicks) is var ticks and > 0 ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
@@ -45,10 +63,26 @@ public sealed class ScheduleRunner(RunScopes scopes, TimeProvider time, ILogger<
 
     #region Public Methods
 
-    /// <summary>Claims the due schedules and sends each. Returns how many were handled.</summary>
+    /// <summary>Whether the database accepts a claim from a clock this far ahead of its own (behind when negative).</summary>
+    public static bool ClaimsWith(TimeSpan clockAhead) => clockAhead <= MostAhead && clockAhead >= -MostBehind;
+
+    /// <summary>
+    /// A difference between the clocks in whole minutes, rounded up, for a sentence. Only a difference the claim refuses
+    /// is said, and that is more than a minute, so it always reads as two minutes or more and never as inside the range.
+    /// </summary>
+    public static int WholeMinutes(TimeSpan clockAhead) => (int)Math.Ceiling(Math.Abs(clockAhead.TotalMinutes));
+
+    /// <summary>
+    /// Claims the due schedules and sends each. Returns how many were handled. Each pass first reads the database's
+    /// clock and keeps the difference in <see cref="ClockAhead"/>; the claim itself still decides.
+    /// </summary>
     public async Task<int> SendDue(CancellationToken cancellationToken)
     {
         var handled = 0;
+        var databaseNow = await scopes.WithoutTenant(
+            services => services.GetRequiredService<BotScheduleRepository>().ReadDatabaseClock(cancellationToken),
+            cancellationToken);
+        Interlocked.Exchange(ref clockAheadTicks, (time.GetUtcNow() - databaseNow).Ticks);
 
         for (var claim = 0; claim < MaxClaimsPerPass; claim++)
         {

@@ -64,16 +64,16 @@ public static class StatusEndpoints
 
     /// <summary>
     /// Whether this server's scheduler is sending due schedules: it looks every half minute, so a last look more than
-    /// three passes ago means it has stopped.
+    /// three passes ago means it has stopped. A clock too far from the database's for the claim to accept
+    /// (<paramref name="clockAhead"/>, this server's less the database's) stops it as surely, so it is said first.
     /// </summary>
-    public static StatusRow Scheduler(DateTimeOffset? lastPassAt, DateTimeOffset now) =>
-        lastPassAt switch
+    public static StatusRow Scheduler(DateTimeOffset? lastPassAt, TimeSpan? clockAhead, DateTimeOffset now) =>
+        (lastPassAt, clockAhead) switch
         {
-            null => Row(Server, "Scheduler", Warning, "Has not looked for due schedules since the server started. If this stays, check the server log."),
-            { } last when now - last <= ScheduleRunner.Interval * 3 =>
-                Row(Server, "Scheduler", Ok, "Working. Schedules that come due are sent within a minute.", last),
-            { } last => Row(Server, "Scheduler", Problem,
-                $"Last looked for due schedules {Math.Max(1, (int)(now - last).TotalMinutes)} minutes ago, so schedules are not being sent. Check the server log.", last),
+            (_, { } ahead) when !ScheduleRunner.ClaimsWith(ahead) => Row(Server, "Scheduler", Problem,
+                $"This server's clock is {ScheduleRunner.WholeMinutes(ahead)} minutes {(ahead > TimeSpan.Zero ? "ahead of" : "behind")} the database's, so routines are not being sent. Set both clocks from the same time source.",
+                lastPassAt),
+            _ => SchedulerPasses(lastPassAt, now),
         };
 
     #endregion
@@ -104,7 +104,7 @@ public static class StatusEndpoints
             rows.Add(KeyRing(keyRing.Path, logger));
             rows.Add(PublicUrl(signIn.Value.PublicUrl));
             rows.Add(Workload(server.Workload));
-            rows.Add(Scheduler(scheduler.LastPassAt, time.GetUtcNow()));
+            rows.Add(Scheduler(scheduler.LastPassAt, scheduler.ClockAhead, time.GetUtcNow()));
             rows.Add(Sandboxes(sandboxes));
             rows.Add(Notifications(push));
         }
@@ -118,6 +118,16 @@ public static class StatusEndpoints
     #endregion
 
     #region Rows
+
+    private static StatusRow SchedulerPasses(DateTimeOffset? lastPassAt, DateTimeOffset now) =>
+        lastPassAt switch
+        {
+            null => Row(Server, "Scheduler", Warning, "Has not looked for due schedules since the server started. If this stays, check the server log."),
+            { } last when now - last <= ScheduleRunner.Interval * 3 =>
+                Row(Server, "Scheduler", Ok, "Working. Schedules that come due are sent within a minute.", last),
+            { } last => Row(Server, "Scheduler", Problem,
+                $"Last looked for due schedules {Math.Max(1, (int)(now - last).TotalMinutes)} minutes ago, so schedules are not being sent. Check the server log.", last),
+        };
 
     private static StatusRow Migrations(MigrationState migrations) =>
         migrations.Verdict switch

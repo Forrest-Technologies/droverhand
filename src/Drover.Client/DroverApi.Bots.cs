@@ -71,6 +71,14 @@ public sealed partial class DroverApi
     public Task RemoveBotSchedule(Guid spaceId, Guid botId, Guid scheduleId, CancellationToken cancellationToken = default) =>
         SendForNothing(HttpMethod.Delete, $"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}", cancellationToken);
 
+    /// <summary>The routines that run as the signed-in person, across the space's bots, whatever their role.</summary>
+    public Task<List<BotScheduleResponse>> ListMySchedules(Guid spaceId, CancellationToken cancellationToken = default) =>
+        Get<List<BotScheduleResponse>>($"{Space(spaceId)}/schedules/mine", cancellationToken);
+
+    /// <summary>Turns off a routine that runs as the signed-in person. Changing or turning one on stays with admins.</summary>
+    public Task<BotScheduleResponse> TurnOffMySchedule(Guid spaceId, Guid scheduleId, CancellationToken cancellationToken = default) =>
+        Post<BotScheduleResponse>($"{Space(spaceId)}/schedules/mine/{scheduleId}/turn-off", null, cancellationToken);
+
     #endregion
 
     #region Files
