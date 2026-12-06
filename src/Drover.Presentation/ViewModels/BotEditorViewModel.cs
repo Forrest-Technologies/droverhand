@@ -586,6 +586,9 @@ public sealed partial class BotEditorViewModel : ObservableObject
             var bot = await api.GetBotDefinition(SpaceId, BotId);
             Connections = await api.ListModelConnections(SpaceId);
             OtherBots = [.. (await api.ListBots(SpaceId)).Where(other => other.Id != BotId)];
+            // Read before the form shows: the space's blocks sit above the sections, so reading them later would move
+            // every section down under the person's pointer.
+            SpaceAdds = await ReadSpaceAdds();
             Show(bot);
             Notify();
             Models = await api.ListModels(SpaceId, bot.ModelConnectionId);
@@ -610,7 +613,6 @@ public sealed partial class BotEditorViewModel : ObservableObject
             SandboxStatus = await ReadSandbox();
             GitAccess = await ListGitAccess();
             Readers = await ListReaders();
-            SpaceAdds = await ReadSpaceAdds();
             await VoicePart.Load();
         }
         catch (DroverApiException refused) when (refused.StatusCode is HttpStatusCode.Forbidden)
