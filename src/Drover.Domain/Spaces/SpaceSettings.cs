@@ -1,8 +1,9 @@
 namespace Drover.Domain.Spaces;
 
 /// <summary>
-/// Limits an owner can set on a space. A null limit means the deployment policy decides. A space can only narrow
-/// what the deployment allows: <c>PolicyService</c> computes the effective value.
+/// Limits an owner can set on a space, and a few defaults for the space's bots. A null limit means the deployment
+/// policy decides. A space can only narrow what the deployment allows: <c>PolicyService</c> computes the effective
+/// value.
 /// </summary>
 public sealed record SpaceSettings
 {
@@ -55,6 +56,12 @@ public sealed record SpaceSettings
 
     /// <summary>Which models listen, speak and hold live calls for this space. Null lets the server choose each.</summary>
     public VoiceSettings? Voice { get; init; }
+
+    /// <summary>
+    /// The style given to a member who has chosen none, added after every other instruction. Empty gives none. It is
+    /// instructions to the model only and changes no limit.
+    /// </summary>
+    public string DefaultOutputStyle { get; init; } = string.Empty;
 
     #endregion
 }

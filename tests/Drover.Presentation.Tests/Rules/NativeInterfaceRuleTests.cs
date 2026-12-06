@@ -48,6 +48,7 @@ public sealed partial class NativeInterfaceRuleTests
         ("Pages/Setup/", "setup"),
         ("Pages/Projects/ProjectListPage.cs", "Projects create form"),
         ("Pages/Projects/ProjectPage.cs", "Projects save bar"),
+        ("Pages/Instructions/InstructionsPage.cs", "Instructions save, the one action of an editor"),
         ("Pages/Models/ModelConnectionsPage.cs", "Models sheets"),
         ("Pages/Tools/ToolConnectionsPage.cs", "Tools sheets and dialogs"),
         ("Pages/Tools/PhoneConnectionsPage.cs", "Phone provider sheets and dialogs"),

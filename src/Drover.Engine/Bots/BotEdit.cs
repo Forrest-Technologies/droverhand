@@ -31,6 +31,8 @@ public sealed record BotEdit(
     public bool? SuggestRules { get; init; }
     public bool? InitiativeAllowed { get; init; }
 
+    public bool? IgnoresSpaceInstructions { get; init; }
+
     public string? SimliFaceId { get; init; }
 
     public string? TalkingAvatarId { get; init; }

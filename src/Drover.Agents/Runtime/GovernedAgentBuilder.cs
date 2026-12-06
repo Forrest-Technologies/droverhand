@@ -65,15 +65,15 @@ public static class GovernedAgentBuilder
     #region Private Methods
 
     /// <summary>
-    /// The chat client that gives every model call the project instructions and the notes, through the framework's
+    /// The chat client that gives every model call the added instructions and the notes, through the framework's
     /// context provider pipeline. Below the per-service-call history persistence, so each call in the tool loop has
-    /// them and history never stores them. A conversation with neither is given the inner client unchanged.
+    /// them and history never stores them. A run with none of them is given the inner client unchanged.
     /// </summary>
     private static IChatClient WithContext(IChatClient chatClient, RunContext run)
     {
-        if (run.Execution.Project is { Instructions.Length: > 0 } project)
+        if (AddedInstructionSources(run.Execution) is { Length: > 0 } sources)
         {
-            chatClient = chatClient.AsBuilder().UseAIContextProviders(new ProjectInstructionSource(project)).Build();
+            chatClient = chatClient.AsBuilder().UseAIContextProviders(sources).Build();
         }
 
         if (run.Execution.ServiceMemory is { } serviceMemory)
@@ -92,6 +92,33 @@ public static class GovernedAgentBuilder
         }
 
         return chatClient;
+    }
+
+    /// <summary>
+    /// The sources added after the bot's own instructions, in the order the model reads them: the project's, then the
+    /// space's, then the person's style. The framework calls the providers of one pipeline in sequence, each appending
+    /// to what the one before it returned, so the order here is the order of the text.
+    /// </summary>
+    private static AIContextProvider[] AddedInstructionSources(RunExecution execution)
+    {
+        List<AIContextProvider> sources = [];
+
+        if (execution.Project is { Instructions.Length: > 0 } project)
+        {
+            sources.Add(new ProjectInstructionSource(project));
+        }
+
+        if (execution.SpaceInstructions.Count > 0)
+        {
+            sources.Add(new SpaceInstructionSource(execution.SpaceInstructions));
+        }
+
+        if (execution.OutputStyle is { Length: > 0 } style)
+        {
+            sources.Add(new PersonStyleSource(style));
+        }
+
+        return [.. sources];
     }
 
     private static AITool ToTool(ToolDefinition definition, RunContext run)

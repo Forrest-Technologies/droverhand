@@ -120,3 +120,21 @@ public sealed record DelegationCompleted(
 /// text, fact, or secret.
 /// </summary>
 public sealed record MemoryServiceUnavailable(string Provider, string Reason);
+
+
+/// <summary>
+/// Data of <c>instructions.applied</c>: the names of the space's blocks a run was given, in order, and whose style it
+/// was given, if any (<see cref="PersonStyle"/> or <see cref="SpaceStyle"/>). No instruction or style text.
+/// </summary>
+public sealed record InstructionsApplied(IReadOnlyList<string> Blocks, string? Style)
+{
+    #region Constants
+
+    /// <summary>The run's person's own style.</summary>
+    public const string PersonStyle = "person";
+
+    /// <summary>The space's default style, given to a person who has none.</summary>
+    public const string SpaceStyle = "space";
+
+    #endregion
+}

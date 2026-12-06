@@ -26,6 +26,7 @@ global using Drover.Contracts.Auth;
 global using Drover.Contracts.Bots;
 global using Drover.Contracts.Cards;
 global using Drover.Contracts.Files;
+global using Drover.Contracts.Instructions;
 global using Drover.Contracts.Projects;
 global using Drover.Contracts.Push;
 global using Drover.Contracts.Runs;

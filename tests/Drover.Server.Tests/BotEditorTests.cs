@@ -96,7 +96,8 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
             AcceptsBotRequests: false,
             SuggestRules: false,
             InitiativeAllowed: false,
-            Voice: new BotVoiceBody(new VoiceChoiceBody(second.Id, "reader", " nova "), new VoiceChoiceBody(second.Id, "caller")))
+            Voice: new BotVoiceBody(new VoiceChoiceBody(second.Id, "reader", " nova "), new VoiceChoiceBody(second.Id, "caller")),
+            IgnoresSpaceInstructions: true)
         {
             SimliFaceId = simliFaceId.ToString(),
         };
@@ -127,6 +128,7 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
                 AcceptsBotRequests = false,
                 InitiativeAllowed = false,
                 Voice = new BotVoiceBody(new VoiceChoiceBody(second.Id, "reader", "nova"), new VoiceChoiceBody(second.Id, "caller")),
+                IgnoresSpaceInstructions = true,
                 Status = "active",
                 Depth = 0,
                 CreatedByUserId = (Guid?)alice.UserId,

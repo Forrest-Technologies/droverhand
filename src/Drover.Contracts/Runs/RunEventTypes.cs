@@ -85,5 +85,11 @@ public static class RunEventTypes
     /// <summary>The configured memory service timed out or failed during recall; the run continues without it. Data is <see cref="MemoryServiceUnavailable"/>.</summary>
     public const string MemoryServiceUnavailable = "memory_service_unavailable";
 
+    /// <summary>
+    /// The space's instructions and a person's style were added to the bot's for this run. Data is
+    /// <see cref="InstructionsApplied"/>: the names of the blocks, never their text.
+    /// </summary>
+    public const string InstructionsApplied = "instructions.applied";
+
     #endregion
 }

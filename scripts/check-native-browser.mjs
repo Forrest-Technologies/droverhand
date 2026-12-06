@@ -157,6 +157,16 @@ const botDetail = {
     memorySettings: { compaction: 'off' }, sandboxPolicy: 'own',
     sandboxSettings: { network: 'off', allowedHosts: [] }, sandboxSharedWith: [], buildLimits: {}, runLimits: {},
 };
+// What the space adds to every bot, one block of it off, and the person's own style. All of it is sample text.
+const spaceInstructions = {
+    blocks: [
+        { id: '0196f1a0-0000-7000-8000-0000000001a1', name: 'Sample tone', text: 'Sample: answer in a friendly, plain tone.', enabled: true },
+        { id: '0196f1a0-0000-7000-8000-0000000001a2', name: 'Sample sources', text: 'Sample: name the file or page each fact comes from.', enabled: true },
+        { id: '0196f1a0-0000-7000-8000-0000000001a3', name: 'Sample closed day', text: 'Sample: the office is closed on Friday.', enabled: false },
+    ],
+    defaultStyle: 'Sample default style: keep answers short.',
+};
+const outputStyle = { text: 'Sample style: lead with the answer, then the steps.' };
 const initiativePlan = Array.from({ length: 45 }, (_, index) => ({
     id: `0196f1a0-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
     list: 'goals',
@@ -633,6 +643,10 @@ const screens = [
         `bot-look-${state}`, `/bots/${botId}?section=look`, 'Sample bot',
     ]),
     ['bot-editor-tools', `/bots/${botId}`, 'Sample bot'],
+    ['bot-editor-space-adds', `/bots/${botId}`, 'Sample bot'],
+    // The member's view first: the owner's view starts the app afresh, so the scenes after it are an owner's again.
+    ['instructions-member', '/instructions', 'Instructions'],
+    ['instructions', '/instructions', 'Instructions'],
     ['bot-new', '/bots/new', 'New bot'],
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
     ['conversation', `/talk/${botId}`, 'Sample bot'],
@@ -932,7 +946,7 @@ try {
                 }
                 if (address === '/api/session' && current === 'sign-in') { await route.fulfill({ status: 401 }); return; }
                 if (address === '/api/session') {
-                    body = (current === 'project-member' || current === 'rule-checks-member')
+                    body = (current === 'project-member' || current === 'rule-checks-member' || current === 'instructions-member')
                         ? { ...person, spaces: [{ ...person.spaces[0], role: 'member' }] }
                         : person;
                 }
@@ -945,6 +959,13 @@ try {
                 else if (address === '/api/account/appearance' && method === 'GET') { body = accountAppearance; }
                 else if (address === '/api/account/appearance' && method === 'PUT') {
                     accountAppearance = route.request().postDataJSON();
+                    await route.fulfill({ status: 204 });
+                    return;
+                }
+                // The instructions every bot reads: the space's blocks, read by the bot editor too, and the person's style.
+                else if (address === `/api/spaces/${spaceId}/instructions`) { body = spaceInstructions; }
+                else if (address === '/api/account/style' && method === 'GET') { body = outputStyle; }
+                else if (address === '/api/account/style' && method === 'PUT') {
                     await route.fulfill({ status: 204 });
                     return;
                 }
@@ -1762,6 +1783,7 @@ try {
                     : null;
                 const target = address;
                 if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
+                    || name === 'instructions' || name === 'instructions-member'
                     || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
                     || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
                     || name.startsWith('model-sign-in-') || name === 'bot-editor-model-picker'
@@ -2131,6 +2153,32 @@ try {
                 }
                 if (name === 'rule-checks-loading') {
                     await waitForShown(page, 'Loading rule checks.');
+                }
+                if (name === 'instructions' || name === 'instructions-member') {
+                    const style = page.getByRole('textbox', { name: 'How bots write to you', exact: true });
+                    await style.waitFor({ state: 'attached', timeout: 10000 });
+                    assert.equal(await style.inputValue(), outputStyle.text);
+                    await page.getByRole('button', { name: 'Save changes', exact: true }).waitFor({ state: 'attached' });
+                    if (name === 'instructions') {
+                        await page.getByRole('button', { name: 'Move Sample tone down', exact: true }).waitFor({ state: 'attached' });
+                        await page.getByRole('button', { name: 'Remove Sample closed day', exact: true }).waitFor({ state: 'attached' });
+                        await page.getByRole('button', { name: 'Add a block', exact: true }).waitFor({ state: 'attached' });
+                    } else {
+                        await waitForShown(page, 'Owners and admins change the space\'s instructions. You can read them.');
+                        await waitForShown(page, 'Sample tone');
+                        assert.equal(await page.getByRole('button', { name: 'Add a block', exact: true }).count(), 0);
+                        assert.equal(await page.getByRole('button', { name: 'Remove Sample tone', exact: true }).count(), 0);
+                    }
+                }
+                if (name === 'bot-editor-space-adds') {
+                    await waitForShown(page, 'What the space adds');
+                    await waitForShown(page, 'Sample tone');
+                    // A switch is named by its label and the sentence under it.
+                    const ignore = page.getByLabel(
+                        'Ignore the space\'s instructions, This bot will not read the blocks above. Each person\'s style still applies.',
+                        { exact: true });
+                    await ignore.waitFor({ state: 'attached', timeout: 10000 });
+                    await ignore.scrollIntoViewIfNeeded();
                 }
                 if (name === 'rule-checks-member' || name === 'rule-checks-off') {
                     await waitForShown(page, name === 'rule-checks-member'

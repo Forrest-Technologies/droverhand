@@ -121,6 +121,19 @@ The project's files go through the direct grant path (`RunFiles.OpenProject`) wi
 
 Proof: `ProjectRunContextTests` in `Drover.Engine.Tests`, and `ProjectApiTests.A_private_conversation_in_a_project_stays_unreadable` for the HTTP reads.
 
+## Instructions added to every bot
+
+A space's owners and admins write named blocks of instructions once, each with a place in an order and an on/off switch; every member reads them. Each person chooses an output style (presets copy plain text into the editor), and a space may set a default style for members who have none. A run is given, after the bot's own instructions and its project's, the space's enabled blocks with text, then one style: the run's person's own, or the space's default when they have none. Clearing a style turns it off. The text is read as the run's person in the load transaction, is never stored on the run or in the conversation, and changes no tool, grant, rule or limit.
+
+- **Whose style.** The style is that of `run.PrincipalUserId`, the person the run acts for. A run a person starts is theirs. A handed-off child run has `PrincipalUserId = parent.Tenant.UserId`, so every run of a tree carries the style of the tree's person. A routine run acts for the schedule's owner (`ScheduleFiring` sends with `schedule.OwnerUserId`), so it carries the owner's style. Another member writing in a shared conversation gets their own style, or none.
+- **A bot that ignores the space.** `bots.ignores_space_instructions` (off by default, changed in the bot editor) keeps the blocks out of that bot's runs; the person's style still applies. A bot another bot creates starts with it off, so it carries the blocks from its first run.
+- **Where nothing is added.** A request one bot sends another with `message_bot` and a conversation's daily review are given neither the blocks nor a style, the same as project instructions.
+- **Activity.** `instructions.applied` names the blocks given and whose style (`person` or `space`), never their text. It is written when a run starts, and again on a later execution only when what was given changed.
+- **Audit.** A change to a space's instructions writes `space.instructions_changed` with each block's id, name, switch, length and SHA-256, and the default style's length and SHA-256, never the text. A save that changes nothing writes nothing.
+- **Limits.** A block's name is at most `FieldLimits.InstructionBlockName` characters and its text `FieldLimits.InstructionBlock`; a space has at most `FieldLimits.InstructionBlocks` blocks and `FieldLimits.SpaceInstructions` characters across them; a style is at most `FieldLimits.OutputStyle`. A save over a limit is refused with a sentence that names it. Names are unique in a space, ignoring case, so the activity can say which blocks were given.
+
+Proof: `AddedInstructionsTests` in `Drover.Engine.Tests` and `InstructionApiTests` in `Drover.Server.Tests`.
+
 ## Workers
 
 `RunWorker` is a hosted service inside `Drover.Server`. It runs the engine's `RunDispatcher`, which executes a fixed number of runs at once (default 8, `Runs:Workers`). One loop claims for all of them, asking for as many runs as it has free workers: every call to `sys.claim_runs` writes an audit row, so an idle server asks once per poll, not once per worker. For each run:
@@ -270,6 +283,7 @@ Live delivery inside a server is a convenience, not the record. A subscriber tha
 | `tool.started` | Tool call id |
 | `tool.output` | Tool call id, stream (`stdout` or `stderr`), text. Output a built-in tool streams while it runs (a sandbox command's output), redacted, between the call's `tool.started` and `tool.completed`. One call streams at most `Runs:MaxToolOutputCharacters` (200,000 by default); past it the log says once that the rest is left out. The tool's result is separate and not affected. |
 | `tool.completed` | Tool call id, outcome (`completed`, `failed`, `refused`, `interrupted`, `cancelled`), redacted result preview, duration. The preview keeps the first 500 characters, except for `conversation.show`: a card is already validated and bounded, and a client cannot draw it from half of its JSON, so its result is kept whole |
+| `instructions.applied` | The names of the space's blocks a run was given and whose style it carried (`person`, `space`, or none). Written when a run starts and again only when that changes. Never the text. |
 | `delegation.started`, `delegation.completed` | Tool call id, child run id, child bot id; the child's thread id (`started`; events written before it was recorded have none); outcome and result summary (`completed`) |
 | `usage.recorded` | Tokens and cost for one model call; the cost is null when the price is not known |
 

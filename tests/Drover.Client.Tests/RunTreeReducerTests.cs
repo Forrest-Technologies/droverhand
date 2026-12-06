@@ -129,6 +129,26 @@ public sealed class RunTreeReducerTests
         tree.Moments.Should().BeEmpty();
     }
 
+    [Fact]
+    public void Instructions_a_run_was_given_become_one_moment_that_names_the_blocks_and_whose_style()
+    {
+        var log = Load();
+        var first = log[0];
+        var applied = new RunEventResponse(
+            first.Seq + 1,
+            first.RunId,
+            RunEventTypes.InstructionsApplied,
+            JsonSerializer.Serialize(new InstructionsApplied(["House rules", "Tone"], InstructionsApplied.PersonStyle), json),
+            first.CreatedAt);
+        var unknownLater = log.Where(stored => stored.Seq > first.Seq).Select(stored => stored with { Seq = stored.Seq + 1 });
+
+        var tree = RunTreeReducer.Apply(RunTreeView.Start(rootRun, marshal), [first, applied, .. unknownLater]);
+
+        var moment = tree.Moments.Single(found => found.Kind is RunMomentKind.Instructions);
+        moment.Should().Match<RunMoment>(found => found.RunId == rootRun && found.Text == "House rules, Tone"
+            && found.Outcome == InstructionsApplied.PersonStyle && found.EndedAt == found.At);
+    }
+
     #endregion
 
     #region Private Methods

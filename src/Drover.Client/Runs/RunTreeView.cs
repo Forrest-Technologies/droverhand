@@ -9,6 +9,7 @@ public enum RunMomentKind
     Delegation,
     Answer,
     Rule,
+    Instructions,
 }
 
 
@@ -34,10 +35,13 @@ public sealed record RunMoment(Guid Id, Guid RunId, RunMomentKind Kind, DateTime
 
     public Guid? ChildBotId { get; init; }
 
-    /// <summary>approved or denied for a wait; completed, failed, or cancelled for an answer; a rule's effect.</summary>
+    /// <summary>
+    /// approved or denied for a wait; completed, failed, or cancelled for an answer; a rule's effect; whose style added
+    /// instructions carried (person or space), if any.
+    /// </summary>
     public string? Outcome { get; init; }
 
-    /// <summary>The start of the answer a delegation returned, redacted; a rule's name.</summary>
+    /// <summary>The start of the answer a delegation returned, redacted; a rule's name; the names of added instruction blocks.</summary>
     public string? Text { get; init; }
 
     /// <summary>Why a rule applied, in words.</summary>

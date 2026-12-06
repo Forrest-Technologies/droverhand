@@ -41,6 +41,8 @@ public sealed partial class BotEditorPage : Screen
 
     private readonly TextArea instructions = new() { Label = BotEditorViewModel.InstructionsLabel, Rows = 8, Hint = BotEditorViewModel.InstructionsHint };
 
+    private SpaceAddsView? spaceAdds;
+
     private readonly Dictionary<string, (Disclosure Frame, EditorPart Part)> sections = [];
 
     private readonly Facet saveBar = new();
@@ -216,6 +218,8 @@ public sealed partial class BotEditorPage : Screen
         column.Children.Add(actionProblem);
         column.Children.Add(purpose.OnChanged(() => showing, value => Model.Edit(draft => draft.DescriptionForBots = value)));
         column.Children.Add(instructions.OnChanged(() => showing, value => Model.Edit(draft => draft.Instructions = value)));
+        spaceAdds = new SpaceAddsView(Model, () => showing);
+        column.Children.Add(spaceAdds);
         column.Children.Add(Sections());
         column.Children.Add(SaveBar());
         Form.Children.Add(column);
@@ -422,6 +426,7 @@ public sealed partial class BotEditorPage : Screen
         actionProblem.Show(Model.ActionProblem);
         purpose.Show(draft.DescriptionForBots);
         instructions.Show(draft.Instructions);
+        spaceAdds?.Show();
         ShowSections();
         ShowSaving();
         ShowDialogs();

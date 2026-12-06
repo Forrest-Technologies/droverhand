@@ -37,6 +37,21 @@ public static class FieldLimits
     /// <summary>What a project is for, the instructions every conversation in it reads.</summary>
     public const int ProjectInstructions = 32_000;
 
+    /// <summary>The name of one block of a space's instructions, as the run's activity and the editor show it.</summary>
+    public const int InstructionBlockName = 100;
+
+    /// <summary>The text of one block of a space's instructions.</summary>
+    public const int InstructionBlock = 8_000;
+
+    /// <summary>All the blocks of one space's instructions together, enabled or not.</summary>
+    public const int SpaceInstructions = 32_000;
+
+    /// <summary>How many blocks one space's instructions may have.</summary>
+    public const int InstructionBlocks = 20;
+
+    /// <summary>A person's output style, and a space's default style for members who have none.</summary>
+    public const int OutputStyle = 4_000;
+
     /// <summary>A person's display name.</summary>
     public const int DisplayName = 200;
 

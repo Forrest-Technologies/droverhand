@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205123340_ScheduleSourceThread";
+    public override string LastMigrationId => "20261206141801_InstructionsForEveryBot";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -414,6 +414,12 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("boolean")
                     .HasDefaultValue(false)
                     .HasColumnName("handle_chosen");
+
+                b.Property<bool>("IgnoresSpaceInstructions")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("ignores_space_instructions");
 
                 b.Property<bool>("InitiativeAllowed")
                     .ValueGeneratedOnAdd()
@@ -1574,6 +1580,88 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                         t.HasCheckConstraint("ck_initiative_outreach_state", "state IN ('held', 'sent', 'dismissed')");
                     });
+            });
+
+        modelBuilder.Entity("Drover.Domain.Instructions.SpaceInstruction", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at")
+                    .HasDefaultValueSql("now()");
+
+                b.Property<bool>("Enabled")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(true)
+                    .HasColumnName("enabled");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)")
+                    .HasColumnName("name");
+
+                b.Property<int>("Position")
+                    .HasColumnType("integer")
+                    .HasColumnName("position");
+
+                b.Property<Guid>("SpaceId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("space_id");
+
+                b.Property<string>("Text")
+                    .IsRequired()
+                    .HasMaxLength(8000)
+                    .HasColumnType("character varying(8000)")
+                    .HasColumnName("text");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at")
+                    .HasDefaultValueSql("now()");
+
+                b.HasKey("Id")
+                    .HasName("pk_space_instructions");
+
+                b.HasIndex("SpaceId", "Position")
+                    .HasDatabaseName("ix_space_instructions_space_id_position");
+
+                b.ToTable("space_instructions", t =>
+                    {
+                        t.HasCheckConstraint("ck_space_instructions_name", "char_length(btrim(name)) > 0");
+
+                        t.HasCheckConstraint("ck_space_instructions_position", "position >= 0");
+                    });
+            });
+
+        modelBuilder.Entity("Drover.Domain.Instructions.UserOutputStyle", b =>
+            {
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("user_id");
+
+                b.Property<string>("Text")
+                    .IsRequired()
+                    .HasMaxLength(4000)
+                    .HasColumnType("character varying(4000)")
+                    .HasColumnName("text");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at")
+                    .HasDefaultValueSql("now()");
+
+                b.HasKey("UserId")
+                    .HasName("pk_user_output_styles");
+
+                b.ToTable("user_output_styles");
             });
 
         modelBuilder.Entity("Drover.Domain.Memory.MemoryForgetRequest", b =>
@@ -4382,6 +4470,16 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired()
                     .HasConstraintName("fk_initiative_outreach_bots_space_id_bot_id");
+            });
+
+        modelBuilder.Entity("Drover.Domain.Instructions.UserOutputStyle", b =>
+            {
+                b.HasOne("Drover.Data.Identity.User", null)
+                    .WithOne()
+                    .HasForeignKey("Drover.Domain.Instructions.UserOutputStyle", "UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_user_output_styles_users_user_id");
             });
 
         modelBuilder.Entity("Drover.Domain.Memory.MemoryNote", b =>

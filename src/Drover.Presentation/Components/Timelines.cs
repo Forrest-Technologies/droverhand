@@ -9,6 +9,7 @@ public enum TimelineKind
     Answer,
     Waiting,
     Rule,
+    Instructions,
 }
 
 /// <summary>How a point on the timeline stands. Live is the only one that moves.</summary>

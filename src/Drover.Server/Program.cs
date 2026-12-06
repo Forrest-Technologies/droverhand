@@ -117,6 +117,7 @@ api.MapModelProviderKindEndpoints();
 api.MapSpaceEndpoints();
 api.MapPushEndpoints();
 api.MapAppearanceEndpoints();
+api.MapOutputStyleEndpoints();
 api.MapToolSignInFinish();
 api.MapFallback(() => Results.NotFound());
 app.MapToolSignInCallback();

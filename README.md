@@ -75,6 +75,8 @@ Search your conversations or export one as Markdown or JSON. Drop files anywhere
 
 Use projects to group conversations around shared files. When you configure a separate preview domain, HTML the bot writes opens there, away from your session cookies.
 
+Open **Instructions** from the account menu to write instructions once for every bot. Owners and admins add named blocks for the space, put them in order, and turn each one on or off; members can read them. Each person picks a style (Brief, Plain language, or Step by step to start from, then edit it), and every bot that answers them writes in it, in every space. A bot reads its own instructions first, then its project's, then the space's, then your style. A bot can be set to ignore the space's blocks in the bot editor, and its activity names the blocks it was given. None of it changes a tool, rule, or limit.
+
 If a conversation fails to load, choose **Try again**. The message field stays disabled until the conversation loads. Screen readers can read the reason while the field is disabled.
 
 Sometimes a model replies with raw tool-call markup. DroverHand shows an unusable tool request in the conversation or handoff answer without running a command, even when the markup ends mid-request. Expand the original reply to inspect or copy it. It stays available in exports and activity. Choose **Try again** when the reply can be regenerated.

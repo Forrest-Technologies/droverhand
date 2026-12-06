@@ -28,7 +28,8 @@ public sealed record BotDetail(
     bool AcceptsBotRequests = true,
     bool SuggestRules = true,
     bool InitiativeAllowed = true,
-    BotVoiceBody? Voice = null)
+    BotVoiceBody? Voice = null,
+    bool IgnoresSpaceInstructions = false)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? SimliFaceId { get; init; }

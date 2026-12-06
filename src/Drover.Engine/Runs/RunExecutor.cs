@@ -386,6 +386,10 @@ public sealed partial class RunExecutor(
             project = await services.GetRequiredService<ProjectRepository>().FindProject(projectId, cancellationToken);
         }
 
+        var added = bot is null || run.IsBotRequest || reviewsConversation
+            ? AddedInstructions.None
+            : await ReadAddedInstructions(services, bot, run, events, cancellationToken);
+
         return new LoadedRun(
             run,
             thread,
@@ -417,7 +421,8 @@ public sealed partial class RunExecutor(
             project,
             reviewsConversation ? await DailyReview.ReadContext(services, run, time.GetUtcNow(), cancellationToken) : null,
             passGate,
-            passFeedback);
+            passFeedback,
+            added);
     }
 
     private static async Task<string?> ReadLatestPersonMessage(
@@ -894,6 +899,7 @@ public sealed partial class RunExecutor(
             }
 
             var serviceMemory = await RecallServiceMemory(session, loaded, arrived, cancellation.Token);
+            await RecordAddedInstructions(session, loaded);
             var outcome = await DriveToAStop(session, loaded, model, governor, rules, serviceMemory, cancellation.Token);
 
             // A rule can end the run while its last model call still returns normally.
@@ -1120,7 +1126,56 @@ public sealed partial class RunExecutor(
             Project = loaded.Project is null
                 ? null
                 : new ProjectBrief(loaded.Project.Id, loaded.Project.Name, loaded.Project.Instructions),
+            SpaceInstructions = loaded.Added.Blocks,
+            OutputStyle = loaded.Added.Style,
         };
+    }
+
+    /// <summary>
+    /// The space's enabled, non-empty blocks unless the bot ignores them, and the style of the person the run acts
+    /// for, or the space's default when they have none. Read in the run's load transaction, as that person, so a
+    /// handed-off run takes the style of the person its tree works for and a routine its owner's.
+    /// </summary>
+    private static async Task<AddedInstructions> ReadAddedInstructions(
+        IServiceProvider services,
+        Bot bot,
+        Run run,
+        RunEventRepository events,
+        CancellationToken cancellationToken)
+    {
+        var instructions = services.GetRequiredService<InstructionRepository>();
+        List<InstructionBlock> blocks = bot.IgnoresSpaceInstructions
+            ? []
+            : [.. (await instructions.ListEnabledSpaceInstructions(cancellationToken))
+                .Where(block => block.Text.Length > 0)
+                .Select(block => new InstructionBlock(block.Name, block.Text))];
+        var (style, source) = await instructions.FindOutputStyle(run.PrincipalUserId, cancellationToken) is { Text.Length: > 0 } own
+            ? (own.Text, InstructionsApplied.PersonStyle)
+            : await services.GetRequiredService<AccountRepository>().GetSpace(run.SpaceId, cancellationToken) is { Settings.DefaultOutputStyle.Length: > 0 } space
+                ? (space.Settings.DefaultOutputStyle, InstructionsApplied.SpaceStyle)
+                : ((string?)null, (string?)null);
+        var recorded = await events.ListEventsOfRun(run.Id, [RunEventTypes.InstructionsApplied], cancellationToken);
+        var last = recorded.Count == 0 ? null : RunEventTypes.Read<InstructionsApplied>(recorded[^1].Data.GetRawText());
+        return new(blocks, style, source, last);
+    }
+
+    /// <summary>
+    /// Records in the run's activity which blocks and whose style this execution was given, by name only, when that
+    /// differs from what the run last recorded.
+    /// </summary>
+    private static async Task RecordAddedInstructions(RunSession session, LoadedRun loaded)
+    {
+        if (loaded.Added.Applied is not { } applied)
+        {
+            return;
+        }
+
+        if (loaded.Added.LastRecorded is { } last && last.Style == applied.Style && last.Blocks.SequenceEqual(applied.Blocks))
+        {
+            return;
+        }
+
+        await session.Writer.Append(session.RunId, RunEventTypes.InstructionsApplied, applied);
     }
 
     private static string BuildInstructions(RunSession session, LoadedRun loaded, IReadOnlyList<ToolDefinition> tools)
@@ -1808,7 +1863,24 @@ public sealed partial class RunExecutor(
         Project? Project,
         string? ReviewContext,
         InitiativeGate? PassGate,
-        string? PassFeedback);
+        string? PassFeedback,
+        AddedInstructions Added);
+
+    /// <summary>
+    /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the
+    /// run's person, or the space's default, with what the run's activity last recorded about them.
+    /// </summary>
+    private sealed record AddedInstructions(
+        IReadOnlyList<InstructionBlock> Blocks,
+        string? Style,
+        string? StyleSource,
+        InstructionsApplied? LastRecorded)
+    {
+        public static AddedInstructions None { get; } = new([], null, null, null);
+
+        public InstructionsApplied? Applied =>
+            Blocks.Count == 0 && Style is null ? null : new([.. Blocks.Select(block => block.Name)], StyleSource);
+    }
 
     #endregion
 }
