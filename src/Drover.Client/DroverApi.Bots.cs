@@ -100,7 +100,7 @@ public sealed partial class DroverApi
 
     #region Rules
 
-    /// <summary>The rules the bot follows: those of the bots above it first, then its own, in order.</summary>
+    /// <summary>The rules the bot follows: the space's rules for all bots first, then those of the bots above it, then its own, in order.</summary>
     public Task<List<BotRuleResponse>> ListBotRules(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
         Get<List<BotRuleResponse>>($"{Space(spaceId)}/bots/{botId}/rules", cancellationToken);
 

@@ -45,17 +45,32 @@ public sealed record RuleConditionBody(string? Kind)
 /// <summary>
 /// A rule as a person writes it. The checkpoint is "before_tool", "after_tool", "before_reply", or
 /// "message_arrives"; the effect is "redact", "ask", "block", or "stop". Position is the rule's place among the
-/// bot's own rules, from zero; left out, a new rule goes last and a changed one stays where it is.
+/// bot's own rules, or among the space's, from zero; left out, a new rule goes last and a changed one stays where it is.
 /// </summary>
-public sealed record BotRuleBody(string? Name, bool Enabled, string? Checkpoint, string? Effect, IReadOnlyList<RuleConditionBody>? Conditions, int? Position = null);
+public sealed record BotRuleBody(string? Name, bool Enabled, string? Checkpoint, string? Effect, IReadOnlyList<RuleConditionBody>? Conditions, int? Position = null)
+{
+    #region Properties
+
+    /// <summary>
+    /// For a rule for all bots only: whether it can be switched off for one bot. Locking a rule switches it back on
+    /// for every bot it was off for. Ignored on a bot's own rule.
+    /// </summary>
+    public bool Locked { get; init; }
+
+    #endregion
+}
+
+/// <summary>Switches a rule for all bots on or off for one bot. A locked rule cannot be switched off.</summary>
+public sealed record SpaceRuleForBotRequest(bool On);
 
 /// <summary>
-/// A rule a bot follows. An inherited rule was written on a bot above this one, which is named, and cannot be
-/// changed from here.
+/// A rule a bot follows. An inherited rule was written on a bot above this one, which is named, or is a rule for all
+/// bots in the space (<see cref="AllBots"/>, with no bot), and cannot be changed from here. A rule for all bots that
+/// is not locked can be switched off for one bot (<see cref="OffHere"/>).
 /// </summary>
 public sealed record BotRuleResponse(
     Guid Id,
-    Guid BotId,
+    Guid? BotId,
     string BotName,
     bool Inherited,
     string Name,
@@ -72,6 +87,18 @@ public sealed record BotRuleResponse(
     /// called, or an input it checks without saying for which tools. Empty when there is nothing to say.
     /// </summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
+
+    /// <summary>A rule for every bot in the space, written in Settings rather than on one bot.</summary>
+    public bool AllBots { get; init; }
+
+    /// <summary>A rule for all bots that cannot be switched off for one bot.</summary>
+    public bool Locked { get; init; }
+
+    /// <summary>A rule for all bots that a person switched off for the bot the list is for. It is not checked for that bot.</summary>
+    public bool OffHere { get; init; }
+
+    /// <summary>On the space's list of rules for all bots: the bots the rule is switched off for.</summary>
+    public IReadOnlyList<Guid> OffFor { get; init; } = [];
 
     #endregion
 }
