@@ -50,6 +50,8 @@ public sealed class LiveStrip : Border
 
     private LiveEdge shownEdge = LiveEdge.None;
 
+    private string? stateLabel;
+
     #endregion
 
     #region Constructors
@@ -117,6 +119,10 @@ public sealed class LiveStrip : Border
         }
     }
 
+    internal string? StateLabel => stateLabel;
+
+    internal event Action? StateLabelChanged;
+
     #endregion
 
     #region Private Methods
@@ -132,6 +138,13 @@ public sealed class LiveStrip : Border
     private void Show(bool stateChanged)
     {
         var style = theme.Liveness;
+        var label = work.DisplayedState(style);
+        if (stateLabel != label)
+        {
+            stateLabel = label;
+            StateLabelChanged?.Invoke();
+        }
+
         Visibility = work.Shown ? Visibility.Visible : Visibility.Collapsed;
         if (!work.Shown)
         {
@@ -159,8 +172,9 @@ public sealed class LiveStrip : Border
             Motion.Type(ticker, work.State?.ToLowerInvariant() ?? string.Empty);
         }
 
-        edge.Visibility = Shown(style.Edge && work.Edge is not LiveEdge.None);
-        ShowEdge(style.Edge ? work.Edge : LiveEdge.None);
+        var marker = style.Edge && !(style.Ticker && work.Edge is LiveEdge.Waiting) ? work.Edge : LiveEdge.None;
+        edge.Visibility = Shown(marker is not LiveEdge.None);
+        ShowEdge(marker);
         if (stateChanged)
         {
             Paint();

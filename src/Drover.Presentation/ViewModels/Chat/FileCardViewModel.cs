@@ -238,12 +238,6 @@ public sealed class FileCardViewModel(ILogger<FileCardViewModel> logger, IFileDe
         }
     }
 
-    public void RefusePreview()
-    {
-        PreviewProblem = "Preview is not available on this device. Save the file to view it.";
-        Changed();
-    }
-
     public async Task ClosePreview()
     {
         var file = File;

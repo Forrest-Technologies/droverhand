@@ -36,6 +36,8 @@ public sealed class ConversationStatus : Border
 
     private ComposerViewModel? composer;
 
+    private string? liveStateLabel;
+
     #endregion
 
     #region Constructors
@@ -99,6 +101,18 @@ public sealed class ConversationStatus : Border
     #region Properties
 
     internal ModelPicker? Picker { get; init; }
+
+    internal string? LiveStateLabel
+    {
+        set
+        {
+            if (liveStateLabel != value)
+            {
+                liveStateLabel = value;
+                Show();
+            }
+        }
+    }
 
     public ConversationStatusViewModel? Model
     {
@@ -173,8 +187,13 @@ public sealed class ConversationStatus : Border
         var parts = model?.Parts ?? [];
         var name = composer?.ActiveModelName ?? parts.FirstOrDefault(part => !part.IsNumber && !part.IsState)?.Text;
         var state = parts.FirstOrDefault(part => part.IsState)?.Text;
+        if (state == liveStateLabel)
+        {
+            state = null;
+        }
+
         var canPick = Picker is not null && composer is not null && ModelPicker.Offers(composer);
-        var visible = model is { Enabled: true } && (model.HasAny || model.Usage is not null || name is not null);
+        var visible = model is { Enabled: true } && (state is not null || model.Usage is not null || name is not null || canPick);
 
         Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         modelButton.Visibility = canPick ? Visibility.Visible : Visibility.Collapsed;

@@ -21,7 +21,7 @@ What stays in the conversation: messages, a card that waits for the person (an a
 
 The bar spans the conversation under the composer or the read-only notice. The current model sits on the
 left. Input tokens, output tokens, and cost each occupy their own segment. While the bot works, the bar
-shows its current state alongside the model. Usage comes from the newest completed reply and includes any
+shows the current state alongside the model when the live strip above the composer has no matching state text. Usage comes from the newest completed reply and includes any
 runs it handed to other bots, including replies that contain only a card or tool call. Token counts stay
 visible when cost is unknown; only the unknown cost is omitted. A run with no recorded usage shows no cost.
 

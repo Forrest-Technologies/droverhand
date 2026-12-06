@@ -41,6 +41,8 @@ public sealed class FileCard : Grid
 
     private readonly Facet card = new();
 
+    private readonly SolidColorBrush clear = new(Microsoft.UI.Colors.Transparent);
+
     private readonly TextBlock name = Styles.Text(null);
 
     private readonly TextBlock facts = Styles.Text(null, "DvTextMono");
@@ -126,17 +128,10 @@ public sealed class FileCard : Grid
         download.RegisterPropertyChangedCallback(Control.ForegroundProperty, (_, _) => downloadMark.Foreground = download.Foreground);
         download.Click += (_, _) => OpenFile(toKeep: true);
 
-        openPreview.Click += async (_, _) =>
+        if (OperatingSystem.IsBrowser())
         {
-            if (OperatingSystem.IsBrowser())
-            {
-                await model.Preview();
-            }
-            else
-            {
-                model.RefusePreview();
-            }
-        };
+            openPreview.Click += async (_, _) => await model.Preview();
+        }
 
         previewDialog.Body = previewSurface;
         previewDialog.RegisterPropertyChangedCallback(Dialog.OpenProperty, async (_, _) =>
@@ -149,11 +144,13 @@ public sealed class FileCard : Grid
         });
 
         name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
+        name.MaxLines = 2;
+        name.TextWrapping = TextWrapping.Wrap;
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(name);
         words.Children.Add(facts);
         card.Role = FacetRole.Control;
-        card.Padding = Tokens.Space("DvSpace3", "DvSpace2");
         card.ColumnSpacing = Tokens.Number("DvSpace3");
         card.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         card.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -250,8 +247,12 @@ public sealed class FileCard : Grid
         DrawPicture();
         DrawText();
 
-        card.Fill = Tokens.Brush(this, "DvBg2");
+        var inlinePicture = model.Kind is FileKind.Image;
+        card.Fill = inlinePicture ? clear : Tokens.Brush(this, "DvBg2");
+        card.Edge = inlinePicture ? clear : null;
+        card.Padding = inlinePicture ? Tokens.Space("DvSpace1", "DvSpace1") : Tokens.Space("DvSpace3", "DvSpace2");
         name.Text = model.File.Name;
+        ToolTipService.SetToolTip(name, model.File.Name);
         facts.Text = model.Facts;
         deviceActions.Visibility = model.Delivers ? Visibility.Visible : Visibility.Collapsed;
         download.Visibility = model.Delivers ? Visibility.Collapsed : Visibility.Visible;
@@ -269,7 +270,9 @@ public sealed class FileCard : Grid
         caption.Text = model.Caption ?? string.Empty;
         caption.Visibility = model.Caption is null ? Visibility.Collapsed : Visibility.Visible;
 
-        openPreview.Visibility = model.CanPreview ? Visibility.Visible : Visibility.Collapsed;
+        openPreview.Visibility = OperatingSystem.IsBrowser() && model.CanPreview
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         openPreview.Content = model.PreviewLabel;
         openPreview.IsEnabled = !model.Previewing;
         AutomationProperties.SetName(openPreview, model.PreviewButtonName);

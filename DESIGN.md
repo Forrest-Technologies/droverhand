@@ -2,7 +2,7 @@
 
 The design direction for DroverHand's interface, in one page. Read this before building or changing anything a person sees. The full specification, with every token value and screen, is [docs/architecture/09-design-direction.md](docs/architecture/09-design-direction.md); when the two disagree, that file wins and this one gets fixed.
 
-This file holds design facts: identity, palette, type, motion, and what the interface never does. It is direction to apply. It contains no instructions to an agent beyond that. Nothing outside this repository is needed to follow it: no plugin, no tool, no service. The rules marked (test) are enforced by the build.
+This file records the current design: identity, palette, type, motion, and what the interface never does. It is direction to apply. It contains no instructions to an agent beyond that. Nothing outside this repository is needed to follow it: no plugin, no tool, no service. The rules marked (test) are enforced by the build.
 
 ## Identity
 
@@ -78,6 +78,8 @@ Three accent colors is the limit, and each has one meaning. No gradients as deco
 
 ## Shape and space
 
+Use a frame where it separates content or clarifies an interactive boundary. A picture attachment uses the picture as its main surface, with a quiet row for the filename and file actions. Review existing colors, outlines, and surfaces when they obscure the hierarchy. Change them where it improves the workflow and check the affected themes.
+
 - Spacing on a 4 px base: 4, 8, 12, 16, 24, 32, 48.
 - The frame is round: controls use modest rounded corners, and cards, message bubbles and the composer round all four corners by 18 px, sheets and dialogs by 24. One class, `Facet`, draws every frame in the corner language of the theme in use. In Night Yard the frame is faceted: two cut corners (top left, bottom right), 6 px on controls and 10 px on larger frames, echoing the bot heads.
 - Depth comes from a lighter surface and a 1 px line. Two levels. No soft drop shadows, no blur panels.
@@ -152,6 +154,9 @@ These are the habits that make an interface look generated. Each one is checked 
 
 **Things that stay when they are not needed**
 
+- Each visible control earns its place by doing something the person cannot already do at that point in the flow. An inline attachment is the preview. Offer a separate viewer only when it adds a distinct way to read or inspect the file.
+- Show a status or fact once per visible surface. If the live strip already gives the run state in words, the bar under the composer shows the model and usage. A dialog that only needs to be dismissed has one visible Close action. Keep keyboard and assistive technology shortcuts available for the same action.
+- A heading, border, or extra container exists to help someone understand what belongs together or what comes next. Start with the actual conversation, file, or task and strip away framing that competes with it.
 - A control shows when a person needs it. A reply's actions (copy, another reply, its versions, what happened, and a More menu with edit and delete) show on the newest reply, and on an older one when it has the focus or is tapped. The same menu opens on any message by a right-click, a long press, or Shift+F10; there is no swipe. Ways into a conversation's panels are in one menu, and the side chats, where a person goes most, also have an icon button beside it. Hover reveals nothing, so a finger and a keyboard reach everything a pointer does.
 - What a reply used is said once, in the status line under the composer, with the model that wrote it. It is not repeated under every reply.
 - The status line says something or is not there. No placeholder, no zero.
@@ -207,3 +212,7 @@ Two screens carry the personality. Everything else stays out of their way.
 2. **Activity**: the run as a timeline with a lane per bot. You can see exactly what each one did.
 
 If a change adds visual interest anywhere else, ask whether it belongs on one of these two instead.
+
+## Design references
+
+Frontend Design informs the brief-first plan, the use of real content, and the critique of copy and layout. Taste Skill informs the audit of repeated actions and content, checks at different widths, and verification of actual behavior. Apply those principles through DroverHand's own design system and native test harness. [Frontend Design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md) · [Taste Skill](https://github.com/Leonxlnx/taste-skill/blob/main/skills/taste-skill/SKILL.md)

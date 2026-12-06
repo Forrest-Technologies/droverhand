@@ -36,9 +36,7 @@ public sealed class NativeFilePreviewViewModel(ILogger<NativeFilePreviewViewMode
     /// <summary>Reads bounded, validated native preview data for a shared file.</summary>
     public Func<SharedFile, CancellationToken, Task<NativeFilePreview>>? ReadPreview { get; set; }
 
-    public bool IsSupported =>
-        file is not null
-        && !(file.FromBot && file.ContentType.Equals("text/html", StringComparison.OrdinalIgnoreCase));
+    public bool IsSupported => file is { } target && CanPreview(target);
 
     public bool Open { get; private set; }
 
@@ -187,6 +185,27 @@ public sealed class NativeFilePreviewViewModel(ILogger<NativeFilePreviewViewMode
     #endregion
 
     #region Private Methods
+
+    private static bool CanPreview(SharedFile target)
+    {
+        var contentType = target.ContentType.ToLowerInvariant();
+        if ((target.FromBot && contentType is "text/html")
+            || contentType is "application/zip" or "application/gzip"
+            || contentType.StartsWith("application/vnd.openxmlformats-officedocument.", StringComparison.Ordinal)
+            || contentType.StartsWith("audio/", StringComparison.Ordinal)
+            || contentType.StartsWith("video/", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return FileWords.Kind(target) switch
+        {
+            FileKind.Image => false,
+            FileKind.Text => contentType is "text/markdown" or "text/vnd.mermaid"
+                || (target.Preview is { } text && NativeDiagramParser.IsDiagramText(text)),
+            _ => true,
+        };
+    }
 
     private void Apply(NativeFilePreview preview)
     {

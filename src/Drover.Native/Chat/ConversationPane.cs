@@ -50,6 +50,7 @@ public sealed class ConversationPane : Grid
         composer = new() { Picker = picker };
         status = new() { Picker = picker };
         statusHost.Child = status;
+        list.RunIndicator.StateLabelChanged += UpdateStatusLabel;
         RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
         RowDefinitions.Add(new() { Height = GridLength.Auto });
         RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -166,6 +167,7 @@ public sealed class ConversationPane : Grid
         }
 
         list.Visibility = Shown(listShown);
+        UpdateStatusLabel();
         center.Visibility = Shown(missing || waiting || failed);
         composer.Visibility = Shown(!missing && !reading && model is not null);
         readBox.Visibility = Shown(!missing && reading);
@@ -225,6 +227,9 @@ public sealed class ConversationPane : Grid
 
         Paint();
     }
+
+    private void UpdateStatusLabel() =>
+        status.LiveStateLabel = list.Visibility is Visibility.Visible ? list.RunIndicator.StateLabel : null;
 
     // Files held over the conversation, its messages as much as its field: the composer's frame and a line of words say
     // it will take them. Anything else, or a conversation that cannot take files now, is refused, the cursor says so,

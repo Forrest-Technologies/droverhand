@@ -274,8 +274,6 @@ public sealed partial class BotEditorViewModel : ObservableObject
 
     public static string SelectParentCause => "The bot moves with everything beneath it.";
 
-    public static string CloseLabel => "Close";
-
     public static string PauseLabel => "Pause";
 
     public static string ResumeLabel => "Resume";

@@ -8,7 +8,7 @@ Closes #
 
 ## How it was verified
 
-<!-- Say how the issue's verification plan was carried out. Paste the test names or output that show each acceptance criterion holds. -->
+<!-- Report what you observed and which checks passed. For UI, include the affected states and any keyboard or touch checks. Use labeled sample data for any PR images. Keep private reference images out of the PR. -->
 
 ## Checklist
 
@@ -19,7 +19,7 @@ Closes #
 - [ ] New adapter or adapter behavior: conformance suite covers it
 - [ ] New or changed `sys` function: manifest updated, reason given above
 - [ ] No secret, no vendor type outside its adapter, no query outside a tenant scope
-- [ ] Interface change: built from `DESIGN.md`, checked against its "never does" list, screenshots attached (dark, light, 360 px wide, each new state)
+- [ ] Interface change: named the user task, audited duplicate controls and content, and reported what worked in the running app at phone and desktop widths, in both themes
 - [ ] `docs/architecture` still describes what the code does
 - [ ] `README.md`, `docs/roadmap.md` and any doc this touches match the change: shipped work is shown as shipped, a new limit or setting is documented, and nothing is claimed that the code does not do
 - [ ] This changes a recorded decision, so an ADR is added or superseded in `docs/adr`

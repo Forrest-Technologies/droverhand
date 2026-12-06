@@ -59,8 +59,6 @@ public sealed class ProjectPage : Screen
 
     private readonly Button discardButton = new() { Content = ProjectViewModel.DiscardLabel, Kind = ButtonKind.Danger };
 
-    private readonly Button doneButton = new() { Content = ProjectViewModel.Done };
-
     private readonly Button keepProjectButton = new() { Content = ProjectViewModel.KeepProject };
 
     private readonly Button removeProjectButton = new()
@@ -150,11 +148,6 @@ public sealed class ProjectPage : Screen
             Refresh();
         };
         discardButton.Click += (_, _) => DiscardEdits();
-        doneButton.Click += (_, _) =>
-        {
-            model.StopMoving();
-            Refresh();
-        };
         keepProjectButton.Click += (_, _) =>
         {
             model.CancelRemove();
@@ -199,8 +192,6 @@ public sealed class ProjectPage : Screen
         {
             Title = ProjectViewModel.MoveHere,
             Body = movableRows,
-            Actions = doneButton,
-            InitialFocus = doneButton,
         };
         var removeBody = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
         removeBody.Children.Add(Styles.Text(ProjectViewModel.RemoveQuestion, "DvTextParagraph"));
@@ -348,7 +339,6 @@ public sealed class ProjectPage : Screen
         cancelEditButton.IsEnabled = idle;
         keepEditingButton.IsEnabled = idle;
         discardButton.IsEnabled = idle;
-        doneButton.IsEnabled = idle;
         keepProjectButton.IsEnabled = idle;
         removeProjectButton.IsEnabled = model.CanManage && idle;
         keepFileButton.IsEnabled = idle;

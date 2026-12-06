@@ -41,8 +41,6 @@ public sealed partial class ProjectViewModel(
 
     public const string MoveHere = "Move a conversation here";
 
-    public const string Done = "Done";
-
     public const string KeepEditingLabel = "Keep editing";
 
     public const string DiscardLabel = "Discard";

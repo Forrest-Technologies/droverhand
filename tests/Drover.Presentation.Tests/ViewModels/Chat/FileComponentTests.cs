@@ -253,9 +253,6 @@ public sealed class FileComponentTests : IDisposable
         card.PreviewAddress.Should().BeNull();
         card.PreviewProblem.Should().Be("HTML preview is unavailable. Download is still available.");
         card.DownloadName.Should().Be("Download report.html");
-
-        card.RefusePreview();
-        card.PreviewProblem.Should().Be("Preview is not available on this device. Save the file to view it.");
     }
 
     [Fact]
