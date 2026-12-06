@@ -10,6 +10,8 @@ namespace Drover.Contracts.Bots;
 /// <paramref name="Voice"/> with both slots null returns the bot to its space's voice.
 /// <paramref name="IgnoresSpaceInstructions"/> true keeps the space's instructions out of this bot's runs; the person's
 /// style still applies.
+/// <paramref name="ApprovalLevel"/> sets the bot's own approval level (<c>writes</c>, <c>purchases</c> or <c>never</c>), or
+/// <c>space</c> to follow the space's level; left out, the stored level is kept.
 /// </summary>
 public sealed record UpdateBotRequest(
     string? Name,
@@ -31,7 +33,8 @@ public sealed record UpdateBotRequest(
     bool? SuggestRules = null,
     bool? InitiativeAllowed = null,
     BotVoiceBody? Voice = null,
-    bool? IgnoresSpaceInstructions = null)
+    bool? IgnoresSpaceInstructions = null,
+    string? ApprovalLevel = null)
 {
     /// <summary>Null leaves the saved face alone. An empty string clears it.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -43,6 +43,7 @@ public static class PolicyMatrix
         new(nameof(DeploymentPolicy.AllowBotMessaging), "true", "true"),
         new(nameof(DeploymentPolicy.MaxBotsPerSpace), "1000", "100"),
         new(nameof(DeploymentPolicy.MaxRulesPerBot), "50", "50"),
+        new(nameof(DeploymentPolicy.LoosestApprovalLevel), "NeverAsk", "AskBeforeWrites"),
         new(nameof(DeploymentPolicy.MinScheduleIntervalMinutes), "1", "15"),
         new(nameof(DeploymentPolicy.InitiativeCheckMinutes), "15", "15"),
         new(nameof(DeploymentPolicy.InitiativePassMinutes), "30", "30"),

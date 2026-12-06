@@ -33,6 +33,9 @@ public sealed record BotEdit(
 
     public bool? IgnoresSpaceInstructions { get; init; }
 
+    /// <summary>The bot's approval level as the request spells it: a level's word, "space" to follow the space, or null to keep it.</summary>
+    public string? ApprovalLevel { get; init; }
+
     public string? SimliFaceId { get; init; }
 
     public string? TalkingAvatarId { get; init; }

@@ -84,6 +84,7 @@ public static class EngineServiceExtensions
         services.AddSingleton<ModelSignInRenewal>();
         services.AddScoped<AuditLog>();
         services.AddScoped<AllowAllService>();
+        services.AddScoped<ApprovalLevelService>();
         services.AddScoped<BotService>();
         services.AddScoped<BotAvatarService>();
         services.AddScoped<ImageModelLookup>();

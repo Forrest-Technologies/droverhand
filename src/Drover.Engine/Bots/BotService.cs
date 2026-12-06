@@ -288,6 +288,12 @@ public sealed class BotService(
             return new BotChange(null, problem);
         }
 
+        var (approvalLevel, approvalProblem) = await ReadApprovalLevel(bot, edit.ApprovalLevel, cancellationToken);
+        if (approvalProblem is not null)
+        {
+            return new BotChange(null, approvalProblem);
+        }
+
         var before = Snapshot(bot, await bots.ListSandboxShares(id, cancellationToken));
         var sharedWith = edit.SandboxPolicy is SandboxPolicy.Named ? edit.SandboxSharedWith.Distinct().Order().ToList() : [];
 
@@ -336,6 +342,7 @@ public sealed class BotService(
         bot.SuggestRules = edit.SuggestRules ?? bot.SuggestRules;
         bot.InitiativeAllowed = edit.InitiativeAllowed ?? bot.InitiativeAllowed;
         bot.IgnoresSpaceInstructions = edit.IgnoresSpaceInstructions ?? bot.IgnoresSpaceInstructions;
+        bot.ApprovalLevel = approvalLevel;
         bot.Instructions = edit.Instructions;
         bot.ModelConnectionId = edit.ModelConnectionId;
         bot.Model = edit.Model.Trim();
@@ -400,6 +407,7 @@ public sealed class BotService(
             SuggestRules = source.SuggestRules,
             InitiativeAllowed = source.InitiativeAllowed,
             IgnoresSpaceInstructions = source.IgnoresSpaceInstructions,
+            ApprovalLevel = source.ApprovalLevel,
             CreatedByUserId = actorUserId,
         };
         var sharedWith = await bots.ListSandboxShares(id, cancellationToken);
@@ -572,8 +580,43 @@ public sealed class BotService(
             bot.SuggestRules,
             bot.InitiativeAllowed,
             bot.IgnoresSpaceInstructions,
+            ApprovalLevel = BotViews.ApprovalLevelWord(bot.ApprovalLevel),
             bot.Status,
         });
+
+    /// <summary>
+    /// The bot's approval level after an edit, or why the edit is refused. A word left out keeps what is stored, and
+    /// a stored level is kept as it is even where the space has since locked a stricter one, so an unrelated change
+    /// is never refused for it; the tool gate holds the bot to the space's level all the same. A new level may be
+    /// looser than the space's only while the space has not locked its level, and never looser than the deployment.
+    /// </summary>
+    private async Task<(ApprovalLevel? Level, string? Problem)> ReadApprovalLevel(Bot bot, string? word, CancellationToken cancellationToken)
+    {
+        if (word is null || word == BotViews.ApprovalLevelWord(bot.ApprovalLevel))
+        {
+            return (bot.ApprovalLevel, null);
+        }
+
+        if (word == ApprovalLevels.FollowSpaceName)
+        {
+            return (null, null);
+        }
+
+        if (ApprovalLevels.Parse(word) is not { } chosen)
+        {
+            return (null, ApprovalLevelService.UnknownBotLevel);
+        }
+
+        var space = (await accounts.GetSpace(bot.SpaceId, cancellationToken))?.Settings ?? new SpaceSettings();
+        if (chosen > policies.Deployment.LoosestApprovalLevel)
+        {
+            return (null, ApprovalLevelService.LooserThanServer(policies.Deployment.LoosestApprovalLevel));
+        }
+
+        return space.ApprovalLevelLocked && chosen > space.ApprovalLevel
+            ? (null, ApprovalLevelService.LooserThanLockedSpace(space.ApprovalLevel))
+            : (chosen, null);
+    }
 
     /// <summary>
     /// Marks one bot removed, ends the sandbox shares it gives or was given, and retires its own sandbox. A share

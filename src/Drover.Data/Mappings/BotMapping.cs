@@ -26,6 +26,7 @@ public sealed class BotMapping : IEntityTypeConfiguration<Bot>
         builder.Property(bot => bot.RunLimits).HasJsonRecord();
         builder.HasEnumColumn(bot => bot.SandboxPolicy);
         builder.HasEnumColumn(bot => bot.Status);
+        builder.HasEnumColumn(bot => bot.ApprovalLevel);
         builder.ToTable(table => table.HasCheckConstraint("ck_bots_depth", "depth >= 0"));
         builder.WithinSpace<Bot, Bot>(nameof(Bot.ParentBotId));
         builder.WithinSpace<Bot, Bot>(nameof(Bot.CreatedByBotId));

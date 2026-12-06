@@ -21,6 +21,7 @@ public static class DeploymentPolicyExtensions
             .WithPersonalGitTokens()
             .WithBoundedBotsPerSpace()
             .WithBoundedRules()
+            .WithAskKeptAsking()
             .WithBoundedSchedules()
             .WithPacedInitiative()
             .WithBoundedFiles()
@@ -118,6 +119,9 @@ public static class DeploymentPolicyExtensions
 
     public static DeploymentPolicy WithBoundedRules(this DeploymentPolicy policy) =>
         policy with { MaxRulesPerBot = DeploymentPolicy.HostedMaxRulesPerBot };
+
+    public static DeploymentPolicy WithAskKeptAsking(this DeploymentPolicy policy) =>
+        policy with { LoosestApprovalLevel = ApprovalLevel.AskBeforeWrites };
 
     public static DeploymentPolicy WithBoundedSandboxSecrets(this DeploymentPolicy policy) =>
         policy with { MaxSandboxSecretsPerSpace = DeploymentPolicy.HostedMaxSandboxSecretsPerSpace };

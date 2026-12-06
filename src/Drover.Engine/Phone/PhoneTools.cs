@@ -143,6 +143,7 @@ public static class PhoneTools
                 });
             })
         {
+            SpendsMoney = true,
             RefuseBeforeAsking = (call, _) => Task.FromResult(RefusalFor(call.Arguments, maxDurationMinutes)),
             PrepareApproval = async (call, cancellationToken) =>
             {

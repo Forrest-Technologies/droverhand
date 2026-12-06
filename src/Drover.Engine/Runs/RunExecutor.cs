@@ -263,6 +263,7 @@ public sealed partial class RunExecutor(
         var credential = connection is null ? ModelCredential.None : await credentials.Read(services, connection, cancellationToken);
         var policies = services.GetRequiredService<PolicyService>();
         var policy = await policies.GetEffective(run.SpaceId, cancellationToken);
+        var approvalLevel = bot is null ? ApprovalLevel.AskBeforeWrites : await policies.GetApprovalLevel(bot, cancellationToken);
         var limits = (await policies.GetRuns(run.SpaceId, cancellationToken)).NarrowedBy(bot?.RunLimits ?? new RunLimits());
         var reviewsConversation = run.Trigger is RunTrigger.Schedule && thread?.Origin is ThreadOrigin.DailyReview;
         if (bot is not null && !reviewsConversation)
@@ -423,7 +424,8 @@ public sealed partial class RunExecutor(
             reviewsConversation ? await DailyReview.ReadContext(services, run, time.GetUtcNow(), cancellationToken) : null,
             passGate,
             passFeedback,
-            added);
+            added,
+            approvalLevel);
     }
 
     private static async Task<string?> ReadLatestPersonMessage(
@@ -671,7 +673,8 @@ public sealed partial class RunExecutor(
             loaded.Delivered,
             parent,
             loaded.UnmeteredCalls,
-            loaded.PassGate);
+            loaded.PassGate,
+            loaded.ApprovalLevel);
     }
 
     /// <summary>
@@ -1867,7 +1870,8 @@ public sealed partial class RunExecutor(
         string? ReviewContext,
         InitiativeGate? PassGate,
         string? PassFeedback,
-        AddedInstructions Added);
+        AddedInstructions Added,
+        ApprovalLevel ApprovalLevel);
 
     /// <summary>
     /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the

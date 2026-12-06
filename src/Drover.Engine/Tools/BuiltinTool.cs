@@ -25,6 +25,12 @@ public sealed record BuiltinTool(
     public bool AlwaysAsks { get; init; }
 
     /// <summary>
+    /// A call spends money, such as placing a phone call. A space whose approval level asks only before purchases still
+    /// asks before such a call when the tool is granted Ask.
+    /// </summary>
+    public bool SpendsMoney { get; init; }
+
+    /// <summary>
     /// Running a call twice has the same effect as running it once, so a call cut off by a restart may run again,
     /// though the tool changes something. A call a person approved runs again without asking again.
     /// </summary>

@@ -38,6 +38,17 @@ public sealed class PolicyService(IOptions<DeploymentPolicyOptions> options, Acc
             AllowPrivateAddresses: Deployment.AllowPrivateAddresses && space.AllowPrivateAddresses != false,
             AutoLoadRemoteImages: Deployment.SpaceMayAutoLoadRemoteImages && space.AutoLoadRemoteImages == true);
 
+    /// <summary>
+    /// The approval level that decides for <paramref name="bot"/>, or for a bot that follows its space when null: the
+    /// deployment's floor, then the space's level and its lock, then the bot's own.
+    /// </summary>
+    public ApprovalLevel ApprovalLevelFor(SpaceSettings space, Bot? bot) =>
+        ApprovalLevels.Effective(space.ApprovalLevel, space.ApprovalLevelLocked, bot?.ApprovalLevel, Deployment.LoosestApprovalLevel);
+
+    /// <summary>The approval level that decides for the bot now. Runs in the tenant scope the caller opened.</summary>
+    public async Task<ApprovalLevel> GetApprovalLevel(Bot bot, CancellationToken cancellationToken) =>
+        ApprovalLevelFor((await accounts.GetSpace(bot.SpaceId, cancellationToken))?.Settings ?? new SpaceSettings(), bot);
+
     /// <summary>The most bots the space may hold that have not been removed: the deployment's cap, or the space's own if lower.</summary>
     public int MaxBots(SpaceSettings space) =>
         space.MaxBots is { } own ? Math.Min(own, Deployment.MaxBotsPerSpace) : Deployment.MaxBotsPerSpace;

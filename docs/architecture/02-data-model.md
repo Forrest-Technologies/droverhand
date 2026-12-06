@@ -60,7 +60,7 @@ Phase 0 creates one user and their personal space, through the same tables. Shar
 
 | Table | Class | Key columns |
 | --- | --- | --- |
-| `bots` | Space-owned | `id`, `parent_bot_id null`, `name`, `handle`, `handle_chosen`, `avatar jsonb`, `description_for_bots`, `instructions`, `model_connection_id`, `model`, `model_settings jsonb`, `memory_settings jsonb`, `sandbox_policy`, `sandbox_settings jsonb`, `status`, `suggest_rules`, `depth`, `build_limits jsonb`, `run_limits jsonb`, `voice jsonb null`, `ignores_space_instructions`, `created_by_user_id null`, `created_by_bot_id null` |
+| `bots` | Space-owned | `id`, `parent_bot_id null`, `name`, `handle`, `handle_chosen`, `avatar jsonb`, `description_for_bots`, `instructions`, `model_connection_id`, `model`, `model_settings jsonb`, `memory_settings jsonb`, `sandbox_policy`, `sandbox_settings jsonb`, `status`, `suggest_rules`, `depth`, `build_limits jsonb`, `run_limits jsonb`, `voice jsonb null`, `ignores_space_instructions`, `approval_level null`, `created_by_user_id null`, `created_by_bot_id null` |
 | `bot_ancestors` | Space-owned | `ancestor_bot_id`, `descendant_bot_id`, `distance` |
 | `bot_sandbox_shares` | Space-owned | `bot_id`, `shared_with_bot_id` |
 | `look_jobs` | Space-owned | `id`, `bot_id` (unique with `space_id`), `started_by_user_id`, `status`, `step`, `description`, `source_file_id null`, `owns_source`, `model_connection_id null`, `model null`, `problem null`, `note null`, `sheet_file_id null`, `still_file_id null`, `sheet jsonb null`, `created_at`, `updated_at` |
@@ -76,6 +76,7 @@ Notes:
 
 - `status` is `active`, `paused`, or `removed`. A bot is effectively paused when it or any ancestor is paused.
 - `suggest_rules` defaults to on. An owner or an admin turns it off. While it is off, the server does not read a person's message for a rule to offer.
+- `approval_level` is the bot's own approval level (`ask_before_writes`, `ask_before_purchases`, or `never_ask`), or null when it follows its space's ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md#approval-levels)).
 - `accepts_bot_requests` controls whether a bot can receive a request through `message_bot` or `delegate`. It defaults to true.
 - `sandbox_policy` is `none`, `private`, `subtree`, or `named`. A bot with a sandbox defaults to `private`.
 - `build_limits` narrows the space caps for one bot: how many children it may create and how deep beneath itself.

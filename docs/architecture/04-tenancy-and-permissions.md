@@ -343,6 +343,22 @@ A `needs_review` grant counts as `ask` until a human confirms it. On top of that
 
 Pure functions in `Drover.Domain` implement the ordering and the minimum. The SQL function and the C# function are tested against the same table of cases.
 
+### Approval levels
+
+A grant of `ask` means a call needs a person. The space's approval level says which of those calls still do, once for every bot, so a person does not have to change grant after grant. It never grants a tool, never shows one, and never changes a grant, a rule, or what `allow` and `deny` mean. The levels, strictest first:
+
+| Level | What a tool set to Ask does |
+| --- | --- |
+| Ask before anything that writes (`writes`, the default) | Never runs without a person. This is what Ask meant before the level existed |
+| Ask only before purchases and computers (`purchases`) | Runs without asking, unless it spends money (`BuiltinTool.SpendsMoney`, today `phone.call`), uses the bot's computer (a sandbox or computer tool), or is marked critical |
+| Never ask (`never`) | Runs without asking |
+
+What no level loosens: a rule that asks or blocks (the gate decides the rule after the grant, so a space rule cannot be weakened from a bot), a tool that always asks a person (`crew.add`, taking over a screen, typing a secret), a check a tool asks for on one call (`RequiresApprovalForCall`), a tool server tool with a grant still to be reviewed, and the initiative gate. Since ordinary approvals are not offered in chat ([03-run-lifecycle.md](03-run-lifecycle.md#approval)), a call that still needs a person under the level is refused with a tool result, as before.
+
+The level narrows in the same order as every limit: the deployment's floor (`LoosestApprovalLevel`, [16-deployment-policies.md](16-deployment-policies.md)), then the space, then the bot. The space's level and its lock are `approval_level` and `approval_level_locked` in `spaces.settings`; a bot's own is the nullable `bots.approval_level`, null when it follows the space. A bot that chose a level keeps it when the space's level changes. While the space's level is unlocked a bot may choose any level the deployment allows; once the space locks it, a bot may be stricter and never looser. A level stored before the space locked is kept, and the gate holds it to the space's. `ApprovalLevels.Effective` in `Drover.Domain` computes the result, and the gate reads it again at every call, so a change takes effect on the next call of a run already going.
+
+Every member reads the space's level (`GET /api/spaces/{id}/approvals`); only an owner or admin changes it (`PUT`), and the server refuses a level the deployment does not allow. Each change is audited against the space as `space.approval_level_changed`, with the level and the lock before and after. A bot's level is part of its definition (`approval_level` on `PUT .../bots/{botId}/definition`: a level, or `space`) and is in its `bot.updated` audit entry. The Approvals page is reached from the account menu; the bot editor's Tools section offers the bot's own level, and the space's first.
+
 ### Authority in the tree
 
 | Actor | May act on | Through |

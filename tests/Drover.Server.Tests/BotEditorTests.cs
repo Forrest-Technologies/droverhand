@@ -111,6 +111,7 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
             IgnoresSpaceInstructions: true)
         {
             SimliFaceId = simliFaceId.ToString(),
+            ApprovalLevel = "purchases",
         };
 
         var saved = await PutFor<BotDetail>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/definition", edit);
@@ -140,6 +141,7 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
                 InitiativeAllowed = false,
                 Voice = new BotVoiceBody(new VoiceChoiceBody(second.Id, "reader", "nova"), new VoiceChoiceBody(second.Id, "caller")),
                 IgnoresSpaceInstructions = true,
+                ApprovalLevel = "purchases",
                 Status = "active",
                 Depth = 0,
                 CreatedByUserId = (Guid?)alice.UserId,

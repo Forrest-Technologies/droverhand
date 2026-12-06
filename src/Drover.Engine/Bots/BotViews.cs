@@ -55,7 +55,8 @@ public static class BotViews
             bot.SuggestRules,
             bot.InitiativeAllowed,
             bot.Voice is { } voice ? new BotVoiceBody(ToBody(voice.Speak), ToBody(voice.Live)) : null,
-            bot.IgnoresSpaceInstructions)
+            bot.IgnoresSpaceInstructions,
+            ApprovalLevelWord(bot.ApprovalLevel))
         {
             SimliFaceId = bot.Avatar.SimliFaceId,
             TalkingAvatarId = bot.Avatar.TalkingAvatarId,
@@ -98,11 +99,16 @@ public static class BotViews
             SuggestRules = request.SuggestRules,
             InitiativeAllowed = request.InitiativeAllowed,
             IgnoresSpaceInstructions = request.IgnoresSpaceInstructions,
+            ApprovalLevel = request.ApprovalLevel,
             SimliFaceId = request.SimliFaceId,
             TalkingAvatarId = request.TalkingAvatarId,
             Voice = request.Voice is { } voice ? Read(voice) : bot.Voice,
         };
     }
+
+    /// <summary>A bot's own approval level as the API spells it: the level's word, or "space" when it follows its space.</summary>
+    public static string ApprovalLevelWord(ApprovalLevel? level) =>
+        level is { } own ? ApprovalLevels.Name(own) : ApprovalLevels.FollowSpaceName;
 
     /// <summary>A bot's look as the API returns it.</summary>
     public static BotAvatarBody ToBody(this BotAvatar avatar) =>

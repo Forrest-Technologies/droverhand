@@ -138,6 +138,44 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
     /// <summary>The space's blocks that are on, as their names and words, in the order bots read them.</summary>
     public IReadOnlyList<SpaceInstructionBlock> SpaceBlocks => [.. SpaceAdds?.Blocks.Where(block => block.Enabled && block.Text.Length > 0) ?? []];
 
+    /// <summary>The space's approval level, read only here. Null when it could not be read: the bot's own choice still saves.</summary>
+    public SpaceApprovalsResponse? SpaceApprovals { get; private set; }
+
+    /// <summary>
+    /// The bot's approval choices: the space's level first, then each level this bot may choose. A looser level than
+    /// the space's is left out while the space locks it, and so is one the server does not allow; the bot's stored
+    /// choice is always listed, so the picker shows what is saved. The server checks the choice again.
+    /// </summary>
+    public IReadOnlyList<ChoiceOption> ApprovalChoices
+    {
+        get
+        {
+            var space = SpaceApprovals;
+            var spaceLevel = space?.InForce ?? ApprovalWords.Writes;
+            var allowed = space?.Available ?? ApprovalWords.All;
+            var ceiling = space is { Locked: true } ? ApprovalWords.All.ToList().IndexOf(space.Level) : int.MaxValue;
+            var own = Draft?.ApprovalLevel;
+            return
+            [
+                new(ApprovalWords.FollowSpace, SameAsSpace(spaceLevel)),
+                .. ApprovalWords.All
+                    .Where(level => level == own || (allowed.Contains(level) && ApprovalWords.All.ToList().IndexOf(level) <= ceiling))
+                    .Select(level => new ChoiceOption(level, ApprovalWords.Title(level))),
+            ];
+        }
+    }
+
+    /// <summary>What the bot's chosen level means, in one sentence.</summary>
+    public string ApprovalAbout => Draft?.ApprovalLevel is { } own && own != ApprovalWords.FollowSpace
+        ? ApprovalWords.About(own)
+        : ApprovalWords.About(SpaceApprovals?.InForce ?? ApprovalWords.Writes);
+
+    public static string ApprovalLevelLabel => "Approvals";
+
+    public static string SameAsSpace(string level) => $"Same as the space: {ApprovalWords.Title(level)}";
+
+    public static string ApprovalLink => "Change approvals for all bots";
+
     public IReadOnlyList<ScreenReaderChoice>? Readers { get; private set; }
 
     public IReadOnlyList<BotToolEntry>? Tools { get; internal set; }
@@ -572,6 +610,7 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
         (Saved, Draft, baseline, Models, Tools, Schedules, Rules, Readers) = (null, null, null, null, null, null, null, null);
         RunLimitOptions = null;
         SpaceAdds = null;
+        SpaceApprovals = null;
         (LoadProblem, SaveProblem, ActionProblem, NotPermitted, Missing, JustSaved, EditingHandle) = (null, null, null, false, false, false, false);
         foreach (var section in open.ToList())
         {
@@ -589,6 +628,7 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
             // Read before the form shows: the space's blocks sit above the sections, so reading them later would move
             // every section down under the person's pointer.
             SpaceAdds = await ReadSpaceAdds();
+            SpaceApprovals = await ReadSpaceApprovals();
             Show(bot);
             Notify();
             Models = await api.ListModels(SpaceId, bot.ModelConnectionId);
@@ -1286,6 +1326,20 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
             logger.LogInformation(exception, "What the space adds is left out of the {Screen} screen", nameof(BotEditorViewModel));
+            return null;
+        }
+    }
+
+    // The editor works without it: the bot's own choice still saves, and the server checks it.
+    private async Task<SpaceApprovalsResponse?> ReadSpaceApprovals()
+    {
+        try
+        {
+            return await api.GetSpaceApprovals(SpaceId);
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogInformation(exception, "The space's approval level is left out of the {Screen} screen", nameof(BotEditorViewModel));
             return null;
         }
     }

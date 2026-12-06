@@ -66,6 +66,14 @@ public sealed class TestTools
         return this;
     }
 
+    /// <summary>Marks a tool as one that spends money, as placing a phone call does.</summary>
+    public TestTools SpendMoney(string name)
+    {
+        var index = tools.FindIndex(tool => tool.Name == name);
+        tools[index] = tools[index] with { SpendsMoney = true };
+        return this;
+    }
+
     /// <summary>A tool that never finishes the first time it starts, and answers every time after that.</summary>
     public TestTools AddPausingOnce(string name, ToolSensitivity sensitivity, string resultJson)
     {
