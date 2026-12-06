@@ -115,6 +115,49 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
 
     #endregion
 
+    #region A Failed Action
+
+    [Fact]
+    public async Task A_screen_action_that_fails_gives_the_sandbox_back_its_idle_time()
+    {
+        var failing = false;
+        var provider = new FakeSandboxProvider();
+        provider.Behaviour = (command, token, cancellationToken) => failing && command.Program == "xdotool"
+            ? ExitWith(1)
+            : Desktop(provider.WithToken(token), command, 0, cancellationToken);
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "computer_click", """{"x":1,"y":1}""")],
+            [new ToolCallOutput("c2", "computer_click", """{"x":2,"y":2}""")],
+            [new TextOutput("It failed.")]);
+        await using var world = await ComputerWorld(provider, script);
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.SandboxSettings = bot.SandboxSettings with { IdleTimeoutMinutes = 1 };
+            return true;
+        });
+        world.Model.BeforeCall = step =>
+        {
+            // The first click works and makes the sandbox; the second one fails in the sandbox.
+            failing = step >= 1;
+            return Task.CompletedTask;
+        };
+        world.StartHost();
+
+        var runId = await world.Post(await world.NewThread(), "Click twice");
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
+        calls[1].IsError.Should().BeTrue();
+        calls[1].Result!.Value.GetProperty("error").GetString().Should().Contain("could not");
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        calls[1].SandboxId.Should().Be(row.Id, "the failed action is recorded against its sandbox");
+        provider.Only().KeptFor.Should().Be(TimeSpan.FromMinutes(1), "the two minute desktop margin is given back");
+        provider.KeepAlives.Should().Be(2, "each action asked once to give the margin back");
+    }
+
+    #endregion
+
     #region Allow Means Allow
 
     [Theory]
@@ -324,6 +367,13 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
 
         yield return new CommandStarted(1);
         yield return new CommandExited(command.Program == "/bin/bash" ? displayExitCode : 0, null);
+    }
+
+    private static async IAsyncEnumerable<CommandOutput> ExitWith(int exitCode)
+    {
+        await Task.Yield();
+        yield return new CommandStarted(1);
+        yield return new CommandExited(exitCode, null);
     }
 
     private async Task<RunWorld> ComputerWorld(

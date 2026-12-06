@@ -175,50 +175,69 @@ public sealed class SandboxBroker(
     {
         var limit = CommandLimit(timeout);
         var lease = await Acquire(caller, environment, limit + commandMargin, screen: false, cancellationToken);
-        await AuthorizeLiveWrite(caller, cancellationToken);
-
-        var gitAccess = await GitFor(caller, cancellationToken);
-
-        // The model wrote the whole command, for its own sandbox; Drover adds no text of its own to it, so a shell
-        // reading it can only do what the model could do anyway with a second call. Git credentials go in this one
-        // process's environment, never into the command text or a file.
-        var request = new CommandRequest
-        {
-            Program = "/bin/bash",
-            Arguments = ["-l", "-c", command],
-            WorkingDirectory = string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
-            Environment = gitAccess.Environment,
-            Timeout = limit,
-        };
-        var transcript = new CommandTranscript(
-            [lease.Handle.AccessToken, .. gitAccess.Secrets],
-            runOptions.Value.MaxToolResultCharacters / 2,
-            output);
+        CommandTranscript? transcript = null;
+        var finished = false;
         int? exitCode = null;
         var timedOut = false;
 
-        await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+        try
         {
-            try
+            await AuthorizeLiveWrite(caller, cancellationToken);
+
+            var gitAccess = await GitFor(caller, cancellationToken);
+
+            // The model wrote the whole command, for its own sandbox; Drover adds no text of its own to it, so a shell
+            // reading it can only do what the model could do anyway with a second call. Git credentials go in this one
+            // process's environment, never into the command text or a file.
+            var request = new CommandRequest
             {
-                await foreach (var piece in provider.Run(lease.Handle, request, cancellationToken))
+                Program = "/bin/bash",
+                Arguments = ["-l", "-c", command],
+                WorkingDirectory = string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
+                Environment = gitAccess.Environment,
+                Timeout = limit,
+            };
+            transcript = new CommandTranscript(
+                [lease.Handle.AccessToken, .. gitAccess.Secrets],
+                runOptions.Value.MaxToolResultCharacters / 2,
+                output);
+
+            await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+            {
+                try
                 {
-                    exitCode = await transcript.Take(piece) ?? exitCode;
+                    await foreach (var piece in provider.Run(lease.Handle, request, cancellationToken))
+                    {
+                        exitCode = await transcript.Take(piece) ?? exitCode;
+                    }
+                }
+                catch (SandboxProviderException failure) when (failure.Failure is SandboxFailure.TimedOut)
+                {
+                    logger.LogInformation("A command in sandbox {SandboxId} ran past its {Seconds} seconds and was stopped", lease.SandboxId, limit.TotalSeconds);
+                    timedOut = true;
+                }
+                catch (SandboxProviderException failure)
+                {
+                    throw Refusal(failure);
                 }
             }
-            catch (SandboxProviderException failure) when (failure.Failure is SandboxFailure.TimedOut)
+
+            await transcript.Finish();
+            finished = true;
+        }
+        finally
+        {
+            // However the command ended, the command lock is already let go of here, and the sandbox goes back to its
+            // idle time. Output already streamed to the run was read from the sandbox, even if the command then failed.
+            await Release(caller, lease);
+
+            if (!finished && transcript is { Streamed: true })
             {
-                logger.LogInformation("A command in sandbox {SandboxId} ran past its {Seconds} seconds and was stopped", lease.SandboxId, limit.TotalSeconds);
-                timedOut = true;
-            }
-            catch (SandboxProviderException failure)
-            {
-                throw Refusal(failure);
+                await TaintQuietly(caller, lease);
             }
         }
 
-        await transcript.Finish();
-        await Finish(caller, lease, readsSandbox: true, cancellationToken);
+        await TaintIfRead(caller, readsSandbox: true, lease);
         return new SandboxCommandResult(timedOut ? null : exitCode ?? 0, transcript.Stdout, transcript.Stderr, transcript.Truncated, timedOut, lease.NewSandbox);
     }
 
@@ -240,22 +259,24 @@ public sealed class SandboxBroker(
 
     public async Task<SandboxFileResult> ReadFile(BuiltinToolCall call, string? environment, string path, CancellationToken cancellationToken)
     {
-        var lease = await Acquire(SandboxCaller.Of(call), environment, null, screen: false, cancellationToken);
+        var caller = SandboxCaller.Of(call);
+        var lease = await Acquire(caller, environment, null, screen: false, cancellationToken);
         var maxBytes = deployment.Value.Rules.MaxSandboxFileBytes;
-        byte[] bytes;
-
-        try
+        var bytes = await Using(caller, lease, async () =>
         {
-            await using var content = await provider.ReadFile(lease.Handle, path, cancellationToken);
-            bytes = await ReadAtMost(content, maxBytes, cancellationToken)
-                ?? throw new BuiltinToolException($"{path} is larger than {maxBytes} bytes, the most this server reads from a sandbox file.");
-        }
-        catch (SandboxProviderException failure)
-        {
-            throw Refusal(failure, path);
-        }
+            try
+            {
+                await using var content = await provider.ReadFile(lease.Handle, path, cancellationToken);
+                return await ReadAtMost(content, maxBytes, cancellationToken)
+                    ?? throw new BuiltinToolException($"{path} is larger than {maxBytes} bytes, the most this server reads from a sandbox file.");
+            }
+            catch (SandboxProviderException failure)
+            {
+                throw Refusal(failure, path);
+            }
+        });
 
-        await Finish(SandboxCaller.Of(call), lease, readsSandbox: true, cancellationToken);
+        await TaintIfRead(caller, readsSandbox: true, lease);
         return new SandboxFileResult(ReadText(bytes, lease.Handle.AccessToken), bytes.Length, lease.NewSandbox);
     }
 
@@ -272,22 +293,24 @@ public sealed class SandboxBroker(
         }
 
         var lease = await Acquire(caller, environment, null, screen: false, cancellationToken);
-        await AuthorizeLiveWrite(caller, cancellationToken);
-
-        try
+        await Using(caller, lease, async () =>
         {
-            await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+            await AuthorizeLiveWrite(caller, cancellationToken);
+
+            try
             {
-                await using var stream = new MemoryStream(bytes, writable: false);
-                await provider.WriteFile(lease.Handle, path, stream, cancellationToken);
+                await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+                {
+                    await using var stream = new MemoryStream(bytes, writable: false);
+                    await provider.WriteFile(lease.Handle, path, stream, cancellationToken);
+                }
             }
-        }
-        catch (SandboxProviderException failure)
-        {
-            throw Refusal(failure, path);
-        }
+            catch (SandboxProviderException failure)
+            {
+                throw Refusal(failure, path);
+            }
+        });
 
-        await Finish(caller, lease, readsSandbox: false, cancellationToken);
         return lease.NewSandbox;
     }
 
@@ -308,21 +331,21 @@ public sealed class SandboxBroker(
         }
 
         var lease = await Acquire(caller, null, null, screen: false, cancellationToken);
-
-        try
+        await Using(caller, lease, async () =>
         {
-            await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+            try
             {
-                await AuthorizeCopy(caller, lease, fileId, cancellationToken);
-                await provider.WriteFile(lease.Handle, path, content, cancellationToken);
+                await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+                {
+                    await AuthorizeCopy(caller, lease, fileId, cancellationToken);
+                    await provider.WriteFile(lease.Handle, path, content, cancellationToken);
+                }
             }
-        }
-        catch (SandboxProviderException failure)
-        {
-            throw Refusal(failure, path);
-        }
-
-        await Finish(caller, lease, readsSandbox: false, cancellationToken);
+            catch (SandboxProviderException failure)
+            {
+                throw Refusal(failure, path);
+            }
+        });
     }
 
     /// <summary>
@@ -339,38 +362,41 @@ public sealed class SandboxBroker(
     {
         var caller = SandboxCaller.Of(call);
         var lease = await Acquire(caller, environment, null, screen: false, cancellationToken);
-        T kept;
-
-        try
+        var kept = await Using(caller, lease, async () =>
         {
-            await using var content = await provider.ReadFile(lease.Handle, path, cancellationToken);
-            await using var guarded = new TokenGuardStream(content, lease.Handle.AccessToken);
-            kept = await keep(guarded);
-        }
-        catch (SandboxProviderException failure)
-        {
-            throw Refusal(failure, path);
-        }
+            try
+            {
+                await using var content = await provider.ReadFile(lease.Handle, path, cancellationToken);
+                await using var guarded = new TokenGuardStream(content, lease.Handle.AccessToken);
+                return await keep(guarded);
+            }
+            catch (SandboxProviderException failure)
+            {
+                throw Refusal(failure, path);
+            }
+        });
 
-        await Finish(caller, lease, readsSandbox: true, cancellationToken);
+        await TaintIfRead(caller, readsSandbox: true, lease);
         return kept;
     }
 
     public async Task<SandboxListResult> ListFiles(BuiltinToolCall call, string? environment, string path, CancellationToken cancellationToken)
     {
-        var lease = await Acquire(SandboxCaller.Of(call), environment, null, screen: false, cancellationToken);
-        IReadOnlyList<SandboxEntry> entries;
-
-        try
+        var caller = SandboxCaller.Of(call);
+        var lease = await Acquire(caller, environment, null, screen: false, cancellationToken);
+        var entries = await Using(caller, lease, async () =>
         {
-            entries = await provider.ListFiles(lease.Handle, path, cancellationToken);
-        }
-        catch (SandboxProviderException failure)
-        {
-            throw Refusal(failure, path);
-        }
+            try
+            {
+                return await provider.ListFiles(lease.Handle, path, cancellationToken);
+            }
+            catch (SandboxProviderException failure)
+            {
+                throw Refusal(failure, path);
+            }
+        });
 
-        await Finish(SandboxCaller.Of(call), lease, readsSandbox: true, cancellationToken);
+        await TaintIfRead(caller, readsSandbox: true, lease);
         return new SandboxListResult([.. entries.Take(MaxEntries)], entries.Count > MaxEntries, lease.NewSandbox);
     }
 
@@ -391,20 +417,29 @@ public sealed class SandboxBroker(
     /// </summary>
     public async Task<SandboxScreenshot> Screenshot(SandboxCaller caller, bool wake, CancellationToken cancellationToken)
     {
-        var lease = wake
-            ? await AcquireScreen(caller, create: true, cancellationToken) ?? throw MadeSandboxMissing()
-            : await FindRunningScreen(caller, cancellationToken);
-        // A bot's capture holds the sandbox's command lock, which person input takes before the screen's gate, so no
-        // press can begin between letting go of a person's buttons and the picture.
+        if (!wake)
+        {
+            var running = await FindRunningScreen(caller, cancellationToken);
+            return await TakeScreenshot(caller, running, cancellationToken);
+        }
+
+        var lease = await AcquireScreen(caller, create: true, cancellationToken) ?? throw MadeSandboxMissing();
+        var shot = await Using(caller, lease, () => TakeScreenshot(caller, lease, cancellationToken));
+        await TaintIfRead(caller, readsSandbox: true, lease);
+        return shot;
+    }
+
+    /// <summary>
+    /// The picture of the leased sandbox's screen. A bot's capture holds the sandbox's command lock, which person
+    /// input takes before the screen's gate, so no press can begin between letting go of a person's buttons and the
+    /// picture.
+    /// </summary>
+    private async Task<SandboxScreenshot> TakeScreenshot(SandboxCaller caller, SandboxLease lease, CancellationToken cancellationToken)
+    {
         var png = caller.Call is null
             ? await Capture(lease, cancellationToken)
             : await CaptureForBot(caller, lease, cancellationToken);
         var (width, height) = DesktopCommands.ReadPngSize(png) ?? throw new BuiltinToolException("The screenshot did not come out as a PNG image.");
-        if (wake)
-        {
-            await Finish(caller, lease, readsSandbox: true, cancellationToken);
-        }
-
         return new SandboxScreenshot(png, width, height, lease.NewSandbox);
     }
 
@@ -452,7 +487,7 @@ public sealed class SandboxBroker(
                 origin,
                 cancellationToken),
             cancellationToken);
-        await Finish(caller, lease, readsSandbox: true, cancellationToken);
+        await Finish(caller, lease, readsSandbox: true);
 
         List<ToolApprovalDetail> details =
         [
@@ -482,7 +517,7 @@ public sealed class SandboxBroker(
 
         var (width, height) = DesktopCommands.ReadPngSize(png)
             ?? throw new BuiltinToolException("The screenshot did not come out as a PNG image.");
-        await Finish(caller, lease, readsSandbox: false, cancellationToken);
+        await Finish(caller, lease, readsSandbox: false);
         return new SandboxScreenshot(png, width, height, lease.NewSandbox);
     }
 
@@ -551,13 +586,15 @@ public sealed class SandboxBroker(
             return null;
         }
 
-        await AuthorizeLiveWrite(caller, cancellationToken);
-        await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+        await Using(caller, lease, async () =>
         {
-            await RunOnScreen(lease, action, doing, cancellationToken);
-        }
+            await AuthorizeLiveWrite(caller, cancellationToken);
+            await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+            {
+                await RunOnScreen(lease, action, doing, cancellationToken);
+            }
+        });
 
-        await Finish(caller, lease, readsSandbox: false, cancellationToken);
         return lease.NewSandbox;
     }
 
@@ -596,7 +633,7 @@ public sealed class SandboxBroker(
                 {
                     await AuthorizeLiveWrite(caller, cancellationToken);
                     await RunOnScreen(lease, action, doing, cancellationToken);
-                    await Finish(caller, lease, readsSandbox: false, cancellationToken);
+                    await Finish(caller, lease, readsSandbox: false);
                 },
                 (buttons, _) => LetGo(lease, buttons)));
         }
@@ -677,7 +714,7 @@ public sealed class SandboxBroker(
             }
         }
 
-        await Finish(caller, lease, readsSandbox: false, cancellationToken);
+        await Finish(caller, lease, readsSandbox: false);
         return note;
     }
 
@@ -881,7 +918,17 @@ public sealed class SandboxBroker(
             return null;
         }
 
-        await EnsureDisplay(lease, cancellationToken);
+        try
+        {
+            await EnsureDisplay(lease, cancellationToken);
+        }
+        catch (Exception)
+        {
+            // The sandbox was kept up for the desktop margin; a screen that did not start gives it back.
+            await Release(caller, lease);
+            throw;
+        }
+
         return lease;
     }
 
@@ -1155,7 +1202,7 @@ public sealed class SandboxBroker(
             return false;
         }
 
-        await Finish(person, lease, readsSandbox: false, cancellationToken);
+        await Finish(person, lease, readsSandbox: false);
         return true;
     }
 
@@ -1232,7 +1279,7 @@ public sealed class SandboxBroker(
         }
 
         var lease = await PrepareLocated(person, fresh, null, screen: false, bound: true, cancellationToken);
-        await Finish(person, lease, readsSandbox: false, cancellationToken);
+        await Finish(person, lease, readsSandbox: false);
     }
 
     /// <summary>
@@ -1366,7 +1413,19 @@ public sealed class SandboxBroker(
             newSandbox = true;
         }
 
-        var applied = await ApplyNetwork(caller, target.Row.Id, handle, resumedAt, keepFor, cancellationToken);
+        NetworkPolicy applied;
+
+        try
+        {
+            applied = await ApplyNetwork(caller, target.Row.Id, handle, resumedAt, keepFor, cancellationToken);
+        }
+        catch (Exception) when (keepFor > idle)
+        {
+            // The resume kept the sandbox up past its idle time for a use that now does not happen.
+            await GiveBack(target.Row.Id, handle, idle);
+            throw;
+        }
+
         return new SandboxLease(target.Row.Id, handle, applied, idle, keepFor, newSandbox, resumedAt + keepFor);
     }
 
@@ -1928,73 +1987,160 @@ public sealed class SandboxBroker(
     }
 
     /// <summary>
-    /// Records the use: the row is running and was used now, and a bot's tool call names the sandbox. A sandbox kept up
-    /// longer for a long command goes back to its idle time. Text read from a sandbox that can reach the network is
-    /// recorded on the run as read from an untrusted source; the record changes no grant.
+    /// Records the use and, for text read from a sandbox that can reach the network, that the run read it. See
+    /// <see cref="Release(SandboxCaller, SandboxLease)"/> and <see cref="TaintIfRead"/>.
     /// </summary>
-    private async Task Finish(SandboxCaller caller, SandboxLease lease, bool readsSandbox, CancellationToken cancellationToken)
+    private async Task Finish(SandboxCaller caller, SandboxLease lease, bool readsSandbox)
+    {
+        await Release(caller, lease);
+        await TaintIfRead(caller, readsSandbox, lease);
+    }
+
+    /// <summary>
+    /// Runs one use of the leased sandbox and releases the lease however the use ends: done, refused, failed or
+    /// cancelled. The release runs after <paramref name="work"/> has let go of any command lock it took.
+    /// </summary>
+    private async Task<T> Using<T>(SandboxCaller caller, SandboxLease lease, Func<Task<T>> work)
+    {
+        try
+        {
+            return await work();
+        }
+        finally
+        {
+            await Release(caller, lease);
+        }
+    }
+
+    private async Task Using(SandboxCaller caller, SandboxLease lease, Func<Task> work)
+    {
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            await Release(caller, lease);
+        }
+    }
+
+    /// <summary>
+    /// Records the use: the row is running and was used now, and a bot's tool call names the sandbox. A sandbox kept up
+    /// longer for a long command or a desktop action goes back to its idle time. It runs however the use ended, often
+    /// in a <c>finally</c> after the caller was cancelled, so it takes no cancellation token: its provider call and its
+    /// transaction use <see cref="CancellationToken.None"/>, as <see cref="Create"/> does for the same reason. It never
+    /// throws, because an exception from a <c>finally</c> would replace the one that ended the use. It holds no
+    /// transaction across the provider call.
+    /// </summary>
+    private async Task Release(SandboxCaller caller, SandboxLease lease)
     {
         // The provider's own deadline: set by the resume or create that started the operation, or by a keep-alive
         // that succeeded just now. Never later than what the provider was told.
         var deadline = lease.ProviderDeadline;
 
-        if (lease.KeptFor > lease.Idle)
+        if (lease.KeptFor > lease.Idle && await GiveBack(lease.SandboxId, lease.Handle, lease.Idle) is { } given)
         {
-            try
-            {
-                var keepAliveAt = time.GetUtcNow();
-                await provider.KeepAlive(lease.Handle, lease.Idle, cancellationToken);
-                deadline = keepAliveAt + lease.Idle;
-            }
-            catch (SandboxProviderException failure)
-            {
-                logger.LogWarning("Sandbox {SandboxId} stays up for its command's time limit: {Failure}", lease.SandboxId, failure.Failure);
-            }
+            deadline = given;
         }
 
         var now = time.GetUtcNow();
-        await caller.Tenant.Transact(
-            async services =>
-            {
-                if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(lease.SandboxId, cancellationToken) is { } row)
+
+        try
+        {
+            await caller.Tenant.Transact(
+                async services =>
                 {
-                    // A pause that committed while this use was running leaves the row paused: the provider sandbox is
-                    // paused, so the row must not say otherwise. A pause clears the recorded rules, so one that
-                    // committed is visible here as null.
-                    if (row.State is SandboxState.Destroyed)
+                    if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(lease.SandboxId, CancellationToken.None) is { } row)
                     {
-                        row.State = SandboxState.Retiring;
-                        row.RetireAfter = now;
-                    }
-                    else if (row.State is SandboxState.Retiring)
-                    {
-                        // Taken out of use while the use ran: leave it for the sweep.
-                    }
-                    else if (row.State is SandboxState.Paused && row.AppliedNetwork is null)
-                    {
-                        // A pause committed while this use was running: the provider sandbox is paused and its rules
-                        // are unknown. Leave the row paused; the next use resumes it and applies the rules again.
-                    }
-                    else
-                    {
-                        row.State = SandboxState.Running;
+                        // A pause that committed while this use was running leaves the row paused: the provider sandbox
+                        // is paused, so the row must not say otherwise. A pause clears the recorded rules, so one that
+                        // committed is visible here as null.
+                        if (row.State is SandboxState.Destroyed)
+                        {
+                            row.State = SandboxState.Retiring;
+                            row.RetireAfter = now;
+                        }
+                        else if (row.State is SandboxState.Retiring)
+                        {
+                            // Taken out of use while the use ran: leave it for the sweep.
+                        }
+                        else if (row.State is SandboxState.Paused && row.AppliedNetwork is null)
+                        {
+                            // A pause committed while this use was running: the provider sandbox is paused and its
+                            // rules are unknown. Leave the row paused; the next use resumes it and applies the rules again.
+                        }
+                        else
+                        {
+                            row.State = SandboxState.Running;
+                        }
+
+                        row.LastUsedAt = now;
+                        row.ExpiresAt = deadline;
                     }
 
-                    row.LastUsedAt = now;
-                    row.ExpiresAt = deadline;
-                }
+                    if (caller.Call is { } call)
+                    {
+                        await services.GetRequiredService<ToolCallRepository>().SetSandbox(call.ToolCallId, lease.SandboxId, CancellationToken.None);
+                    }
+                },
+                CancellationToken.None);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning("The use of sandbox {SandboxId} was not recorded: {Failure}", lease.SandboxId, failure.GetType().Name);
+        }
+    }
 
-                if (caller.Call is { } call)
-                {
-                    await services.GetRequiredService<ToolCallRepository>().SetSandbox(call.ToolCallId, lease.SandboxId, cancellationToken);
-                }
-            },
-            cancellationToken);
+    /// <summary>
+    /// Asks the provider to keep the sandbox for its idle time only, giving back what a long command or a desktop
+    /// action asked for. Returns the provider's new deadline, or null when the provider could not be told, which is
+    /// logged and never thrown.
+    /// </summary>
+    private async Task<DateTimeOffset?> GiveBack(Guid sandboxId, SandboxHandle handle, TimeSpan idle)
+    {
+        try
+        {
+            var keepAliveAt = time.GetUtcNow();
+            await provider.KeepAlive(handle, idle, CancellationToken.None);
+            return keepAliveAt + idle;
+        }
+        catch (SandboxProviderException failure)
+        {
+            logger.LogWarning("Sandbox {SandboxId} stays up for the time its use asked for: {Failure}", sandboxId, failure.Failure);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning("Sandbox {SandboxId} stays up for the time its use asked for: {Failure}", sandboxId, failure.GetType().Name);
+        }
 
-        // A person reading their bot's sandbox is in no run, so there is nothing to record.
+        return null;
+    }
+
+    /// <summary>
+    /// Records on the run that it read text from a sandbox that can reach the network. The record changes no grant. A
+    /// person reading their bot's sandbox is in no run, so there is nothing to record.
+    /// </summary>
+    private async Task TaintIfRead(SandboxCaller caller, bool readsSandbox, SandboxLease lease)
+    {
         if (readsSandbox && lease.Network.Access is not NetworkAccess.Off && caller.Call is { } reading)
         {
             await reading.Taint();
+        }
+    }
+
+    /// <summary>
+    /// <see cref="TaintIfRead"/> for a command that failed or was stopped after some of its output reached the run.
+    /// It runs in a <c>finally</c>, so a failure to record it, as on a run being cancelled, is logged, not thrown.
+    /// </summary>
+    private async Task TaintQuietly(SandboxCaller caller, SandboxLease lease)
+    {
+        try
+        {
+            await TaintIfRead(caller, readsSandbox: true, lease);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning("Run of a command in sandbox {SandboxId} was not recorded as having read it: {Failure}", lease.SandboxId, failure.GetType().Name);
         }
     }
 
