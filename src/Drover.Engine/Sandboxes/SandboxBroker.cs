@@ -893,7 +893,7 @@ public sealed class SandboxBroker(
 
         if (!DesktopFor(target.Owner))
         {
-            throw new BuiltinToolException("This bot's sandbox has no screen. A person can turn on Desktop in the bot's Sandbox settings.");
+            throw NoScreen(target.Owner);
         }
 
         var idle = IdleFor(target.Owner);
@@ -1336,7 +1336,7 @@ public sealed class SandboxBroker(
     {
         if (screen && !DesktopFor(target.Owner))
         {
-            throw new BuiltinToolException("This bot's sandbox has no screen. A person can turn on Desktop in the bot's Sandbox settings.");
+            throw NoScreen(target.Owner);
         }
 
         await DestroyRetired(caller.Tenant, target, cancellationToken);
@@ -2121,19 +2121,52 @@ public sealed class SandboxBroker(
 
     #region Limits
 
-    /// <summary>The bot's network setting, unless the deployment forbids it. Limits only narrow, so that is a refusal.</summary>
-    private NetworkPolicy NetworkFor(Bot owner) =>
-        owner.SandboxSettings.Network is NetworkAccess.Open && !deployment.Value.Rules.AllowOpenSandboxNetwork
-            ? throw new BuiltinToolException(
-                $"This server does not let a sandbox reach the open internet ({nameof(DeploymentPolicy.AllowOpenSandboxNetwork)}). In the bot's Sandbox settings, choose Off or Named hosts.")
-            : owner.SandboxSettings.ToNetworkPolicy();
+    /// <summary>
+    /// The bot's network setting, unless the deployment forbids it or the provider cannot enforce it. Limits only
+    /// narrow, and no other setting stands in: opening more than was asked is unsafe, and closing the network without
+    /// saying so breaks the bot's work with no reason shown. So either is a refusal, before the provider is called.
+    /// </summary>
+    private NetworkPolicy NetworkFor(Bot owner)
+    {
+        var access = owner.SandboxSettings.Network;
 
-    /// <summary>Whether the owner's sandbox has a screen. A bot set to have one where the deployment forbids it is refused.</summary>
+        if (access is NetworkAccess.Open && !deployment.Value.Rules.AllowOpenSandboxNetwork)
+        {
+            throw new BuiltinToolException(
+                $"This server does not let a sandbox reach the open internet ({nameof(DeploymentPolicy.AllowOpenSandboxNetwork)}). In the bot's Sandbox settings, choose Off or Named hosts.");
+        }
+
+        if (!provider.Capabilities.Networks.Contains(access))
+        {
+            throw new BuiltinToolException(
+                "This server's sandbox provider cannot do this bot's network setting, so the sandbox was not used. In the bot's Sandbox settings, choose one it offers.");
+        }
+
+        return owner.SandboxSettings.ToNetworkPolicy();
+    }
+
+    /// <summary>
+    /// Whether the owner's sandbox has a screen: the bot's Desktop setting, where the deployment allows one and the
+    /// provider has one. Neither is a refusal here, so a bot saved with Desktop on before either changed gets a sandbox
+    /// without a screen and keeps its commands and files. Only a screen request is refused (<see cref="NoScreen"/>).
+    /// </summary>
     private bool DesktopFor(Bot owner) =>
-        owner.SandboxSettings.Desktop && !deployment.Value.Rules.AllowDesktopSandboxes
-            ? throw new BuiltinToolException(
-                $"This server does not offer sandboxes with a screen ({nameof(DeploymentPolicy.AllowDesktopSandboxes)}). In the bot's Sandbox settings, turn Desktop off.")
-            : owner.SandboxSettings.Desktop;
+        owner.SandboxSettings.Desktop
+        && deployment.Value.Rules.AllowDesktopSandboxes
+        && provider.Capabilities.Desktop;
+
+    /// <summary>Why the owner's sandbox has no screen, in words for a screen request.</summary>
+    private BuiltinToolException NoScreen(Bot owner)
+    {
+        if (!owner.SandboxSettings.Desktop)
+        {
+            return new("This bot's sandbox has no screen. A person can turn on Desktop in the bot's Sandbox settings.");
+        }
+
+        return deployment.Value.Rules.AllowDesktopSandboxes
+            ? new("This server's sandbox provider has no sandboxes with a screen.")
+            : new($"This server does not offer sandboxes with a screen ({nameof(DeploymentPolicy.AllowDesktopSandboxes)}). In the bot's Sandbox settings, turn Desktop off.");
+    }
 
     /// <summary>The bot's idle time, or 15 minutes, never more than the deployment allows.</summary>
     private TimeSpan IdleFor(Bot owner)
@@ -2224,6 +2257,7 @@ public sealed class SandboxBroker(
             SandboxFailure.QuotaExceeded => "The server's sandbox account is at its limit. Tell the server's operator.",
             SandboxFailure.InvalidKey => "The server's sandbox provider key does not work. Tell the server's operator.",
             SandboxFailure.Rejected => "The sandbox provider refused this request.",
+            SandboxFailure.NotSupported => "This server's sandbox provider cannot do that.",
             SandboxFailure.TimedOut => "The sandbox did not answer in time.",
             _ => "The sandbox provider is not available right now. Try again in a moment.",
         });

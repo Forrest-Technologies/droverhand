@@ -61,6 +61,7 @@ public sealed class E2BLiveConformanceTests : SandboxProviderConformance, IAsync
         {
             options.ApiKey = ReadKey();
             options.Domain = ReadDomain();
+            E2BRig.ForScenario(scenario)?.Invoke(options);
         });
         collection.AddHttpClient(E2BSandboxProvider.ApiClientName).AddHttpMessageHandler(() => new LiveTap(sandboxes));
         collection.AddHttpClient(E2BSandboxProvider.EnvdClientName).AddHttpMessageHandler(() => new LiveTap(sandboxes));

@@ -17,6 +17,18 @@ public sealed class MemorySandboxProvider : ISandboxProvider
 
     public string Kind => "memory";
 
+    /// <summary>What the provider says it can do. Everything, unless a test narrows it.</summary>
+    public SandboxCapabilities Capabilities { get; set; } = Everything;
+
+    /// <summary>A screen, every network setting, programs kept over a pause, and a hard boundary.</summary>
+    public static SandboxCapabilities Everything { get; } = new()
+    {
+        Desktop = true,
+        Networks = new HashSet<NetworkAccess> { NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open },
+        PauseKeepsProcesses = true,
+        HardBoundary = true,
+    };
+
     public ConcurrentQueue<CommandRequest> Commands { get; } = new();
 
     public IReadOnlyCollection<string> Ids => [.. machines.Keys];

@@ -36,6 +36,9 @@ public enum SandboxFailure
     /// <summary>The provider refused the request for another reason. Trying again changes nothing.</summary>
     Rejected,
 
+    /// <summary>This provider cannot do what was asked. Trying again changes nothing.</summary>
+    NotSupported,
+
     /// <summary>The content is larger than the provider or the sandbox's disk accepts.</summary>
     TooLarge,
 

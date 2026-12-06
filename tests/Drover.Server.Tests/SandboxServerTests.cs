@@ -120,6 +120,26 @@ public sealed class SandboxKeySettingTests
     }
 
     [Fact]
+    public void A_provider_without_a_hard_boundary_is_left_out_under_the_strict_adapter_rule()
+    {
+        var provider = new MemorySandboxProvider { Capabilities = MemorySandboxProvider.Everything with { HardBoundary = false } };
+
+        IServiceCollection Register(DeploymentPolicy policy) =>
+            new ServiceCollection().AddSandboxProvider(
+                policy,
+                provider.Capabilities.HardBoundary,
+                services => services.AddSingleton<ISandboxProvider>(provider));
+
+        var strict = Register(DeploymentPolicy.SelfHosted with { SandboxAdapters = SandboxAdapterSet.HardBoundaryOnly });
+        var open = Register(DeploymentPolicy.SelfHosted);
+
+        strict.Should().NotContain(service => service.ServiceType == typeof(ISandboxProvider), "a shared boundary is not allowed here");
+        strict.Should().NotContain(service => service.ServiceType == typeof(IHostedService), "with no provider there is nothing to sweep");
+        open.Should().ContainSingle(service => service.ServiceType == typeof(ISandboxProvider));
+        E2BSandboxProvider.HardBoundary.Should().BeTrue("E2B is registered under either rule");
+    }
+
+    [Fact]
     public void The_sandbox_sweep_runs_only_on_a_server_with_a_provider()
     {
         RegistersSweeper([]).Should().BeFalse("with no provider there is nothing to clear up");

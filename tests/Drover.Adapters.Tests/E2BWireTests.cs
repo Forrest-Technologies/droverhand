@@ -418,6 +418,34 @@ public sealed class E2BWireTests
 
     #endregion
 
+    #region Capabilities
+
+    [Fact]
+    public void E2B_claims_a_desktop_all_three_networks_and_a_hard_boundary()
+    {
+        var capabilities = E2BRig.Start(SandboxScenarios.ReportsWhatItCanDo).Subject.Provider.Capabilities;
+
+        capabilities.Desktop.Should().BeTrue("a desktop template is set by default");
+        capabilities.Networks.Should().BeEquivalentTo([NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open]);
+        capabilities.PauseKeepsProcesses.Should().BeTrue();
+        capabilities.HardBoundary.Should().BeTrue();
+        E2BSandboxProvider.HardBoundary.Should().Be(capabilities.HardBoundary, "registration reads the constant before any provider exists");
+    }
+
+    [Fact]
+    public async Task A_desktop_is_refused_when_no_desktop_template_is_set()
+    {
+        var rig = E2BRig.Start(SandboxScenarios.RefusesWhatItDoesNotClaim, options => options.DesktopTemplate = string.Empty);
+
+        var create = () => rig.Subject.Provider.Create(rig.Subject.Spec with { Desktop = true }, CancellationToken.None);
+
+        rig.Subject.Provider.Capabilities.Desktop.Should().BeFalse();
+        (await create.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.NotSupported);
+        rig.Handler.Requests.Should().BeEmpty("nothing is asked of the provider for a sandbox it cannot make");
+    }
+
+    #endregion
+
     #region Failure Words
 
     [Fact]

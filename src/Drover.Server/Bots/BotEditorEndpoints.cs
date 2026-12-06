@@ -317,14 +317,26 @@ public static class BotEditorEndpoints
 
     #region Sandbox
 
-    // What this server lets a sandbox be. The same for every bot; it sits here so the editor asks with the access it
-    // already has.
-    private static Ok<BotSandboxOptions> GetSandboxOptions(SandboxAvailability sandboxes, PolicyService policies) =>
-        TypedResults.Ok(new BotSandboxOptions(
+    // What this server lets a sandbox be: what the deployment allows and the provider can do, the narrower of the two.
+    // The same for every bot; it sits here so the editor asks with the access it already has.
+    private static Ok<BotSandboxOptions> GetSandboxOptions(SandboxAvailability sandboxes, PolicyService policies)
+    {
+        var openAllowed = policies.Deployment.AllowOpenSandboxNetwork;
+        List<string> networks =
+        [
+            .. Enum.GetValues<NetworkAccess>()
+                .Where(access => sandboxes.OffersNetwork(access) && (access is not NetworkAccess.Open || openAllowed))
+                .Select(Words.Of),
+        ];
+
+        return TypedResults.Ok(new BotSandboxOptions(
             sandboxes.IsConfigured,
-            policies.Deployment.AllowOpenSandboxNetwork,
+            openAllowed && sandboxes.OffersNetwork(NetworkAccess.Open),
             policies.Deployment.MaxSandboxIdleMinutes,
-            policies.Deployment.AllowDesktopSandboxes));
+            policies.Deployment.AllowDesktopSandboxes && sandboxes.OffersDesktop,
+            networks,
+            sandboxes.PauseKeepsProcesses));
+    }
 
     #endregion
 

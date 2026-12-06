@@ -45,6 +45,8 @@ public abstract class SandboxProviderConformance
         SandboxScenarios.RefusesAWrongToken,
         SandboxScenarios.KillsOnCancel,
         SandboxScenarios.StopsAtTheTimeLimit,
+        SandboxScenarios.ReportsWhatItCanDo,
+        SandboxScenarios.RefusesWhatItDoesNotClaim,
     ];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
@@ -80,6 +82,8 @@ public abstract class SandboxProviderConformance
             SandboxScenarios.RefusesAWrongToken => RefusesAWrongToken(subject),
             SandboxScenarios.KillsOnCancel => KillsOnCancel(subject),
             SandboxScenarios.StopsAtTheTimeLimit => StopsAtTheTimeLimit(subject),
+            SandboxScenarios.ReportsWhatItCanDo => ReportsWhatItCanDo(subject),
+            SandboxScenarios.RefusesWhatItDoesNotClaim => RefusesWhatItDoesNotClaim(subject),
             _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "No such sandbox scenario."),
         };
     }
@@ -284,6 +288,61 @@ public abstract class SandboxProviderConformance
 
         open[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().Be(0, "the network starts open");
         closed[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().NotBe(0).And.NotBe(127);
+    }
+
+    #endregion
+
+    #region Capabilities
+
+    private static Task ReportsWhatItCanDo(SandboxUnderTest subject)
+    {
+        var first = subject.Provider.Capabilities;
+        var second = subject.Provider.Capabilities;
+
+        second.Should().BeEquivalentTo(first, "a provider's abilities are fixed while the server runs");
+        first.Networks.Should().Contain(NetworkAccess.Off, "every provider can close a sandbox's network");
+        ShouldBeDroverTypes(first);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// For each ability the provider does not claim, the matching call is refused with
+    /// <see cref="SandboxFailure.NotSupported"/> and changes nothing at the provider.
+    /// </summary>
+    private static async Task RefusesWhatItDoesNotClaim(SandboxUnderTest subject)
+    {
+        var claimed = subject.Provider.Capabilities;
+
+        if (!claimed.Desktop)
+        {
+            var sentBefore = subject.SentRequests().Count;
+            var create = () => subject.Provider.Create(subject.Spec with { Desktop = true }, Cancellation);
+
+            (await create.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.NotSupported);
+            subject.SentRequests().Skip(sentBefore).Should().BeEmpty("a sandbox with a screen the provider cannot make is not asked for");
+        }
+
+        List<NetworkAccess> unclaimed = [.. Enum.GetValues<NetworkAccess>().Where(access => !claimed.Networks.Contains(access))];
+
+        if (unclaimed.Count == 0)
+        {
+            return;
+        }
+
+        var handle = await subject.Provider.Create(
+            subject.Spec with { Desktop = false, Network = new NetworkPolicy(NetworkAccess.Off, []) },
+            Cancellation);
+
+        foreach (var access in unclaimed)
+        {
+            var sentBefore = subject.SentRequests().Count;
+            var set = () => subject.Provider.SetNetworkPolicy(handle, new NetworkPolicy(access, ["example.com"]), Cancellation);
+
+            (await set.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.NotSupported);
+            subject.SentRequests().Skip(sentBefore).Should().OnlyContain(
+                request => request.Method == "GET",
+                "a network setting the provider cannot enforce is refused before anything changes");
+        }
     }
 
     #endregion

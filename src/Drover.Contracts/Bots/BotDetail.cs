@@ -145,8 +145,17 @@ public sealed record BotRunLimitOptions(int? MaxSteps, int MaxTokens, int MaxDel
 
 /// <summary>
 /// What a sandbox on this server may be, so the editor offers only that: whether the server has a sandbox provider at
-/// all, whether a sandbox may reach the open internet (deployment rule AllowOpenSandboxNetwork), and the most idle
-/// minutes before it pauses (MaxSandboxIdleMinutes), and whether a sandbox may have a screen (AllowDesktopSandboxes).
-/// Never which provider, and never its key.
+/// all, whether a sandbox may reach the open internet (deployment rule AllowOpenSandboxNetwork, and a provider that can
+/// enforce it), the most idle minutes before it pauses (MaxSandboxIdleMinutes), and whether a sandbox may have a
+/// screen (AllowDesktopSandboxes, and a provider that has one). <see cref="Networks"/> holds the network settings that
+/// may be chosen, of <c>off</c>, <c>allowlist</c> and <c>open</c> in that order, already narrowed by the rule and the
+/// provider; null from an older server. <see cref="PauseKeepsProcesses"/> is whether programs running in a sandbox
+/// are still running after a pause; when false only its files are kept. Never which provider, and never its key.
 /// </summary>
-public sealed record BotSandboxOptions(bool Available, bool OpenNetwork, int MaxIdleMinutes, bool Desktop);
+public sealed record BotSandboxOptions(
+    bool Available,
+    bool OpenNetwork,
+    int MaxIdleMinutes,
+    bool Desktop,
+    IReadOnlyList<string>? Networks = null,
+    bool PauseKeepsProcesses = true);

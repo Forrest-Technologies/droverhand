@@ -1,0 +1,5 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written on 2026-12-06. The scenario runs with no desktop template set, so a sandbox with a screen is refused before any request. E2B claims every network setting, so no sandbox is made. There are no exchanges.",
+  "exchanges": []
+}

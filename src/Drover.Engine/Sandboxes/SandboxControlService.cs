@@ -33,6 +33,7 @@ public sealed record SandboxControlResult<T>(T? Value, SandboxControlRefusal Ref
 /// </summary>
 public sealed class SandboxControlService(
     IEnumerable<SandboxBroker> brokers,
+    SandboxAvailability availability,
     RunScopes scopes,
     IOptions<DeploymentPolicyOptions> deployment,
     IOptions<SandboxControlOptions> commandOptions,
@@ -876,11 +877,21 @@ public sealed class SandboxControlService(
         var bots = services.GetRequiredService<BotRepository>();
         var bot = await bots.FindBot(botId, cancellationToken) ?? throw new InvalidOperationException("The bot was checked in this transaction.");
         var available = broker is not null;
-        var offered = deployment.Value.Rules.AllowDesktopSandboxes;
+        // A screen needs the deployment to allow one and the provider to have one.
+        var offered = deployment.Value.Rules.AllowDesktopSandboxes && availability.OffersDesktop;
+        var keepsProcesses = availability.PauseKeepsProcesses;
 
         if (bot.SandboxPolicy is SandboxPolicy.None)
         {
-            return new BotSandboxStatus(available, HasSandbox: false, "none", null, Desktop: false, BotWorking: false, offered);
+            return new BotSandboxStatus(
+                available,
+                HasSandbox: false,
+                "none",
+                null,
+                Desktop: false,
+                BotWorking: false,
+                offered,
+                PauseKeepsProcesses: keepsProcesses);
         }
 
         var ownerId = SandboxGroups.OwnerOf(bot.Id, await bots.ListSandboxPath(bot.Id, cancellationToken));
@@ -904,7 +915,8 @@ public sealed class SandboxControlService(
             working,
             offered,
             startFailed,
-            await FindHold(services, ownerId, userId, cancellationToken));
+            await FindHold(services, ownerId, userId, cancellationToken),
+            keepsProcesses);
     }
 
     /// <summary>The run, of any bot that shares this sandbox, that holds its screen for a person, if one does.</summary>

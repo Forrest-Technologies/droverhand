@@ -381,6 +381,80 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
     #endregion
 
+    #region What The Provider Can Do
+
+    [Fact]
+    public async Task A_bot_set_to_a_network_the_provider_lacks_is_refused_before_the_provider_is_called()
+    {
+        var provider = new FakeSandboxProvider
+        {
+            Capabilities = FakeSandboxProvider.Everything with { Networks = new HashSet<NetworkAccess> { NetworkAccess.Off } },
+        };
+        await using var world = await SandboxWorld(provider);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        foreach (var network in new[] { NetworkAccess.Allowlist, NetworkAccess.Open })
+        {
+            await GiveSandbox(world, world.BotId, SandboxPolicy.Private, network);
+            var use = () => broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+
+            (await use.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Be(
+                "This server's sandbox provider cannot do this bot's network setting, so the sandbox was not used. In the bot's Sandbox settings, choose one it offers.");
+        }
+
+        provider.Created.Should().Be(0, "no sandbox is made for a setting the provider cannot enforce");
+
+        // A sandbox made while the bot was set to Off is not given a setting the provider cannot enforce afterwards.
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Allowlist);
+        var later = () => broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+
+        await later.Should().ThrowAsync<BuiltinToolException>();
+        provider.Specs.Should().ContainSingle().Which.Network.Access.Should().Be(NetworkAccess.Off);
+        provider.NetworksSet.Should().OnlyContain(network => network.Access == NetworkAccess.Off);
+        provider.Commands.Should().ContainSingle("only the command run while the bot was set to Off ran");
+    }
+
+    [Fact]
+    public async Task A_bot_set_to_a_desktop_the_provider_lacks_still_runs_commands_without_a_screen()
+    {
+        var provider = new FakeSandboxProvider { Capabilities = FakeSandboxProvider.Everything with { Desktop = false } };
+        await using var world = await SandboxWorld(provider);
+        await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        var result = await broker.Run(Call(world, world.BotId), null, "echo hi", null, null, RunWorld.Token);
+        var screen = () => broker.Screenshot(Call(world, world.BotId), RunWorld.Token);
+
+        result.ExitCode.Should().Be(0);
+        provider.Specs.Should().ContainSingle().Which.Desktop.Should().BeFalse("the provider has no screen to give");
+        (await screen.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Be(
+            "This server's sandbox provider has no sandboxes with a screen.");
+        provider.Commands.Should().ContainSingle("the screen request ran nothing");
+    }
+
+    [Fact]
+    public async Task A_bot_set_to_a_desktop_the_server_forbids_still_runs_commands_without_a_screen()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: DeploymentPolicy.SelfHosted with { AllowDesktopSandboxes = false });
+        await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        var result = await broker.Run(Call(world, world.BotId), null, "echo hi", null, null, RunWorld.Token);
+        await broker.WriteFile(Call(world, world.BotId), null, "/w/a.txt", "a", RunWorld.Token);
+        var screen = () => broker.Screenshot(Call(world, world.BotId), RunWorld.Token);
+
+        result.ExitCode.Should().Be(0);
+        provider.Specs.Should().ContainSingle().Which.Desktop.Should().BeFalse("the server does not offer a screen");
+        (await screen.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Be(
+            $"This server does not offer sandboxes with a screen ({nameof(DeploymentPolicy.AllowDesktopSandboxes)}). In the bot's Sandbox settings, turn Desktop off.");
+        provider.Commands.Should().ContainSingle("the screen request ran nothing");
+    }
+
+    #endregion
+
     #region Allow Means Allow
 
     [Fact]
@@ -759,6 +833,22 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
         failure.Which.Message.Should().Be("The server's sandbox account is not allowed to do this. Tell the server's operator.");
         failure.Which.Message.Should().NotContain("account suspended");
+    }
+
+    [Fact]
+    public async Task Something_the_provider_cannot_do_is_refused_in_words()
+    {
+        var provider = new FakeSandboxProvider();
+        provider.Behaviour = (_, _, _) => FailWith(new SandboxProviderException(SandboxFailure.NotSupported, "no such feature"));
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        var failure = await FluentActions.Awaiting(() => broker.Run(Call(world, world.BotId), null, "echo hi", null, null, RunWorld.Token))
+            .Should().ThrowAsync<BuiltinToolException>();
+
+        failure.Which.Message.Should().Be("This server's sandbox provider cannot do that.");
+        failure.Which.Message.Should().NotContain("no such feature");
     }
 
     #endregion

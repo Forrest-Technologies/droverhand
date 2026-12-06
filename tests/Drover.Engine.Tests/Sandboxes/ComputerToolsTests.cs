@@ -210,6 +210,23 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task No_computer_tool_is_offered_when_the_provider_has_no_desktop()
+    {
+        var provider = DesktopProvider();
+        provider.Capabilities = FakeSandboxProvider.Everything with { Desktop = false };
+        await using var world = await ComputerWorld(provider, new ScriptedModel([new TextOutput("Hi.")]), desktop: true, vision: true);
+        await world.Grant("sandbox.run", GrantEffect.Allow);
+        world.StartHost();
+
+        var runId = await world.Post(await world.NewThread(), "Hello");
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        var tools = world.Model.ToolsOffered.Single();
+        tools.Should().Contain("sandbox_run", "the bot keeps its commands and files");
+        tools.Should().NotContain(name => name.StartsWith("computer_", StringComparison.Ordinal), "the provider has no screen to drive");
+    }
+
+    [Fact]
     public async Task No_new_bot_is_granted_a_computer_tool()
     {
         await using var world = await ComputerWorld(DesktopProvider(), new ScriptedModel([new TextOutput("Hi.")]), grant: false);
@@ -232,7 +249,7 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
 
         change.Problem.Should().Contain("does not offer sandboxes with a screen");
         await GiveScreen(world, desktop: true);
-        var use = () => host.Services.GetRequiredService<SandboxBroker>().Run(Call(world), null, "true", null, null, RunWorld.Token);
+        var use = () => host.Services.GetRequiredService<SandboxBroker>().Screenshot(Call(world), RunWorld.Token);
         (await use.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Contain(nameof(DeploymentPolicy.AllowDesktopSandboxes));
         provider.Created.Should().Be(0);
     }
