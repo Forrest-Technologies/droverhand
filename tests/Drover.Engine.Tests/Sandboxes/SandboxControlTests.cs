@@ -2623,7 +2623,10 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
 
             during.Value!.State.Should().Be("running", "the command keeps the sandbox up past its idle time");
-            row.ExpiresAt.Should().Be(ended + TimeSpan.FromMinutes(1), "after the command the idle time counts from its end");
+            row.ExpiresAt.Should().BeCloseTo(
+                ended + TimeSpan.FromMinutes(1),
+                TimeSpan.FromMilliseconds(1),
+                "after the command the idle time counts from its end, to the database's precision");
             provider.Only().KeptFor.Should().Be(TimeSpan.FromMinutes(1));
         }
     }
