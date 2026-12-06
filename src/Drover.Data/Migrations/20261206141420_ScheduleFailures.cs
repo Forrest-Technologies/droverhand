@@ -36,7 +36,7 @@ public partial class _20261206141420_ScheduleFailures : Migration
             """
             ALTER TABLE bot_schedules NO FORCE ROW LEVEL SECURITY;
 
-            UPDATE bot_schedules SET enabled = false WHERE enabled AND next_run_at IS NULL;
+            UPDATE bot_schedules SET enabled = false, last_outcome = 'no_future_time' WHERE enabled AND next_run_at IS NULL;
 
             ALTER TABLE bot_schedules FORCE ROW LEVEL SECURITY;
             """);
@@ -45,6 +45,17 @@ public partial class _20261206141420_ScheduleFailures : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        // The old constraint does not know the four new outcomes, so a row that holds one forgets it first.
+        migrationBuilder.Sql(
+            """
+            ALTER TABLE bot_schedules NO FORCE ROW LEVEL SECURITY;
+
+            UPDATE bot_schedules SET last_outcome = NULL
+            WHERE last_outcome IN ('send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time');
+
+            ALTER TABLE bot_schedules FORCE ROW LEVEL SECURITY;
+            """);
+
         migrationBuilder.DropCheckConstraint(
             name: "ck_bot_schedules_last_outcome",
             table: "bot_schedules");

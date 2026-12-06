@@ -190,6 +190,7 @@ public sealed class ScheduleService(
         schedule.ThreadMode = edit.ThreadMode!.Value;
         schedule.Enabled = edit.Enabled;
         schedule.NextRunAt = NextRun(schedule);
+        schedule.FailedAttempts = 0;
 
         if (audit.Record(actor, "bot.schedule_changed", AuditTargets.Bot, botId, before, Snapshot(schedule), About(schedule)))
         {
@@ -261,6 +262,7 @@ public sealed class ScheduleService(
             var before = Snapshot(schedule);
             schedule.Enabled = false;
             schedule.NextRunAt = null;
+            schedule.FailedAttempts = 0;
             audit.Record(actorUserId, "bot.schedule_changed", AuditTargets.Bot, schedule.BotId, before, Snapshot(schedule), About(schedule));
             logger.LogInformation("Schedule {ScheduleId} of bot {BotId} turned off by someone other than its owner", schedule.Id, schedule.BotId);
         }

@@ -111,6 +111,7 @@ public sealed class ScheduleFiring(
 
         var now = time.GetUtcNow();
         schedule.FailedAttempts += 1;
+        var tries = schedule.FailedAttempts;
         schedule.LastRunAt = now;
         schedule.LastRunId = null;
         schedule.LastOutcome = ScheduleOutcome.SendFailed;
@@ -122,7 +123,7 @@ public sealed class ScheduleFiring(
         }
 
         await work.Commit(cancellationToken);
-        logger.LogWarning("Schedule {ScheduleId} of bot {BotId} could not be sent, try {Tries}", schedule.Id, schedule.BotId, schedule.FailedAttempts);
+        logger.LogWarning("Schedule {ScheduleId} of bot {BotId} could not be sent, try {Tries} of {Allowed}", schedule.Id, schedule.BotId, tries, TriesPerDueTime);
     }
 
     /// <summary>
@@ -171,6 +172,15 @@ public sealed class ScheduleFiring(
     /// </summary>
     private async Task<ScheduleFire> Decide(BotSchedule schedule, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        var gone = await FindGone(schedule, cancellationToken);
+
+        if (gone is not null)
+        {
+            schedule.Enabled = false;
+            Record(schedule, gone, now, ScheduleService.NextOccurrence(schedule, now));
+            return gone;
+        }
+
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(schedule.TimeZone, out _))
         {
             var unknown = new ScheduleFire(ScheduleOutcome.TimeZoneUnknown, null, null);
@@ -187,30 +197,27 @@ public sealed class ScheduleFiring(
         }
 
         var fire = await Handle(schedule, now, cancellationToken);
-
-        if (fire.Outcome is ScheduleOutcome.OwnerLeft or ScheduleOutcome.BotRemoved)
-        {
-            schedule.Enabled = false;
-        }
-
         Record(schedule, fire, now, ScheduleService.NextOccurrence(schedule, now));
         return fire;
     }
 
-    private async Task<ScheduleFire> Handle(BotSchedule schedule, DateTimeOffset now, CancellationToken cancellationToken)
+    /// <summary>A schedule that can never send again: its owner left the space, or its bot was removed.</summary>
+    private async Task<ScheduleFire?> FindGone(BotSchedule schedule, CancellationToken cancellationToken)
     {
         if (await accounts.FindRole(schedule.SpaceId, schedule.OwnerUserId, cancellationToken) is null)
         {
             return new ScheduleFire(ScheduleOutcome.OwnerLeft, null, null);
         }
 
-        return await bots.FindBot(schedule.BotId, cancellationToken) switch
-        {
-            null or { Status: BotStatus.Removed } => new ScheduleFire(ScheduleOutcome.BotRemoved, null, null),
-            { Status: BotStatus.Paused } => new ScheduleFire(ScheduleOutcome.BotPaused, null, null),
-            _ => await Send(schedule, schedule.OwnerUserId, now, cancellationToken),
-        };
+        return await bots.FindBot(schedule.BotId, cancellationToken) is null or { Status: BotStatus.Removed }
+            ? new ScheduleFire(ScheduleOutcome.BotRemoved, null, null)
+            : null;
     }
+
+    private async Task<ScheduleFire> Handle(BotSchedule schedule, DateTimeOffset now, CancellationToken cancellationToken) =>
+        await bots.FindBot(schedule.BotId, cancellationToken) is { Status: BotStatus.Paused }
+            ? new ScheduleFire(ScheduleOutcome.BotPaused, null, null)
+            : await Send(schedule, schedule.OwnerUserId, now, cancellationToken);
 
     /// <summary>
     /// Stores the schedule's message for <paramref name="principalUserId"/>, and queues the run that acts for them
@@ -325,7 +332,7 @@ public sealed class ScheduleFiring(
             signal.Wake();
         }
 
-        if (!quiet && fire.ThreadId is { } threadId)
+        if (!quiet && fire.Outcome is not ScheduleOutcome.StillWaiting && fire.ThreadId is { } threadId)
         {
             signals.Publish(spaceId, principalUserId, new UserSignal(UserSignalKinds.ThreadChanged, threadId, fire.Queued?.Run.Id));
         }

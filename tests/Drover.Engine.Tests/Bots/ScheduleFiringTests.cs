@@ -653,6 +653,75 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
             "another space cannot see the row, and a claim that no longer holds is left alone");
     }
 
+
+    [Fact]
+    public async Task A_person_editing_the_schedule_starts_the_count_of_failed_tries_again()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await RefuseScheduledMessages(world);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+            await SendDue(host);
+        }
+
+        var failing = await ReadSchedule(world, schedule.Id);
+        await Edit(world, host, world.UserId, schedule.Id, new ScheduleEdit("0 10 * * *", "UTC", Prompt, ScheduleThreadMode.SameThread, true));
+        var edited = await ReadSchedule(world, schedule.Id);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+
+        failing.FailedAttempts.Should().Be(2);
+        edited.FailedAttempts.Should().Be(0);
+        (await ReadSchedule(world, schedule.Id)).Should().Match<BotSchedule>(row =>
+            row.FailedAttempts == 1 && row.NextRunAt == clock.Now.AddMinutes(5), "the edited time gets its three tries, so one failure leaves two");
+    }
+
+    [Fact]
+    public async Task Another_admin_turning_the_schedule_off_starts_the_count_of_failed_tries_again()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var otherAdmin = await world.AddMember(MembershipRole.Admin);
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await RefuseScheduledMessages(world);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+
+        await Edit(world, host, otherAdmin, schedule.Id, new ScheduleEdit("0 9 * * *", "UTC", Prompt, ScheduleThreadMode.SameThread, false));
+
+        (await ReadSchedule(world, schedule.Id)).Should().Match<BotSchedule>(row => !row.Enabled && row.FailedAttempts == 0);
+    }
+
+    [Fact]
+    public async Task A_failed_try_logs_its_own_number_including_the_last_one()
+    {
+        var clock = new MovableClock(Now());
+        var logs = new LogCapture();
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services =>
+        {
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddLogging(logging => logging.AddProvider(logs));
+        });
+        await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await RefuseScheduledMessages(world);
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+            await SendDue(host);
+        }
+
+        logs.Entries.Select(entry => entry.Message).Where(message => message.Contains("could not be sent")).Select(message => message[message.IndexOf("try ", StringComparison.Ordinal)..])
+            .Should().Equal("try 1 of 3", "try 2 of 3", "try 3 of 3");
+    }
+
     #endregion
 
     #region Time Zones And Times That End
@@ -747,6 +816,37 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         checkedTime.Next.Select(next => next.Year).Distinct().Should().HaveCount(3, "each time comes from the one before it, not from a year of days");
     }
 
+
+    [Theory]
+    [InlineData("removed", ScheduleOutcome.BotRemoved)]
+    [InlineData("owner_left", ScheduleOutcome.OwnerLeft)]
+    public async Task A_routine_that_can_never_send_again_is_turned_off_even_when_its_time_zone_is_unknown(string cause, ScheduleOutcome outcome)
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var member = await world.AddMember(MembershipRole.Admin);
+        var owner = cause is "owner_left" ? member : world.UserId;
+        var schedule = await AddSchedule(world, host, owner, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await world.Read(db => db.BotSchedules.Where(row => row.Id == schedule.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.TimeZone, "Mars/Olympus"), RunWorld.Token));
+
+        if (cause is "removed")
+        {
+            await world.Read(db => db.Database.ExecuteSqlAsync($"UPDATE bots SET status = 'removed' WHERE id = {world.BotId}", RunWorld.Token));
+        }
+        else
+        {
+            await world.Read(db => db.Memberships.Where(membership => membership.UserId == member).ExecuteDeleteAsync(RunWorld.Token));
+        }
+
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+
+        (await ReadSchedule(world, schedule.Id)).Should().Match<BotSchedule>(row =>
+            row.LastOutcome == outcome && !row.Enabled && row.NextRunAt == null, "it is turned off, not looked at again every hour");
+    }
+
     #endregion
 
     #region Waiting Routines
@@ -803,6 +903,26 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         queued.Should().Match<ScheduleTrial>(trial => trial.ThreadId == main && trial.RunId == null && trial.Problem == null);
         new[] { again, third }.Should().OnlyContain(trial => trial.ThreadId == main && trial.RunId == null && trial.Problem == null);
         (await world.Read(db => db.Messages.CountAsync(message => message.ThreadId == main && message.Position == null, RunWorld.Token))).Should().Be(1);
+    }
+
+
+    [Fact]
+    public async Task A_due_time_that_stores_nothing_because_its_message_waits_tells_no_screen_the_thread_changed()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+        using var subscription = host.Services.GetRequiredService<UserSignalHub>().Subscribe(world.SpaceId, world.UserId);
+
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+
+        subscription.Signals.TryRead(out _).Should().BeFalse("nothing in the thread changed");
     }
 
     #endregion
@@ -1136,7 +1256,7 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
     {
         #region Properties
 
-        public ConcurrentQueue<(LogLevel Level, Exception? Exception)> Entries { get; } = [];
+        public ConcurrentQueue<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
 
         #endregion
 
@@ -1152,7 +1272,7 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
 
         #region Nested Types
 
-        private sealed class Capture(ConcurrentQueue<(LogLevel Level, Exception? Exception)> entries) : ILogger
+        private sealed class Capture(ConcurrentQueue<(LogLevel Level, Exception? Exception, string Message)> entries) : ILogger
         {
             #region Interface Implementations
 
@@ -1162,7 +1282,7 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
             public bool IsEnabled(LogLevel logLevel) => true;
 
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-                entries.Enqueue((logLevel, exception));
+                entries.Enqueue((logLevel, exception, formatter(state, exception)));
 
             #endregion
         }
