@@ -41,6 +41,8 @@ public sealed class FileCard : Grid
 
     private readonly Facet card = new();
 
+    private readonly SolidColorBrush clear = new(Microsoft.UI.Colors.Transparent);
+
     private readonly TextBlock name = Styles.Text(null);
 
     private readonly TextBlock facts = Styles.Text(null, "DvTextMono");
@@ -142,11 +144,13 @@ public sealed class FileCard : Grid
         });
 
         name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
+        name.MaxLines = 2;
+        name.TextWrapping = TextWrapping.Wrap;
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(name);
         words.Children.Add(facts);
         card.Role = FacetRole.Control;
-        card.Padding = Tokens.Space("DvSpace3", "DvSpace2");
         card.ColumnSpacing = Tokens.Number("DvSpace3");
         card.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         card.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -243,8 +247,12 @@ public sealed class FileCard : Grid
         DrawPicture();
         DrawText();
 
-        card.Fill = Tokens.Brush(this, "DvBg2");
+        var inlinePicture = model.Kind is FileKind.Image;
+        card.Fill = inlinePicture ? clear : Tokens.Brush(this, "DvBg2");
+        card.Edge = inlinePicture ? clear : null;
+        card.Padding = inlinePicture ? Tokens.Space("DvSpace1", "DvSpace1") : Tokens.Space("DvSpace3", "DvSpace2");
         name.Text = model.File.Name;
+        ToolTipService.SetToolTip(name, model.File.Name);
         facts.Text = model.Facts;
         deviceActions.Visibility = model.Delivers ? Visibility.Visible : Visibility.Collapsed;
         download.Visibility = model.Delivers ? Visibility.Collapsed : Visibility.Visible;

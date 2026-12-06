@@ -4,6 +4,8 @@ The one-page version of this section, written for anyone building a screen, is [
 
 The default look is Front Office (see [Themes](#themes)). **Night Yard** was the first look, stays in the app, and is what the token sections below describe. A dark workspace, calm at rest, where the bots are the lit things. Human intent is warm, bot activity is cool, and nothing glows unless it is doing something. What is working is turned up: it carries light (bloom), not only color. The owner chose this charged look over a flat one on 2026-11-12.
 
+The design starts with what the person needs to do on the screen. Use real DroverHand content and review the rendered result before and after a change. Revise the palette, typography, borders, or layout when the current choices obscure information or the next action. Use shared tokens, check the affected themes and screen widths, and record the decision here when it affects the design system.
+
 ## Principles
 
 1. **Light means live.** Glow and motion mark what is working right now. Bot and tool icons can also carry a steady identity hue.

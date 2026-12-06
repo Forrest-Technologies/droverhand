@@ -1312,12 +1312,15 @@ try {
                 }
                 else if (concurrentPictures.some(file => address.endsWith(`/files/${file.id}/native-preview`))) {
                     concurrentPictureRequests++;
-                    activeConcurrentPictureRequests++;
-                    maxConcurrentPictureRequests = Math.max(
-                        maxConcurrentPictureRequests,
-                        activeConcurrentPictureRequests);
-                    await new Promise(resolve => heldConcurrentPictures.push(resolve));
-                    activeConcurrentPictureRequests--;
+                    // Hold the first batch to check the limit. Remounts of the conversation can load it again.
+                    if (concurrentPictureRequests <= concurrentPictures.length) {
+                        activeConcurrentPictureRequests++;
+                        maxConcurrentPictureRequests = Math.max(
+                            maxConcurrentPictureRequests,
+                            activeConcurrentPictureRequests);
+                        await new Promise(resolve => heldConcurrentPictures.push(resolve));
+                        activeConcurrentPictureRequests--;
+                    }
                     body = { image: samplePng };
                 }
                 else if (conversationThreadIds.some(id => address.endsWith(`/threads/${id}/attachment-rules`))) {
@@ -2416,12 +2419,13 @@ try {
                         await checkHtmlPreviewContainment(page, previewFrameRequests, revokedPreviewGrants, () => externalBeaconRequests);
                     }
                     await openBeside(page, 'Files');
-                    await checkSingleInlinePicture(page, panelFile);
+                    const panel = page.getByRole('region', { name: 'Files exchanged with Sample bot', exact: true });
+                    await checkSingleInlinePicture(panel, panelFile);
                     const panelPicturePath = `/api/spaces/${spaceId}/files/${panelFile.id}/native-preview`;
                     assert.equal(previewRequestCount(panelPicturePath), 1, 'The Files panel reads its inline picture once.');
 
-                    const panelPreview = page.getByRole('button', { name: `Preview ${oldPanelFile.name}`, exact: true });
-                    const closePanel = page.getByRole('button', { name: `Close preview of ${oldPanelFile.name}`, exact: true });
+                    const panelPreview = panel.getByRole('button', { name: `Preview ${oldPanelFile.name}`, exact: true });
+                    const closePanel = panel.getByRole('button', { name: `Close preview of ${oldPanelFile.name}`, exact: true });
                     const requestPath = `/api/spaces/${spaceId}/files/${oldPanelFile.id}/native-preview`;
                     await panelPreview.waitFor({ state: 'attached', timeout: 10000 });
                     for (const state of ['picture', 'picture-error']) {
@@ -2434,7 +2438,7 @@ try {
                         await answer;
                         // The preview shows its picture, or its decode failure, only once the answer is drawn.
                         if (state === 'picture') {
-                            await page.getByRole('img', { name: oldPanelFile.name, exact: true })
+                            await panel.getByRole('img', { name: oldPanelFile.name, exact: true })
                                 .waitFor({ state: 'attached', timeout: 10000 });
                         } else {
                             await waitForShown(page, 'Could not decode this picture. Download the file to keep it.');
@@ -3862,12 +3866,12 @@ async function waitForPreviewLoaded(page) {
     await shown(page, 'Loading preview.').waitFor({ state: 'detached', timeout: 10000 });
 }
 
-async function checkSingleInlinePicture(page, file) {
-    const image = page.getByRole('img', { name: file.name, exact: true });
+async function checkSingleInlinePicture(surface, file) {
+    const image = surface.getByRole('img', { name: file.name, exact: true });
     await image.waitFor({ state: 'attached', timeout: 10000 });
     assert.equal(await image.count(), 1, `${file.name} has one inline picture.`);
-    assert.equal(await page.getByRole('button', { name: `Preview ${file.name}`, exact: true }).count(), 0);
-    await page.getByRole('link', { name: `Download ${file.name}`, exact: true })
+    assert.equal(await surface.getByRole('button', { name: `Preview ${file.name}`, exact: true }).count(), 0);
+    await surface.getByRole('link', { name: `Download ${file.name}`, exact: true })
         .waitFor({ state: 'attached', timeout: 10000 });
 }
 
