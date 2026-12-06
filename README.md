@@ -45,7 +45,7 @@ DroverHand protects each person's data and encrypts stored credentials. Private 
 
 ## Features
 
-See the [roadmap](#roadmap) for planned work.
+See the [roadmap](#roadmap) for planned work. The [capabilities page](docs/capabilities.md) links each area to its open issues.
 
 ### Bots
 

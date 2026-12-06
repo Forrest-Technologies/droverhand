@@ -165,7 +165,20 @@ hadolint Dockerfile
 6. No secret, no vendor type outside its adapter, no query outside a tenant scope.
 7. Documentation in `docs/architecture/` still describes what the code does. If your change makes a section wrong, update the section in the same pull request.
 
-If you cannot meet one of these, stop and say which and why. Do not work around it silently.
+If you cannot meet one of these, stop and say which and why. Do not work around it silently. For what to say about a whole capability, and how to word "done" for a change, see section 13a.
+
+## 13a. Saying something is finished
+
+- A change is finished when section 13 holds. In a pull request, say "ready for review". An issue is finished when every acceptance criterion has evidence: a test name, a file, or recorded output.
+- A capability is never reported as finished, complete, or as good as it can be from reading the code alone. Code shows what exists. The tracker shows what is still wanted.
+- Before any statement about the state of an area, run `scripts/area-status.sh <area>`. It lists the open issues for the area, how many closed in the last 30 days, and the open pull requests that mention them. The areas are the `area:` labels: computers, routines, voice, group chats, pages, tools, memory, apps, install, settings, models, security.
+- The answer to "is X finished?" starts with the count of open issues for X and lists them. Then it says what works today. Then it says what does not.
+- Do not use "finished", "complete", "done", or "best it can be" for a capability while any issue with its label is open. Say "N issues open" for a capability.
+- Say out loud what was not checked: not run, not tried on a device, not read.
+- Every open issue carries exactly one `area:` label. The Task form requires one.
+- `docs/capabilities.md` has one row per area with a link to its open issues. It holds no status of its own.
+
+Why: an area was once reported as as good as it could be while about thirty open issues for it were not started. The answer came from the code that existed, not from the work still written down.
 
 ## 14. How work is tracked
 
