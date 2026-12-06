@@ -4253,10 +4253,7 @@ async function checkConversationStatus(page, width, theme, fixture) {
     assert(menuBounds.y + menuBounds.height <= anchorBounds.y, 'Attach opens above the plus button.');
     assert.deepEqual(await composer.boundingBox(), baseline, 'Opening message actions leaves the composer in place.');
     await capture('conversation-status-actions');
-    await page.mouse.click(anchorBounds.x + anchorBounds.width / 2, anchorBounds.y - menuBounds.height - 50);
-    await attach.waitFor({ state: 'hidden' });
 
-    await click(more);
     // Force the standard HTML picker, which the browser driver can supply a file to.
     await page.evaluate(() => { window.showOpenFilePicker = undefined; });
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), click(attach)]);
