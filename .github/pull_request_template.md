@@ -1,5 +1,7 @@
 Closes #
 
+<!-- Use `Closes #n` only when every acceptance criterion of #n is met. Otherwise replace that line with `Part of #n` and list under it, one per line starting with `- `, the criteria this change does not meet. The issue is closed when a `Closes` pull request merges into develop. A `Part of` pull request leaves it open and posts the list. -->
+
 <!-- Target develop for ordinary work. main is production and receives reviewed promotion PRs from develop. Preserve an explicit dependency base until its prerequisite merges. -->
 
 ## What and why
