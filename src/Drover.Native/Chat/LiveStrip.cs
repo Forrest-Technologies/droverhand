@@ -6,7 +6,9 @@ namespace Drover.Native.Chat;
 /// lays a tick for each step of the run, the ticker types what the bot is doing once each time that changes, and the
 /// live edge mark breathes while the bot thinks, names the tool while one runs, and stands lit while it writes. The
 /// strip is one element to assistive technology, named with the state in words and the steps so far, whichever pieces
-/// are drawn. A finished run shows its final elapsed time.
+/// are drawn. A finished run shows its final elapsed time. The pieces read left to right as one line: the trail, the
+/// words, the tool, the time. Words are in the interface face; only a tool's own name is machine text, and it stands
+/// bare, without a frame, because it is a fact and not a button.
 /// </summary>
 public sealed class LiveStrip : Border
 {
@@ -28,19 +30,17 @@ public sealed class LiveStrip : Border
 
     private readonly LiveTrail trail = new() { VerticalAlignment = VerticalAlignment.Center };
 
-    private readonly TextBlock earlier = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock earlier = Styles.Text(null, "DvTextCaption");
 
-    private readonly TextBlock ticker = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock ticker = Styles.Text(null, "DvTextCaption");
 
     private readonly Grid edge = new() { VerticalAlignment = VerticalAlignment.Center };
 
     private readonly LiveLight light = new();
 
-    private readonly Border chip = new() { VerticalAlignment = VerticalAlignment.Center };
-
     private readonly TextBlock chipWords = Styles.Text(null, "DvTextMono");
 
-    private readonly TextBlock elapsed = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock elapsed = Styles.Text(null, "DvTextCaption");
 
     private bool ticking;
 
@@ -65,6 +65,8 @@ public sealed class LiveStrip : Border
 
         earlier.FontSize = ticker.FontSize = chipWords.FontSize = elapsed.FontSize = Tokens.Number("DvText12");
         earlier.VerticalAlignment = ticker.VerticalAlignment = elapsed.VerticalAlignment = VerticalAlignment.Center;
+        chipWords.VerticalAlignment = VerticalAlignment.Center;
+        ticker.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
         foreach (var words in (TextBlock[])[earlier, ticker, chipWords, elapsed])
         {
             AutomationProperties.SetAccessibilityView(words, AccessibilityView.Raw);
@@ -72,23 +74,19 @@ public sealed class LiveStrip : Border
 
         light.Width = Tokens.Number("DvSpace2");
         light.Height = Tokens.Number("DvSpace4");
-        chip.Padding = new(Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"), 0);
-        chip.CornerRadius = new(Tokens.Number("DvRadiusControl"));
-        chip.BorderThickness = new(Tokens.Number("DvBorder"));
-        chip.Child = chipWords;
         edge.Children.Add(light);
-        edge.Children.Add(chip);
+        edge.Children.Add(chipWords);
 
         ticker.MaxWidth = chipWords.MaxWidth = Tokens.Number("DvTooltipWidth");
         ticker.TextTrimming = chipWords.TextTrimming = TextTrimming.CharacterEllipsis;
-        statusLine.Children.Add(elapsed);
         statusLine.Children.Add(ticker);
-        trailLine.Children.Add(trail);
         trailLine.Children.Add(earlier);
+        trailLine.Children.Add(trail);
         var parts = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
-        parts.Children.Add(statusLine);
         parts.Children.Add(trailLine);
+        parts.Children.Add(statusLine);
         parts.Children.Add(edge);
+        parts.Children.Add(elapsed);
         Child = parts;
 
         Loaded += (_, _) => theme.PropertyChanged += ThemeChanged;
@@ -169,7 +167,7 @@ public sealed class LiveStrip : Border
         }
         else if (style.Ticker && (stateChanged || ticker.Text.Length is 0))
         {
-            Motion.Type(ticker, work.State?.ToLowerInvariant() ?? string.Empty);
+            Motion.Type(ticker, work.State ?? string.Empty);
         }
 
         var marker = style.Edge && !(style.Ticker && work.Edge is LiveEdge.Waiting) ? work.Edge : LiveEdge.None;
@@ -185,29 +183,28 @@ public sealed class LiveStrip : Border
     private void ShowEdge(LiveEdge wanted)
     {
         var tool = wanted is LiveEdge.Tool or LiveEdge.Waiting;
-        chipWords.Text = wanted is LiveEdge.Waiting ? ConversationStatusViewModel.WaitingForYou.ToLowerInvariant() : work.Tool ?? string.Empty;
+        chipWords.Text = wanted is LiveEdge.Waiting ? ConversationStatusViewModel.WaitingForYou : work.Tool ?? string.Empty;
         if (wanted == shownEdge)
         {
             return;
         }
 
         shownEdge = wanted;
-        chip.Visibility = Shown(tool);
+        chipWords.Visibility = Shown(tool);
         light.Visibility = Shown(wanted is LiveEdge.Thinking or LiveEdge.Writing);
         light.State = wanted is LiveEdge.Writing ? LiveState.Writing : LiveState.Thinking;
         Paint();
     }
 
-    // A running tool's chip is in the theme's own color, as its tick is; a run that waits for a person is quiet.
+    // A running tool's name is in the theme's own color, as its tick is; a run that waits for a person is quiet.
     private void Paint()
     {
         var waiting = work.Edge is LiveEdge.Waiting;
         var key = waiting ? "DvText2" : "DvEmber";
-        chip.BorderBrush = Tokens.Brush(this, key);
         chipWords.Foreground = Tokens.Brush(this, key);
         ticker.Foreground = Tokens.Brush(this, work.Edge is LiveEdge.Tool ? "DvEmber" : waiting ? "DvText2" : "DvIon");
         earlier.Foreground = Tokens.Brush(this, "DvText3");
-        elapsed.Foreground = Tokens.Brush(this, "DvText2");
+        elapsed.Foreground = Tokens.Brush(this, "DvText3");
 
         // It floats over the foot of the list, so it stands on the conversation's surface to stay readable over words.
         Background = Tokens.Brush(this, "DvBg0");

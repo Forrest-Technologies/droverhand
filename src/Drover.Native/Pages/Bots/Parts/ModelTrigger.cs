@@ -26,7 +26,7 @@ internal sealed class ModelTrigger : StackPanel
         Role = AutomationControlType.Button,
         Fill = "DvBg0",
         HoverFill = "DvBg0",
-        Edge = "DvText3",
+        Edge = "DvEdge",
         HoverEdge = "DvText2",
         Ink = "DvText",
         Padding = Tokens.Space("DvSpace3", "DvSpace1"),

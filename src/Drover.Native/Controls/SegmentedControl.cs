@@ -92,7 +92,7 @@ public sealed class SegmentedControl : Grid
         var tabStop = Options.FirstOrDefault(option => option.Value == Value) ?? Options.FirstOrDefault(option => !option.Disabled);
 
         HorizontalAlignment = Fills ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-        box.BorderBrush = Tokens.Brush(this, "DvText3");
+        box.BorderBrush = Tokens.Brush(this, "DvEdge");
         AutomationProperties.SetName(row, Label);
         row.Children.Clear();
         row.ColumnDefinitions.Clear();

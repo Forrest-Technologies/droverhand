@@ -31,7 +31,7 @@ public sealed class ActivityPanel : Grid
 
     private readonly Grid head = new() { ColumnSpacing = Tokens.Number("DvSpace3"), RowSpacing = Tokens.Number("DvSpace2") };
 
-    private readonly TextBlock facts = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock facts = Styles.Text(null, "DvTextCaption");
 
     private readonly SegmentedControl form = new() { Label = ActivityPanelViewModel.FormName, Options = forms, Value = TimelineValue };
 

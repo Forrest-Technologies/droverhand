@@ -40,7 +40,7 @@ internal sealed class FacetLink : Pressable
 
     public string? HoverEdge { get; set; }
 
-    public string? CurrentEdge { get; set; } = "DvText3";
+    public string? CurrentEdge { get; set; } = "DvEdge";
 
     public string Ink { get; set; } = "DvText2";
 

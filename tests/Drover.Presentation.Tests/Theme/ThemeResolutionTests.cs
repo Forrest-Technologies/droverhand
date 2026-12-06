@@ -164,6 +164,39 @@ public sealed class ThemeResolutionTests
         tiered.Colors["list"].Should().Be(tiered.Colors["bg-1"]);
     }
 
+    [Fact]
+    public void Every_theme_derives_a_control_edge_that_holds_three_to_one_and_is_quieter_than_captions()
+    {
+        List<string> problems = [];
+
+        foreach (var path in Directory.EnumerateFiles(Repository.ThemeFolder, "*.json"))
+        {
+            var id = Path.GetFileNameWithoutExtension(path);
+            var theme = ThemeFileReader.Read(File.ReadAllText(path), id);
+
+            foreach (var mode in new[] { ColorMode.Dark, ColorMode.Light })
+            {
+                var colors = theme.In(mode).Colors;
+                var edge = ThemeResolution.Edge(theme, mode);
+
+                foreach (var surface in new[] { "bg-0", "bg-1" })
+                {
+                    if (WcagContrast.Ratio(edge, colors[surface]) < 3)
+                    {
+                        problems.Add($"{id} {mode}: edge is under 3:1 against {surface}");
+                    }
+                }
+
+                if (WcagContrast.Ratio(edge, colors["bg-1"]) > WcagContrast.Ratio(colors["text-3"], colors["bg-1"]))
+                {
+                    problems.Add($"{id} {mode}: edge is louder than text-3");
+                }
+            }
+        }
+
+        problems.Should().BeEmpty();
+    }
+
     #endregion
 
     #region Private Methods

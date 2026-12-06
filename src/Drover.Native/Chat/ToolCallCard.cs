@@ -18,7 +18,7 @@ public sealed class ToolCallCard : Grid
 
     private readonly Disclosure section = new() { TitleWeight = "DvWeightLabel", SummaryWraps = false };
 
-    private readonly TextBlock state = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock state = Styles.Text(null, "DvTextCaption");
 
     private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace4") };
 
@@ -257,7 +257,9 @@ public sealed class ToolCallCard : Grid
 
     private void DrawAsk()
     {
-        ask.Edge = askState.Foreground = Tokens.Brush(this, "DvWarn");
+        // The words and the two answers say it waits. A ring in the warning color around the whole question shouted it.
+        ask.Edge = Tokens.Brush(this, "DvLine");
+        askState.Foreground = Tokens.Brush(this, "DvWarn");
         askTitle.Text = model.AskTitle;
         askState.Text = model.Card.State;
         if (!ReferenceEquals(drawn, model.Card))

@@ -1,7 +1,7 @@
 namespace Drover.Native.Controls;
 
 /// <summary>
-/// A link: words in the color of intent that take a person to an address. An address inside the app goes through
+/// A link: words in the color of intent that take a person to an address, underlined under the pointer or the keyboard. An address inside the app goes through
 /// the app's navigator, so it is one step of history; any other address opens outside the app.
 /// </summary>
 public sealed class Link : PlainButton
@@ -28,7 +28,6 @@ public sealed class Link : PlainButton
         Dp.Register<Link, string>(nameof(Text), string.Empty, link => link.Content = new TextBlock
         {
             Text = link.Text,
-            TextDecorations = Windows.UI.Text.TextDecorations.Underline,
             TextWrapping = TextWrapping.Wrap,
         });
 
@@ -119,6 +118,18 @@ public sealed class Link : PlainButton
     #region Private Methods
 
     protected override AutomationPeer OnCreateAutomationPeer() => new RoleButtonPeer(this, AutomationControlType.Hyperlink);
+
+    // A link stands on a line of its own, told apart by its color and weight. The underline answers the pointer and
+    // the keyboard, so a screen of links is not a screen of underlines.
+    protected override void Painted()
+    {
+        if (Content is TextBlock words)
+        {
+            words.TextDecorations = IsEnabled && (IsHovered || HasKeyboardFocus)
+                ? Windows.UI.Text.TextDecorations.Underline
+                : Windows.UI.Text.TextDecorations.None;
+        }
+    }
 
     private void Follow()
     {

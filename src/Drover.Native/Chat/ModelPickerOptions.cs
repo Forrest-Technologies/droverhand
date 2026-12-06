@@ -3,7 +3,7 @@ namespace Drover.Native.Chat;
 /// <summary>
 /// What the highlighted model takes besides itself: its reasoning effort and, when it has one, its built-in web
 /// search. Beside the list on a wide window it is a panel with the model's name over the connection's. On a phone it
-/// is a strip under the search box, one line naming the model and the choices as compact segments that wrap. Each
+/// is a strip under the search box, one line naming the model and each group's title over its choices as compact segments that wrap. Each
 /// group is one choice group of its own, named for the model. A model with no options has none drawn.
 /// </summary>
 internal sealed class ModelPickerOptions : StackPanel
@@ -31,7 +31,7 @@ internal sealed class ModelPickerOptions : StackPanel
         this.chooseEffort = chooseEffort;
         this.chooseWebSearch = chooseWebSearch;
         Spacing = Tokens.Number(panel ? "DvSpace3" : "DvSpace2");
-        Padding = panel ? new(Tokens.Number("DvSpace3")) : new(0);
+        Padding = panel ? new(Tokens.Number("DvSpace3")) : new(0, Tokens.Number("DvSpace1"), 0, Tokens.Number("DvSpace2"));
 
         // Named, so that it is a node of its own in the page's tree. The nodes of the groups inside are placed from it and
         // follow it when the line of matches above it comes and goes, which they would not if they were placed from the list.
@@ -129,11 +129,8 @@ internal sealed class ModelPickerOptions : StackPanel
         AutomationProperties.SetName(group, title);
         var heading = Pieces.PartTitle(title);
         heading.Margin = new(0);
-        if (panel)
-        {
-            group.Children.Add(heading);
-        }
-
+        // The title is drawn at both sizes: a row of choices with no name says nothing about what it chooses.
+        group.Children.Add(heading);
         group.Children.Add(zone);
         return group;
     }
@@ -217,7 +214,7 @@ internal sealed class ModelPickerOptions : StackPanel
             Fill = taken ? "DvBg3" : null;
             if (!wide)
             {
-                Line = taken ? "DvText3" : "DvLine";
+                Line = taken ? "DvEdge" : "DvLine";
             }
 
             FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[taken ? "DvWeightLabel" : "DvWeightBody"];

@@ -494,7 +494,7 @@ public sealed class ProjectPage : Screen
         name.TextWrapping = TextWrapping.NoWrap;
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         name.VerticalAlignment = VerticalAlignment.Center;
-        var size = Styles.Text(Words.Size(file.File.Size), "DvTextMono");
+        var size = Styles.Text(Words.Size(file.File.Size), "DvTextCaption");
         size.WhenShownOrRethemed(() => size.Foreground = Tokens.Brush(size, "DvText2"));
         size.VerticalAlignment = VerticalAlignment.Center;
         var column = 0;

@@ -95,7 +95,7 @@ internal sealed class CardFrame : Grid
     private void Paint()
     {
         frame.Fill = Tokens.Brush(this, "DvBg2");
-        frame.Edge = Tokens.Brush(this, waiting ? "DvWarn" : "DvLine");
+        frame.Edge = Tokens.Brush(this, "DvLine");
     }
 
     #endregion

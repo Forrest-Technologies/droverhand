@@ -1,7 +1,7 @@
 namespace Drover.Native.Chat;
 
 /// <summary>
-/// The sources a reply cites, under its words: each a link with the source's title and, beside it, the site it opens.
+/// The sources a reply cites, under its words: each a row with the source's title and, under it, the site it opens.
 /// A source opens outside the app. Its title came from the model's provider and is shown as plain text.
 /// </summary>
 public sealed class ReplySources : StackPanel
@@ -65,33 +65,58 @@ public sealed class ReplySources : StackPanel
         Paint();
     }
 
-    private static FlowPanel Row(SourceLink source)
+    // One source is one row and one target: its title over the site it opens, so the two read as a pair and a long
+    // title never pushes its site onto a line where it looks like the heading of the next source. The row is quiet at
+    // rest. A source is found by its place in the list, so its words need no accent and no underline.
+    private static Link Row(SourceLink source)
     {
-        var link = new Link { Text = source.Title, Address = source.Address, MinHeight = Targets.Minimum, VerticalContentAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(link, ChatRows.SourceName(source));
+        var title = Styles.Text(source.Title, "DvTextLabel");
+        title.TextWrapping = TextWrapping.NoWrap;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        AutomationProperties.SetAccessibilityView(title, AccessibilityView.Raw);
 
         var site = Styles.Text(source.Site, "DvTextCaption");
-        site.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetAccessibilityView(site, AccessibilityView.Raw);
 
         // A source without a title is named by its site already, so the site is not said twice.
-        var row = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
-        row.Children.Add(link);
+        var words = new StackPanel();
+        words.Children.Add(title);
         if (source.Title != source.Site)
         {
-            row.Children.Add(site);
+            words.Children.Add(site);
         }
 
-        return row;
+        var link = new Link
+        {
+            Address = source.Address,
+            Ink = "DvText",
+            HoverInk = "DvText",
+            HoverFill = "DvBg3",
+            Radius = "DvRadiusControl",
+            RingInside = true,
+            MinHeight = Targets.Minimum,
+            Padding = Tokens.Space("DvSpace2", "DvSpace1"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Content = words,
+        };
+        AutomationProperties.SetName(link, ChatRows.SourceName(source));
+
+        return link;
     }
 
     private void Paint()
     {
         heading.Foreground = Tokens.Brush(this, "DvText3");
 
-        foreach (var site in links.Children.OfType<FlowPanel>().SelectMany(row => row.Children.OfType<TextBlock>()))
+        foreach (var words in links.Children.OfType<Link>().Select(link => link.Content).OfType<StackPanel>())
         {
-            site.Foreground = Tokens.Brush(this, "DvText3");
+            words.Children.OfType<TextBlock>().First().Foreground = Tokens.Brush(this, "DvText");
+            foreach (var site in words.Children.OfType<TextBlock>().Skip(1))
+            {
+                site.Foreground = Tokens.Brush(this, "DvText3");
+            }
         }
     }
 

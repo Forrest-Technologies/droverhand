@@ -23,6 +23,8 @@ public sealed class Composer : Grid
 
     private readonly MenuItem attach = new();
 
+    private readonly MenuItem media = new();
+
     private readonly MenuItem pickModel = new() { Content = ComposerViewModel.ModelLabel, OpensFlyout = true };
 
     private readonly Facet frame = new();
@@ -102,6 +104,8 @@ public sealed class Composer : Grid
 
         voice = Pieces.Make<VoiceComposerViewModel>(this);
         Labelled(attach, IconName.Attach, "Attach file");
+        Labelled(media, IconName.Camera, "Add photo or video");
+        options.Items.Add(media);
         options.Items.Add(attach);
         IconOnly(stop, IconName.Stop, StopLabel);
         IconOnly(send, IconName.Send, SendLabel);
@@ -121,6 +125,7 @@ public sealed class Composer : Grid
         AutomationProperties.SetAutomationId(send, "ComposerSend");
         AutomationProperties.SetAutomationId(stop, "ComposerStop");
         AutomationProperties.SetAutomationId(attach, "ComposerAttach");
+        AutomationProperties.SetAutomationId(media, "ComposerMedia");
         AutomationProperties.SetAutomationId(more, "ComposerMore");
 
         actions = [discard, voiceStatus, microphone, stop, send];
@@ -142,7 +147,8 @@ public sealed class Composer : Grid
         Children.Add(column);
 
         more.Click += (_, _) => options.OpenAt(more);
-        attach.Selected += async (_, _) => await Pick();
+        attach.Selected += async (_, _) => await Pick(PickedFiles.Choose);
+        media.Selected += async (_, _) => await Pick(PickedFiles.ChooseMedia);
         pickModel.Selected += (_, _) =>
         {
             if (model is { } shown)
@@ -421,7 +427,7 @@ public sealed class Composer : Grid
 
     private void ShowMenu()
     {
-        attach.IsEnabled = model?.TakesFiles is true;
+        attach.IsEnabled = media.IsEnabled = model?.TakesFiles is true;
         var offersModel = modelPickerInMenu && Picker is not null && model is not null && ModelPicker.Offers(model);
         pickModel.IsEnabled = model is { Disabled: false };
 
@@ -544,7 +550,7 @@ public sealed class Composer : Grid
 
     #region Taking Files
 
-    private async Task Pick()
+    private async Task Pick(Func<Task<HandedFiles>> choose)
     {
         if (model is not { } shown)
         {
@@ -554,7 +560,7 @@ public sealed class Composer : Grid
         HandedFiles chosen;
         try
         {
-            chosen = await PickedFiles.Choose();
+            chosen = await choose();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

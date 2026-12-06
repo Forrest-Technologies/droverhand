@@ -1,8 +1,9 @@
 namespace Drover.Native.Controls;
 
 /// <summary>
-/// A short word about a state, in the machine typeface on a pill. The words carry the meaning; the kind only adds
-/// color.
+/// A short word about a state, in the interface's caption face on a quiet filled chip with the theme's control
+/// corner. The words carry the meaning; the kind only colors them. It has no outline: an outlined pill reads as a
+/// button, and a badge is not one.
 /// </summary>
 public sealed class Badge : Grid
 {
@@ -10,7 +11,7 @@ public sealed class Badge : Grid
 
     private readonly Border pill = new();
 
-    private readonly TextBlock words = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock words = Styles.Text(null, "DvTextCaption");
 
     #endregion
 
@@ -21,9 +22,9 @@ public sealed class Badge : Grid
         HorizontalAlignment = HorizontalAlignment.Left;
         VerticalAlignment = VerticalAlignment.Center;
         pill.Child = words;
-        pill.Padding = new(Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"), 0);
-        pill.BorderThickness = new(Tokens.Number("DvBorder"));
-        Pill.Round(pill);
+        pill.Padding = new(Tokens.Number("DvSpace2"), Tokens.Number("DvBorder"), Tokens.Number("DvSpace2"), Tokens.Number("DvBorder"));
+        pill.CornerRadius = new(Tokens.Number("DvRadiusControl") / 2);
+        words.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
         Children.Add(pill);
         this.WhenShownOrRethemed(Paint);
     }
@@ -66,16 +67,16 @@ public sealed class Badge : Grid
 
     private void Paint()
     {
-        var (edge, ink) = Kind switch
+        var ink = Kind switch
         {
-            BadgeKind.Live => ("DvIon", "DvIon"),
-            BadgeKind.Ok => ("DvOk", "DvOk"),
-            BadgeKind.Warn => ("DvWarn", "DvWarn"),
-            BadgeKind.Danger => ("DvDanger", "DvDanger"),
-            _ => ("DvText3", "DvText2"),
+            BadgeKind.Live => "DvIon",
+            BadgeKind.Ok => "DvOk",
+            BadgeKind.Warn => "DvWarn",
+            BadgeKind.Danger => "DvDanger",
+            _ => "DvText2",
         };
 
-        pill.BorderBrush = Tokens.Brush(this, edge);
+        pill.Background = Tokens.Brush(this, "DvBg3");
         words.Foreground = Tokens.Brush(this, ink);
         words.TextWrapping = Wraps ? TextWrapping.Wrap : TextWrapping.NoWrap;
     }

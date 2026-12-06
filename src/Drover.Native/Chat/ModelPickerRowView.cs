@@ -10,7 +10,14 @@ internal sealed class ModelPickerRowView : Grid
 {
     #region Private Fields
 
-    private readonly TextBlock name = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    // A long model name takes two lines at most and ends in an ellipsis; the accessible name keeps all of it.
+    private readonly TextBlock name = new()
+    {
+        TextWrapping = TextWrapping.Wrap,
+        MaxLines = 2,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     private readonly TextBlock provider = Styles.Text(null, "DvTextSecondary");
 

@@ -155,7 +155,7 @@ public sealed class StatusPage : Screen
         entry.Children.Add(Styles.Text(row.Summary, "DvTextSecondary"));
         if (row.CheckedAt is { } at)
         {
-            entry.Children.Add(Styles.Text($"checked {at.ToLocalTime():d MMM, HH:mm}", "DvTextMono"));
+            entry.Children.Add(Styles.Text($"checked {at.ToLocalTime():d MMM, HH:mm}", "DvTextCaption"));
         }
 
         var line = new Border

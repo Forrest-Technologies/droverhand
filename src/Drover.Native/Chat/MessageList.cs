@@ -41,7 +41,7 @@ public sealed class MessageList : Grid
 
     private readonly Avatar thinkingHead = new() { Size = 48, State = AvatarState.Thinking };
 
-    private readonly TextBlock thinkingName = Styles.Text(null, "DvTextMono");
+    private readonly TextBlock thinkingName = Styles.Text(null, "DvTextCaption");
 
     private readonly LiveStrip live = new();
 

@@ -291,7 +291,7 @@ public sealed class MemoryPanel : Grid
 
     private StackPanel Shown(MemoryNote note, bool changeable)
     {
-        var origin = Styles.Text(model.Origin(note), "DvTextMono");
+        var origin = Styles.Text(model.Origin(note), "DvTextCaption");
         if (note.OriginHref is { } moment)
         {
             var link = Pieces.LinkIn(this, MemoryPanelViewModel.OpenMoment, moment, "DvText2");

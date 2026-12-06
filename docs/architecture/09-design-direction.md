@@ -147,10 +147,10 @@ Front Office is in the `professional` group: neutral surfaces and round, quiet s
 
 | Group | Front Office |
 | --- | --- |
-| Color | Near-neutral surfaces, `#0B0C0E` to `#25282D` dark and `#F6F6F7` to `#E2E3E6` light. `ember` an orange (`#F08D5F` dark, `#A24A1C` light), `ion` a cyan-teal, `violet` a magenta-violet, each 4.6:1 or higher on every surface. Heads at chroma 0.08 |
+| Color | Near-neutral surfaces, `#16181C` to `#2E333B` dark and `#F6F6F7` to `#E2E3E6` light. `ember` an orange (`#F08D5F` dark, `#A24A1C` light), `ion` a cyan-teal, `violet` a magenta-violet, each 4.6:1 or higher on every surface. Heads at chroma 0.08 |
 | Type | Inter at base 15, scale 12, 13, 15, 17, 20, 28, weights 400, 500, 600, measure 68 |
 | Density | Spacing 1.0, controls 36 on a pointer and 44 on touch, rows 44 and 48, composer to 6 lines |
-| Shape | `rounded`: controls radius 10, cards and bubbles 18, sheets 24, 1 px lines |
+| Shape | `rounded`: controls radius 8, cards and bubbles 14, sheets 20, 1 px lines |
 | Surfaces | Two levels, no yard, conversation in `bubbles` |
 | Motion | Scale 0.9, bloom 3, loops while a state lasts |
 | Characters | The same parts, band visor |
@@ -250,7 +250,7 @@ A theme is one JSON file, `src/Drover.Presentation/Theme/Themes/{id}.json`. The 
 | `{mode}.hues.lightness`, `.chroma` | numbers | OKLCH of the twelve hues in that mode |
 | `{mode}.color` | object | Exactly the 43 color tokens of the Color row above, each `#RRGGBB`, named as in `tokens.css` without `--dv-` |
 
-Face ids are the faces DroverHand bundles: `inter`, `jetbrains-mono`, `literata`, `atkinson-hyperlegible-next`. A file never names a font file, a URL or a path. Derived values are not stored: the scrim is `bg-0` at 72 percent, the yard color is `line` at the yard strength, a person's bubble in `bubbles` is `ember` at 30 percent over `bg-1`, the black mode comes from the dark one, an accent from the theme's `ember`, spacing steps come from the multiplier, durations from the scale. The blocks group of [issue 783](https://github.com/Forrest-Technologies/droverhand/issues/783) will be added to this format by that issue.
+Face ids are the faces DroverHand bundles: `inter`, `jetbrains-mono`, `literata`, `atkinson-hyperlegible-next`. A file never names a font file, a URL or a path. Derived values are not stored: the scrim is `bg-0` at 72 percent, the yard color is `line` at the yard strength, the control boundary `edge` is `text-3` mixed toward `bg-1` in steps of 5 percent, the quietest mix that still holds 3:1 against `bg-0` and `bg-1`, a person's bubble in `bubbles` is `ember` at 30 percent over `bg-1`, the black mode comes from the dark one, an accent from the theme's `ember`, spacing steps come from the multiplier, durations from the scale. The blocks group of [issue 783](https://github.com/Forrest-Technologies/droverhand/issues/783) will be added to this format by that issue.
 
 A new theme is a new file in that folder that passes the checks. A theme that ships in the app is also embedded by `Drover.Presentation.csproj` and listed in `BuiltInThemes`.
 

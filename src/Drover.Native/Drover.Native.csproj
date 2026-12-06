@@ -47,7 +47,7 @@
     <PredefinedCulturesOnly>false</PredefinedCulturesOnly>
 
     <!-- Dark until a person chooses otherwise, from the first frame: the first surface of the default theme. -->
-    <UnoSplashScreenBackgroundColor>#0B0C0E</UnoSplashScreenBackgroundColor>
+    <UnoSplashScreenBackgroundColor>#16181C</UnoSplashScreenBackgroundColor>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(DroverReleaseVersion)' != ''">

@@ -116,7 +116,7 @@ public sealed class ShareToPage : Screen
                 line.Children.Add(Styles.Text(name));
                 if (size.Length > 0)
                 {
-                    line.Children.Add(Styles.Text(size, "DvTextMono"));
+                    line.Children.Add(Styles.Text(size, "DvTextCaption"));
                 }
 
                 files.Children.Add(line);

@@ -171,7 +171,7 @@ public sealed class FilesPanel : Grid
     // Who the file came from and when, and the way back to that moment of the conversation.
     private TextBlock Origin(SharedFile file)
     {
-        var line = Styles.Text(model.Origin(file), "DvTextMono");
+        var line = Styles.Text(model.Origin(file), "DvTextCaption");
         if (file.MomentHref is { } moment)
         {
             var link = Pieces.LinkIn(this, FilesPanelViewModel.OpenMoment, moment, "DvText2");

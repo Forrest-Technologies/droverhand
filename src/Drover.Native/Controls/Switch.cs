@@ -124,7 +124,7 @@ public sealed class Switch : ToggleButton
         ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(
             IsEnabled ? Microsoft.UI.Input.InputSystemCursorShape.Hand : Microsoft.UI.Input.InputSystemCursorShape.UniversalNo);
         track.Background = Tokens.Brush(this, "DvBg1");
-        track.BorderBrush = Tokens.Brush(this, !IsEnabled ? "DvLine" : on ? "DvEmber" : "DvText3");
+        track.BorderBrush = Tokens.Brush(this, !IsEnabled ? "DvLine" : on ? "DvEmber" : "DvEdge");
         thumb.Background = Tokens.Brush(this, on ? "DvEmber" : "DvText3");
         slide.X = on ? travel : 0;
         words.Foreground = Tokens.Brush(this, "DvText");

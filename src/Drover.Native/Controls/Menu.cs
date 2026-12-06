@@ -10,7 +10,7 @@ public sealed class Menu : Grid
 {
     #region Private Fields
 
-    private readonly PlainButton trigger = new() { Fill = "DvBg2", Line = "DvText3" };
+    private readonly PlainButton trigger = new() { Fill = "DvBg2", Line = "DvLine" };
 
     private readonly Icon icon = new() { Size = 20 };
 
@@ -184,7 +184,8 @@ public sealed class Menu : Grid
     {
         var presenter = new Style(typeof(FlyoutPresenter));
         presenter.Setters.Add(new Setter(Control.BackgroundProperty, Tokens.Brush(source, "DvBg2")));
-        presenter.Setters.Add(new Setter(Control.BorderBrushProperty, Tokens.Brush(source, "DvLine")));
+        // A list that floats over the page has no shadow to lift it, so its line is the control edge, not the quiet one.
+        presenter.Setters.Add(new Setter(Control.BorderBrushProperty, Tokens.Brush(source, "DvEdge")));
         presenter.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(Tokens.Number("DvBorder"))));
         presenter.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(Tokens.Number("DvRadiusCard"))));
         presenter.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(Tokens.Number("DvSpace1"))));
@@ -206,6 +207,9 @@ public sealed class Menu : Grid
         icon.Foreground = trigger.CurrentInk;
         words.Text = Label;
         words.Visibility = ShowTriggerLabel ? Visibility.Visible : Visibility.Collapsed;
+
+        // A button that is only a mark sits bare among the other marks beside it; one with words is a quiet button.
+        (trigger.Fill, trigger.Line) = ShowTriggerLabel ? ("DvBg2", "DvLine") : (null, null);
         AutomationProperties.SetName(trigger, AccessibleLabel ?? Label);
         AutomationProperties.SetName(list, Label);
 

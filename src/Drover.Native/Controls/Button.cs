@@ -52,10 +52,10 @@ public sealed class Button : Pressable
         (ButtonKind.Primary, true, true) => ("DvEmber", "DvText", "DvOnAccent"),
         (ButtonKind.Primary, true, false) => ("DvEmber", "DvEmber", "DvOnAccent"),
         (_, false, _) => ("DvBg2", "DvLine", "DvText3"),
-        (ButtonKind.Danger, true, true) => ("DvBg3", "DvText2", "DvDanger"),
-        (ButtonKind.Danger, true, false) => ("DvBg2", "DvDanger", "DvDanger"),
-        (_, true, true) => ("DvBg3", "DvText2", "DvText"),
-        _ => ("DvBg2", "DvText3", "DvText"),
+        (ButtonKind.Danger, true, true) => ("DvBg3", "DvDanger", "DvDanger"),
+        (ButtonKind.Danger, true, false) => ("DvBg2", "DvLine", "DvDanger"),
+        (_, true, true) => ("DvBg3", "DvEdge", "DvText"),
+        _ => ("DvBg2", "DvLine", "DvText"),
     };
 
     #endregion

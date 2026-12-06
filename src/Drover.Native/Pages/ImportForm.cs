@@ -74,7 +74,7 @@ internal sealed class ImportForm : Grid
         this.WhenShownOrRethemed(() =>
         {
             frame.Fill = Tokens.Brush(this, "DvBg1");
-            frame.Edge = Tokens.Brush(this, "DvText3");
+            frame.Edge = Tokens.Brush(this, "DvEdge");
         });
     }
 
