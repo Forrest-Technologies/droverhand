@@ -31,6 +31,12 @@ public static class FieldLimits
 
     public const int TalkingAvatarId = 100;
 
+    /// <summary>A project's name, the work area a space groups conversations under.</summary>
+    public const int ProjectName = 200;
+
+    /// <summary>What a project is for, the instructions every conversation in it reads.</summary>
+    public const int ProjectInstructions = 32_000;
+
     /// <summary>A person's display name.</summary>
     public const int DisplayName = 200;
 

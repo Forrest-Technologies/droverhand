@@ -43,6 +43,20 @@ public sealed class ProjectViewModelTests : ViewModelTest
     #region Public Methods
 
     [Fact]
+    public void Project_fields_use_shared_field_limits()
+    {
+        Project.MaxNameLength.Should().Be(FieldLimits.ProjectName);
+        Project.MaxInstructionsLength.Should().Be(FieldLimits.ProjectInstructions);
+
+        var list = Repository.NativeFiles(".cs").Single(file => file.Path == "Pages/Projects/ProjectListPage.cs").Text;
+        var page = Repository.NativeFiles(".cs").Single(file => file.Path == "Pages/Projects/ProjectPage.cs").Text;
+
+        list.Should().Contain("newProjectName = new() { Label = \"Name\", MaxLength = FieldLimits.ProjectName }");
+        page.Should().Contain("projectNameField = new() { Label = \"Name\", MaxLength = FieldLimits.ProjectName }");
+        page.Should().Contain("MaxLength = FieldLimits.ProjectInstructions");
+    }
+
+    [Fact]
     public async Task A_project_shows_only_the_conversations_and_files_the_server_returned()
     {
         var inside = Thread(threadId, botId, "Weekly notes", projectId);

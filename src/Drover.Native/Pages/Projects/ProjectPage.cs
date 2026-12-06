@@ -36,13 +36,14 @@ public sealed class ProjectPage : Screen
         ShowTriggerLabel = false,
     };
 
-    private readonly Field projectNameField = new() { Label = "Name" };
+    private readonly Field projectNameField = new() { Label = "Name", MaxLength = FieldLimits.ProjectName };
 
     private readonly TextArea instructionsField = new()
     {
         Label = "Instructions",
         Rows = 8,
         Hint = ProjectViewModel.InstructionsHint,
+        MaxLength = FieldLimits.ProjectInstructions,
     };
 
     private readonly StatusNote editNote = new();
