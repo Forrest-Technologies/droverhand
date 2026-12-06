@@ -224,8 +224,8 @@ public sealed class E2BWireTests
         create.Json.GetProperty("timeout").GetInt32().Should().Be(120);
         create.Json.GetProperty("autoPause").GetBoolean().Should().BeTrue();
         create.Json.GetProperty("autoPauseMemory").GetBoolean().Should().BeTrue();
-        create.Json.GetProperty("metadata").GetProperty("drover.space").GetString().Should().Be(E2BRig.SpaceId.ToString("D"));
-        create.Json.GetProperty("metadata").GetProperty("drover.group").GetString().Should().Be(E2BRig.SharingGroupId.ToString("D"));
+        create.Json.GetProperty("metadata").GetProperty(SandboxMetadata.Space).GetString().Should().Be(E2BRig.SpaceId.ToString("D"));
+        create.Json.GetProperty("metadata").GetProperty(SandboxMetadata.Group).GetString().Should().Be(E2BRig.SharingGroupId.ToString("D"));
         create.Json.GetProperty("network").GetProperty("allowPublicTraffic").GetBoolean().Should().BeFalse();
         create.Json.GetProperty("network").GetProperty("denyOut").GetArrayLength().Should().Be(5);
         create.Json.TryGetProperty("envVars", out _).Should().BeFalse();
@@ -835,8 +835,8 @@ public sealed class E2BWireTests
             ["endAt"] = "2026-11-21T10:00:00Z",
             ["metadata"] = new JsonObject
             {
-                ["drover.space"] = E2BRig.SpaceId.ToString("D"),
-                ["drover.group"] = E2BRig.SharingGroupId.ToString("D"),
+                [SandboxMetadata.Space] = E2BRig.SpaceId.ToString("D"),
+                [SandboxMetadata.Group] = E2BRig.SharingGroupId.ToString("D"),
             },
         }.ToJsonString();
 

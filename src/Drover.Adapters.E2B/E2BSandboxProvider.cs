@@ -2,9 +2,9 @@ namespace Drover.Adapters.E2B;
 
 /// <summary>
 /// Sandboxes at E2B, through Drover's own client for E2B's published REST API and in-sandbox daemon. Every operation on
-/// an existing sandbox first reads the provider's record and refuses unless its <c>drover.space</c> and
-/// <c>drover.group</c> metadata match the handle: the control plane needs only the API key and an id, so this check,
-/// not the access token, is what keeps one group's handle off another group's sandbox there.
+/// an existing sandbox first reads the provider's record and refuses unless its <see cref="SandboxMetadata.Space"/>
+/// and <see cref="SandboxMetadata.Group"/> metadata match the handle: the control plane needs only the API key and an
+/// id, so this check, not the access token, is what keeps one group's handle off another group's sandbox there.
 /// </summary>
 public sealed partial class E2BSandboxProvider(
     IHttpClientFactory httpClients,
@@ -25,10 +25,6 @@ public sealed partial class E2BSandboxProvider(
     public const string ApiClientName = "drover-e2b-api";
 
     public const string EnvdClientName = "drover-e2b-envd";
-
-    public const string SpaceKey = "drover.space";
-
-    public const string GroupKey = "drover.group";
 
     private readonly ControlPlaneClient api = new(httpClients, options.Value, logger);
 
@@ -233,11 +229,11 @@ public sealed partial class E2BSandboxProvider(
     private static bool Matches(SandboxDetailReply detail, SandboxHandle sandbox) =>
         detail.SandboxId == sandbox.ProviderSandboxId
         && detail.Metadata is { } metadata
-        && metadata.GetValueOrDefault(SpaceKey) == sandbox.SpaceId.ToString("D")
-        && metadata.GetValueOrDefault(GroupKey) == sandbox.SharingGroupId.ToString("D");
+        && metadata.GetValueOrDefault(SandboxMetadata.Space) == sandbox.SpaceId.ToString("D")
+        && metadata.GetValueOrDefault(SandboxMetadata.Group) == sandbox.SharingGroupId.ToString("D");
 
     private static Dictionary<string, string> Metadata(Guid spaceId, Guid sharingGroupId) =>
-        new() { [SpaceKey] = spaceId.ToString("D"), [GroupKey] = sharingGroupId.ToString("D") };
+        new() { [SandboxMetadata.Space] = spaceId.ToString("D"), [SandboxMetadata.Group] = sharingGroupId.ToString("D") };
 
     #endregion
 

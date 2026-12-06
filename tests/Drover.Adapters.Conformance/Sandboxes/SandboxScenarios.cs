@@ -39,5 +39,28 @@ public static class SandboxScenarios
 
     public const string RefusesWhatItDoesNotClaim = "refuses_what_it_does_not_claim";
 
+    public const string CreatesOncePerKey = "creates_once_per_key";
+
+    public const string ResumeKeepsARunningSandbox = "resume_keeps_a_running_sandbox";
+
+    public const string ReportsAGoneSandbox = "reports_a_gone_sandbox";
+
+    public const string PausesAtTheIdleTime = "pauses_at_the_idle_time";
+
+    public const string PassesStdinEnvironmentAndFolder = "passes_stdin_environment_and_folder";
+
+    public const string ReportsAMissingPath = "reports_a_missing_path";
+
+    public const string ResolvesRelativePathsUnderHome = "resolves_relative_paths_under_home";
+
+    /// <summary>Listed only for an adapter that claims <see cref="NetworkAccess.Allowlist"/>.</summary>
+    public const string AllowsOnlyListedHosts = "allows_only_listed_hosts";
+
+    /// <summary>Listed only for an adapter that claims <see cref="NetworkAccess.Open"/>.</summary>
+    public const string OpenDeniesPrivateRanges = "open_denies_private_ranges";
+
+    /// <summary>Listed only for an adapter that claims <see cref="SandboxCapabilities.Desktop"/>.</summary>
+    public const string HasTheDesktopTools = "has_the_desktop_tools";
+
     #endregion
 }

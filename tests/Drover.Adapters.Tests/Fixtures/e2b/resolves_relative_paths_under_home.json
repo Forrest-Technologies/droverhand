@@ -1,0 +1,109 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written from the E2B OpenAPI document (spec/openapi.yml) and envd source read on 2026-12-06. envd joins a relative path onto the user's home folder (internal/permissions/path.go, ExpandAndResolve) for files and listings alike. No live key was available, so no answers were captured; replace this file with a capture from E2BLiveConformanceTests. Ids and tokens use the rig's placeholders.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/v2/sandboxes",
+      "status": 201,
+      "body": {
+        "alias": "base",
+        "clientID": "fixtureclient",
+        "envdAccessToken": "fixture-envd-token",
+        "envdVersion": "0.10.2",
+        "sandboxID": "fixturesandbox0000001",
+        "templateID": "fixturetemplate",
+        "trafficAccessToken": "fixture-traffic-token"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/sandboxes/fixturesandbox0000001",
+      "body": {
+        "alias": "base",
+        "clientID": "fixtureclient",
+        "cpuCount": 2,
+        "endAt": "2026-12-06T10:02:00.000000000Z",
+        "envdAccessToken": "fixture-envd-token",
+        "envdVersion": "0.10.2",
+        "lifecycle": {
+          "autoResume": false,
+          "onTimeout": "pause"
+        },
+        "memoryMB": 512,
+        "metadata": {
+          "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+          "drover.space": "0193a8f0-0000-7000-8000-000000000001"
+        },
+        "network": {
+          "allowPublicTraffic": false
+        },
+        "sandboxID": "fixturesandbox0000001",
+        "startedAt": "2026-12-06T10:00:00.000000000Z",
+        "state": "running",
+        "templateID": "fixturetemplate"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/files",
+      "body": [
+        {
+          "name": "rel.bin",
+          "path": "/home/user/probe/rel.bin",
+          "type": "file"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/process.Process/Start",
+      "connect": {
+        "messages": [
+          {
+            "event": {
+              "start": {
+                "pid": 1701
+              }
+            }
+          },
+          {
+            "event": {
+              "data": {
+                "stdout": "aGVsbG8A/wE="
+              }
+            }
+          },
+          {
+            "event": {
+              "end": {
+                "exited": true,
+                "status": "exit status 0"
+              }
+            }
+          }
+        ],
+        "end": {}
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/filesystem.Filesystem/ListDir",
+      "body": {
+        "entries": [
+          {
+            "name": "rel.bin",
+            "type": "FILE_TYPE_FILE",
+            "path": "/home/user/probe/rel.bin",
+            "size": "8",
+            "mode": 420,
+            "permissions": "-rw-r--r--",
+            "owner": "user",
+            "group": "user",
+            "modifiedTime": "2026-12-06T10:00:01.000000000Z"
+          }
+        ]
+      }
+    }
+  ]
+}
