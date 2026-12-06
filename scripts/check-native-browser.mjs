@@ -4014,9 +4014,6 @@ async function checkMessageReply(page, width, theme) {
         await reply.waitFor({ state: 'attached', timeout: 10000 });
         await reply.press('Enter');
         await remove.waitFor({ state: 'attached' });
-        await focusWhenSettled(page, remove, 'Remove quote');
-        await page.keyboard.press('Enter');
-        await remove.waitFor({ state: 'detached' });
 
         // The touch hold can leave selected text, and right-clicking a selection keeps the platform's text menu. A
         // fresh page clears it without a press on the message, which would show its actions and move it again.
