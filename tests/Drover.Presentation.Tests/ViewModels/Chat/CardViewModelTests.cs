@@ -178,6 +178,65 @@ public sealed class CardViewModelTests
     }
 
     [Fact]
+    public async Task A_long_choice_list_is_drawn_through_the_list_window()
+    {
+        // The card keeps every choice. The native list draws the page of them that a ListWindow holds, and Something
+        // else is the last row after the bot's own, so the window is over one more row than the card has.
+        var options = Enumerable.Range(1, 100).Select(number => $"Option {number}").ToArray();
+        var card = CardFixtures.Waiting<ChoicesSpec>();
+        var spec = (ChoicesSpec)card.Card! with { Choices = options, Multiple = false };
+        CardAnswer? sent = null;
+        var picker = new CardViewModel(card with { Card = spec }, answer =>
+        {
+            sent = answer;
+            return Task.FromResult<string?>(null);
+        });
+        ((ChoicesSpec)picker.Card).Choices.Should().HaveCount(100, "a card is never cut to a page");
+
+        var rows = Enumerable.Range(0, options.Length + 1).Select(index => index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var window = new ListWindow<string>(key => key) { Page = 30, Most = 30, Step = 15 };
+        window.Show(rows);
+        window.Reach(rows[0]);
+        window.Shown.Count.Should().BeInRange(1, 30, "one page of a hundred and one rows is on the screen, not all of them");
+        window.Shown[0].Should().Be("0");
+        window.Later.Should().Be(rows.Length - window.Shown.Count);
+        window.Earlier.Should().Be(0);
+
+        // The last row is reachable from the first page, and the window never holds more than its most.
+        window.Reach(rows[^1]);
+        window.Shown.Should().Contain(rows[^1]).And.HaveCountLessThanOrEqualTo(30);
+        window.Later.Should().Be(0);
+        window.Earlier.Should().Be(rows.Length - window.Shown.Count);
+
+        // Stepping back through the whole list shows each row at some point: nothing is cut.
+        var seen = new HashSet<string>(window.Shown);
+        while (window.ShowEarlier())
+        {
+            seen.UnionWith(window.Shown);
+            window.Shown.Count.Should().BeLessThanOrEqualTo(30);
+        }
+
+        seen.Should().BeEquivalentTo(rows);
+
+        // A choice far down the list is chosen and sent as its index.
+        picker.Choose(99);
+        picker.Selected.Should().Equal(99);
+        await picker.Send();
+        sent!.Choices.Should().Equal(99);
+    }
+
+    [Fact]
+    public void The_choice_list_draws_its_rows_only_from_its_list_window()
+    {
+        var source = Repository.NativeFiles(".cs").Single(file => file.Path == "Controls/ChoiceList.cs").Text;
+
+        source.Should().Contain("ListWindow<Option> window = new(").And.Contain("Page = 30").And.Contain("Most = 30");
+        source.Should().Contain("Keyed.Sync(rows, window.Shown", "only the rows the window holds are made into elements");
+        source.Should().NotContain("rows.Children.Add", "a row is never added outside the window");
+        source.Split("new ChoiceRow(", StringSplitOptions.None).Length.Should().Be(2, "one place makes a row");
+    }
+
+    [Fact]
     public async Task A_form_marks_missing_values_and_checks_number_bounds_and_dates()
     {
         var form = CardFixtures.Form(

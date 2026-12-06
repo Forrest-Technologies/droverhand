@@ -80,6 +80,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("suggested rule card", SuggestedRuleCard);
                 await Step("stop while working", StopWhileWorking);
                 await Step("cards a bot shows", AgentCards);
+                await Step("picker and quick replies", PickerCards);
                 await Step("back", Back);
                 await Step("projects list", ProjectsList);
                 await Step("project back", ProjectBack);
@@ -121,6 +122,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         // and the host then stays at its first width, so ask again at a measured pace until the content is at
         // phone width without thrashing the macOS window surface.
         var resizedAt = TimeSpan.MinValue;
+        var resizeTries = 0;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         await Until("a window at phone width", () =>
         {
@@ -131,7 +133,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 
             if (resizedAt == TimeSpan.MinValue || watch.Elapsed - resizedAt >= TimeSpan.FromSeconds(1))
             {
-                window.AppWindow.Resize(new(420, 860));
+                // Asking for the size the window was last asked for changes nothing, so each ask differs by a few pixels.
+                window.AppWindow.Resize(Physical(420 + (resizeTries++ % 2 * 4), 860));
                 resizedAt = watch.Elapsed;
             }
 
@@ -454,7 +457,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 
             if (resizedAt == TimeSpan.MinValue || watch.Elapsed - resizedAt >= TimeSpan.FromSeconds(1))
             {
-                window.AppWindow.Resize(new(width + (asked++ % 2 * 4), 860));
+                window.AppWindow.Resize(Physical(width + (asked++ % 2 * 4), 860));
                 resizedAt = watch.Elapsed;
             }
 
@@ -925,6 +928,16 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     #endregion
 
     #region Actions
+
+    /// <summary>
+    /// A size in device independent pixels as the window's physical size. <c>AppWindow.Resize</c> takes physical
+    /// pixels, so on a screen drawn at a scale above 1 (a Retina Mac) a size asked for as 360 would be 180 wide.
+    /// </summary>
+    private Windows.Graphics.SizeInt32 Physical(int width, int height)
+    {
+        var scale = window.Content?.XamlRoot?.RasterizationScale ?? 1;
+        return new((int)Math.Round(width * scale), (int)Math.Round(height * scale));
+    }
 
     private double Width() => (window.Content as FrameworkElement)?.ActualWidth ?? 0;
 
