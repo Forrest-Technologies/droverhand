@@ -586,6 +586,31 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
     }
 
     [Fact]
+    public async Task A_bot_limit_above_a_configured_space_ceiling_is_refused()
+    {
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var bot = await CreateBot(client, alice.SpaceId);
+        var route = $"{Space(alice.SpaceId)}/bots/{bot.Id}/definition";
+        await InSpace(alice.SpaceId, alice.UserId, async services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            var space = await db.Spaces.SingleAsync(found => found.Id == alice.SpaceId, Token);
+            space.Settings = new SpaceSettings { MaxStepsPerRun = 100 };
+            await db.SaveChangesAsync(Token);
+            return 0;
+        });
+        var before = await GetFor<BotDetail>(client, route);
+
+        var refused = await client.Put(route, Nothing() with { RunLimits = new RunLimitsBody(500, null, null) });
+        var after = await GetFor<BotDetail>(client, route);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a bot limit above the space's configured ceiling is refused");
+        (await Title(refused)).Should().Contain("from 1 to 100, the most this space allows");
+        after.RunLimits.Should().Be(before.RunLimits, "a refused edit stores nothing");
+    }
+
+    [Fact]
     public async Task A_screen_reader_must_be_a_model_of_this_space_that_the_catalog_says_reads_images()
     {
         var alice = await SeedPerson("alice");

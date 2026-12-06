@@ -266,6 +266,18 @@ public sealed class DeploymentPolicyTests
     }
 
     [Fact]
+    public void Operator_can_set_a_model_call_ceiling_in_deployment_policy()
+    {
+        var capped = DeploymentPolicy.SelfHosted with { MaxStepsPerRun = 100 };
+
+        capped.MaxStepsPerRun.Should().Be(100, "the operator's model-call ceiling is kept");
+        capped.FindLoosenedRules(DeploymentPolicy.SelfHosted, limitsAreDefaults: true)
+            .Should().BeEmpty("on a self-hosted server a limit is a default the operator may set, not a loosening");
+        capped.FindProblems(DeploymentPolicy.SelfHostedName, DeploymentPolicy.SelfHosted, null, new(false, false))
+            .Should().BeEmpty("a finite model-call ceiling is a value the rule has and the server may start with");
+    }
+
+    [Fact]
     public void Voice_is_unbounded_on_a_self_hosted_server_except_for_the_recording_it_holds_in_memory()
     {
         DeploymentPolicy.SelfHosted.MaxVoiceRecordingBytes.Should().Be(25 * 1024 * 1024);
