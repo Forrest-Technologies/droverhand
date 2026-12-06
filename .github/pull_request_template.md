@@ -10,6 +10,10 @@ Closes #
 
 <!-- Report what you observed and which checks passed. For UI, include the affected states and any keyboard or touch checks. Use labeled sample data for any PR images. Keep private reference images out of the PR. -->
 
+## Still open in this area
+
+<!-- Paste the output of `scripts/area-status.sh <area>` for the area this change belongs to. If nothing is open, write "none" and the command that showed it. Do not call the area finished while any issue with its label is open. -->
+
 ## Checklist
 
 - [ ] Follows `CODE_STYLE.md`; `dotnet build -warnaserror` and `dotnet format --verify-no-changes` are clean
