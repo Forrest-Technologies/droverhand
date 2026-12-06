@@ -487,7 +487,7 @@ public sealed class SandboxBroker(
                 origin,
                 cancellationToken),
             cancellationToken);
-        await Finish(caller, lease, readsSandbox: true);
+        await Finish(caller, lease, readsSandbox: true, cancellationToken);
 
         List<ToolApprovalDetail> details =
         [
@@ -517,7 +517,7 @@ public sealed class SandboxBroker(
 
         var (width, height) = DesktopCommands.ReadPngSize(png)
             ?? throw new BuiltinToolException("The screenshot did not come out as a PNG image.");
-        await Finish(caller, lease, readsSandbox: false);
+        await Finish(caller, lease, readsSandbox: false, cancellationToken);
         return new SandboxScreenshot(png, width, height, lease.NewSandbox);
     }
 
@@ -633,7 +633,7 @@ public sealed class SandboxBroker(
                 {
                     await AuthorizeLiveWrite(caller, cancellationToken);
                     await RunOnScreen(lease, action, doing, cancellationToken);
-                    await Finish(caller, lease, readsSandbox: false);
+                    await Finish(caller, lease, readsSandbox: false, cancellationToken);
                 },
                 (buttons, _) => LetGo(lease, buttons)));
         }
@@ -714,7 +714,7 @@ public sealed class SandboxBroker(
             }
         }
 
-        await Finish(caller, lease, readsSandbox: false);
+        await Finish(caller, lease, readsSandbox: false, cancellationToken);
         return note;
     }
 
@@ -918,17 +918,7 @@ public sealed class SandboxBroker(
             return null;
         }
 
-        try
-        {
-            await EnsureDisplay(lease, cancellationToken);
-        }
-        catch (Exception)
-        {
-            // The sandbox was kept up for the desktop margin; a screen that did not start gives it back.
-            await Release(caller, lease);
-            throw;
-        }
-
+        await EnsureDisplay(lease, cancellationToken);
         return lease;
     }
 
@@ -1202,7 +1192,7 @@ public sealed class SandboxBroker(
             return false;
         }
 
-        await Finish(person, lease, readsSandbox: false);
+        await Finish(person, lease, readsSandbox: false, cancellationToken);
         return true;
     }
 
@@ -1279,7 +1269,7 @@ public sealed class SandboxBroker(
         }
 
         var lease = await PrepareLocated(person, fresh, null, screen: false, bound: true, cancellationToken);
-        await Finish(person, lease, readsSandbox: false);
+        await Finish(person, lease, readsSandbox: false, cancellationToken);
     }
 
     /// <summary>
@@ -1987,11 +1977,13 @@ public sealed class SandboxBroker(
     }
 
     /// <summary>
-    /// Records the use and, for text read from a sandbox that can reach the network, that the run read it. See
-    /// <see cref="Release(SandboxCaller, SandboxLease)"/> and <see cref="TaintIfRead"/>.
+    /// Records a use that succeeded and, for text read from a sandbox that can reach the network, that the run read it.
+    /// See <see cref="Release(SandboxCaller, SandboxLease)"/> and <see cref="TaintIfRead"/>. A caller that was cancelled
+    /// before this point records nothing and gets the cancellation, so a person's action that was stopped is let go of.
     /// </summary>
-    private async Task Finish(SandboxCaller caller, SandboxLease lease, bool readsSandbox)
+    private async Task Finish(SandboxCaller caller, SandboxLease lease, bool readsSandbox, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         await Release(caller, lease);
         await TaintIfRead(caller, readsSandbox, lease);
     }
