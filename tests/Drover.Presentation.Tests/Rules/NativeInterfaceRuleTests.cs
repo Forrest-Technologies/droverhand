@@ -14,6 +14,7 @@ public sealed partial class NativeInterfaceRuleTests
 
     private static readonly string[] accentTokens = ["DvIon", "DvViolet", "IonBrush", "VioletBrush"];
 
+    private static readonly string[] motionWords = ["Storyboard", "Animation", "Transition", "RepeatBehavior", "DispatcherTimer", "Motion.", "LiveTrail", "LiveLight"];
     private static readonly string[] markdownWords = ["MarkdownView", "Markdown."];
 
     // The card methods, including the helpers a card draws a tool or a catalog row with.
@@ -462,6 +463,21 @@ public sealed partial class NativeInterfaceRuleTests
                     select $"{file.Path}: {token}";
 
         found.Should().BeEmpty("no card uses ion or violet");
+        CardSource().Select(file => file.Path).Should().Contain(["Controls/CardFrame.cs", "Controls/ChoiceList.cs", "Controls/ChoiceRow.cs", "Chat/CardCall.cs"]);
+    }
+
+    [Fact]
+    public void Nothing_on_a_card_animates()
+    {
+        // The card's states are said in words (agent-cards.md, 5). A card has no live state of its own, so it
+        // draws no storyboard, animation, transition or timer. Nothing_repeats_or_ticks_outside_the_four_live_states
+        // covers looping across the client; this one covers a card that moves once.
+        var found = from file in CardSource()
+                    from word in motionWords
+                    where file.Text.Contains(word, StringComparison.Ordinal)
+                    select $"{file.Path}: {word}";
+
+        found.Should().BeEmpty("a card does not animate");
         CardSource().Select(file => file.Path).Should().Contain(["Controls/CardFrame.cs", "Controls/ChoiceList.cs", "Controls/ChoiceRow.cs", "Chat/CardCall.cs"]);
     }
 
