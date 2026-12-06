@@ -13,6 +13,12 @@ public static class VoiceCallMessages
 
     public const string Hangup = "hangup";
 
+    /// <summary>Turns the bot's live video on in a call under way. The call's voice goes on while it starts.</summary>
+    public const string VideoOn = "video_on";
+
+    /// <summary>Turns the bot's live video off. The avatar session at the provider is closed, not paused.</summary>
+    public const string VideoOff = "video_off";
+
     #endregion
 
     #region Server To Client

@@ -66,6 +66,42 @@ public sealed class VoiceCallApiTests(PostgresServer postgres) : VoiceTestBase(p
     }
 
     [Fact]
+    public async Task A_voice_call_turns_its_video_on_and_off_without_hanging_up()
+    {
+        var alice = await SeedPerson("video-switcher");
+        var client = await SignIn(alice.Email, alice.Password);
+        var seeded = await SeedBotWithSpeech(client, alice.SpaceId, alice.UserId);
+        var space = Space(alice.SpaceId);
+        (await client.Put($"{space}/voice/simli/key", new SetSimliKeyRequest(avatarKey))).EnsureSuccessStatusCode();
+        await SetFace(client, space, seeded.Bot.Id, Guid.NewGuid().ToString());
+        avatarProvider.ReleaseToken = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var socket = await Call(client, alice.SpaceId, seeded.Thread.Id, avatar: false);
+
+        // A voice call opens no avatar session and does not wait for one.
+        (await NextFrame(socket)).Type.Should().Be(VoiceCallMessages.Ready);
+        avatarProvider.TokenRequested.Task.IsCompleted.Should().BeFalse();
+
+        // Turned on, the provider is asked for the face; turned off before it answers, the session is closed and
+        // the call never hears that the face is unavailable.
+        await Send(socket, new VoiceCallFrame(VoiceCallMessages.VideoOn));
+        await avatarProvider.TokenRequested.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        await Send(socket, new VoiceCallFrame(VoiceCallMessages.VideoOff));
+        await avatarProvider.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        Speech.Calls.Single().Does(new RealtimeAudioOut(new byte[] { 1, 2, 3, 4 }));
+        (await NextAudio(socket)).Should().Equal(1, 2, 3, 4);
+
+        // Turned on again, a face the provider refuses is said, and the voice goes on.
+        avatarProvider.ReleaseToken = null;
+        await Send(socket, new VoiceCallFrame(VoiceCallMessages.VideoOn));
+        (await NextFrame(socket)).Type.Should().Be(VoiceCallMessages.AvatarUnavailable);
+        Speech.Calls.Single().Does(new RealtimeAudioOut(new byte[] { 5, 6 }));
+        (await NextAudio(socket)).Should().Equal(5, 6);
+
+        await Send(socket, new VoiceCallFrame(VoiceCallMessages.Hangup));
+        (await NextFrame(socket)).Reason.Should().Be(VoiceCallEndReasons.HungUp);
+    }
+
+    [Fact]
     public async Task Simli_is_connected_for_one_space_and_each_bot_sends_its_own_saved_face()
     {
         var alice = await SeedPerson("avatar-owner");
@@ -825,6 +861,9 @@ public sealed class VoiceCallApiTests(PostgresServer postgres) : VoiceTestBase(p
 
         public TaskCompletionSource? ReleaseToken { get; set; }
 
+        /// <summary>Set when the call let go of the face while the provider was still answering.</summary>
+        public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         #endregion
 
         #region Overrides
@@ -850,7 +889,15 @@ public sealed class VoiceCallApiTests(PostgresServer postgres) : VoiceTestBase(p
             TokenRequested.TrySetResult();
             if (ReleaseToken is { } release)
             {
-                await release.Task.WaitAsync(cancellationToken);
+                try
+                {
+                    await release.Task.WaitAsync(cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    Cancelled.TrySetResult();
+                    throw;
+                }
             }
 
             return new HttpResponseMessage(HttpStatusCode.Unauthorized);

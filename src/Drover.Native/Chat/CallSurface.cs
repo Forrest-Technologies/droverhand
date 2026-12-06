@@ -2,7 +2,7 @@ namespace Drover.Native.Chat;
 
 /// <summary>
 /// A live call with a bot above its conversation, with the live avatar when available, call status, and controls
-/// to mute, show words, shrink the call, and hang up.
+/// to mute, turn the video on or off, show words, shrink the call, and hang up.
 /// </summary>
 public sealed class CallSurface : Grid
 {
@@ -44,6 +44,8 @@ public sealed class CallSurface : Grid
 
     private readonly IconButton mute = new() { Icon = IconName.Microphone, Label = VoiceWords.Mute };
 
+    private readonly IconButton video = new() { Icon = IconName.Camera, Label = VoiceWords.TurnVideoOff };
+
     private readonly IconButton words = new() { Icon = IconName.Conversation, Label = VoiceWords.ShowWords };
 
     private readonly IconButton hangUp = new() { Icon = IconName.PhoneDown, Label = VoiceWords.HangUp, Ink = "DvDanger", HoverInk = "DvDanger" };
@@ -75,6 +77,7 @@ public sealed class CallSurface : Grid
         said.Children.Add(personWords);
         said.Children.Add(botWords);
         actions.Children.Add(mute);
+        actions.Children.Add(video);
         actions.Children.Add(words);
         actions.Children.Add(hangUp);
 
@@ -95,6 +98,7 @@ public sealed class CallSurface : Grid
         AutomationProperties.SetAutomationId(liveAvatar, "CallLiveAvatar");
         AutomationProperties.SetAutomationId(word, "CallState");
         AutomationProperties.SetAutomationId(mute, "CallMute");
+        AutomationProperties.SetAutomationId(video, "CallVideo");
         AutomationProperties.SetAutomationId(words, "CallWords");
         AutomationProperties.SetAutomationId(hangUp, "CallHangUp");
         AutomationProperties.SetAutomationId(shrink, "CallShrink");
@@ -102,6 +106,7 @@ public sealed class CallSurface : Grid
         AutomationProperties.SetHeadingLevel(word, AutomationHeadingLevel.Level2);
 
         mute.Click += (_, _) => model.ToggleMute();
+        video.Click += async (_, _) => await model.ToggleVideo();
         words.Click += (_, _) => model.ToggleWords();
         hangUp.Click += async (_, _) => await model.HangUp();
         shrink.Click += (_, _) => model.ToggleShrunk();
@@ -180,6 +185,10 @@ public sealed class CallSurface : Grid
 
         actions.Visibility = mute.Visibility = hangUp.Visibility = shrink.Visibility = Shown(inCall);
         words.Visibility = Shown(inCall && !bar);
+        video.Visibility = Shown(inCall && !bar && model.OffersVideo);
+        video.Icon = model.VideoOn ? IconName.Camera : IconName.CameraOff;
+        video.Label = model.VideoLabel;
+        video.Pressed = model.VideoOn;
         close.Visibility = Shown(!inCall);
         mute.Icon = model.Muted ? IconName.MicrophoneOff : IconName.Microphone;
         mute.Label = model.MuteLabel;
@@ -218,7 +227,7 @@ public sealed class CallSurface : Grid
 
     private void ShowAvatar()
     {
-        if (model.Shrunk || !model.InCall || Motion.IsReduced || model.AvatarFrame is not { } frame)
+        if (model.Shrunk || !model.InCall || !model.VideoOn || Motion.IsReduced || model.AvatarFrame is not { } frame)
         {
             ClearAvatar();
             return;

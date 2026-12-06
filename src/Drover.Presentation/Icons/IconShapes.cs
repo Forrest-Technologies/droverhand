@@ -21,6 +21,12 @@ public static class IconShapes
             """<path d="M5 3h16v16l-2 2H3V5z"/>""",
         [IconName.BoxOn] =
             """<path d="M5 3h16v16l-2 2H3V5z"/><path d="m7 12 3 3 7-7"/>""",
+        // A video camera: the body and its lens.
+        [IconName.Camera] =
+            """<path d="M4 7h10l1 1v8l-1 1H4l-1-1V8z"/><path d="m15 11 6-4v10l-6-4"/>""",
+        // The camera with a line through it: it shows nothing.
+        [IconName.CameraOff] =
+            """<path d="M4 7h10l1 1v8l-1 1H4l-1-1V8z"/><path d="m15 11 6-4v10l-6-4"/><path d="m3 3 18 18"/>""",
         [IconName.Check] =
             """<path d="m4 12 5 5L20 6"/>""",
         [IconName.ChevronDown] =
