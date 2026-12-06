@@ -161,6 +161,11 @@ public sealed class RoutineWordsTests
     [InlineData("started", null, false, "Started Mon 5 Jan, 08:00, in the private conversation of the person who made it")]
     [InlineData("bot_paused", null, false, "Did not run Mon 5 Jan, 08:00: Sample bot was paused")]
     [InlineData("owner_left", null, false, "Did not run Mon 5 Jan, 08:00: the person who made it left the space, so it was turned off")]
+    [InlineData("send_failed", null, false, "Did not run Mon 5 Jan, 08:00: the server could not send it, and will try again")]
+    [InlineData("still_waiting", null, false, "Did not run Mon 5 Jan, 08:00: its earlier message still waits for the reply under way in its conversation")]
+    [InlineData("time_zone_unknown", null, false, "Did not run Mon 5 Jan, 08:00: this server does not know its time zone. Choose its time zone again")]
+    [InlineData("no_future_time", null, false, "Did not run Mon 5 Jan, 08:00: it has no time left to run at, so it was turned off")]
+    [InlineData("a_word_from_a_newer_server", null, false, "Did not run Mon 5 Jan, 08:00")]
     public void A_last_run_from_the_server_is_said_in_words_and_links_only_to_a_conversation_the_server_gave(
         string outcome, string? reason, bool linked, string words)
     {

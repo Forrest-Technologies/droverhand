@@ -13,6 +13,7 @@ public sealed class BotScheduleMapping : IEntityTypeConfiguration<BotSchedule>
         builder.Property(schedule => schedule.TimeZone).HasMaxLength(100);
         builder.HasEnumColumn(schedule => schedule.ThreadMode);
         builder.HasEnumColumn(schedule => schedule.LastOutcome);
+        builder.Property(schedule => schedule.FailedAttempts).HasDefaultValue(0);
         builder.HasIndex(schedule => schedule.NextRunAt).HasFilter("enabled AND next_run_at IS NOT NULL");
         builder.WithinSpace<BotSchedule, Bot>(nameof(BotSchedule.BotId));
         builder.ReferencesUser(nameof(BotSchedule.OwnerUserId));

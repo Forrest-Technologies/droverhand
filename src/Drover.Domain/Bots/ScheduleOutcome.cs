@@ -17,4 +17,16 @@ public enum ScheduleOutcome
 
     /// <summary>The schedule's owner is no longer a member of the space, so nothing was sent and the schedule was turned off.</summary>
     OwnerLeft,
+
+    /// <summary>The server could not send the message. It tries the same due time up to three times, then waits for the next one.</summary>
+    SendFailed,
+
+    /// <summary>The conversation is busy and already holds this schedule's message from an earlier due time, so no second copy was stored.</summary>
+    StillWaiting,
+
+    /// <summary>This server does not know the schedule's time zone, so nothing was sent. The schedule stays on and is looked at again an hour later.</summary>
+    TimeZoneUnknown,
+
+    /// <summary>The schedule has no time left to run at, so nothing was sent and the schedule was turned off.</summary>
+    NoFutureTime,
 }

@@ -528,6 +528,285 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
 
     #endregion
 
+    #region Failed Sends
+
+    [Fact]
+    public async Task A_send_that_fails_is_recorded_and_tried_again_when_its_claim_runs_out()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await RefuseScheduledMessages(world);
+
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        var first = await SendDue(host);
+        var failed = await ReadSchedule(world, schedule.Id);
+        await AllowScheduledMessages(world);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        var second = await SendDue(host);
+
+        first.Should().Be(0, "the send failed");
+        failed.Should().Match<BotSchedule>(row =>
+            row.LastOutcome == ScheduleOutcome.SendFailed && row.FailedAttempts == 1 && row.LastRunAt == clock.Now && row.LastRunId == null
+            && row.Enabled && row.NextRunAt == clock.Now.AddMinutes(5), "it keeps the claim, so it is due again when the claim runs out");
+        second.Should().Be(1);
+        (await world.Read(db => db.Runs.CountAsync(RunWorld.Token))).Should().Be(1);
+        (await ReadSchedule(world, schedule.Id)).LastOutcome.Should().Be(ScheduleOutcome.Started);
+    }
+
+    [Fact]
+    public async Task After_three_failed_tries_the_schedule_moves_to_its_next_time()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await RefuseScheduledMessages(world);
+
+        var seen = new List<BotSchedule>();
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+            await SendDue(host);
+            seen.Add(await ReadSchedule(world, schedule.Id));
+        }
+
+        seen.Select(row => row.FailedAttempts).Should().Equal(1, 2, 0);
+        seen.Select(row => row.NextRunAt).Should().Equal(clock.Now.AddMinutes(5), clock.Now.AddMinutes(5), NextAt(clock.Now, 9, 0));
+        seen.Should().OnlyContain(row => row.LastOutcome == ScheduleOutcome.SendFailed && row.Enabled);
+        (await SendDue(host)).Should().Be(0, "the due time is given up, so nothing is tried before the next regular time");
+    }
+
+    [Fact]
+    public async Task A_schedule_that_keeps_failing_stays_on_and_tries_each_due_time_three_times()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await RefuseScheduledMessages(world);
+
+        var counts = new List<int>();
+
+        for (var attempt = 0; attempt < 9; attempt++)
+        {
+            await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+            await SendDue(host);
+            counts.Add((await ReadSchedule(world, schedule.Id)).FailedAttempts);
+        }
+
+        await AllowScheduledMessages(world);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+
+        counts.Should().Equal([1, 2, 0, 1, 2, 0, 1, 2, 0], "each due time is tried three times, then the next one starts again at one");
+        (await ReadSchedule(world, schedule.Id)).Should().Match<BotSchedule>(row =>
+            row.Enabled && row.LastOutcome == ScheduleOutcome.Started && row.FailedAttempts == 0, "it was never turned off, and runs again by itself once the cause is gone");
+    }
+
+    [Fact]
+    public async Task A_send_that_works_clears_the_count_of_failures()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await RefuseScheduledMessages(world);
+
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+        var failing = await ReadSchedule(world, schedule.Id);
+        await AllowScheduledMessages(world);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+
+        failing.FailedAttempts.Should().Be(2);
+        (await ReadSchedule(world, schedule.Id)).Should().Match<BotSchedule>(row =>
+            row.FailedAttempts == 0 && row.LastOutcome == ScheduleOutcome.Started && row.LastRunId != null && row.NextRunAt == NextAt(clock.Now, 9, 0));
+    }
+
+    [Fact]
+    public async Task A_failure_written_from_another_space_or_after_a_change_does_not_touch_the_schedule()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        var claimUntil = clock.Now.AddMinutes(5);
+        await world.Read(db => db.BotSchedules.Where(row => row.Id == schedule.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.NextRunAt, claimUntil), RunWorld.Token));
+        var scopes = host.Services.GetRequiredService<RunScopes>();
+
+        await scopes.For(Guid.CreateVersion7(), world.UserId).InScope(services =>
+            services.GetRequiredService<ScheduleFiring>().RecordFailure(schedule.Id, claimUntil, RunWorld.Token));
+        var fromElsewhere = await ReadSchedule(world, schedule.Id);
+        await scopes.For(world.SpaceId, world.UserId).InScope(services =>
+            services.GetRequiredService<ScheduleFiring>().RecordFailure(schedule.Id, claimUntil.AddMinutes(1), RunWorld.Token));
+        var afterAChange = await ReadSchedule(world, schedule.Id);
+
+        new[] { fromElsewhere, afterAChange }.Should().OnlyContain(row =>
+            row.FailedAttempts == 0 && row.LastOutcome == null && row.LastRunAt == null && row.NextRunAt == claimUntil,
+            "another space cannot see the row, and a claim that no longer holds is left alone");
+    }
+
+    #endregion
+
+    #region Time Zones And Times That End
+
+    [Fact]
+    public async Task A_time_zone_this_host_does_not_know_is_recorded_and_the_schedule_stays_on()
+    {
+        var clock = new MovableClock(Now());
+        var logs = new LogCapture();
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services =>
+        {
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddLogging(logging => logging.AddProvider(logs));
+        });
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await world.Read(db => db.BotSchedules.Where(row => row.Id == schedule.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.TimeZone, "Mars/Olympus"), RunWorld.Token));
+
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        var handled = await SendDue(host);
+        var unknown = await ReadSchedule(world, schedule.Id);
+        var early = await SendDue(host);
+        var saved = await Edit(world, host, world.UserId, schedule.Id, new ScheduleEdit("0 9 * * *", "Europe/Berlin", Prompt, ScheduleThreadMode.SameThread, true));
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        var later = await SendDue(host);
+
+        handled.Should().Be(1);
+        unknown.Should().Match<BotSchedule>(row =>
+            row.LastOutcome == ScheduleOutcome.TimeZoneUnknown && row.Enabled && row.NextRunAt == clock.Now.AddHours(1) && row.FailedAttempts == 0 && row.LastRunId == null);
+        early.Should().Be(0, "it is looked at again an hour later");
+        logs.Entries.Should().NotContain(entry => entry.Exception != null || entry.Level >= LogLevel.Warning, "an unknown zone is an outcome, not an exception");
+        saved.Problem.Should().BeNull();
+        later.Should().Be(1);
+        (await ReadSchedule(world, schedule.Id)).LastOutcome.Should().Be(ScheduleOutcome.Started);
+    }
+
+    [Fact]
+    public async Task A_stored_schedule_with_no_time_left_is_turned_off_and_says_so()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await world.Read(db => db.BotSchedules.Where(row => row.Id == schedule.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Cron, "0 0 30 2 *"), RunWorld.Token));
+
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+
+        (await ReadSchedule(world, schedule.Id)).Should().Match<BotSchedule>(row =>
+            row.LastOutcome == ScheduleOutcome.NoFutureTime && !row.Enabled && row.NextRunAt == null && row.LastRunId == null);
+        (await world.Read(db => db.Runs.AnyAsync(RunWorld.Token))).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("0 0 30 2 *")]
+    [InlineData("0 0 31 4 *")]
+    public async Task A_time_that_never_comes_is_refused_at_save_and_at_check(string cron)
+    {
+        const string Sentence = "That time never comes: no date matches it. For example, 0 0 30 2 * asks for 30 February.";
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var existing = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+
+        var created = await Create(world, host, cron);
+        var changed = await Edit(world, host, world.UserId, existing.Id, new ScheduleEdit(cron, "UTC", Prompt, ScheduleThreadMode.SameThread, true));
+        var checkedTime = await AsPerson(world, host, world.UserId, services => Task.FromResult(services.GetRequiredService<ScheduleService>().Check(cron, "UTC")));
+
+        new[] { created.Problem, changed.Problem, checkedTime.Problem }.Should().OnlyContain(problem => problem == Sentence);
+        created.Schedule.Should().BeNull();
+        checkedTime.Next.Should().BeEmpty();
+        (await ListSchedules(world, host)).Should().ContainSingle().Which.Schedule.Cron.Should().Be("0 9 * * *");
+    }
+
+    [Fact]
+    public async Task A_rare_but_real_time_is_saved_and_check_shows_its_next_times()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+
+        var created = await Create(world, host, "0 0 29 2 *");
+        var checkedTime = await AsPerson(world, host, world.UserId, services => Task.FromResult(services.GetRequiredService<ScheduleService>().Check("0 0 29 2 *", "UTC")));
+
+        created.Problem.Should().BeNull();
+        (created.Schedule!.NextRunAt!.Value.Month, created.Schedule.NextRunAt.Value.Day).Should().Be((2, 29));
+        checkedTime.Problem.Should().BeNull();
+        checkedTime.Next.Should().HaveCount(3).And.BeInAscendingOrder();
+        checkedTime.Next.Should().OnlyContain(next => next.Month == 2 && next.Day == 29 && next.Hour == 0 && next > clock.Now);
+        checkedTime.Next.Select(next => next.Year).Distinct().Should().HaveCount(3, "each time comes from the one before it, not from a year of days");
+    }
+
+    #endregion
+
+    #region Waiting Routines
+
+    [Fact]
+    public async Task A_same_thread_schedule_due_again_while_its_message_waits_adds_no_second_message()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+        var main = await world.NewMainThread();
+        var first = (await world.ReadRuns(main)).Should().ContainSingle().Which;
+        var outcomes = new List<ScheduleOutcome?>();
+
+        for (var due = 0; due < 4; due++)
+        {
+            await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+            await SendDue(host);
+            outcomes.Add((await ReadSchedule(world, schedule.Id)).LastOutcome);
+        }
+
+        var waiting = await world.Read(db => db.Messages.AsNoTracking().Where(message => message.ThreadId == main && message.ScheduleId == schedule.Id).ToListAsync(RunWorld.Token));
+        await world.Cancel(first.Id, host);
+        var runs = await world.ReadRuns(main);
+        var afterwards = await world.Read(db => db.Messages.AsNoTracking().Where(message => message.ThreadId == main).ToListAsync(RunWorld.Token));
+
+        outcomes.Should().Equal(ScheduleOutcome.WaitingForReply, ScheduleOutcome.StillWaiting, ScheduleOutcome.StillWaiting, ScheduleOutcome.StillWaiting);
+        waiting.Should().HaveCount(2, "the message that started the stuck run, and one waiting copy");
+        waiting.Count(message => message.Position == null).Should().Be(1);
+        runs.Should().HaveCount(2, "when the stuck run ends, one scheduled run starts");
+        runs[1].Trigger.Should().Be(RunTrigger.Schedule);
+        runs[1].TriggerMessageId.Should().Be(afterwards.Single(message => message.Position == null).Id, "the next run takes the one waiting message");
+    }
+
+    [Fact]
+    public async Task Running_a_routine_once_while_its_message_already_waits_adds_none_and_still_answers_with_the_conversation()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.SameThread);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+        await SendDue(host);
+        var main = await world.NewMainThread();
+
+        var queued = await RunOnce(world, host, world.UserId, schedule.Id);
+        var again = await RunOnce(world, host, world.UserId, schedule.Id);
+        var third = await RunOnce(world, host, world.UserId, schedule.Id);
+
+        queued.Should().Match<ScheduleTrial>(trial => trial.ThreadId == main && trial.RunId == null && trial.Problem == null);
+        new[] { again, third }.Should().OnlyContain(trial => trial.ThreadId == main && trial.RunId == null && trial.Problem == null);
+        (await world.Read(db => db.Messages.CountAsync(message => message.ThreadId == main && message.Position == null, RunWorld.Token))).Should().Be(1);
+    }
+
+    #endregion
+
     #region Authority
 
     [Fact]
@@ -739,6 +1018,25 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
 
     #region Private Methods
 
+    /// <summary>Makes the database refuse every message a schedule sends, so a send throws after the schedule is locked.</summary>
+    private static Task RefuseScheduledMessages(RunWorld world) =>
+        world.Administer(
+            """
+            CREATE OR REPLACE FUNCTION refuse_scheduled_message() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF NEW.schedule_id IS NOT NULL THEN
+                RAISE EXCEPTION 'this test refuses scheduled messages';
+              END IF;
+              RETURN NEW;
+            END
+            $$;
+            CREATE TRIGGER refuse_scheduled_message BEFORE INSERT ON messages
+              FOR EACH ROW EXECUTE FUNCTION refuse_scheduled_message();
+            """);
+
+    private static Task AllowScheduledMessages(RunWorld world) =>
+        world.Administer("DROP TRIGGER IF EXISTS refuse_scheduled_message ON messages;");
+
     /// <summary>The real time to the second, which PostgreSQL stores exactly.</summary>
     private static DateTimeOffset Now() =>
         new(DateTimeOffset.UtcNow.UtcTicks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond, TimeSpan.Zero);
@@ -832,6 +1130,45 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
     #endregion
 
     #region Nested Types
+
+    /// <summary>Keeps what the host logs, so a test can say what was not logged.</summary>
+    private sealed class LogCapture : ILoggerProvider
+    {
+        #region Properties
+
+        public ConcurrentQueue<(LogLevel Level, Exception? Exception)> Entries { get; } = [];
+
+        #endregion
+
+        #region Interface Implementations
+
+        public ILogger CreateLogger(string categoryName) => new Capture(Entries);
+
+        public void Dispose()
+        {
+        }
+
+        #endregion
+
+        #region Nested Types
+
+        private sealed class Capture(ConcurrentQueue<(LogLevel Level, Exception? Exception)> entries) : ILogger
+        {
+            #region Interface Implementations
+
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                entries.Enqueue((logLevel, exception));
+
+            #endregion
+        }
+
+        #endregion
+    }
 
     /// <summary>A clock that stands still until the test moves it.</summary>
     private sealed class MovableClock(DateTimeOffset start) : TimeProvider

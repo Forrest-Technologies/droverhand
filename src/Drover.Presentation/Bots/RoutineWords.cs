@@ -275,6 +275,10 @@ public static class RoutineWords
             "bot_paused" => new(when, RoutineOutcome.DidNotRun, $"{botName} was paused", null),
             "bot_removed" => new(when, RoutineOutcome.DidNotRun, $"{botName} was removed", null),
             "owner_left" => new(when, RoutineOutcome.DidNotRun, "the person who made it left the space, so it was turned off", null),
+            "send_failed" => new(when, RoutineOutcome.DidNotRun, "the server could not send it, and will try again", null),
+            "still_waiting" => new(when, RoutineOutcome.DidNotRun, "its earlier message still waits for the reply under way in its conversation", null),
+            "time_zone_unknown" => new(when, RoutineOutcome.DidNotRun, "this server does not know its time zone. Choose its time zone again", null),
+            "no_future_time" => new(when, RoutineOutcome.DidNotRun, "it has no time left to run at, so it was turned off", null),
             _ => new(when, RoutineOutcome.DidNotRun, null, null),
         };
     }
