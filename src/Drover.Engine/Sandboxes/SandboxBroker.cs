@@ -91,6 +91,12 @@ public sealed class SandboxBroker(
     /// <summary>The least time a sandbox stays up for a desktop action: starting the display can take a minute and a half.</summary>
     private static readonly TimeSpan desktopMargin = TimeSpan.FromMinutes(2);
 
+    /// <summary>
+    /// The longest a use that ended waits to give its longer time back. It runs after the caller may have been
+    /// cancelled, so it carries no token of the caller's, and a provider that hangs must not hold the request.
+    /// </summary>
+    private static readonly TimeSpan giveBackBound = TimeSpan.FromSeconds(5);
+
     private SandboxPointerHolds? holds;
 
     #endregion
@@ -633,7 +639,7 @@ public sealed class SandboxBroker(
                 {
                     await AuthorizeLiveWrite(caller, cancellationToken);
                     await RunOnScreen(lease, action, doing, cancellationToken);
-                    await Finish(caller, lease, readsSandbox: false, cancellationToken);
+                    await Finish(caller, lease, readsSandbox: false, cancellationToken, holdsCommandLock: true);
                 },
                 (buttons, _) => LetGo(lease, buttons)));
         }
@@ -1385,7 +1391,7 @@ public sealed class SandboxBroker(
         var newSandbox = target.Replaced;
         var resumedAt = time.GetUtcNow();
 
-        if (await Resume(caller.Tenant, target, keepFor, cancellationToken) is not { } handle)
+        if (await Resume(caller.Tenant, target, keepFor, resumedAt, cancellationToken) is not { } handle)
         {
             await Retire(caller.Tenant, target.Row.Id, cancellationToken);
 
@@ -1398,12 +1404,13 @@ public sealed class SandboxBroker(
             idle = IdleFor(target.Owner);
             keepFor = KeepFor(keepAtLeast, idle);
             resumedAt = time.GetUtcNow();
-            handle = await Resume(caller.Tenant, target, keepFor, cancellationToken)
+            handle = await Resume(caller.Tenant, target, keepFor, resumedAt, cancellationToken)
                 ?? throw new BuiltinToolException("The sandbox provider lost the sandbox again right after it was made. Try again later.");
             newSandbox = true;
         }
 
         NetworkPolicy applied;
+        var keptUntil = resumedAt + keepFor;
 
         try
         {
@@ -1412,11 +1419,17 @@ public sealed class SandboxBroker(
         catch (Exception) when (keepFor > idle)
         {
             // The resume kept the sandbox up past its idle time for a use that now does not happen.
-            await GiveBack(target.Row.Id, handle, idle);
+            await GiveBackQuietly(caller, target.Row.Id, handle, idle, keptUntil);
             throw;
         }
 
-        return new SandboxLease(target.Row.Id, handle, applied, idle, keepFor, newSandbox, resumedAt + keepFor);
+        if (keepFor > idle)
+        {
+            // Recorded before the use begins, so a use that ends meanwhile sees that this one needs the sandbox longer.
+            await KeepRowUntil(caller, target.Row.Id, keptUntil, cancellationToken);
+        }
+
+        return new SandboxLease(target.Row.Id, handle, applied, idle, keepFor, newSandbox, keptUntil);
     }
 
     /// <summary>
@@ -1596,11 +1609,16 @@ public sealed class SandboxBroker(
     /// A handle to the target's sandbox, running for <paramref name="keepFor"/>: created on first use, resumed (or kept)
     /// otherwise. Null when the provider no longer has the sandbox.
     /// </summary>
-    private async Task<SandboxHandle?> Resume(RunTenant tenant, SandboxTarget target, TimeSpan keepFor, CancellationToken cancellationToken)
+    private async Task<SandboxHandle?> Resume(
+        RunTenant tenant,
+        SandboxTarget target,
+        TimeSpan keepFor,
+        DateTimeOffset keptFrom,
+        CancellationToken cancellationToken)
     {
         if (target.Token is null || target.Row.State is SandboxState.Creating)
         {
-            return await Create(tenant, target, keepFor, cancellationToken);
+            return await Create(tenant, target, keepFor, keptFrom, cancellationToken);
         }
 
         var stored = new SandboxHandle(target.Row.ProviderSandboxId, target.SpaceId, target.Owner.Id, target.Token);
@@ -1637,9 +1655,16 @@ public sealed class SandboxBroker(
     /// two calls that met on the same new row, make one sandbox. The token goes into the vault as a space secret.
     /// The network lock is held for the check, the create and the recording of the rules, so two calls that meet on
     /// the same row take turns: the one that does not create adopts the sandbox the other made, and the rules the row
-    /// records are only ever what their creator wrote for it.
+    /// records are only ever what their creator wrote for it. The row's pause time is counted from
+    /// <paramref name="keptFrom"/>, the moment the lease counts from, so the lease can tell its own time from a
+    /// longer time another use asked for.
     /// </summary>
-    private async Task<SandboxHandle> Create(RunTenant tenant, SandboxTarget target, TimeSpan keepFor, CancellationToken cancellationToken)
+    private async Task<SandboxHandle> Create(
+        RunTenant tenant,
+        SandboxTarget target,
+        TimeSpan keepFor,
+        DateTimeOffset keptFrom,
+        CancellationToken cancellationToken)
     {
         var targetRowId = target.Row.Id;
         await using var gate = await TakeNetworkLock(tenant.SpaceId, targetRowId, cancellationToken);
@@ -1713,7 +1738,7 @@ public sealed class SandboxBroker(
                 fresh.Provider = provider.Kind;
                 fresh.ProviderSandboxId = created.ProviderSandboxId;
                 fresh.State = SandboxState.Running;
-                fresh.ExpiresAt = time.GetUtcNow() + keepFor;
+                fresh.ExpiresAt = keptFrom + keepFor;
 
                 // A row this call did not insert may be the remnant of a crashed attempt whose provider sandbox this
                 // call's idempotency key returned, with rules nobody here knows. The rules stay unknown and the next
@@ -1978,13 +2003,18 @@ public sealed class SandboxBroker(
 
     /// <summary>
     /// Records a use that succeeded and, for text read from a sandbox that can reach the network, that the run read it.
-    /// See <see cref="Release(SandboxCaller, SandboxLease)"/> and <see cref="TaintIfRead"/>. A caller that was cancelled
+    /// See <see cref="Release(SandboxCaller, SandboxLease, bool)"/> and <see cref="TaintIfRead"/>. A caller that was cancelled
     /// before this point records nothing and gets the cancellation, so a person's action that was stopped is let go of.
     /// </summary>
-    private async Task Finish(SandboxCaller caller, SandboxLease lease, bool readsSandbox, CancellationToken cancellationToken)
+    private async Task Finish(
+        SandboxCaller caller,
+        SandboxLease lease,
+        bool readsSandbox,
+        CancellationToken cancellationToken,
+        bool holdsCommandLock = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await Release(caller, lease);
+        await Release(caller, lease, holdsCommandLock);
         await TaintIfRead(caller, readsSandbox, lease);
     }
 
@@ -2018,23 +2048,20 @@ public sealed class SandboxBroker(
 
     /// <summary>
     /// Records the use: the row is running and was used now, and a bot's tool call names the sandbox. A sandbox kept up
-    /// longer for a long command or a desktop action goes back to its idle time. It runs however the use ended, often
-    /// in a <c>finally</c> after the caller was cancelled, so it takes no cancellation token: its provider call and its
-    /// transaction use <see cref="CancellationToken.None"/>, as <see cref="Create"/> does for the same reason. It never
-    /// throws, because an exception from a <c>finally</c> would replace the one that ended the use. It holds no
-    /// transaction across the provider call.
+    /// longer for a long command or a desktop action goes back to its idle time, unless another use still needs it
+    /// (see <see cref="GiveBack"/>); the row's pause time then only ever moves later. It runs however the use ended,
+    /// often in a <c>finally</c> after the caller was cancelled, so it takes no cancellation token: its transaction uses
+    /// <see cref="CancellationToken.None"/>, as <see cref="Create"/> does for the same reason, and its provider call has
+    /// a short bound of its own. It never throws, because an exception from a <c>finally</c> would replace the one that
+    /// ended the use. It holds no transaction across the provider call.
     /// </summary>
-    private async Task Release(SandboxCaller caller, SandboxLease lease)
+    private async Task Release(SandboxCaller caller, SandboxLease lease, bool holdsCommandLock = false)
     {
-        // The provider's own deadline: set by the resume or create that started the operation, or by a keep-alive
-        // that succeeded just now. Never later than what the provider was told.
-        var deadline = lease.ProviderDeadline;
-
-        if (lease.KeptFor > lease.Idle && await GiveBack(lease.SandboxId, lease.Handle, lease.Idle) is { } given)
-        {
-            deadline = given;
-        }
-
+        // Set when the provider was told the idle time just now; otherwise the provider's deadline is still the one the
+        // resume or create that started the operation set, or a later one another use asked for.
+        var given = lease.KeptFor > lease.Idle
+            ? await GiveBack(caller, lease.SandboxId, lease.Handle, lease.Idle, lease.ProviderDeadline, holdsCommandLock)
+            : null;
         var now = time.GetUtcNow();
 
         try
@@ -2067,7 +2094,7 @@ public sealed class SandboxBroker(
                         }
 
                         row.LastUsedAt = now;
-                        row.ExpiresAt = deadline;
+                        RecordDeadline(row, given, lease.ProviderDeadline);
                     }
 
                     if (caller.Call is { } call)
@@ -2084,16 +2111,70 @@ public sealed class SandboxBroker(
     }
 
     /// <summary>
-    /// Asks the provider to keep the sandbox for its idle time only, giving back what a long command or a desktop
-    /// action asked for. Returns the provider's new deadline, or null when the provider could not be told, which is
-    /// logged and never thrown.
+    /// The row's pause time after a use kept until <paramref name="keptUntil"/>. Time given back is recorded only when
+    /// no other use asked for longer in the meantime; otherwise the time only moves later.
     /// </summary>
-    private async Task<DateTimeOffset?> GiveBack(Guid sandboxId, SandboxHandle handle, TimeSpan idle)
+    private static void RecordDeadline(Sandbox row, DateTimeOffset? given, DateTimeOffset keptUntil)
     {
+        if (given is { } idleDeadline && !(row.ExpiresAt > keptUntil))
+        {
+            row.ExpiresAt = idleDeadline;
+        }
+        else if (!(row.ExpiresAt >= keptUntil))
+        {
+            row.ExpiresAt = keptUntil;
+        }
+    }
+
+    /// <summary>
+    /// Moves the row's pause time to <paramref name="keptUntil"/> when it says earlier, in one short transaction after
+    /// the provider was told, so a use that ends while this one runs leaves this one's time alone.
+    /// </summary>
+    private async Task KeepRowUntil(SandboxCaller caller, Guid sandboxId, DateTimeOffset keptUntil, CancellationToken cancellationToken) =>
+        await caller.Tenant.Transact(
+            async services =>
+            {
+                if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(sandboxId, cancellationToken) is { State: SandboxState.Running } row
+                    && !(row.ExpiresAt >= keptUntil))
+                {
+                    row.ExpiresAt = keptUntil;
+                }
+            },
+            cancellationToken);
+
+    /// <summary>
+    /// Asks the provider to keep the sandbox for its idle time only, giving back what a long command or a desktop
+    /// action asked for, but only when no other use can still need the longer time: the sandbox's command lock must
+    /// be free with nobody waiting for it, taken without waiting and held across the provider call (or, when the caller
+    /// already holds it, nobody else may wait for it), and no other use may have recorded a later pause time than
+    /// <paramref name="keptUntil"/>. A use refused before it held the lock,
+    /// or cancelled while it waited, so leaves a running command's time alone. The whole of it is bounded by
+    /// <see cref="giveBackBound"/>. Returns the provider's new deadline, or null when nothing was given back or the
+    /// provider could not be told, which is logged and never thrown.
+    /// </summary>
+    private async Task<DateTimeOffset?> GiveBack(
+        SandboxCaller caller,
+        Guid sandboxId,
+        SandboxHandle handle,
+        TimeSpan idle,
+        DateTimeOffset keptUntil,
+        bool holdsCommandLock = false)
+    {
+        using var bound = new CancellationTokenSource(giveBackBound, time);
+
         try
         {
+            await using var gate = holdsCommandLock ? null : await commandLocks.HoldIfIdle(caller.Tenant.SpaceId, sandboxId, bound.Token);
+            var alone = holdsCommandLock ? !commandLocks.OthersWaitFor(sandboxId) : gate is not null;
+
+            if (!alone || await ExtendedBeyond(caller, sandboxId, keptUntil, bound.Token))
+            {
+                logger.LogDebug("Sandbox {SandboxId} keeps its longer time for another use", sandboxId);
+                return null;
+            }
+
             var keepAliveAt = time.GetUtcNow();
-            await provider.KeepAlive(handle, idle, CancellationToken.None);
+            await provider.KeepAlive(handle, idle, bound.Token);
             return keepAliveAt + idle;
         }
         catch (SandboxProviderException failure)
@@ -2107,6 +2188,42 @@ public sealed class SandboxBroker(
 
         return null;
     }
+
+    /// <summary>
+    /// <see cref="GiveBack"/> for a use that ends before it begins, with the row's pause time set to match. It runs in
+    /// a <c>catch</c> that rethrows, so a failure is logged, never thrown.
+    /// </summary>
+    private async Task GiveBackQuietly(SandboxCaller caller, Guid sandboxId, SandboxHandle handle, TimeSpan idle, DateTimeOffset keptUntil)
+    {
+        if (await GiveBack(caller, sandboxId, handle, idle, keptUntil) is not { } given)
+        {
+            return;
+        }
+
+        try
+        {
+            await caller.Tenant.Transact(
+                async services =>
+                {
+                    if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(sandboxId, CancellationToken.None) is { } row)
+                    {
+                        RecordDeadline(row, given, keptUntil);
+                    }
+                },
+                CancellationToken.None);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning("The idle time given back to sandbox {SandboxId} was not recorded: {Failure}", sandboxId, failure.GetType().Name);
+        }
+    }
+
+    /// <summary>Whether another use recorded a pause time for the sandbox later than <paramref name="keptUntil"/>.</summary>
+    private static async Task<bool> ExtendedBeyond(SandboxCaller caller, Guid sandboxId, DateTimeOffset keptUntil, CancellationToken cancellationToken) =>
+        await caller.Tenant.Transact(
+            async services => await services.GetRequiredService<SandboxRepository>().FindSandbox(sandboxId, cancellationToken) is { ExpiresAt: { } expires }
+                && expires > keptUntil,
+            cancellationToken);
 
     /// <summary>
     /// Records on the run that it read text from a sandbox that can reach the network. The record changes no grant. A

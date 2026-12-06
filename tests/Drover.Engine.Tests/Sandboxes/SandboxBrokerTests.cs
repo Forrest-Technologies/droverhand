@@ -1459,27 +1459,85 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
             "The sandbox provider is not available right now. Try again in a moment.");
     }
 
-    [Fact]
-    public async Task A_command_refused_as_busy_does_not_keep_the_sandbox_up_for_its_limit()
+    [Theory]
+    [InlineData("refused as busy")]
+    [InlineData("cancelled before the lock")]
+    [InlineData("refused in a closed conversation")]
+    public async Task A_command_that_never_held_the_lock_leaves_a_running_command_its_time(string how)
     {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = new FakeSandboxProvider();
         await using var world = await SandboxWorld(
             provider,
             policy: LongCommands,
-            locks: new SandboxCommandLimits { WaitForTurn = TimeSpan.FromMilliseconds(300) });
+            locks: new SandboxCommandLimits { WaitForTurn = how == "refused as busy" ? TimeSpan.FromMilliseconds(300) : TimeSpan.FromSeconds(30) });
         await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
-        var host = world.StartHost();
-        var broker = host.Services.GetRequiredService<SandboxBroker>();
+        if (how == "refused in a closed conversation")
+        {
+            await MakeShared(world);
+        }
+
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
         await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
-        var sandboxId = (await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token))).Id;
-        await using var busy = await host.Services.GetRequiredService<SandboxCommandLocks>().Hold(world.SpaceId, sandboxId, RunWorld.Token);
+        provider.Behaviour = (command, _, cancellationToken) => command.Arguments[^1] == "sleep 3600"
+            ? HoldIt(entered, finish, cancellationToken)
+            : Printing(command);
+        var started = DateTimeOffset.UtcNow;
+        var holder = broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        var keepAlives = provider.KeepAlives;
+
+        var second = how switch
+        {
+            "refused as busy" => FluentActions.Awaiting(() => broker.Run(
+                Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token)),
+            "cancelled before the lock" => FluentActions.Awaiting(() => CancelWhileWaiting(provider, broker, world)),
+            _ => FluentActions.Awaiting(() => RunInAConversationClosedInFlight(world, broker)),
+        };
+
+        if (how == "cancelled before the lock")
+        {
+            await second.Should().ThrowAsync<OperationCanceledException>();
+        }
+        else
+        {
+            await second.Should().ThrowAsync<BuiltinToolException>();
+        }
+
+        holder.IsCompleted.Should().BeFalse("the first command still runs");
+        provider.Commands.Count(command => command.Arguments[^1] == "sleep 3600").Should().Be(1, "the second command never ran");
+        provider.Only().KeptFor.Should().Be(TimeSpan.FromMinutes(61), "the running command keeps the time it asked for");
+        provider.KeepAlives.Should().Be(keepAlives, "nothing was given back while a command ran");
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        row.ExpiresAt.Should().NotBeNull().And.BeOnOrAfter(started + TimeSpan.FromMinutes(61), "the row still says the sandbox is up for the running command");
+
+        finish.SetResult();
+        await holder;
+    }
+
+    [Fact]
+    public async Task A_network_rule_refused_right_after_the_sandbox_is_made_leaves_the_row_at_its_idle_time()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        // The bot's rules change while its first sandbox is being made, so they are applied right after, and refused.
+        provider.BeforeCreate = async (_, _) => await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Open);
+        provider.NetworkPolicyFailure = new SandboxProviderException(SandboxFailure.Rejected, "provider detail");
+        var before = DateTimeOffset.UtcNow;
 
         var run = async () => await broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
 
         await run.Should().ThrowAsync<BuiltinToolException>();
-        provider.Commands.Should().ContainSingle("the refused command never ran");
-        provider.Only().KeptFor.Should().Be(TimeSpan.FromMinutes(15), "a command that never ran does not keep the sandbox up for its limit");
-        provider.KeepAlives.Should().Be(1);
+        var after = DateTimeOffset.UtcNow;
+        provider.Commands.Should().BeEmpty("nothing runs where the rules could not be set");
+        provider.Only().KeptFor.Should().Be(TimeSpan.FromMinutes(15), "the new sandbox's longer time is given back");
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        row.ExpiresAt.Should().NotBeNull()
+            .And.BeOnOrAfter(before + TimeSpan.FromMinutes(15))
+            .And.BeOnOrBefore(after + TimeSpan.FromMinutes(15), "the row says what the provider was told");
     }
 
     [Fact]
@@ -1520,6 +1578,27 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         await run.Should().ThrowAsync<BuiltinToolException>();
         provider.Commands.Should().ContainSingle("nothing runs where the rules could not be set");
         provider.Only().KeptFor.Should().Be(TimeSpan.FromMinutes(15), "the resume's longer time is given back");
+        provider.KeepAlives.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_provider_that_hangs_while_the_time_is_given_back_does_not_hold_the_use()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        provider.BeforeKeepAlive = cancellationToken => Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        provider.Behaviour = (_, _, _) => FailWith(new SandboxProviderException(SandboxFailure.Unavailable, "provider detail"));
+        var clock = Stopwatch.StartNew();
+
+        var run = async () => await broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token)
+            .WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        (await run.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Be(
+            "The sandbox provider is not available right now. Try again in a moment.");
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(15), "the give-back has a short bound of its own");
         provider.KeepAlives.Should().Be(1);
     }
 
@@ -1769,6 +1848,31 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
     /// <summary>A self-hosted server that lets a command ask for two hours.</summary>
     private static DeploymentPolicy LongCommands => DeploymentPolicy.SelfHosted with { MaxSandboxCommandSeconds = 7200 };
+
+    /// <summary>A second hour-long command, cancelled once its sandbox is resumed and it waits for the command lock.</summary>
+    private static async Task CancelWhileWaiting(FakeSandboxProvider provider, SandboxBroker broker, RunWorld world)
+    {
+        var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.BeforeResume = (_, _) =>
+        {
+            resumed.TrySetResult();
+            return Task.CompletedTask;
+        };
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(RunWorld.Token);
+        var waiting = broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), stop.Token);
+        await resumed.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), RunWorld.Token);
+        await stop.CancelAsync();
+        await waiting;
+    }
+
+    /// <summary>A second hour-long command from a conversation that is gone by the time its sandbox is acquired.</summary>
+    private static async Task RunInAConversationClosedInFlight(RunWorld world, SandboxBroker broker)
+    {
+        var threadId = await world.NewSharedThread();
+        broker.BeforeAcquire = _ => world.Read(db => db.Threads.Where(found => found.Id == threadId).ExecuteDeleteAsync(RunWorld.Token));
+        await broker.Run(Call(world, world.BotId) with { ThreadId = threadId }, null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
+    }
 
     private static async IAsyncEnumerable<CommandOutput> PrintThenHold(
         TaskCompletionSource entered,
