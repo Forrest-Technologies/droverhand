@@ -53,12 +53,13 @@ internal sealed class CardTable : StackPanel
                 RingInside = true,
             };
             button.Click += (_, _) => Sort(selected);
+            AutomationProperties.SetAutomationId(button, $"CardTableSort{index}");
             sortButtons.Add(button);
             Grid.SetColumn(button, index);
             header.Children.Add(button);
         }
 
-        rows = new CardRows<IReadOnlyList<string>>("Earlier rows", "More rows", DrawRow);
+        rows = new CardRows<IReadOnlyList<string>>("CardTableRows", "Earlier rows", "More rows", DrawRow);
         var table = new StackPanel();
         table.Children.Add(header);
         table.Children.Add(rows);
@@ -71,6 +72,8 @@ internal sealed class CardTable : StackPanel
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
         AutomationProperties.SetName(scroll, $"Table from the bot, {card.Title}");
+        AutomationProperties.SetAutomationId(scroll, "CardTableScroll");
+        AutomationProperties.SetAutomationId(this, "CardTable");
         Children.Add(scroll);
         copy.HorizontalAlignment = HorizontalAlignment.Left;
         copy.Click += (_, _) =>

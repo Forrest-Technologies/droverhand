@@ -4,7 +4,7 @@ namespace Drover.Native.Controls;
 /// A link: words in the color of intent that take a person to an address, underlined under the pointer or the keyboard. An address inside the app goes through
 /// the app's navigator, so it is one step of history; any other address opens outside the app.
 /// </summary>
-public sealed class Link : PlainButton
+public sealed partial class Link : PlainButton
 {
     #region Constructors
 
@@ -63,6 +63,13 @@ public sealed class Link : PlainButton
 
     internal static Task OpenOutside(Uri address)
     {
+        var taken = false;
+        TakeForCheck(address, ref taken);
+        if (taken)
+        {
+            return Task.CompletedTask;
+        }
+
 #if __WASM__
         if (OperatingSystem.IsBrowser())
         {
@@ -130,6 +137,10 @@ public sealed class Link : PlainButton
                 : Windows.UI.Text.TextDecorations.None;
         }
     }
+
+    // Compiled away in a product build. The screen checks implement it to see which address was opened outside the
+    // app without starting a browser.
+    static partial void TakeForCheck(Uri address, ref bool taken);
 
     private void Follow()
     {

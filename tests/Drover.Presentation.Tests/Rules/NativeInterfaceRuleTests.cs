@@ -151,6 +151,22 @@ public sealed partial class NativeInterfaceRuleTests
     }
 
     [Fact]
+    public void Card_figures_use_no_accent_color()
+    {
+        // A board's figures are the bot's content, drawn in text and never in an accent. Only the state word that
+        // follows a figure takes a status color (ok, warn, danger), which docs/ux/agent-cards.md section 3.8 sets.
+        var source = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/CardDisplays.cs").Text;
+        var start = source.IndexOf("Border Figure(CardFigure figure)", StringComparison.Ordinal);
+        start.Should().BeGreaterThan(0, "the figure is drawn by Figure in CardDisplays.cs");
+        var end = source.IndexOf("\n    }\n", start, StringComparison.Ordinal);
+        var figure = source[start..end];
+
+        figure.Should().Contain("Words(figure.Value, \"DvText20\", \"DvText\")", "the value is drawn in text");
+        figure.Should().NotContainAny("DvEmber", "DvIon", "DvViolet", "DvAccent", "the figure takes no accent color");
+        source.Should().NotContainAny("DvEmber", "DvIon", "DvViolet", "DvAccent", "no part of a card display takes an accent color");
+    }
+
+    [Fact]
     public void No_named_color_but_transparent_is_used_in_code()
     {
         var found = from file in Repository.NativeFiles(".cs")

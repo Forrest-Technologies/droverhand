@@ -79,6 +79,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("send a message", SendMessage);
                 await Step("suggested rule card", SuggestedRuleCard);
                 await Step("stop while working", StopWhileWorking);
+                await Step("cards a bot shows", AgentCards);
                 await Step("back", Back);
                 await Step("projects list", ProjectsList);
                 await Step("project back", ProjectBack);

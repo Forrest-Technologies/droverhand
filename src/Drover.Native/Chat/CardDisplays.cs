@@ -7,7 +7,8 @@ internal static class CardDisplays
 
     public static UIElement Checklist(ChecklistSpec card)
     {
-        var checklist = new CardRows<CardItem>("Earlier items", "More items", ChecklistRow);
+        var checklist = new CardRows<CardItem>("CardChecklistRows", "Earlier items", "More items", ChecklistRow);
+        AutomationProperties.SetAutomationId(checklist, "CardChecklist");
         checklist.Show(card.Items);
         return checklist;
     }
@@ -16,6 +17,8 @@ internal static class CardDisplays
     {
         var board = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
         var figures = new Grid();
+        AutomationProperties.SetAutomationId(board, "CardBoard");
+        AutomationProperties.SetAutomationId(figures, "CardBoardFigures");
         var arranged = 0;
         var views = card.Figures.Select(Figure).ToArray();
         board.Children.Add(figures);
@@ -73,9 +76,10 @@ internal static class CardDisplays
             board.Children.Add(states);
         }
 
+        var at = 0;
         foreach (var row in card.Rows ?? [])
         {
-            board.Children.Add(BoardRow(row));
+            board.Children.Add(BoardRow(row, at++));
         }
 
         return board;
@@ -129,7 +133,7 @@ internal static class CardDisplays
         return border;
     }
 
-    private static Grid BoardRow(CardRow item)
+    private static Grid BoardRow(CardRow item, int index)
     {
         var row = TwoColumns();
         row.ColumnDefinitions[0].Width = new(3, GridUnitType.Star);
@@ -140,6 +144,7 @@ internal static class CardDisplays
             var label = new FlowPanel { Gap = Tokens.Number("DvSpace1") };
             var link = new Link { Text = item.Label, Address = address.AbsoluteUri, MinHeight = Targets.Minimum };
             AutomationProperties.SetName(link, $"{item.Label}, {address.IdnHost}");
+            AutomationProperties.SetAutomationId(link, $"CardBoardLink{index}");
             label.Children.Add(link);
             label.Children.Add(Words($"({address.IdnHost})", "DvText12", "DvText3"));
             row.Children.Add(label);
