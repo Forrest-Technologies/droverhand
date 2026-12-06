@@ -2606,7 +2606,127 @@ public sealed class SandboxControlTests(PostgresServer postgres)
 
     #endregion
 
+    #region While A Long Command Runs
+
+    [Fact]
+    public async Task A_sandbox_reads_running_while_a_command_longer_than_its_idle_time_runs()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var (world, control, provider, finish, command) = await LongCommandWorld(clock);
+        await using (world)
+        {
+            clock.Advance(TimeSpan.FromMinutes(5));
+            var during = await control.GetStatus(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
+            finish.SetResult();
+            (await command).Refusal.Should().Be(SandboxControlRefusal.None);
+            var ended = clock.GetUtcNow();
+            var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+
+            during.Value!.State.Should().Be("running", "the command keeps the sandbox up past its idle time");
+            row.ExpiresAt.Should().Be(ended + TimeSpan.FromMinutes(1), "after the command the idle time counts from its end");
+            provider.Only().KeptFor.Should().Be(TimeSpan.FromMinutes(1));
+        }
+    }
+
+    [Fact]
+    public async Task A_passive_screen_refresh_works_while_a_long_command_runs()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var (world, control, _, finish, command) = await LongCommandWorld(clock);
+        await using (world)
+        {
+            clock.Advance(TimeSpan.FromMinutes(5));
+            var shot = await control.Screen(world.SpaceId, world.UserId, world.BotId, wake: false, RunWorld.Token);
+            finish.SetResult();
+            await command;
+
+            shot.Refusal.Should().Be(SandboxControlRefusal.None, "the sandbox is running for the command");
+            shot.Value!.Png.Should().NotBeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_persons_action_gives_the_time_back_only_when_no_command_waits_for_the_sandbox(bool waiting)
+    {
+        var moving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var moved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = PointerProvider((command, token) =>
+            command.Program == "xdotool" && command.Arguments.Contains("mousemove") ? Holding(moving, moved, token)
+            : command.Arguments is [.., "sleep 5"] ? Holding(running, finish, token)
+            : null);
+        await using var world = await ControlWorld(provider, desktop: true);
+        await IdleForAMinute(world);
+        var control = Control(world);
+        await StartDesktop(world, control, provider);
+
+        var move = control.Input(world.SpaceId, world.UserId, world.BotId, new("move", X: 50, Y: 60), RunWorld.Token);
+        await moving.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        Task<SandboxControlResult<SandboxCommandResponse>>? queued = null;
+        if (waiting)
+        {
+            var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.BeforeResume = (_, _) =>
+            {
+                resumed.TrySetResult();
+                return Task.CompletedTask;
+            };
+            queued = control.Run(world.SpaceId, world.UserId, world.BotId, "sleep 5", RunWorld.Token);
+            await resumed.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+            await Task.Delay(TimeSpan.FromMilliseconds(300), RunWorld.Token);
+        }
+
+        var keepAlives = provider.KeepAlives;
+        moved.SetResult();
+        (await move).Refusal.Should().Be(SandboxControlRefusal.None);
+        var given = provider.KeepAlives - keepAlives;
+
+        if (queued is not null)
+        {
+            await running.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+            finish.SetResult();
+            await queued;
+        }
+
+        given.Should().Be(waiting ? 0 : 1, waiting
+            ? "a command waits for the sandbox, so its time is not taken from under it"
+            : "nobody else needs the screen action's two minutes");
+    }
+
+    #endregion
+
     #region Protocol Fixtures
+
+    /// <summary>
+    /// A desktop sandbox with a one minute idle time, its screen started, and a person's ten minute command held open
+    /// until the answered source is set.
+    /// </summary>
+    private async Task<(RunWorld World, SandboxControlService Control, FakeSandboxProvider Provider, TaskCompletionSource Finish,
+        Task<SandboxControlResult<SandboxCommandResponse>> Command)> LongCommandWorld(FakeTimeProvider clock)
+    {
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = PointerProvider((command, token) => command.Arguments is [.., "sleep 600"] ? Holding(running, finish, token) : null);
+        var world = await ControlWorld(provider, desktop: true, clock: clock, commandLimit: 600);
+        await IdleForAMinute(world);
+        var control = Control(world);
+        await StartDesktop(world, control, provider);
+        var command = control.Run(world.SpaceId, world.UserId, world.BotId, "sleep 600", RunWorld.Token);
+        await running.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        return (world, control, provider, finish, command);
+    }
+
+    private static Task<bool> IdleForAMinute(RunWorld world) =>
+        world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.SandboxSettings = bot.SandboxSettings with { IdleTimeoutMinutes = 1 };
+            return true;
+        });
+
 
     private static async IAsyncEnumerable<CommandOutput> FailAfterStarting()
     {

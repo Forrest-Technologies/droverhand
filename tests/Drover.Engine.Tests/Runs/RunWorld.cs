@@ -121,6 +121,29 @@ public sealed class RunWorld : IAsyncDisposable
     public Task<T> Read<T>(Func<DroverDbContext, Task<T>> query) =>
         Transact(services => query(services.GetRequiredService<DroverDbContext>()));
 
+    /// <summary>
+    /// How many sessions of this world's database hold a transaction open while idle, as one held across a call
+    /// elsewhere would. Read three times a short while apart, and the least is answered, so a transaction that a
+    /// background service is just committing is not counted.
+    /// </summary>
+    public async Task<long> CountOpenTransactions()
+    {
+        await using var connection = new NpgsqlConnection(database.AdminConnectionString);
+        await connection.OpenAsync(Token);
+        var least = long.MaxValue;
+
+        for (var read = 0; read < 3; read++)
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state LIKE 'idle in transaction%'",
+                connection);
+            least = Math.Min(least, (long)(await command.ExecuteScalarAsync(Token))!);
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Token);
+        }
+
+        return least;
+    }
+
     /// <summary>Runs one statement as the database's owner, for a test that has to make the database itself fail.</summary>
     public async Task Administer(string sql)
     {
