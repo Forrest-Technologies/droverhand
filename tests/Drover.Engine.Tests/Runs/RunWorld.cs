@@ -121,6 +121,15 @@ public sealed class RunWorld : IAsyncDisposable
     public Task<T> Read<T>(Func<DroverDbContext, Task<T>> query) =>
         Transact(services => query(services.GetRequiredService<DroverDbContext>()));
 
+    /// <summary>Runs one statement as the database's owner, for a test that has to make the database itself fail.</summary>
+    public async Task Administer(string sql)
+    {
+        await using var connection = new NpgsqlConnection(database.AdminConnectionString);
+        await connection.OpenAsync(Token);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(Token);
+    }
+
     /// <summary>Gives the bot a grant for a tool, as a person would in the bot editor.</summary>
     public Task Grant(string toolName, GrantEffect effect) => GrantTo(BotId, toolName, effect);
 

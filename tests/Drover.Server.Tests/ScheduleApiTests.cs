@@ -130,6 +130,12 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
         var valid = await PostFor<ScheduleCheckResponse>(client, check, new ScheduleCheckBody("*/20 9-17 * * 1-5", "Europe/Berlin"), HttpStatusCode.OK);
         var invalid = await PostFor<ScheduleCheckResponse>(client, check, new ScheduleCheckBody("61 8 * * *", "UTC"), HttpStatusCode.OK);
         var badZone = await PostFor<ScheduleCheckResponse>(client, check, new ScheduleCheckBody("0 8 * * *", "Mars/Olympus"), HttpStatusCode.OK);
+        var neverComes = await PostFor<ScheduleCheckResponse>(client, check, new ScheduleCheckBody("0 0 30 2 *", "UTC"), HttpStatusCode.OK);
+        var leapDay = await PostFor<ScheduleCheckResponse>(client, check, new ScheduleCheckBody("0 0 29 2 *", "UTC"), HttpStatusCode.OK);
+        var schedules = $"{Space(spaceId)}/bots/{botId}/schedules";
+        var refusedOnCreate = await client.Post(schedules, new BotScheduleBody("0 0 30 2 *", "UTC", Prompt, "new_thread", true));
+        var saved = await PostFor<BotScheduleResponse>(client, schedules, new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true), HttpStatusCode.Created);
+        var refusedOnUpdate = await client.Put($"{schedules}/{saved.Id}", new BotScheduleBody("0 0 31 4 *", "UTC", Prompt, "new_thread", true));
 
         valid.Problem.Should().BeNull();
         valid.Next.Should().HaveCount(3).And.BeInAscendingOrder();
@@ -137,7 +143,19 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
         invalid.Problem.Should().StartWith("Write the time as five cron fields");
         invalid.Next.Should().BeEmpty();
         badZone.Problem.Should().StartWith("Choose a time zone by its IANA name");
-        (await GetFor<List<BotScheduleResponse>>(client, $"{Space(spaceId)}/bots/{botId}/schedules")).Should().BeEmpty("checking saves nothing");
+        const string NeverComes = "That time never comes: no date matches it. For example, 0 0 30 2 * asks for 30 February.";
+        neverComes.Should().Match<ScheduleCheckResponse>(result => result.Problem == NeverComes && result.Next.Count == 0);
+        leapDay.Problem.Should().BeNull();
+        leapDay.Next.Should().HaveCount(3).And.BeInAscendingOrder();
+        leapDay.Next.Should().OnlyContain(time => time.Month == 2 && time.Day == 29, "each of the three times is a 29 February");
+        foreach (var refused in new[] { refusedOnCreate, refusedOnUpdate })
+        {
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await refused.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("title").GetString().Should().Be(NeverComes);
+        }
+
+        (await GetFor<List<BotScheduleResponse>>(client, schedules)).Should().ContainSingle("only the schedule with a time that comes was saved")
+            .Which.Cron.Should().Be(Cron, "the refused update changed nothing");
     }
 
     #endregion

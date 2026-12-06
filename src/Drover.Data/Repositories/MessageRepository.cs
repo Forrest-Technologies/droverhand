@@ -437,6 +437,12 @@ public sealed class MessageRepository(DroverDbContext db)
             .ThenBy(message => message.Id)
             .ToListAsync(cancellationToken);
 
+    /// <summary>True when the conversation already holds a pending message sent by this schedule, which no run has taken yet.</summary>
+    public Task<bool> HasPendingFromSchedule(Guid threadId, Guid scheduleId, CancellationToken cancellationToken) =>
+        db.Messages.AnyAsync(
+            message => message.ThreadId == threadId && message.ScheduleId == scheduleId && message.Position == null && message.ShelvedAt == null,
+            cancellationToken);
+
     /// <summary>
     /// The messages a run took after they had waited as pending: a person's messages that carry the run's id and
     /// have a position, in order.

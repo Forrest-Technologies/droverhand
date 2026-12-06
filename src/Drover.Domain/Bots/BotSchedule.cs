@@ -39,5 +39,8 @@ public sealed class BotSchedule : ISpaceOwned
 
     public ScheduleOutcome? LastOutcome { get; set; }
 
+    /// <summary>How many times sending the schedule's current due time has failed. Zero once a due time is handled.</summary>
+    public int FailedAttempts { get; set; }
+
     #endregion
 }
