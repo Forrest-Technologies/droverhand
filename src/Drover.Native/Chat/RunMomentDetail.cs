@@ -161,6 +161,19 @@ public sealed class RunMomentDetail : StackPanel
                 }
 
                 break;
+            case RunMomentKind.Instructions:
+                if (model.InstructionBlocks is { } blocks)
+                {
+                    next.Add(Styles.Text(blocks));
+                }
+
+                if (model.InstructionStyle is { } style)
+                {
+                    next.Add(Styles.Text(style));
+                }
+
+                next.Add(Quiet(RunMomentDetailViewModel.InstructionsNote));
+                break;
         }
 
         ShowOnly(next);

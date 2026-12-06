@@ -128,10 +128,18 @@ public sealed class RunMomentDetailViewModel : ObservableObject
 
     public string? RuleWhy => Moment.Why is { Length: > 0 } why ? why : null;
 
+    /// <summary>The space's blocks the run was given, by name, or null when the bot ignores them or there were none.</summary>
+    public string? InstructionBlocks => Moment.Text is { Length: > 0 } names ? $"The space's instructions: {names}." : null;
+
+    /// <summary>Whose style the run wrote in, as a sentence, or null when it had none.</summary>
+    public string? InstructionStyle => RunTimelines.StyleOf(Moment) is { } style ? $"It was asked to write in {style}." : null;
+
+    public const string InstructionsNote = "Added instructions only guide the bot. They change no tool, rule or limit.";
+
     private TimeSpan? Took => Moment.Kind switch
     {
         RunMomentKind.Tool => RunTimelines.CallOf(Tree, Moment) is { IsOpen: false, DurationMs: > 0 } call ? TimeSpan.FromMilliseconds(call.DurationMs) : null,
-        RunMomentKind.Answer or RunMomentKind.Rule => null,
+        RunMomentKind.Answer or RunMomentKind.Rule or RunMomentKind.Instructions => null,
         _ => Moment.EndedAt - Moment.At,
     };
 

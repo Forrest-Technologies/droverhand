@@ -51,6 +51,18 @@ public sealed record RunExecution
     /// </summary>
     public ProjectBrief? Project { get; init; }
 
+    /// <summary>
+    /// The space's enabled instruction blocks, in order, read with the bot. Empty when the bot ignores them, the
+    /// space has none, or the run is one that takes no project either. Added after the project's instructions.
+    /// </summary>
+    public IReadOnlyList<InstructionBlock> SpaceInstructions { get; init; } = [];
+
+    /// <summary>
+    /// The style of the person the run acts for, or the space's default when they have none. Null when neither is
+    /// set. Added after every other instruction.
+    /// </summary>
+    public string? OutputStyle { get; init; }
+
     /// <summary>Answers to whatever the run was waiting on.</summary>
     public IReadOnlyList<PendingResponse> Responses { get; init; } = [];
 

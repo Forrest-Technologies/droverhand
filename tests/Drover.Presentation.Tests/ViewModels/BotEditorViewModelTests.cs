@@ -347,6 +347,35 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task Bot_editor_shows_what_the_space_adds_and_saves_the_switch_that_ignores_it()
+    {
+        Server.Answer("GET", $"{space}/instructions", new SpaceInstructionsResponse(
+            [new(Guid.NewGuid(), "House rules", "Sample house rule."), new(Guid.NewGuid(), "Draft", "Sample draft.", Enabled: false), new(Guid.NewGuid(), "Empty", string.Empty)],
+            string.Empty));
+        Server.Answer("PUT", $"{bot}/definition", Marshal);
+        var editor = await OpenEditor();
+
+        editor.SpaceBlocks.Select(block => block.Name).Should().Equal(["House rules"], "a block that is off or empty is given to no bot");
+        editor.Draft!.IgnoresSpaceInstructions.Should().BeFalse();
+        editor.Edit(draft => draft.IgnoresSpaceInstructions = true);
+        await editor.Save();
+
+        Server.Sent("PUT", $"{bot}/definition").Should().ContainSingle().Which.Should().Contain("\"ignoresSpaceInstructions\":true");
+        BotEditorViewModel.IgnoreSpaceAbout.Should().Contain("style still applies");
+    }
+
+    [Fact]
+    public async Task Bot_editor_that_cannot_read_what_the_space_adds_leaves_it_out_and_still_works()
+    {
+        Server.Answer("GET", $"{space}/instructions", HttpStatusCode.InternalServerError);
+        var editor = await OpenEditor();
+
+        editor.SpaceAdds.Should().BeNull();
+        editor.SpaceBlocks.Should().BeEmpty();
+        editor.LoadProblem.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Bot_editor_picker_that_cannot_load_the_models_says_so_and_leaves_the_section_working()
     {
         Server.Answer("GET", $"{space}/models", HttpStatusCode.InternalServerError);

@@ -32,6 +32,7 @@ global using Drover.Domain.Files;
 global using Drover.Domain.Git;
 global using Drover.Domain.Images;
 global using Drover.Domain.Initiative;
+global using Drover.Domain.Instructions;
 global using Drover.Domain.Memory;
 global using Drover.Domain.Models;
 global using Drover.Domain.Projects;

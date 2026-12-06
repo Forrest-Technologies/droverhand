@@ -28,6 +28,7 @@ global using Drover.Contracts.Extensions;
 global using Drover.Contracts.Files;
 global using Drover.Contracts.Git;
 global using Drover.Contracts.Initiative;
+global using Drover.Contracts.Instructions;
 global using Drover.Contracts.Models;
 global using Drover.Contracts.Phone;
 global using Drover.Contracts.Projects;

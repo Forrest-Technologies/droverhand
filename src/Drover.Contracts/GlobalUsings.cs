@@ -11,6 +11,7 @@ global using System.Text.Json.Serialization;
 global using System.Text.RegularExpressions;
 global using Drover.Contracts.Cards;
 global using Drover.Contracts.Files;
+global using Drover.Contracts.Instructions;
 global using Drover.Contracts.Projects;
 global using Drover.Contracts.Rules;
 global using Drover.Contracts.Runs;

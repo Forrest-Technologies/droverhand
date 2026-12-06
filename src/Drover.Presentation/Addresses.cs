@@ -43,6 +43,9 @@ public static class Addresses
     /// <summary>The git accounts of the space and which bots may read or push to their repositories.</summary>
     public const string Git = "/git";
 
+    /// <summary>What the space adds to every bot's instructions, and the person's own style.</summary>
+    public const string Instructions = "/instructions";
+
     #endregion
 
     #region Public Methods
