@@ -13,7 +13,7 @@ public sealed class E2BConformanceTests : SandboxProviderConformance
 
     #region Adapter Hooks
 
-    protected override SandboxUnderTest Start(string scenario) => E2BRig.Start(scenario).Subject;
+    protected override SandboxUnderTest Start(string scenario) => E2BRig.Start(scenario, E2BRig.ForScenario(scenario)).Subject;
 
     #endregion
 }

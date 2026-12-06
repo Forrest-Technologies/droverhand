@@ -32,22 +32,31 @@ public static class E2BRig
             IdleTimeout = TimeSpan.FromMinutes(2),
         };
 
-    public static E2BRigged Start(string fixtureName) => Start(RecordedFixture.Load("e2b", fixtureName));
+    public static E2BRigged Start(string fixtureName, Action<E2BOptions>? configure = null) =>
+        Start(RecordedFixture.Load("e2b", fixtureName), configure);
 
-    public static E2BRigged Start(RecordedFixture fixture)
+    public static E2BRigged Start(RecordedFixture fixture, Action<E2BOptions>? configure = null)
     {
         var handler = new RecordedHandler(fixture);
-        var provider = Provider(new FixtureHttpClientFactory(handler));
+        var provider = Provider(new FixtureHttpClientFactory(handler), configure);
 
         return new E2BRigged(new SandboxUnderTest(provider, Spec(), "/home/user/probe", handler.Wire), handler);
     }
 
-    public static E2BSandboxProvider Provider(IHttpClientFactory httpClients) =>
-        new(
-            httpClients,
-            Options.Create(new E2BOptions { ApiKey = TestKeys.Generate(), Domain = Domain }),
-            TimeProvider.System,
-            NullLogger<E2BSandboxProvider>.Instance);
+    public static E2BSandboxProvider Provider(IHttpClientFactory httpClients, Action<E2BOptions>? configure = null)
+    {
+        var options = new E2BOptions { ApiKey = TestKeys.Generate(), Domain = Domain };
+        configure?.Invoke(options);
+
+        return new(httpClients, Options.Create(options), TimeProvider.System, NullLogger<E2BSandboxProvider>.Instance);
+    }
+
+    /// <summary>
+    /// What a conformance scenario needs of the options. E2B claims every network setting, so the refusal scenario
+    /// runs without a desktop template to have something it does not claim.
+    /// </summary>
+    public static Action<E2BOptions>? ForScenario(string scenario) =>
+        scenario == SandboxScenarios.RefusesWhatItDoesNotClaim ? options => options.DesktopTemplate = string.Empty : null;
 
     /// <summary>A handle for the fixtures' sandbox, as the broker would build it from a row.</summary>
     public static SandboxHandle Handle() => new(SandboxId, SpaceId, SharingGroupId, "fixture-envd-token");

@@ -35,5 +35,9 @@ public static class SandboxScenarios
 
     public const string StopsAtTheTimeLimit = "stops_at_the_time_limit";
 
+    public const string ReportsWhatItCanDo = "reports_what_it_can_do";
+
+    public const string RefusesWhatItDoesNotClaim = "refuses_what_it_does_not_claim";
+
     #endregion
 }

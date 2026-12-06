@@ -161,3 +161,5 @@ global using Npgsql;
 // Its namespace also names a SameSiteMode, which would clash with the one cookies use.
 global using ContentDispositionHeaderValue = Microsoft.Net.Http.Headers.ContentDispositionHeaderValue;
 global using HeaderNames = Microsoft.Net.Http.Headers.HeaderNames;
+// System.Net also names a NetworkAccess; a sandbox's network setting is Drover's own.
+global using NetworkAccess = Drover.Domain.Bots.NetworkAccess;

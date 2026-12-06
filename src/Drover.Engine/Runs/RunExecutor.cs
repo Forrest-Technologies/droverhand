@@ -22,6 +22,7 @@ public sealed partial class RunExecutor(
     ModelCredentials credentials,
     IFileStore fileStore,
     IEnumerable<SandboxBroker> sandboxBrokers,
+    SandboxAvailability sandboxAvailability,
     IOptions<RunOptions> options,
     IOptions<DeploymentPolicyOptions> deployment,
     FindDecisionModel findDecisionModel,
@@ -696,12 +697,14 @@ public sealed partial class RunExecutor(
                 return null;
             }
 
-            // A computer tool also needs a screen the deployment allows and something that can read a screenshot: the
-            // bot's own model, or a model set to read the screen for it. Without either the bot would click blind.
+            // A computer tool also needs a screen the deployment allows and the provider has, and something that can
+            // read a screenshot: the bot's own model, or a model set to read the screen for it. Without either the bot
+            // would click blind.
             if (ComputerTools.IsComputerTool(granted.Tool.Name)
                 && !(hasSandbox
                     && bot!.SandboxSettings.Desktop
                     && deployment.Value.Rules.AllowDesktopSandboxes
+                    && sandboxAvailability.OffersDesktop
                     && (modelSeesImages || bot.SandboxSettings.ScreenReader is not null)))
             {
                 return null;

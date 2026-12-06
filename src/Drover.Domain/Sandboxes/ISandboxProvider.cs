@@ -10,6 +10,9 @@ public interface ISandboxProvider
 {
     string Kind { get; }
 
+    /// <summary>What this provider can do. The same answer for the life of the process.</summary>
+    SandboxCapabilities Capabilities { get; }
+
     Task<SandboxHandle> Create(SandboxSpec spec, CancellationToken cancellationToken);
 
     /// <summary>The provider's record of the sandbox. One the provider no longer has is <see cref="ProviderSandboxState.Gone"/>.</summary>
