@@ -28,7 +28,7 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
 
     public static string LoadingRules => "Loading the rules.";
 
-    public static string InheritedName => "Rules from the bots above";
+    public static string InheritedName => "Rules this bot inherits";
 
     public static string OwnName => "Rules";
 
@@ -244,7 +244,14 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
 
     #region Public Methods
 
-    public static string InheritedLine(BotRuleResponse rule) => $"{rule.Name} · from {rule.BotName}, changed there{(rule.Enabled ? null : " · off")}";
+    /// <summary>
+    /// An inherited rule's name with where it is changed: on the bot above it came from, or in Settings for a rule
+    /// for all bots. A rule for all bots switched off for this bot says so.
+    /// </summary>
+    public static string InheritedLine(BotRuleResponse rule) =>
+        rule.AllBots
+            ? $"{rule.Name} · for all bots, changed in Settings{(!rule.Enabled ? " · off" : rule.OffHere ? " · off for this bot" : null)}"
+            : $"{rule.Name} · from {rule.BotName}, changed there{(rule.Enabled ? null : " · off")}";
 
     public static string ChangeLabel(BotRuleResponse rule) => $"Change the rule {rule.Name}";
 
@@ -611,7 +618,7 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     // What is read out about a saved rule: what was done, and whatever the server notes about the rule.
     private static string Said(string done, BotRuleResponse saved) => string.Join(' ', [done, .. saved.Notes]);
 
-    // The bots above come first, as a run reads them; a bot's own rules keep their order.
+    // Inherited rules (the space's, then the bots above) come first, as a run reads them; a bot's own rules keep their order.
     private static IReadOnlyList<BotRuleResponse> With(IReadOnlyList<BotRuleResponse> rules, BotRuleResponse saved) =>
         [.. rules.Where(rule => rule.Id != saved.Id).Append(saved).OrderByDescending(rule => rule.Inherited).ThenBy(rule => rule.Inherited ? 0 : rule.Position)];
 

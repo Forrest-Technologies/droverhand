@@ -13,7 +13,7 @@ public static class RuleSuggestionEndpoints
     {
         space.MapPost("/rule-suggestions/{suggestionId:guid}/answer", Answer)
             .WithName("AnswerRuleSuggestion")
-            .WithSummary("Answers a suggested rule for the person it was made for: yes adds it to the bot as a rule, no turns it down. The same yes returns the rule it made.");
+            .WithSummary("Answers a suggested rule for the person it was made for: yes adds it to the bot as a rule, or for all bots with all_bots, no turns it down. The same yes returns the rule it made.");
         return space;
     }
 
@@ -35,7 +35,7 @@ public static class RuleSuggestionEndpoints
             return TypedResults.Problem(title: "Answer \"yes\" or \"no\".", statusCode: StatusCodes.Status400BadRequest);
         }
 
-        var result = await suggestions.Answer(access.SpaceId, access.UserId, access.Role, suggestionId, word is "yes", context.RequestAborted);
+        var result = await suggestions.Answer(access.SpaceId, access.UserId, access.Role, suggestionId, word is "yes", request.AllBots, context.RequestAborted);
         return result.Kind switch
         {
             SuggestionAnswerKind.Answered => TypedResults.Ok(result.Suggestion!),

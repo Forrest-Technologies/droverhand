@@ -24,7 +24,8 @@ public sealed record RuleTrial(RuleOutcome? Outcome, string? Problem, bool BotMi
 }
 
 /// <summary>
-/// A bot's rules: reading the ones it follows, changing its own, and trying a sample against them. A rule is
+/// A bot's rules and the space's: reading the ones a bot follows, changing a bot's own and the rules for all bots,
+/// switching a rule for all bots off for one bot where it is not locked, and trying a sample against them. A rule is
 /// checked when it is saved, so nothing that reaches a run needs to be guessed at. Every change is audited.
 /// </summary>
 public sealed class RuleService(
@@ -43,11 +44,11 @@ public sealed class RuleService(
     #region Public Methods
 
     /// <summary>
-    /// The rules a bot follows as the evaluator takes them: switched on, its ancestors' first. This is what a run
-    /// loads and what "Try it" uses, so the two cannot differ.
+    /// The rules a bot follows as the evaluator takes them: switched on and not switched off for this bot, the
+    /// space's first, then its ancestors'. This is what a run loads and what "Try it" uses, so the two cannot differ.
     /// </summary>
     public static IReadOnlyList<ActiveRule> Active(IEnumerable<InheritedRule> followed, DeploymentPolicy deployment) =>
-        [.. followed.Where(found => found.Rule.Enabled).Select(found => new ActiveRule(
+        [.. followed.Where(found => found.Rule.Enabled && !found.OffHere).Select(found => new ActiveRule(
             found.Rule.Id,
             found.Rule.Name,
             found.Rule.Checkpoint,
@@ -212,6 +213,147 @@ public sealed class RuleService(
         return true;
     }
 
+    /// <summary>The rules for every bot in the space, in their order.</summary>
+    public async Task<List<InheritedRule>> ListSpaceRules(CancellationToken cancellationToken) =>
+        [.. (await rules.GetSpaceRules(cancellationToken)).Select(rule => new InheritedRule(rule, string.Empty, InheritedRule.SpaceDistance))];
+
+    /// <summary>
+    /// Adds a rule for every bot in the space, checked like a bot's own. Only a person adds one: no bot has
+    /// authority over the space, so no bot can add, change, or remove a rule for all bots.
+    /// </summary>
+    public async Task<RuleChange> CreateSpaceRule(BotRuleBody body, Guid actorUserId, Guid? suggestionId, CancellationToken cancellationToken)
+    {
+        await bots.LockTree(cancellationToken);
+        var (read, problem) = Read(body);
+
+        if (read is null)
+        {
+            return new RuleChange(null, problem);
+        }
+
+        var all = await rules.GetSpaceRules(cancellationToken);
+        var maxRules = policy.Deployment.MaxRulesPerBot;
+
+        if (all.Count >= maxRules)
+        {
+            return new RuleChange(null, $"A space has at most {maxRules} rules for all bots. Remove one first.");
+        }
+
+        var rule = new BotRule
+        {
+            BotId = null,
+            Name = read.Name,
+            Enabled = body.Enabled,
+            Checkpoint = read.Checkpoint,
+            Effect = read.Effect,
+            Conditions = [.. read.Conditions],
+            Locked = body.Locked,
+            CreatedByUserId = actorUserId,
+        };
+        rules.Add(rule);
+        Place(all, rule, body.Position ?? all.Count);
+        audit.Record(actorUserId, "space_rule.added", AuditTargets.Space, SpaceId, null, SpaceSnapshot(rule), About(rule, suggestionId));
+
+        logger.LogInformation("Rule {RuleId} added for all bots", rule.Id);
+        return new RuleChange(new InheritedRule(rule, string.Empty, InheritedRule.SpaceDistance), null);
+    }
+
+    /// <summary>Changes a rule for all bots. Locking it switches it back on for every bot it was off for.</summary>
+    public async Task<RuleChange> UpdateSpaceRule(Guid ruleId, BotRuleBody body, Guid actorUserId, CancellationToken cancellationToken)
+    {
+        await bots.LockTree(cancellationToken);
+        var all = await rules.GetSpaceRules(cancellationToken);
+
+        if (all.Find(candidate => candidate.Id == ruleId) is not { } rule)
+        {
+            return RuleChange.NotFound;
+        }
+
+        var (read, problem) = Read(body);
+
+        if (read is null)
+        {
+            return new RuleChange(null, problem);
+        }
+
+        var before = SpaceSnapshot(rule);
+        rule.Name = read.Name;
+        rule.Enabled = body.Enabled;
+        rule.Checkpoint = read.Checkpoint;
+        rule.Effect = read.Effect;
+        rule.Conditions = [.. read.Conditions];
+        rule.Locked = body.Locked;
+
+        if (rule.Locked)
+        {
+            rule.OffForBotIds = [];
+        }
+
+        all.Remove(rule);
+        Place(all, rule, body.Position ?? rule.Position);
+
+        if (audit.Record(actorUserId, "space_rule.changed", AuditTargets.Space, SpaceId, before, SpaceSnapshot(rule), About(rule)))
+        {
+            logger.LogInformation("Rule {RuleId} for all bots changed", rule.Id);
+        }
+
+        return new RuleChange(new InheritedRule(rule, string.Empty, InheritedRule.SpaceDistance), null);
+    }
+
+    /// <summary>Removes a rule for all bots. False when there is no such rule.</summary>
+    public async Task<bool> RemoveSpaceRule(Guid ruleId, Guid actorUserId, CancellationToken cancellationToken)
+    {
+        await bots.LockTree(cancellationToken);
+        var all = await rules.GetSpaceRules(cancellationToken);
+
+        if (all.Find(candidate => candidate.Id == ruleId) is not { } rule)
+        {
+            return false;
+        }
+
+        all.Remove(rule);
+        rules.Remove(rule);
+        Renumber(all);
+        audit.Record(actorUserId, "space_rule.removed", AuditTargets.Space, SpaceId, SpaceSnapshot(rule), null, About(rule));
+
+        logger.LogInformation("Rule {RuleId} for all bots removed", rule.Id);
+        return true;
+    }
+
+    /// <summary>
+    /// Switches a rule for all bots on or off for one bot. This is the one way a bot can be let off a rule for all
+    /// bots, it is a person's choice, and a locked rule refuses it. With neither a rule nor a problem, there is no
+    /// such bot or rule.
+    /// </summary>
+    public async Task<RuleChange> SetSpaceRuleForBot(Guid botId, Guid ruleId, bool on, Guid actorUserId, CancellationToken cancellationToken)
+    {
+        await bots.LockTree(cancellationToken);
+
+        if (await FindBot(botId, cancellationToken) is null
+            || (await rules.GetSpaceRules(cancellationToken)).Find(candidate => candidate.Id == ruleId) is not { } rule)
+        {
+            return RuleChange.NotFound;
+        }
+
+        if (!on && rule.Locked)
+        {
+            return new RuleChange(null, LockedForAllBots);
+        }
+
+        var wasOff = rule.OffForBotIds.Contains(botId);
+
+        if (wasOff == !on)
+        {
+            return new RuleChange(new InheritedRule(rule, string.Empty, InheritedRule.SpaceDistance, wasOff), null);
+        }
+
+        rule.OffForBotIds = on ? [.. rule.OffForBotIds.Where(id => id != botId)] : [.. rule.OffForBotIds, botId];
+        audit.Record(actorUserId, on ? "space_rule.on_for_bot" : "space_rule.off_for_bot", AuditTargets.Bot, botId, null, null, About(rule));
+
+        logger.LogInformation("Rule {RuleId} for all bots switched {State} for bot {BotId}", rule.Id, on ? "on" : "off", botId);
+        return new RuleChange(new InheritedRule(rule, string.Empty, InheritedRule.SpaceDistance, !on), null);
+    }
+
     /// <summary>
     /// What a run would do with a sample, by the evaluator a run uses, over the rules the bot follows. A draft rule
     /// is checked like a saved one and tried as the bot's last. A rule written as a sentence goes through the same two
@@ -334,6 +476,20 @@ public sealed class RuleService(
             rule.ManagingBotId,
         });
 
+    /// <summary>A rule for all bots as an audit entry keeps it, with whether it is locked and the bots it is off for.</summary>
+    public static JsonObject SpaceSnapshot(BotRule rule) =>
+        AuditLog.Snapshot(new
+        {
+            rule.Name,
+            rule.Enabled,
+            rule.Position,
+            rule.Checkpoint,
+            rule.Effect,
+            rule.Conditions,
+            rule.Locked,
+            rule.OffForBotIds,
+        });
+
     /// <summary>
     /// Puts the rule at a place among the bot's others and numbers them all from zero, in order. Shared with
     /// BotService, which copies rules when a bot is kept and its children move up.
@@ -397,7 +553,7 @@ public sealed class RuleService(
                     return (null, new RuleTrial(null, "The rule you are editing no longer belongs to this bot."));
                 }
 
-                var index = earlier.Count(found => found.Rule.Enabled);
+                var index = earlier.Count(found => found.Rule.Enabled && !found.OffHere);
                 if (followed[earlier.Count].Rule.Enabled)
                 {
                     active.RemoveAt(index);
@@ -583,6 +739,8 @@ public sealed class RuleService(
         }
     }
 
+    private Guid SpaceId => tenant.SpaceId ?? throw new InvalidOperationException("A rule for all bots is changed inside a space's scope.");
+
     private async Task<Bot?> FindBot(Guid botId, CancellationToken cancellationToken) =>
         await bots.FindBot(botId, cancellationToken) is { Status: not BotStatus.Removed } bot ? bot : null;
 
@@ -592,6 +750,9 @@ public sealed class RuleService(
 
     /// <summary>The longest sample "Try it" takes. A run's text has no such cap; the evaluator's time budget bounds both.</summary>
     public const int MaxSampleLength = 20_000;
+
+    /// <summary>What a person is told when they try to switch a locked rule for all bots off for one bot.</summary>
+    public const string LockedForAllBots = "This rule is locked for all bots, so it cannot be switched off for one bot. Change it in Settings, Rules.";
 
     /// <summary>What a person is told when a rule has a written pattern and the server does not run them.</summary>
     public const string WrittenPatternsOff =

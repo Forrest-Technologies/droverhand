@@ -17,5 +17,8 @@ public sealed record RuleSuggestionResponse(
     Guid? RuleId = null,
     string? ClosedReason = null);
 
-/// <summary>What the answer route takes. <c>answer</c> is "yes" or "no"; anything else is refused.</summary>
-public sealed record AnswerRuleSuggestionRequest(string? Answer);
+/// <summary>
+/// What the answer route takes. <c>answer</c> is "yes" or "no"; anything else is refused. With yes,
+/// <c>all_bots</c> adds the rule for every bot in the space instead of the bot the suggestion was made for.
+/// </summary>
+public sealed record AnswerRuleSuggestionRequest(string? Answer, bool AllBots = false);

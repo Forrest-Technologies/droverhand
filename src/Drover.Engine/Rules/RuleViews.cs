@@ -16,7 +16,13 @@ public static class RuleViews
             found.Rule.Position,
             Words.Of(found.Rule.Checkpoint),
             Words.Of(found.Rule.Effect),
-            [.. found.Rule.Conditions.Select(ToBody)]);
+            [.. found.Rule.Conditions.Select(ToBody)])
+        {
+            AllBots = found.Rule.ForAllBots,
+            Locked = found.Rule.Locked,
+            OffHere = found.OffHere,
+            OffFor = found.Rule.OffForBotIds,
+        };
 
     public static RuleConditionBody ToBody(this RuleCondition condition) =>
         new(Words.Of(condition.Kind))

@@ -20,6 +20,7 @@ public static class SpaceEndpoints
         space.MapModelFallbackEndpoints();
         space.MapModelPickerEndpoints();
         space.MapSpaceInstructionEndpoints();
+        space.MapSpaceRuleEndpoints();
 
         // Model connections choose their own filter: testing one waits on the provider and must not hold a scope.
         root.MapModelConnectionEndpoints();

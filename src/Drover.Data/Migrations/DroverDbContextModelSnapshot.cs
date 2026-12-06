@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261206141801_InstructionsForEveryBot";
+    public override string LastMigrationId => "20261206173136_SpaceRules";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2458,7 +2458,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid")
                     .HasColumnName("id");
 
-                b.Property<Guid>("BotId")
+                b.Property<Guid?>("BotId")
                     .HasColumnType("uuid")
                     .HasColumnName("bot_id");
 
@@ -2489,6 +2489,10 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("boolean")
                     .HasColumnName("enabled");
 
+                b.Property<bool>("Locked")
+                    .HasColumnType("boolean")
+                    .HasColumnName("locked");
+
                 b.Property<Guid?>("ManagingBotId")
                     .HasColumnType("uuid")
                     .HasColumnName("managing_bot_id");
@@ -2498,6 +2502,13 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(100)
                     .HasColumnType("character varying(100)")
                     .HasColumnName("name");
+
+                b.Property<List<Guid>>("OffForBotIds")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid[]")
+                    .HasColumnName("off_for_bot_ids")
+                    .HasDefaultValueSql("'{}'::uuid[]");
 
                 b.Property<int>("Position")
                     .HasColumnType("integer")
@@ -2525,7 +2536,11 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                         t.HasCheckConstraint("ck_bot_rules_effect", "effect IN ('redact', 'ask', 'block', 'stop')");
 
+                        t.HasCheckConstraint("ck_bot_rules_locked_for_all", "NOT locked OR cardinality(off_for_bot_ids) = 0");
+
                         t.HasCheckConstraint("ck_bot_rules_position", "position >= 0");
+
+                        t.HasCheckConstraint("ck_bot_rules_space_only", "bot_id IS NULL OR (NOT locked AND cardinality(off_for_bot_ids) = 0)");
                     });
             });
 
@@ -4650,7 +4665,6 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("SpaceId", "BotId")
                     .HasPrincipalKey("SpaceId", "Id")
                     .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired()
                     .HasConstraintName("fk_bot_rules_bots_space_id_bot_id");
 
                 b.HasOne("Drover.Domain.Bots.Bot", null)

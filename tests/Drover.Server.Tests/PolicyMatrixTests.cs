@@ -273,6 +273,20 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
     }
 
     [Fact]
+    public async Task A_rule_for_all_bots_cannot_use_what_the_deployment_rules_turn_off()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("spacerules");
+        var client = NewClient();
+        (await client.SignIn(email, password)).EnsureSuccessStatusCode();
+
+        var pattern = await client.Post($"/api/spaces/{spaceId}/rules", new BotRuleBody("No order numbers", true, "before_reply", "block", [new("text_matches") { Pattern = @"ORD-\d+" }]));
+        var sentence = await client.Post($"/api/spaces/{spaceId}/rules", new BotRuleBody("Ask before mail", true, "before_tool", "ask", [new("tool_kind") { ToolKinds = ["write"] }, new("judged") { Statement = "Always ask me before sending an email." }]));
+
+        pattern.StatusCode.Should().Be(Setting(nameof(DeploymentPolicy.AllowWrittenRulePatterns)) == "true" ? HttpStatusCode.Created : HttpStatusCode.BadRequest, await pattern.Content.ReadAsStringAsync(Token));
+        sentence.StatusCode.Should().Be(Setting(nameof(DeploymentPolicy.AllowJudgedRules)) == "true" ? HttpStatusCode.Created : HttpStatusCode.BadRequest, await sentence.Content.ReadAsStringAsync(Token));
+    }
+
+    [Fact]
     public async Task DecisionModelKinds_decides_which_decision_models_a_space_may_connect()
     {
         var (email, password, _, spaceId) = await SeedPerson("decisions");

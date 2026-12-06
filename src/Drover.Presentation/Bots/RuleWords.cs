@@ -158,7 +158,7 @@ public static class RuleWords
             return "No rules";
         }
 
-        var off = rules.Count(rule => !rule.Enabled);
+        var off = rules.Count(rule => !rule.Enabled || rule.OffHere);
         var count = rules.Count == 1 ? "1 rule" : $"{rules.Count} rules";
         return off == 0 ? count : $"{count}, {off} off";
     }

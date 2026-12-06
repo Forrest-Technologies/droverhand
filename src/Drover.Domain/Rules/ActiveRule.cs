@@ -2,7 +2,7 @@ namespace Drover.Domain.Rules;
 
 /// <summary>
 /// A rule as the evaluator takes it: checked, switched on, and in its order among the bot's rules, its ancestors'
-/// first. <see cref="FromBotId"/> is the bot the rule was written on.
+/// first. <see cref="FromBotId"/> is the bot the rule was written on, or null for a rule for every bot in the space.
 /// </summary>
 public sealed record ActiveRule(
     Guid Id,
@@ -10,7 +10,7 @@ public sealed record ActiveRule(
     RuleCheckpoint Checkpoint,
     RuleEffect Effect,
     IReadOnlyList<RuleCondition> Conditions,
-    Guid FromBotId = default)
+    Guid? FromBotId = null)
 {
     #region Properties
 
