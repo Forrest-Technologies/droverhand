@@ -8,8 +8,9 @@
 
   <ItemGroup>
     <Compile Remove="App/**" />
-    <!-- The one file of the app's checks that the harness shares: the cards the check bot shows. -->
+    <!-- The files of the app's checks that the harness shares: the cards the check bot shows, and the run it holds. -->
     <Compile Include="App/AgentCardSamples.cs" />
+    <Compile Include="App/HeldRun.cs" />
   </ItemGroup>
 
   <ItemGroup>

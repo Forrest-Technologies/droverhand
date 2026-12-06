@@ -371,6 +371,62 @@ public sealed class RunEngineTests(PostgresServer postgres)
         script.Requests.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task A_message_sent_while_a_stop_is_on_its_way_waits_and_starts_a_run_of_its_own()
+    {
+        var script = new ScriptedModel([new PauseOutput()], [new TextOutput("Here are the cards.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        world.StartHost(options => options.WatchInterval = TimeSpan.FromSeconds(2));
+        var other = world.StartHost(options => options.Workers = 0);
+        var threadId = await world.NewThread();
+        var stopped = await world.Post(threadId, "hold this run");
+        await script.Paused.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        // Through another server, so the worker learns of the stop only at its next look and the message lands first.
+        (await world.Cancel(stopped, other)).Run!.Status.Should().Be(RunStatus.Running);
+        var sent = await world.PostRaw(threadId, "Show the sample cards.", other, steer: true);
+
+        sent.Problem.Should().Be(PostProblem.None, sent.Detail);
+        sent.Run!.Id.Should().Be(stopped, "the stop has not ended the run yet");
+        await AnsweredByARunOfItsOwn(world, threadId, stopped, sent.Message!.Id);
+    }
+
+    [Fact]
+    public async Task A_message_sent_the_moment_a_run_is_stopped_starts_a_run_of_its_own()
+    {
+        var script = new ScriptedModel([new PauseOutput()], [new TextOutput("Here are the cards.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        var host = world.StartHost();
+        var threadId = await world.NewThread();
+        var stopped = await world.Post(threadId, "hold this run");
+        await script.Paused.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        // No wait between the stop and the message: it arrives before or after the run is marked stopped.
+        await world.Cancel(stopped, host);
+        var sent = await world.PostRaw(threadId, "Show the sample cards.", host, steer: true);
+
+        sent.Problem.Should().Be(PostProblem.None, sent.Detail);
+        await AnsweredByARunOfItsOwn(world, threadId, stopped, sent.Message!.Id);
+    }
+
+    [Fact]
+    public async Task A_run_stopped_before_it_asked_the_model_leaves_the_next_message_its_answer()
+    {
+        var script = new ScriptedModel([new TextOutput("Here are the cards.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        var idle = world.StartHost(options => options.Workers = 0);
+        var threadId = await world.NewThread();
+        var stopped = await world.Post(threadId, "hold this run", idle);
+
+        await world.Cancel(stopped, idle);
+        var sent = await world.PostRaw(threadId, "Show the sample cards.", idle, steer: true);
+        world.StartHost();
+
+        sent.Run!.Id.Should().NotBe(stopped, "the stopped run had ended, so the message started the next one");
+        await AnsweredByARunOfItsOwn(world, threadId, stopped, sent.Message!.Id);
+        script.Requests.Should().ContainSingle("the stopped run never asked the model anything");
+    }
+
     #endregion
 
     #region One Run Per Thread
@@ -878,6 +934,35 @@ public sealed class RunEngineTests(PostgresServer postgres)
             return Task.FromResult(true);
         });
         return (spaceId, userId);
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    /// <summary>
+    /// The stopped run ended as cancelled and took nothing it was not sent with; the message started the run after it,
+    /// which answered it, and nothing failed.
+    /// </summary>
+    private static async Task AnsweredByARunOfItsOwn(RunWorld world, Guid threadId, Guid stopped, Guid messageId)
+    {
+        (await world.WaitForStatus(stopped, RunStatus.Cancelled, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Cancelled);
+        var watch = Stopwatch.StartNew();
+        List<Run> runs;
+
+        while ((runs = await world.ReadRuns(threadId)).Count < 2)
+        {
+            (watch.Elapsed < TimeSpan.FromSeconds(30)).Should().BeTrue("the message should start a run of its own");
+            await Task.Delay(25, RunWorld.Token);
+        }
+
+        runs.Should().HaveCount(2);
+        var next = runs.Single(run => run.Id != stopped);
+        next.TriggerMessageId.Should().Be(messageId);
+        (await world.WaitForStatus(next.Id, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        var messages = await world.ReadMessages(threadId);
+        messages.Single(message => message.Id == messageId).RunId.Should().NotBe(stopped, "the stopped run never took the message");
+        RunWorld.Summaries(messages).Should().Equal("user: hold this run", "user: Show the sample cards.", "assistant: Here are the cards.");
     }
 
     #endregion

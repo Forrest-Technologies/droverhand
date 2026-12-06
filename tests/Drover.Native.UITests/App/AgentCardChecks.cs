@@ -48,7 +48,8 @@ internal sealed partial class ScreenChecks
         }
         catch (CheckFailedException failure)
         {
-            var said = Find("MessageList") is { } list ? string.Join(" | ", Words(list).TakeLast(12)) : "no message list";
+            // Only what is drawn: the list keeps collapsed parts, such as the failure line, whose words were never shown.
+            var said = Find("MessageList") is { } list ? string.Join(" | ", DrawnWords(list).TakeLast(12)) : "no message list";
             throw new CheckFailedException($"{failure.Message}; the conversation ends: {said}", failure);
         }
 
