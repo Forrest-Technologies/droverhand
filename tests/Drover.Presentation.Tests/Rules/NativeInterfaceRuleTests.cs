@@ -12,6 +12,10 @@ public sealed partial class NativeInterfaceRuleTests
     // The two files that may hold raw values: the tokens, and the styles that restate token products.
     private static readonly string[] valueFiles = ["Theme/Tokens.xaml", "Theme/Styles.xaml"];
 
+    private static readonly string[] accentTokens = ["DvIon", "DvViolet", "IonBrush", "VioletBrush"];
+
+    private static readonly string[] markdownWords = ["MarkdownView", "Markdown."];
+
     // The card methods, including the helpers a card draws a tool or a catalog row with.
     private static readonly string[] cardMethodMarkers = ["Connection(Drover.", "ToolReview(", "CatalogRow("];
 
@@ -411,6 +415,57 @@ public sealed partial class NativeInterfaceRuleTests
     }
 
     [Fact]
+    public void A_card_has_at_most_one_primary_button()
+    {
+        // The one Primary button of a card is Send answer, declared once in CardCall. Every other mention is that
+        // button changing its own kind, as it does when there is nothing to send.
+        var files = CardSource().ToList();
+        files.Should().Contain(file => file.Path == "Chat/CardCall.cs").And.Contain(file => file.Path == "Controls/ChoiceList.cs");
+
+        files.SelectMany(file => OtherPrimaries(file.Path, file.Text)).Should().BeEmpty("a card has one Primary button, Send answer");
+        files.Sum(file => PrimaryDeclaration().Count(file.Text)).Should().Be(1, "one Primary button is declared for every kind of card");
+    }
+
+    [Fact]
+    public void A_second_primary_button_on_a_card_is_caught()
+    {
+        const string Second = "var again = new Button { Content = \"Again\", Kind = ButtonKind.Primary };";
+        const string Own = "send.Kind = sends ? ButtonKind.Primary : ButtonKind.Quiet;";
+
+        OtherPrimaries("Chat/CardCall.cs", Second).Should().ContainSingle();
+        PrimaryDeclaration().Count(Second).Should().Be(1);
+        OtherPrimaries("Chat/CardCall.cs", Own).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Card_text_is_never_drawn_through_markdown()
+    {
+        // A bot's words on a card are plain runs: **Pay now** shows its asterisks and a link is not a link.
+        var found = from file in CardSource()
+                    from word in markdownWords
+                    where file.Text.Contains(word, StringComparison.Ordinal)
+                    select $"{file.Path}: {word}";
+
+        found.Should().BeEmpty("card text is drawn as plain text runs, never as markdown");
+        markdownWords.Any(word => "new MarkdownView { Text = card.Text }".Contains(word, StringComparison.Ordinal)).Should().BeTrue();
+        Repository.NativeFiles(".cs").Should().Contain(file => file.Path == "Controls/MarkdownView.cs", "the word the rule looks for is the real control");
+    }
+
+    [Fact]
+    public void No_card_draws_in_ion_or_violet()
+    {
+        // A card is not a bot working and not work passing between bots (agent-cards.md, 10), so the frame, the
+        // choice list, the quick replies and every body leave out those two colors.
+        var found = from file in CardSource()
+                    from token in accentTokens
+                    where file.Text.Contains(token, StringComparison.Ordinal)
+                    select $"{file.Path}: {token}";
+
+        found.Should().BeEmpty("no card uses ion or violet");
+        CardSource().Select(file => file.Path).Should().Contain(["Controls/CardFrame.cs", "Controls/ChoiceList.cs", "Controls/ChoiceRow.cs", "Chat/CardCall.cs"]);
+    }
+
+    [Fact]
     public void Only_forms_and_editors_draw_a_primary_button()
     {
         var found = from file in Repository.NativeFiles(".cs", ".xaml")
@@ -583,6 +638,16 @@ public sealed partial class NativeInterfaceRuleTests
             ? path.StartsWith(item.Path, StringComparison.Ordinal)
             : path == item.Path).Reason;
 
+    /// <summary>The files that draw a card a bot sends: the frame, the choice list and its rows, and each body.</summary>
+    private static IEnumerable<(string Path, string Text)> CardSource() =>
+        Repository.NativeFiles(".cs").Where(file =>
+            (file.Path.StartsWith("Chat/Card", StringComparison.Ordinal) || file.Path.StartsWith("Controls/Card", StringComparison.Ordinal)
+                || file.Path is "Controls/ChoiceList.cs" or "Controls/ChoiceRow.cs")
+            && !file.Path.EndsWith("Samples.cs", StringComparison.Ordinal));
+
+    private static List<string> OtherPrimaries(string path, string text) =>
+        [.. text.Split('\n').Where(line => PrimaryButton().IsMatch(line) && !SendButtonLine().IsMatch(line)).Select(line => $"{path}: {line.Trim()}")];
+
     private static List<string> PrimaryOn(string path, string text) =>
         AllowedReason(primaryFiles, path) is null
             ? [.. PrimaryButton().Matches(text).Cast<Match>().Select(match => match.Value.Trim())]
@@ -604,6 +669,12 @@ public sealed partial class NativeInterfaceRuleTests
 
     [GeneratedRegex(@"\b(?:MinHeight|MinWidth)\s*=\s*(?:Tokens\.Number\(\s*""DvTargetTouch""\s*\)|""\{(?:StaticResource|ThemeResource) DvTargetTouch\}"")")]
     private static partial Regex TouchHeight();
+
+    [GeneratedRegex(@"\bsend\.Kind\s*=|\bButton\s+send\s*=")]
+    private static partial Regex SendButtonLine();
+
+    [GeneratedRegex(@"\bButton\s+\w+\s*=\s*new\s*(?:Button)?\([^;]*ButtonKind\.Primary|new\s+Button\b[^;]*ButtonKind\.Primary")]
+    private static partial Regex PrimaryDeclaration();
 
     [GeneratedRegex(@"ButtonKind\.Primary|Kind\s*=\s*""Primary""")]
     private static partial Regex PrimaryButton();
