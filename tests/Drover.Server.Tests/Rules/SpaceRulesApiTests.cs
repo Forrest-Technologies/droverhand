@@ -91,6 +91,8 @@ public sealed class SpaceRulesApiTests(PostgresServer postgres) : ServerTestBase
         off.OffHere.Should().BeTrue();
         onBot.OffHere.Should().BeTrue();
         onOther.OffHere.Should().BeFalse("the rule is off for one bot only");
+        onOther.OffFor.Should().BeEmpty("a bot's rule list, which any member reads, never names the other bots a rule is off for");
+        onBot.OffFor.Should().BeEmpty();
         inSettings.OffFor.Should().Equal([botId]);
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Title(refused)).Should().Be(RuleService.LockedForAllBots);

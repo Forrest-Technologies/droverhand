@@ -77,6 +77,24 @@ public sealed class BotRuleSeeder : PlainSeeder<BotRule>
         ["effect"] = "ask",
         ["created_by_user_id"] = seed.Placement.User,
     };
+
+    // A rule for all bots is the other shape a rule row has: no bot, locked, and so off for no bot. Seeded beside the
+    // bot's rule so it keeps its row-level security coverage.
+    public override IReadOnlyList<IReadOnlyDictionary<string, object?>> ExtraRows(SeedRow seed) =>
+    [
+        new Dictionary<string, object?>
+        {
+            ["id"] = Guid.CreateVersion7(),
+            ["bot_id"] = null,
+            ["name"] = "Sample rule for all bots",
+            ["enabled"] = true,
+            ["position"] = 0,
+            ["checkpoint"] = "before_reply",
+            ["effect"] = "block",
+            ["locked"] = true,
+            ["created_by_user_id"] = seed.Placement.User,
+        },
+    ];
 }
 
 public sealed class ExtensionInstallSeeder : PlainSeeder<ExtensionInstall>

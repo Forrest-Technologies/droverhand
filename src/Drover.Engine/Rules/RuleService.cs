@@ -283,6 +283,8 @@ public sealed class RuleService(
         rule.Effect = read.Effect;
         rule.Conditions = [.. read.Conditions];
         rule.Locked = body.Locked;
+        // Locking switches the rule back on for every bot it was off for, and each of those bots' logs says so.
+        List<Guid> backOn = rule.Locked ? [.. rule.OffForBotIds] : [];
 
         if (rule.Locked)
         {
@@ -295,6 +297,11 @@ public sealed class RuleService(
         if (audit.Record(actorUserId, "space_rule.changed", AuditTargets.Space, SpaceId, before, SpaceSnapshot(rule), About(rule)))
         {
             logger.LogInformation("Rule {RuleId} for all bots changed", rule.Id);
+        }
+
+        foreach (var botId in backOn)
+        {
+            audit.Record(actorUserId, "space_rule.on_for_bot", AuditTargets.Bot, botId, null, null, About(rule));
         }
 
         return new RuleChange(new InheritedRule(rule, string.Empty, InheritedRule.SpaceDistance), null);

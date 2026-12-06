@@ -129,6 +129,25 @@ public sealed class SpaceRuleTests(PostgresServer postgres)
         stored.Enabled.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task Locking_a_rule_writes_that_it_is_on_again_for_each_bot_it_was_off_for()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var other = await world.NewBotBeneath(null, "Other");
+        var rule = await AddForAll(world, NoLookups());
+        await SetForBot(world, world.BotId, rule, on: false);
+        await SetForBot(world, other, rule, on: false);
+
+        await world.Transact(services => services.GetRequiredService<RuleService>()
+            .UpdateSpaceRule(rule, NoLookups() with { Locked = true }, world.UserId, RunWorld.Token));
+
+        var backOn = await world.Read(db => db.AuditLog.AsNoTracking()
+            .Where(entry => entry.Action == "space_rule.on_for_bot")
+            .Select(entry => entry.TargetId)
+            .ToListAsync(RunWorld.Token));
+        backOn.Should().BeEquivalentTo([world.BotId, other]);
+    }
+
     #endregion
 
     #region Checks And Audit
@@ -150,6 +169,39 @@ public sealed class SpaceRuleTests(PostgresServer postgres)
         unnamed.Problem.Should().NotBeNullOrWhiteSpace();
         pattern.Rule.Should().BeNull("this server does not run patterns a person writes, at any level");
         pattern.Problem.Should().Be(RuleService.WrittenPatternsOff);
+    }
+
+    [Fact]
+    public async Task A_space_may_not_hold_more_rules_for_all_bots_than_the_deployment_allows()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+
+        for (var index = 0; index < DeploymentPolicy.SelfHostedMaxRulesPerBot; index++)
+        {
+            await AddForAll(world, NoLookups($"Sample rule {index}"));
+        }
+
+        var oneMore = await world.Transact(services => services.GetRequiredService<RuleService>()
+            .CreateSpaceRule(NoLookups("One too many"), world.UserId, null, RunWorld.Token));
+
+        oneMore.Rule.Should().BeNull();
+        oneMore.Problem.Should().Be($"A space has at most {DeploymentPolicy.SelfHostedMaxRulesPerBot} rules for all bots. Remove one first.");
+    }
+
+    [Fact]
+    public async Task Rules_for_all_bots_written_as_a_sentence_are_counted_as_what_stops_being_checked_without_a_decision_model()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var judged = new BotRuleBody("Ask before sending", true, "before_tool", "ask",
+            [new("tool_kind") { ToolKinds = ["write", "critical"] }, new("judged") { Statement = "The tool sends a message." }]);
+        await AddForAll(world, judged);
+        await world.Transact(async services => (await services.GetRequiredService<RuleService>()
+            .Create(world.BotId, judged with { Name = "The bot's own" }, world.UserId, RunWorld.Token)).Problem.Should().BeNull());
+        await AddForAll(world, NoLookups());
+
+        var view = await world.Transact(services => services.GetRequiredService<DecisionConnectionService>().Read(RunWorld.Token));
+
+        view.JudgedRules.Should().Be(2, "the rule for all bots stops being checked too");
     }
 
     [Fact]

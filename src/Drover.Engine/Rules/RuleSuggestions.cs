@@ -695,9 +695,10 @@ public sealed partial class RuleSuggestions(
         var builder = new StringBuilder();
         var lines = 0;
 
+        // A rule for all bots switched off for this bot does not hold it, so it is not offered as one it already follows.
         foreach (var found in rules)
         {
-            if (!found.Rule.Enabled)
+            if (!found.Rule.Enabled || found.OffHere)
             {
                 continue;
             }

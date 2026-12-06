@@ -21,13 +21,13 @@ public sealed class DecisionConnectionRepository(DroverDbContext db)
     public void Remove(DecisionConnection connection) => db.DecisionConnections.Remove(connection);
 
     /// <summary>
-    /// How many enabled rules in the space hold a sentence to judge, on bots that are not removed: what stops being
-    /// checked when the connection goes.
+    /// How many enabled rules in the space hold a sentence to judge, for all bots or on bots that are not removed: what
+    /// stops being checked when the connection goes.
     /// </summary>
     public async Task<int> CountJudgedRules(CancellationToken cancellationToken)
     {
         var enabled = await db.BotRules.AsNoTracking()
-            .Where(rule => rule.Enabled && db.Bots.Any(bot => bot.Id == rule.BotId && bot.Status != BotStatus.Removed))
+            .Where(rule => rule.Enabled && (rule.BotId == null || db.Bots.Any(bot => bot.Id == rule.BotId && bot.Status != BotStatus.Removed)))
             .Select(rule => rule.Conditions)
             .ToListAsync(cancellationToken);
         return enabled.Count(conditions => conditions.Any(condition => condition.Kind == RuleConditionKind.Judged));
