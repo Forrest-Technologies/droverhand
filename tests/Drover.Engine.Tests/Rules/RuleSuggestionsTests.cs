@@ -282,7 +282,7 @@ public sealed class RuleSuggestionsTests(PostgresServer postgres)
         await modelCalled.Task.WaitAsync(patience, RunWorld.Token);
         var suggestion = (await WaitForSuggestions(world, post.Message!.Id)).Should().ContainSingle().Subject;
         var answered = await world.WithService<RuleSuggestions, SuggestionAnswer>(
-            services => services.Answer(world.SpaceId, world.UserId, MembershipRole.Owner, suggestion.Id, yes: true, RunWorld.Token));
+            services => services.Answer(world.SpaceId, world.UserId, MembershipRole.Owner, suggestion.Id, yes: true, allBots: false, RunWorld.Token));
 
         answered.Kind.Should().Be(SuggestionAnswerKind.Answered);
         answered.Suggestion!.Status.Should().Be("added");
@@ -342,7 +342,7 @@ public sealed class RuleSuggestionsTests(PostgresServer postgres)
         var member = await world.AddMember(MembershipRole.Member);
 
         var answered = await world.WithServiceAs<RuleSuggestions, SuggestionAnswer>(member,
-            services => services.Answer(world.SpaceId, member, MembershipRole.Member, suggestion.Id, yes: true, RunWorld.Token));
+            services => services.Answer(world.SpaceId, member, MembershipRole.Member, suggestion.Id, yes: true, allBots: false, RunWorld.Token));
 
         answered.Kind.Should().Be(SuggestionAnswerKind.NotFound);
         (await world.Read(db => db.RuleSuggestions.SingleAsync(found => found.Id == suggestion.Id, RunWorld.Token)))
@@ -1032,7 +1032,7 @@ public sealed class RuleSuggestionsTests(PostgresServer postgres)
         world.Read(db => db.RuleSuggestions.OrderByDescending(suggestion => suggestion.CreatedAt).FirstAsync(RunWorld.Token));
 
     private static Task<SuggestionAnswer> Answer(RunWorld world, RuleSuggestion suggestion, bool yes) =>
-        world.WithService((RuleSuggestions services) => services.Answer(world.SpaceId, world.UserId, MembershipRole.Owner, suggestion.Id, yes, RunWorld.Token));
+        world.WithService((RuleSuggestions services) => services.Answer(world.SpaceId, world.UserId, MembershipRole.Owner, suggestion.Id, yes, allBots: false, RunWorld.Token));
 
     private static async Task GrantEveryTool(RunWorld world)
     {

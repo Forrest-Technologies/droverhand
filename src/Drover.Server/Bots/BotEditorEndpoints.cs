@@ -367,9 +367,11 @@ public static class BotEditorEndpoints
         return TypedResults.Ok(new BotRuleOptions(rules.AllowsWrittenPatterns) { SentenceRules = sentences });
     }
 
+    // Any member reads a bot's rules, so a rule for all bots says only whether it is off for this bot (OffHere), never
+    // which other bots it is off for. The full list is on the Rules screen's routes, which are for owners and admins.
     private static async Task<Results<Ok<List<BotRuleResponse>>, NotFound>> ListRules(Guid botId, HttpContext context, RuleService rules) =>
         await rules.ListRules(botId, context.RequestAborted) is { } found
-            ? TypedResults.Ok(await rules.Describe(found, context.RequestAborted))
+            ? TypedResults.Ok((await rules.Describe(found, context.RequestAborted)).ConvertAll(rule => rule with { OffFor = [] }))
             : TypedResults.NotFound();
 
     private static async Task<Results<Created<BotRuleResponse>, NotFound, ProblemHttpResult>> CreateRule(

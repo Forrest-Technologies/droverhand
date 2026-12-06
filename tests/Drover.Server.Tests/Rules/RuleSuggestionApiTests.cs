@@ -233,6 +233,29 @@ public sealed class RuleSuggestionApiTests(PostgresServer postgres) : RuleSugges
     }
 
     [Fact]
+    public async Task Yes_for_all_bots_adds_the_rule_for_every_bot_in_the_space()
+    {
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice.Email, alice.Password);
+        var bot = await CreateBot(client, alice.SpaceId);
+        var thread = await OpenMain(client, alice.SpaceId, bot.Id);
+        var sent = await SendAndWait(client, alice.SpaceId, thread.Id, AskFirst);
+        await SeedSuggestion(alice, thread.Id, sent.Message.Id, bot.Id);
+        var stored = await ReadSuggestion(alice, sent.Message.Id);
+
+        var answer = await PostFor<RuleSuggestionResponse>(client, $"{Space(alice.SpaceId)}/rule-suggestions/{stored.Id}/answer", new AnswerRuleSuggestionRequest("yes", AllBots: true), HttpStatusCode.OK);
+
+        answer.Status.Should().Be("added");
+        var forAll = await GetFor<List<BotRuleResponse>>(client, $"{Space(alice.SpaceId)}/rules");
+        forAll.Should().ContainSingle().Which.Should().Match<BotRuleResponse>(rule => rule.Id == answer.RuleId && rule.AllBots);
+        var onBot = await GetFor<List<BotRuleResponse>>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/rules");
+        onBot.Should().ContainSingle().Which.Should().Match<BotRuleResponse>(rule => rule.Id == answer.RuleId && rule.Inherited, "the bot follows it as a rule for all bots, not one of its own");
+        var audit = await InSpace(alice.SpaceId, alice.UserId, services =>
+            services.GetRequiredService<AuditRepository>().ListEntriesAbout(alice.SpaceId, Token));
+        audit.Should().Contain(entry => entry.Action == "space_rule.added" && entry.Data.ToString().Contains(stored.Id.ToString()));
+    }
+
+    [Fact]
     public async Task No_declines_and_yes_afterwards_adds_it_after_all()
     {
         var alice = await SeedPerson("alice");

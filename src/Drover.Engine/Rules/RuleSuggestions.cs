@@ -193,10 +193,18 @@ public sealed partial class RuleSuggestions(
 
     /// <summary>
     /// Answers a suggestion. Yes adds the rule through the rule service, with every check a rule saved in the editor
-    /// gets, and writes rule.added naming the suggestion. Only the person the suggestion was made for may answer it;
-    /// everyone else gets what a suggestion they do not own looks like: nothing.
+    /// gets, and writes rule.added naming the suggestion; with <paramref name="allBots"/> it adds the rule for every
+    /// bot in the space instead, and writes space_rule.added. Only the person the suggestion was made for may answer
+    /// it; everyone else gets what a suggestion they do not own looks like: nothing.
     /// </summary>
-    public Task<SuggestionAnswer> Answer(Guid spaceId, Guid userId, MembershipRole role, Guid suggestionId, bool yes, CancellationToken cancellationToken) =>
+    public Task<SuggestionAnswer> Answer(
+        Guid spaceId,
+        Guid userId,
+        MembershipRole role,
+        Guid suggestionId,
+        bool yes,
+        bool allBots,
+        CancellationToken cancellationToken) =>
         scopes.For(spaceId, userId).Transact(
             async services =>
             {
@@ -251,7 +259,9 @@ public sealed partial class RuleSuggestions(
                 }
 
                 var rules = services.GetRequiredService<RuleService>();
-                var change = await rules.CreateFromSuggestion(suggestion.BotId, Body(suggestion), userId, suggestion.Id, cancellationToken);
+                var change = allBots
+                    ? await rules.CreateSpaceRule(Body(suggestion), userId, suggestion.Id, cancellationToken)
+                    : await rules.CreateFromSuggestion(suggestion.BotId, Body(suggestion), userId, suggestion.Id, cancellationToken);
 
                 if (change.Rule is null)
                 {
@@ -685,9 +695,10 @@ public sealed partial class RuleSuggestions(
         var builder = new StringBuilder();
         var lines = 0;
 
+        // A rule for all bots switched off for this bot does not hold it, so it is not offered as one it already follows.
         foreach (var found in rules)
         {
-            if (!found.Rule.Enabled)
+            if (!found.Rule.Enabled || found.OffHere)
             {
                 continue;
             }

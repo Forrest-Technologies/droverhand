@@ -2187,13 +2187,32 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         var part = editor.RulesPart;
 
         string[] labels = [RulesSectionViewModel.InheritedName, RulesSectionViewModel.OwnName];
-        labels.Should().Equal("Rules from the bots above", "Rules");
+        labels.Should().Equal("Rules this bot inherits", "Rules");
         var inherited = part.Inherited.Should().ContainSingle().Subject;
         $"{RuleWords.Sentence(inherited)} {RulesSectionViewModel.InheritedLine(inherited)}".Should().Be(
             "When a tool is about to run, if the tool is critical, then do not run it. Sample parent rule · from Sample parent, changed there");
         var mine = part.Own.Should().ContainSingle().Subject;
         RuleWords.Sentence(mine).Should().Be("When a message arrives, if the message holds a key or token (catches common forms), then stop the run.");
         mine.Enabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Rules_for_all_bots_are_listed_first_among_inherited_ones_with_where_they_are_changed()
+    {
+        var asked = Rule("Sample rule for all bots", RuleWords.BeforeTool, "ask", new RuleConditionBody("tool_kind") { ToolKinds = ["write"] });
+        var forAll = asked with { Id = Guid.Parse("0196f1a0-0000-7000-8000-000000000009"), BotId = null, BotName = string.Empty, Inherited = true, AllBots = true };
+        var offHere = forAll with { Id = Guid.Parse("0196f1a0-0000-7000-8000-00000000000a"), Name = "Sample quiet hours", OffHere = true };
+        var parent = Rule("Sample parent rule", RuleWords.BeforeTool, "block", new RuleConditionBody("tool_kind") { ToolKinds = ["critical"] }) with { BotName = "Sample parent", Inherited = true };
+        Server.Answer("GET", $"{bot}/rules", (BotRuleResponse[])[forAll, offHere, parent]);
+        var editor = await OpenEditor("Rules, 3 rules, 1 off");
+        editor.Toggle(Rules, true);
+        var part = editor.RulesPart;
+
+        part.Inherited.Select(RulesSectionViewModel.InheritedLine).Should().Equal(
+            "Sample rule for all bots · for all bots, changed in Settings",
+            "Sample quiet hours · for all bots, changed in Settings · off for this bot",
+            "Sample parent rule · from Sample parent, changed there");
+        part.Own.Should().BeEmpty();
     }
 
     [Fact]
