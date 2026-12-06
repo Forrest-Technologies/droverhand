@@ -21,11 +21,12 @@ internal sealed class CardRows<T> : StackPanel
 
     #region Constructors
 
-    public CardRows(string earlierLabel, string laterLabel, Func<T, UIElement> draw)
+    public CardRows(string id, string earlierLabel, string laterLabel, Func<T, UIElement> draw)
     {
         this.draw = draw;
         Spacing = Tokens.Number("DvSpace2");
         rows = new StackPanel();
+        AutomationProperties.SetAutomationId(rows, id);
         earlier = new Button { Content = earlierLabel, Kind = ButtonKind.Quiet, HorizontalAlignment = HorizontalAlignment.Left };
         later = new Button { Content = laterLabel, Kind = ButtonKind.Quiet, HorizontalAlignment = HorizontalAlignment.Left };
         earlier.Click += (_, _) =>
@@ -46,6 +47,8 @@ internal sealed class CardRows<T> : StackPanel
                 Pieces.FocusWhenShown(earlier, earlier.TakeFocus);
             }
         };
+        AutomationProperties.SetAutomationId(earlier, $"{id}Earlier");
+        AutomationProperties.SetAutomationId(later, $"{id}Later");
         Children.Add(earlier);
         Children.Add(rows);
         Children.Add(later);

@@ -7,7 +7,7 @@ internal sealed class LogTail : ILoggerProvider
 {
     #region Private Fields
 
-    private const int Capacity = 120;
+    private const int Capacity = 400;
 
     private readonly Queue<string> lines = [];
 

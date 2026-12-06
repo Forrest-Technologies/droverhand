@@ -19,8 +19,11 @@ internal sealed class CheckServer(
 
     // The screen checks send a message and get its reply, then one that is offered as a rule and get its reply.
     // The next turn holds its run until the run is stopped, so the composer shows Stop for as long as that check
-    // needs to look at it. The rest are spare, in case the engine asks the model for anything else. The Android
-    // proof sends more messages and holds none.
+    // needs to look at it. The card step then asks for cards: one turn of tool calls and the reply after it. The rest
+    // are spare, in case the engine asks the model for anything else. The Android proof sends more messages and holds
+    // none.
+    private static readonly IReadOnlyList<ModelOutput>[] cardTurns = [CheckCards.Turn(), [new TextOutput(Reply)]];
+
     private readonly LogTail log = new();
 
     private readonly ScriptedModel script = new(
@@ -28,6 +31,7 @@ internal sealed class CheckServer(
         [new TextOutput(Reply)],
         [new TextOutput(Reply)],
         sandbox is null ? [new PauseOutput()] : [new TextOutput(Reply)],
+        .. sandbox is null ? cardTurns : [],
         .. Enumerable.Repeat<IReadOnlyList<ModelOutput>>([new TextOutput(Reply)], 8),
     ]);
 
@@ -49,6 +53,42 @@ internal sealed class CheckServer(
 
     /// <summary>The end of what the server logged, oldest first, for a check that failed.</summary>
     public string RecentLog() => log.Text();
+
+    /// <summary>
+    /// What the server was doing when a check failed: how many times the scripted model was called and what the
+    /// last call was given, and what each database connection of the check was running and waiting for.
+    /// </summary>
+    public async Task<string> Diagnosis()
+    {
+        var text = new StringBuilder().AppendLine();
+        var seen = script.Requests;
+        text.AppendLine($"The scripted model was called {seen.Count} times.");
+
+        foreach (var (request, number) in seen.TakeLast(3).Select((request, index) => (request, seen.Count - 2 + index)))
+        {
+            text.AppendLine($"Call {number}: {string.Join(" / ", request.TakeLast(3).Select(message => $"{message.Role}: {message.Summary}"))}");
+        }
+
+        try
+        {
+            await using var connection = new NpgsqlConnection(database.AppConnectionString);
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                "SELECT pid, state, wait_event_type, wait_event, now() - state_change, left(query, 140) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()",
+                connection);
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                text.AppendLine($"Connection {reader[0]} {reader[1]} waiting on {reader[2]}/{reader[3]} for {reader[4]}: {reader[5]}");
+            }
+        }
+        catch (Exception exception) when (exception is NpgsqlException or InvalidOperationException)
+        {
+            return $"{text}The connections could not be read: {exception.Message}";
+        }
+
+        return text.ToString();
+    }
 
     /// <summary>Starts listening on a free loopback port.</summary>
     public void Start()
@@ -125,6 +165,11 @@ internal sealed class CheckServer(
         // A tool sign-in connection needs a public address to save; the checks never start one.
         builder.UseSetting("Drover:PublicUrl", "https://127.0.0.1:1/");
         builder.UseSetting("Drover:SignInRateLimit:PermitLimit", "1000");
+        foreach (var (rule, value) in CheckCards.Ceilings)
+        {
+            builder.UseSetting($"Drover:Policy:Rules:{rule}", value);
+        }
+
         builder.ConfigureLogging(logging =>
         {
             // The console still shows only warnings. The tail keeps what the server's own code says at information
@@ -132,6 +177,8 @@ internal sealed class CheckServer(
             logging.SetMinimumLevel(LogLevel.Information);
             logging.AddFilter("Microsoft", LogLevel.Warning);
             logging.AddFilter("System", LogLevel.Warning);
+            logging.AddFilter("Drover.Agents", LogLevel.Trace);
+            logging.AddFilter("Drover.Engine.Runs", LogLevel.Trace);
             logging.AddFilter<Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider>(null, LogLevel.Warning);
             logging.AddProvider(log);
         });

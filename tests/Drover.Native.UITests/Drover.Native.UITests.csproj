@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <Compile Remove="App/**" />
+    <!-- The one file of the app's checks that the harness shares: the cards the check bot shows. -->
+    <Compile Include="App/AgentCardSamples.cs" />
   </ItemGroup>
 
   <ItemGroup>
