@@ -38,14 +38,9 @@ public static class BotEditorEndpoints
         bot.MapPost("/schedules/check", CheckSchedule)
             .WithName("CheckBotSchedule")
             .WithSummary("Checks a time as saving a schedule would: the sentence it would be refused with, or its next times.");
-        bot.MapGet("/schedules/options", GetRoutineOptions)
-            .WithName("GetBotRoutineOptions")
-            .WithSummary("Whether a routine may be started by a call on this server, and the limits on a call.");
         bot.MapPut("/schedules/{scheduleId:guid}", UpdateSchedule).WithName("UpdateBotSchedule");
-        bot.MapPost("/schedules/{scheduleId:guid}/call-secret", ReplaceCallSecret)
-            .WithName("ReplaceBotScheduleCallSecret")
-            .WithSummary("Gives a call routine a new secret, which ends the old one at once. The answer holds the new secret; it is never given again.");
         bot.MapDelete("/schedules/{scheduleId:guid}", RemoveSchedule).WithName("RemoveBotSchedule");
+        bot.MapRoutineCallRoutes();
         bot.MapGet("/rules", ListRules).WithName("ListBotRules");
         bot.MapPost("/rules", CreateRule).WithName("CreateBotRule");
         bot.MapPut("/rules/{ruleId:guid}", UpdateRule).WithName("UpdateBotRule");
@@ -267,7 +262,7 @@ public static class BotEditorEndpoints
     {
         var access = context.GetSpaceAccess();
         var change = await schedules.Create(botId, body.ToEdit(), access.UserId, context.RequestAborted);
-        NoStoreWhenSecret(context, change);
+        ScheduleEndpoints.NoStoreWhenSecret(context, change);
 
         if (change.Problem is { } problem)
         {
@@ -287,7 +282,7 @@ public static class BotEditorEndpoints
         ScheduleService schedules)
     {
         var change = await schedules.Update(botId, scheduleId, body.ToEdit(), context.GetSpaceAccess().UserId, context.RequestAborted);
-        NoStoreWhenSecret(context, change);
+        ScheduleEndpoints.NoStoreWhenSecret(context, change);
 
         if (change.Problem is { } problem)
         {
@@ -295,41 +290,6 @@ public static class BotEditorEndpoints
         }
 
         return change.Schedule is null ? TypedResults.NotFound() : TypedResults.Ok(change.ToResponse());
-    }
-
-    private static async Task<Results<Ok<BotScheduleResponse>, NotFound, ProblemHttpResult>> ReplaceCallSecret(
-        Guid botId,
-        Guid scheduleId,
-        HttpContext context,
-        ScheduleService schedules)
-    {
-        var change = await schedules.ReplaceCallSecret(botId, scheduleId, context.GetSpaceAccess().UserId, context.RequestAborted);
-
-        if (change.Problem is { } problem)
-        {
-            return TypedResults.Problem(title: problem, statusCode: StatusCodes.Status409Conflict);
-        }
-
-        NoStoreWhenSecret(context, change);
-        return change.Schedule is null ? TypedResults.NotFound() : TypedResults.Ok(change.ToResponse());
-    }
-
-    /// <summary>An answer that holds a call routine's secret is not kept by anything between here and the person.</summary>
-    private static void NoStoreWhenSecret(HttpContext context, ScheduleChange change)
-    {
-        if (change.CallSecret is not null)
-        {
-            context.Response.Headers.CacheControl = "no-store";
-        }
-    }
-
-    private static async Task<Ok<RoutineOptionsResponse>> GetRoutineOptions(HttpContext context, PolicyService policies)
-    {
-        var limits = await policies.GetCalls(context.GetSpaceAccess().SpaceId, context.RequestAborted);
-        return TypedResults.Ok(new RoutineOptionsResponse(
-            policies.Deployment.AllowCallRoutines,
-            limits.MaxBodyBytes == int.MaxValue ? null : limits.MaxBodyBytes,
-            limits.MaxPerRoutinePerHour == int.MaxValue ? null : limits.MaxPerRoutinePerHour));
     }
 
     private static async Task<Results<NoContent, NotFound>> RemoveSchedule(Guid botId, Guid scheduleId, HttpContext context, ScheduleService schedules) =>
