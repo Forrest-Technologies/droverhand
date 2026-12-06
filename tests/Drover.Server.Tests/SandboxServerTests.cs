@@ -2,11 +2,18 @@ namespace Drover.Server.Tests;
 
 /// <summary>
 /// How the operator's sandbox provider key is read: from a setting or a file, held in memory only, never in an answer
-/// or the log. A key that is plainly wrong stops the server and names the setting; no key means no sandboxes.
-/// Every key here is random text made for the test.
+/// or the log. A key that is plainly wrong stops the server and names the setting; no key means no sandboxes. How the
+/// provider is chosen: the one whose settings are present, or the one the provider setting names, and a choice that
+/// cannot work stops the server. Every key here is random text made for the test.
 /// </summary>
 public sealed class SandboxKeySettingTests
 {
+    #region Constants
+
+    internal const string TestKeySetting = "Drover:Sandbox:Test:ApiKey";
+
+    #endregion
+
     #region Public Methods
 
     [Fact]
@@ -146,7 +153,115 @@ public sealed class SandboxKeySettingTests
         RegistersSweeper(new() { [SandboxServiceExtensions.KeySetting] = NewKey() }).Should().BeTrue();
     }
 
+    [Fact]
+    public void The_provider_setting_selects_the_adapter()
+    {
+        using var services = Build(
+            new() { [SandboxServiceExtensions.ProviderSetting] = "e2b", [TestKeySetting] = NewKey(), [SandboxServiceExtensions.KeySetting] = NewKey() },
+            known: [.. SandboxServiceExtensions.Adapters, TestAdapter(hardBoundary: true)]);
+
+        services.GetServices<ISandboxProvider>().Should().ContainSingle().Which.Kind.Should().Be("e2b");
+        services.GetRequiredService<SandboxAvailability>().IsConfigured.Should().BeTrue();
+    }
+
+    [Fact]
+    public void An_unset_provider_with_an_e2b_key_uses_e2b()
+    {
+        using var services = Build(new() { [SandboxServiceExtensions.KeySetting] = NewKey() });
+
+        services.GetServices<ISandboxProvider>().Should().ContainSingle().Which.Kind.Should().Be("e2b");
+        services.GetServices<BuiltinTool>().Select(tool => tool.Name).Should().Contain(SandboxTools.Names);
+    }
+
+    [Fact]
+    public void An_unset_provider_with_two_keys_stops_the_server_and_names_the_setting()
+    {
+        var key = NewKey();
+        var other = NewKey();
+
+        var build = () => Build(
+            new() { [SandboxServiceExtensions.KeySetting] = key, [TestKeySetting] = other },
+            known: [.. SandboxServiceExtensions.Adapters, TestAdapter(hardBoundary: true)]);
+
+        build.Should().ThrowExactly<InvalidOperationException>()
+            .Which.Message.Should().Be($"Two sandbox provider keys are set. Set {SandboxServiceExtensions.ProviderSetting} to the one to use.");
+    }
+
+    [Theory]
+    [InlineData("e2b", "Drover:Sandbox:E2B:ApiKey (or ApiKeyFile)")]
+    [InlineData("test", TestKeySetting)]
+    public void A_named_provider_without_its_key_stops_the_server_and_names_the_setting(string kind, string required)
+    {
+        var otherKey = NewKey();
+        var settings = new Dictionary<string, string?> { [SandboxServiceExtensions.ProviderSetting] = kind };
+        settings[kind == "e2b" ? TestKeySetting : SandboxServiceExtensions.KeySetting] = otherKey;
+
+        var build = () => Build(settings, known: [.. SandboxServiceExtensions.Adapters, TestAdapter(hardBoundary: true)]);
+
+        build.Should().ThrowExactly<InvalidOperationException>()
+            .Which.Message.Should().Be($"{SandboxServiceExtensions.ProviderSetting} is {kind}, but {required} is not set.")
+            .And.NotContain(otherKey);
+    }
+
+    [Fact]
+    public void An_unknown_provider_stops_the_server()
+    {
+        var key = NewKey();
+
+        var named = () => Build(new() { [SandboxServiceExtensions.ProviderSetting] = "elsewhere", [SandboxServiceExtensions.KeySetting] = key });
+        var pasted = () => Build(new() { [SandboxServiceExtensions.ProviderSetting] = key, [SandboxServiceExtensions.KeySetting] = key });
+        var tooLong = () => Build(new() { [SandboxServiceExtensions.ProviderSetting] = new string('x', 33) });
+
+        named.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should()
+            .Contain(SandboxServiceExtensions.ProviderSetting).And.Contain("\"elsewhere\"").And.Contain("e2b, none").And.NotContain(key);
+        pasted.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should()
+            .Contain(SandboxServiceExtensions.ProviderSetting).And.NotContain(key).And.NotContain(key[..8], "a key pasted into the setting is not repeated");
+        tooLong.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should()
+            .Contain(SandboxServiceExtensions.ProviderSetting).And.NotContain(new string('x', 33));
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("None")]
+    public void Provider_none_registers_nothing(string value)
+    {
+        using var services = Build(new() { [SandboxServiceExtensions.ProviderSetting] = value, [SandboxServiceExtensions.KeySetting] = NewKey() });
+
+        services.GetServices<ISandboxProvider>().Should().BeEmpty();
+        services.GetServices<BuiltinTool>().Should().NotContain(tool => SandboxTools.IsSandboxTool(tool.Name));
+        services.GetRequiredService<SandboxAvailability>().IsConfigured.Should().BeFalse();
+        RegistersSweeper(new() { [SandboxServiceExtensions.ProviderSetting] = value, [SandboxServiceExtensions.KeySetting] = NewKey() })
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Two_providers_stop_the_server()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Services.AddDroverSandboxes(new ConfigurationBuilder().Build(), DeploymentPolicy.SelfHosted);
+        builder.Services.AddSingleton<ISandboxProvider>(new MemorySandboxProvider());
+        builder.Services.AddSingleton<ISandboxProvider>(new MemorySandboxProvider());
+        using var host = builder.Build();
+        var start = () => host.StartAsync(TestContext.Current.CancellationToken);
+
+        var failure = await start.Should().ThrowExactlyAsync<InvalidOperationException>();
+
+        failure.Which.Message.Should().Be("More than one sandbox provider is registered. A server uses exactly one.");
+    }
+
     public static string NewKey() => $"e2b_{Convert.ToHexString(RandomNumberGenerator.GetBytes(20)).ToLowerInvariant()}";
+
+    /// <summary>
+    /// A second adapter, for what only a server built with two can show. Its settings are present when
+    /// <see cref="TestKeySetting"/> is set; it registers a provider in memory.
+    /// </summary>
+    internal static SandboxServiceExtensions.SandboxAdapter TestAdapter(bool hardBoundary) =>
+        new(
+            "test",
+            hardBoundary,
+            TestKeySetting,
+            configuration => !string.IsNullOrWhiteSpace(configuration[TestKeySetting]),
+            (services, _) => services.AddSingleton<ISandboxProvider>(new MemorySandboxProvider()));
 
     #endregion
 
@@ -159,7 +274,10 @@ public sealed class SandboxKeySettingTests
         return services.Any(service => service.ServiceType == typeof(IHostedService) && service.ImplementationType == typeof(SandboxSweeper));
     }
 
-    private static ServiceProvider Build(Dictionary<string, string?> settings, DeploymentPolicy? policy = null)
+    private static ServiceProvider Build(
+        Dictionary<string, string?> settings,
+        DeploymentPolicy? policy = null,
+        IReadOnlyList<SandboxServiceExtensions.SandboxAdapter>? known = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
@@ -184,7 +302,7 @@ public sealed class SandboxKeySettingTests
         services.AddSingleton(provider => new ModelCredentialLocks(
             "Host=unused", provider.GetRequiredService<ILogger<ModelCredentialLocks>>()));
         services.AddSingleton<ModelCredentials>();
-        services.AddDroverSandboxes(configuration, policy ?? DeploymentPolicy.SelfHosted);
+        services.AddDroverSandboxes(configuration, policy ?? DeploymentPolicy.SelfHosted, known ?? SandboxServiceExtensions.Adapters);
         return services.BuildServiceProvider();
     }
 

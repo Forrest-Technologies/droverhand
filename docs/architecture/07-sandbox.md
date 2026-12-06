@@ -160,6 +160,30 @@ The operator's E2B key is server configuration, not a secret in the vault: the v
 
 - No key: no provider, no sandbox tools, and not an error. The bot editor's Sandbox section says no provider is set up; the status page's `Sandboxes` row says "Not configured" and names `E2B_API_KEY` and the guide's Sandboxes section.
 - A key without the `e2b_` prefix, both settings at once, or a key file that is not there stops the server at start, naming the setting and never the value.
+
+**Choosing the provider.** A server uses exactly one provider. `Drover:Sandbox:Provider` (environment `Drover__Sandbox__Provider`) is optional: its values are adapter kinds in lower case (`e2b` today) and `none`. `AddDroverSandboxes` (`src/Drover.Server/Sandboxes/SandboxServiceExtensions.cs`) keeps a list of the adapters the server is built with; each says whether its own settings are present, reads and checks them, and registers with the hard boundary constant its adapter declares. Nothing else in the server reads an adapter's settings.
+
+| Setting | Result |
+| --- | --- |
+| Not set, no provider's settings present | No provider |
+| Not set, one provider's settings present (an E2B key) | That provider, as before the setting existed |
+| Not set, two providers' keys present | Stops at start: "Two sandbox provider keys are set. Set Drover:Sandbox:Provider to the one to use." |
+| A kind whose settings are present | That provider |
+| A kind whose required setting is missing | Stops at start: "Drover:Sandbox:Provider is e2b, but Drover:Sandbox:E2B:ApiKey (or ApiKeyFile) is not set." |
+| An unknown value | Stops at start, naming the setting and the known values. The value is repeated only when it is at most 32 letters, digits and hyphens, so a key pasted into the setting is never echoed |
+| A kind the deployment's `SandboxAdapters` rule leaves out | Stops at start, naming the setting and the rule ([16-deployment-policies.md](16-deployment-policies.md)). A provider found by its key alone and left out by the rule is skipped silently, as before |
+| `none` | No provider, even with a key present |
+
+Two registered providers stop the server at start with "More than one sandbox provider is registered. A server uses exactly one." (`SandboxProviderStartupCheck`, and `SandboxAvailability` gives the same sentence wherever it is first built); the broker and the sweep take one provider and would otherwise be handed whichever was added last.
+
+**Changing provider.** Each row records the kind of the provider that made it (`sandboxes.provider`, set again when a creation records its provider id). A row whose kind is not the current provider's is foreign, and its provider id is never sent to the current provider, which may hold a sandbox of its own with that id:
+
+- The broker, locating a bot's sandbox, marks a foreign live row (not `creating`) destroyed, deletes its token, logs a warning with the row id, the old kind and the bot id, and locates again. A use then makes a new sandbox, and the result says the sandbox is new; Pause, Resume and Turn off answer as for a bot with no sandbox. A foreign retired row due for destroying is marked destroyed without a provider call. A held mouse button on a foreign row is let go of as gone.
+- The sweep marks a foreign `retiring` row destroyed on its next pass, without a provider call, whether or not it is due ([Retiring and the sweep](#retiring-and-the-sweep)).
+- A row still `creating` holds no provider id and is left to the stuck-row path.
+- Both count the foreign rows they cleared that had a provider id, since the server started. While the count is above zero the status page's `Sandboxes` row is a warning: "Configured. {N} sandboxes made by a provider this server no longer uses were taken out of use. They may still exist at that provider: remove them there." Keeping the previous adapter registered to clean up would need its key to stay configured and a second setting, for a switch an operator makes rarely.
+
+Not built yet: a foreign live row of a bot that is never used again stays until that bot is used. Finding it needs `sys.sandboxes_to_sweep` to return such rows too, which is a change to a `sys` function.
 - The configured status row says only "Configured" and names no provider. `GET /api/spaces/{spaceId}/bots/{botId}/sandbox/options` tells the editor whether a provider exists, the most idle minutes, and, each as "the rule allows it and the provider can": whether open network and a screen are offered, and `Networks`, the settings that may be chosen (`off`, `allowlist`, `open`, in that order). `PauseKeepsProcesses` says whether a pause keeps running programs. No answer names the provider.
 
 `SecretKind.SandboxProviderKey` stays reserved for a future hosted service where a space brings its own provider key.
@@ -226,6 +250,7 @@ As built:
    - due: `Destroy` at the provider, then delete the token from the vault and mark the row `destroyed`;
    - may still be running: `Pause`, then set `expires_at` to now so it is not paused again; one the provider no longer has is marked `destroyed`;
    - left creating: retired, due now. That frees the bot's one live row at once, so its next use makes a new sandbox; the next pass clears the old row.
+   - made by a provider this server no longer uses, and retiring: marked destroyed with its token deleted, no provider asked, and counted for the status page ([Operator key](#operator-key)).
 3. Pausing and destroying need only the provider's control plane, so the sweep's handle carries no token, and it never reveals one. Logs carry ids and the failure kind only.
 
 One sandbox the provider cannot destroy is logged and left retiring with `retire_after` an hour later, so it is neither retried in a hot loop nor able to fill every pass; the other sandboxes of the pass go on. One it cannot pause pauses on its own when its idle time runs out. Every step locks the row and checks its state first, so two servers sweeping at once, or the broker destroying a due sandbox of the same bot on its next use, do no harm.

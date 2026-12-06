@@ -186,6 +186,43 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
 
     #endregion
 
+    #region A Previous Provider
+
+    [Fact]
+    public async Task A_retired_sandbox_of_another_provider_is_cleared_without_a_provider_call()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var host = world.StartHost();
+        await host.Services.GetRequiredService<SandboxBroker>().Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        await Remove(world, world.BotId);
+        var old = await world.Read(async db =>
+        {
+            var row = await db.Sandboxes.SingleAsync(sandbox => sandbox.OwnerBotId == world.BotId, RunWorld.Token);
+            row.Provider = "previous";
+            return row;
+        });
+        provider.Named.Clear();
+
+        var first = await Sweep(world, provider, TimeSpan.Zero);
+        var cleared = await ReadSandbox(world, world.BotId);
+        var second = await Sweep(world, provider, retention + TimeSpan.FromMinutes(1));
+
+        old.State.Should().Be(SandboxState.Retiring, "the bot was removed, so its sandbox was retired");
+        first.Should().Be(1, "it is cleared on the next pass, due or not");
+        cleared.State.Should().Be(SandboxState.Destroyed);
+        cleared.AccessSecretId.Should().BeNull();
+        (await world.Read(db => db.Secrets.AnyAsync(secret => secret.Id == old.AccessSecretId, RunWorld.Token))).Should().BeFalse("its token is deleted");
+        provider.Named.Should().BeEmpty("no provider is asked about a sandbox another provider made");
+        provider.Pauses.Should().BeEmpty();
+        provider.Destroys.Should().BeEmpty();
+        second.Should().Be(0, "a cleared row is not found again");
+        host.Services.GetRequiredService<SandboxAvailability>().LeftAtPreviousProvider.Should().Be(1);
+    }
+
+    #endregion
+
     #region Sandbox Fixtures
 
     private async Task<RunWorld> SandboxWorld(FakeSandboxProvider provider) =>
@@ -203,6 +240,7 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
         new SandboxSweep(
                 world.Hosts[^1].Services.GetRequiredService<RunScopes>(),
                 provider,
+                world.Hosts[^1].Services.GetRequiredService<SandboxAvailability>(),
                 new LaterTime(later),
                 world.Hosts[^1].Services.GetRequiredService<ILogger<SandboxSweep>>())
             .Sweep(RunWorld.Token);

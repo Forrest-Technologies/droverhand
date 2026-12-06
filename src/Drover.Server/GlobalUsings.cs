@@ -76,6 +76,7 @@ global using Drover.Domain.Phone;
 global using Drover.Domain.Policy;
 global using Drover.Domain.Projects;
 global using Drover.Domain.Push;
+global using Drover.Domain.Sandboxes;
 global using Drover.Domain.Secrets;
 global using Drover.Domain.Spaces;
 global using Drover.Domain.Tenancy;

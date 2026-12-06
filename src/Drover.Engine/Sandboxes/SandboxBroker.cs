@@ -51,6 +51,7 @@ public sealed record SandboxCaller(RunTenant Tenant, Guid BotId, BuiltinToolCall
 /// </summary>
 public sealed class SandboxBroker(
     ISandboxProvider provider,
+    SandboxAvailability availability,
     IOptions<DeploymentPolicyOptions> deployment,
     IOptions<RunOptions> runOptions,
     SandboxCommandLocks commandLocks,
@@ -800,6 +801,7 @@ public sealed class SandboxBroker(
         // Destroyed is written only once the provider destroyed the sandbox or no longer had it, so it confirms the
         // display is gone. A row that is not there any more cannot be reached either way.
         if (row is null or { State: SandboxState.Destroyed }
+            || IsForeign(row.Provider)
             || (held.ProviderSandboxId.Length > 0 && row.ProviderSandboxId != held.ProviderSandboxId))
         {
             return (ReleaseOutcome.Gone, null);
@@ -1342,7 +1344,8 @@ public sealed class SandboxBroker(
         await DestroyRetired(caller.Tenant, target, cancellationToken);
         var idle = IdleFor(target.Owner);
         var keepFor = KeepFor(keepAtLeast, idle);
-        var newSandbox = false;
+        // A sandbox another provider made was replaced while it was located: its files are gone too.
+        var newSandbox = target.Replaced;
         var resumedAt = time.GetUtcNow();
 
         if (await Resume(caller.Tenant, target, keepFor, cancellationToken) is not { } handle)
@@ -1379,9 +1382,11 @@ public sealed class SandboxBroker(
         Guid? owner = null,
         Func<IServiceProvider, Task>? authorize = null)
     {
+        SandboxTarget? target;
+
         try
         {
-            return await caller.Tenant.Transact(
+            target = await caller.Tenant.Transact(
                 services => LocateIn(services, caller, environment, create, owner, authorize, cancellationToken),
                 cancellationToken);
         }
@@ -1389,10 +1394,25 @@ public sealed class SandboxBroker(
         {
             // Another call made the owner's first sandbox row at the same moment. Its row is the one to use.
             logger.LogDebug("Bot {BotId} met another call creating the same sandbox; using that one", caller.BotId);
-            return await caller.Tenant.Transact(
+            target = await caller.Tenant.Transact(
                 services => LocateIn(services, caller, environment, create, owner, authorize, cancellationToken),
                 cancellationToken);
         }
+
+        // A sandbox another provider made cannot be reached through this one, and its id must never be sent here:
+        // this provider may hold a sandbox of its own with that id. It is taken out of use without a provider call,
+        // and the owner is located again, so it gets a new sandbox, or none when nothing is to be made. A row still
+        // creating holds no provider id and records this provider's kind when its creation finishes.
+        if (target is { Inserted: false, Row.State: not SandboxState.Creating } && IsForeign(target.Row.Provider))
+        {
+            await LeaveAtPreviousProvider(
+                caller.Tenant, target.Row.Id, target.Row.Provider, target.Row.ProviderSandboxId, target.Owner.Id, cancellationToken);
+            return await Locate(caller, environment, create, cancellationToken, owner, authorize) is { } fresh
+                ? fresh with { Replaced = true }
+                : null;
+        }
+
+        return target;
     }
 
     /// <summary>
@@ -1493,7 +1513,7 @@ public sealed class SandboxBroker(
         foreach (var due in await sandboxes.ListDueForOwner(owner.Id, time.GetUtcNow(), cancellationToken))
         {
             var retiredToken = due.AccessSecretId is { } dueSecretId ? await vault.Reveal(dueSecretId, cancellationToken) : null;
-            retired.Add(new RetiredSandbox(due.Id, due.ProviderSandboxId, retiredToken));
+            retired.Add(new RetiredSandbox(due.Id, due.Provider, due.ProviderSandboxId, retiredToken));
         }
 
         return new SandboxTarget(caller.Tenant.SpaceId, owner, row, token, retired, inserted);
@@ -1641,6 +1661,7 @@ public sealed class SandboxBroker(
                         SecretKind.SandboxToken, created.AccessToken, null, CancellationToken.None);
                 }
 
+                fresh.Provider = provider.Kind;
                 fresh.ProviderSandboxId = created.ProviderSandboxId;
                 fresh.State = SandboxState.Running;
                 fresh.ExpiresAt = time.GetUtcNow() + keepFor;
@@ -1688,15 +1709,17 @@ public sealed class SandboxBroker(
         }
     }
 
-    /// <summary>Marks a sandbox the provider no longer has as destroyed and forgets its token.</summary>
-    private async Task Retire(RunTenant tenant, Guid sandboxId, CancellationToken cancellationToken)
-    {
+    /// <summary>
+    /// Marks a sandbox the provider no longer has as destroyed and forgets its token. False when it was already
+    /// destroyed, or is not there.
+    /// </summary>
+    private async Task<bool> Retire(RunTenant tenant, Guid sandboxId, CancellationToken cancellationToken) =>
         await tenant.Transact(
             async services =>
             {
                 if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(sandboxId, cancellationToken) is not { } row)
                 {
-                    return;
+                    return false;
                 }
 
                 if (row.AccessSecretId is { } secretId)
@@ -1705,10 +1728,40 @@ public sealed class SandboxBroker(
                     row.AccessSecretId = null;
                 }
 
+                var changed = row.State is not SandboxState.Destroyed;
                 row.State = SandboxState.Destroyed;
+                return changed;
             },
             cancellationToken);
+
+    /// <summary>
+    /// Marks a sandbox another provider made as destroyed and forgets its token, without asking any provider, and
+    /// counts it for the status page: the previous provider may still hold it, and this server cannot reach it.
+    /// </summary>
+    private async Task LeaveAtPreviousProvider(
+        RunTenant tenant,
+        Guid sandboxId,
+        string kind,
+        string providerSandboxId,
+        Guid ownerId,
+        CancellationToken cancellationToken)
+    {
+        // A row that never got a provider id, such as an interrupted creation, left nothing at any provider.
+        if (!await Retire(tenant, sandboxId, cancellationToken) || providerSandboxId.Length == 0)
+        {
+            return;
+        }
+
+        availability.CountLeftAtPreviousProvider();
+        logger.LogWarning(
+            "Sandbox {SandboxId} of bot {BotId} was made by provider {Kind}, which this server no longer uses; it was taken out of use",
+            sandboxId,
+            ownerId,
+            kind);
     }
+
+    /// <summary>Whether another provider made this sandbox. Its id means nothing to this server's provider.</summary>
+    private bool IsForeign(string kind) => !string.Equals(kind, provider.Kind, StringComparison.Ordinal);
 
     /// <summary>
     /// Destroys the owner's sandboxes that were taken out of use and are due, such as the one a bot had before its
@@ -1718,6 +1771,13 @@ public sealed class SandboxBroker(
     {
         foreach (var retired in target.Retired)
         {
+            if (IsForeign(retired.Provider))
+            {
+                await LeaveAtPreviousProvider(
+                    tenant, retired.Id, retired.Provider, retired.ProviderSandboxId, target.Owner.Id, cancellationToken);
+                continue;
+            }
+
             if (retired.ProviderSandboxId.Length > 0)
             {
                 try
@@ -2268,17 +2328,21 @@ public sealed class SandboxBroker(
     #region Nested Types
 
     /// <summary>The bot whose sandbox a call uses, its row (new and unsaved, or stored), and its token if it has one.</summary>
-    /// <summary>The sandbox a call means; <see cref="Inserted"/> when this lookup made its row.</summary>
+    /// <summary>
+    /// The sandbox a call means; <see cref="Inserted"/> when this lookup made its row, and <see cref="Replaced"/> when
+    /// it took a sandbox another provider made out of use first.
+    /// </summary>
     private sealed record SandboxTarget(
         Guid SpaceId,
         Bot Owner,
         Sandbox Row,
         string? Token,
         IReadOnlyList<RetiredSandbox> Retired,
-        bool Inserted = false);
+        bool Inserted = false,
+        bool Replaced = false);
 
     /// <summary>A sandbox taken out of use and due to be destroyed, with its token if it still has one.</summary>
-    private sealed record RetiredSandbox(Guid Id, string ProviderSandboxId, string? Token);
+    private sealed record RetiredSandbox(Guid Id, string Provider, string ProviderSandboxId, string? Token);
 
     /// <summary>
     /// A sandbox ready for one operation, when the provider's own idle time on it runs out, and what to record when

@@ -229,6 +229,33 @@ public sealed class PolicyStartupTests(PostgresServer postgres)
     }
 
     [Fact]
+    public void A_named_provider_the_adapter_rule_leaves_out_stops_the_server()
+    {
+        var strict = DeploymentPolicy.SelfHosted with { SandboxAdapters = SandboxAdapterSet.HardBoundaryOnly };
+        var shared = SandboxKeySettingTests.TestAdapter(hardBoundary: false);
+        var key = SandboxKeySettingTests.NewKey();
+        IServiceCollection Register(Dictionary<string, string?> settings) =>
+            new ServiceCollection().AddDroverSandboxes(
+                new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), strict, [shared]);
+
+        var named = () => Register(new()
+        {
+            [SandboxServiceExtensions.ProviderSetting] = "test",
+            [SandboxKeySettingTests.TestKeySetting] = key,
+        });
+        var detected = Register(new() { [SandboxKeySettingTests.TestKeySetting] = key });
+
+        named.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should()
+            .Contain(SandboxServiceExtensions.ProviderSetting)
+            .And.Contain(nameof(DeploymentPolicy.SandboxAdapters))
+            .And.Contain(nameof(SandboxAdapterSet.HardBoundaryOnly))
+            .And.NotContain(key);
+        detected.Should().NotContain(
+            service => service.ServiceType == typeof(ISandboxProvider),
+            "a provider found by its key, not named, is left out without stopping the server, as before");
+    }
+
+    [Fact]
     public async Task Self_hosted_with_an_enum_rule_that_is_not_one_of_its_values_does_not_start()
     {
         var settings = SelfHosted();
