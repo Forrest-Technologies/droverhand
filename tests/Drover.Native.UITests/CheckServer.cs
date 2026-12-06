@@ -19,8 +19,11 @@ internal sealed class CheckServer(
 
     // The screen checks send a message and get its reply, then one that is offered as a rule and get its reply.
     // The next turn holds its run until the run is stopped, so the composer shows Stop for as long as that check
-    // needs to look at it. The rest are spare, in case the engine asks the model for anything else. The Android
-    // proof sends more messages and holds none.
+    // needs to look at it. The card step then asks for cards: one turn of tool calls and the reply after it. The rest
+    // are spare, in case the engine asks the model for anything else. The Android proof sends more messages and holds
+    // none.
+    private static readonly IReadOnlyList<ModelOutput>[] cardTurns = [CheckCards.Turn(), [new TextOutput(Reply)]];
+
     private readonly LogTail log = new();
 
     private readonly ScriptedModel script = new(
@@ -28,6 +31,7 @@ internal sealed class CheckServer(
         [new TextOutput(Reply)],
         [new TextOutput(Reply)],
         sandbox is null ? [new PauseOutput()] : [new TextOutput(Reply)],
+        .. sandbox is null ? cardTurns : [],
         .. Enumerable.Repeat<IReadOnlyList<ModelOutput>>([new TextOutput(Reply)], 8),
     ]);
 
@@ -125,6 +129,11 @@ internal sealed class CheckServer(
         // A tool sign-in connection needs a public address to save; the checks never start one.
         builder.UseSetting("Drover:PublicUrl", "https://127.0.0.1:1/");
         builder.UseSetting("Drover:SignInRateLimit:PermitLimit", "1000");
+        foreach (var (rule, value) in CheckCards.Ceilings)
+        {
+            builder.UseSetting($"Drover:Policy:Rules:{rule}", value);
+        }
+
         builder.ConfigureLogging(logging =>
         {
             // The console still shows only warnings. The tail keeps what the server's own code says at information

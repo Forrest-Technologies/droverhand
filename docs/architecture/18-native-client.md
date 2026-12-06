@@ -118,6 +118,15 @@ so each shows the same controls.
   dropping an id fails the step that needs it. The ids in use are `ConnectAddress`, `ConnectSubmit`,
   `SignInEmail`, `SignInPassword`, `SignInSubmit`, `CrewRow`, `ComposerField`, `ComposerSend`, `MessageList`
   and `TalkBack`. Each step reports one line, and the last line says whether all of them passed.
+- **The card step.** After the stop check, one turn of the check bot shows a checklist of 200 items, a table of
+  1,000 rows and a board, and the app checks them (`AgentCardChecks.cs`): the board's figures per row at 360 px
+  and 1280 px, its row link that shows its host and opens outside the app (a check-only seam in `Link`,
+  `TakeForCheck`, records the address instead of starting a browser), the table's sort headers by keyboard, the
+  checklist and the table drawn a page at a time with every row reached, each card inside the window at 360 px
+  with its accessible name, and a card of an unknown kind hosted in a popup to show its fallback and no buttons.
+  The check server raises its card ceilings so that the samples are above the defaults. The extra ids are
+  `CardBoard`, `CardBoardLink{n}`, `CardTable`, `CardTableSort{n}`, `CardTableRows`, `CardChecklist` and
+  `CardChecklistRows`, with `…Earlier` and `…Later` on the two row lists.
 - **The harness.** `tests/Drover.Native.UITests` runs the real server in process on a loopback HTTPS port, with a
   certificate made for the run, a scripted model, and PostgreSQL from `DROVER_TEST_POSTGRES` or a container. The
   named value is checked with at most three connection attempts 150 ms apart, so a timeout on a loaded runner is
