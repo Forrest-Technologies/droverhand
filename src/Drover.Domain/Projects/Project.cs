@@ -8,9 +8,9 @@ public sealed class Project : ISpaceOwned
 {
     #region Private Fields
 
-    public const int MaxNameLength = 200;
+    public const int MaxNameLength = FieldLimits.ProjectName;
 
-    public const int MaxInstructionsLength = 32_000;
+    public const int MaxInstructionsLength = FieldLimits.ProjectInstructions;
 
     #endregion
 

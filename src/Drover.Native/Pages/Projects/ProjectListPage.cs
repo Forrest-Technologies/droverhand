@@ -26,7 +26,7 @@ public sealed class ProjectListPage : Screen
     private readonly NamedGroup projects =
         new(ProjectListViewModel.Heading, "DvSpace3") { Role = AutomationControlType.List };
 
-    private readonly Field newProjectName = new() { Label = "Name" };
+    private readonly Field newProjectName = new() { Label = "Name", MaxLength = FieldLimits.ProjectName };
 
     private readonly StatusNote newProjectNote = new();
 

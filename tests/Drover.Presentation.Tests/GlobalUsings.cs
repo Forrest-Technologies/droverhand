@@ -50,6 +50,7 @@ global using Drover.Contracts.Themes;
 global using Drover.Contracts.Threads;
 global using Drover.Contracts.Tools;
 global using Drover.Contracts.Voice;
+global using Drover.Domain.Projects;
 global using Drover.Native.Chat;
 global using Drover.Native.Checks;
 global using Drover.Native.Platform;
