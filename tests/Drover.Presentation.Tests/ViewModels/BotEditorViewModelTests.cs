@@ -658,6 +658,24 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task IntMaxValue_ceiling_is_hidden_as_no_limit()
+    {
+        Server.Answer("GET", $"{bot}/limits/options", new BotRunLimitOptions(BotRunLimitOptions.NoLimit, 5_000_000, 49));
+        var editor = await OpenEditor();
+        editor.Toggle(Limits, true);
+        var options = editor.RunLimitOptions;
+        var placeholder = LimitsSectionFields.StepsPlaceholder(options);
+        var hint = LimitsSectionFields.StepsHint(options);
+        var summary = editor.Summary(Limits);
+
+        placeholder.Should().Be(LimitsSectionFields.NoLimit);
+        hint.Should().EndWith($"{LimitsSectionFields.NoLimit}.");
+        summary.Should().StartWith(LimitsSectionFields.NoLimit);
+        var shown = $"{placeholder} {hint} {summary}";
+        shown.Should().NotContain(BotRunLimitOptions.NoLimit.ToString()).And.NotContain("2,147,483,647");
+    }
+
+    [Fact]
     public void The_limits_section_renders_no_info_box_and_keeps_the_fallback_rule_in_a_caption()
     {
         var source = Repository.NativeFiles(".cs").Single(file => file.Path == "Pages/Bots/Parts/LimitsSectionView.cs").Text;
