@@ -121,6 +121,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         // and the host then stays at its first width, so ask again at a measured pace until the content is at
         // phone width without thrashing the macOS window surface.
         var resizedAt = TimeSpan.MinValue;
+        var resizeTries = 0;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         await Until("a window at phone width", () =>
         {
@@ -131,7 +132,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 
             if (resizedAt == TimeSpan.MinValue || watch.Elapsed - resizedAt >= TimeSpan.FromSeconds(1))
             {
-                window.AppWindow.Resize(Physical(420, 860));
+                // Asking for the size the window was last asked for changes nothing, so each ask differs by a few pixels.
+                window.AppWindow.Resize(Physical(420 + (resizeTries++ % 2 * 4), 860));
                 resizedAt = watch.Elapsed;
             }
 
