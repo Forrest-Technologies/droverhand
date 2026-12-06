@@ -386,9 +386,9 @@ internal sealed partial class ScreenChecks
 
     private bool FocusInside(DependencyObject card) =>
         window.Content?.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is DependencyObject focused
-        && Ancestors(focused).Any(at => ReferenceEquals(at, card));
+        && AncestorsOf(focused).Any(at => ReferenceEquals(at, card));
 
-    private static IEnumerable<DependencyObject> Ancestors(DependencyObject element)
+    private static IEnumerable<DependencyObject> AncestorsOf(DependencyObject element)
     {
         for (var at = element; at is not null; at = VisualTreeHelper.GetParent(at))
         {
