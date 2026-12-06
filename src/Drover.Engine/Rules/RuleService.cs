@@ -759,7 +759,7 @@ public sealed class RuleService(
     public const int MaxSampleLength = 20_000;
 
     /// <summary>What a person is told when they try to switch a locked rule for all bots off for one bot.</summary>
-    public const string LockedForAllBots = "This rule is locked for all bots, so it cannot be switched off for one bot. Change it in Settings, Rules.";
+    public const string LockedForAllBots = "This rule is locked for all bots, so it cannot be switched off for one bot. Change it on the Rules screen.";
 
     /// <summary>What a person is told when a rule has a written pattern and the server does not run them.</summary>
     public const string WrittenPatternsOff =

@@ -1,7 +1,7 @@
 namespace Drover.Server.Rules;
 
 /// <summary>
-/// Rules for every bot in a space, written in Settings, and switching one off for a single bot where it is not
+/// Rules for every bot in a space, written on the Rules screen, and switching one off for a single bot where it is not
 /// locked. Every route is for the space's owners and admins, runs in the tenant scope, and every change is checked
 /// and audited by the rule service.
 /// </summary>
@@ -13,6 +13,9 @@ public static class SpaceRuleEndpoints
     {
         var rules = space.MapGroup("/rules").RequireSpaceRole(MembershipRole.Admin);
         rules.MapGet("/", ListRules).WithName("ListSpaceRules");
+        rules.MapGet("/options", GetOptions)
+            .WithName("GetSpaceRuleOptions")
+            .WithSummary("What a rule for all bots may use on this server. A rule for all bots is not written as a sentence yet.");
         rules.MapPost("/", CreateRule)
             .WithName("CreateSpaceRule")
             .WithSummary("Adds a rule every bot in the space follows, checked before any bot's own rules.");
@@ -30,6 +33,10 @@ public static class SpaceRuleEndpoints
     #endregion
 
     #region Private Methods
+
+    // A rule for all bots is written with conditions only for now: reading a sentence names one bot's tools.
+    private static Ok<BotRuleOptions> GetOptions(RuleService rules) =>
+        TypedResults.Ok(new BotRuleOptions(rules.AllowsWrittenPatterns));
 
     private static async Task<Ok<List<BotRuleResponse>>> ListRules(HttpContext context, RuleService rules) =>
         TypedResults.Ok(await rules.Describe(await rules.ListSpaceRules(context.RequestAborted), context.RequestAborted));

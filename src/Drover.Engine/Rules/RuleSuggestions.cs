@@ -270,6 +270,7 @@ public sealed partial class RuleSuggestions(
 
                 suggestion.Status = RuleSuggestionStatus.Added;
                 suggestion.RuleId = change.Rule.Rule.Id;
+                suggestion.ForAllBots = allBots;
                 suggestion.DecidedAt = time.GetUtcNow();
                 return SuggestionAnswer.Found(ToResponse(suggestion));
             },
@@ -755,7 +756,10 @@ public sealed partial class RuleSuggestions(
             RuleSuggestionWords.WhatItDoes(suggestion.Checkpoint, suggestion.Effect, suggestion.ToolScope),
             Words.Of(suggestion.Status),
             suggestion.RuleId,
-            suggestion.ClosedReason);
+            suggestion.ClosedReason)
+        {
+            AllBots = suggestion.ForAllBots,
+        };
 
     private SuggestionAnswer ClosedNow(RuleSuggestion suggestion, string reason, string problem)
     {

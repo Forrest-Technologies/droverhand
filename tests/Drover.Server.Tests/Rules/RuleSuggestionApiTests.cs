@@ -246,6 +246,8 @@ public sealed class RuleSuggestionApiTests(PostgresServer postgres) : RuleSugges
         var answer = await PostFor<RuleSuggestionResponse>(client, $"{Space(alice.SpaceId)}/rule-suggestions/{stored.Id}/answer", new AnswerRuleSuggestionRequest("yes", AllBots: true), HttpStatusCode.OK);
 
         answer.Status.Should().Be("added");
+        answer.AllBots.Should().BeTrue("the card says whom the rule went to, after a reload too");
+        (await ReadSuggestion(alice, sent.Message.Id)).ForAllBots.Should().BeTrue();
         var forAll = await GetFor<List<BotRuleResponse>>(client, $"{Space(alice.SpaceId)}/rules");
         forAll.Should().ContainSingle().Which.Should().Match<BotRuleResponse>(rule => rule.Id == answer.RuleId && rule.AllBots);
         var onBot = await GetFor<List<BotRuleResponse>>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/rules");

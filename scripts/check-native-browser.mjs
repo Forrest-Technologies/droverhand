@@ -368,6 +368,16 @@ const rawDsmlEnvelope = '<\uFF5CDSML\uFF5Ccalls>\n<\uFF5CDSML\uFF5Cinvoke name="
 const quotedDsmlSample = 'Here is a DSML example:\n\n```xml\n<\uFF5CDSML\uFF5Ccalls>\n<\uFF5CDSML\uFF5Cinvoke name="sandbox.run">\n<\uFF5CDSML\uFF5Cparameter name="command">ls</\uFF5CDSML\uFF5Cparameter>\n</\uFF5CDSML\uFF5Cinvoke>\n</\uFF5CDSML\uFF5Ccalls>\n```';
 const cutOffDsmlRequest = '<\uFF5CDSML\uFF5Ccalls>\n<\uFF5CDSML\uFF5Cinvoke name="sandbox.run">\n<\uFF5CDSML\uFF5Cparameter name="command" string="true">ls -la /handoff-sample';
 const helperBotId = '0196f1a0-0000-7000-8000-000000000205';
+const spaceRule = (id, name, extra) => ({
+    id, botId: null, botName: '', inherited: true, name, enabled: true, position: 0, checkpoint: 'before_tool', effect: 'ask',
+    conditions: [{ kind: 'tool_kind', toolKinds: ['write', 'critical'] }], notes: [], allBots: true, locked: false, offFor: [], ...extra,
+});
+const spaceRules = [
+    spaceRule('0196f1a0-0000-7000-8000-0000000000b1', 'Sample: ask before anything that writes', { locked: true }),
+    spaceRule('0196f1a0-0000-7000-8000-0000000000b2', 'Sample: ask before a critical tool', {
+        position: 1, conditions: [{ kind: 'tool_kind', toolKinds: ['critical'] }], offFor: [helperBotId],
+    }),
+];
 const helperBot = { id: helperBotId, name: 'Sample helper', handle: 'sample-helper', instructions: 'Sample instructions', modelConnectionId: connectionId, model: 'sample-model', status: 'active' };
 const handoffParentRunId = '0196f1a0-0000-7000-8000-000000000206';
 const handoffCallId = '0196f1a0-0000-7000-8000-000000000207';
@@ -647,6 +657,8 @@ const screens = [
     // The member's view first: the owner's view starts the app afresh, so the scenes after it are an owner's again.
     ['instructions-member', '/instructions', 'Instructions'],
     ['instructions', '/instructions', 'Instructions'],
+    ['rules-member', '/rules', 'Rules'],
+    ['rules', '/rules', 'Rules'],
     ['bot-new', '/bots/new', 'New bot'],
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
     ['conversation', `/talk/${botId}`, 'Sample bot'],
@@ -946,7 +958,8 @@ try {
                 }
                 if (address === '/api/session' && current === 'sign-in') { await route.fulfill({ status: 401 }); return; }
                 if (address === '/api/session') {
-                    body = (current === 'project-member' || current === 'rule-checks-member' || current === 'instructions-member')
+                    body = (current === 'project-member' || current === 'rule-checks-member' || current === 'instructions-member'
+                        || current === 'rules-member')
                         ? { ...person, spaces: [{ ...person.spaces[0], role: 'member' }] }
                         : person;
                 }
@@ -1667,6 +1680,8 @@ try {
                         notes: [],
                     }];
                 }
+                // The rules for all bots: one locked, one switched off for one bot.
+                else if (address === `/api/spaces/${spaceId}/rules` && method === 'GET' && current === 'rules') { body = spaceRules; }
                 else if (address.endsWith(`/bots/${botId}/tools`)
                     && (current === 'bot-editor-tools' || current === 'bot-editor-scroll-tools')) { body = editorTools; }
                 else if (address.endsWith(`/bots/${botId}/tools`)
@@ -1754,6 +1769,7 @@ try {
             for (const [name, address, title, heading = title] of activeScreens) {
                 current = name;
                 savedModel = {};
+                const rulesBefore = rulesSeen.length;
                 const titleBefore = await page.title();
                 if (name.startsWith('model-sign-in-')) {
                     modelSignInCancels = 0;
@@ -1783,7 +1799,7 @@ try {
                     : null;
                 const target = address;
                 if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
-                    || name === 'instructions' || name === 'instructions-member'
+                    || name === 'instructions' || name === 'instructions-member' || name === 'rules' || name === 'rules-member'
                     || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
                     || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
                     || name.startsWith('model-sign-in-') || name === 'bot-editor-model-picker'
@@ -2168,6 +2184,21 @@ try {
                         await waitForShown(page, 'Sample tone');
                         assert.equal(await page.getByRole('button', { name: 'Add a block', exact: true }).count(), 0);
                         assert.equal(await page.getByRole('button', { name: 'Remove Sample tone', exact: true }).count(), 0);
+                    }
+                }
+                if (name === 'rules' || name === 'rules-member') {
+                    if (name === 'rules') {
+                        await waitForShown(page, 'Rules for all bots');
+                        await waitForShown(page, 'Off for 1 bot');
+                        await page.getByRole('button', { name: 'Remove the rule Sample: ask before anything that writes', exact: true })
+                            .waitFor({ state: 'attached', timeout: 10000 });
+                        const asked = rulesSeen.slice(rulesBefore);
+                        assert.ok(asked.length > 0 && !asked.some(line => line.includes('/bots/')), `rules: ${asked.join(' | ')}`);
+                    } else {
+                        await waitForShown(page, 'Owners and admins write the rules for all bots. Each bot\'s Rules section lists the ones it follows.');
+                        assert.equal(await page.getByRole('button', { name: 'Remove the rule Sample: ask before anything that writes', exact: true }).count(), 0);
+                        const asked = rulesSeen.slice(rulesBefore);
+                        assert.ok(!asked.some(line => line.endsWith(`/spaces/${spaceId}/rules`)), `rules: ${asked.join(' | ')}`);
                     }
                 }
                 if (name === 'bot-editor-space-adds') {

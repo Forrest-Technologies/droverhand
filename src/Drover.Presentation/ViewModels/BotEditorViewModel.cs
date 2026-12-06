@@ -8,7 +8,7 @@ namespace Drover.Presentation.ViewModels;
 /// Every change raises one notice that everything may have changed, as a render does on the web: the screen reads
 /// what it shows again. The sections are parts of this view model, each with what its own part of the screen does.
 /// </remarks>
-public sealed partial class BotEditorViewModel : ObservableObject
+public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
 {
     #region Private Fields
 
@@ -88,7 +88,7 @@ public sealed partial class BotEditorViewModel : ObservableObject
         ModelPart = new(this);
         LookPart = new(this, api, logger);
         ToolsPart = new(this, api, logger);
-        RulesPart = new(this, api, session, logger);
+        RulesPart = new(this, session, logger);
         RoutinesPart = new(this, api, session, logger);
         SandboxPart = new(this);
         VoicePart = new(this, api, reader, playback, logger);
@@ -862,6 +862,39 @@ public sealed partial class BotEditorViewModel : ObservableObject
         Saved = Saved with { Avatar = change(Saved.Avatar) };
         Notify();
     }
+
+    #endregion
+
+    #region Interface Implementations
+
+    Guid IRuleHolder.SpaceId => SpaceId;
+
+    bool IRuleHolder.ForAllBots => false;
+
+    IReadOnlyList<BotRuleResponse>? IRuleHolder.Rules
+    {
+        get => Rules;
+        set => Rules = value;
+    }
+
+    IReadOnlyList<string> IRuleHolder.RuleToolNames =>
+        [.. (Tools ?? []).Where(tool => tool.Grant != "off").Select(tool => tool.Name).Order(StringComparer.Ordinal)];
+
+    string IRuleHolder.RepliesOf => Saved?.Name ?? "This bot";
+
+    void IRuleHolder.OfferRuleUndo(BotRuleResponse rule) => OfferRuleUndo(rule);
+
+    Task<BotRuleResponse> IRuleHolder.CreateRule(BotRuleBody body) => api.CreateBotRule(SpaceId, BotId, body);
+
+    Task<BotRuleResponse> IRuleHolder.UpdateRule(Guid ruleId, BotRuleBody body) => api.UpdateBotRule(SpaceId, BotId, ruleId, body);
+
+    Task IRuleHolder.RemoveRule(Guid ruleId) => api.RemoveBotRule(SpaceId, BotId, ruleId);
+
+    Task<SentenceReading> IRuleHolder.ReadRuleSentence(string sentence) => api.ReadBotRuleSentence(SpaceId, BotId, sentence);
+
+    Task<TryRulesResponse> IRuleHolder.TryRules(TryRulesRequest sample) => api.TryBotRules(SpaceId, BotId, sample);
+
+    Task<BotRuleResponse> IRuleHolder.SetRuleForBot(Guid ruleId, bool switchedOn) => api.SetSpaceRuleForBot(SpaceId, BotId, ruleId, switchedOn);
 
     #endregion
 

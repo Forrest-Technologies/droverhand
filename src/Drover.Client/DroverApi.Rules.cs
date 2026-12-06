@@ -28,6 +28,10 @@ public sealed partial class DroverApi
     public Task<List<BotRuleResponse>> ListSpaceRules(Guid spaceId, CancellationToken cancellationToken = default) =>
         Get<List<BotRuleResponse>>($"{Space(spaceId)}/rules", cancellationToken);
 
+    /// <summary>What a rule for all bots may use on this server.</summary>
+    public Task<BotRuleOptions> GetSpaceRuleOptions(Guid spaceId, CancellationToken cancellationToken = default) =>
+        Get<BotRuleOptions>($"{Space(spaceId)}/rules/options", cancellationToken);
+
     public Task<BotRuleResponse> CreateSpaceRule(Guid spaceId, BotRuleBody rule, CancellationToken cancellationToken = default) =>
         Post<BotRuleResponse>($"{Space(spaceId)}/rules", rule, cancellationToken);
 

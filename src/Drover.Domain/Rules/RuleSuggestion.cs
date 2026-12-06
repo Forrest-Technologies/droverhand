@@ -75,6 +75,9 @@ public sealed class RuleSuggestion : ISpaceOwned, IAudienceScoped
     /// <summary>The rule the suggestion became, once the person said yes. Not a foreign key: the rule may be removed while this row keeps the fact.</summary>
     public Guid? RuleId { get; set; }
 
+    /// <summary>Whether the yes added the rule for every bot in the space instead of the bot it was made for.</summary>
+    public bool ForAllBots { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public DateTimeOffset? DecidedAt { get; set; }

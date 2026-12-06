@@ -46,6 +46,18 @@ public sealed class SpaceRulesApiTests(PostgresServer postgres) : ServerTestBase
     }
 
     [Fact]
+    public async Task The_rules_screen_is_told_whether_written_patterns_are_allowed_and_offers_no_sentence_rules()
+    {
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice.Email, alice.Password);
+
+        var options = await Send<BotRuleOptions>(client.Get($"{Space(alice.SpaceId)}/rules/options"), HttpStatusCode.OK);
+
+        options.WrittenPatterns.Should().BeFalse("the self-hosted preset does not run patterns a person writes");
+        options.SentenceRules.Should().Be(SentenceRuleOffer.TurnedOff, "a rule for all bots is not written as a sentence yet");
+    }
+
+    [Fact]
     public async Task A_bots_rule_list_shows_the_rules_for_all_bots_first_and_cannot_change_them()
     {
         var alice = await SeedPerson("alice");
@@ -115,6 +127,7 @@ public sealed class SpaceRulesApiTests(PostgresServer postgres) : ServerTestBase
         var rule = await Send<BotRuleResponse>(asOwner.Post(rules, AskBeforeWrites()), HttpStatusCode.Created);
 
         (await asMember.Get(rules)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await asMember.Get($"{rules}/options")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await asMember.Post(rules, NoKeys())).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await asMember.Put($"{rules}/{rule.Id}", AskBeforeWrites() with { Enabled = false })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await asMember.Delete($"{rules}/{rule.Id}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);

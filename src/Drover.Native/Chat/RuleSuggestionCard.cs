@@ -2,7 +2,8 @@ namespace Drover.Native.Chat;
 
 /// <summary>
 /// The card DroverHand shows under a person's own message when it offers to keep a sentence as a rule. It stands
-/// outside any bot bubble. While it waits, No then Yes. After a press it is one line where it stood.
+/// outside any bot bubble. While it waits, a choice of this bot or all bots, then No and Yes. After a press it is one
+/// line where it stood.
 /// </summary>
 public sealed class RuleSuggestionCard : Grid
 {
@@ -23,6 +24,10 @@ public sealed class RuleSuggestionCard : Grid
         Orientation = Orientation.Horizontal,
         Spacing = Tokens.Number("DvSpace2"),
     };
+
+    private readonly SegmentedControl forWhom = new() { Label = RuleSuggestionCardViewModel.ForLabel };
+
+    private bool drawing;
 
     private readonly Button no = new() { Content = "No", Kind = ButtonKind.Quiet };
 
@@ -73,6 +78,14 @@ public sealed class RuleSuggestionCard : Grid
         AutomationProperties.SetLiveSetting(line, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(stopped, AutomationLiveSetting.Polite);
 
+        AutomationProperties.SetAutomationId(forWhom, "RuleSuggestionFor");
+        forWhom.RegisterPropertyChangedCallback(SegmentedControl.ValueProperty, (_, _) =>
+        {
+            if (!drawing && forWhom.Value is { } value)
+            {
+                model?.ChooseFor(value);
+            }
+        });
         no.Click += async (_, _) => await Press(static card => card.No());
         yes.Click += async (_, _) => await Press(static card => card.Yes());
         addAfter.Click += async (_, _) => await Press(static card => card.AddAfterAll());
@@ -80,6 +93,7 @@ public sealed class RuleSuggestionCard : Grid
 
         waiting.Children.Add(sentence);
         waiting.Children.Add(caption);
+        waiting.Children.Add(forWhom);
         waiting.Children.Add(problem);
         frame.Body.Content = waiting;
         actions.Children.Add(no);
@@ -217,6 +231,15 @@ public sealed class RuleSuggestionCard : Grid
             problem.Visibility = Shown(model.Problem is not null);
             yes.Kind = model.YesIsPrimary ? ButtonKind.Primary : ButtonKind.Quiet;
             yes.IsEnabled = no.IsEnabled = model.ButtonsEnabled;
+            drawing = true;
+            if (!ReferenceEquals(forWhom.Options, model.ForChoices))
+            {
+                forWhom.Options = model.ForChoices;
+            }
+
+            forWhom.Value = model.ForChoice;
+            forWhom.Disabled = !model.ButtonsEnabled;
+            drawing = false;
         }
         else
         {

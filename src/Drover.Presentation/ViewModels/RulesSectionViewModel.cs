@@ -1,7 +1,10 @@
 namespace Drover.Presentation.ViewModels;
 
-/// <summary>The Rules section of the bot editor: limits a person writes as "when, if, then" and the server enforces.</summary>
-public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi api, SessionState session, ILogger logger)
+/// <summary>
+/// Rules a person writes as "when, if, then" and the server enforces: a bot's, in the bot editor's Rules section, or
+/// the space's rules for all bots, on the Rules screen. The holder says whose they are and carries every change.
+/// </summary>
+public sealed class RulesSectionViewModel(IRuleHolder holder, SessionState session, ILogger logger)
 {
     #region Private Fields
 
@@ -31,6 +34,9 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     public static string InheritedName => "Rules this bot inherits";
 
     public static string OwnName => "Rules";
+
+    /// <summary>The title over the rules a person changes here: a bot's own, or the space's for all bots.</summary>
+    public string OwnTitle => ForAllBots ? "Rules for all bots" : OwnName;
 
     public static string SwitchLabel => "On";
 
@@ -132,9 +138,9 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     {
         get
         {
-            if (!ReferenceEquals(offered, editor.ExtensionStarters))
+            if (!ReferenceEquals(offered, holder.ExtensionStarters))
             {
-                offered = editor.ExtensionStarters;
+                offered = holder.ExtensionStarters;
                 all = [.. starters, .. offered];
             }
 
@@ -142,9 +148,9 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         }
     }
 
-    public bool Loading => editor.Rules is null;
+    public bool Loading => holder.Rules is null;
 
-    public bool WrittenPatterns => editor.WrittenPatterns;
+    public bool WrittenPatterns => holder.WrittenPatterns;
 
     /// <summary>Owners and admins write rules. Everyone else reads them.</summary>
     public bool CanChange => session.Space?.Role is "owner" or "admin";
@@ -161,11 +167,14 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     /// <summary>Suggesting rules from what a person says waits until that route exists, so no switch is shown.</summary>
     public bool SuggestShown => false;
 
-    public bool SentenceFieldShown => CanChange && editor.SentenceRules == SentenceRuleOffer.Available && Draft is null && SentenceDraft is null;
+    /// <summary>Whether these are the space's rules for all bots, which show a lock and no bot's tools.</summary>
+    public bool ForAllBots => holder.ForAllBots;
 
-    public bool ConnectModelShown => CanChange && editor.SentenceRules == SentenceRuleOffer.NoDecisionModel && Draft is null && SentenceDraft is null;
+    public bool SentenceFieldShown => !ForAllBots && CanChange && holder.SentenceRules == SentenceRuleOffer.Available && Draft is null && SentenceDraft is null;
 
-    public bool SentenceOffShown => CanChange && editor.SentenceRules == SentenceRuleOffer.TurnedOff && Draft is null && SentenceDraft is null;
+    public bool ConnectModelShown => !ForAllBots && CanChange && holder.SentenceRules == SentenceRuleOffer.NoDecisionModel && Draft is null && SentenceDraft is null;
+
+    public bool SentenceOffShown => !ForAllBots && CanChange && holder.SentenceRules == SentenceRuleOffer.TurnedOff && Draft is null && SentenceDraft is null;
 
     public string SentencePreview => SentenceDraft is null
         ? string.Empty
@@ -175,9 +184,9 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
 
     public bool ChosenToolsShown => AppliesShown && SentenceDraft!.Applies == RuleWords.AppliesChosen;
 
-    public IReadOnlyList<BotRuleResponse> Inherited => [.. editor.Rules!.Where(rule => rule.Inherited)];
+    public IReadOnlyList<BotRuleResponse> Inherited => [.. holder.Rules!.Where(rule => rule.Inherited)];
 
-    public IReadOnlyList<BotRuleResponse> Own => [.. editor.Rules!.Where(rule => !rule.Inherited)];
+    public IReadOnlyList<BotRuleResponse> Own => [.. holder.Rules!.Where(rule => !rule.Inherited)];
 
     /// <summary>The rule being written or changed, or null while none is.</summary>
     public RuleDraft? Draft { get; private set; }
@@ -217,13 +226,12 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     public string Preview => RuleWords.Sentence(Draft!.Checkpoint, Draft.Effect, Draft.ToBody().Conditions!);
 
     /// <summary>The trial is offered once there is a rule to try, or one being written. A member reads rules and does not try them.</summary>
-    public bool TryShown => CanChange && (editor.Rules!.Count > 0 || Draft is not null || SentenceDraft is not null);
+    public bool TryShown => !ForAllBots && CanChange && (holder.Rules!.Count > 0 || Draft is not null || SentenceDraft is not null);
 
     public string TryHint =>
         $"The server checks a sample against these rules, the way a run would. Nothing is run or saved.{(SentenceDraft is not null || (Draft is not null && EditedId is null) ? " The rule being written is tried too." : null)}";
 
-    public IReadOnlyList<string> ToolNames =>
-        [.. (editor.Tools ?? []).Where(tool => tool.Grant != "off").Select(tool => tool.Name).Order(StringComparer.Ordinal)];
+    public IReadOnlyList<string> ToolNames => holder.RuleToolNames;
 
     public bool TryOnTool => TryCheckpoint is RuleWords.BeforeTool or RuleWords.AfterTool;
 
@@ -245,13 +253,25 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     #region Public Methods
 
     /// <summary>
-    /// An inherited rule's name with where it is changed: on the bot above it came from, or in Settings for a rule
+    /// An inherited rule's name with where it is changed: on the bot above it came from, or on the Rules screen for a rule
     /// for all bots. A rule for all bots switched off for this bot says so.
     /// </summary>
     public static string InheritedLine(BotRuleResponse rule) =>
         rule.AllBots
-            ? $"{rule.Name} · for all bots, changed in Settings{(!rule.Enabled ? " · off" : rule.OffHere ? " · off for this bot" : null)}"
+            ? $"{rule.Name} · for all bots, changed on the Rules screen{(!rule.Enabled ? " · off" : rule.OffHere ? " · off for this bot" : null)}"
             : $"{rule.Name} · from {rule.BotName}, changed there{(rule.Enabled ? null : " · off")}";
+
+    /// <summary>What a rule for all bots says about itself on the Rules screen: whether it is locked, and how many bots it is off for.</summary>
+    // The lock has its own switch beside the rule, so only how many bots a rule is off for is said as a badge.
+    public static IReadOnlyList<string> SpaceBadges(BotRuleResponse rule) =>
+        rule.OffFor.Count switch { 0 => [], 1 => ["Off for 1 bot"], var count => [$"Off for {count} bots"] };
+
+    /// <summary>Whether a person can switch this inherited rule for all bots off for this bot, here.</summary>
+    public bool CanSwitchForBot(BotRuleResponse rule) => !ForAllBots && CanChange && rule.AllBots && !rule.Locked && rule.Enabled;
+
+    public static string ForBotSwitchLabel => "On for this bot";
+
+    public static string LockSwitchLabel => "Locked";
 
     public static string ChangeLabel(BotRuleResponse rule) => $"Change the rule {rule.Name}";
 
@@ -276,7 +296,10 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     /// <summary>The kinds a condition may be. A rule that already has a written pattern keeps showing it, so opening the rule does not change it unseen.</summary>
     public IReadOnlyList<RuleChoice> ConditionChoices(ConditionDraft condition)
     {
-        var choices = RuleWords.Conditions(Draft!.Checkpoint, WrittenPatterns || condition.Kind is "text_matches");
+        // A rule for all bots names no one bot's tools; it can still name a kind of tool.
+        var choices = RuleWords.Conditions(Draft!.Checkpoint, WrittenPatterns || condition.Kind is "text_matches")
+            .Where(choice => !ForAllBots || choice.Value != "tool_is" || condition.Kind == "tool_is")
+            .ToList();
         return condition.Kind == "judged" ? [new RuleChoice("judged", "The sentence"), .. choices] : choices;
     }
 
@@ -290,7 +313,7 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         SentenceDraft = null;
         ReadingNote = null;
         Problem = null;
-        editor.Notify();
+        holder.Notify();
     }
 
     public async Task AddSentence()
@@ -304,18 +327,18 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         if (text.Length == 0 || text.Length > MaxSentenceLength || text.Any(char.IsControl))
         {
             Problem = SentenceLineProblem;
-            editor.Notify();
+            holder.Notify();
             return;
         }
 
         var readingId = sentenceReading;
         Busy = true;
         Problem = null;
-        editor.Notify();
+        holder.Notify();
 
         try
         {
-            var reading = await api.ReadBotRuleSentence(editor.SpaceId, editor.BotId, text);
+            var reading = await holder.ReadRuleSentence(text);
             if (readingId != sentenceReading)
             {
                 return;
@@ -341,7 +364,7 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
             if (readingId == sentenceReading)
             {
                 Busy = false;
-                editor.Notify();
+                holder.Notify();
             }
         }
     }
@@ -356,20 +379,20 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
             draft.Effect = "block";
         }
 
-        editor.Notify();
+        holder.Notify();
     }
 
     public void ChooseSentenceThen(string effect)
     {
         var draft = SentenceDraft!;
         draft.Effect = draft.Checkpoint == RuleWords.BeforeReply && effect == "ask" ? "block" : effect;
-        editor.Notify();
+        holder.Notify();
     }
 
     public void ChooseSentenceApplies(string applies)
     {
         SentenceDraft!.Applies = applies;
-        editor.Notify();
+        holder.Notify();
     }
 
     public void CancelSentence()
@@ -377,7 +400,7 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         SentenceDraft = null;
         ReadingNote = null;
         Problem = null;
-        editor.Notify();
+        holder.Notify();
     }
 
     public void Edit(BotRuleResponse rule)
@@ -387,38 +410,38 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         SentenceDraft = null;
         ReadingNote = null;
         Problem = null;
-        editor.Notify();
+        holder.Notify();
     }
 
     public void CancelDraft()
     {
         Draft = null;
-        editor.Notify();
+        holder.Notify();
     }
 
     public void MoveTo(string checkpoint)
     {
         Draft!.MoveTo(checkpoint);
-        editor.Notify();
+        holder.Notify();
     }
 
     public void AddCondition()
     {
         Draft!.Conditions.Add(new ConditionDraft { TimeZone = TimeZone });
-        editor.Notify();
+        holder.Notify();
     }
 
     public void RemoveCondition(ConditionDraft condition)
     {
         Draft!.Conditions.Remove(condition);
-        editor.Notify();
+        holder.Notify();
     }
 
     /// <summary>Changes a part of the rule being written, as a field does.</summary>
     public void Change(Action change)
     {
         change();
-        editor.Notify();
+        holder.Notify();
     }
 
     public void Check(HashSet<string> chosen, string value, bool on)
@@ -432,13 +455,13 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
             chosen.Remove(value);
         }
 
-        editor.Notify();
+        holder.Notify();
     }
 
     public void ChooseTryTool(string tool)
     {
         tryTool = tool;
-        editor.Notify();
+        holder.Notify();
     }
 
     /// <summary>Where the focus should move now, once: the add button when a row went away.</summary>
@@ -457,8 +480,8 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     public void PutBack(BotRuleResponse saved)
     {
         Announcement = PutBackAnnouncement(saved);
-        editor.Rules = With(editor.Rules ?? [], saved);
-        editor.Notify();
+        holder.Rules = With(holder.Rules ?? [], saved);
+        holder.Notify();
     }
 
     public Task Save()
@@ -468,23 +491,23 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
             if (!JudgedConfidenceHolds(writing))
             {
                 Problem = HowSureProblem;
-                editor.Notify();
+                holder.Notify();
                 return Task.CompletedTask;
             }
 
             var body = writing.ToBody();
             var tell = FirstReply(body);
-            var whole = RepliesWhole(editor.Saved?.Name ?? "This bot");
+            var whole = RepliesWhole(holder.RepliesOf);
             return Send(async () =>
             {
-                var saved = EditedId is { } id ? await api.UpdateBotRule(editor.SpaceId, editor.BotId, id, body) : await api.CreateBotRule(editor.SpaceId, editor.BotId, body);
+                var saved = EditedId is { } id ? await holder.UpdateRule(id, Kept(id, body)) : await holder.CreateRule(body);
                 var said = Said($"Rule saved. {RuleWords.Sentence(saved)}", saved);
                 Announcement = tell ? $"{said} {whole}" : said;
                 ReplyNote = tell ? whole : null;
                 SentenceDraft = null;
                 ReadingNote = null;
                 sentence = string.Empty;
-                return With(editor.Rules!, saved);
+                return With(holder.Rules!, saved);
             });
         }
 
@@ -492,30 +515,30 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         if (!JudgedConfidenceHolds(hardDraft))
         {
             Problem = HowSureProblem;
-            editor.Notify();
+            holder.Notify();
             return Task.CompletedTask;
         }
 
         var hard = hardDraft.ToBody();
         return Send(async () =>
         {
-            var saved = EditedId is { } id ? await api.UpdateBotRule(editor.SpaceId, editor.BotId, id, hard) : await api.CreateBotRule(editor.SpaceId, editor.BotId, hard);
+            var saved = EditedId is { } id ? await holder.UpdateRule(id, Kept(id, hard)) : await holder.CreateRule(hard);
             Announcement = Said($"Rule saved. {RuleWords.Sentence(saved)}", saved);
             ReplyNote = null;
             Draft = null;
-            return With(editor.Rules!, saved);
+            return With(holder.Rules!, saved);
         });
     }
 
     public Task AddStarter(RuleStarter starter) =>
         Send(async () =>
         {
-            var rules = editor.Rules!;
+            var rules = holder.Rules!;
             List<string> sentences = [];
 
             foreach (var body in starter.Rules)
             {
-                var saved = await api.CreateBotRule(editor.SpaceId, editor.BotId, body);
+                var saved = await holder.CreateRule(body);
                 rules = With(rules, saved);
                 sentences.Add(RuleWords.Sentence(saved));
             }
@@ -527,17 +550,37 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     public Task SwitchRule(BotRuleResponse rule, bool on) =>
         Send(async () =>
         {
-            var saved = await api.UpdateBotRule(editor.SpaceId, editor.BotId, rule.Id, new BotRuleBody(rule.Name, on, rule.Checkpoint, rule.Effect, rule.Conditions));
+            var saved = await holder.UpdateRule(rule.Id, new BotRuleBody(rule.Name, on, rule.Checkpoint, rule.Effect, rule.Conditions) { Locked = rule.Locked });
             Announcement = Said($"Rule {(on ? "on" : "off")}. {RuleWords.Sentence(saved)}", saved);
-            return With(editor.Rules!, saved);
+            return With(holder.Rules!, saved);
+        });
+
+    /// <summary>Switches an inherited rule for all bots on or off for this bot. A locked rule is refused by the server.</summary>
+    public Task SwitchForBot(BotRuleResponse rule, bool on) =>
+        Send(async () =>
+        {
+            var saved = await holder.SetRuleForBot(rule.Id, on);
+            Announcement = $"{(on ? "Rule on for this bot." : "Rule off for this bot.")} {RuleWords.Sentence(saved)}";
+            return With(holder.Rules!, saved);
+        });
+
+    /// <summary>Locks or unlocks a rule for all bots. Locking switches it back on for every bot it was off for.</summary>
+    public Task SwitchLock(BotRuleResponse rule, bool locked) =>
+        Send(async () =>
+        {
+            var saved = await holder.UpdateRule(rule.Id, new BotRuleBody(rule.Name, rule.Enabled, rule.Checkpoint, rule.Effect, rule.Conditions) { Locked = locked });
+            Announcement = locked
+                ? $"Rule locked. No bot can have it switched off. {RuleWords.Sentence(saved)}"
+                : $"Rule unlocked. A person can switch it off for one bot. {RuleWords.Sentence(saved)}";
+            return With(holder.Rules!, saved);
         });
 
     public Task Remove(BotRuleResponse rule) =>
         Send(async () =>
         {
-            await api.RemoveBotRule(editor.SpaceId, editor.BotId, rule.Id);
+            await holder.RemoveRule(rule.Id);
             Announcement = RemovedAnnouncement(rule);
-            editor.OfferRuleUndo(rule);
+            holder.OfferRuleUndo(rule);
             focus = RuleFocus.Add;
 
             if (EditedId == rule.Id)
@@ -547,7 +590,7 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
                 ReadingNote = null;
             }
 
-            return [.. editor.Rules!.Where(other => other.Id != rule.Id)];
+            return [.. holder.Rules!.Where(other => other.Id != rule.Id)];
         });
 
     public async Task Try()
@@ -557,14 +600,14 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         {
             TryProblem = HowSureProblem;
             Trial = null;
-            editor.Notify();
+            holder.Notify();
             return;
         }
 
         Trying = true;
         TryProblem = null;
         Trial = null;
-        editor.Notify();
+        holder.Notify();
 
         try
         {
@@ -575,7 +618,7 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
                 TryOnTool ? TrySample : null,
                 TryOnTool ? null : TrySample,
                 SentenceDraft is not null ? SentenceDraft.ToBody() : Draft is not null && EditedId is null ? Draft.ToBody() : null);
-            Trial = await api.TryBotRules(editor.SpaceId, editor.BotId, sample);
+            Trial = await holder.TryRules(sample);
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
@@ -585,7 +628,7 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         finally
         {
             Trying = false;
-            editor.Notify();
+            holder.Notify();
         }
     }
 
@@ -607,7 +650,11 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
     private bool FirstReply(BotRuleBody body) =>
         body.Checkpoint == RuleWords.BeforeReply
         && body.Conditions?.Any(condition => condition.Kind == "judged") == true
-        && !(editor.Rules ?? []).Any(rule => rule.Id != EditedId && rule.Enabled && rule.Checkpoint == RuleWords.BeforeReply);
+        && !(holder.Rules ?? []).Any(rule => rule.Id != EditedId && rule.Enabled && rule.Checkpoint == RuleWords.BeforeReply);
+
+    // A changed rule keeps its lock: the form does not show one, and the lock is changed on its own switch.
+    private BotRuleBody Kept(Guid id, BotRuleBody body) =>
+        body with { Locked = holder.Rules?.FirstOrDefault(rule => rule.Id == id)?.Locked ?? false };
 
     // A sentence keeps how sure on the draft. The condition editor keeps it on each judged condition.
     private bool JudgedConfidenceHolds(RuleDraft draft) =>
@@ -627,11 +674,11 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         Busy = true;
         Problem = null;
         ReplyNote = null;
-        editor.Notify();
+        holder.Notify();
 
         try
         {
-            editor.Rules = await change();
+            holder.Rules = await change();
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
@@ -641,7 +688,7 @@ public sealed class RulesSectionViewModel(BotEditorViewModel editor, DroverApi a
         finally
         {
             Busy = false;
-            editor.Notify();
+            holder.Notify();
         }
     }
 
