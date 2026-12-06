@@ -25,7 +25,7 @@ public sealed record ScheduleView(BotSchedule Schedule, RunGlance? LastRun);
 /// <summary>
 /// A bot's schedules. They are checked and stored here, with the next time each is due; <see cref="ScheduleFiring"/>
 /// sends one when that time comes. A schedule is checked against the deployment's rules on the shortest time between
-/// two runs and the most schedules a space may hold.
+/// two runs of one bot, across its routines that are on, and the most schedules a bot and a space may hold.
 /// </summary>
 public sealed class ScheduleService(
     BotRepository bots,
@@ -38,8 +38,6 @@ public sealed class ScheduleService(
     ILogger<ScheduleService> logger)
 {
     #region Private Fields
-
-    private const int MaxSchedulesPerBot = 20;
 
     private const int MaxPromptLength = 8_000;
 
@@ -82,15 +80,16 @@ public sealed class ScheduleService(
             : null;
 
     /// <summary>
-    /// Checks a time as saving it would: the sentence a save would refuse it with, or its next three times in UTC.
-    /// Lets the editor explain an expression it cannot put in words before anything is saved.
+    /// Checks a time as saving it on would: the sentence a save would refuse it with, or its next three times in UTC.
+    /// Lets the editor explain an expression it cannot put in words before anything is saved. The time is compared
+    /// with the bot's other routines that are on, leaving out <paramref name="scheduleId"/>, the one being edited.
     /// </summary>
-    public ScheduleCheck Check(string cron, string timeZone)
+    public async Task<ScheduleCheck> Check(Guid botId, string cron, string timeZone, Guid? scheduleId, CancellationToken cancellationToken)
     {
         var edit = new ScheduleEdit(cron, timeZone, string.Empty, ScheduleThreadMode.SameThread, true);
         var now = time.GetUtcNow();
 
-        if ((FindTimeProblem(edit, now) ?? FindIntervalProblem(edit)) is { } problem)
+        if ((FindTimeProblem(edit, now) ?? await FindIntervalProblem(botId, scheduleId, edit, cancellationToken)) is { } problem)
         {
             return new ScheduleCheck(problem, []);
         }
@@ -119,7 +118,7 @@ public sealed class ScheduleService(
             return ScheduleChange.NotFound;
         }
 
-        if (FindProblem(edit) is { } problem)
+        if (await FindProblem(botId, null, edit, cancellationToken) is { } problem)
         {
             return new ScheduleChange(null, problem);
         }
@@ -132,9 +131,11 @@ public sealed class ScheduleService(
             return new ScheduleChange(null, $"A space on this server holds at most {maxPerSpace} schedules. Remove one first.");
         }
 
-        if ((await schedules.ListSchedules(botId, cancellationToken)).Count >= MaxSchedulesPerBot)
+        var maxPerBot = deployment.Value.Rules.MaxSchedulesPerBot;
+
+        if ((await schedules.ListSchedules(botId, cancellationToken)).Count >= maxPerBot)
         {
-            return new ScheduleChange(null, $"A bot has at most {MaxSchedulesPerBot} schedules. Remove one first.");
+            return new ScheduleChange(null, $"A bot has at most {maxPerBot} schedules. Remove one first.");
         }
 
         var schedule = new BotSchedule
@@ -178,7 +179,7 @@ public sealed class ScheduleService(
             return turnedOff.Schedule is { } kept ? await WithLastRun(kept, cancellationToken) : turnedOff;
         }
 
-        if (FindProblem(edit) is { } problem)
+        if (await FindProblem(botId, scheduleId, edit, cancellationToken) is { } problem)
         {
             return new ScheduleChange(null, problem);
         }
@@ -195,6 +196,42 @@ public sealed class ScheduleService(
         if (audit.Record(actor, "bot.schedule_changed", AuditTargets.Bot, botId, before, Snapshot(schedule), About(schedule)))
         {
             logger.LogInformation("Schedule {ScheduleId} of bot {BotId} changed", schedule.Id, botId);
+        }
+
+        return await WithLastRun(schedule, cancellationToken);
+    }
+
+    /// <summary>
+    /// The routines that run as <paramref name="userId"/>, across the space's bots, leaving out those of removed bots,
+    /// each with how its last run is going. Any member may list their own, whatever their role, since a routine keeps
+    /// running as the person who made it. The list is not capped: the per-bot rule may be set to no limit.
+    /// </summary>
+    public async Task<List<ScheduleView>> ListMine(Guid userId, CancellationToken cancellationToken)
+    {
+        var found = await schedules.ListSchedulesOwnedBy(userId, cancellationToken);
+        var glances = await runs.ListVisibleGlances([.. found.Select(schedule => schedule.LastRunId).OfType<Guid>()], cancellationToken);
+        return [.. found.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
+    }
+
+    /// <summary>
+    /// Turns off a routine that runs as <paramref name="userId"/>, whatever their role. Someone else's routine, or one
+    /// of a removed bot, is not found, so a member does not learn it exists. Changing or turning one back on stays with
+    /// owners and admins.
+    /// </summary>
+    public async Task<ScheduleChange> TurnOffMine(Guid scheduleId, Guid userId, CancellationToken cancellationToken)
+    {
+        if (await schedules.GetOwnedScheduleForUpdate(userId, scheduleId, cancellationToken) is not { } schedule)
+        {
+            return ScheduleChange.NotFound;
+        }
+
+        if (schedule.Enabled)
+        {
+            var before = Snapshot(schedule);
+            schedule.Enabled = false;
+            schedule.NextRunAt = null;
+            audit.Record(userId, "bot.schedule_changed", AuditTargets.Bot, schedule.BotId, before, Snapshot(schedule), About(schedule));
+            logger.LogInformation("Schedule {ScheduleId} of bot {BotId} turned off by its owner", schedule.Id, schedule.BotId);
         }
 
         return await WithLastRun(schedule, cancellationToken);
@@ -281,7 +318,8 @@ public sealed class ScheduleService(
 
     private static JsonObject About(BotSchedule schedule) => new() { ["schedule_id"] = schedule.Id };
 
-    private string? FindProblem(ScheduleEdit edit) => FindWritingProblem(edit, time.GetUtcNow()) ?? FindIntervalProblem(edit);
+    private async Task<string?> FindProblem(Guid botId, Guid? scheduleId, ScheduleEdit edit, CancellationToken cancellationToken) =>
+        FindWritingProblem(edit, time.GetUtcNow()) ?? await FindIntervalProblem(botId, scheduleId, edit, cancellationToken);
 
     private static string? FindTimeProblem(ScheduleEdit edit, DateTimeOffset now)
     {
@@ -317,34 +355,133 @@ public sealed class ScheduleService(
     }
 
     /// <summary>
-    /// Says so when two of the schedule's times in the coming year are closer together than the deployment allows. A
-    /// floor of one minute or less allows every schedule, since cron has nothing finer.
+    /// Says so when a routine saved on would run the bot more often than the deployment allows: two of its own times in
+    /// the coming year closer together than the floor, or one of them that close to a time of the bot's other routines
+    /// that are on (<paramref name="scheduleId"/>, the one being edited, left out). A routine saved off is not checked;
+    /// turning it on is a save and is. A floor of one minute or less allows every schedule, since cron has nothing finer.
+    /// Pairs among the other routines alone are not this save's to refuse: they were saved before the rule held them.
     /// </summary>
-    private string? FindIntervalProblem(ScheduleEdit edit)
+    private async Task<string?> FindIntervalProblem(Guid botId, Guid? scheduleId, ScheduleEdit edit, CancellationToken cancellationToken)
     {
         var minutes = deployment.Value.Rules.MinScheduleIntervalMinutes;
 
-        if (minutes <= 1)
+        if (minutes <= 1 || !edit.Enabled)
         {
             return null;
         }
 
+        var floor = TimeSpan.FromMinutes(minutes);
         var from = time.GetUtcNow();
-        var times = CronExpression.Parse(edit.Cron.Trim(), CronFormat.Standard)
-            .GetOccurrences(from, from + gapSearch, TimeZoneInfo.FindSystemTimeZoneById(edit.TimeZone.Trim()));
+        var expression = CronExpression.Parse(edit.Cron.Trim(), CronFormat.Standard);
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(edit.TimeZone.Trim());
+
+        if (RepeatsWithin(expression.GetOccurrences(from, from + gapSearch, zone), floor))
+        {
+            return $"Schedules on this server run at most once every {minutes} minutes. Choose a time that repeats less often.";
+        }
+
+        var others = (await schedules.ListSchedules(botId, cancellationToken))
+            .Where(other => other.Enabled && other.Id != scheduleId)
+            .Select(other => TimesOf(other, from))
+            .OfType<IEnumerable<DateTimeOffset>>()
+            .ToList();
+
+        return others.Count > 0 && ComesWithin(expression.GetOccurrences(from, from + gapSearch, zone), others, floor)
+            ? $"With this bot's other routines it would run more often than once every {minutes} minutes, which this server does not allow. Choose a time further from the others."
+            : null;
+    }
+
+    /// <summary>The coming year's times of a stored routine, or null when its time or zone cannot be read here.</summary>
+    private static IEnumerable<DateTimeOffset>? TimesOf(BotSchedule schedule, DateTimeOffset from) =>
+        CronExpression.TryParse(schedule.Cron, CronFormat.Standard, out var expression)
+        && TimeZoneInfo.TryFindSystemTimeZoneById(schedule.TimeZone, out var zone)
+            ? expression.GetOccurrences(from, from + gapSearch, zone)
+            : null;
+
+    private static bool RepeatsWithin(IEnumerable<DateTimeOffset> times, TimeSpan floor)
+    {
         DateTimeOffset? previous = null;
 
         foreach (var next in times)
         {
-            if (previous is { } last && next - last < TimeSpan.FromMinutes(minutes))
+            if (previous is { } last && next - last < floor)
             {
-                return $"Schedules on this server run at most once every {minutes} minutes. Choose a time that repeats less often.";
+                return true;
             }
 
             previous = next;
         }
 
-        return null;
+        return false;
+    }
+
+    /// <summary>
+    /// Whether one of <paramref name="own"/> times comes within <paramref name="floor"/> of a time of
+    /// <paramref name="others"/>. Every sequence is in order, so they are walked together, one time at a time, and the
+    /// walk stops at the first pair too close, or once the own times are spent and nothing after them can be.
+    /// </summary>
+    private static bool ComesWithin(IEnumerable<DateTimeOffset> own, IReadOnlyList<IEnumerable<DateTimeOffset>> others, TimeSpan floor)
+    {
+        PriorityQueue<(IEnumerator<DateTimeOffset> Times, bool Own), DateTimeOffset> queue = new();
+        List<IEnumerator<DateTimeOffset>> opened = [];
+
+        try
+        {
+            foreach (var (times, isOwn) in others.Select(times => (times, false)).Prepend((own, true)))
+            {
+                var walk = times.GetEnumerator();
+                opened.Add(walk);
+
+                if (walk.MoveNext())
+                {
+                    queue.Enqueue((walk, isOwn), walk.Current);
+                }
+            }
+
+            var ownLeft = queue.UnorderedItems.Any(entry => entry.Element.Own);
+            DateTimeOffset? lastOwn = null;
+            DateTimeOffset? lastOther = null;
+
+            while (queue.TryDequeue(out var entry, out var at))
+            {
+                if (!ownLeft && (lastOwn is not { } ended || at - ended >= floor))
+                {
+                    return false;
+                }
+
+                if (entry.Own ? lastOther is { } other && at - other < floor : lastOwn is { } mine && at - mine < floor)
+                {
+                    return true;
+                }
+
+                if (entry.Own)
+                {
+                    lastOwn = at;
+                }
+                else
+                {
+                    lastOther = at;
+                }
+
+                if (entry.Times.MoveNext())
+                {
+                    queue.Enqueue(entry, entry.Times.Current);
+                }
+                else if (entry.Own)
+                {
+                    ownLeft = false;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            foreach (var walk in opened)
+            {
+                walk.Dispose();
+            }
+        }
     }
 
     private DateTimeOffset? NextRun(BotSchedule schedule) => NextOccurrence(schedule, time.GetUtcNow());

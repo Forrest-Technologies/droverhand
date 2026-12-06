@@ -13,6 +13,8 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
 
     private const string Prompt = "Brief me on what changed overnight.";
 
+    private const string WithTheOthers =
+        "With this bot's other routines it would run more often than once every 15 minutes, which this server does not allow. Choose a time further from the others.";
 
     #endregion
 
@@ -790,7 +792,7 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
 
         var created = await Create(world, host, cron);
         var changed = await Edit(world, host, world.UserId, existing.Id, new ScheduleEdit(cron, "UTC", Prompt, ScheduleThreadMode.SameThread, true));
-        var checkedTime = await AsPerson(world, host, world.UserId, services => Task.FromResult(services.GetRequiredService<ScheduleService>().Check(cron, "UTC")));
+        var checkedTime = await AsPerson(world, host, world.UserId, services => services.GetRequiredService<ScheduleService>().Check(world.BotId, cron, "UTC", null, RunWorld.Token));
 
         new[] { created.Problem, changed.Problem, checkedTime.Problem }.Should().OnlyContain(problem => problem == Sentence);
         created.Schedule.Should().BeNull();
@@ -806,7 +808,7 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
 
         var created = await Create(world, host, "0 0 29 2 *");
-        var checkedTime = await AsPerson(world, host, world.UserId, services => Task.FromResult(services.GetRequiredService<ScheduleService>().Check("0 0 29 2 *", "UTC")));
+        var checkedTime = await AsPerson(world, host, world.UserId, services => services.GetRequiredService<ScheduleService>().Check(world.BotId, "0 0 29 2 *", "UTC", null, RunWorld.Token));
 
         created.Problem.Should().BeNull();
         (created.Schedule!.NextRunAt!.Value.Month, created.Schedule.NextRunAt.Value.Day).Should().Be((2, 29));
@@ -983,7 +985,7 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         var twiceAtNine = await Create(world, host, "0,10 9 * * *");
         var quarterly = await Create(world, host, "*/15 * * * *");
         var checkedFirst = await AsPerson(world, host, world.UserId, services =>
-            Task.FromResult(services.GetRequiredService<ScheduleService>().Check("*/5 * * * *", "UTC")));
+            services.GetRequiredService<ScheduleService>().Check(world.BotId, "*/5 * * * *", "UTC", null, RunWorld.Token));
 
         checkedFirst.Should().Match<ScheduleCheck>(check => check.Problem == tooOften.Problem && check.Next.Count == 0,
             "checking a time before saving it refuses it with the sentence a save would");
@@ -1013,6 +1015,186 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
 
         third.Schedule.Should().BeNull();
         third.Problem.Should().Be("A space on this server holds at most 2 schedules. Remove one first.");
+    }
+
+    [Fact]
+    public async Task Two_routines_of_one_bot_closer_together_than_the_deployment_allows_are_refused_with_a_sentence()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = HostUnder(world, clock, DeploymentPolicy.Hosted);
+        var otherBot = await world.NewBotBeneath(null, "Other");
+        await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.NewThread);
+
+        var close = await Create(world, host, "5 9 * * *");
+        var onTheSameMinute = await Create(world, host, "0 9 * * 1");
+        var onAnotherBot = await CreateOn(world, host, otherBot, "5 9 * * *");
+        var farEnough = await Create(world, host, "15 9 * * *");
+
+        close.Should().Match<ScheduleChange>(change => change.Schedule == null && change.Problem == WithTheOthers);
+        onTheSameMinute.Problem.Should().Be(WithTheOthers, "two routines due at the same minute run the bot twice in it");
+        onAnotherBot.Problem.Should().BeNull("the shortest interval is counted per bot");
+        farEnough.Problem.Should().BeNull("fifteen minutes is what the hosted preset allows");
+        (await ListSchedules(world, host)).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_routine_that_breaks_the_interval_on_its_own_keeps_its_own_sentence_and_check_says_what_a_save_would()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = HostUnder(world, clock, DeploymentPolicy.Hosted);
+        var first = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.NewThread);
+
+        var alone = await Create(world, host, "*/5 * * * *");
+        var checkedClose = await Check(world, host, "5 9 * * *");
+        var checkedAsTheFirst = await Check(world, host, "5 9 * * *", first.Id);
+        var movedByItsOwner = await Edit(world, host, world.UserId, first.Id, new ScheduleEdit("5 9 * * *", "UTC", Prompt, ScheduleThreadMode.NewThread, true));
+
+        alone.Problem.Should().Be(
+            $"Schedules on this server run at most once every {DeploymentPolicy.HostedMinScheduleIntervalMinutes} minutes. Choose a time that repeats less often.");
+        checkedClose.Should().Match<ScheduleCheck>(check => check.Problem == WithTheOthers && check.Next.Count == 0);
+        checkedAsTheFirst.Problem.Should().BeNull("a routine being edited is not compared with its own old time");
+        checkedAsTheFirst.Next.Should().HaveCount(3);
+        movedByItsOwner.Problem.Should().BeNull("a routine is not compared with itself when it is saved");
+    }
+
+    [Fact]
+    public async Task A_routine_that_is_off_does_not_count_toward_the_interval()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = HostUnder(world, clock, DeploymentPolicy.Hosted);
+        var first = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.NewThread);
+        await Edit(world, host, world.UserId, first.Id, new ScheduleEdit("0 9 * * *", "UTC", Prompt, ScheduleThreadMode.NewThread, false));
+
+        var second = await Create(world, host, "5 9 * * *");
+        var savedOff = await AsPerson(world, host, world.UserId, services => services.GetRequiredService<ScheduleService>()
+            .Create(world.BotId, new ScheduleEdit("10 9 * * *", "UTC", Prompt, ScheduleThreadMode.NewThread, false), world.UserId, RunWorld.Token));
+
+        second.Problem.Should().BeNull("the first routine is off, so it never runs beside the second");
+        savedOff.Problem.Should().BeNull("a routine saved off is not checked until it is turned on");
+        savedOff.Schedule!.Should().Match<BotSchedule>(saved => !saved.Enabled && saved.NextRunAt == null);
+    }
+
+    [Fact]
+    public async Task Turning_a_routine_on_is_checked_against_the_bots_others()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = HostUnder(world, clock, DeploymentPolicy.Hosted);
+        var otherAdmin = await world.AddMember(MembershipRole.Admin);
+        var first = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.NewThread);
+        await Edit(world, host, world.UserId, first.Id, new ScheduleEdit("0 9 * * *", "UTC", Prompt, ScheduleThreadMode.NewThread, false));
+        var second = await AddSchedule(world, host, world.UserId, "5 9 * * *", ScheduleThreadMode.NewThread);
+
+        var turnedOn = await Edit(world, host, world.UserId, first.Id, new ScheduleEdit("0 9 * * *", "UTC", Prompt, ScheduleThreadMode.NewThread, true));
+        var stillOff = await ReadSchedule(world, first.Id);
+        var turnedOffByAnotherAdmin = await Edit(world, host, otherAdmin, second.Id, new ScheduleEdit("5 9 * * *", "UTC", Prompt, ScheduleThreadMode.NewThread, false));
+
+        turnedOn.Should().Match<ScheduleChange>(change => change.Schedule == null && change.Problem == WithTheOthers);
+        stillOff.Should().Match<BotSchedule>(row => !row.Enabled && row.NextRunAt == null);
+        turnedOffByAnotherAdmin.Problem.Should().BeNull("turning a routine off is never refused");
+        (await ReadSchedule(world, second.Id)).Enabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Under_a_floor_of_one_minute_no_combination_of_routines_is_refused()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = HostUnder(world, clock, DeploymentPolicy.SelfHosted);
+
+        var changes = new[]
+        {
+            await Create(world, host, "* * * * *"),
+            await Create(world, host, "* * * * *"),
+            await Create(world, host, "0 9 * * *"),
+            await Create(world, host, "0 9 * * *"),
+        };
+
+        changes.Should().OnlyContain(change => change.Problem == null && change.Schedule != null);
+        (await Check(world, host, "* * * * *")).Problem.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task The_routine_count_of_a_bot_follows_the_deployment_rule()
+    {
+        var clock = new MovableClock(Now());
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var hosted = HostUnder(world, clock, DeploymentPolicy.Hosted);
+        var raised = HostUnder(world, clock, DeploymentPolicy.SelfHosted with { MaxSchedulesPerBot = 50 });
+        var unlimited = HostUnder(world, clock, DeploymentPolicy.SelfHosted with { MaxSchedulesPerBot = int.MaxValue });
+        var raisedBot = await world.NewBotBeneath(null, "Raised");
+        var unlimitedBot = await world.NewBotBeneath(null, "Unlimited");
+
+        // Twenty daily times a quarter hour apart, which the hosted floor allows on one bot.
+        for (var index = 0; index < DeploymentPolicy.HostedMaxSchedulesPerBot; index++)
+        {
+            (await Create(world, hosted, $"{index % 4 * 15} {index / 4} * * *")).Problem.Should().BeNull();
+        }
+
+        var hostedTwentyFirst = await Create(world, hosted, "0 12 * * *");
+        var raisedChanges = new List<ScheduleChange>();
+
+        for (var index = 0; index <= DeploymentPolicy.SelfHostedMaxSchedulesPerBot; index++)
+        {
+            raisedChanges.Add(await CreateOn(world, raised, raisedBot, "0 9 * * *"));
+        }
+
+        var unlimitedChanges = new List<ScheduleChange>();
+
+        for (var index = 0; index < 100; index++)
+        {
+            unlimitedChanges.Add(await CreateOn(world, unlimited, unlimitedBot, "0 9 * * *"));
+        }
+
+        DeploymentPolicy.HostedMaxSchedulesPerBot.Should().Be(20);
+        hostedTwentyFirst.Should().Match<ScheduleChange>(change =>
+            change.Schedule == null && change.Problem == "A bot has at most 20 schedules. Remove one first.");
+        raisedChanges.Should().HaveCount(21).And.OnlyContain(change => change.Problem == null, "the operator raised the rule to 50");
+        unlimitedChanges.Should().OnlyContain(change => change.Problem == null, "the operator set no limit");
+    }
+
+    #endregion
+
+    #region Clocks
+
+    [Fact]
+    public async Task A_server_whose_clock_is_ahead_of_the_databases_claims_nothing_and_reports_the_difference()
+    {
+        var clock = new MovableClock(Now() + TimeSpan.FromMinutes(5));
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var runner = host.Services.GetRequiredService<ScheduleRunner>();
+        var schedule = await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.NewThread);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+
+        var handled = await SendDue(host);
+
+        handled.Should().Be(0, "the database refuses a claim from a clock more than a minute ahead of its own");
+        (await world.Read(db => db.Runs.AnyAsync(RunWorld.Token))).Should().BeFalse();
+        (await ReadSchedule(world, schedule.Id)).NextRunAt.Should().Be(clock.Now.AddMinutes(-1), "nothing was claimed");
+        runner.ClockAhead.Should().NotBeNull();
+        runner.ClockAhead!.Value.Should().BeCloseTo(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(30));
+        ScheduleRunner.ClaimsWith(runner.ClockAhead.Value).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_server_whose_clock_is_forty_seconds_ahead_still_sends_its_routines()
+    {
+        var clock = new MovableClock(Now() + TimeSpan.FromSeconds(40));
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost(services => services.AddSingleton<TimeProvider>(clock));
+        var runner = host.Services.GetRequiredService<ScheduleRunner>();
+        await AddSchedule(world, host, world.UserId, "0 9 * * *", ScheduleThreadMode.NewThread);
+        await MakeDue(world, clock, TimeSpan.FromMinutes(1));
+
+        var handled = await SendDue(host);
+
+        handled.Should().Be(1);
+        runner.ClockAhead!.Value.Should().BeCloseTo(TimeSpan.FromSeconds(40), TimeSpan.FromSeconds(15));
+        ScheduleRunner.ClaimsWith(runner.ClockAhead.Value).Should().BeTrue();
     }
 
     #endregion
@@ -1198,6 +1380,22 @@ public sealed class ScheduleFiringTests(PostgresServer postgres)
         Guid? ownerUserId = null) =>
         AsPerson(world, host, ownerUserId ?? world.UserId, services => services.GetRequiredService<ScheduleService>()
             .Create(world.BotId, new ScheduleEdit(cron, "UTC", Prompt, mode, true), ownerUserId ?? world.UserId, RunWorld.Token));
+
+    private static Task<ScheduleChange> CreateOn(RunWorld world, EngineHost host, Guid botId, string cron) =>
+        AsPerson(world, host, world.UserId, services => services.GetRequiredService<ScheduleService>()
+            .Create(botId, new ScheduleEdit(cron, "UTC", Prompt, ScheduleThreadMode.NewThread, true), world.UserId, RunWorld.Token));
+
+    private static Task<ScheduleCheck> Check(RunWorld world, EngineHost host, string cron, Guid? scheduleId = null) =>
+        AsPerson(world, host, world.UserId, services =>
+            services.GetRequiredService<ScheduleService>().Check(world.BotId, cron, "UTC", scheduleId, RunWorld.Token));
+
+    /// <summary>A host whose clock is <paramref name="clock"/> and whose deployment rules are <paramref name="rules"/>.</summary>
+    private static EngineHost HostUnder(RunWorld world, MovableClock clock, DeploymentPolicy rules) =>
+        world.IdleHost(services =>
+        {
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddSingleton<IOptions<DeploymentPolicyOptions>>(Options.Create(new DeploymentPolicyOptions { Rules = rules }));
+        });
 
     private static Task<ScheduleChange> Edit(RunWorld world, EngineHost host, Guid actorUserId, Guid scheduleId, ScheduleEdit edit) =>
         AsPerson(world, host, actorUserId, services =>

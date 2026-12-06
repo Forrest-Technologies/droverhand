@@ -92,6 +92,10 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxSchedulesPerSpace = 100;
 
+    public const int SelfHostedMaxSchedulesPerBot = 20;
+
+    public const int HostedMaxSchedulesPerBot = 20;
+
     public const int SelfHostedMaxSandboxSecretsPerSpace = 100;
 
     public const int HostedMaxSandboxSecretsPerSpace = 50;
@@ -366,9 +370,10 @@ public sealed record DeploymentPolicy
     public int MaxRulesPerBot { get; init; } = SelfHostedMaxRulesPerBot;
 
     /// <summary>
-    /// The fewest minutes allowed between two times a schedule is due. Every time a schedule fires is a run on the
-    /// operator's server that nobody is watching, so a shared server spaces them out. A shorter one is refused when it
-    /// is saved.
+    /// The fewest minutes allowed between two scheduled runs of one bot, counting all of the bot's routines that are on.
+    /// Every time a schedule fires is a run on the operator's server that nobody is watching, so a shared server spaces
+    /// them out. A routine that would run closer than this to itself or to another of the bot's is refused when it is
+    /// saved on.
     /// </summary>
     public int MinScheduleIntervalMinutes { get; init; } = SelfHostedMinScheduleIntervalMinutes;
 
@@ -387,6 +392,13 @@ public sealed record DeploymentPolicy
 
     /// <summary>The most schedules a space may hold, across all of its bots. Each is unattended work on the operator's server.</summary>
     public int MaxSchedulesPerSpace { get; init; } = SelfHostedMaxSchedulesPerSpace;
+
+    /// <summary>
+    /// The most schedules one bot may hold. The default is what a server has had since schedules shipped; a self-hosted
+    /// operator may raise it, or set it to the largest number for no limit. <see cref="MaxSchedulesPerSpace"/> still
+    /// applies above it.
+    /// </summary>
+    public int MaxSchedulesPerBot { get; init; } = SelfHostedMaxSchedulesPerBot;
 
     /// <summary>The most sandbox secrets a space may hold. Each is a credential the operator's server keeps and hands out.</summary>
     public int MaxSandboxSecretsPerSpace { get; init; } = SelfHostedMaxSandboxSecretsPerSpace;
@@ -824,7 +836,7 @@ public sealed record DeploymentPolicy
             nameof(MinScheduleIntervalMinutes),
             policy => policy.MinScheduleIntervalMinutes,
             HostedMinScheduleIntervalMinutes,
-            Enforcement.Now("ScheduleService, when a schedule is added or changed")),
+            Enforcement.Now("ScheduleService, when a schedule is added, changed or turned on, against the bot's other schedules that are on")),
         PolicyRule.Floor(
             nameof(InitiativeCheckMinutes),
             policy => policy.InitiativeCheckMinutes,
@@ -840,6 +852,11 @@ public sealed record DeploymentPolicy
             policy => policy.MaxSchedulesPerSpace,
             HostedMaxSchedulesPerSpace,
             Enforcement.Now("ScheduleService, when a schedule is added")),
+        PolicyRule.Limit(
+            nameof(MaxSchedulesPerBot),
+            policy => policy.MaxSchedulesPerBot,
+            HostedMaxSchedulesPerBot,
+            Enforcement.Now("ScheduleService, when a schedule is added, counting that one bot's schedules")),
         PolicyRule.Limit(
             nameof(MaxSandboxSecretsPerSpace),
             policy => policy.MaxSandboxSecretsPerSpace,

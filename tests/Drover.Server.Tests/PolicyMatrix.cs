@@ -47,6 +47,7 @@ public static class PolicyMatrix
         new(nameof(DeploymentPolicy.InitiativeCheckMinutes), "15", "15"),
         new(nameof(DeploymentPolicy.InitiativePassMinutes), "30", "30"),
         new(nameof(DeploymentPolicy.MaxSchedulesPerSpace), "1000", "100"),
+        new(nameof(DeploymentPolicy.MaxSchedulesPerBot), "20", "20"),
         new(nameof(DeploymentPolicy.MaxSandboxSecretsPerSpace), "100", "50"),
         new(nameof(DeploymentPolicy.MaxGitAccountsPerSpace), "50", "10"),
         new(nameof(DeploymentPolicy.GitTokens), "Space", "Person"),

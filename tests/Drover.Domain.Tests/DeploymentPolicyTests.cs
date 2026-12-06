@@ -183,6 +183,21 @@ public sealed class DeploymentPolicyTests
     }
 
     [Fact]
+    public void The_routine_count_of_a_bot_is_twenty_in_both_presets_and_only_a_self_hosted_operator_may_raise_it()
+    {
+        DeploymentPolicy.SelfHosted.MaxSchedulesPerBot.Should().Be(20);
+        DeploymentPolicy.Hosted.MaxSchedulesPerBot.Should().Be(20);
+        var raised = DeploymentPolicy.SelfHosted with { MaxSchedulesPerBot = int.MaxValue };
+
+        raised.FindProblems(DeploymentPolicy.SelfHostedName, DeploymentPolicy.SelfHosted, null, new ServerFacts(false, false))
+            .Should().BeEmpty("a self-hosted operator may raise the count or set no limit");
+        DeploymentPolicy.Rules.Single(rule => rule.Name == nameof(DeploymentPolicy.MaxSchedulesPerBot)).ReadText(raised)
+            .Should().Be(PolicyRule.NoLimit);
+        (DeploymentPolicy.Hosted with { MaxSchedulesPerBot = 21 }).FindLoosenedRules(DeploymentPolicy.Hosted)
+            .Should().Equal(nameof(DeploymentPolicy.MaxSchedulesPerBot));
+    }
+
+    [Fact]
     public void A_hosted_operator_may_not_raise_a_limit_past_the_preset()
     {
         var hosted = DeploymentPolicy.Hosted with { MaxRulesPerBot = 51, MaxSandboxRetentionDays = 15 };

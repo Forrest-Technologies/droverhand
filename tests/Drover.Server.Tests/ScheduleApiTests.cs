@@ -160,7 +160,133 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
 
     #endregion
 
+    #region My Routines
+
+    [Fact]
+    public async Task A_member_lists_and_turns_off_the_routines_that_run_as_them()
+    {
+        var (alice, spaceId, botId, bob, bobId) = await SpaceWithADemotedAdmin();
+        var otherBotId = await CreateBot(alice, spaceId);
+        var schedules = $"{Space(spaceId)}/bots/{botId}/schedules";
+        var alicesOwn = await PostFor<BotScheduleResponse>(alice, schedules, new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true), HttpStatusCode.Created);
+        var removedBotId = await CreateBot(alice, spaceId);
+        var (first, second, onRemovedBot) = (await BobsRoutine(spaceId, bobId, botId), await BobsRoutine(spaceId, bobId, otherBotId), await BobsRoutine(spaceId, bobId, removedBotId));
+        (await alice.Delete($"{Space(spaceId)}/bots/{removedBotId}")).EnsureSuccessStatusCode();
+
+        var listed = await GetFor<List<BotScheduleResponse>>(bob, $"{Space(spaceId)}/schedules/mine");
+        var turnedOff = await PostFor<BotScheduleResponse>(bob, $"{Space(spaceId)}/schedules/mine/{first}/turn-off", null, HttpStatusCode.OK);
+        var afterwards = await GetFor<List<BotScheduleResponse>>(bob, $"{Space(spaceId)}/schedules/mine");
+        var audit = await InSpace(spaceId, bobId, db => db.AuditLog.AsNoTracking()
+            .Where(entry => entry.Action == "bot.schedule_changed").ToListAsync(Token));
+
+        listed.Select(schedule => schedule.Id).Should().BeEquivalentTo([first, second], "only bob's routines, and none on a removed bot");
+        listed.Should().NotContain(schedule => schedule.Id == alicesOwn.Id || schedule.Id == onRemovedBot);
+        turnedOff.Should().Match<BotScheduleResponse>(schedule => schedule.Id == first && !schedule.Enabled && schedule.NextRunAt == null);
+        afterwards.Single(schedule => schedule.Id == first).Enabled.Should().BeFalse();
+        afterwards.Single(schedule => schedule.Id == second).Enabled.Should().BeTrue();
+        audit.Should().ContainSingle().Which.Should().Match<AuditLogEntry>(entry => entry.ActorId == bobId && entry.TargetId == botId);
+    }
+
+    [Fact]
+    public async Task A_member_cannot_touch_another_persons_routine_through_the_mine_routes()
+    {
+        var (alice, spaceId, botId, bob, bobId) = await SpaceWithADemotedAdmin();
+        var schedules = $"{Space(spaceId)}/bots/{botId}/schedules";
+        var alicesOwn = await PostFor<BotScheduleResponse>(alice, schedules, new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true), HttpStatusCode.Created);
+        var bobsOwn = await BobsRoutine(spaceId, bobId, botId);
+        (await bob.Post($"{Space(spaceId)}/schedules/mine/{bobsOwn}/turn-off", null)).EnsureSuccessStatusCode();
+
+        var someoneElses = await bob.Post($"{Space(spaceId)}/schedules/mine/{alicesOwn.Id}/turn-off", null);
+        var unknown = await bob.Post($"{Space(spaceId)}/schedules/mine/{Guid.CreateVersion7()}/turn-off", null);
+        var removing = await bob.Delete($"{Space(spaceId)}/schedules/mine/{bobsOwn}");
+        var turningOn = await bob.Put($"{Space(spaceId)}/schedules/mine/{bobsOwn}", new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true));
+        List<HttpResponseMessage> botRoutes =
+        [
+            await bob.Get(schedules),
+            await bob.Post(schedules, new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true)),
+            await bob.Post($"{schedules}/check", new ScheduleCheckBody(Cron, "UTC")),
+            await bob.Put($"{schedules}/{bobsOwn}", new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true)),
+            await bob.Delete($"{schedules}/{bobsOwn}"),
+            await bob.Post($"{schedules}/{bobsOwn}/run-once", null),
+        ];
+
+        someoneElses.StatusCode.Should().Be(HttpStatusCode.NotFound, "a member does not learn that someone else's routine exists");
+        unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        removing.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed);
+        turningOn.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed);
+        botRoutes.Should().OnlyContain(response => response.StatusCode == HttpStatusCode.Forbidden, "the bot's routines stay with owners and admins");
+        var stored = await InSpace(spaceId, bobId, db => db.BotSchedules.AsNoTracking().OrderBy(schedule => schedule.Id).ToListAsync(Token));
+        stored.Should().HaveCount(2, "nothing was added or removed");
+        stored.Single(schedule => schedule.Id == alicesOwn.Id).Should().Match<BotSchedule>(schedule => schedule.Enabled && schedule.NextRunAt != null);
+        stored.Single(schedule => schedule.Id == bobsOwn).Enabled.Should().BeFalse("nothing turned it back on");
+    }
+
+    [Fact]
+    public async Task Another_space_gets_not_found_on_the_mine_routes()
+    {
+        var (_, spaceId, botId, _, bobId) = await SpaceWithADemotedAdmin();
+        var bobsOwn = await BobsRoutine(spaceId, bobId, botId);
+        var (strangerEmail, strangerPassword, _, strangerSpaceId) = await SeedPerson("stranger");
+        var stranger = NewClient();
+        (await stranger.SignIn(strangerEmail, strangerPassword)).EnsureSuccessStatusCode();
+
+        var list = await stranger.Get($"{Space(spaceId)}/schedules/mine");
+        var turnOff = await stranger.Post($"{Space(spaceId)}/schedules/mine/{bobsOwn}/turn-off", null);
+        var turnOffFromOwnSpace = await stranger.Post($"{Space(strangerSpaceId)}/schedules/mine/{bobsOwn}/turn-off", null);
+        var ownList = await GetFor<List<BotScheduleResponse>>(stranger, $"{Space(strangerSpaceId)}/schedules/mine");
+
+        new[] { list, turnOff, turnOffFromOwnSpace }.Should().OnlyContain(response => response.StatusCode == HttpStatusCode.NotFound);
+        ownList.Should().BeEmpty();
+        (await InSpace(spaceId, bobId, db => db.BotSchedules.AsNoTracking().SingleAsync(schedule => schedule.Id == bobsOwn, Token)))
+            .Enabled.Should().BeTrue();
+    }
+
+    #endregion
+
     #region Private Methods
+
+    /// <summary>
+    /// Alice owns a space with a bot; bob was an admin who made routines there and is now a member. Nothing changes a
+    /// role yet, so the role is lowered in the database, as the change that adds it will.
+    /// </summary>
+    private async Task<(ApiClient Alice, Guid SpaceId, Guid BotId, ApiClient Bob, Guid BobId)> SpaceWithADemotedAdmin()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("alice");
+        var alice = NewClient();
+        (await alice.SignIn(email, password)).EnsureSuccessStatusCode();
+        var botId = await CreateBot(alice, spaceId);
+        var (bobEmail, bobPassword, bobId) = await SeedMember(spaceId, "bob", MembershipRole.Admin);
+        var bob = NewClient();
+        (await bob.SignIn(bobEmail, bobPassword)).EnsureSuccessStatusCode();
+        return (alice, spaceId, botId, bob, bobId);
+    }
+
+    /// <summary>A routine bob made while he was an admin, after which his role is lowered to member.</summary>
+    private async Task<Guid> BobsRoutine(Guid spaceId, Guid bobId, Guid botId)
+    {
+        await SetRole(spaceId, bobId, MembershipRole.Admin);
+        var change = await InSpaceAs<ScheduleService, ScheduleChange>(spaceId, bobId, schedules =>
+            schedules.Create(botId, new ScheduleEdit(Cron, "UTC", Prompt, ScheduleThreadMode.NewThread, true), bobId, Token));
+        change.Problem.Should().BeNull();
+        await SetRole(spaceId, bobId, MembershipRole.Member);
+        return change.Schedule!.Id;
+    }
+
+    private Task<int> SetRole(Guid spaceId, Guid userId, MembershipRole role) =>
+        InSpace(spaceId, userId, db => db.Memberships
+            .Where(membership => membership.UserId == userId)
+            .ExecuteUpdateAsync(set => set.SetProperty(membership => membership.Role, role), Token));
+
+    private async Task<TResult> InSpaceAs<TService, TResult>(Guid spaceId, Guid userId, Func<TService, Task<TResult>> work)
+        where TService : notnull
+    {
+        await using var scope = Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().Set(spaceId, userId);
+        await using var transaction = await scope.ServiceProvider.GetRequiredService<TenantScope>().Begin(Token);
+        var result = await work(scope.ServiceProvider.GetRequiredService<TService>());
+        await transaction.Commit(Token);
+        return result;
+    }
 
     private static string Space(Guid spaceId) => $"/api/spaces/{spaceId}";
 

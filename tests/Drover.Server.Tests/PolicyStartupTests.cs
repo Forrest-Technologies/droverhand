@@ -100,6 +100,7 @@ public sealed class PolicyStartupTests(PostgresServer postgres)
 
     [Theory]
     [InlineData("MaxRulesPerBot", "51")]
+    [InlineData("MaxSchedulesPerBot", "21")]
     [InlineData("MaxSandboxRetentionDays", "15")]
     public async Task Hosted_rejects_a_limit_raised_past_the_preset(string rule, string setting)
     {
@@ -115,6 +116,8 @@ public sealed class PolicyStartupTests(PostgresServer postgres)
     [InlineData("MaxRulesPerBot", "500")]
     [InlineData("MaxSandboxRetentionDays", "365")]
     [InlineData("MaxRulesPerBot", "2147483647")]
+    [InlineData("MaxSchedulesPerBot", "50")]
+    [InlineData("MaxSchedulesPerBot", "2147483647")]
     public async Task Self_hosted_starts_with_a_limit_raised_past_the_default(string rule, string setting)
     {
         var settings = SelfHosted();
@@ -123,7 +126,12 @@ public sealed class PolicyStartupTests(PostgresServer postgres)
         await using var server = await Boot(settings);
 
         var rules = server.Services.GetRequiredService<IOptions<DeploymentPolicyOptions>>().Value.Rules;
-        var value = rule == nameof(DeploymentPolicy.MaxRulesPerBot) ? rules.MaxRulesPerBot : rules.MaxSandboxRetentionDays;
+        var value = rule switch
+        {
+            nameof(DeploymentPolicy.MaxRulesPerBot) => rules.MaxRulesPerBot,
+            nameof(DeploymentPolicy.MaxSchedulesPerBot) => rules.MaxSchedulesPerBot,
+            _ => rules.MaxSandboxRetentionDays,
+        };
         value.Should().Be(int.Parse(setting, CultureInfo.InvariantCulture));
     }
 

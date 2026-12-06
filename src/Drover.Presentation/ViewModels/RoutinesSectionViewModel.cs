@@ -251,7 +251,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
 
         try
         {
-            var check = await api.CheckBotSchedule(editor.SpaceId, editor.BotId, new ScheduleCheckBody(cron, TimeZone.Trim()));
+            var check = await api.CheckBotSchedule(editor.SpaceId, editor.BotId, new ScheduleCheckBody(cron, TimeZone.Trim(), EditedId));
 
             if (asked == checks)
             {
