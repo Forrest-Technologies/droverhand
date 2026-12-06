@@ -138,7 +138,9 @@ internal static class Program
 
         if (!lines.Contains(Passed))
         {
-            logger.LogError("The end of the test server's log:{NewLine}{Log}", Environment.NewLine, server.RecentLog());
+            logger.LogError(
+                "The end of the test server's log:{NewLine}{Log}{Diagnosis}",
+                Environment.NewLine, server.RecentLog(), await server.Diagnosis());
         }
 
         return lines;

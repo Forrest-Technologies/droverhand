@@ -54,6 +54,42 @@ internal sealed class CheckServer(
     /// <summary>The end of what the server logged, oldest first, for a check that failed.</summary>
     public string RecentLog() => log.Text();
 
+    /// <summary>
+    /// What the server was doing when a check failed: how many times the scripted model was called and what the
+    /// last call was given, and what each database connection of the check was running and waiting for.
+    /// </summary>
+    public async Task<string> Diagnosis()
+    {
+        var text = new StringBuilder().AppendLine();
+        var seen = script.Requests;
+        text.AppendLine($"The scripted model was called {seen.Count} times.");
+
+        foreach (var (request, number) in seen.TakeLast(3).Select((request, index) => (request, seen.Count - 2 + index)))
+        {
+            text.AppendLine($"Call {number}: {string.Join(" / ", request.TakeLast(3).Select(message => $"{message.Role}: {message.Summary}"))}");
+        }
+
+        try
+        {
+            await using var connection = new NpgsqlConnection(database.AppConnectionString);
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                "SELECT pid, state, wait_event_type, wait_event, now() - state_change, left(query, 140) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()",
+                connection);
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                text.AppendLine($"Connection {reader[0]} {reader[1]} waiting on {reader[2]}/{reader[3]} for {reader[4]}: {reader[5]}");
+            }
+        }
+        catch (Exception exception) when (exception is NpgsqlException or InvalidOperationException)
+        {
+            return $"{text}The connections could not be read: {exception.Message}";
+        }
+
+        return text.ToString();
+    }
+
     /// <summary>Starts listening on a free loopback port.</summary>
     public void Start()
     {
@@ -141,6 +177,8 @@ internal sealed class CheckServer(
             logging.SetMinimumLevel(LogLevel.Information);
             logging.AddFilter("Microsoft", LogLevel.Warning);
             logging.AddFilter("System", LogLevel.Warning);
+            logging.AddFilter("Drover.Agents", LogLevel.Trace);
+            logging.AddFilter("Drover.Engine.Runs", LogLevel.Trace);
             logging.AddFilter<Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider>(null, LogLevel.Warning);
             logging.AddProvider(log);
         });
