@@ -53,6 +53,13 @@ public sealed record BotScheduleResponse(
     public string? CallSecret { get; init; }
 
     #endregion
+
+    #region Public Methods
+
+    /// <summary>Names the type only, so a logged answer never prints the secret it may hold.</summary>
+    public override string ToString() => nameof(BotScheduleResponse);
+
+    #endregion
 }
 
 /// <summary>
