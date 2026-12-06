@@ -88,18 +88,25 @@ public sealed class ScheduleService(
     public ScheduleCheck Check(string cron, string timeZone)
     {
         var edit = new ScheduleEdit(cron, timeZone, string.Empty, ScheduleThreadMode.SameThread, true);
+        var now = time.GetUtcNow();
 
-        if ((FindTimeProblem(edit) ?? FindIntervalProblem(edit)) is { } problem)
+        if ((FindTimeProblem(edit, now) ?? FindIntervalProblem(edit)) is { } problem)
         {
             return new ScheduleCheck(problem, []);
         }
 
-        var from = time.GetUtcNow();
-        var next = CronExpression.Parse(edit.Cron.Trim(), CronFormat.Standard)
-            .GetOccurrences(from, from + gapSearch, TimeZoneInfo.FindSystemTimeZoneById(edit.TimeZone.Trim()), fromInclusive: false)
-            .Take(CheckedTimes)
-            .Select(occurrence => occurrence.ToUniversalTime());
-        return new ScheduleCheck(null, [.. next]);
+        var expression = CronExpression.Parse(edit.Cron.Trim(), CronFormat.Standard);
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(edit.TimeZone.Trim());
+        List<DateTimeOffset> next = [];
+        var after = now;
+
+        while (next.Count < CheckedTimes && expression.GetNextOccurrence(after, zone) is { } occurrence)
+        {
+            after = occurrence.ToUniversalTime();
+            next.Add(after);
+        }
+
+        return new ScheduleCheck(null, next);
     }
 
     public Task<ScheduleChange> Create(Guid botId, ScheduleEdit edit, Guid actorUserId, CancellationToken cancellationToken) =>
@@ -272,23 +279,29 @@ public sealed class ScheduleService(
 
     private static JsonObject About(BotSchedule schedule) => new() { ["schedule_id"] = schedule.Id };
 
-    private string? FindProblem(ScheduleEdit edit) => FindWritingProblem(edit) ?? FindIntervalProblem(edit);
+    private string? FindProblem(ScheduleEdit edit) => FindWritingProblem(edit, time.GetUtcNow()) ?? FindIntervalProblem(edit);
 
-    private static string? FindTimeProblem(ScheduleEdit edit)
+    private static string? FindTimeProblem(ScheduleEdit edit, DateTimeOffset now)
     {
         if (edit.Cron.Trim().Length > MaxCronLength || !CronExpression.TryParse(edit.Cron.Trim(), CronFormat.Standard, out _))
         {
             return "Write the time as five cron fields: minute, hour, day of month, month, day of week. For example 0 9 * * 1-5.";
         }
 
-        return TimeZoneInfo.TryFindSystemTimeZoneById(edit.TimeZone.Trim(), out _)
-            ? null
-            : "Choose a time zone by its IANA name, for example Europe/Berlin.";
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(edit.TimeZone.Trim(), out var zone))
+        {
+            return "Choose a time zone by its IANA name, for example Europe/Berlin.";
+        }
+
+        // A day that no month has, such as 30 February, parses and then never comes.
+        return CronExpression.Parse(edit.Cron.Trim(), CronFormat.Standard).GetNextOccurrence(now, zone) is null
+            ? "That time never comes: no date matches it. For example, 0 0 30 2 * asks for 30 February."
+            : null;
     }
 
-    private static string? FindWritingProblem(ScheduleEdit edit)
+    private static string? FindWritingProblem(ScheduleEdit edit, DateTimeOffset now)
     {
-        if (FindTimeProblem(edit) is { } problem)
+        if (FindTimeProblem(edit, now) is { } problem)
         {
             return problem;
         }

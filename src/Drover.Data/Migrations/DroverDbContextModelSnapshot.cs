@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205123340_ScheduleSourceThread";
+    public override string LastMigrationId => "20261206141420_ScheduleFailures";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -601,6 +601,12 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("boolean")
                     .HasColumnName("enabled");
 
+                b.Property<int>("FailedAttempts")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("failed_attempts");
+
                 b.Property<string>("LastOutcome")
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)")
@@ -662,7 +668,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("bot_schedules", t =>
                     {
-                        t.HasCheckConstraint("ck_bot_schedules_last_outcome", "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left')");
+                        t.HasCheckConstraint("ck_bot_schedules_last_outcome", "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left', 'send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time')");
 
                         t.HasCheckConstraint("ck_bot_schedules_thread_mode", "thread_mode IN ('new_thread', 'same_thread', 'only_when_needed', 'daily_review')");
                     });

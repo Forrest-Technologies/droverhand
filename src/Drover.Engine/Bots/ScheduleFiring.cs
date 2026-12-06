@@ -26,7 +26,11 @@ public sealed record ScheduleTrial(Guid? ThreadId, Guid? RunId, string? Problem)
 /// owner who has left the space, sends nothing, and the schedule is turned off: it could never send again.</item>
 /// <item>The message is the owner's, marked as sent by the schedule, so a run takes it as the owner's like any other.
 /// When the conversation already has a run under way, it waits for that run to end and then starts the next one, which
-/// is triggered by the schedule as well.</item>
+/// is triggered by the schedule as well. A schedule holds one such waiting message at a time: when its earlier one still
+/// waits, a later due time stores nothing and says so.</item>
+/// <item>A send that throws rolls back, so <see cref="RecordFailure"/> writes what happened in a second, short
+/// transaction. A due time is tried <see cref="TriesPerDueTime"/> times, each when the last claim runs out; then the
+/// schedule moves on to its next time, stays on, and runs again by itself once the cause is gone.</item>
 /// </list>
 /// </remarks>
 public sealed class ScheduleFiring(
@@ -47,6 +51,12 @@ public sealed class ScheduleFiring(
     #region Private Fields
 
     private const int TitleLength = 80;
+
+    /// <summary>How many times one due time is tried. This bounds the server's retry of its own failure, so it is no setting.</summary>
+    private const int TriesPerDueTime = 3;
+
+    /// <summary>How long a schedule with a time zone this server does not know waits before it is looked at again.</summary>
+    private static readonly TimeSpan zoneRetry = TimeSpan.FromHours(1);
 
     #endregion
 
@@ -70,8 +80,7 @@ public sealed class ScheduleFiring(
 
             schedule = locked;
             var now = time.GetUtcNow();
-            fire = await Handle(schedule, now, cancellationToken);
-            Record(schedule, fire, now);
+            fire = await Decide(schedule, now, cancellationToken);
             await work.Commit(cancellationToken);
         }
 
@@ -83,6 +92,37 @@ public sealed class ScheduleFiring(
             fire.Outcome,
             fire.Queued?.Run.Id);
         return fire;
+    }
+
+    /// <summary>
+    /// Writes that sending the schedule failed, in a new scope, after the failed transaction has rolled back. Does
+    /// nothing unless the schedule still holds the claim that ends at <paramref name="claimUntil"/>, so a schedule a
+    /// person changed in between is not overwritten. The first tries of a due time keep the claim, so it is tried again
+    /// when the claim runs out; the last moves the schedule to its next time and starts the count again.
+    /// </summary>
+    public async Task RecordFailure(Guid scheduleId, DateTimeOffset claimUntil, CancellationToken cancellationToken)
+    {
+        await using var work = await scope.Begin(cancellationToken);
+
+        if (await schedules.LockSchedule(scheduleId, cancellationToken) is not { } schedule || schedule.NextRunAt != claimUntil)
+        {
+            return;
+        }
+
+        var now = time.GetUtcNow();
+        schedule.FailedAttempts += 1;
+        schedule.LastRunAt = now;
+        schedule.LastRunId = null;
+        schedule.LastOutcome = ScheduleOutcome.SendFailed;
+
+        if (schedule.FailedAttempts >= TriesPerDueTime)
+        {
+            schedule.FailedAttempts = 0;
+            schedule.NextRunAt = ScheduleService.NextOccurrence(schedule, now);
+        }
+
+        await work.Commit(cancellationToken);
+        logger.LogWarning("Schedule {ScheduleId} of bot {BotId} could not be sent, try {Tries}", schedule.Id, schedule.BotId, schedule.FailedAttempts);
     }
 
     /// <summary>
@@ -125,6 +165,38 @@ public sealed class ScheduleFiring(
 
     #region Private Methods
 
+    /// <summary>
+    /// What a due schedule comes to, written to the schedule. A time zone this server does not know, or no time left to
+    /// run at, throws at the next time today, so each is recorded instead, before anything is sent.
+    /// </summary>
+    private async Task<ScheduleFire> Decide(BotSchedule schedule, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(schedule.TimeZone, out _))
+        {
+            var unknown = new ScheduleFire(ScheduleOutcome.TimeZoneUnknown, null, null);
+            Record(schedule, unknown, now, now + zoneRetry);
+            return unknown;
+        }
+
+        if (ScheduleService.NextOccurrence(schedule, now) is null)
+        {
+            var none = new ScheduleFire(ScheduleOutcome.NoFutureTime, null, null);
+            schedule.Enabled = false;
+            Record(schedule, none, now, null);
+            return none;
+        }
+
+        var fire = await Handle(schedule, now, cancellationToken);
+
+        if (fire.Outcome is ScheduleOutcome.OwnerLeft or ScheduleOutcome.BotRemoved)
+        {
+            schedule.Enabled = false;
+        }
+
+        Record(schedule, fire, now, ScheduleService.NextOccurrence(schedule, now));
+        return fire;
+    }
+
     private async Task<ScheduleFire> Handle(BotSchedule schedule, DateTimeOffset now, CancellationToken cancellationToken)
     {
         if (await accounts.FindRole(schedule.SpaceId, schedule.OwnerUserId, cancellationToken) is null)
@@ -152,6 +224,13 @@ public sealed class ScheduleFiring(
         bool trial = false)
     {
         var thread = await OpenThread(schedule, principalUserId, now, !trial, cancellationToken);
+        var busy = await runs.FindActiveRun(thread.Id, cancellationToken) is not null;
+
+        if (busy && await messages.HasPendingFromSchedule(thread.Id, schedule.Id, cancellationToken))
+        {
+            return new ScheduleFire(ScheduleOutcome.StillWaiting, thread.Id, null);
+        }
+
         var message = new Message
         {
             Role = MessageRole.User,
@@ -162,7 +241,7 @@ public sealed class ScheduleFiring(
         };
         thread.LastActivityAt = now;
 
-        if (await runs.FindActiveRun(thread.Id, cancellationToken) is not null)
+        if (busy)
         {
             messages.AddPending(thread, message);
             return new ScheduleFire(ScheduleOutcome.WaitingForReply, thread.Id, null);
@@ -226,20 +305,15 @@ public sealed class ScheduleFiring(
 
     /// <summary>
     /// Writes what happened and when the schedule is next due, counted from now: a schedule that missed several times
-    /// is due once. An owner who left, or a bot that was removed, turns the schedule off: it could never send again.
+    /// is due once. A handled due time ends the count of failed tries.
     /// </summary>
-    private static void Record(BotSchedule schedule, ScheduleFire fire, DateTimeOffset now)
+    private static void Record(BotSchedule schedule, ScheduleFire fire, DateTimeOffset now, DateTimeOffset? next)
     {
         schedule.LastRunAt = now;
         schedule.LastOutcome = fire.Outcome;
         schedule.LastRunId = fire.Queued?.Run.Id;
-
-        if (fire.Outcome is ScheduleOutcome.OwnerLeft or ScheduleOutcome.BotRemoved)
-        {
-            schedule.Enabled = false;
-        }
-
-        schedule.NextRunAt = ScheduleService.NextOccurrence(schedule, now);
+        schedule.FailedAttempts = 0;
+        schedule.NextRunAt = next;
     }
 
     /// <summary>Tells the workers, and the screens of the person it was sent for, once the transaction has committed.</summary>

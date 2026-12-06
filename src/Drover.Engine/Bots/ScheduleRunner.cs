@@ -11,8 +11,8 @@ namespace Drover.Engine.Bots;
 /// only and moves each schedule's <c>next_run_at</c> to the end of this pass's claim. Two servers never claim one
 /// schedule for one due time.</item>
 /// <item>Each schedule is then sent by <see cref="ScheduleFiring"/> inside its own space's tenant scope, as its owner.
-/// One that fails does not stop the pass. Its claim runs out after <see cref="ClaimFor"/>, and it is due again then, so
-/// a schedule whose send failed is tried again rather than lost.</item>
+/// One that fails does not stop the pass: <see cref="ScheduleFiring.RecordFailure"/> writes it on the schedule, whose
+/// claim runs out after <see cref="ClaimFor"/>, so it is due again then and tried again rather than lost.</item>
 /// </list>
 /// </remarks>
 public sealed class ScheduleRunner(RunScopes scopes, TimeProvider time, ILogger<ScheduleRunner> logger)
@@ -88,10 +88,27 @@ public sealed class ScheduleRunner(RunScopes scopes, TimeProvider time, ILogger<
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
-            // One schedule does not end the pass; it is due again when its claim runs out. Only the kind of failure:
-            // its text could hold the prompt.
-            logger.LogWarning("Sending schedule {ScheduleId} failed; it is tried again when its claim runs out: {Failure}", entry.ScheduleId, failure.GetType().Name);
+            // One schedule does not end the pass. Only the kind of failure is logged: its text could hold the prompt.
+            logger.LogWarning("Sending schedule {ScheduleId} failed: {Failure}", entry.ScheduleId, failure.GetType().Name);
+            await RecordFailure(entry, claimUntil, cancellationToken);
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Writes the failure to the schedule in a new scope, since the failed one rolled back. A schedule that could not
+    /// be sent is due again when its claim runs out; a failure here is logged by its type and goes no further.
+    /// </summary>
+    private async Task RecordFailure(DueSchedule entry, DateTimeOffset claimUntil, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await scopes.For(entry.SpaceId, entry.OwnerUserId).InScope(services =>
+                services.GetRequiredService<ScheduleFiring>().RecordFailure(entry.ScheduleId, claimUntil, cancellationToken));
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            logger.LogWarning("Recording the failure of schedule {ScheduleId} failed: {Failure}", entry.ScheduleId, failure.GetType().Name);
         }
     }
 

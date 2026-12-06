@@ -13,10 +13,12 @@ public sealed record BotScheduleBody(string? Cron, string? TimeZone, string? Pro
 /// happened then: the run status (queued, running, waiting, completed, failed, or cancelled), "silent" for a
 /// run that finished quietly, or
 /// "started" when that run's conversation is private to someone other than the caller; "waiting_for_reply" when its
-/// message waits for a reply under way, "bot_paused" or "bot_removed" when nothing was sent, or "owner_left" when its
-/// owner had left the space and it was turned off. <see cref="LastRunId"/>, <see cref="LastThreadId"/> (the
-/// conversation of that run) and <see cref="LastReason"/> (why it failed, in words) are given only to a caller who can
-/// see that conversation. A run whose conversation is still hidden has no <see cref="LastThreadId"/>.
+/// message waits for a reply under way, "still_waiting" when an earlier message of it still waits and no second one was
+/// stored, "bot_paused" or "bot_removed" when nothing was sent, "owner_left" when its owner had left the space and it was
+/// turned off, "send_failed" when the server could not send it and will try again, "time_zone_unknown" when this server
+/// does not know its time zone, or "no_future_time" when it has no time left to run at and was turned off.
+/// <see cref="LastRunId"/>, <see cref="LastThreadId"/> (the conversation of that run) and <see cref="LastReason"/> (why
+/// it failed, in words) are given only to a caller who can see that conversation. A run whose conversation is still hidden has no <see cref="LastThreadId"/>.
 /// </summary>
 public sealed record BotScheduleResponse(
     Guid Id,
