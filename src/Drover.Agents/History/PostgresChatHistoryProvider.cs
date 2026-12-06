@@ -103,14 +103,14 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         shown = [.. shown.Where(message => !mentionResults.DeferredMessages.Contains(message.Id))];
         AddMentionResults(mentionSources, mentionResults.References);
 
-        // A referenced conversation is text from outside this conversation, so the turn that reads it is tainted
-        // before the model sees it. A message that waits and starts a later run is caught when that run reads it.
+        // A referenced conversation, like the body of a call from another system, is text from outside this
+        // conversation, so the turn that reads it is tainted before the model sees it. A message that waits and starts a later run is caught when that run reads it.
         // A message a bot wrote on its own from what a tainted pass read carries that on: the turn that reads it is tainted.
         if (mentionResults.References.Count > 0
             || shown.Concat(steers).Any(message =>
                 message is { Mark: MessageMark.Initiative, Tainted: true }
                 || message.Parts.Any(part =>
-                    part is ThreadReferencePart or HandoffPart
+                    part is ThreadReferencePart or HandoffPart or CallBodyPart
                     || part is ToolCallPart call && call.CallId.StartsWith(
                         BotMentionCall.IdPrefix, StringComparison.Ordinal))))
         {

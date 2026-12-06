@@ -114,6 +114,18 @@ public abstract class ServerTestBase(PostgresServer postgres) : IAsyncLifetime
         return new ApiClient(http) { RemoteIp = remoteIp };
     }
 
+    /// <summary>
+    /// A plain HTTP client for the server under test, as another system that has no session and no antiforgery token
+    /// would use.
+    /// </summary>
+    protected HttpClient NewOutsideClient() =>
+        factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            HandleCookies = false,
+            AllowAutoRedirect = false,
+        });
+
     /// <summary>A WebSocket client for the server under test. The caller adds the headers a browser or an app would send.</summary>
     protected Microsoft.AspNetCore.TestHost.WebSocketClient NewSocketClient() => factory.Server.CreateWebSocketClient();
 

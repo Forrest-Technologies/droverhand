@@ -104,6 +104,7 @@ internal sealed class BotAutomation(
     {
         schedule.Id,
         schedule.BotId,
+        Trigger = Words.Of(schedule.Trigger),
         schedule.Cron,
         schedule.TimeZone,
         schedule.Prompt,

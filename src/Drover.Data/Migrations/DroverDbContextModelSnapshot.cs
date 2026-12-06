@@ -604,6 +604,41 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid")
                     .HasColumnName("bot_id");
 
+                b.Property<DateTimeOffset?>("CallHourStartedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("call_hour_started_at");
+
+                b.Property<string>("CallKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("call_key");
+
+                b.Property<byte[]>("CallSecretHash")
+                    .HasColumnType("bytea")
+                    .HasColumnName("call_secret_hash");
+
+                b.Property<DateOnly?>("CallsDay")
+                    .HasColumnType("date")
+                    .HasColumnName("calls_day");
+
+                b.Property<int>("CallsRefusedToday")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("calls_refused_today");
+
+                b.Property<int>("CallsThisHour")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("calls_this_hour");
+
+                b.Property<int>("CallsToday")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("calls_today");
+
                 b.Property<string>("Cron")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -666,8 +701,21 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("character varying(100)")
                     .HasColumnName("time_zone");
 
+                b.Property<string>("Trigger")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasDefaultValue("time")
+                    .HasColumnName("trigger");
+
                 b.HasKey("Id")
                     .HasName("pk_bot_schedules");
+
+                b.HasIndex("CallKey")
+                    .IsUnique()
+                    .HasDatabaseName("ix_bot_schedules_call_key")
+                    .HasFilter("call_key IS NOT NULL");
 
                 b.HasIndex("NextRunAt")
                     .HasDatabaseName("ix_bot_schedules_next_run_at")
@@ -681,9 +729,13 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("bot_schedules", t =>
                     {
-                        t.HasCheckConstraint("ck_bot_schedules_last_outcome", "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left', 'send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time')");
+                        t.HasCheckConstraint("ck_bot_schedules_call", "(trigger = 'call' AND call_key IS NOT NULL AND call_secret_hash IS NOT NULL AND cron = '' AND next_run_at IS NULL) OR (trigger = 'time' AND call_key IS NULL AND call_secret_hash IS NULL)");
+
+                        t.HasCheckConstraint("ck_bot_schedules_last_outcome", "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left', 'send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time', 'calls_over_rate')");
 
                         t.HasCheckConstraint("ck_bot_schedules_thread_mode", "thread_mode IN ('new_thread', 'same_thread', 'only_when_needed', 'daily_review')");
+
+                        t.HasCheckConstraint("ck_bot_schedules_trigger", "trigger IN ('time', 'call')");
                     });
             });
 

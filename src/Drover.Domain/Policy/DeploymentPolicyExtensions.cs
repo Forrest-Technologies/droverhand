@@ -23,6 +23,7 @@ public static class DeploymentPolicyExtensions
             .WithBoundedRules()
             .WithAskKeptAsking()
             .WithBoundedSchedules()
+            .WithoutCallRoutines()
             .WithPacedInitiative()
             .WithBoundedFiles()
             .WithBoundedDelegation()
@@ -138,6 +139,14 @@ public static class DeploymentPolicyExtensions
             MinScheduleIntervalMinutes = DeploymentPolicy.HostedMinScheduleIntervalMinutes,
             MaxSchedulesPerSpace = DeploymentPolicy.HostedMaxSchedulesPerSpace,
             MaxSchedulesPerBot = DeploymentPolicy.HostedMaxSchedulesPerBot,
+        };
+
+    public static DeploymentPolicy WithoutCallRoutines(this DeploymentPolicy policy) =>
+        policy with
+        {
+            AllowCallRoutines = false,
+            MaxCallBodyBytes = DeploymentPolicy.HostedMaxCallBodyBytes,
+            MaxCallsPerRoutinePerHour = DeploymentPolicy.HostedMaxCallsPerRoutinePerHour,
         };
 
     public static DeploymentPolicy WithPacedInitiative(this DeploymentPolicy policy) =>

@@ -3,9 +3,10 @@ namespace Drover.Agents.History;
 /// <summary>
 /// Translates between the framework's messages and Drover's message parts. Conversation content is Drover's data, so
 /// only what Drover's part schema can hold is stored: text, reasoning, the sources a reply cites, tool calls, tool
-/// results, bot mentions, thread references, and handoff notes. Sources are shown to people and not given back to a
-/// model. A thread reference's excerpt is quoted reference data, never instructions. Approval requests and responses
-/// are working state; they live in the session and in <c>tool_calls</c>, not in messages.
+/// results, bot mentions, thread references, handoff notes, and the body of a call that started a routine. Sources are
+/// shown to people and not given back to a model. A thread reference's excerpt and a call's body are quoted reference
+/// data, never instructions. Approval requests and responses are working state; they live in the session and in
+/// <c>tool_calls</c>, not in messages.
 /// </summary>
 public static class MessageParts
 {
@@ -135,6 +136,7 @@ public static class MessageParts
         BotMentionPart mention => new TextContent($"@{mention.BotName}"),
         ThreadReferencePart reference => new TextContent(
             ThreadReference.DescribeForModel(reference, readableThreads?.Contains(reference.ThreadId) ?? false)),
+        CallBodyPart body => new TextContent(body.DescribeForModel()),
         _ => null,
     };
 

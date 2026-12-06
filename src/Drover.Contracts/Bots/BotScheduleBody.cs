@@ -5,8 +5,10 @@ namespace Drover.Contracts.Bots;
 /// thread mode is "same_thread" (the owner's main conversation or the private side chat where the bot set it up),
 /// "only_when_needed" (a quiet check), or "daily_review" (a private review of recent chat).
 /// Legacy "new_thread" schedules use the same destination as "same_thread".
+/// <see cref="Trigger"/> is "time" (the default) or "call": a call routine has no time, so its cron and time zone are
+/// not read, and it starts when another system calls its address with its secret.
 /// </summary>
-public sealed record BotScheduleBody(string? Cron, string? TimeZone, string? Prompt, string? ThreadMode, bool Enabled);
+public sealed record BotScheduleBody(string? Cron, string? TimeZone, string? Prompt, string? ThreadMode, bool Enabled, string? Trigger = null);
 
 /// <summary>
 /// A stored schedule. <see cref="LastRunAt"/> is when it was last due and handled. <see cref="LastOutcome"/> says what
@@ -19,6 +21,11 @@ public sealed record BotScheduleBody(string? Cron, string? TimeZone, string? Pro
 /// does not know its time zone, or "no_future_time" when it has no time left to run at and was turned off.
 /// <see cref="LastRunId"/>, <see cref="LastThreadId"/> (the conversation of that run) and <see cref="LastReason"/> (why
 /// it failed, in words) are given only to a caller who can see that conversation. A run whose conversation is still hidden has no <see cref="LastThreadId"/>.
+/// A last outcome of "calls_over_rate" says a call routine was called more often in an hour than the server allows.
+/// <see cref="Trigger"/> is "time" or "call". A call routine's <see cref="CallPath"/> is its address on this server,
+/// <c>/api/calls/{key}</c>, and <see cref="CallsToday"/> and <see cref="CallsRefusedToday"/> count the calls of the day
+/// <see cref="CallsDay"/>, in UTC. <see cref="CallSecret"/> is set only in the answer that made the secret: when a
+/// routine became a call routine or had its secret replaced. It is never given again.
 /// </summary>
 public sealed record BotScheduleResponse(
     Guid Id,
@@ -34,13 +41,31 @@ public sealed record BotScheduleResponse(
     DateTimeOffset? LastRunAt = null,
     string? LastOutcome = null,
     Guid? LastThreadId = null,
-    string? LastReason = null);
+    string? LastReason = null,
+    string Trigger = "time",
+    string? CallPath = null,
+    DateOnly? CallsDay = null,
+    int CallsToday = 0,
+    int CallsRefusedToday = 0)
+{
+    #region Properties
+
+    public string? CallSecret { get; init; }
+
+    #endregion
+}
 
 /// <summary>
 /// A routine run once now, for the person who asked: the conversation it went to, and the run that answers it. The
 /// run is null when that conversation already had a run under way, and the message waits for it to end.
 /// </summary>
 public sealed record ScheduleRunOnceResponse(Guid ThreadId, Guid? RunId);
+
+/// <summary>
+/// What the routine editor may offer on this server: whether a routine may be started by a call, and the limits on one
+/// (the largest body in bytes, and the most calls that start one routine in an hour), each null when there is none.
+/// </summary>
+public sealed record RoutineOptionsResponse(bool AllowCalls, int? MaxCallBodyBytes, int? MaxCallsPerHour);
 
 /// <summary>
 /// A time to check before it is saved: a five-field cron expression in an IANA time zone. <c>ScheduleId</c> names the

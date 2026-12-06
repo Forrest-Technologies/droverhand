@@ -161,6 +161,27 @@ The provider list on Connect a model includes servers that run on a computer of 
 
 The status page (`/status`, for admins) has a row for it. It warns when the address is plain HTTP on a name other than this machine.
 
+## Starting a routine from another system
+
+A routine can be started by a call instead of a time. In a bot's Routines, choose **When called from another system**. Saving it shows the routine's address and its secret once; copy the secret then, because DroverHand keeps only a fingerprint of it. **Replace the secret** in the routine's menu makes a new one and ends the old one at once.
+
+The other system sends the secret in the `X-Drover-Secret` header and anything it likes as the body:
+
+```sh
+curl -X POST "https://drover.example.com/api/calls/ADDRESS_KEY" \
+  -H "X-Drover-Secret: $DROVER_ROUTINE_SECRET" \
+  -H "Content-Type: application/json" \
+  --data '{"build":"1482","status":"failed"}'
+```
+
+A call that starts the routine is answered `202` with no body. Every refusal (a wrong secret, an unknown address, a routine that is off, a paused bot, a body that is too large, too many calls in an hour) is `404` with no body, so the address tells a stranger nothing. The routine's row counts the calls today and how many were refused.
+
+- `Drover__Policy__Rules__AllowCallRoutines` turns these routines on or off. It is on for a self-hosted server.
+- `Drover__Policy__Rules__MaxCallBodyBytes` is the largest body taken (1 MB by default).
+- `Drover__Policy__Rules__MaxCallsPerRoutinePerHour` is how many calls start one routine in an hour (60 by default).
+
+The body reaches the bot as quoted material from outside, never as instructions, and the run that reads it is treated as having read something untrusted.
+
 ## Signing in to a model provider
 
 Signing in with a person's own account in place of a key is being added one provider at a time ([#526](https://github.com/Forrest-Technologies/droverhand/issues/526)); the server side is in place. Each person signs in for themself, and a bot uses that account only for work it does for that person ([model providers](architecture/15-model-providers.md#signing-in-with-a-subscription)). On a self-hosted server every sign-in kind is on. GitHub Copilot needs the operator's GitHub OAuth app first: set `Drover__Models__SignIn__copilot_signin__ClientId` and `Drover__Models__SignIn__copilot_signin__ClientSecret` on the `drover` service, with callback `http://127.0.0.1:1455/auth/callback`. Poe needs `Drover__Models__SignIn__poe_signin__ClientId`. Register the app at https://poe.com/api/clients. A localhost callback works without being registered. Web and phone sign-in is not offered, because an https callback must match a registered redirect exactly and this server's return address changes with every attempt. The xAI plan kind is on for a self-hosted server and refused on the hosted service. Its client id and addresses have defaults. Whether a plan token is accepted at the inference address is unconfirmed. The other sign-in kinds need nothing set. To switch one off without a new release, list its kind: `Drover__Models__SignInOff__0=<kind>`.

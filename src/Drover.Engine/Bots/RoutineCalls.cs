@@ -1,0 +1,79 @@
+namespace Drover.Engine.Bots;
+
+/// <summary>
+/// A call from another system to a routine's address. The call carries an address key, a secret, and a body, and no
+/// space or person, so the routine is found across spaces through <c>sys.find_call_routine</c>, which returns ids
+/// only. Everything after that runs in the routine's own tenant scope as its owner (<see cref="ScheduleFiring.ReceiveCall"/>).
+/// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>Every refusal is one answer, so a caller cannot tell a wrong secret from an unknown address, a routine that
+/// is off, a paused bot, a body past the limit, or a call past the rate. The secret is hashed and compared in constant
+/// time on every path, against <see cref="UnmatchableHash"/> when there is nothing to compare it with.</item>
+/// <item>The body was read by the caller before this is called, so no tenant scope is held while it arrives.</item>
+/// <item>The secret is never logged, stored, or put in a run event. Only its hash is compared.</item>
+/// </list>
+/// </remarks>
+public sealed class RoutineCalls(RunScopes scopes, IOptions<DeploymentPolicyOptions> deployment, ILogger<RoutineCalls> logger)
+{
+    #region Constants
+
+    /// <summary>The longest address key looked up. A key the server makes is 32 characters.</summary>
+    public const int MaxKeyLength = 64;
+
+    #endregion
+
+    #region Properties
+
+    /// <summary>
+    /// Compared with a presented secret's hash when there is no routine to compare it with, so the work done is the
+    /// same. No secret hashes to it: it is not the hash of anything the server made.
+    /// </summary>
+    public static byte[] UnmatchableHash { get; } = new byte[SHA256.HashSizeInBytes];
+
+    #endregion
+
+    #region Public Methods
+
+    /// <summary>True when the call started the routine; false for every refusal.</summary>
+    public async Task<bool> Receive(string key, string? secret, CallBody body, CancellationToken cancellationToken)
+    {
+        // A missing secret is hashed as empty text, which no made secret hashes to, so it is refused and counted like a wrong one.
+        var presented = ScheduleService.HashCallSecret(secret ?? string.Empty);
+
+        if (!deployment.Value.Rules.AllowCallRoutines || key.Length is 0 or > MaxKeyLength)
+        {
+            CryptographicOperations.FixedTimeEquals(presented, UnmatchableHash);
+            return false;
+        }
+
+        var found = await scopes.WithoutTenant(
+            services => services.GetRequiredService<BotScheduleRepository>().FindCallRoutine(key, cancellationToken),
+            cancellationToken);
+
+        if (found is null)
+        {
+            CryptographicOperations.FixedTimeEquals(presented, UnmatchableHash);
+            return false;
+        }
+
+        var started = false;
+
+        try
+        {
+            await scopes.For(found.SpaceId, found.OwnerUserId).InScope(async services =>
+                started = await services.GetRequiredService<ScheduleFiring>().ReceiveCall(found.ScheduleId, presented, body, cancellationToken));
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            // A failure after the secret matched must not answer differently from a refusal. Only its kind is logged:
+            // its text could hold the prompt or the body.
+            logger.LogWarning("Receiving a call to routine {ScheduleId} failed: {Failure}", found.ScheduleId, failure.GetType().Name);
+            return false;
+        }
+
+        return started;
+    }
+
+    #endregion
+}

@@ -2,8 +2,8 @@ namespace Drover.Data.Tests;
 
 /// <summary>
 /// The first functions in schema <c>sys</c>: what each returns, that each writes <c>sys.audit</c>, and that each keeps
-/// the rules of docs/architecture/04-tenancy-and-permissions.md. <c>claim_runs</c> and <c>claim_due_schedules</c> have their own tests in
-/// <see cref="RunClaimTests"/> and <see cref="ScheduleClaimTests"/>.
+/// the rules of docs/architecture/04-tenancy-and-permissions.md. <c>claim_runs</c>, <c>claim_due_schedules</c> and <c>find_call_routine</c> have their own tests in
+/// <see cref="RunClaimTests"/>, <see cref="ScheduleClaimTests"/> and <see cref="CallRoutineLookupTests"/>.
 /// </summary>
 [Collection(PostgresFixtureDefinition.Name)]
 public sealed class SystemFunctionTests(PostgresFixture postgres)
@@ -11,7 +11,7 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
     #region Private Fields
 
     private static readonly string[] functionNames =
-        ["claim_runs", "find_user_for_sign_in", "memberships_for_user", "resolve_oauth_state", "tool_sign_ins_running_out", "model_sign_ins_due", "memory_forget_requests_due", "forget_tool_credentials", "clear_project_threads", "sandboxes_to_sweep", "queue_upload_deletion", "expired_uploads", "claim_pending_upload_deletions", "claim_due_schedules", "claim_due_initiative", "claim_due_outreach", "purge_expired", "health"];
+        ["claim_runs", "find_user_for_sign_in", "memberships_for_user", "resolve_oauth_state", "tool_sign_ins_running_out", "model_sign_ins_due", "memory_forget_requests_due", "forget_tool_credentials", "clear_project_threads", "sandboxes_to_sweep", "queue_upload_deletion", "expired_uploads", "claim_pending_upload_deletions", "claim_due_schedules", "find_call_routine", "claim_due_initiative", "claim_due_outreach", "purge_expired", "health"];
 
     #endregion
 
@@ -485,6 +485,7 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
             ("expired_uploads", "SELECT * FROM sys.expired_uploads(@limit, @older_than)", 0, [("limit", 10), ("older_than", TimeSpan.FromDays(7))]),
             ("claim_pending_upload_deletions", "SELECT * FROM sys.claim_pending_upload_deletions(@limit)", 0, [("limit", 10)]),
             ("claim_due_schedules", "SELECT * FROM sys.claim_due_schedules(@now, @until, @limit)", 0, [("now", DateTime.UtcNow), ("until", DateTime.UtcNow.AddMinutes(5)), ("limit", 10)]),
+            ("find_call_routine", "SELECT * FROM sys.find_call_routine(@key)", 0, [("key", "none")]),
             ("claim_due_initiative", "SELECT * FROM sys.claim_due_initiative(@now, @until, @limit)", 0, [("now", DateTime.UtcNow), ("until", DateTime.UtcNow.AddMinutes(5)), ("limit", 10)]),
             ("claim_due_outreach", "SELECT * FROM sys.claim_due_outreach(@now, @until, @limit)", 0, [("now", DateTime.UtcNow), ("until", DateTime.UtcNow.AddMinutes(5)), ("limit", 10)]),
             ("purge_expired", "SELECT sys.purge_expired(@limit)", 0, [("limit", 10)]),
@@ -599,7 +600,7 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
             .. Columns("tool_connections", "SELECT", "id space_id auth_kind status"),
             .. Columns("threads", "SELECT", "id space_id project_id"),
             .. Columns("threads", "UPDATE", "project_id"),
-            .. Columns("bot_schedules", "SELECT", "id space_id owner_user_id enabled next_run_at"),
+            .. Columns("bot_schedules", "SELECT", "id space_id owner_user_id enabled next_run_at call_key trigger"),
             .. Columns("bot_schedules", "UPDATE", "next_run_at"),
             .. Columns("bot_initiative", "SELECT", "space_id bot_id audience_user_id level paused_until next_check_at next_brief_at next_outreach_at"),
             .. Columns("bot_initiative", "UPDATE", "next_check_at next_brief_at next_outreach_at"),

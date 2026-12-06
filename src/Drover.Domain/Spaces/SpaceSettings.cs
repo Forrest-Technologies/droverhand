@@ -45,6 +45,12 @@ public sealed record SpaceSettings
     /// <summary>Lowers the deployment's <c>MaxLookFrameEdgePixels</c> for this space.</summary>
     public int? MaxLookFrameEdgePixels { get; init; }
 
+    /// <summary>Lowers the deployment's <c>MaxCallBodyBytes</c> for this space. It can never raise it.</summary>
+    public int? MaxCallBodyBytes { get; init; }
+
+    /// <summary>Lowers the deployment's <c>MaxCallsPerRoutinePerHour</c> for this space. It can never raise it.</summary>
+    public int? MaxCallsPerRoutinePerHour { get; init; }
+
     /// <summary>False forbids requests to private addresses from this space. True, or null, changes nothing.</summary>
     public bool? AllowPrivateAddresses { get; init; }
 

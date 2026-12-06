@@ -122,6 +122,17 @@ public sealed class PolicyService(IOptions<DeploymentPolicyOptions> options, Acc
             deployment.MaxCardBoardStates,
             deployment.MaxCardBoardRows);
 
+    /// <summary>
+    /// The limits on calls to the space's call routines: the largest body, and the most calls that start one routine
+    /// in an hour. Each is the deployment's, or the space's own if lower. <see cref="int.MaxValue"/> is no limit.
+    /// </summary>
+    public CallLimits Calls(SpaceSettings space) =>
+        new(Lower(space.MaxCallBodyBytes, Deployment.MaxCallBodyBytes), Lower(space.MaxCallsPerRoutinePerHour, Deployment.MaxCallsPerRoutinePerHour));
+
+    /// <summary>The space's limits on calls to its routines, read from its settings. Runs in the tenant scope the caller opened.</summary>
+    public async Task<CallLimits> GetCalls(Guid spaceId, CancellationToken cancellationToken) =>
+        Calls((await accounts.GetSpace(spaceId, cancellationToken))?.Settings ?? new SpaceSettings());
+
     /// <summary>The space's limits on one run, read from its settings. Runs in the tenant scope the caller opened.</summary>
     public async Task<RunCeilings> GetRuns(Guid spaceId, CancellationToken cancellationToken) =>
         Runs((await accounts.GetSpace(spaceId, cancellationToken))?.Settings ?? new SpaceSettings());

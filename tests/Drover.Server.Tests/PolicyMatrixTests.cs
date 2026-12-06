@@ -433,6 +433,32 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
     }
 
     [Fact]
+    public async Task The_call_rules_decide_whether_a_routine_may_be_started_by_a_call_and_bound_each_call()
+    {
+        var client = await SignedInClientWithBot();
+        var allowed = bool.Parse(Setting(nameof(DeploymentPolicy.AllowCallRoutines)));
+        var maxBody = int.Parse(Setting(nameof(DeploymentPolicy.MaxCallBodyBytes)), CultureInfo.InvariantCulture);
+        var maxCalls = int.Parse(Setting(nameof(DeploymentPolicy.MaxCallsPerRoutinePerHour)), CultureInfo.InvariantCulture);
+
+        var options = await client.Client.Get($"{client.Schedules}/options");
+        var saved = await client.Client.Post(client.Schedules, new BotScheduleBody(null, null, "Read what came in.", "same_thread", true, "call"));
+        var unknown = await NewOutsideClient().PostAsync($"/api/calls/{new string('k', 32)}", new StringContent("{}"), Token);
+
+        (await options.Content.ReadFromJsonAsync<RoutineOptionsResponse>(Token)).Should().Be(new RoutineOptionsResponse(allowed, maxBody, maxCalls));
+        unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        if (allowed)
+        {
+            saved.StatusCode.Should().Be(HttpStatusCode.Created, await saved.Content.ReadAsStringAsync(Token));
+        }
+        else
+        {
+            saved.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await saved.Content.ReadAsStringAsync(Token)).Should().Contain(ScheduleService.CallRoutinesOff);
+        }
+    }
+
+    [Fact]
     public async Task The_delegation_budgets_are_each_a_ceiling_a_space_may_only_lower()
     {
         await using var scope = Services.CreateAsyncScope();
