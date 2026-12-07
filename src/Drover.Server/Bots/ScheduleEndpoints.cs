@@ -18,8 +18,8 @@ namespace Drover.Server.Bots;
 /// <item>Every refusal is <c>404</c> with an empty body, whatever its reason, so the address tells a stranger nothing.</item>
 /// <item>Calls from one address are limited as sign-in attempts are, and one past the limit gets the same 404.</item>
 /// <item>While calls are off, or when the declared length is past the limit, the call is refused before its body is
-/// read. Otherwise the body is read before any tenant scope is opened, and no further than one byte past the
-/// deployment's <c>MaxCallBodyBytes</c>, or <see cref="RoutineCalls.MaxBodyCeilingBytes"/> when that is lower, so "No
+/// read. Otherwise the body is read before any tenant scope is opened, and no further than one 16 KiB read chunk past
+/// the deployment's <c>MaxCallBodyBytes</c>, or <see cref="RoutineCalls.MaxBodyCeilingBytes"/> when that is lower, so "No
 /// limit" still has an end. The server's own body limit does not apply, because its refusal would answer differently.</item>
 /// </list>
 /// </remarks>
@@ -149,7 +149,7 @@ public static class ScheduleEndpoints
     #region Private Methods
 
     /// <summary>
-    /// The body as text, read no further than one byte past <paramref name="maxBytes"/>. A longer body is marked too
+    /// The body as text, read no further than one 16 KiB read chunk past <paramref name="maxBytes"/>. A longer body is marked too
     /// large and its text is not kept. Bytes that are not UTF-8 become replacement characters: the body is only text.
     /// </summary>
     private static async Task<CallBody> ReadBody(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
