@@ -846,8 +846,8 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
         saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Token));
         status.Should().Match<BotSandboxStatus>(found => found.State == "none" && !found.HasSandbox);
         live.Should().BeNull("the sandbox it had is retired, for the sweep to pause and later destroy");
-        (await Audit(alice, bot.Id)).Where(entry => entry.Action == "bot.updated" && entry.Data.TryGetProperty("sandboxes_retired", out _))
-            .Should().ContainSingle().Which.Data.GetProperty("sandboxes_retired")[0].GetGuid().Should().Be(bot.Id);
+        (await Audit(alice, bot.Id)).Where(entry => entry.Action == "bot.updated" && entry.Data.TryGetProperty("retired_sandbox_owner_ids", out _))
+            .Should().ContainSingle().Which.Data.GetProperty("retired_sandbox_owner_ids")[0].GetGuid().Should().Be(bot.Id);
     }
 
     #endregion
