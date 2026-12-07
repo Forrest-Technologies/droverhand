@@ -764,24 +764,21 @@ public sealed class RunEngineTests(PostgresServer postgres)
         tool.Result.Value.GetProperty("reason").GetString().Should().Contain("no token use");
     }
 
-    [Theory]
-    [InlineData(false, RunStatus.Failed, 1)]
-    [InlineData(true, RunStatus.Completed, 2)]
-    public async Task Only_an_acknowledged_unlimited_run_continues_at_five_million_tokens(bool acknowledged, RunStatus expected, int calls)
+    [Fact]
+    public async Task A_run_with_no_token_limit_continues_past_five_million_tokens()
     {
         var tools = new TestTools().Add("test.lookup", ToolSensitivity.Read);
         var script = new ScriptedModel([new ToolCallOutput("c1", "test_lookup")], [new TextOutput("Finished.")]);
         await using var world = await RunWorld.Create(postgres, script, tools);
         world.Model.UsagePerCall = new ModelTokenUsage(4_999_999, 1, 5_000_000);
-        await world.SetRunLimits(new RunLimits { UncappedUsageAcknowledged = acknowledged });
         world.StartHost();
 
         var runId = await world.Post(await world.NewThread(), "Continue");
         var run = await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
 
-        run.Status.Should().Be(expected);
-        run.Usage.InputTokens.Should().Be(4_999_999L * calls);
-        script.Requests.Should().HaveCount(calls);
+        run.Status.Should().Be(RunStatus.Completed);
+        run.Usage.InputTokens.Should().Be(4_999_999L * 2);
+        script.Requests.Should().HaveCount(2);
     }
 
     [Fact]

@@ -98,16 +98,6 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     #region At Rest
 
     [Fact]
-    public async Task The_editor_shows_a_new_space_ceiling_on_a_previously_unlimited_bot()
-    {
-        Server.Answer("GET", $"{bot}/definition", Marshal with { RunLimits = new RunLimitsBody(null, null, null, true) });
-        var editor = await OpenEditor();
-        editor.Draft!.UnlimitedTokens.Should().BeFalse();
-        editor.Dirty.Should().BeFalse();
-        editor.Summary(Limits).Should().Contain("5,000,000 tokens");
-    }
-
-    [Fact]
     public async Task The_editor_opens_the_persons_initiative_page_from_the_bot_page()
     {
         var editor = await OpenEditor();

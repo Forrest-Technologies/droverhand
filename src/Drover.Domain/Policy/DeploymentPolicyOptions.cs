@@ -10,8 +10,6 @@ public sealed class DeploymentPolicyOptions
 
     public string Preset { get; set; } = DeploymentPolicy.SelfHostedName;
 
-    public bool HasConfiguredTokenLimit { get; set; }
-
     public string? TermsVersion { get; set; }
 
     public DeploymentPolicy Rules { get; set; } = DeploymentPolicy.SelfHosted;

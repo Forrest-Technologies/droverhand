@@ -47,7 +47,7 @@ public static class BotViews
             bot.ParentBotId,
             bot.Depth,
             new BuildLimitsBody(bot.BuildLimits.MaxChildren, bot.BuildLimits.MaxDepthBelow),
-            new RunLimitsBody(bot.RunLimits.MaxSteps, bot.RunLimits.MaxTokens, bot.RunLimits.MaxDelegations, bot.RunLimits.UncappedUsageAcknowledged, bot.RunLimits.MaxJudgedChecks),
+            new RunLimitsBody(bot.RunLimits.MaxSteps, bot.RunLimits.MaxTokens, bot.RunLimits.MaxDelegations, MaxJudgedChecks: bot.RunLimits.MaxJudgedChecks),
             bot.CreatedByUserId,
             bot.CreatedByBotId,
             bot.HandleChosen,
@@ -91,7 +91,7 @@ public static class BotViews
             request.SandboxSettings is { } sandbox ? Read(sandbox) : bot.SandboxSettings,
             request.SandboxSharedWith ?? current.SandboxSharedWith,
             request.BuildLimits is { } limits ? new BuildLimits { MaxChildren = limits.MaxChildren, MaxDepthBelow = limits.MaxDepthBelow } : bot.BuildLimits,
-            request.RunLimits is { } runs ? new RunLimits { MaxSteps = runs.MaxSteps, MaxTokens = runs.MaxTokens, MaxDelegations = runs.MaxDelegations, UncappedUsageAcknowledged = runs.UncappedUsageAcknowledged, MaxJudgedChecks = runs.MaxJudgedChecks } : bot.RunLimits)
+            request.RunLimits is { } runs ? new RunLimits { MaxSteps = runs.MaxSteps, MaxTokens = runs.MaxTokens, MaxDelegations = runs.MaxDelegations, MaxJudgedChecks = runs.MaxJudgedChecks } : bot.RunLimits)
         {
             HandleFollowsName = request.HandleFollowsName,
             AcceptsBotRequests = request.AcceptsBotRequests,

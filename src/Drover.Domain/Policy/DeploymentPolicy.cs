@@ -161,7 +161,8 @@ public sealed record DeploymentPolicy
 
     public const int StepsPerRun = SelfHostedMaxStepsPerRun;
 
-    public const int SelfHostedMaxTokensPerRun = 5_000_000;
+    /// <summary>No limit on tokens: a person pays their own model, so the server sets no ceiling of its own.</summary>
+    public const int SelfHostedMaxTokensPerRun = int.MaxValue;
 
     /// <summary>A recording is held in memory while it is sent on, so even a self-hosted server starts with a bound.</summary>
     public const int SelfHostedMaxVoiceRecordingBytes = 25 * 1024 * 1024;
@@ -488,7 +489,8 @@ public sealed record DeploymentPolicy
 
     /// <summary>
     /// The most tokens, read and written together, one run uses before it is stopped with <c>token_limit</c>. A space
-    /// may only lower it, and a bot may lower it again. It bounds what one run spends whatever its model costs.
+    /// may only lower it, and a bot may lower it again. On self-hosted it is <see cref="int.MaxValue"/>, no limit, until
+    /// the operator, the space or the bot sets one; the hosted preset bounds what one run spends on a shared server.
     /// </summary>
     public int MaxTokensPerRun { get; init; } = SelfHostedMaxTokensPerRun;
 

@@ -342,7 +342,7 @@ public sealed class RunSession(
                 limits.MaxSteps);
         }
 
-        if (!limits.TokensUnlimited && TokensUsed >= limits.MaxTokens)
+        if (limits.MaxTokens != int.MaxValue && TokensUsed >= limits.MaxTokens)
         {
             throw new RunLimitException(
                 RunReasons.TokenLimit,
@@ -376,7 +376,7 @@ public sealed class RunSession(
     /// </summary>
     public Task BeginToolModelCall()
     {
-        if (!limits.TokensUnlimited && TokensUsed >= limits.MaxTokens)
+        if (limits.MaxTokens != int.MaxValue && TokensUsed >= limits.MaxTokens)
         {
             throw new BuiltinToolException($"This run has used {TokensUsed:N0} tokens, and it may use {limits.MaxTokens:N0}, so no other model is called for it.");
         }

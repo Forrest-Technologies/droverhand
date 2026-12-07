@@ -600,14 +600,6 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
             SentenceRules = ruleOptions.SentenceRules;
             SandboxOptions = await api.GetBotSandboxOptions(SpaceId, BotId);
             RunLimitOptions = await api.GetBotRunLimitOptions(SpaceId, BotId);
-            if (!RunLimitOptions.CanRemoveUsageLimit && Draft!.UnlimitedTokens)
-            {
-                Draft.UnlimitedTokens = false;
-                Draft.UncappedUsageAcknowledged = false;
-                baseline!.UnlimitedTokens = false;
-                baseline.UncappedUsageAcknowledged = false;
-            }
-
             Rules = await api.ListBotRules(SpaceId, BotId);
             ExtensionStarters = await ReadExtensionStarters();
             SandboxStatus = await ReadSandbox();

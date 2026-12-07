@@ -460,18 +460,18 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
         var policies = scope.ServiceProvider.GetRequiredService<PolicyService>();
         var ceilings = new RunCeilings(
             Limit(nameof(DeploymentPolicy.MaxStepsPerRun)),
-            int.Parse(Setting(nameof(DeploymentPolicy.MaxTokensPerRun)), CultureInfo.InvariantCulture),
+            Limit(nameof(DeploymentPolicy.MaxTokensPerRun)),
             new DelegationLimits(1, Limit(nameof(DeploymentPolicy.MaxRunsPerDelegationTree)), 1).MaxHandoffs,
             Limit(nameof(DeploymentPolicy.MaxUnmeteredModelCallsPerRun)))
         {
             MaxJudgedChecks = Limit(nameof(DeploymentPolicy.MaxJudgedChecksPerRun)),
         };
 
-        policies.Runs(new SpaceSettings()).Should().Be(ceilings with { CanRemoveUsageLimit = preset == DeploymentPolicy.SelfHostedName });
+        policies.Runs(new SpaceSettings()).Should().Be(ceilings);
         policies.Runs(new SpaceSettings
         {
             MaxStepsPerRun = int.MaxValue,
-            MaxTokensPerRun = ceilings.MaxTokens + 1,
+            MaxTokensPerRun = int.MaxValue,
             MaxUnmeteredModelCallsPerRun = ceilings.MaxUnmeteredModelCalls + 1,
             MaxJudgedChecksPerRun = int.MaxValue,
         }).Should().Be(ceilings);
