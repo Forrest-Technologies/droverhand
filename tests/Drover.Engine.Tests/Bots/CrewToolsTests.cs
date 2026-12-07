@@ -233,7 +233,9 @@ public sealed class CrewToolsTests(PostgresServer postgres)
                 MaxTokens = 9000,
             },
         });
-        await SetMaker(world, memory: false, SandboxPolicy.Private, NetworkAccess.Off, desktop: false, maxSteps: 3);
+        await SetMaker(
+            world, memory: false, SandboxPolicy.Private, NetworkAccess.Off, desktop: false,
+            maxSteps: 3, maxTokens: 3000);
 
         var scoutId = await Add(world, host, world.BotId, """{"name":"Scout"}""");
 
@@ -242,15 +244,16 @@ public sealed class CrewToolsTests(PostgresServer postgres)
             && bot.SandboxSettings.Network == NetworkAccess.Off
             && !bot.SandboxSettings.Desktop
             && bot.RunLimits.MaxSteps == 3
-            && bot.RunLimits.MaxTokens == 9000,
-            "each part is the stricter of the space default and the maker, and the maker sets no token limit");
+            && bot.RunLimits.MaxTokens == 3000,
+            "each part is the stricter of the space default and the maker");
 
         await SetMaker(world, memory: false, SandboxPolicy.None, NetworkAccess.Off, desktop: false, maxSteps: null);
         var bare = await Add(world, host, world.BotId, """{"name":"Bare"}""");
 
         (await ReadBot(world, bare)).Should().Match<Bot>(bot => bot.SandboxPolicy == SandboxPolicy.None
-            && bot.SandboxSettings.Network == NetworkAccess.Off && !bot.SandboxSettings.Desktop && bot.RunLimits.MaxSteps == 7,
-            "a maker with no sandbox makes bots with none");
+            && bot.SandboxSettings.Network == NetworkAccess.Off && !bot.SandboxSettings.Desktop
+            && bot.RunLimits.MaxSteps == 7 && bot.RunLimits.MaxTokens == 9000,
+            "a maker with no sandbox makes bots with none and a blank maker limit lets the space default apply");
     }
 
     [Theory]
@@ -1133,7 +1136,8 @@ public sealed class CrewToolsTests(PostgresServer postgres)
         NetworkAccess network,
         bool desktop,
         int? maxSteps,
-        int? maxJudgedChecks = null) =>
+        int? maxJudgedChecks = null,
+        int? maxTokens = null) =>
         world.Transact(async services =>
         {
             var db = services.GetRequiredService<DroverDbContext>();
@@ -1141,7 +1145,12 @@ public sealed class CrewToolsTests(PostgresServer postgres)
             maker.MemorySettings = maker.MemorySettings with { Enabled = memory };
             maker.SandboxPolicy = policy;
             maker.SandboxSettings = maker.SandboxSettings with { Network = network, Desktop = desktop };
-            maker.RunLimits = maker.RunLimits with { MaxSteps = maxSteps, MaxJudgedChecks = maxJudgedChecks };
+            maker.RunLimits = maker.RunLimits with
+            {
+                MaxSteps = maxSteps,
+                MaxJudgedChecks = maxJudgedChecks,
+                MaxTokens = maxTokens
+            };
             return true;
         });
 
