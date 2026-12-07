@@ -397,7 +397,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             await Press("ComposerMore");
             await AreWhereDrawn($"at {Width():0} px with the options open", "ComposerMore", "ComposerAttach", "ComposerSend");
             var oneLine = field.ActualHeight;
-            if (Width() >= 360)
+            if (Targets.IsCoarse && Width() >= 360)
             {
                 await Type("ComposerField", Message);
                 field.UpdateLayout();

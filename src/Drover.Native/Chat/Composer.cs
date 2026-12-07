@@ -447,7 +447,10 @@ public sealed class Composer : Grid
         column.Padding = new(inline, block, inline, block);
 
         // Grid column spacing stays even when an action is collapsed. A margin takes space only while its action shows.
-        var gap = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
+        var spacing = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
+        var compactTouch = phone && Targets.IsCoarse;
+        row.ColumnSpacing = compactTouch ? 0 : spacing;
+        var gap = compactTouch ? spacing : 0;
         if (gap == more.Margin.Right)
         {
             return;
