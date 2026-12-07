@@ -840,11 +840,11 @@ public sealed record DeploymentPolicy
         PolicyRule.Permission(
             nameof(AllowOpenSandboxNetwork),
             policy => policy.AllowOpenSandboxNetwork,
-            Enforcement.Now("SandboxBroker, on every use of a sandbox, and BotService, when a bot is saved")),
+            Enforcement.Now("SandboxBroker, on every use of a sandbox, and BotService, when a bot or the space's bot defaults are saved")),
         PolicyRule.Permission(
             nameof(AllowDesktopSandboxes),
             policy => policy.AllowDesktopSandboxes,
-            Enforcement.Now("SandboxBroker, on every use of a sandbox; RunExecutor, which offers no computer tool; BotService, when a bot is saved; the bot editor's sandbox options")),
+            Enforcement.Now("SandboxBroker, on every use of a sandbox; RunExecutor, which offers no computer tool; BotService, when a bot or the space's bot defaults are saved; the bot editor's sandbox options")),
         PolicyRule.Permission(
             nameof(AllowBotsBuildingBots),
             policy => policy.AllowBotsBuildingBots,

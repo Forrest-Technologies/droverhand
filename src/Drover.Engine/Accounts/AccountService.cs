@@ -199,6 +199,8 @@ public sealed class AccountService(
         tenant.Set(spaceId, memberId);
         await using var work = await scope.Begin(cancellationToken);
 
+        // The membership insert also locks the space through its foreign key. Lock it before retiring sandboxes.
+        await accounts.GetSpaceForUpdate(spaceId, cancellationToken);
         if (await accounts.IsPersonalWithOneMember(spaceId, cancellationToken))
         {
             await sandboxes.RetireLive(time.GetUtcNow(), cancellationToken);
@@ -308,7 +310,7 @@ public sealed class AccountService(
             return false;
         }
 
-        if (await accounts.GetSpace(spaceId, cancellationToken) is { Kind: SpaceKind.Personal })
+        if (await accounts.GetSpaceForUpdate(spaceId, cancellationToken) is { Kind: SpaceKind.Personal })
         {
             await sandboxes.RetireLive(time.GetUtcNow(), cancellationToken);
             await accounts.MakeShared(spaceId, cancellationToken);

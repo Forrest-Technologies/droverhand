@@ -167,6 +167,42 @@ const spaceInstructions = {
     defaultStyle: 'Sample default style: keep answers short.',
 };
 const outputStyle = { text: 'Sample style: lead with the answer, then the steps.' };
+// What a new bot starts with, read by the Bot defaults page and by the bot editor in its own scenes. Memory is on, so
+// the sample bot, which has none, has its own; bots may not choose a wider sandbox than the default.
+const spaceBotDefaults = {
+    defaults: {
+        modelConnectionId: connectionId, model: 'sample-model', memoryEnabled: true, memoryChangeable: true, voice: null,
+        sandboxPolicy: 'private', sandboxNetwork: 'off', sandboxDesktop: false, sandboxChangeable: false,
+        maxSteps: 25, maxTokens: 200000, maxDelegations: null, limitsChangeable: true,
+    },
+    openNetworkAllowed: true,
+    desktopAllowed: true,
+};
+const firstBotDefaults = {
+    defaults: {
+        modelConnectionId: null, model: null, memoryEnabled: false, memoryChangeable: true, voice: null,
+        sandboxPolicy: 'none', sandboxNetwork: 'off', sandboxDesktop: false, sandboxChangeable: true,
+        maxSteps: null, maxTokens: null, maxDelegations: null, limitsChangeable: true,
+    },
+    openNetworkAllowed: true,
+    desktopAllowed: true,
+};
+// The bots a save that locks a default would bring down to it.
+const botDefaultsLockList = {
+    setting: 'lock',
+    changes: [
+        { botId, botName: 'Sample bot', now: 'Remembers people; Own sandbox, open internet', after: 'Remembers nothing; Own sandbox, no network' },
+    ],
+    fingerprint: 'sample-lock',
+};
+const botDefaultsMemoryList = {
+    setting: 'memory',
+    changes: [
+        { botId, botName: 'Sample bot', now: 'Remembers nothing', after: 'Remembers people' },
+        { botId: '0196f1a0-0000-7000-8000-0000000001b2', botName: 'Sample helper', now: 'Remembers nothing', after: 'Remembers people' },
+    ],
+    fingerprint: 'sample',
+};
 // The space's approval level, read by the Approvals page and by the bot editor's Tools section.
 const spaceApprovals = { level: 'risky', locked: false, available: ['writes', 'risky', 'never'], inForce: 'risky' };
 const initiativePlan = Array.from({ length: 45 }, (_, index) => ({
@@ -666,6 +702,13 @@ const screens = [
     ['instructions', '/instructions', 'Instructions'],
     ['rules-member', '/rules', 'Rules'],
     ['rules', '/rules', 'Rules'],
+    // The new-bot scene below steps back to the scene before it, so these come before the approvals scenes.
+    ['bot-defaults-member', '/bot-defaults', 'Bot defaults'],
+    ['bot-defaults', '/bot-defaults', 'Bot defaults'],
+    ['bot-defaults-apply', '/bot-defaults', 'Bot defaults'],
+    ['bot-defaults-lock', '/bot-defaults', 'Bot defaults'],
+    ['bot-editor-defaults', `/bots/${botId}?section=memory`, 'Sample bot'],
+    ['bot-new-defaults', '/bots/new', 'New bot'],
     ['approvals-member', '/approvals', 'Approvals'],
     ['approvals', '/approvals', 'Approvals'],
     ['bot-new', '/bots/new', 'New bot'],
@@ -971,7 +1014,7 @@ try {
                 if (address === '/api/session' && current === 'sign-in') { await route.fulfill({ status: 401 }); return; }
                 if (address === '/api/session') {
                     body = (current === 'project-member' || current === 'rule-checks-member' || current === 'instructions-member'
-                        || current === 'rules-member' || current === 'approvals-member')
+                        || current === 'rules-member' || current === 'approvals-member' || current === 'bot-defaults-member')
                         ? { ...person, spaces: [{ ...person.spaces[0], role: 'member' }] }
                         : person;
                 }
@@ -990,6 +1033,14 @@ try {
                 // The instructions every bot reads: the space's blocks, read by the bot editor too, and the person's style.
                 else if (address === `/api/spaces/${spaceId}/instructions`) { body = spaceInstructions; }
                 else if (address === `/api/spaces/${spaceId}/approvals` && method === 'GET') { body = spaceApprovals; }
+                // Every space has defaults. Outside their own scenes they are the server's first ones, which the sample bot has.
+                else if (address === `/api/spaces/${spaceId}/bot-defaults` && method === 'GET') {
+                    body = current.startsWith('bot-defaults') || current === 'bot-editor-defaults' || current === 'bot-new-defaults'
+                        ? spaceBotDefaults
+                        : firstBotDefaults;
+                }
+                else if (address === `/api/spaces/${spaceId}/bot-defaults/apply/memory` && method === 'GET') { body = botDefaultsMemoryList; }
+                else if (address === `/api/spaces/${spaceId}/bot-defaults/preview` && method === 'POST') { body = botDefaultsLockList; }
                 else if (address === '/api/account/style' && method === 'GET') { body = outputStyle; }
                 else if (address === '/api/account/style' && method === 'PUT') {
                     await route.fulfill({ status: 204 });
@@ -1817,7 +1868,8 @@ try {
                 const target = address;
                 if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
                     || name === 'instructions' || name === 'instructions-member' || name === 'rules' || name === 'rules-member'
-                    || name === 'approvals' || name === 'approvals-member'
+                    || name === 'approvals' || name === 'approvals-member' || name === 'bot-defaults-member' || name === 'bot-defaults'
+                    || name === 'bot-editor-defaults' || name === 'bot-new-defaults'
                     || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
                     || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
                     || name.startsWith('model-sign-in-') || name === 'bot-editor-model-picker'
@@ -2233,6 +2285,53 @@ try {
                         const asked = rulesSeen.slice(rulesBefore);
                         assert.ok(!asked.some(line => line.endsWith(`/spaces/${spaceId}/rules`)), `rules: ${asked.join(' | ')}`);
                     }
+                }
+                if (name.startsWith('bot-defaults')) {
+                    await page.getByRole('combobox', { name: 'Model', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                    await waitForShown(page, 'Choose what a new bot in this space starts with, whoever makes it. Bots already here keep their settings unless you apply a default to them or lock one below what they have.');
+                    if (name === 'bot-defaults-member') {
+                        await waitForShown(page, 'Owners and admins change the bot defaults. You can read them.');
+                        assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0);
+                    } else {
+                        await page.getByRole('button', { name: 'Save changes', exact: true }).waitFor({ state: 'attached' });
+                    }
+                    if (name === 'bot-defaults-apply') {
+                        await page.getByRole('button', { name: 'Apply to all bots: Memory', exact: true }).dispatchEvent('click');
+                        await page.getByRole('button', { name: 'Change 2 bots', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, 'Sample helper');
+                        assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0, 'one primary action while the list is open');
+                    }
+                    if (name === 'bot-defaults-lock') {
+                        // A save that locks a default below what a bot has lists that bot first, and saves only on the confirm.
+                        const steps = page.getByLabel('Model calls per run', { exact: true });
+                        await steps.waitFor({ state: 'visible' });
+                        await steps.fill('');
+                        await steps.fill('20');
+                        const save = page.getByRole('button', { name: 'Save changes', exact: true });
+                        await save.and(page.getByRole('button', { disabled: false })).waitFor({ state: 'visible' });
+                        await save.dispatchEvent('click');
+                        await page.getByRole('button', { name: 'Save and change 1 bot', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, 'Becomes: Remembers nothing; Own sandbox, no network');
+                        await waitForShown(page, 'A default a bot may not loosen is a ceiling. Saving brings these bots down to it, and a bot whose sandbox changes gets a new one.');
+                        assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0, 'one primary action while the list is open');
+                        // The list sits where Save was, at the foot of the page, so the picture is taken there.
+                        const viewport = page.viewportSize();
+                        await page.mouse.move(viewport.width / 2, viewport.height / 2);
+                        for (let step = 0; step < 8; step++) {
+                            await page.mouse.wheel(0, 1200);
+                            await page.waitForTimeout(150);
+                        }
+                    }
+                }
+                if (name === 'bot-new-defaults') {
+                    // A new bot starts from the space's defaults: memory is on, and every section says it is the default.
+                    await page.getByRole('button', { name: /^Memory, /, exact: false }).first().dispatchEvent('click');
+                    await waitForShown(page, 'Space default');
+                    assert.equal(await page.getByRole('button', { name: 'Use the space default: memory', exact: true }).count(), 0);
+                }
+                if (name === 'bot-editor-defaults') {
+                    await page.getByRole('button', { name: 'Use the space default: memory', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                    await waitForShown(page, "This bot's own");
                 }
                 if (name === 'approvals' || name === 'approvals-member') {
                     await page.getByRole('combobox', { name: 'Approvals for all bots', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
