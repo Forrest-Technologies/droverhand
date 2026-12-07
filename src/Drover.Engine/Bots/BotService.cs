@@ -52,16 +52,16 @@ public sealed class BotService(
 
     #region Public Methods
 
-    // Take the space row, then the tree lock, then any lock needed to retire a sandbox.
+    // Take the space row, then the tree lock, then bots and any sandbox rows.
     // Set and Apply hold the first two locks when they call Update in the same transaction.
-    internal async Task LockSpaceAndTree(CancellationToken cancellationToken)
+    internal async Task<Space?> LockSpaceAndTree(CancellationToken cancellationToken)
     {
-        if (tenant.SpaceId is { } spaceId)
-        {
-            await accounts.GetSpaceForUpdate(spaceId, cancellationToken);
-        }
+        var space = tenant.SpaceId is { } spaceId
+            ? await accounts.GetSpaceForUpdate(spaceId, cancellationToken)
+            : null;
 
         await bots.LockTree(cancellationToken);
+        return space;
     }
 
     public Task<List<Bot>> ListBots(CancellationToken cancellationToken) => bots.ListBots(cancellationToken);
@@ -82,7 +82,7 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Create(NewBot request, AuditActor maker, CancellationToken cancellationToken)
     {
-        await LockSpaceAndTree(cancellationToken);
+        var space = (await LockSpaceAndTree(cancellationToken))?.Settings ?? new();
         var botId = (Guid?)null;
 
         if (request.RequestId is { } requestId)
@@ -122,7 +122,7 @@ public sealed class BotService(
             return new BotChange(null, $"Keep the instructions under {MaxInstructionsLength} characters.");
         }
 
-        var defaults = (await GetSpaceCaps(cancellationToken)).BotDefaults;
+        var defaults = space.BotDefaults;
         var makerBot = maker.BotId is { } makerId ? await bots.FindBot(makerId, cancellationToken) : null;
         var connectionId = request.ModelConnectionId;
         var requestedModel = request.Model;
@@ -151,21 +151,10 @@ public sealed class BotService(
 
         if (makerBot is not null)
         {
-            if (request.SandboxPolicy is { } requestedPolicy
-                && BotDefaults.Reach(requestedPolicy) > BotDefaults.Reach(makerBot.SandboxPolicy))
+            if (FindMakerSandboxProblem(makerBot, request.SandboxPolicy, request.SandboxSettings,
+                "This bot cannot make a bot with") is { } makerProblem)
             {
-                return new BotChange(null, "This bot cannot make a bot with a sandbox shared more widely than its own.");
-            }
-
-            if (request.SandboxSettings is { } requestedSettings
-                && BotDefaults.Reach(requestedSettings.Network) > BotDefaults.Reach(makerBot.SandboxSettings.Network))
-            {
-                return new BotChange(null, "This bot cannot make a bot with more sandbox network access than its own.");
-            }
-
-            if (request.SandboxSettings is { Desktop: true } && !makerBot.SandboxSettings.Desktop)
-            {
-                return new BotChange(null, "This bot cannot make a bot with a screen when its own sandbox has none.");
+                return new BotChange(null, makerProblem);
             }
 
             sandboxPolicy = BotDefaults.Stricter(sandboxPolicy, makerBot.SandboxPolicy);
@@ -206,7 +195,7 @@ public sealed class BotService(
             }
         }
 
-        if (await FindCountProblem(cancellationToken) is { } full)
+        if (await FindCountProblem(space, cancellationToken) is { } full)
         {
             return new BotChange(null, full);
         }
@@ -222,7 +211,7 @@ public sealed class BotService(
                 return new BotChange(null, "Choose a parent bot of this space.");
             }
 
-            if (await FindTreeProblem(parent, cancellationToken) is { } problem)
+            if (await FindTreeProblem(parent, 0, space, cancellationToken) is { } problem)
             {
                 return new BotChange(null, problem);
             }
@@ -239,7 +228,7 @@ public sealed class BotService(
             Model = chosen,
             MemorySettings = new() { Enabled = defaults.MemoryEnabled && makerBot?.MemorySettings.Enabled != false },
             Voice = await StartingVoice(defaults.Voice, cancellationToken),
-            RunLimits = StartingLimits(defaults, makerBot?.RunLimits, policies.Runs(await GetSpaceCaps(cancellationToken))),
+            RunLimits = StartingLimits(defaults, makerBot?.RunLimits, policies.Runs(space)),
             SandboxPolicy = sandboxPolicy,
             SandboxSettings = sandboxSettings with
             {
@@ -289,7 +278,7 @@ public sealed class BotService(
     public async Task<BotChange> Update(
         Guid id, BotEdit edit, AuditActor actor, bool keepRetiredSheet, CancellationToken cancellationToken)
     {
-        await LockSpaceAndTree(cancellationToken);
+        var space = (await LockSpaceAndTree(cancellationToken))?.Settings ?? new();
 
         if (await bots.GetBotForUpdate(id, cancellationToken) is not { } bot)
         {
@@ -353,7 +342,7 @@ public sealed class BotService(
         }
 
         edit = edit with { Avatar = edit.Avatar with { SimliFaceId = simliFaceId, TalkingAvatarId = talkingAvatarId } };
-        if (await FindProblem(bot, edit, keepRetiredSheet, cancellationToken) is { } problem)
+        if (await FindProblem(bot, edit, actor, space, keepRetiredSheet, cancellationToken) is { } problem)
         {
             return new BotChange(null, problem);
         }
@@ -451,20 +440,20 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Duplicate(Guid id, Guid actorUserId, CancellationToken cancellationToken)
     {
-        await LockSpaceAndTree(cancellationToken);
+        var space = (await LockSpaceAndTree(cancellationToken))?.Settings ?? new();
 
         if (await FindBot(id, cancellationToken) is not { } source)
         {
             return BotChange.NotFound;
         }
 
-        if (await FindCountProblem(cancellationToken) is { } full)
+        if (await FindCountProblem(space, cancellationToken) is { } full)
         {
             return new BotChange(null, full);
         }
 
         // A copy is a new bot, so it is held to the space's defaults as a new bot is.
-        var defaults = (await GetSpaceCaps(cancellationToken)).BotDefaults;
+        var defaults = space.BotDefaults;
         if ((defaults.FindLooserMemory(source.MemorySettings.Enabled) ?? defaults.FindLooserSandbox(source.SandboxPolicy, source.SandboxSettings)) is { } looser)
         {
             return new BotChange(null, looser);
@@ -572,7 +561,7 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Move(Guid id, Guid? newParentId, AuditActor actor, CancellationToken cancellationToken)
     {
-        await LockSpaceAndTree(cancellationToken);
+        var space = (await LockSpaceAndTree(cancellationToken))?.Settings ?? new();
 
         if (await bots.GetBotForUpdate(id, cancellationToken) is not { } bot)
         {
@@ -603,7 +592,7 @@ public sealed class BotService(
             var branch = await bots.ListDescendants(id, cancellationToken);
             var levels = branch.Count == 0 ? 0 : branch.Max(below => below.Depth) - bot.Depth;
 
-            if (await FindTreeProblem(parent, levels, cancellationToken) is { } problem)
+            if (await FindTreeProblem(parent, levels, space, cancellationToken) is { } problem)
             {
                 return new BotChange(null, problem);
             }
@@ -984,9 +973,9 @@ public sealed class BotService(
     /// Why the space cannot hold another bot, or null when it can: its bots that have not been removed, against the
     /// deployment's cap narrowed by the space's own. The caller holds the tree lock while counting and adding.
     /// </summary>
-    private async Task<string?> FindCountProblem(CancellationToken cancellationToken)
+    private async Task<string?> FindCountProblem(SpaceSettings space, CancellationToken cancellationToken)
     {
-        var most = policies.MaxBots(await GetSpaceCaps(cancellationToken));
+        var most = policies.MaxBots(space);
         var live = await bots.CountLiveBots(cancellationToken);
 
         return live >= most
@@ -1019,7 +1008,8 @@ public sealed class BotService(
     }
 
     private async Task<string?> FindProblem(
-        Bot bot, BotEdit edit, bool keepRetiredSheet, CancellationToken cancellationToken) =>
+        Bot bot, BotEdit edit, AuditActor actor, SpaceSettings space, bool keepRetiredSheet,
+        CancellationToken cancellationToken) =>
         FindTextProblem(edit)
         ?? await FindHandleProblem(bot, edit, cancellationToken)
         ?? await FindAvatarProblem(edit.Avatar, keepRetiredSheet, cancellationToken)
@@ -1027,12 +1017,13 @@ public sealed class BotService(
         ?? FindMemoryProblem(edit.MemorySettings)
         ?? FindNoteProblem(edit.MemorySettings!)
         ?? await FindSandboxProblem(bot, edit, cancellationToken)
-        ?? FindLooserThanDefaults(edit, (await GetSpaceCaps(cancellationToken)).BotDefaults)
+        ?? await FindActorSandboxProblem(actor, edit, cancellationToken)
+        ?? FindLooserThanDefaults(edit, space.BotDefaults)
         ?? await FindScreenReaderProblem(edit.SandboxSettings?.ScreenReader, cancellationToken)
         ?? await FindVoiceProblem(VoiceSlot.Speak, bot.Voice?.Speak, edit.Voice?.Speak, cancellationToken)
         ?? await FindVoiceProblem(VoiceSlot.Live, bot.Voice?.Live, edit.Voice?.Live, cancellationToken)
         ?? FindBuildProblem(edit.BuildLimits)
-        ?? FindRunLimitProblem(edit.RunLimits, policies.Runs(await GetSpaceCaps(cancellationToken)));
+        ?? FindRunLimitProblem(edit.RunLimits, policies.Runs(space));
 
     private static string? FindTextProblem(BotEdit edit)
     {
@@ -1329,6 +1320,40 @@ public sealed class BotService(
             : null;
     }
 
+    private async Task<string?> FindActorSandboxProblem(
+        AuditActor actor, BotEdit edit, CancellationToken cancellationToken)
+    {
+        if (actor.BotId is not { } botId)
+        {
+            return null;
+        }
+
+        return await bots.FindBot(botId, cancellationToken) is { } maker
+            ? FindMakerSandboxProblem(
+                maker, edit.SandboxPolicy, edit.SandboxSettings, "This bot cannot give another bot")
+            : "The bot making this change could not be found.";
+    }
+
+    private static string? FindMakerSandboxProblem(
+        Bot maker, SandboxPolicy? policy, SandboxSettings? settings, string refusalPrefix)
+    {
+        if (policy is { } requestedPolicy
+            && BotDefaults.Reach(requestedPolicy) > BotDefaults.Reach(maker.SandboxPolicy))
+        {
+            return $"{refusalPrefix} a sandbox shared more widely than its own.";
+        }
+
+        if (settings is { } requested
+            && BotDefaults.Reach(requested.Network) > BotDefaults.Reach(maker.SandboxSettings.Network))
+        {
+            return $"{refusalPrefix} more sandbox network access than its own.";
+        }
+
+        return settings is { Desktop: true } && !maker.SandboxSettings.Desktop
+            ? $"{refusalPrefix} a screen when its own sandbox has none."
+            : null;
+    }
+
     private Task<string?> FindSandboxProblem(Bot bot, BotEdit edit, CancellationToken cancellationToken)
     {
         if (edit.SandboxPolicy is not { } policy)
@@ -1531,12 +1556,9 @@ public sealed class BotService(
     /// beneath one bot, the parent's own limit on its children, and each bot above's limit on how deep beneath it
     /// the tree may go. A cap left empty does not limit.
     /// </summary>
-    private Task<string?> FindTreeProblem(Bot parent, CancellationToken cancellationToken) => FindTreeProblem(parent, 0, cancellationToken);
-
-    // Beneath the bot added there may be a branch of <paramref name="levels"/> more levels: moving one counts its deepest bot.
-    private async Task<string?> FindTreeProblem(Bot parent, int levels, CancellationToken cancellationToken)
+    private async Task<string?> FindTreeProblem(
+        Bot parent, int levels, SpaceSettings caps, CancellationToken cancellationToken)
     {
-        var caps = await GetSpaceCaps(cancellationToken);
         var depth = parent.Depth + 1 + levels;
 
         if (caps.MaxBotDepth is { } maxDepth && depth > maxDepth)
