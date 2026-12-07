@@ -2201,6 +2201,13 @@ public sealed class SandboxBroker(
         await tenant.Transact(
             async services =>
             {
+                await services.GetRequiredService<BotService>().LockSpaceAndTree(CancellationToken.None);
+                var bots = services.GetRequiredService<BotRepository>();
+                var owner = await bots.FindBot(bot.Id, CancellationToken.None);
+                var stillOwns = owner is { Status: not BotStatus.Removed }
+                    && SandboxGroups.StillOwns(owner.Id, owner.SandboxPolicy,
+                        await bots.ListSandboxPath(owner.Id, CancellationToken.None));
+
                 var fresh = await services.GetRequiredService<SandboxRepository>()
                     .GetSandboxForUpdate(targetRowId, CancellationToken.None)
                     ?? throw new BuiltinToolException("The sandbox was removed while it was being made.");
@@ -2220,11 +2227,15 @@ public sealed class SandboxBroker(
                 fresh.ProviderSandboxId = created.ProviderSandboxId;
                 fresh.ExpiresAt = keptFrom + keepFor;
 
-                // A row taken out of use while the provider made the sandbox (its bot stopped owning it, was removed,
-                // or changed its screen) stays out of use: it keeps the provider's id and token so the sweep can pause
-                // and destroy what was made, and this use carries on in it as any use already under way does. One the
-                // sweep cleared as a creation left behind is retired again, due now, for the same reason.
-                if (fresh.State is SandboxState.Creating)
+                // A policy save can miss a first row inserted while the save is still in progress.
+                // Keep the provider's id and token on retired rows so the sweep can pause and destroy them.
+                if (fresh.State is SandboxState.Creating && !stillOwns)
+                {
+                    fresh.State = SandboxState.Retiring;
+                    fresh.RetireAfter = time.GetUtcNow()
+                        + services.GetRequiredService<PolicyService>().SandboxRetention();
+                }
+                else if (fresh.State is SandboxState.Creating)
                 {
                     fresh.State = SandboxState.Running;
                 }
