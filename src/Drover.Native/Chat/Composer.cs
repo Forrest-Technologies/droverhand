@@ -29,7 +29,7 @@ public sealed class Composer : Grid
 
     private readonly Facet frame = new();
 
-    private readonly Grid row = new() { ColumnSpacing = Tokens.Number("DvSpace1") };
+    private readonly Grid row = new();
 
     private readonly FrameworkElement[] actions;
 
@@ -436,13 +436,14 @@ public sealed class Composer : Grid
         more.IsEnabled = attach.IsEnabled || (offersModel && pickModel.IsEnabled);
     }
 
-    // A phone keeps the composer close to the screen's edges, so the words get the room.
+    // A phone keeps the composer close to the screen's edges and its buttons close together, so the words get the room.
     private void Fit()
     {
         var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
         var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
         var block = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
         column.Padding = new(inline, block, inline, block);
+        row.ColumnSpacing = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
     }
 
     private void Paint()
