@@ -358,7 +358,6 @@ public sealed class BotDefaultsService(
                     MaxSteps = defaults.MaxSteps,
                     MaxTokens = defaults.MaxTokens,
                     MaxDelegations = defaults.MaxDelegations,
-                    UncappedUsageAcknowledged = defaults.MaxTokens is null && bot.RunLimits.UncappedUsageAcknowledged,
                 },
             },
         };

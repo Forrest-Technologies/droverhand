@@ -111,7 +111,6 @@ public sealed class PolicyService(IOptions<DeploymentPolicyOptions> options, Acc
             MaxSteps = Lower(defaults.MaxSteps, spaceOnly.MaxSteps),
             MaxTokens = Lower(defaults.MaxTokens, spaceOnly.MaxTokens),
             MaxDelegations = Lower(defaults.MaxDelegations, spaceOnly.MaxDelegations),
-            CanRemoveUsageLimit = spaceOnly.CanRemoveUsageLimit && defaults.MaxTokens is null,
         };
     }
 
