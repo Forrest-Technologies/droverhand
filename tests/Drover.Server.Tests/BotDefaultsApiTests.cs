@@ -67,6 +67,45 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
     }
 
     [Fact]
+    public async Task A_blank_token_default_inherits_the_effective_ceiling_when_applied()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var bot = await CreateBot(client, owner.SpaceId, "Helper");
+        var route = $"{Space(owner.SpaceId)}/bots/{bot.Id}";
+        var defaults = Defaults(owner.SpaceId);
+
+        await PutFor<BotDetail>(client, $"{route}/definition", Nothing() with
+        {
+            RunLimits = new RunLimitsBody(null, 500, null),
+        });
+        await PutFor<SpaceBotDefaultsResponse>(client, defaults, new SetBotDefaultsRequest(Plain() with
+        {
+            LimitsChangeable = false,
+        }));
+        var preview = await GetFor<BotDefaultsPreview>(client, $"{defaults}/apply/limits");
+        (await client.Post($"{defaults}/apply", new ApplyBotDefaultsRequest("limits", preview.Fingerprint)))
+            .EnsureSuccessStatusCode();
+
+        var applied = await GetFor<BotDetail>(client, $"{route}/definition");
+        applied.RunLimits.MaxTokens.Should().BeNull();
+        (await GetFor<BotRunLimitOptions>(client, $"{route}/limits/options")).MaxTokens.Should().Be(int.MaxValue);
+
+        await PutFor<SpaceBotDefaultsResponse>(client, defaults, new SetBotDefaultsRequest(Plain() with
+        {
+            MaxTokens = 1000,
+            LimitsChangeable = false,
+        }));
+
+        (await GetFor<BotRunLimitOptions>(client, $"{route}/limits/options")).MaxTokens.Should().Be(1000);
+        var aboveCeiling = await client.Put($"{route}/definition", Nothing() with
+        {
+            RunLimits = new RunLimitsBody(null, 1001, null),
+        });
+        aboveCeiling.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Changing_a_default_changes_no_bot_already_there()
     {
         var owner = await SeedPerson("owner");

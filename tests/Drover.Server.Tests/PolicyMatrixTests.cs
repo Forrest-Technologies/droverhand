@@ -545,6 +545,12 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
         await using var scope = Services.CreateAsyncScope();
         var policies = scope.ServiceProvider.GetRequiredService<PolicyService>();
         var unlocked = policies.Runs(new SpaceSettings());
+
+        var blankLocked = new SpaceSettings { BotDefaults = new BotDefaults { LimitsChangeable = false } };
+        policies.Runs(blankLocked).MaxTokens.Should().Be(tokens, "a blank lock inherits the deployment's token limit");
+        policies.Runs(blankLocked with { MaxTokensPerRun = 500 }).MaxTokens.Should().Be(500,
+            "a blank lock inherits the space's token limit when it is stricter");
+
         policies.Runs(new SpaceSettings { BotDefaults = new BotDefaults { MaxSteps = int.MaxValue, MaxTokens = int.MaxValue, LimitsChangeable = false } })
             .Should().Be(unlocked, "a locked default never raises a ceiling");
         policies.Runs(new SpaceSettings { BotDefaults = new BotDefaults { MaxSteps = 3, MaxTokens = 1000, MaxDelegations = 0 } })
