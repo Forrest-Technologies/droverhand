@@ -109,28 +109,52 @@ public sealed class BotService(
             return new BotChange(null, $"Keep the instructions under {MaxInstructionsLength} characters.");
         }
 
-        var connection = await connections.FindConnection(request.ModelConnectionId, cancellationToken);
+        var defaults = (await GetSpaceCaps(cancellationToken)).BotDefaults;
+        var connectionId = request.ModelConnectionId;
+        var requestedModel = request.Model;
+
+        // A request that names no connection starts from the space's default model, when the space has one.
+        if (connectionId == Guid.Empty && defaults is { ModelConnectionId: { } defaultConnection, Model: { } defaultModel })
+        {
+            (connectionId, requestedModel) = (defaultConnection, defaultModel);
+        }
+
+        var connection = await connections.FindConnection(connectionId, cancellationToken);
 
         if (connection is null)
         {
             return new BotChange(null, "Choose a model connection of this space.");
         }
 
-        var chosen = string.IsNullOrWhiteSpace(request.Model) ? connection.DefaultModel : request.Model.Trim();
+        var chosen = string.IsNullOrWhiteSpace(requestedModel) ? connection.DefaultModel : requestedModel.Trim();
 
         if (string.IsNullOrWhiteSpace(chosen) || chosen.Length > MaxModelLength)
         {
             return new BotChange(null, "Choose a model for the bot.");
         }
 
-        var sandboxPolicy = request.SandboxPolicy ?? SandboxPolicy.None;
-        var sandboxSettings = request.SandboxSettings ?? new();
+        var sandboxPolicy = request.SandboxPolicy ?? defaults.SandboxPolicy;
+        var sandboxSettings = request.SandboxSettings ?? defaults.StartingSandbox();
 
-        if (request.SandboxPolicy is not null || request.SandboxSettings is not null)
+        if (request.SandboxPolicy is null && request.SandboxSettings is null)
+        {
+            // A default the deployment has since stopped allowing is not used: the bot starts with no sandbox, the
+            // strictest choice, rather than failing to be made.
+            if (await FindSandboxSettingsProblem(botId ?? Guid.Empty, sandboxPolicy, sandboxSettings, [], cancellationToken) is not null)
+            {
+                (sandboxPolicy, sandboxSettings) = (SandboxPolicy.None, new());
+            }
+        }
+        else
         {
             if (await FindSandboxSettingsProblem(botId ?? Guid.Empty, sandboxPolicy, sandboxSettings, [], cancellationToken) is { } sandboxProblem)
             {
                 return new BotChange(null, sandboxProblem);
+            }
+
+            if (defaults.FindLooserSandbox(sandboxPolicy, sandboxSettings) is { } looser)
+            {
+                return new BotChange(null, looser);
             }
 
             if (await FindScreenReaderProblem(sandboxSettings.ScreenReader, cancellationToken) is { } readerProblem)
@@ -170,6 +194,9 @@ public sealed class BotService(
             Instructions = instructions,
             ModelConnectionId = connection.Id,
             Model = chosen,
+            MemorySettings = new() { Enabled = defaults.MemoryEnabled },
+            Voice = defaults.Voice,
+            RunLimits = StartingLimits(defaults, policies.Runs(await GetSpaceCaps(cancellationToken))),
             SandboxPolicy = sandboxPolicy,
             SandboxSettings = sandboxSettings with
             {
@@ -960,6 +987,7 @@ public sealed class BotService(
         ?? FindMemoryProblem(edit.MemorySettings)
         ?? FindNoteProblem(edit.MemorySettings!)
         ?? await FindSandboxProblem(bot, edit, cancellationToken)
+        ?? FindLooserThanDefaults(bot, edit, (await GetSpaceCaps(cancellationToken)).BotDefaults)
         ?? await FindScreenReaderProblem(edit.SandboxSettings?.ScreenReader, cancellationToken)
         ?? await FindVoiceProblem(VoiceSlot.Speak, bot.Voice?.Speak, edit.Voice?.Speak, cancellationToken)
         ?? await FindVoiceProblem(VoiceSlot.Live, bot.Voice?.Live, edit.Voice?.Live, cancellationToken)
@@ -1114,6 +1142,86 @@ public sealed class BotService(
     /// The limits on notes only narrow the server's: a note held to more than the server allows is refused, not
     /// quietly lowered.
     /// </summary>
+    /// <summary>
+    /// Why a space's bot defaults cannot be saved, or null when they can. Each default is held to the same checks a
+    /// bot's own setting is, against the deployment and the space's limits, so no default loosens a deployment rule.
+    /// <paramref name="stored"/> is what the space holds now: a voice that did not change is not checked again.
+    /// </summary>
+    internal async Task<string?> FindDefaultsProblem(BotDefaults defaults, BotDefaults stored, SpaceSettings space, CancellationToken cancellationToken)
+    {
+        if ((defaults.ModelConnectionId is null) != (defaults.Model is null))
+        {
+            return "Choose a default model with its connection, or leave both to each new bot.";
+        }
+
+        if (defaults.ModelConnectionId is { } connectionId)
+        {
+            if (await connections.FindConnection(connectionId, cancellationToken) is null)
+            {
+                return "Choose a model connection of this space.";
+            }
+
+            if (string.IsNullOrWhiteSpace(defaults.Model) || defaults.Model.Trim().Length > MaxModelLength)
+            {
+                return "Choose a default model.";
+            }
+        }
+
+        if (defaults.SandboxPolicy is SandboxPolicy.Named)
+        {
+            return "A new bot's sandbox is none, private, or shared with the bots beneath it.";
+        }
+
+        if (defaults.SandboxNetwork is NetworkAccess.Allowlist)
+        {
+            return "A new bot's sandbox network is off or open. Named hosts are set on one bot.";
+        }
+
+        if (defaults.SandboxPolicy is not SandboxPolicy.None
+            && await FindSandboxSettingsProblem(Guid.Empty, defaults.SandboxPolicy, defaults.StartingSandbox(), [], cancellationToken) is { } sandbox)
+        {
+            return sandbox;
+        }
+
+        return await FindVoiceProblem(VoiceSlot.Speak, stored.Voice?.Speak, defaults.Voice?.Speak, cancellationToken)
+            ?? await FindVoiceProblem(VoiceSlot.Live, stored.Voice?.Live, defaults.Voice?.Live, cancellationToken)
+            ?? FindRunLimitProblem(defaults.StartingLimits(), policies.RunsBeforeBotDefaults(space));
+    }
+
+    /// <summary>
+    /// Why the edit loosens a default the space does not let bots change, or null. Only a change is checked, as for the
+    /// approval level: a bot that was looser before the space set its default keeps working until a person applies
+    /// the default to it, and limits are held at every run anyway (<see cref="PolicyService.Runs"/>).
+    /// </summary>
+    private static string? FindLooserThanDefaults(Bot bot, BotEdit edit, BotDefaults defaults)
+    {
+        if (edit.MemorySettings!.Enabled != bot.MemorySettings.Enabled && defaults.FindLooserMemory(edit.MemorySettings.Enabled) is { } memory)
+        {
+            return memory;
+        }
+
+        // Each part is checked only when it changes: a part kept as it was is taken as the default's, which passes.
+        var policy = edit.SandboxPolicy!.Value;
+        var settings = edit.SandboxSettings!;
+        return defaults.FindLooserSandbox(
+            policy != bot.SandboxPolicy ? policy : defaults.SandboxPolicy,
+            new SandboxSettings
+            {
+                Network = settings.Network != bot.SandboxSettings.Network ? settings.Network : defaults.SandboxNetwork,
+                Desktop = settings.Desktop != bot.SandboxSettings.Desktop ? settings.Desktop : defaults.SandboxDesktop,
+            });
+    }
+
+    // The limits a new bot starts with: the space's defaults, each held under what the space allows now, so a default
+    // the deployment has since lowered past never stops a bot being made.
+    private static RunLimits StartingLimits(BotDefaults defaults, RunCeilings ceilings) =>
+        new()
+        {
+            MaxSteps = defaults.MaxSteps is { } steps ? Math.Min(steps, ceilings.MaxSteps) : null,
+            MaxTokens = defaults.MaxTokens is { } tokens ? Math.Min(tokens, ceilings.MaxTokens) : null,
+            MaxDelegations = defaults.MaxDelegations is { } handoffs ? Math.Min(handoffs, ceilings.MaxDelegations) : null,
+        };
+
     private string? FindNoteProblem(MemorySettings memory)
     {
         var deployment = policies.Deployment;

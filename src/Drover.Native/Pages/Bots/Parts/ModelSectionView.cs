@@ -5,6 +5,8 @@ public sealed class ModelSectionView : EditorPart
 {
     #region Private Fields
 
+    private readonly SpaceDefaultMark defaultMark;
+
     private readonly ModelTrigger trigger = new();
 
     private readonly ModelPicker picker = new();
@@ -44,6 +46,8 @@ public sealed class ModelSectionView : EditorPart
     public ModelSectionView(BotEditorViewModel editor)
         : base(editor)
     {
+        defaultMark = new SpaceDefaultMark(editor, BotDefaultChoices.Model);
+        Parts.Add(defaultMark);
         var part = editor.ModelPart;
         AutomationProperties.SetLiveSetting(loading, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(readersNotKnown, AutomationLiveSetting.Polite);
@@ -83,6 +87,7 @@ public sealed class ModelSectionView : EditorPart
 
     protected override void Update()
     {
+        defaultMark.Show(Editor.FollowsDefault(BotDefaultChoices.Model));
         var part = Editor.ModelPart;
         var loaded = !part.LoadingShown;
 

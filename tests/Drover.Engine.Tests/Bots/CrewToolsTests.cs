@@ -182,6 +182,39 @@ public sealed class CrewToolsTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_bot_made_by_a_bot_starts_from_the_space_defaults()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.StartHost();
+        await world.SetSpaceSettings(new SpaceSettings
+        {
+            BotDefaults = new BotDefaults
+            {
+                ModelConnectionId = world.ConnectionId,
+                Model = "space-default-model",
+                MemoryEnabled = true,
+                SandboxPolicy = SandboxPolicy.Subtree,
+                SandboxNetwork = NetworkAccess.Open,
+                MaxSteps = 7,
+                MaxTokens = 9000,
+                MaxDelegations = 1,
+            },
+        });
+
+        var scoutId = await Add(world, host, world.BotId, """{"name":"Scout"}""");
+        var named = await Add(world, host, world.BotId, """{"name":"Named","model":"scripted"}""");
+
+        (await ReadBot(world, scoutId)).Should().Match<Bot>(bot => bot.ModelConnectionId == world.ConnectionId
+            && bot.Model == "space-default-model"
+            && bot.MemorySettings.Enabled
+            && bot.SandboxPolicy == SandboxPolicy.Subtree
+            && bot.SandboxSettings.Network == NetworkAccess.Open
+            && bot.RunLimits.MaxSteps == 7 && bot.RunLimits.MaxTokens == 9000 && bot.RunLimits.MaxDelegations == 1);
+        (await ReadBot(world, named)).Should().Match<Bot>(bot => bot.Model == "scripted" && bot.MemorySettings.Enabled,
+            "a model the bot asks for wins, and the rest still comes from the space");
+    }
+
+    [Fact]
     public async Task The_caps_on_the_tree_refuse_a_new_bot_with_the_sentence_a_person_is_shown()
     {
         await using var world = await RunWorld.Create(postgres, new ScriptedModel());
