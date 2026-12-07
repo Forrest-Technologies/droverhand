@@ -108,9 +108,23 @@ public sealed class SandboxRepository(DroverDbContext db)
             .Where(sandbox => sandbox.OwnerBotId == ownerBotId && sandbox.State == SandboxState.Retiring && sandbox.RetireAfter <= now)
             .ToListAsync(cancellationToken);
 
-    /// <summary>Whether the owner has a sandbox taken out of use that is not destroyed yet.</summary>
-    public Task<bool> HasRetiringForOwner(Guid ownerBotId, CancellationToken cancellationToken) =>
-        db.Sandboxes.AnyAsync(sandbox => sandbox.OwnerBotId == ownerBotId && sandbox.State == SandboxState.Retiring, cancellationToken);
+    /// <summary>
+    /// Whether the owner has a sandbox taken out of use whose time to be destroyed has come: one being replaced. A
+    /// sandbox kept, paused, for its retention is not being replaced.
+    /// </summary>
+    public Task<bool> HasDueRetiringForOwner(Guid ownerBotId, DateTimeOffset now, CancellationToken cancellationToken) =>
+        db.Sandboxes.AnyAsync(
+            sandbox => sandbox.OwnerBotId == ownerBotId && sandbox.State == SandboxState.Retiring && sandbox.RetireAfter <= now,
+            cancellationToken);
+
+    /// <summary>The bots among these that own a sandbox being created, running, or paused.</summary>
+    public async Task<IReadOnlyList<Guid>> ListLiveOwners(IReadOnlyCollection<Guid> botIds, CancellationToken cancellationToken) =>
+        await db.Sandboxes.AsNoTracking()
+            .Where(sandbox => botIds.Contains(sandbox.OwnerBotId)
+                && (sandbox.State == SandboxState.Creating || sandbox.State == SandboxState.Running || sandbox.State == SandboxState.Paused))
+            .Select(sandbox => sandbox.OwnerBotId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
 
     /// <summary>
     /// The sandboxes, in every space, that the sweep must act on: retiring ones that are due, or that may still be

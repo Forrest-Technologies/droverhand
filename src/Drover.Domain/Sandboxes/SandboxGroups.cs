@@ -27,6 +27,13 @@ public static class SandboxGroups
             .First();
 
     /// <summary>
+    /// Whether a bot owns a sandbox of its own: it has a sandbox at all, and no bot above it shares one with its whole
+    /// subtree. A live sandbox whose owner no longer owns one is never found again, so it is retired.
+    /// </summary>
+    public static bool StillOwns(Guid botId, SandboxPolicy ownPolicy, IReadOnlyList<SandboxPathEntry> path) =>
+        ownPolicy is not SandboxPolicy.None && OwnerOf(botId, path) == botId;
+
+    /// <summary>
     /// Whether a bot may work in the sandbox <paramref name="ownerBotId"/> owns: it is in that group, or the owner shares
     /// by name and lists it. Siblings and parents get nothing else.
     /// </summary>

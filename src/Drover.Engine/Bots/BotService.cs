@@ -294,6 +294,18 @@ public sealed class BotService(
             return new BotChange(null, approvalProblem);
         }
 
+        // A policy change takes the tree lock before anything here locks a sandbox row, the order Remove and Move keep,
+        // so a save that also changes the screen cannot deadlock with them. Whether the policy changed is then decided
+        // from the bot as stored once the lock is held, so a change another save committed meanwhile is seen.
+        SandboxPolicy? formerPolicy = null;
+
+        if (edit.SandboxPolicy != bot.SandboxPolicy)
+        {
+            await bots.LockTree(cancellationToken);
+            var stored = (await bots.FindBot(id, cancellationToken))?.SandboxPolicy ?? bot.SandboxPolicy;
+            formerPolicy = stored != edit.SandboxPolicy ? stored : null;
+        }
+
         var before = Snapshot(bot, await bots.ListSandboxShares(id, cancellationToken));
         var sharedWith = edit.SandboxPolicy is SandboxPolicy.Named ? edit.SandboxSharedWith.Distinct().Order().ToList() : [];
 
@@ -304,6 +316,10 @@ public sealed class BotService(
         {
             logger.LogInformation("Bot {BotId} changed its sandbox's screen; its sandbox is retired", bot.Id);
         }
+
+        var retired = formerPolicy is { } former
+            ? await RetireForPolicy(bot.Id, former, edit.SandboxPolicy!.Value, cancellationToken)
+            : [];
 
         bot.Name = edit.Name.Trim();
         // A choice is recorded and never undone by an update: a client that says the handle is the name's cannot take
@@ -362,7 +378,7 @@ public sealed class BotService(
         bot.RunLimits = edit.RunLimits;
         await bots.ReplaceSandboxShares(id, sharedWith, cancellationToken);
 
-        if (audit.Record(actor, "bot.updated", AuditTargets.Bot, bot.Id, before, Snapshot(bot, sharedWith)))
+        if (audit.Record(actor, "bot.updated", AuditTargets.Bot, bot.Id, before, Snapshot(bot, sharedWith), Retired(retired)))
         {
             logger.LogInformation("Bot {BotId} updated", bot.Id);
         }
@@ -527,6 +543,7 @@ public sealed class BotService(
 
         await LowerToFormerParent(bot, actor, cancellationToken);
         await CopyFormerRules(bot, parent, actor, cancellationToken);
+        var retired = await RetireForMove(bot, parent, cancellationToken);
         var former = bot.ParentBotId;
         await bots.MoveBranch(bot, parent, cancellationToken);
         audit.Record(
@@ -535,7 +552,8 @@ public sealed class BotService(
             AuditTargets.Bot,
             bot.Id,
             new JsonObject { ["parent_bot_id"] = former },
-            new JsonObject { ["parent_bot_id"] = parent?.Id });
+            new JsonObject { ["parent_bot_id"] = parent?.Id },
+            Retired(retired));
         logger.LogInformation("Bot {BotId} moved from beneath {FormerBotId} to beneath {BotParentId}", bot.Id, former, parent?.Id);
         return new BotChange(bot, null) { SandboxSharedWith = await bots.ListSandboxShares(id, cancellationToken) };
     }
@@ -624,6 +642,76 @@ public sealed class BotService(
             .Min();
         return chosen > above ? (null, ApprovalLevelService.LooserThanBotAbove(above)) : (chosen, null);
     }
+
+    /// <summary>
+    /// Retires the sandboxes a change of a bot's policy takes from their owners. Only a subtree share above them
+    /// decides for the bots beneath, so they are looked at only when the old or the new policy is subtree. The caller
+    /// holds the tree lock, so no other change to the tree moves an owner while this works it out.
+    /// </summary>
+    private async Task<List<Guid>> RetireForPolicy(Guid botId, SandboxPolicy former, SandboxPolicy policy, CancellationToken cancellationToken)
+    {
+        var beneath = former is SandboxPolicy.Subtree || policy is SandboxPolicy.Subtree
+            ? await bots.ListDescendants(botId, cancellationToken)
+            : [];
+        var candidates = beneath.ToDictionary(below => below.Id, below => below.SandboxPolicy);
+        candidates[botId] = policy;
+
+        // The stored path still has the policy before the edit; the edited bot's entry carries the new one.
+        return await RetireNoLongerOwned(
+            candidates,
+            async id => [.. (await bots.ListSandboxPath(id, cancellationToken)).Select(entry => entry.BotId == botId ? entry with { Policy = policy } : entry)],
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Retires the sandboxes a move takes from their owners: a bot of the moved branch that comes beneath a subtree
+    /// share no longer owns its own. Worked out before the move, from the branch's own path and the new parent's.
+    /// </summary>
+    private async Task<List<Guid>> RetireForMove(Bot bot, Bot? parent, CancellationToken cancellationToken)
+    {
+        var above = parent is null ? [] : await bots.ListSandboxPath(parent.Id, cancellationToken);
+        var candidates = (await bots.ListDescendants(bot.Id, cancellationToken)).ToDictionary(below => below.Id, below => below.SandboxPolicy);
+        candidates[bot.Id] = bot.SandboxPolicy;
+
+        return await RetireNoLongerOwned(
+            candidates,
+            async id =>
+            {
+                var path = await bots.ListSandboxPath(id, cancellationToken);
+                var toMoved = path.Single(entry => entry.BotId == bot.Id).Distance;
+                return [.. path.Where(entry => entry.Distance <= toMoved), .. above.Select(entry => entry with { Distance = entry.Distance + toMoved + 1 })];
+            },
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Retires the live sandbox of each candidate that will no longer own one, the way a removed bot's is: kept,
+    /// paused, for the retention period, then destroyed by the sweep. Nothing here calls the provider. The bots whose
+    /// sandbox was retired.
+    /// </summary>
+    private async Task<List<Guid>> RetireNoLongerOwned(
+        Dictionary<Guid, SandboxPolicy> candidates,
+        Func<Guid, Task<List<SandboxPathEntry>>> pathAfter,
+        CancellationToken cancellationToken)
+    {
+        List<Guid> retired = [];
+
+        foreach (var id in (await sandboxes.ListLiveOwners(candidates.Keys, cancellationToken)).Order())
+        {
+            if (!SandboxGroups.StillOwns(id, candidates[id], await pathAfter(id))
+                && await sandboxes.RetireLiveForOwner(id, time.GetUtcNow() + policies.SandboxRetention(), cancellationToken))
+            {
+                logger.LogInformation("Bot {BotId} no longer owns its sandbox; it is retired", id);
+                retired.Add(id);
+            }
+        }
+
+        return retired;
+    }
+
+    /// <summary>What an audit row adds when a change retired sandboxes: the ids of the bots that owned them. Null when none.</summary>
+    private static JsonObject? Retired(List<Guid> retired) =>
+        retired.Count == 0 ? null : new JsonObject { ["retired_sandbox_owner_ids"] = new JsonArray([.. retired.Select(id => (JsonNode)id)]) };
 
     /// <summary>
     /// Marks one bot removed, ends the sandbox shares it gives or was given, and retires its own sandbox. A share

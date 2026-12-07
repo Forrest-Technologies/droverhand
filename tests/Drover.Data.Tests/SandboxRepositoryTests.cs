@@ -119,13 +119,59 @@ public sealed class SandboxRepositoryTests(PostgresFixture postgres)
         path.Should().Equal(new SandboxPathEntry(bottom.Id, 0, SandboxPolicy.Private), new SandboxPathEntry(top.Id, 2, SandboxPolicy.Subtree));
     }
 
+    [Fact]
+    public async Task Live_owners_among_a_set_of_bots_are_listed_and_another_spaces_are_not()
+    {
+        await using var provider = postgres.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var running = await SaveBot(provider, world);
+        var paused = await SaveBot(provider, world);
+        var creating = await SaveBot(provider, world);
+        var retired = await SaveBot(provider, world);
+        var none = await SaveBot(provider, world);
+        var elsewhere = await SaveBot(provider, world.SpaceB, world.UserB1);
+        await AddSandbox(provider, world, running.Id, SandboxState.Running);
+        await AddSandbox(provider, world, paused.Id, SandboxState.Paused);
+        await AddSandbox(provider, world, creating.Id, SandboxState.Creating);
+        await AddSandbox(provider, world, retired.Id, SandboxState.Retiring, DateTimeOffset.UtcNow);
+        await AddSandbox(provider, world, retired.Id, SandboxState.Destroyed);
+        await AddSandbox(provider, world.SpaceB, world.UserB1, elsewhere.Id, SandboxState.Running);
+
+        await using var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        var owners = await new SandboxRepository(session.Db).ListLiveOwners(
+            [running.Id, paused.Id, creating.Id, retired.Id, none.Id, elsewhere.Id], TestContext.Current.CancellationToken);
+
+        owners.Should().BeEquivalentTo([running.Id, paused.Id, creating.Id], "a retired, destroyed or missing sandbox is not live, and another space's is not seen");
+    }
+
+    [Fact]
+    public async Task Only_a_retiring_sandbox_that_is_due_counts_as_being_replaced()
+    {
+        await using var provider = postgres.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var kept = await SaveBot(provider, world);
+        var due = await SaveBot(provider, world);
+        var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+        await AddSandbox(provider, world, kept.Id, SandboxState.Retiring, now.AddDays(7));
+        await AddSandbox(provider, world, due.Id, SandboxState.Retiring, now);
+
+        await using var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        var sandboxes = new SandboxRepository(session.Db);
+
+        (await sandboxes.HasDueRetiringForOwner(kept.Id, now, TestContext.Current.CancellationToken)).Should().BeFalse("it is kept for its retention");
+        (await sandboxes.HasDueRetiringForOwner(due.Id, now, TestContext.Current.CancellationToken)).Should().BeTrue();
+        (await sandboxes.HasDueRetiringForOwner(kept.Id, now.AddDays(7), TestContext.Current.CancellationToken)).Should().BeTrue("its retention is over");
+    }
+
     #endregion
 
     #region Private Methods
 
-    private static async Task<Bot> SaveBot(IServiceProvider provider, TenantWorld world)
+    private static Task<Bot> SaveBot(IServiceProvider provider, TenantWorld world) => SaveBot(provider, world.SpaceA, world.UserA1);
+
+    private static async Task<Bot> SaveBot(IServiceProvider provider, Guid spaceId, Guid userId)
     {
-        await using var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        await using var session = await TenantSession.Open(provider, spaceId, userId);
         var connection = CoreRows.NewConnection();
         var bot = CoreRows.NewBot(connection);
         session.Db.ModelConnections.Add(connection);
@@ -134,10 +180,21 @@ public sealed class SandboxRepositoryTests(PostgresFixture postgres)
         return bot;
     }
 
-    private static async Task<Guid> AddSandbox(IServiceProvider provider, TenantWorld world, Guid ownerBotId, SandboxState state)
+    private static Task<Guid> AddSandbox(IServiceProvider provider, TenantWorld world, Guid ownerBotId, SandboxState state, DateTimeOffset? retireAfter = null) =>
+        AddSandbox(provider, world.SpaceA, world.UserA1, ownerBotId, state, retireAfter);
+
+    private static async Task<Guid> AddSandbox(
+        IServiceProvider provider, Guid spaceId, Guid userId, Guid ownerBotId, SandboxState state, DateTimeOffset? retireAfter = null)
     {
-        await using var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
-        var sandbox = new Sandbox { OwnerBotId = ownerBotId, Provider = "test", ProviderSandboxId = $"sbx{Guid.NewGuid():N}", State = state };
+        await using var session = await TenantSession.Open(provider, spaceId, userId);
+        var sandbox = new Sandbox
+        {
+            OwnerBotId = ownerBotId,
+            Provider = "test",
+            ProviderSandboxId = $"sbx{Guid.NewGuid():N}",
+            State = state,
+            RetireAfter = retireAfter,
+        };
         new SandboxRepository(session.Db).Add(sandbox);
         await session.Commit();
         return sandbox.Id;
