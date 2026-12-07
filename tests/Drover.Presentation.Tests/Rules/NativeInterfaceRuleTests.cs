@@ -417,19 +417,16 @@ public sealed partial class NativeInterfaceRuleTests
         source.Should().NotContain("new Icon");
     }
 
-    [Fact]
-    public void On_a_phone_the_side_chats_move_to_the_header_menu_so_the_name_keeps_its_room()
+    [Theory]
+    [InlineData(320, 48)]
+    [InlineData(360, 88)]
+    public void Phone_chat_header_leaves_room_for_the_name_with_all_actions(int headerWidth, int expectedNameWidth)
     {
-        var source = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/TalkWorkspace.cs").Text;
+        // Back, call, video and More each take 44 px. The Paused badge is on its own row.
+        var nameWidth = ChatHeaderLayout.PhoneNameWidth(headerWidth, horizontalPadding: 16, columnGaps: 24,
+            avatarAndGap: 56, minimumNameWidth: 32, actionWidths: [44, 44, 44, 44]);
 
-        source.Should().Contain("sideChats.Visibility = Shown(!phone);",
-            "the phone header prioritizes the bot name and keeps the call and video buttons");
-        source.Should().Contain("SetRow(paused, phone ? 1 : 0);",
-            "the Paused badge uses its own row on a phone");
-        source.Should().Contain("MinWidth = head.Size + bot.ColumnSpacing + nameMinimum;",
-            "the identity column reserves space for the name beside the avatar");
-        source.Should().Contain("(IconName.SideChats, model.SideChatsLabel, Addresses.SideChats(shown.Id)",
-            "the header's menu holds the side chats on every width, so nothing is lost on a phone");
+        nameWidth.Should().Be(expectedNameWidth).And.BeGreaterThanOrEqualTo(32);
     }
 
     [Fact]

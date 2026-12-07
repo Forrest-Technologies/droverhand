@@ -531,7 +531,6 @@ internal sealed class TalkWorkspace : Grid
         KeepCallOnScreen();
         DrawSideChatDelete();
         Fit();
-        FitMenu();
         Paint();
         TitleChanged?.Invoke();
 
@@ -1065,6 +1064,15 @@ internal sealed class TalkWorkspace : Grid
         var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
         var block = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
         mainHeader.Padding = new(inline, block, inline, block);
+        FitMenu();
+
+        // The paused badge has a separate row on phones, so it takes no width from the name.
+        title.MaxWidth = phone
+            ? ChatHeaderLayout.PhoneNameWidth(width, 2 * inline,
+                (mainHeaderRow.ColumnDefinitions.Count - 1) * mainHeaderRow.ColumnSpacing,
+                head.Size + Tokens.Number("DvSpace2"), Tokens.Number("DvAvatar32"),
+                [VisibleWidth(back), VisibleWidth(callButton), VisibleWidth(videoCallButton), VisibleWidth(more)])
+            : double.PositiveInfinity;
     }
 
     private bool FooterFitsOneRow(double listWidth)
@@ -1076,6 +1084,9 @@ internal sealed class TalkWorkspace : Grid
 
         return needed <= room;
     }
+
+    private static double VisibleWidth(FrameworkElement part) =>
+        part.Visibility is Visibility.Visible ? Wanted(part) : 0;
 
     private static double Wanted(FrameworkElement part)
     {

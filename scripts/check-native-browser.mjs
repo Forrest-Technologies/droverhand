@@ -775,9 +775,8 @@ const nativeProjectScreens = [
     ['project-failed', `/projects/${projectId}`, 'Project', 'DroverHand could not load the project'],
     ['project-missing', `/projects/${projectId}`, 'Project', 'Project not found'],
     ['project', `/projects/${projectId}`, 'Project', 'Weekly'],
-    // The Voice page, with nothing connected and with a model for each of its three rows. They stand before the
-    // scene that starts the app afresh, so what they taught the app about voice goes with the runtime: no other
-    // scene has a microphone or a speaker button. scripts/check-native-voice.mjs exercises voice itself.
+    // The Voice page, with nothing connected and with a model for each of its three rows. The next fresh runtime
+    // discards these options. scripts/check-native-voice.mjs exercises voice itself.
     ['voice-nothing', '/voice', 'Voice', 'Voice'],
     ['voice', '/voice?rows=shown', 'Voice', 'Voice'],
     ['project-member', `/projects/${projectId}`, 'Project', 'Weekly'],
@@ -1006,7 +1005,9 @@ try {
                 const pagedMessages = method === 'GET' && requested.endsWith('/messages/page');
                 const address = pagedMessages ? requested.slice(0, -'/page'.length) : requested;
                 // The header scenes show the talk screen for the one sample bot under a short or a long name.
-                const headerBot = Object.hasOwn(headerNames, current) ? { ...bot, name: headerNames[current] } : null;
+                const headerBot = Object.hasOwn(headerNames, current)
+                    ? { ...bot, name: headerNames[current], avatar: { liveFace: true } }
+                    : null;
                 let body;
                 if (address.includes('/rules')) {
                     rulesSeen.push(`${method} ${address}`);
@@ -1046,18 +1047,18 @@ try {
                     await route.fulfill({ status: 204 });
                     return;
                 }
-                // Nothing can listen or speak in any scene but the Voice page's own, so no other scene has a microphone,
-                // a speaker or a Call button.
+                // Only the Voice and chat header scenes offer voice so other layouts keep their usual controls.
                 else if (address.endsWith('/voice/options')) {
+                    const offersVoice = current === 'voice' || headerBot !== null;
                     const none = { sources: [], selected: null };
                     const filled = (model, voice = null) => ({
                         sources: [{ connectionId, connectionName: 'Sample connection', model, isServer: false, isPrivateAddress: false }],
                         selected: { connectionId, connectionName: 'Sample connection', model, voice, isServer: false, isPrivateAddress: false, automatic: true },
                     });
                     body = {
-                        listen: current === 'voice' ? filled('sample-whisper') : none,
-                        speak: current === 'voice' ? filled('sample-tts', 'sample-voice') : none,
-                        live: current === 'voice' ? filled('sample-realtime', 'sample-voice') : none,
+                        listen: offersVoice ? filled('sample-whisper') : none,
+                        speak: offersVoice ? filled('sample-tts', 'sample-voice') : none,
+                        live: offersVoice ? filled('sample-realtime', 'sample-voice') : none,
                         limits: { maxRecordingBytes: 26214400, maxReadAloudCharacters: 4000, maxCallMinutes: null },
                     };
                 }
@@ -1200,6 +1201,7 @@ try {
                     body = { ...botDetail, acceptsBotRequests, ...(current === 'bot-editor-model-picker' ? savedModel : {}) };
                     if (headerBot) {
                         body.name = headerBot.name;
+                        body.avatar = headerBot.avatar;
                     }
                     if (current === 'bot-look-saved-picture') {
                         body.avatar = { fileId: lookPictureFileId, sheetFileId, sheet: sampleSheet };
@@ -1866,6 +1868,9 @@ try {
                         && new URL(response.url()).pathname === `/api/spaces/${spaceId}/bots/${botId}/sandbox`)
                     : null;
                 const target = address;
+                if (Object.hasOwn(headerNames, name)) {
+                    await page.emulateMedia({ reducedMotion: 'no-preference' });
+                }
                 if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
                     || name === 'instructions' || name === 'instructions-member' || name === 'rules' || name === 'rules-member'
                     || name === 'approvals' || name === 'approvals-member' || name === 'bot-defaults-member' || name === 'bot-defaults'
@@ -2044,6 +2049,7 @@ try {
                 }
                 if (Object.hasOwn(headerNames, name)) {
                     await checkConversationHeader(page, headerNames[name], width);
+                    await page.emulateMedia({ reducedMotion: 'reduce' });
                 }
                 if (name === 'conversation-approval') {
                     await page.getByRole('button', { name: 'Approve', exact: true }).first().waitFor({ state: 'attached', timeout: 20000 });
@@ -4826,6 +4832,8 @@ async function checkApprovalKeepsPosition(page, width, theme) {
 async function checkConversationHeader(page, botName, width) {
     const heading = page.getByRole('heading', { name: botName, exact: true }).first();
     await heading.waitFor({ state: 'attached', timeout: 10000 });
+    await page.getByRole('button', { name: 'Call', exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('button', { name: 'Video call', exact: true }).waitFor({ state: 'visible', timeout: 10000 });
     const sideChats = page.getByRole('button', { name: 'Side chats', exact: true });
     if (width === 360) {
         assert.equal(await sideChats.count(), 0,
@@ -4842,7 +4850,7 @@ async function checkConversationHeader(page, botName, width) {
     await sideChatsWay.waitFor({ state: 'hidden', timeout: 10000 });
     const [headingBox, menuBox] = await Promise.all([heading.boundingBox(), menu.boundingBox()]);
     assert(headingBox && menuBox, 'The name and the menu have boxes in the header.');
-    assert(headingBox.width > 0 && headingBox.height > 0,
+    assert(headingBox.width >= 32 && headingBox.height > 0,
         `The name has visible room at ${width}px: ${JSON.stringify(headingBox)}`);
     assert(headingBox.x >= 0 && headingBox.x + headingBox.width <= width + 1,
         `The name stays on the ${width}px screen: ${JSON.stringify(headingBox)}`);
