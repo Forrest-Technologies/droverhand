@@ -2679,7 +2679,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             };
             queued = control.Run(world.SpaceId, world.UserId, world.BotId, "sleep 5", RunWorld.Token);
             await resumed.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
-            await Task.Delay(TimeSpan.FromMilliseconds(300), RunWorld.Token);
+            await WaitForCommandToQueue(world, RunWorld.Token);
         }
 
         var keepAlives = provider.KeepAlives;
@@ -2984,6 +2984,29 @@ public sealed class SandboxControlTests(PostgresServer postgres)
 
     private static Task<Guid> SandboxId(RunWorld world) =>
         world.Read(async db => (await db.Sandboxes.OrderBy(row => row.Id).LastAsync(RunWorld.Token)).Id);
+
+    /// <summary>
+    /// Waits until a command has taken its turn on the sandbox's command lock, so a screen action that finishes
+    /// now finds a command waiting and keeps the sandbox's time. A bounded wait that fails with a clear message,
+    /// so a loaded machine cannot make the give-back assertion pass or fail by timing.
+    /// </summary>
+    private static async Task WaitForCommandToQueue(RunWorld world, CancellationToken cancellationToken)
+    {
+        var locks = world.Hosts[^1].Services.GetRequiredService<SandboxCommandLocks>();
+        var sandboxId = await SandboxId(world);
+        var waited = Stopwatch.StartNew();
+
+        while (!locks.OthersWaitFor(sandboxId))
+        {
+            if (waited.Elapsed >= TimeSpan.FromSeconds(30))
+            {
+                throw new InvalidOperationException(
+                    "The queued command never reached the sandbox's command lock, so the test could not tell whether its time was kept.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(5), cancellationToken);
+        }
+    }
 
     /// <summary>A bot's tool call outside a run's conversation, as the broker is handed one.</summary>
     private static BuiltinToolCall BotCall(RunWorld world) =>
