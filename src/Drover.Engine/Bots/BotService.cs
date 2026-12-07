@@ -70,6 +70,7 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Create(NewBot request, AuditActor maker, CancellationToken cancellationToken)
     {
+        await LockSpaceAndTree(cancellationToken);
         var botId = (Guid?)null;
 
         if (request.RequestId is { } requestId)
@@ -109,28 +110,82 @@ public sealed class BotService(
             return new BotChange(null, $"Keep the instructions under {MaxInstructionsLength} characters.");
         }
 
-        var connection = await connections.FindConnection(request.ModelConnectionId, cancellationToken);
+        var defaults = (await GetSpaceCaps(cancellationToken)).BotDefaults;
+        var makerBot = maker.BotId is { } makerId ? await bots.FindBot(makerId, cancellationToken) : null;
+        var connectionId = request.ModelConnectionId;
+        var requestedModel = request.Model;
+
+        if (connectionId == Guid.Empty)
+        {
+            (connectionId, requestedModel) = await FindStartingModel(defaults, makerBot, cancellationToken);
+        }
+
+        var connection = await connections.FindConnection(connectionId, cancellationToken);
 
         if (connection is null)
         {
             return new BotChange(null, "Choose a model connection of this space.");
         }
 
-        var chosen = string.IsNullOrWhiteSpace(request.Model) ? connection.DefaultModel : request.Model.Trim();
+        var chosen = string.IsNullOrWhiteSpace(requestedModel) ? connection.DefaultModel : requestedModel.Trim();
 
         if (string.IsNullOrWhiteSpace(chosen) || chosen.Length > MaxModelLength)
         {
             return new BotChange(null, "Choose a model for the bot.");
         }
 
-        var sandboxPolicy = request.SandboxPolicy ?? SandboxPolicy.None;
-        var sandboxSettings = request.SandboxSettings ?? new();
+        var sandboxPolicy = request.SandboxPolicy ?? defaults.SandboxPolicy;
+        var sandboxSettings = request.SandboxSettings ?? defaults.StartingSandbox();
 
-        if (request.SandboxPolicy is not null || request.SandboxSettings is not null)
+        if (makerBot is not null)
+        {
+            if (request.SandboxPolicy is { } requestedPolicy
+                && BotDefaults.Reach(requestedPolicy) > BotDefaults.Reach(makerBot.SandboxPolicy))
+            {
+                return new BotChange(null, "This bot cannot make a bot with a sandbox shared more widely than its own.");
+            }
+
+            if (request.SandboxSettings is { } requestedSettings
+                && BotDefaults.Reach(requestedSettings.Network) > BotDefaults.Reach(makerBot.SandboxSettings.Network))
+            {
+                return new BotChange(null, "This bot cannot make a bot with more sandbox network access than its own.");
+            }
+
+            if (request.SandboxSettings is { Desktop: true } && !makerBot.SandboxSettings.Desktop)
+            {
+                return new BotChange(null, "This bot cannot make a bot with a screen when its own sandbox has none.");
+            }
+
+            sandboxPolicy = BotDefaults.Stricter(sandboxPolicy, makerBot.SandboxPolicy);
+            sandboxSettings = sandboxPolicy is SandboxPolicy.None
+                ? new()
+                : sandboxSettings with
+                {
+                    Network = BotDefaults.Stricter(sandboxSettings.Network, makerBot.SandboxSettings.Network),
+                    Desktop = sandboxSettings.Desktop && makerBot.SandboxSettings.Desktop,
+                    AllowedHosts = [],
+                };
+        }
+
+        if (request.SandboxPolicy is null && request.SandboxSettings is null)
+        {
+            // A default the deployment has since stopped allowing is not used: the bot starts with no sandbox, the
+            // strictest choice, rather than failing to be made.
+            if (await FindSandboxSettingsProblem(botId ?? Guid.Empty, sandboxPolicy, sandboxSettings, [], cancellationToken) is not null)
+            {
+                (sandboxPolicy, sandboxSettings) = (SandboxPolicy.None, new());
+            }
+        }
+        else
         {
             if (await FindSandboxSettingsProblem(botId ?? Guid.Empty, sandboxPolicy, sandboxSettings, [], cancellationToken) is { } sandboxProblem)
             {
                 return new BotChange(null, sandboxProblem);
+            }
+
+            if (defaults.FindLooserSandbox(sandboxPolicy, sandboxSettings) is { } looser)
+            {
+                return new BotChange(null, looser);
             }
 
             if (await FindScreenReaderProblem(sandboxSettings.ScreenReader, cancellationToken) is { } readerProblem)
@@ -170,6 +225,9 @@ public sealed class BotService(
             Instructions = instructions,
             ModelConnectionId = connection.Id,
             Model = chosen,
+            MemorySettings = new() { Enabled = defaults.MemoryEnabled && makerBot?.MemorySettings.Enabled != false },
+            Voice = await StartingVoice(defaults.Voice, cancellationToken),
+            RunLimits = StartingLimits(defaults, makerBot?.RunLimits, policies.Runs(await GetSpaceCaps(cancellationToken))),
             SandboxPolicy = sandboxPolicy,
             SandboxSettings = sandboxSettings with
             {
@@ -197,13 +255,11 @@ public sealed class BotService(
     // the bot a lost answer left behind is the one a repeat of the request finds, and nothing else is: a bot is never
     // found by what it is called or says, so another person's bot of the same name is never taken for this one. The id
     // is never one the client picked, so it cannot meet a bot of another space: the same identity sent from two spaces
-    // makes two bots, and what a caller sees does not depend on any other space. The tree lock is taken first, so a
+    // makes two bots, and what a caller sees does not depend on any other space. Create holds the tree lock, so a
     // repeat that overlaps the request it repeats waits for it to commit and then finds its bot. A bot that was removed
     // is not brought back by a repeat.
     private async Task<BotChange?> FindReplay(Guid id, CancellationToken cancellationToken)
     {
-        await bots.LockTree(cancellationToken);
-
         if (await bots.FindBot(id, cancellationToken) is not { } held)
         {
             return null;
@@ -221,6 +277,8 @@ public sealed class BotService(
     public async Task<BotChange> Update(
         Guid id, BotEdit edit, AuditActor actor, bool keepRetiredSheet, CancellationToken cancellationToken)
     {
+        await LockSpaceAndTree(cancellationToken);
+
         if (await bots.GetBotForUpdate(id, cancellationToken) is not { } bot)
         {
             return BotChange.NotFound;
@@ -294,18 +352,7 @@ public sealed class BotService(
             return new BotChange(null, approvalProblem);
         }
 
-        // A policy change takes the tree lock before anything here locks a sandbox row, the order Remove and Move keep,
-        // so a save that also changes the screen cannot deadlock with them. Whether the policy changed is then decided
-        // from the bot as stored once the lock is held, so a change another save committed meanwhile is seen.
-        SandboxPolicy? formerPolicy = null;
-
-        if (edit.SandboxPolicy != bot.SandboxPolicy)
-        {
-            await bots.LockTree(cancellationToken);
-            var stored = (await bots.FindBot(id, cancellationToken))?.SandboxPolicy ?? bot.SandboxPolicy;
-            formerPolicy = stored != edit.SandboxPolicy ? stored : null;
-        }
-
+        var formerPolicy = bot.SandboxPolicy;
         var before = Snapshot(bot, await bots.ListSandboxShares(id, cancellationToken));
         var sharedWith = edit.SandboxPolicy is SandboxPolicy.Named ? edit.SandboxSharedWith.Distinct().Order().ToList() : [];
 
@@ -317,8 +364,8 @@ public sealed class BotService(
             logger.LogInformation("Bot {BotId} changed its sandbox's screen; its sandbox is retired", bot.Id);
         }
 
-        var retired = formerPolicy is { } former
-            ? await RetireForPolicy(bot.Id, former, edit.SandboxPolicy!.Value, cancellationToken)
+        var retired = formerPolicy != edit.SandboxPolicy
+            ? await RetireForPolicy(bot.Id, formerPolicy, edit.SandboxPolicy!.Value, cancellationToken)
             : [];
 
         bot.Name = edit.Name.Trim();
@@ -392,6 +439,8 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Duplicate(Guid id, Guid actorUserId, CancellationToken cancellationToken)
     {
+        await LockSpaceAndTree(cancellationToken);
+
         if (await FindBot(id, cancellationToken) is not { } source)
         {
             return BotChange.NotFound;
@@ -400,6 +449,13 @@ public sealed class BotService(
         if (await FindCountProblem(cancellationToken) is { } full)
         {
             return new BotChange(null, full);
+        }
+
+        // A copy is a new bot, so it is held to the space's defaults as a new bot is.
+        var defaults = (await GetSpaceCaps(cancellationToken)).BotDefaults;
+        if ((defaults.FindLooserMemory(source.MemorySettings.Enabled) ?? defaults.FindLooserSandbox(source.SandboxPolicy, source.SandboxSettings)) is { } looser)
+        {
+            return new BotChange(null, looser);
         }
 
         var name = CopyName(source.Name);
@@ -454,7 +510,7 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Remove(Guid id, BotsBeneath? beneath, AuditActor actor, CancellationToken cancellationToken)
     {
-        await bots.LockTree(cancellationToken);
+        await LockSpaceAndTree(cancellationToken);
 
         if (await bots.GetBotForUpdate(id, cancellationToken) is not { } bot)
         {
@@ -504,7 +560,7 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Move(Guid id, Guid? newParentId, AuditActor actor, CancellationToken cancellationToken)
     {
-        await bots.LockTree(cancellationToken);
+        await LockSpaceAndTree(cancellationToken);
 
         if (await bots.GetBotForUpdate(id, cancellationToken) is not { } bot)
         {
@@ -912,13 +968,24 @@ public sealed class BotService(
     private async Task<SpaceSettings> GetSpaceCaps(CancellationToken cancellationToken) =>
         tenant.SpaceId is { } spaceId ? (await accounts.GetSpace(spaceId, cancellationToken))?.Settings ?? new() : new();
 
+    // Take the space row, then the tree lock, then any lock needed to retire a sandbox.
+    // Set and Apply hold the first two locks when they call Update in the same transaction.
+    private async Task LockSpaceAndTree(CancellationToken cancellationToken)
+    {
+        if (tenant.SpaceId is { } spaceId)
+        {
+            await accounts.GetSpaceForUpdate(spaceId, cancellationToken);
+        }
+
+        await bots.LockTree(cancellationToken);
+    }
+
     /// <summary>
     /// Why the space cannot hold another bot, or null when it can: its bots that have not been removed, against the
-    /// deployment's cap narrowed by the space's own. Takes the tree lock first, so two additions count one after the other.
+    /// deployment's cap narrowed by the space's own. The caller holds the tree lock while counting and adding.
     /// </summary>
     private async Task<string?> FindCountProblem(CancellationToken cancellationToken)
     {
-        await bots.LockTree(cancellationToken);
         var most = policies.MaxBots(await GetSpaceCaps(cancellationToken));
         var live = await bots.CountLiveBots(cancellationToken);
 
@@ -960,6 +1027,7 @@ public sealed class BotService(
         ?? FindMemoryProblem(edit.MemorySettings)
         ?? FindNoteProblem(edit.MemorySettings!)
         ?? await FindSandboxProblem(bot, edit, cancellationToken)
+        ?? FindLooserThanDefaults(edit, (await GetSpaceCaps(cancellationToken)).BotDefaults)
         ?? await FindScreenReaderProblem(edit.SandboxSettings?.ScreenReader, cancellationToken)
         ?? await FindVoiceProblem(VoiceSlot.Speak, bot.Voice?.Speak, edit.Voice?.Speak, cancellationToken)
         ?? await FindVoiceProblem(VoiceSlot.Live, bot.Voice?.Live, edit.Voice?.Live, cancellationToken)
@@ -1114,6 +1182,117 @@ public sealed class BotService(
     /// The limits on notes only narrow the server's: a note held to more than the server allows is refused, not
     /// quietly lowered.
     /// </summary>
+    /// <summary>
+    /// Why a space's bot defaults cannot be saved, or null when they can. Each default is held to the same checks a
+    /// bot's own setting is, against the deployment and the space's limits, so no default loosens a deployment rule.
+    /// <paramref name="stored"/> is what the space holds now: a voice that did not change is not checked again.
+    /// </summary>
+    internal async Task<string?> FindDefaultsProblem(BotDefaults defaults, BotDefaults stored, SpaceSettings space, CancellationToken cancellationToken)
+    {
+        if ((defaults.ModelConnectionId is null) != (defaults.Model is null))
+        {
+            return "Choose a default model with its connection, or leave both to each new bot.";
+        }
+
+        if (defaults.ModelConnectionId is { } connectionId)
+        {
+            if (await connections.FindConnection(connectionId, cancellationToken) is null)
+            {
+                return "Choose a model connection of this space.";
+            }
+
+            if (string.IsNullOrWhiteSpace(defaults.Model) || defaults.Model.Trim().Length > MaxModelLength)
+            {
+                return "Choose a default model.";
+            }
+        }
+
+        if (defaults.SandboxPolicy is SandboxPolicy.Named)
+        {
+            return "A new bot's sandbox is none, private, or shared with the bots beneath it.";
+        }
+
+        if (defaults.SandboxNetwork is NetworkAccess.Allowlist)
+        {
+            return "A new bot's sandbox network is off or open. Named hosts are set on one bot.";
+        }
+
+        if (defaults.SandboxPolicy is not SandboxPolicy.None
+            && await FindSandboxSettingsProblem(Guid.Empty, defaults.SandboxPolicy, defaults.StartingSandbox(), [], cancellationToken) is { } sandbox)
+        {
+            return sandbox;
+        }
+
+        return await FindVoiceProblem(VoiceSlot.Speak, stored.Voice?.Speak, defaults.Voice?.Speak, cancellationToken)
+            ?? await FindVoiceProblem(VoiceSlot.Live, stored.Voice?.Live, defaults.Voice?.Live, cancellationToken)
+            ?? FindRunLimitProblem(defaults.StartingLimits(), policies.RunsBeforeBotDefaults(space));
+    }
+
+    /// <summary>
+    /// Why the bot as edited is looser than a default the space does not let bots change, or null. Every save is
+    /// checked whole, whatever part changed. Locking a default brings every looser bot down to it in the same save
+    /// (<see cref="BotDefaultsService.Set"/>), so a bot that was saved before passes; only a bot written some other way
+    /// above the ceiling must come down before anything else of it is saved. Limits are also held at every run
+    /// (<see cref="PolicyService.Runs"/>).
+    /// </summary>
+    private static string? FindLooserThanDefaults(BotEdit edit, BotDefaults defaults) =>
+        defaults.FindLooserMemory(edit.MemorySettings!.Enabled)
+        ?? defaults.FindLooserSandbox(edit.SandboxPolicy!.Value, edit.SandboxSettings!);
+
+    // The limits a new bot starts with: the space's defaults, lowered to its maker's when a bot makes it, each held
+    // under what the space allows now, so a default the deployment has since lowered past never stops a bot being made.
+    private static RunLimits StartingLimits(BotDefaults defaults, RunLimits? maker, RunCeilings ceilings) =>
+        new()
+        {
+            MaxSteps = BotDefaults.Lower(defaults.MaxSteps, maker?.MaxSteps) is { } steps
+                ? Math.Min(steps, ceilings.MaxSteps)
+                : null,
+            MaxTokens = BotDefaults.Lower(defaults.MaxTokens, maker?.MaxTokens) is { } tokens
+                ? Math.Min(tokens, ceilings.MaxTokens)
+                : null,
+            MaxDelegations = BotDefaults.Lower(defaults.MaxDelegations, maker?.MaxDelegations) is { } handoffs
+                ? Math.Min(handoffs, ceilings.MaxDelegations)
+                : null,
+            MaxJudgedChecks = maker?.MaxJudgedChecks is { } checks
+                ? Math.Min(checks, ceilings.MaxJudgedChecks)
+                : null,
+        };
+
+    /// <summary>
+    /// The model a new bot that names none starts with: the space's default while its connection is there, then the
+    /// maker's when a bot makes it, then the first connection of the space with its own default model. A person and a
+    /// bot making a bot get the same answer.
+    /// </summary>
+    internal async Task<(Guid ConnectionId, string? Model)> FindStartingModel(BotDefaults defaults, Bot? maker, CancellationToken cancellationToken)
+    {
+        if (defaults is { ModelConnectionId: { } connectionId, Model: { } model }
+            && await connections.FindConnection(connectionId, cancellationToken) is not null)
+        {
+            return (connectionId, model);
+        }
+
+        if (maker is not null)
+        {
+            return (maker.ModelConnectionId, maker.Model);
+        }
+
+        return (await connections.ListConnections(cancellationToken)).FirstOrDefault() is { } first ? (first.Id, null) : (Guid.Empty, null);
+    }
+
+    // The space's default voice, each slot checked as a bot's own choice is. A slot that no longer holds is left to the
+    // space's voice settings rather than stopping the bot being made.
+    private async Task<BotVoice?> StartingVoice(BotVoice? voice, CancellationToken cancellationToken)
+    {
+        if (voice is null)
+        {
+            return null;
+        }
+
+        var speak = await FindVoiceProblem(VoiceSlot.Speak, null, voice.Speak, cancellationToken) is null ? voice.Speak : null;
+        var live = await FindVoiceProblem(VoiceSlot.Live, null, voice.Live, cancellationToken) is null ? voice.Live : null;
+        return speak is null && live is null ? null : new BotVoice { Speak = speak, Live = live };
+    }
+
     private string? FindNoteProblem(MemorySettings memory)
     {
         var deployment = policies.Deployment;

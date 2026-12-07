@@ -42,6 +42,30 @@ public sealed record BotEdit(
 
     /// <summary>The bot's own voice as it will be stored. Null speaks as the space's voice settings say.</summary>
     public BotVoice? Voice { get; init; }
+
+    /// <summary>An edit that changes nothing on the bot: the start of a change to one part of it.</summary>
+    public static BotEdit Keeping(BotView view)
+    {
+        var bot = view.Bot;
+        return new(
+            bot.Name,
+            bot.Handle,
+            bot.Avatar,
+            bot.DescriptionForBots,
+            bot.Instructions,
+            bot.ModelConnectionId,
+            bot.Model,
+            bot.ModelSettings,
+            bot.MemorySettings,
+            bot.SandboxPolicy,
+            bot.SandboxSettings,
+            view.SandboxSharedWith,
+            bot.BuildLimits,
+            bot.RunLimits)
+        {
+            Voice = bot.Voice,
+        };
+    }
 }
 
 /// <summary>

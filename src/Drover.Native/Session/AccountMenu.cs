@@ -129,6 +129,7 @@ public sealed class AccountMenu : Grid
         menu.Items.Add(Item(InstructionsViewModel.ScreenTitle, () => model.Open(Addresses.Instructions)));
         menu.Items.Add(Item(RulesViewModel.ScreenTitle, () => model.Open(Addresses.Rules)));
         menu.Items.Add(Item(ApprovalsViewModel.ScreenTitle, () => model.Open(Addresses.Approvals)));
+        menu.Items.Add(Item(BotDefaultsViewModel.ScreenTitle, () => model.Open(Addresses.BotDefaults)));
         menu.Items.Add(Item("Models", () => model.Open(Addresses.Models)));
         menu.Items.Add(Item("Extensions", () => model.Open(Addresses.Extensions)));
         if (model.ShowsGit)

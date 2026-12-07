@@ -8,6 +8,8 @@ public sealed class VoiceSectionView : EditorPart
 {
     #region Private Fields
 
+    private readonly SpaceDefaultMark defaultMark;
+
     private readonly TextBlock waiting = BotParts.Hint();
 
     private readonly StatusNote failed = new() { Kind = NoteKind.Danger };
@@ -27,6 +29,8 @@ public sealed class VoiceSectionView : EditorPart
     public VoiceSectionView(BotEditorViewModel editor)
         : base(editor)
     {
+        defaultMark = new SpaceDefaultMark(editor, BotDefaultChoices.Voice);
+        Parts.Add(defaultMark);
         var part = editor.VoicePart;
         waiting.Text = VoiceWords.BotVoiceLoading;
         retry = BotParts.Action(BotEditorViewModel.TryAgain, async () => await part.Load());
@@ -71,6 +75,7 @@ public sealed class VoiceSectionView : EditorPart
 
     protected override void Update()
     {
+        defaultMark.Show(Editor.FollowsDefault(BotDefaultChoices.Voice));
         var part = Editor.VoicePart;
         waiting.Shown(part.Loading);
         failed.Text = part.LoadProblem;

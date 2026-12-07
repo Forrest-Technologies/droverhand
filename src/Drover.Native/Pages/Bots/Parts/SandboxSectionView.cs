@@ -7,6 +7,8 @@ public sealed class SandboxSectionView : EditorPart
 {
     #region Private Fields
 
+    private readonly SpaceDefaultMark defaultMark;
+
     private readonly StatusNote provider = new();
 
     private readonly FlowPanel live = new() { Gap = Tokens.Number("DvSpace4") };
@@ -74,6 +76,8 @@ public sealed class SandboxSectionView : EditorPart
     public SandboxSectionView(BotEditorViewModel editor)
         : base(editor)
     {
+        defaultMark = new SpaceDefaultMark(editor, BotDefaultChoices.Sandbox);
+        Parts.Add(defaultMark);
         var part = editor.SandboxPart;
         liveWords.VerticalAlignment = VerticalAlignment.Center;
         openSandbox.MinHeight = Targets.Minimum;
@@ -126,6 +130,7 @@ public sealed class SandboxSectionView : EditorPart
 
     protected override void Update()
     {
+        defaultMark.Show(Editor.FollowsDefault(BotDefaultChoices.Sandbox));
         var part = Editor.SandboxPart;
         provider.Show(part.ProviderNote);
         live.Shown(part.Live is not null);
