@@ -219,6 +219,214 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
     }
 
     [Fact]
+    public async Task A_bot_save_that_started_before_a_lock_save_cannot_commit_above_the_locked_ceiling()
+    {
+        var owner = await SeedPerson("owner");
+        var lockingClient = await SignIn(owner);
+        var editingClient = await SignIn(owner);
+        var bot = await CreateBot(lockingClient, owner.SpaceId, "Helper");
+        var route = $"{Space(owner.SpaceId)}/bots/{bot.Id}/definition";
+        var loose = Plain() with
+        {
+            MemoryEnabled = true,
+            SandboxPolicy = "private",
+            SandboxNetwork = "open",
+        };
+        var strict = Plain() with
+        {
+            SandboxPolicy = "private",
+            MemoryChangeable = false,
+            SandboxChangeable = false,
+        };
+        await PutFor<SpaceBotDefaultsResponse>(
+            lockingClient,
+            Defaults(owner.SpaceId),
+            new SetBotDefaultsRequest(loose));
+        await PutFor<BotDetail>(lockingClient, route, Nothing() with
+        {
+            MemorySettings = new MemorySettingsBody(false, "summarization", null, null),
+            SandboxPolicy = "private",
+            SandboxSettings = new SandboxSettingsBody("off", [], null),
+        });
+
+        // Hold the lock save before it checks the bots. Hold the bot row so an unguarded edit checks the old
+        // defaults but cannot write until after the lock save commits.
+        await using var tree = await HoldTree(owner);
+        await using var botRow = await HoldBotRow(owner, bot.Id);
+        var locking = lockingClient.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(strict));
+        await WaitForBlockedBy(tree.BackendPid);
+        var editing = editingClient.Put(route, Nothing() with
+        {
+            MemorySettings = new MemorySettingsBody(true, "summarization", null, null),
+            SandboxPolicy = "private",
+            SandboxSettings = new SandboxSettingsBody("open", [], null),
+        });
+        await WaitForLockWaiters(2);
+
+        await tree.Release();
+        await ReadAs<SpaceBotDefaultsResponse>(await locking, HttpStatusCode.OK);
+        await botRow.Release();
+        var edit = await editing;
+        var stored = await GetFor<BotDetail>(lockingClient, route);
+
+        edit.StatusCode.Should().Be(
+            HttpStatusCode.BadRequest,
+            "the lock save committed before the older bot save could write");
+        stored.Should().Match<BotDetail>(found => !found.MemorySettings.Enabled
+            && found.SandboxPolicy == "private" && found.SandboxSettings.Network == "off");
+    }
+
+    [Fact]
+    public async Task A_create_that_started_before_a_lock_save_reads_the_locked_defaults_after_the_save_commits()
+    {
+        var owner = await SeedPerson("owner");
+        var lockingClient = await SignIn(owner);
+        var creatingClient = await SignIn(owner);
+        var connection = await AddConnection(lockingClient, owner.SpaceId, "Scripted");
+        var loose = Plain() with
+        {
+            MemoryEnabled = true,
+            SandboxPolicy = "private",
+            SandboxNetwork = "open",
+        };
+        var strict = Plain() with
+        {
+            SandboxPolicy = "private",
+            MemoryChangeable = false,
+            SandboxChangeable = false,
+        };
+        await PutFor<SpaceBotDefaultsResponse>(
+            lockingClient,
+            Defaults(owner.SpaceId),
+            new SetBotDefaultsRequest(loose));
+
+        // An unguarded create reads the old defaults before it waits for its turn to count the bots.
+        await using var tree = await HoldTree(owner);
+        var locking = lockingClient.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(strict));
+        await WaitForBlockedBy(tree.BackendPid);
+        var creating = creatingClient.Post(
+            $"{Space(owner.SpaceId)}/bots",
+            new CreateBotRequest("Helper", "Help.", connection, "scripted"));
+        await WaitForLockWaiters(2);
+
+        await tree.Release();
+        await ReadAs<SpaceBotDefaultsResponse>(await locking, HttpStatusCode.OK);
+        var made = await ReadAs<BotSummary>(await creating, HttpStatusCode.Created);
+        var stored = await GetFor<BotDetail>(lockingClient, $"{Space(owner.SpaceId)}/bots/{made.Id}/definition");
+
+        stored.Should().Match<BotDetail>(found => !found.MemorySettings.Enabled
+            && found.SandboxPolicy == "private" && found.SandboxSettings.Network == "off");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_bot_save_or_create_that_commits_first_makes_the_lock_preview_stale_and_the_retry_lowers_it(
+        bool create)
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var lockingClient = await SignIn(owner);
+        var connection = await AddConnection(client, owner.SpaceId, "Scripted");
+        var loose = Plain() with
+        {
+            MemoryEnabled = true,
+            SandboxPolicy = "private",
+            SandboxNetwork = "open",
+        };
+        var strict = Plain() with
+        {
+            SandboxPolicy = "private",
+            MemoryChangeable = false,
+            SandboxChangeable = false,
+        };
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(loose));
+        var bot = create ? null : await CreateBot(client, owner.SpaceId, "Helper");
+
+        if (bot is not null)
+        {
+            await PutFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{bot.Id}/definition", Nothing() with
+            {
+                MemorySettings = new MemorySettingsBody(false, "summarization", null, null),
+                SandboxPolicy = "private",
+                SandboxSettings = new SandboxSettingsBody("off", [], null),
+            });
+        }
+
+        var stalePreview = await PostOk<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/preview", strict);
+
+        await using var spaceRow = await HoldSpaceRow(owner);
+        var savingBot = create
+            ? client.Post(
+                $"{Space(owner.SpaceId)}/bots",
+                new CreateBotRequest("Helper", "Help.", connection, "scripted"))
+            : client.Put(
+                $"{Space(owner.SpaceId)}/bots/{bot!.Id}/definition",
+                Nothing() with
+                {
+                    MemorySettings = new MemorySettingsBody(true, "summarization", null, null),
+                    SandboxPolicy = "private",
+                    SandboxSettings = new SandboxSettingsBody("open", [], null),
+                });
+        await WaitForBlockedBy(spaceRow.BackendPid);
+        var savingLock = lockingClient.Put(
+            Defaults(owner.SpaceId),
+            new SetBotDefaultsRequest(strict, stalePreview.Fingerprint));
+        await WaitForLockWaiters(2);
+        await spaceRow.Release();
+
+        if (create)
+        {
+            bot = await ReadAs<BotSummary>(await savingBot, HttpStatusCode.Created);
+        }
+        else
+        {
+            await ReadAs<BotDetail>(await savingBot, HttpStatusCode.OK);
+        }
+
+        var current = await ReadAs<BotDefaultsPreview>(await savingLock, HttpStatusCode.Conflict);
+        await PutFor<SpaceBotDefaultsResponse>(
+            client,
+            Defaults(owner.SpaceId),
+            new SetBotDefaultsRequest(strict, current.Fingerprint));
+        var stored = await GetFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{bot!.Id}/definition");
+
+        stalePreview.Changes.Should().BeEmpty();
+        current.Changes.Select(change => change.BotId).Should().Equal(bot.Id);
+        stored.Should().Match<BotDetail>(found => !found.MemorySettings.Enabled
+            && found.SandboxPolicy == "private" && found.SandboxSettings.Network == "off");
+    }
+
+    [Fact]
+    public async Task Two_space_settings_saves_wait_for_the_same_row_and_preserve_both_changes()
+    {
+        var owner = await SeedPerson("owner");
+        var defaultsClient = await SignIn(owner);
+        var instructionsClient = await SignIn(owner);
+        var strict = Plain() with { MemoryChangeable = false };
+
+        await using var spaceRow = await HoldSpaceRow(owner);
+        var savingDefaults = defaultsClient.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(strict));
+        await WaitForBlockedBy(spaceRow.BackendPid);
+        var savingInstructions = instructionsClient.Put(
+            $"{Space(owner.SpaceId)}/instructions",
+            new SetSpaceInstructionsRequest(null, "Keep replies concise."));
+        await WaitForLockWaiters(2);
+
+        await spaceRow.Release();
+        await ReadAs<SpaceBotDefaultsResponse>(await savingDefaults, HttpStatusCode.OK);
+        await ReadAs<SpaceInstructionsResponse>(await savingInstructions, HttpStatusCode.OK);
+        var defaults = await GetFor<SpaceBotDefaultsResponse>(defaultsClient, Defaults(owner.SpaceId));
+        var instructions = await GetFor<SpaceInstructionsResponse>(
+            instructionsClient,
+            $"{Space(owner.SpaceId)}/instructions");
+
+        defaults.Defaults.MemoryChangeable.Should().BeFalse(
+            "the instruction save must preserve the lock saved just before it");
+        instructions.DefaultStyle.Should().Be("Keep replies concise.");
+    }
+
+    [Fact]
     public async Task One_bot_that_cannot_be_changed_stops_the_whole_save_or_apply_and_names_itself()
     {
         var owner = await SeedPerson("owner");
@@ -497,6 +705,96 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         return result;
     }
 
+    private Task<HeldTenantLock> HoldTree((string Email, string Password, Guid UserId, Guid SpaceId) person) =>
+        HoldTenantLock(person, services => services.GetRequiredService<BotRepository>().LockTree(Token));
+
+    private Task<HeldTenantLock> HoldBotRow(
+        (string Email, string Password, Guid UserId, Guid SpaceId) person,
+        Guid botId) =>
+        HoldTenantLock(
+            person,
+            services => services.GetRequiredService<DroverDbContext>().Database.ExecuteSqlAsync(
+                $"SELECT id FROM bots WHERE id = {botId} FOR UPDATE",
+                Token));
+
+    private Task<HeldTenantLock> HoldSpaceRow((string Email, string Password, Guid UserId, Guid SpaceId) person) =>
+        HoldTenantLock(
+            person,
+            services => services.GetRequiredService<DroverDbContext>().Database.ExecuteSqlAsync(
+                $"SELECT id FROM spaces WHERE id = {person.SpaceId} FOR UPDATE",
+                Token));
+
+    private async Task<HeldTenantLock> HoldTenantLock(
+        (string Email, string Password, Guid UserId, Guid SpaceId) person,
+        Func<IServiceProvider, Task> take)
+    {
+        var scope = Services.CreateAsyncScope();
+        TenantWork? work = null;
+
+        try
+        {
+            scope.ServiceProvider.GetRequiredService<TenantContext>().Set(person.SpaceId, person.UserId);
+            work = await scope.ServiceProvider.GetRequiredService<TenantScope>().Begin(Token);
+            await take(scope.ServiceProvider);
+            var db = scope.ServiceProvider.GetRequiredService<DroverDbContext>();
+            var backendPid = await db.Database.SqlQuery<int>($"SELECT pg_backend_pid() AS \"Value\"").SingleAsync(Token);
+            return new(scope, work, backendPid);
+        }
+        catch
+        {
+            if (work is not null)
+            {
+                await work.DisposeAsync();
+            }
+
+            await scope.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task WaitForBlockedBy(int backendPid)
+    {
+        await using var connection = new NpgsqlConnection(AdminConnectionString);
+        await connection.OpenAsync(Token);
+        await using var command = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE @blocker = ANY(pg_blocking_pids(pid)))",
+            connection);
+        command.Parameters.AddWithValue("blocker", backendPid);
+
+        for (var attempt = 0; attempt < 300; attempt++)
+        {
+            if (await command.ExecuteScalarAsync(Token) is true)
+            {
+                return;
+            }
+
+            await Task.Delay(50, Token);
+        }
+
+        throw new TimeoutException($"No database writer waited for backend {backendPid}.");
+    }
+
+    private async Task WaitForLockWaiters(long count)
+    {
+        await using var connection = new NpgsqlConnection(AdminConnectionString);
+        await connection.OpenAsync(Token);
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            connection);
+
+        for (var attempt = 0; attempt < 300; attempt++)
+        {
+            if ((long)(await command.ExecuteScalarAsync(Token))! >= count)
+            {
+                return;
+            }
+
+            await Task.Delay(50, Token);
+        }
+
+        throw new TimeoutException($"Fewer than {count} database writers waited for locks.");
+    }
+
     private Task<bool> SeedCatalogEntry(Guid spaceId, Guid userId, Guid connectionId, string modelId, ModelCapabilities capabilities) =>
         InSpace(spaceId, userId, async services =>
         {
@@ -538,6 +836,43 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
     {
         response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync(Token));
         return (await response.Content.ReadFromJsonAsync<T>(Token))!;
+    }
+
+    private sealed class HeldTenantLock(AsyncServiceScope scope, TenantWork work, int backendPid) : IAsyncDisposable
+    {
+        #region Private Fields
+
+        private bool released;
+
+        #endregion
+
+        #region Properties
+
+        public int BackendPid { get; } = backendPid;
+
+        #endregion
+
+        #region Public Methods
+
+        public async Task Release()
+        {
+            if (released)
+            {
+                return;
+            }
+
+            released = true;
+            await work.DisposeAsync();
+            await scope.DisposeAsync();
+        }
+
+        #endregion
+
+        #region Interface Implementations
+
+        public ValueTask DisposeAsync() => new(Release());
+
+        #endregion
     }
 
     #endregion

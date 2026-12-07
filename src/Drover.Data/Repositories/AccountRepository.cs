@@ -223,9 +223,12 @@ public sealed class AccountRepository(DroverDbContext db)
     public Task<Space?> GetSpace(Guid id, CancellationToken cancellationToken) =>
         db.Spaces.AsNoTracking().SingleOrDefaultAsync(space => space.Id == id, cancellationToken);
 
-    /// <summary>The tracked space row, for a change the caller commits.</summary>
-    public Task<Space?> GetSpaceForUpdate(Guid id, CancellationToken cancellationToken) =>
-        db.Spaces.SingleOrDefaultAsync(space => space.Id == id, cancellationToken);
+    /// <summary>The tracked space row, locked until the transaction ends.</summary>
+    public async Task<Space?> GetSpaceForUpdate(Guid id, CancellationToken cancellationToken) =>
+        (await db.Spaces
+            .FromSql($"SELECT * FROM spaces WHERE id = {id} FOR UPDATE")
+            .ToListAsync(cancellationToken))
+            .SingleOrDefault();
 
     public void Add(Space space) => db.Spaces.Add(space);
 

@@ -204,7 +204,7 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
     }
 
     [Fact]
-    public async Task A_save_with_no_policy_change_retires_nothing_and_does_not_wait_for_the_tree()
+    public async Task A_save_with_no_policy_change_waits_for_the_tree_and_retires_nothing()
     {
         var provider = new FakeSandboxProvider();
         await using var world = await SandboxWorld(provider);
@@ -222,15 +222,12 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
         });
         await locked.Task.WaitAsync(RunWorld.Token);
 
-        BotChange same;
-        Task<BotChange> changing;
-        bool changeWaited;
+        var saving = SetPolicy(world, world.BotId, SandboxPolicy.Private);
 
         try
         {
-            same = await SetPolicy(world, world.BotId, SandboxPolicy.Private).WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
-            changing = SetPolicy(world, world.BotId, SandboxPolicy.None);
-            changeWaited = await Task.WhenAny(changing, Task.Delay(TimeSpan.FromMilliseconds(500), RunWorld.Token)) != changing;
+            await world.WaitForALockWait();
+            saving.IsCompleted.Should().BeFalse("every definition save waits for the tree lock");
         }
         finally
         {
@@ -238,10 +235,12 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
         }
 
         await holder;
-        var changed = await changing;
-
+        var same = await saving;
         same.Problem.Should().BeNull();
-        changeWaited.Should().BeTrue("a policy change takes the tree lock, so the save with none did not");
+        (await ReadSandbox(world, world.BotId)).State.Should().Be(SandboxState.Running);
+        (await Retired(world, "bot.updated", world.BotId)).Should().BeEmpty();
+
+        var changed = await SetPolicy(world, world.BotId, SandboxPolicy.None);
         changed.Problem.Should().BeNull();
         (await Retired(world, "bot.updated", world.BotId)).Should().Equal(world.BotId);
         (await world.Read(db => db.AuditLog.CountAsync(entry => entry.Action == "bot.updated", RunWorld.Token))).Should().Be(1,

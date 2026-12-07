@@ -70,6 +70,7 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Create(NewBot request, AuditActor maker, CancellationToken cancellationToken)
     {
+        await LockSpaceAndTree(cancellationToken);
         var botId = (Guid?)null;
 
         if (request.RequestId is { } requestId)
@@ -136,23 +137,38 @@ public sealed class BotService(
         var sandboxPolicy = request.SandboxPolicy ?? defaults.SandboxPolicy;
         var sandboxSettings = request.SandboxSettings ?? defaults.StartingSandbox();
 
-        if (request.SandboxPolicy is null && request.SandboxSettings is null)
+        if (makerBot is not null)
         {
-            // A bot made by a bot never starts with a sandbox its maker does not have: no wider share, no more network,
-            // no screen the maker lacks.
-            if (makerBot is not null)
+            if (request.SandboxPolicy is { } requestedPolicy
+                && BotDefaults.Reach(requestedPolicy) > BotDefaults.Reach(makerBot.SandboxPolicy))
             {
-                sandboxPolicy = BotDefaults.Stricter(sandboxPolicy, makerBot.SandboxPolicy);
-                sandboxSettings = sandboxPolicy is SandboxPolicy.None
-                    ? new()
-                    : sandboxSettings with
-                    {
-                        Network = BotDefaults.Stricter(sandboxSettings.Network, makerBot.SandboxSettings.Network),
-                        Desktop = sandboxSettings.Desktop && makerBot.SandboxSettings.Desktop,
-                        AllowedHosts = [],
-                    };
+                return new BotChange(null, "This bot cannot make a bot with a sandbox shared more widely than its own.");
             }
 
+            if (request.SandboxSettings is { } requestedSettings
+                && BotDefaults.Reach(requestedSettings.Network) > BotDefaults.Reach(makerBot.SandboxSettings.Network))
+            {
+                return new BotChange(null, "This bot cannot make a bot with more sandbox network access than its own.");
+            }
+
+            if (request.SandboxSettings is { Desktop: true } && !makerBot.SandboxSettings.Desktop)
+            {
+                return new BotChange(null, "This bot cannot make a bot with a screen when its own sandbox has none.");
+            }
+
+            sandboxPolicy = BotDefaults.Stricter(sandboxPolicy, makerBot.SandboxPolicy);
+            sandboxSettings = sandboxPolicy is SandboxPolicy.None
+                ? new()
+                : sandboxSettings with
+                {
+                    Network = BotDefaults.Stricter(sandboxSettings.Network, makerBot.SandboxSettings.Network),
+                    Desktop = sandboxSettings.Desktop && makerBot.SandboxSettings.Desktop,
+                    AllowedHosts = [],
+                };
+        }
+
+        if (request.SandboxPolicy is null && request.SandboxSettings is null)
+        {
             // A default the deployment has since stopped allowing is not used: the bot starts with no sandbox, the
             // strictest choice, rather than failing to be made.
             if (await FindSandboxSettingsProblem(botId ?? Guid.Empty, sandboxPolicy, sandboxSettings, [], cancellationToken) is not null)
@@ -239,13 +255,11 @@ public sealed class BotService(
     // the bot a lost answer left behind is the one a repeat of the request finds, and nothing else is: a bot is never
     // found by what it is called or says, so another person's bot of the same name is never taken for this one. The id
     // is never one the client picked, so it cannot meet a bot of another space: the same identity sent from two spaces
-    // makes two bots, and what a caller sees does not depend on any other space. The tree lock is taken first, so a
+    // makes two bots, and what a caller sees does not depend on any other space. Create holds the tree lock, so a
     // repeat that overlaps the request it repeats waits for it to commit and then finds its bot. A bot that was removed
     // is not brought back by a repeat.
     private async Task<BotChange?> FindReplay(Guid id, CancellationToken cancellationToken)
     {
-        await bots.LockTree(cancellationToken);
-
         if (await bots.FindBot(id, cancellationToken) is not { } held)
         {
             return null;
@@ -263,6 +277,8 @@ public sealed class BotService(
     public async Task<BotChange> Update(
         Guid id, BotEdit edit, AuditActor actor, bool keepRetiredSheet, CancellationToken cancellationToken)
     {
+        await LockSpaceAndTree(cancellationToken);
+
         if (await bots.GetBotForUpdate(id, cancellationToken) is not { } bot)
         {
             return BotChange.NotFound;
@@ -336,18 +352,7 @@ public sealed class BotService(
             return new BotChange(null, approvalProblem);
         }
 
-        // A policy change takes the tree lock before anything here locks a sandbox row, the order Remove and Move keep,
-        // so a save that also changes the screen cannot deadlock with them. Whether the policy changed is then decided
-        // from the bot as stored once the lock is held, so a change another save committed meanwhile is seen.
-        SandboxPolicy? formerPolicy = null;
-
-        if (edit.SandboxPolicy != bot.SandboxPolicy)
-        {
-            await bots.LockTree(cancellationToken);
-            var stored = (await bots.FindBot(id, cancellationToken))?.SandboxPolicy ?? bot.SandboxPolicy;
-            formerPolicy = stored != edit.SandboxPolicy ? stored : null;
-        }
-
+        var formerPolicy = bot.SandboxPolicy;
         var before = Snapshot(bot, await bots.ListSandboxShares(id, cancellationToken));
         var sharedWith = edit.SandboxPolicy is SandboxPolicy.Named ? edit.SandboxSharedWith.Distinct().Order().ToList() : [];
 
@@ -359,8 +364,8 @@ public sealed class BotService(
             logger.LogInformation("Bot {BotId} changed its sandbox's screen; its sandbox is retired", bot.Id);
         }
 
-        var retired = formerPolicy is { } former
-            ? await RetireForPolicy(bot.Id, former, edit.SandboxPolicy!.Value, cancellationToken)
+        var retired = formerPolicy != edit.SandboxPolicy
+            ? await RetireForPolicy(bot.Id, formerPolicy, edit.SandboxPolicy!.Value, cancellationToken)
             : [];
 
         bot.Name = edit.Name.Trim();
@@ -434,6 +439,8 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Duplicate(Guid id, Guid actorUserId, CancellationToken cancellationToken)
     {
+        await LockSpaceAndTree(cancellationToken);
+
         if (await FindBot(id, cancellationToken) is not { } source)
         {
             return BotChange.NotFound;
@@ -503,7 +510,7 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Remove(Guid id, BotsBeneath? beneath, AuditActor actor, CancellationToken cancellationToken)
     {
-        await bots.LockTree(cancellationToken);
+        await LockSpaceAndTree(cancellationToken);
 
         if (await bots.GetBotForUpdate(id, cancellationToken) is not { } bot)
         {
@@ -553,7 +560,7 @@ public sealed class BotService(
     /// </summary>
     public async Task<BotChange> Move(Guid id, Guid? newParentId, AuditActor actor, CancellationToken cancellationToken)
     {
-        await bots.LockTree(cancellationToken);
+        await LockSpaceAndTree(cancellationToken);
 
         if (await bots.GetBotForUpdate(id, cancellationToken) is not { } bot)
         {
@@ -961,13 +968,24 @@ public sealed class BotService(
     private async Task<SpaceSettings> GetSpaceCaps(CancellationToken cancellationToken) =>
         tenant.SpaceId is { } spaceId ? (await accounts.GetSpace(spaceId, cancellationToken))?.Settings ?? new() : new();
 
+    // Take the space row, then the tree lock, then any lock needed to retire a sandbox.
+    // Set and Apply hold the first two locks when they call Update in the same transaction.
+    private async Task LockSpaceAndTree(CancellationToken cancellationToken)
+    {
+        if (tenant.SpaceId is { } spaceId)
+        {
+            await accounts.GetSpaceForUpdate(spaceId, cancellationToken);
+        }
+
+        await bots.LockTree(cancellationToken);
+    }
+
     /// <summary>
     /// Why the space cannot hold another bot, or null when it can: its bots that have not been removed, against the
-    /// deployment's cap narrowed by the space's own. Takes the tree lock first, so two additions count one after the other.
+    /// deployment's cap narrowed by the space's own. The caller holds the tree lock while counting and adding.
     /// </summary>
     private async Task<string?> FindCountProblem(CancellationToken cancellationToken)
     {
-        await bots.LockTree(cancellationToken);
         var most = policies.MaxBots(await GetSpaceCaps(cancellationToken));
         var live = await bots.CountLiveBots(cancellationToken);
 
@@ -1226,9 +1244,18 @@ public sealed class BotService(
     private static RunLimits StartingLimits(BotDefaults defaults, RunLimits? maker, RunCeilings ceilings) =>
         new()
         {
-            MaxSteps = BotDefaults.Lower(defaults.MaxSteps, maker?.MaxSteps) is { } steps ? Math.Min(steps, ceilings.MaxSteps) : null,
-            MaxTokens = BotDefaults.Lower(defaults.MaxTokens, maker?.MaxTokens) is { } tokens ? Math.Min(tokens, ceilings.MaxTokens) : null,
-            MaxDelegations = BotDefaults.Lower(defaults.MaxDelegations, maker?.MaxDelegations) is { } handoffs ? Math.Min(handoffs, ceilings.MaxDelegations) : null,
+            MaxSteps = BotDefaults.Lower(defaults.MaxSteps, maker?.MaxSteps) is { } steps
+                ? Math.Min(steps, ceilings.MaxSteps)
+                : null,
+            MaxTokens = BotDefaults.Lower(defaults.MaxTokens, maker?.MaxTokens) is { } tokens
+                ? Math.Min(tokens, ceilings.MaxTokens)
+                : null,
+            MaxDelegations = BotDefaults.Lower(defaults.MaxDelegations, maker?.MaxDelegations) is { } handoffs
+                ? Math.Min(handoffs, ceilings.MaxDelegations)
+                : null,
+            MaxJudgedChecks = maker?.MaxJudgedChecks is { } checks
+                ? Math.Min(checks, ceilings.MaxJudgedChecks)
+                : null,
         };
 
     /// <summary>
