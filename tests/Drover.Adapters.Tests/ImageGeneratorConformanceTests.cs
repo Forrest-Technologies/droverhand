@@ -183,6 +183,13 @@ public sealed class OpenAIImageGeneratorConformanceTests : ImageGeneratorConform
     #region Generation
 
     [Theory]
+    [InlineData("gpt-image-1")]
+    [InlineData("GpT-ImAgE-1")]
+    [InlineData("GPT-IMAGE-1.5")]
+    public Task Native_transparency_support_is_case_insensitive_and_includes_the_reference_model(string model) =>
+        AssertTransparencyRequest(model, requested: true, supported: true);
+
+    [Theory]
     [InlineData("gpt-image-1-mini", true, true)]
     [InlineData("gpt-image-1.5", true, true)]
     [InlineData("gpt-image-1.5", false, true)]
@@ -191,8 +198,15 @@ public sealed class OpenAIImageGeneratorConformanceTests : ImageGeneratorConform
     [InlineData("gpt-image-2", true, false)]
     [InlineData("gpt-image-unknown", true, false)]
     [InlineData("dall-e-3", true, false)]
-    public async Task Native_transparency_is_sent_only_when_requested_and_supported(
-        string model, bool requested, bool supported)
+    public Task Native_transparency_is_sent_only_when_requested_and_supported(
+        string model, bool requested, bool supported) =>
+        AssertTransparencyRequest(model, requested, supported);
+
+    #endregion
+
+    #region Private Methods
+
+    private async Task AssertTransparencyRequest(string model, bool requested, bool supported)
     {
         var subject = Start();
         subject.Generator.SupportsTransparentBackground(model).Should().Be(supported);

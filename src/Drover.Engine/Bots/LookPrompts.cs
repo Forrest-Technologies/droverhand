@@ -150,14 +150,25 @@ internal sealed record KeyColour(string Name, string Hex, SKColor Colour)
 /// <summary>Generated pictures made ready to be a bot's look.</summary>
 internal static class LookPictures
 {
+    #region Private Fields
+
+    private static readonly int maxCutoutEdge = Math.Max(1024, 2 * BotPicture.Edge);
+
+    private static readonly int maxDecodeEdge = 2 * maxCutoutEdge;
+
+    #endregion
+
     #region Public Methods
+
+    public static AvatarImageResult Clean(ReadOnlyMemory<byte> source, int maxBytes) =>
+        AvatarImage.Clean(source, maxBytes, maxDecodeEdge);
 
     /// <summary>
     /// The generated picture with its flat background taken out, as a PNG, or null if it could not be cut out.
     /// </summary>
     public static (byte[]? Bytes, BackgroundKeyRemoval Check) CutOut(ReadOnlyMemory<byte> generated, KeyColour key)
     {
-        using var bitmap = PoseSheet.Decode(generated);
+        using var bitmap = PoseSheet.Decode(generated, maxDecodeEdge, maxCutoutEdge);
         if (bitmap is null)
         {
             return (null, new(false, "decode failed", null, null));

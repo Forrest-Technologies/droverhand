@@ -28,6 +28,8 @@ internal static class BackgroundKey
 
     private const float MinimumBackdropSaturation = 0.18f;
 
+    private const int MinimumBackdropChroma = 12;
+
     private const double MinimumForegroundShare = 0.02;
 
     #endregion
@@ -114,7 +116,7 @@ internal static class BackgroundKey
         var profile = Describe(background);
         var askedProfile = Describe(asked);
         var backdropShare = border.Count(colour => MatchesBackdrop(colour, profile)) / (double)border.Count;
-        if (profile.Saturation < MinimumBackdropSaturation
+        if (!HasBackdropChroma(background) || profile.Saturation < MinimumBackdropSaturation
             || HueDistance(profile.Hue, askedProfile.Hue) > RequestedHueTolerance)
         {
             return new BackgroundKeyRemoval(false, "border colour", background, backdropShare);
@@ -235,7 +237,8 @@ internal static class BackgroundKey
     {
         for (var index = 0; index < pixels.Length; index++)
         {
-            removed[index] = removed[index] || Distance(pixels[index], background) <= 24;
+            removed[index] = removed[index]
+                || (HasBackdropChroma(pixels[index]) && Distance(pixels[index], background) <= 24);
         }
     }
 
@@ -331,10 +334,19 @@ internal static class BackgroundKey
             return true;
         }
 
+        if (!HasBackdropChroma(colour))
+        {
+            return false;
+        }
+
         var candidate = Describe(colour);
         return candidate.Saturation >= MinimumBackdropSaturation
             && HueDistance(candidate.Hue, profile.Hue) <= GeneratedHueTolerance;
     }
+
+    private static bool HasBackdropChroma(SKColor colour) =>
+        Math.Max(colour.Red, Math.Max(colour.Green, colour.Blue))
+            - Math.Min(colour.Red, Math.Min(colour.Green, colour.Blue)) >= MinimumBackdropChroma;
 
     private static float HueDistance(float left, float right)
     {
@@ -370,25 +382,39 @@ internal static class BackgroundKey
 
     private static void SoftenGenerated(SKColor[] pixels, bool[] removed, int width, int height)
     {
-        var original = pixels.ToArray();
+        List<(int Index, SKColor Colour)> softened = [];
         for (var y = 0; y < height; y++)
         {
             for (var x = 0; x < width; x++)
             {
                 var index = (y * width) + x;
-                if (removed[index])
+                if (!removed[index] && TouchesRemoved(removed, width, height, x, y)
+                    && AdjacentBackground(pixels, removed, width, height, x, y) is { } background)
                 {
-                    pixels[index] = SKColors.Transparent;
-                }
-                else if (TouchesRemoved(removed, width, height, x, y)
-                    && AdjacentBackground(original, removed, width, height, x, y) is { } background)
-                {
-                    var foreground = NearbyForeground(original, removed, width, height, x, y, background);
-                    pixels[index] = UnmixGenerated(original[index], background, foreground);
+                    var foreground = NearbyForeground(pixels, removed, width, height, x, y, background);
+                    var colour = UnmixGenerated(pixels[index], background, foreground);
+                    if (colour != pixels[index])
+                    {
+                        softened.Add((index, colour));
+                    }
                 }
             }
         }
+
+        for (var index = 0; index < pixels.Length; index++)
+        {
+            if (removed[index])
+            {
+                pixels[index] = SKColors.Transparent;
+            }
+        }
+
+        foreach (var (index, colour) in softened)
+        {
+            pixels[index] = colour;
+        }
     }
+
 
     private static SKColor? AdjacentBackground(
         SKColor[] pixels,

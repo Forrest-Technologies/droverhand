@@ -38,6 +38,57 @@ public sealed class LookPipelineTests
         picture.GetPixel(100, 120).Should().Be(jacket.WithAlpha(255), "the character keeps its pixels and its colour");
     }
 
+    [Theory]
+    [InlineData(1536, 768, 1024, 512)]
+    [InlineData(768, 1536, 512, 1024)]
+    [InlineData(2049, 768, 0, 0)]
+    public void Generated_cutouts_bound_decode_and_processing_dimensions(
+        int width, int height, int outputWidth, int outputHeight)
+    {
+        using var picture = Canvas(width, height, canvas =>
+        {
+            canvas.Clear(magenta);
+            Fill(canvas, new SKRect(width / 4, height / 4, width * 3 / 4, height * 3 / 4), jacket);
+        });
+        using var image = SKImage.FromBitmap(picture);
+        using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+
+        var bytes = encoded.ToArray();
+        var cutout = LookPictures.CutOut(bytes, KeyColour.For("A cheerful robot."));
+
+        if (outputWidth == 0)
+        {
+            cutout.Bytes.Should().BeNull();
+            cutout.Check.Removed.Should().BeFalse();
+            LookPictures.Clean(bytes, int.MaxValue).Bytes.Should().BeNull("fallback cannot bypass the decode cap");
+            return;
+        }
+
+        cutout.Check.Removed.Should().BeTrue();
+        using var cleaned = SKBitmap.Decode(cutout.Bytes!);
+        (cleaned.Width, cleaned.Height).Should().Be((outputWidth, outputHeight));
+        cleaned.GetPixel(0, 0).Alpha.Should().Be(0);
+        cleaned.GetPixel(outputWidth / 2, outputHeight / 2).Should().Be(jacket);
+    }
+
+    [Fact]
+    public void A_near_black_figure_with_the_backdrop_hue_is_preserved()
+    {
+        var nearBlack = new SKColor(8, 3, 8);
+        using var picture = Canvas(120, 120, canvas =>
+        {
+            canvas.Clear(magenta);
+            Fill(canvas, new SKRect(35, 25, 85, 120), nearBlack);
+        });
+
+        var cutout = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        cutout.Removed.Should().BeTrue();
+        picture.GetPixel(0, 0).Alpha.Should().Be(0);
+        picture.GetPixel(35, 60).Should().Be(nearBlack);
+        picture.GetPixel(60, 119).Should().Be(nearBlack);
+    }
+
     [Fact]
     public void A_generated_gradient_backdrop_is_removed()
     {

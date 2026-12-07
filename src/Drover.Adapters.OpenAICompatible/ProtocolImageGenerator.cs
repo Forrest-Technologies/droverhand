@@ -5,6 +5,8 @@ internal sealed class ProtocolImageGenerator(HttpClient client, bool officialEnd
 {
     #region Private Fields
 
+    public const string HighFidelityModel = "gpt-image-1";
+
     private const decimal MaxReportedCost = 1_000m;
 
     private static readonly byte[] pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -123,7 +125,7 @@ internal sealed class ProtocolImageGenerator(HttpClient client, bool officialEnd
             { new StringContent("png"), "output_format" },
             { picture, "image", "reference.png" },
         };
-        if (string.Equals(generation.Model, "gpt-image-1", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(generation.Model, HighFidelityModel, StringComparison.OrdinalIgnoreCase))
         {
             form.Add(new StringContent("high"), "input_fidelity");
         }

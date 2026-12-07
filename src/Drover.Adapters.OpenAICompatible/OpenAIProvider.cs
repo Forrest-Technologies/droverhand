@@ -19,6 +19,17 @@ public sealed class OpenAIProvider(IHttpClientFactory httpClients) : IModelClien
 
     public static readonly Uri BaseAddress = new("https://api.openai.com/v1/");
 
+    private static readonly string[] transparentBackgroundModels =
+    [
+        ProtocolImageGenerator.HighFidelityModel,
+        "gpt-image-1-mini",
+        "gpt-image-1.5",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-sunburst-2026-09-08",
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-flare-2026-09-08",
+    ];
+
     private static readonly IReadOnlyDictionary<string, string> noHeaders = new Dictionary<string, string>();
 
     /// <summary>
@@ -79,9 +90,7 @@ public sealed class OpenAIProvider(IHttpClientFactory httpClients) : IModelClien
     public bool KeepsReference(string model) => ProtocolImageGenerator.EditsFromReference(model);
 
     public bool SupportsTransparentBackground(string model) =>
-        model is "gpt-image-1-mini" or "gpt-image-1.5"
-            or "gpt-image-2.5-sunburst" or "gpt-image-2.5-sunburst-2026-09-08"
-            or "gpt-image-2.5-flare" or "gpt-image-2.5-flare-2026-09-08";
+        transparentBackgroundModels.Contains(model, StringComparer.OrdinalIgnoreCase);
 
     public Task<ModelImageResult> Generate(
         ModelEndpoint connection,

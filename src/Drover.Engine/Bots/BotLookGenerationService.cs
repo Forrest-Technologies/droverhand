@@ -221,7 +221,7 @@ public sealed class BotLookGenerationService(
             var (bytes, check) = LookPictures.CutOut(source, key);
             if (bytes is not null)
             {
-                var cutout = AvatarImage.Clean(bytes, maxBytes);
+                var cutout = LookPictures.Clean(bytes, maxBytes);
                 if (cutout.Bytes is not null)
                 {
                     return (cutout, false);
@@ -235,10 +235,10 @@ public sealed class BotLookGenerationService(
                 check.FailedCheck,
                 check.BorderMedian?.ToString(),
                 check.BorderShare);
-            return (AvatarImage.Clean(source, maxBytes), true);
+            return (LookPictures.Clean(source, maxBytes), true);
         }
 
-        var original = AvatarImage.Clean(source, maxBytes);
+        var original = LookPictures.Clean(source, maxBytes);
         var backgroundKept = nativeTransparency && original.Bytes is { } png && !LookPictures.HasTransparency(png);
         if (backgroundKept)
         {
