@@ -41,5 +41,6 @@ public static class Screens
         .Map(typeof(RulesPage), "/rules")
         .Map(typeof(ApprovalsPage), "/approvals")
         .Map(typeof(RoutinesPage), "/routines")
+        .Map(typeof(BotDefaultsPage), "/bot-defaults")
         .Map(typeof(GalleryPage), "/dev/gallery");
 }

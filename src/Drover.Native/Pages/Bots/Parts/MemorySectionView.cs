@@ -5,6 +5,8 @@ public sealed class MemorySectionView : EditorPart
 {
     #region Private Fields
 
+    private readonly SpaceDefaultMark defaultMark;
+
     private readonly Switch remember;
 
     private readonly Switch initiative;
@@ -28,6 +30,8 @@ public sealed class MemorySectionView : EditorPart
     public MemorySectionView(BotEditorViewModel editor)
         : base(editor)
     {
+        defaultMark = new SpaceDefaultMark(editor, BotDefaultChoices.Memory);
+        Parts.Add(defaultMark);
         remember = new Switch { Label = MemorySectionFields.RememberLabel }.OnChanged(Quiet, on => Editor.Edit(draft => draft.MemoryEnabled = on));
         initiative = new Switch
         {
@@ -55,6 +59,7 @@ public sealed class MemorySectionView : EditorPart
 
     protected override void Update()
     {
+        defaultMark.Show(Editor.FollowsDefault(BotDefaultChoices.Memory));
         var model = Editor.Models?.FirstOrDefault(entry => entry.Model == Draft.Model)?.Capabilities;
         var hint = MemorySectionFields.StartHint(Draft, model);
 

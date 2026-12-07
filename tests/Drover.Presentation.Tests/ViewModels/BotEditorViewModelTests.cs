@@ -739,6 +739,57 @@ public sealed class BotEditorViewModelTests : ViewModelTest
 
     #endregion
 
+    #region Space Defaults
+
+    [Fact]
+    public async Task Each_setting_says_whether_it_is_the_space_default_and_the_bot_can_go_back_to_it()
+    {
+        Server.Answer("GET", $"{space}/bot-defaults", SpaceDefaultsOf(memory: true, maxSteps: 8));
+        Server.Answer("PUT", $"{bot}/definition", Marshal);
+        var editor = await OpenEditor();
+
+        editor.FollowsDefault(BotDefaultChoices.Model).Should().BeNull("the space leaves the model to each bot");
+        editor.FollowsDefault(BotDefaultChoices.Memory).Should().BeFalse();
+        editor.FollowsDefault(BotDefaultChoices.Sandbox).Should().BeTrue();
+        editor.FollowsDefault(BotDefaultChoices.Limits).Should().BeFalse();
+
+        await editor.UseSpaceDefault(BotDefaultChoices.Memory);
+        await editor.UseSpaceDefault(BotDefaultChoices.Limits);
+
+        editor.FollowsDefault(BotDefaultChoices.Memory).Should().BeTrue();
+        editor.Draft!.MaxSteps.Should().Be("8");
+        editor.ShowsSaveBar.Should().BeTrue("going back to a default is an edit the person saves");
+        await editor.Save();
+        Server.Sent("PUT", $"{bot}/definition").Single().Should().Contain("\"enabled\":true").And.Contain("\"maxSteps\":8");
+    }
+
+    [Fact]
+    public async Task A_new_bot_starts_from_the_space_defaults_with_nothing_to_save_yet()
+    {
+        Server.Answer("GET", $"{space}/bot-defaults", SpaceDefaultsOf(memory: true, maxSteps: 8, model: "sample-plain"));
+        var editor = Make<BotEditorViewModel>();
+
+        await editor.OpenUnmade(null);
+
+        editor.Draft!.Model.Should().Be("sample-plain");
+        editor.Draft.MemoryEnabled.Should().BeTrue();
+        editor.Draft.MaxSteps.Should().Be("8");
+        BotDefaultChoices.All.Select(editor.FollowsDefault).Should().OnlyContain(follows => follows == true);
+    }
+
+    [Fact]
+    public async Task An_editor_that_cannot_read_the_defaults_marks_nothing_and_still_works()
+    {
+        Server.Answer("GET", $"{space}/bot-defaults", HttpStatusCode.InternalServerError);
+        var editor = await OpenEditor();
+
+        editor.SpaceDefaults.Should().BeNull();
+        BotDefaultChoices.All.Select(editor.FollowsDefault).Should().OnlyContain(follows => follows == null);
+        editor.State.Should().Be(BotEditorState.Shown);
+    }
+
+    #endregion
+
     #region Saving
 
     [Fact]
@@ -3179,6 +3230,9 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         editor.VoicePart.LoadProblem.Should().Be(VoiceWords.BotVoiceNotLoaded);
         editor.VoicePart.Rows.Should().BeEmpty();
     }
+
+    private static SpaceBotDefaultsResponse SpaceDefaultsOf(bool memory, int? maxSteps, string? model = null) =>
+        new(new(model is null ? null : connectionId, model, memory, true, null, "none", "off", false, true, maxSteps, null, null, true), true, true);
 
     private async Task<BotEditorViewModel> OpenEditor(string loaded = "Rules, No rules")
     {

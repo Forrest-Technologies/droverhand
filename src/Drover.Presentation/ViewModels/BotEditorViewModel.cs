@@ -141,6 +141,36 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
     /// <summary>The space's approval level, read only here. Null when it could not be read: the bot's own choice still saves.</summary>
     public SpaceApprovalsResponse? SpaceApprovals { get; private set; }
 
+    /// <summary>What the space gives new bots, read only here. Null when it could not be read: the editor works without it.</summary>
+    public SpaceBotDefaultsResponse? SpaceDefaults { get; private set; }
+
+    /// <summary>
+    /// True when the draft holds the space's default for <paramref name="setting"/>, false when the bot has its own,
+    /// and null when there is no default to compare with.
+    /// </summary>
+    public bool? FollowsDefault(string setting) =>
+        Draft is { } draft && SpaceDefaults is { } space ? BotDefaultChoices.Follows(setting, draft, space.Defaults) : null;
+
+    /// <summary>
+    /// Puts the space's default for <paramref name="setting"/> back into the draft. Saving stores it; the server checks
+    /// it as it checks any edit.
+    /// </summary>
+    public async Task UseSpaceDefault(string setting)
+    {
+        if (Draft is null || SpaceDefaults is not { } space)
+        {
+            return;
+        }
+
+        var connection = Draft.ModelConnectionId;
+        BotDefaultChoices.Use(setting, Draft, space.Defaults);
+        Changed();
+        if (Draft.ModelConnectionId != connection || setting is BotDefaultChoices.Model)
+        {
+            await ShowCatalogOf(Draft.ModelConnectionId, Draft.ModelConnectionId != connection);
+        }
+    }
+
     /// <summary>
     /// The bot's approval choices: the space's level first, then each level this bot may choose. A looser level than
     /// the space's is left out while the space locks it, and so is one the server does not allow; the bot's stored
@@ -616,6 +646,7 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
         RunLimitOptions = null;
         SpaceAdds = null;
         SpaceApprovals = null;
+        SpaceDefaults = null;
         (LoadProblem, SaveProblem, ActionProblem, NotPermitted, Missing, JustSaved, EditingHandle) = (null, null, null, false, false, false, false);
         foreach (var section in open.ToList())
         {
@@ -634,6 +665,7 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
             // every section down under the person's pointer.
             SpaceAdds = await ReadSpaceAdds();
             SpaceApprovals = await ReadSpaceApprovals();
+            SpaceDefaults = await ReadSpaceDefaults();
             Show(bot);
             Notify();
             Models = await api.ListModels(SpaceId, bot.ModelConnectionId);
@@ -1179,7 +1211,13 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
                 return;
             }
 
-            if (ConnectionChoice.Preferred(Connections) is not { } connection)
+            SpaceDefaults = await ReadSpaceDefaults();
+            var defaults = SpaceDefaults?.Defaults;
+
+            // The space's default model, while its connection is still there; otherwise the preferred connection's.
+            var spaceConnection = Connections.FirstOrDefault(candidate => candidate.Id == defaults?.ModelConnectionId);
+            var spaceModel = spaceConnection is null ? null : defaults?.Model;
+            if ((spaceConnection ?? ConnectionChoice.Preferred(Connections)) is not { } connection)
             {
                 LoadProblem = NoModelCause;
                 Notify();
@@ -1187,13 +1225,25 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
             }
 
             Models = await api.ListModels(SpaceId, connection.Id);
-            var model = connection.DefaultModel
+            var model = spaceModel
+                ?? connection.DefaultModel
                 ?? bots.FirstOrDefault(bot => bot.ModelConnectionId == connection.Id)?.Model
                 ?? Models.FirstOrDefault(ConnectionChoice.IsChatModel)?.Model
                 ?? string.Empty;
             Saved = NewBotDetail(connection.Id, model) with { ParentBotId = newParentId };
             Draft = BotDraft.From(Saved);
             baseline = BotDraft.From(Saved);
+
+            // A new bot starts from the space's defaults; the model was chosen above.
+            if (defaults is not null)
+            {
+                foreach (var setting in BotDefaultChoices.All.Where(setting => setting is not BotDefaultChoices.Model))
+                {
+                    BotDefaultChoices.Use(setting, Draft, defaults);
+                    BotDefaultChoices.Use(setting, baseline, defaults);
+                }
+            }
+
             Draft.KeepWhatModelSupports(Models.FirstOrDefault(entry => entry.Model == model)?.Capabilities);
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
@@ -1337,6 +1387,20 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
             logger.LogInformation(exception, "What the space adds is left out of the {Screen} screen", nameof(BotEditorViewModel));
+            return null;
+        }
+    }
+
+    // The editor works without it: the bot's settings still save, and the server checks them.
+    private async Task<SpaceBotDefaultsResponse?> ReadSpaceDefaults()
+    {
+        try
+        {
+            return await api.GetBotDefaults(SpaceId);
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogInformation(exception, "The space's bot defaults are left out of the {Screen} screen", nameof(BotEditorViewModel));
             return null;
         }
     }
