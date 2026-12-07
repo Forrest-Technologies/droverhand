@@ -300,9 +300,16 @@ const catalogOf = id => conversationModels.filter(model => model.connectionId ==
     price: { inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: null, currency: 'USD' },
     privacyMode: null, traits: [], state: 'available', lastSeenAt: '2026-11-18T00:00:00Z',
 }));
-const thread = { id: '0196f1a0-0000-7000-8000-000000000005', botId, lastActivityAt: '2026-11-18T00:00:00Z', isMain: true };
+// The sample conversation's last run finished in nine seconds, so its time stands in the bar under the composer.
+const thread = {
+    id: '0196f1a0-0000-7000-8000-000000000005', botId, lastActivityAt: '2026-11-18T00:00:00Z', isMain: true,
+    lastRunTiming: {
+        runId: '0196f1a0-0000-7000-8000-0000000000a9', status: 'completed',
+        startedAt: '2026-11-17T23:59:51Z', finishedAt: '2026-11-18T00:00:00Z',
+    },
+};
 const sideLinkThread = {
-    ...thread, id: '0196f1a0-0000-7000-8000-000000000098', isMain: false, title: 'Sample side chat',
+    ...thread, id: '0196f1a0-0000-7000-8000-000000000098', isMain: false, title: 'Sample side chat', lastRunTiming: null,
 };
 const olderSideChat = {
     ...sideLinkThread, id: '0196f1a0-0000-7000-8000-000000000097',
@@ -2651,6 +2658,8 @@ try {
                     await waitForShown(page, `You chose ${pickerCard.choices[1]}.`);
                 }
                 if (name === 'conversation') {
+                    await page.screenshot({ path: path.join(pictures, `finished-run-time-${width}-${theme}.png`) });
+                    await checkFinishedRunTime(page);
                     await checkComposerBounds(page, width);
                     await checkPastedAndDroppedFiles(page, uploadedFiles, width, theme);
                     await checkStopBounds(page, width);
@@ -3247,6 +3256,16 @@ async function composerRingCheck(page) {
         assert.equal(found.length, 0, `${state}: the accessible boxes are not where the buttons are drawn.\n${found.join('\n')}`);
     };
     return { settled, close: () => reader.close() };
+}
+
+// A finished run takes no row above the composer. Its time is in the bar under it, said in words to a screen reader.
+async function checkFinishedRunTime(page) {
+    const took = page.locator('[xamlautomationid="ConversationRunTime"]');
+    await took.and(page.locator('[aria-label="completed, took 9 seconds"]')).waitFor({ state: 'attached', timeout: 10000 });
+    const box = await took.boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, 'The run time is drawn in the bar.');
+    assert.equal(await page.locator('[xamlautomationid="LiveStrip"]').isVisible(), false,
+        'A finished run leaves no strip above the composer.');
 }
 
 async function checkComposerBounds(page, width) {
