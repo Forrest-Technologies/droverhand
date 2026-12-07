@@ -20,6 +20,8 @@ public sealed class BotLookGenerationService(
 
     private const string Size = "1024x1024";
 
+    private const string BackgroundKept = "The background could not be removed, so the picture keeps it.";
+
     #endregion
 
     #region Public Methods
@@ -97,8 +99,10 @@ public sealed class BotLookGenerationService(
             return (null, $"The image could not be generated. {ready.Message}");
         }
 
-        var key = request.TransparentBackground is false ? null : KeyColour.For(description);
-        var prompt = LookPrompts.Picture(description, key);
+        var nativeTransparency = request.TransparentBackground is true
+            && prepared.Generator!.SupportsTransparentBackground(prepared.Model!);
+        var key = request.TransparentBackground is false || nativeTransparency ? null : KeyColour.For(description);
+        var prompt = LookPrompts.Picture(description, key, nativeTransparency);
         List<GeneratedBotLookOption> options = [];
         for (var number = 1; number <= request.Count; number++)
         {
@@ -109,20 +113,14 @@ public sealed class BotLookGenerationService(
                 Size,
                 null,
                 userId,
-                cancellationToken);
+                cancellationToken,
+                nativeTransparency);
             if (failure is not null)
             {
                 return (null, $"DroverHand could not generate options. {failure}");
             }
 
-            var source = generated!.Data;
-            var cutout = key is null ? null : LookPictures.CutOut(source, key);
-            if (request.TransparentBackground is true && cutout is null)
-            {
-                return (null, "The background could not be removed. Try again or choose From description.");
-            }
-
-            var clean = AvatarImage.Clean(cutout is null ? source : cutout, deployment.Value.Rules.MaxFileBytes);
+            var (clean, backgroundKept) = CleanPicture(generated!.Data, key, nativeTransparency);
             if (clean.Bytes is not { } bytes)
             {
                 return (null, $"DroverHand could not generate options. {clean.Refusal}");
@@ -132,7 +130,10 @@ public sealed class BotLookGenerationService(
                 new GeneratedBotLookOption(
                     $"Option {number} of {request.Count}",
                     "image/png",
-                    Convert.ToBase64String(bytes)));
+                    Convert.ToBase64String(bytes))
+                {
+                    Note = request.TransparentBackground is true && backgroundKept ? BackgroundKept : null,
+                });
         }
 
         return (new GeneratedBotLookOptions(options), null);
@@ -211,6 +212,43 @@ public sealed class BotLookGenerationService(
 
     #region Private Methods
 
+    private (AvatarImageResult Image, bool BackgroundKept) CleanPicture(
+        ReadOnlyMemory<byte> source, KeyColour? key, bool nativeTransparency)
+    {
+        var maxBytes = deployment.Value.Rules.MaxFileBytes;
+        if (key is not null)
+        {
+            var (bytes, check) = LookPictures.CutOut(source, key);
+            if (bytes is not null)
+            {
+                var cutout = AvatarImage.Clean(bytes, maxBytes);
+                if (cutout.Bytes is not null)
+                {
+                    return (cutout, false);
+                }
+
+                check = check with { FailedCheck = "cutout could not be prepared" };
+            }
+
+            logger.LogWarning(
+                "Bot picture cutout failed at {FailedCheck}. Border median {BorderMedian}, match share {BorderShare}",
+                check.FailedCheck,
+                check.BorderMedian?.ToString(),
+                check.BorderShare);
+            return (AvatarImage.Clean(source, maxBytes), true);
+        }
+
+        var original = AvatarImage.Clean(source, maxBytes);
+        var backgroundKept = nativeTransparency && original.Bytes is { } png && !LookPictures.HasTransparency(png);
+        if (backgroundKept)
+        {
+            logger.LogWarning("The image provider returned an opaque bot picture after transparency was requested");
+        }
+
+        return (original, backgroundKept);
+    }
+
+
     private async Task<(ModelImageResult? Generated, string? Problem)> GenerateOnce(
         Prepared prepared,
         ModelCredential ready,
@@ -218,7 +256,8 @@ public sealed class BotLookGenerationService(
         string size,
         ModelReferenceImage? reference,
         Guid userId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool nativeTransparency = false)
     {
         ModelImageResult generated;
         try
@@ -240,6 +279,7 @@ public sealed class BotLookGenerationService(
                     deployment.Value.Rules.MaxFileBytes)
                 {
                     Reference = prepared.Generator.KeepsReference(prepared.Model!) ? reference : null,
+                    TransparentBackground = nativeTransparency,
                 },
                 cancellationToken);
         }

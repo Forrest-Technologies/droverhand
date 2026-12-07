@@ -16,16 +16,19 @@ internal static class LookPrompts
     #region Public Methods
 
     /// <summary>One still picture of the described character.</summary>
-    public static string Picture(string description, KeyColour? key) =>
+    public static string Picture(string description, KeyColour? key, bool nativeTransparency = false) =>
         string.Join(
             ' ',
             [
                 $"Draw one character: {Sentence(description)}",
                 Framing,
                 "Show only one character.",
-                key is null
-                    ? "Follow the description for the background."
-                    : $"{Background(key)} Use this backdrop even if the description asks for another.",
+                (key, nativeTransparency) switch
+                {
+                    (_, true) => "Leave the background transparent.",
+                    (null, false) => "Follow the description for the background.",
+                    ({ } backdrop, false) => $"{Background(backdrop)} Use this backdrop even if the description asks for another.",
+                },
             ]);
 
     /// <summary>
@@ -152,17 +155,42 @@ internal static class LookPictures
     /// <summary>
     /// The generated picture with its flat background taken out, as a PNG, or null if it could not be cut out.
     /// </summary>
-    public static byte[]? CutOut(ReadOnlyMemory<byte> generated, KeyColour key)
+    public static (byte[]? Bytes, BackgroundKeyRemoval Check) CutOut(ReadOnlyMemory<byte> generated, KeyColour key)
     {
         using var bitmap = PoseSheet.Decode(generated);
-        if (bitmap is null || !BackgroundKey.Remove(bitmap, key.Colour))
+        if (bitmap is null)
         {
-            return null;
+            return (null, new(false, "decode failed", null, null));
+        }
+
+        var check = BackgroundKey.RemoveGenerated(bitmap, key.Colour);
+        if (!check.Removed)
+        {
+            return (null, check);
         }
 
         using var image = SKImage.FromBitmap(bitmap);
         using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
-        return encoded?.ToArray();
+        return encoded is null
+            ? (null, check with { Removed = false, FailedCheck = "encoding failed" })
+            : (encoded.ToArray(), check);
+    }
+
+    public static bool HasTransparency(byte[] png)
+    {
+        using var picture = SKBitmap.Decode(png);
+        if (picture is null)
+        {
+            return false;
+        }
+
+        var width = picture.Width;
+        var height = picture.Height;
+        var clear = Enumerable.Range(0, width).Count(x => picture.GetPixel(x, 0).Alpha < 16)
+            + Enumerable.Range(0, width).Count(x => picture.GetPixel(x, height - 1).Alpha < 16)
+            + Enumerable.Range(0, height).Count(y => picture.GetPixel(0, y).Alpha < 16)
+            + Enumerable.Range(0, height).Count(y => picture.GetPixel(width - 1, y).Alpha < 16);
+        return clear >= (width + height) * 0.1;
     }
 
     #endregion

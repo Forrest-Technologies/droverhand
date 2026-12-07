@@ -96,6 +96,8 @@ public sealed class LookSectionView : EditorPart
 
     private readonly FlowPanel options = new() { Gap = Tokens.Number("DvSpace2") };
 
+    private readonly StatusNote pictureNote = new() { Kind = NoteKind.Info };
+
     private readonly Button use = new() { Content = "Use this picture", Kind = ButtonKind.Primary };
 
     private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
@@ -294,6 +296,7 @@ public sealed class LookSectionView : EditorPart
         Parts.Add(generate);
         Parts.Add(generating);
         Parts.Add(options);
+        Parts.Add(pictureNote);
         Parts.Add(use);
         Parts.Add(problem);
         Parts.Add(tryAgain);
@@ -372,6 +375,7 @@ public sealed class LookSectionView : EditorPart
         generating.Visibility = Shown(part.IsPicture && part.Generating);
         options.Visibility = Shown(part.IsPicture && part.Options.Count > 0 && !part.Generating);
         ShowOptions();
+        pictureNote.Show(part.IsPicture && !part.Generating ? part.PictureNote : null);
         use.Visibility = Shown(part.IsPicture && part.SelectedOption is not null && !part.Generating);
 
         problem.Show(part.IsPicture ? part.Problem : null);

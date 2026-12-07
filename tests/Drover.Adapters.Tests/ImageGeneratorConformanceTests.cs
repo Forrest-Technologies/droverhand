@@ -2,6 +2,30 @@ namespace Drover.Adapters.Tests;
 
 public sealed class CompatibleImageGeneratorConformanceTests : ImageGeneratorConformance
 {
+    #region Generation
+
+    [Fact]
+    public async Task A_compatible_endpoint_never_receives_the_native_background_field()
+    {
+        var subject = Start();
+        const string Model = "gpt-image-1.5";
+        subject.Generator.SupportsTransparentBackground(Model).Should().BeFalse();
+
+        await subject.Generator.Generate(
+            subject.Connection,
+            subject.ApiKey,
+            new ModelImageRequest("A red square.", Model, "1024x1024", 1024 * 1024)
+            {
+                TransparentBackground = true,
+            },
+            TestContext.Current.CancellationToken);
+
+        subject.SentRequests().Should().ContainSingle().Which.Json.TryGetProperty("background", out _)
+            .Should().BeFalse();
+    }
+
+    #endregion
+
     #region Usage Validation
 
     [Theory]
@@ -156,6 +180,43 @@ public sealed class CompatibleImageGeneratorConformanceTests : ImageGeneratorCon
 /// <summary>The provider's own image model, which draws the character of a picture sent to the editing route.</summary>
 public sealed class OpenAIImageGeneratorConformanceTests : ImageGeneratorConformance
 {
+    #region Generation
+
+    [Theory]
+    [InlineData("gpt-image-1-mini", true, true)]
+    [InlineData("gpt-image-1.5", true, true)]
+    [InlineData("gpt-image-1.5", false, true)]
+    [InlineData("gpt-image-2.5-sunburst", true, true)]
+    [InlineData("gpt-image-2.5-flare-2026-09-08", true, true)]
+    [InlineData("gpt-image-2", true, false)]
+    [InlineData("gpt-image-unknown", true, false)]
+    [InlineData("dall-e-3", true, false)]
+    public async Task Native_transparency_is_sent_only_when_requested_and_supported(
+        string model, bool requested, bool supported)
+    {
+        var subject = Start();
+        subject.Generator.SupportsTransparentBackground(model).Should().Be(supported);
+
+        await subject.Generator.Generate(
+            subject.Connection,
+            subject.ApiKey,
+            new ModelImageRequest("A red square.", model, "1024x1024", 1024 * 1024)
+            {
+                TransparentBackground = requested,
+            },
+            TestContext.Current.CancellationToken);
+
+        var sent = subject.SentRequests().Should().ContainSingle().Which.Json;
+        sent.TryGetProperty("background", out var background).Should().Be(requested && supported);
+        if (requested && supported)
+        {
+            background.GetString().Should().Be("transparent");
+            sent.GetProperty("output_format").GetString().Should().Be("png");
+        }
+    }
+
+    #endregion
+
     #region Adapter Hooks
 
     protected override ImageGeneratorUnderTest Start()

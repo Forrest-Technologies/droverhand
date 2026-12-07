@@ -78,13 +78,25 @@ public sealed class OpenAIProvider(IHttpClientFactory httpClients) : IModelClien
 
     public bool KeepsReference(string model) => ProtocolImageGenerator.EditsFromReference(model);
 
+    public bool SupportsTransparentBackground(string model) =>
+        model is "gpt-image-1-mini" or "gpt-image-1.5"
+            or "gpt-image-2.5-sunburst" or "gpt-image-2.5-sunburst-2026-09-08"
+            or "gpt-image-2.5-flare" or "gpt-image-2.5-flare-2026-09-08";
+
     public Task<ModelImageResult> Generate(
         ModelEndpoint connection,
         string? apiKey,
         ModelImageRequest request,
         CancellationToken cancellationToken) =>
-        new ProtocolImageGenerator(httpClients.CreateClient(HttpClientName)) { EditsPictures = true }
-            .Generate(connection with { BaseAddress = BaseAddress }, apiKey, request, cancellationToken);
+        new ProtocolImageGenerator(httpClients.CreateClient(HttpClientName), officialEndpoint: true)
+            .Generate(
+                connection with { BaseAddress = BaseAddress },
+                apiKey,
+                request with
+                {
+                    TransparentBackground = request.TransparentBackground && SupportsTransparentBackground(request.Model),
+                },
+                cancellationToken);
 
     public async Task<ConnectionTestResult> TestConnection(
         ModelEndpoint connection,

@@ -13,6 +13,9 @@ public interface IModelImageGenerator
     /// </summary>
     bool KeepsReference(string model) => false;
 
+    /// <summary>Whether this adapter can request transparency when generating a picture from a prompt.</summary>
+    bool SupportsTransparentBackground(string model) => false;
+
     Task<ModelImageResult> Generate(
         ModelEndpoint connection,
         string? apiKey,
