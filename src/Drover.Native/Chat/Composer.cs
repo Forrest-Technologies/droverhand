@@ -1,9 +1,9 @@
 namespace Drover.Native.Chat;
 
 /// <summary>
-/// The console a person writes to a bot in: the field and its actions in one frame. Enter sends and Shift+Enter
-/// breaks the line; on a touch keyboard Enter breaks the line and Send sends. The field grows with its text up to
-/// a set number of lines. Files chosen with Attach, pasted into the field, or dropped on the conversation all go the
+/// The console a person writes to a bot in: the field and its actions on one line in one frame, at every width. Enter
+/// sends and Shift+Enter breaks the line; on a touch keyboard Enter breaks the line and Send sends. The field grows
+/// with its text up to a set number of lines, and the buttons stay at its foot. Files chosen with Attach, pasted into the field, or dropped on the conversation all go the
 /// same way. The plus button opens message actions above the field. While the bot works, Stop stands where Send was;
 /// what the bot is doing is shown at the live edge of the conversation, not on the composer.
 /// </summary>
@@ -29,7 +29,7 @@ public sealed class Composer : Grid
 
     private readonly Facet frame = new();
 
-    private readonly Grid row = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
+    private readonly Grid row = new() { ColumnSpacing = Tokens.Number("DvSpace1") };
 
     private readonly FrameworkElement[] actions;
 
@@ -58,8 +58,6 @@ public sealed class Composer : Grid
 
     private readonly TextBlock placeholder = Styles.Text(null);
 
-    private readonly Border focusLine = new() { VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
-
     private readonly Grid fieldBox = new();
 
     private readonly Button stop = new() { VerticalAlignment = VerticalAlignment.Bottom };
@@ -87,8 +85,6 @@ public sealed class Composer : Grid
     private bool fieldFocused;
 
     private bool focusWithin;
-
-    private bool? phoneLayout;
 
     private bool focusWanted;
 
@@ -302,11 +298,9 @@ public sealed class Composer : Grid
         placeholder.TextTrimming = TextTrimming.CharacterEllipsis;
         AutomationProperties.SetAccessibilityView(placeholder, AccessibilityView.Raw);
 
-        // The frame shows the focus for the field inside it: a line along the field's foot.
-        focusLine.Height = Tokens.Number("DvFocusWidth");
+        // The frame's edge shows the focus for the field inside it.
         fieldBox.Children.Add(field);
         fieldBox.Children.Add(placeholder);
-        fieldBox.Children.Add(focusLine);
     }
 
     private void BuildRow()
@@ -314,15 +308,15 @@ public sealed class Composer : Grid
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
 
-        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        // One line at every width: the plus, the field, then discard, the time recorded, the microphone, Stop, Send.
+        SetColumn(fieldBox, 1);
         row.Children.Add(more);
         row.Children.Add(fieldBox);
-
-        foreach (var action in actions)
+        for (var index = 0; index < actions.Length; index++)
         {
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.Children.Add(action);
+            SetColumn(actions[index], index + 2);
+            row.Children.Add(actions[index]);
         }
 
         voiceStatus.VerticalAlignment = VerticalAlignment.Bottom;
@@ -330,8 +324,7 @@ public sealed class Composer : Grid
         voiceStatus.TextWrapping = TextWrapping.NoWrap;
         discard.Visibility = microphone.Visibility = voiceStatus.Visibility = Visibility.Collapsed;
 
-        var pad = Tokens.Number("DvSpace1");
-        frame.Padding = new(pad);
+        frame.Padding = new(Tokens.Number("DvSpace1"));
         frame.Children.Add(row);
     }
 
@@ -443,30 +436,13 @@ public sealed class Composer : Grid
         more.IsEnabled = attach.IsEnabled || (offersModel && pickModel.IsEnabled);
     }
 
-    // On a phone the editor spans the frame, with a stable toolbar underneath as actions come and go.
+    // A phone keeps the composer close to the screen's edges, so the words get the room.
     private void Fit()
     {
         var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
         var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
         var block = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
         column.Padding = new(inline, block, inline, block);
-
-        if (phone == phoneLayout)
-        {
-            return;
-        }
-
-        phoneLayout = phone;
-        SetColumn(fieldBox, phone ? 0 : 1);
-        SetColumnSpan(fieldBox, phone ? row.ColumnDefinitions.Count : 1);
-        SetRow(more, phone ? 1 : 0);
-        row.ColumnSpacing = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
-        for (var index = 0; index < actions.Length; index++)
-        {
-            var action = actions[index];
-            SetColumn(action, phone && ReferenceEquals(action, voiceStatus) ? 1 : index + 2);
-            SetRow(action, phone ? 1 : 0);
-        }
     }
 
     private void Paint()
@@ -475,15 +451,10 @@ public sealed class Composer : Grid
         frame.Edge = Tokens.Brush(this, focusWithin || (model?.Dropping ?? false) ? "DvEmber" : "DvLine");
         field.Foreground = Tokens.Brush(this, model?.Disabled is true ? "DvText3" : "DvText");
         placeholder.Foreground = Tokens.Brush(this, "DvText3");
-        focusLine.Background = fieldFocused ? Tokens.Brush(this, "DvEmber") : null;
         dropNote.Foreground = voiceStatus.Foreground = Tokens.Brush(this, "DvText2");
     }
 
-    private void SetFieldFocused(bool value)
-    {
-        fieldFocused = value;
-        Paint();
-    }
+    private void SetFieldFocused(bool value) => fieldFocused = value;
 
     private void SetWithin(bool value)
     {
