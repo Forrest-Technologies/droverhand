@@ -92,7 +92,7 @@ public sealed partial class RoutinesPageViewModel(
     private int loadGeneration;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(State), nameof(Days), nameof(Off))]
+    [NotifyPropertyChangedFor(nameof(State), nameof(Days), nameof(Off), nameof(OffSummary))]
     private IReadOnlyList<BotScheduleResponse>? routines;
 
     [ObservableProperty]
@@ -103,8 +103,8 @@ public sealed partial class RoutinesPageViewModel(
     private string? announcement;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasMore))]
-    private ScheduleCursor? nextPage;
+    [NotifyPropertyChangedFor(nameof(OffSummary))]
+    private Guid? nextPage;
 
     [ObservableProperty]
     private bool loadingMore;
@@ -126,8 +126,6 @@ public sealed partial class RoutinesPageViewModel(
 
     /// <summary>Owners and admins see every routine of the space. Everyone else sees the ones that run as them.</summary>
     public bool SeesTheSpace => session.Space?.Role is "owner" or "admin";
-
-    public bool HasMore => NextPage is not null;
 
     public string EmptyTitleWords => SeesTheSpace ? EmptyTitle : MemberEmptyTitle;
 
@@ -172,7 +170,7 @@ public sealed partial class RoutinesPageViewModel(
         Step = 15,
     };
 
-    public string OffSummary => Words.Count(Off.Count, "routine");
+    public string? OffSummary => NextPage is null ? Words.Count(Off.Count, "routine") : null;
 
     private Guid SpaceId => session.Space?.Id ?? throw new InvalidOperationException("A signed-in person always has a space.");
 
@@ -183,11 +181,12 @@ public sealed partial class RoutinesPageViewModel(
     /// <summary>Runs when the screen opens.</summary>
     public async Task Open()
     {
+        var ticket = loadGeneration;
         LoadProblem = null;
 
         try
         {
-            if (await session.Load() is not null)
+            if (await session.Load() is not null && ticket == loadGeneration)
             {
                 await Load();
             }
@@ -195,7 +194,10 @@ public sealed partial class RoutinesPageViewModel(
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
             logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(RoutinesPageViewModel));
-            LoadProblem = Failures.Sentence(exception);
+            if (ticket == loadGeneration)
+            {
+                LoadProblem = Failures.Sentence(exception);
+            }
         }
     }
 
@@ -222,8 +224,9 @@ public sealed partial class RoutinesPageViewModel(
 
             bots = named.ToDictionary(bot => bot.Id);
             problems.Clear();
-            Routines = found;
             NextPage = page?.Next;
+            Routines = found;
+            await LoadRemaining();
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
@@ -237,10 +240,10 @@ public sealed partial class RoutinesPageViewModel(
         }
     }
 
-    /// <summary>Reads the next server page and keeps the routines already read.</summary>
-    public async Task LoadMore()
+    /// <summary>Reads the remaining pages in order, keeping the routines already read if a request fails.</summary>
+    public async Task LoadRemaining()
     {
-        if (LoadingMore || NextPage is not { } after)
+        if (LoadingMore || NextPage is null)
         {
             return;
         }
@@ -251,9 +254,15 @@ public sealed partial class RoutinesPageViewModel(
 
         try
         {
-            var page = await api.ListSpaceSchedules(SpaceId, after);
-            if (ticket == loadGeneration)
+            var spaceId = SpaceId;
+            while (NextPage is { } after)
             {
+                var page = await api.ListSpaceSchedules(spaceId, after);
+                if (ticket != loadGeneration)
+                {
+                    return;
+                }
+
                 Routines = [.. page.Schedules.UnionBy(Routines ?? [], schedule => schedule.Id)];
                 NextPage = page.Next;
             }

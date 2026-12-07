@@ -49,7 +49,11 @@ public static class ScheduleEndpoints
         schedules.MapGet("/", ListSpace)
             .RequireSpaceRole(MembershipRole.Admin)
             .WithName("ListSpaceSchedules")
-            .WithSummary("Up to 30 routines of live bots, ordered by enabled status, next run and id. For owners and admins.");
+            .WithSummary("Every routine of the space's live bots, in next-run order. For owners and admins.");
+        schedules.MapGet("/page", ListSpacePage)
+            .RequireSpaceRole(MembershipRole.Admin)
+            .WithName("ListSpaceSchedulePage")
+            .WithSummary("Up to 30 routines in id order. Pass the next cursor as after. For owners and admins.");
         schedules.MapGet("/mine", ListMine)
             .WithName("ListMySchedules")
             .WithSummary("The routines that run as the caller, across the space's bots, leaving out those of removed bots.");
@@ -86,26 +90,19 @@ public static class ScheduleEndpoints
 
     #region Endpoints
 
-    private static async Task<Results<Ok<SchedulePage>, ProblemHttpResult>> ListSpace(
-        Guid? afterId,
-        bool? afterEnabled,
-        DateTimeOffset? afterNextRunAt,
-        HttpContext context,
-        ScheduleService schedules)
-    {
-        if (afterId.HasValue != afterEnabled.HasValue || (afterId is null && afterNextRunAt is not null))
-        {
-            return TypedResults.Problem(
-                title: "A routine page cursor needs its id and enabled status.",
-                statusCode: StatusCodes.Status400BadRequest);
-        }
+    private static async Task<Ok<List<BotScheduleResponse>>> ListSpace(
+        HttpContext context, ScheduleService schedules) =>
+        TypedResults.Ok((await schedules.ListSpaceSchedules(context.RequestAborted))
+            .Select(schedule => schedule.ToResponse())
+            .ToList());
 
-        var page = await schedules.ListSpaceSchedules(
-            afterId, afterEnabled.GetValueOrDefault(), afterNextRunAt?.ToUniversalTime(), context.RequestAborted);
-        var last = page.HasMore ? page.Schedules[^1].Schedule : null;
+    private static async Task<Ok<SchedulePage>> ListSpacePage(
+        Guid? after, HttpContext context, ScheduleService schedules)
+    {
+        var page = await schedules.ListSpaceSchedulePage(after, context.RequestAborted);
         return TypedResults.Ok(new SchedulePage(
             [.. page.Schedules.Select(schedule => schedule.ToResponse())],
-            last is null ? null : new(last.Id, last.Enabled, last.NextRunAt)));
+            page.HasMore ? page.Schedules[^1].Schedule.Id : null));
     }
 
     private static Ok<List<TimeZoneChoice>> ListTimeZones(TimeProvider time) =>

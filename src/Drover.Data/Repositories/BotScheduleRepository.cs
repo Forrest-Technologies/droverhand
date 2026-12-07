@@ -61,34 +61,22 @@ public sealed class BotScheduleRepository(DroverDbContext db)
             .ToListAsync(cancellationToken);
 
     /// <summary>
-    /// Schedules in the transaction's space, leaving out those of removed bots, ordered by enabled status, next run
-    /// (nulls last within each status), and id. A cursor carries those same keys, so its row need not still exist.
+    /// All routines of live bots, ordered by enabled status, next run, and id, with unknown times last in each status.
     /// </summary>
-    public Task<List<BotSchedule>> ListSchedulesOfLiveBots(
-        Guid? afterId,
-        bool afterEnabled,
-        DateTimeOffset? afterNextRunAt,
-        int limit,
-        CancellationToken cancellationToken)
-    {
-        var query = db.BotSchedules.AsNoTracking()
-            .Where(schedule => db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed));
-
-        if (afterId is { } id)
-        {
-            query = query.Where(schedule => (afterEnabled && !schedule.Enabled)
-                || (schedule.Enabled == afterEnabled
-                    && (schedule.NextRunAt > afterNextRunAt
-                        || (afterNextRunAt != null && schedule.NextRunAt == null)
-                        || (schedule.NextRunAt == afterNextRunAt && schedule.Id.CompareTo(id) > 0))));
-        }
-
-        return query.OrderByDescending(schedule => schedule.Enabled)
+    public Task<List<BotSchedule>> ListSchedulesOfLiveBots(CancellationToken cancellationToken) =>
+        SchedulesOfLiveBots()
+            .OrderByDescending(schedule => schedule.Enabled)
             .ThenBy(schedule => schedule.NextRunAt)
             .ThenBy(schedule => schedule.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>A page ordered by immutable id, so an edit or run cannot move its cursor.</summary>
+    public Task<List<BotSchedule>> ListSchedulePage(Guid? after, int limit, CancellationToken cancellationToken) =>
+        SchedulesOfLiveBots()
+            .Where(schedule => after == null || schedule.Id.CompareTo(after.Value) > 0)
+            .OrderBy(schedule => schedule.Id)
             .Take(limit)
             .ToListAsync(cancellationToken);
-    }
 
     /// <summary>The schedule, tracked, when it runs as <paramref name="ownerUserId"/> and its bot is not removed.</summary>
     public Task<BotSchedule?> GetOwnedScheduleForUpdate(Guid ownerUserId, Guid id, CancellationToken cancellationToken) =>
@@ -168,6 +156,10 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     #endregion
 
     #region Private Methods
+
+    private IQueryable<BotSchedule> SchedulesOfLiveBots() =>
+        db.BotSchedules.AsNoTracking()
+            .Where(schedule => db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed));
 
     private IQueryable<BotSchedule> OwnedBy(IQueryable<BotSchedule> schedules, Guid ownerUserId) =>
         schedules.Where(schedule => schedule.OwnerUserId == ownerUserId

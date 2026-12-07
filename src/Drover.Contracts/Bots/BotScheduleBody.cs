@@ -63,11 +63,8 @@ public sealed record BotScheduleResponse(
     #endregion
 }
 
-/// <summary>The sort position of the last routine on a page.</summary>
-public sealed record ScheduleCursor(Guid Id, bool Enabled, DateTimeOffset? NextRunAt);
-
-/// <summary>A page of the space's routines, with a cursor when another page can be read.</summary>
-public sealed record SchedulePage(IReadOnlyList<BotScheduleResponse> Schedules, ScheduleCursor? Next);
+/// <summary>A page of the space's routines, with the last routine's id when more can be read.</summary>
+public sealed record SchedulePage(IReadOnlyList<BotScheduleResponse> Schedules, Guid? Next);
 
 /// <summary>
 /// A routine run once now, for the person who asked: the conversation it went to, and the run that answers it. The

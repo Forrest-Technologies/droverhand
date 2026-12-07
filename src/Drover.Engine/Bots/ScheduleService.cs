@@ -101,23 +101,17 @@ public sealed class ScheduleService(
         return [.. found.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
     }
 
-    /// <summary>
-    /// A page of schedules of the space's live bots, each with how its last run is going.
-    /// For owners and admins: a member lists their own with <see cref="ListMine"/>.
-    /// </summary>
-    public async Task<SchedulePageView> ListSpaceSchedules(
-        Guid? afterId,
-        bool afterEnabled,
-        DateTimeOffset? afterNextRunAt,
-        CancellationToken cancellationToken)
+    /// <summary>Every schedule of the space's live bots, in next-run order, for the legacy endpoint.</summary>
+    public async Task<List<ScheduleView>> ListSpaceSchedules(CancellationToken cancellationToken) =>
+        await WithLastRuns(await schedules.ListSchedulesOfLiveBots(cancellationToken), cancellationToken);
+
+    /// <summary>A page of schedules of the space's live bots, each with how its last run is going.</summary>
+    public async Task<SchedulePageView> ListSpaceSchedulePage(Guid? after, CancellationToken cancellationToken)
     {
-        var found = await schedules.ListSchedulesOfLiveBots(
-            afterId, afterEnabled, afterNextRunAt, SpaceSchedulePageSize + 1, cancellationToken);
+        var found = await schedules.ListSchedulePage(after, SpaceSchedulePageSize + 1, cancellationToken);
         var hasMore = found.Count > SpaceSchedulePageSize;
         var page = hasMore ? found[..SpaceSchedulePageSize] : found;
-        var runIds = page.Select(schedule => schedule.LastRunId).OfType<Guid>().ToArray();
-        var glances = await runs.ListVisibleGlances(runIds, cancellationToken);
-        return new([.. page.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))], hasMore);
+        return new(await WithLastRuns(page, cancellationToken), hasMore);
     }
 
     /// <summary>
@@ -407,6 +401,14 @@ public sealed class ScheduleService(
         }
 
         return new ScheduleChange(schedule, null);
+    }
+
+    private async Task<List<ScheduleView>> WithLastRuns(
+        IReadOnlyList<BotSchedule> page, CancellationToken cancellationToken)
+    {
+        var runIds = page.Select(schedule => schedule.LastRunId).OfType<Guid>().ToArray();
+        var glances = await runs.ListVisibleGlances(runIds, cancellationToken);
+        return [.. page.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
     }
 
     private static RunGlance? Glance(BotSchedule schedule, Dictionary<Guid, RunGlance> glances) =>

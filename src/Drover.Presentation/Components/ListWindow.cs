@@ -33,7 +33,7 @@ public sealed class ListWindow<T>(Func<T, string> key, Func<T, bool>? opens = nu
     /// <summary>How many items are shown at first, and around an item landed on.</summary>
     public int Page { get; init; } = 30;
 
-    /// <summary>True when the first page should start at the beginning of the list.</summary>
+    /// <summary>True when the window starts and follows the beginning instead of the end.</summary>
     public bool StartAtBeginning { get; init; }
 
     /// <summary>How many more items one step back or forward shows.</summary>
@@ -57,13 +57,21 @@ public sealed class ListWindow<T>(Func<T, string> key, Func<T, bool>? opens = nu
 
     /// <summary>
     /// Takes the list as it is now. The window stays on the items it held; while it reached the end of the list it
-    /// goes on reaching it, so what arrives is shown. A list whose held items are gone starts at its configured end.
+    /// goes on reaching it, so what arrives is shown. A window set to start at the beginning follows that edge instead.
     /// </summary>
     public void Show(IReadOnlyList<T> all)
     {
-        var followed = Later == 0;
+        var followsStart = StartAtBeginning && Earlier == 0;
+        var followsEnd = !StartAtBeginning && Later == 0;
         var held = count;
         items = all;
+
+        if (followsStart)
+        {
+            Set(0, Math.Max(Page, held) - 1, keepsEnd: false);
+            return;
+        }
+
         var start = Find(firstKey, first);
 
         if (start < 0)
@@ -80,8 +88,8 @@ public sealed class ListWindow<T>(Func<T, string> key, Func<T, bool>? opens = nu
             return;
         }
 
-        var end = followed ? all.Count - 1 : Find(lastKey, start + held - 1);
-        Set(start, end < start ? start + held - 1 : end, keepsEnd: followed);
+        var end = followsEnd ? all.Count - 1 : Find(lastKey, start + held - 1);
+        Set(start, end < start ? start + held - 1 : end, keepsEnd: followsEnd);
     }
 
     /// <summary>Shows a step more of what comes before. False when nothing does.</summary>
