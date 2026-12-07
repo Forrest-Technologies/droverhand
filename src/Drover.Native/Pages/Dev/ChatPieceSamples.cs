@@ -402,11 +402,13 @@ public static class ChatPieceSamples
         return
         [
             Wide(SampleCard(RuleSuggestionPhase.Waiting, Sentence, WhatItDoes)),
+            Wide(SampleCard(RuleSuggestionPhase.Waiting, Sentence, WhatItDoes, forAllBots: true)),
             Wide(SampleCard(RuleSuggestionPhase.Adding, Sentence, WhatItDoes)),
             Wide(SampleCard(
                 RuleSuggestionPhase.CouldNotAdd, Sentence, WhatItDoes, problem: "The rule could not be saved.")),
             Wide(SampleCard(RuleSuggestionPhase.Added, Sentence, WhatItDoes)),
             Wide(Opened(SampleCard(RuleSuggestionPhase.Added, Sentence, WhatItDoes))),
+            Wide(Opened(SampleCard(RuleSuggestionPhase.Added, Sentence, WhatItDoes, forAllBots: true))),
             Wide(SampleCard(RuleSuggestionPhase.NotAdded, Sentence, WhatItDoes)),
             Wide(Opened(SampleCard(RuleSuggestionPhase.NotAdded, Sentence, WhatItDoes))),
             Wide(Opened(SampleCard(
@@ -424,11 +426,12 @@ public static class ChatPieceSamples
         string whatItDoes,
         string? problem = null,
         string? why = null,
-        bool suggestionsOff = false)
+        bool suggestionsOff = false,
+        bool forAllBots = false)
     {
         var card = new RuleSuggestionCard();
         card.Show(
-            RuleSuggestionCardViewModel.Sample(phase, SampleBot, sentence, whatItDoes, problem, why, suggestionsOff),
+            RuleSuggestionCardViewModel.Sample(phase, SampleBot, sentence, whatItDoes, problem, why, suggestionsOff, forAllBots),
             open: false);
         return card;
     }

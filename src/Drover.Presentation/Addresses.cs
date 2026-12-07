@@ -46,6 +46,9 @@ public static class Addresses
     /// <summary>What the space adds to every bot's instructions, and the person's own style.</summary>
     public const string Instructions = "/instructions";
 
+    /// <summary>The rules every bot in the space follows, before its own.</summary>
+    public const string Rules = "/rules";
+
     #endregion
 
     #region Public Methods

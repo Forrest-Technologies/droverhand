@@ -47,6 +47,35 @@ public sealed class RuleSuggestionCardViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task Yes_for_all_bots_adds_the_rule_for_every_bot_and_points_at_the_rules_screen()
+    {
+        var card = Card();
+        Server.Answer("POST", answer, Waiting() with { Status = "added", RuleId = ruleId, AllBots = true });
+
+        card.ForChoices.Select(choice => choice.Label).Should().Equal(card.BotName, "All bots");
+        card.ForChoice.Should().Be(RuleSuggestionCardViewModel.ForBot, "a suggestion is for the bot it came from until the person chooses");
+        card.ChooseFor(RuleSuggestionCardViewModel.ForAll);
+        card.Header.Should().Be("Add this as a rule for all bots?");
+        await card.Yes();
+
+        var sent = JsonElement.Parse(Server.Requests.Single().Body);
+        sent.GetProperty("answer").GetString().Should().Be("yes");
+        sent.GetProperty("allBots").GetBoolean().Should().BeTrue();
+        card.Line.Should().Be("Rule added for all bots");
+        card.RulesAddress.Should().Be(Addresses.Rules);
+        card.OpenRules.Should().Be("Open the rules for all bots");
+    }
+
+    [Fact]
+    public void A_suggestion_read_back_after_it_was_added_for_all_bots_still_says_so_and_opens_the_rules_screen()
+    {
+        var card = Card(Waiting() with { Status = "added", RuleId = ruleId, AllBots = true });
+
+        card.Line.Should().Be("Rule added for all bots");
+        card.RulesAddress.Should().Be(Addresses.Rules);
+    }
+
+    [Fact]
     public async Task No_becomes_rule_not_added()
     {
         var card = Card();

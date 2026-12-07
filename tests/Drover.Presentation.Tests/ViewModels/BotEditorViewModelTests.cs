@@ -2133,6 +2133,7 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         RuleWords.Intro.Should().Be(
             "Rules apply to chats and routines. Text matches catch common forms.");
         editor.RulesPart.Loading.Should().BeFalse();
+        editor.RulesPart.IntroShown.Should().BeTrue();
         string[] labels = [RuleWords.Intro, editor.RulesPart.TryHint, RulesSectionViewModel.StartersLegend];
         labels.Should().NotContain(text =>
             text.Contains("hard limit", StringComparison.Ordinal) || text.Contains("never leaks", StringComparison.Ordinal) || text.Contains("guarantees that", StringComparison.Ordinal));
@@ -2236,10 +2237,33 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         var part = editor.RulesPart;
 
         part.Inherited.Select(RulesSectionViewModel.InheritedLine).Should().Equal(
-            "Sample rule for all bots · for all bots, changed in Settings",
-            "Sample quiet hours · for all bots, changed in Settings · off for this bot",
+            "Sample rule for all bots · for all bots, changed on the Rules screen",
+            "Sample quiet hours · for all bots, changed on the Rules screen · off for this bot",
             "Sample parent rule · from Sample parent, changed there");
         part.Own.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_rule_for_all_bots_that_is_not_locked_is_switched_off_for_this_bot_and_a_locked_one_has_no_switch()
+    {
+        var asked = Rule("Sample rule for all bots", RuleWords.BeforeTool, "ask", new RuleConditionBody("tool_kind") { ToolKinds = ["write"] });
+        var forAll = asked with { Id = Guid.Parse("0196f1a0-0000-7000-8000-000000000009"), BotId = null, BotName = string.Empty, Inherited = true, AllBots = true };
+        var locked = forAll with { Id = Guid.Parse("0196f1a0-0000-7000-8000-00000000000a"), Name = "Sample locked rule", Locked = true };
+        Server.Answer("GET", $"{bot}/rules", (BotRuleResponse[])[forAll, locked]);
+        Server.Answer("PUT", $"{bot}/space-rules/{forAll.Id}", forAll with { OffHere = true });
+        var editor = await OpenEditor("Rules, 2 rules");
+        editor.Toggle(Rules, true);
+        var part = editor.RulesPart;
+
+        part.CanSwitchForBot(locked).Should().BeFalse("a locked rule cannot be switched off for one bot");
+        part.CanSwitchForBot(forAll).Should().BeTrue();
+        RulesSectionViewModel.ForBotSwitchLabel.Should().Be("On for this bot");
+        await part.SwitchForBot(forAll, on: false);
+
+        JsonElement.Parse(Server.Requests.Last().Body).GetProperty("on").GetBoolean().Should().BeFalse();
+        part.Inherited.First(rule => rule.Id == forAll.Id).OffHere.Should().BeTrue();
+        RulesSectionViewModel.InheritedLine(part.Inherited.First(rule => rule.Id == forAll.Id)).Should().EndWith("off for this bot");
+        part.Announcement.Should().StartWith("Rule off for this bot.");
     }
 
     [Fact]

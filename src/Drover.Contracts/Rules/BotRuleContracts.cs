@@ -88,7 +88,7 @@ public sealed record BotRuleResponse(
     /// </summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
 
-    /// <summary>A rule for every bot in the space, written in Settings rather than on one bot.</summary>
+    /// <summary>A rule for every bot in the space, written on the Rules screen rather than on one bot.</summary>
     public bool AllBots { get; init; }
 
     /// <summary>A rule for all bots that cannot be switched off for one bot.</summary>

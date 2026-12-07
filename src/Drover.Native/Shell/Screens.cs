@@ -38,5 +38,6 @@ public static class Screens
         .Map(typeof(VoicePage), "/voice")
         .Map(typeof(GitPage), "/git")
         .Map(typeof(InstructionsPage), "/instructions")
+        .Map(typeof(RulesPage), "/rules")
         .Map(typeof(GalleryPage), "/dev/gallery");
 }

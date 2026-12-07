@@ -127,6 +127,7 @@ public sealed class AccountMenu : Grid
         // The shell shows the choices, over whichever screen is open, because a choice makes the screen again.
         menu.Items.Add(Item("Appearance", model.OpenAppearance));
         menu.Items.Add(Item(InstructionsViewModel.ScreenTitle, () => model.Open(Addresses.Instructions)));
+        menu.Items.Add(Item(RulesViewModel.ScreenTitle, () => model.Open(Addresses.Rules)));
         menu.Items.Add(Item("Models", () => model.Open(Addresses.Models)));
         menu.Items.Add(Item("Extensions", () => model.Open(Addresses.Extensions)));
         if (model.ShowsGit)

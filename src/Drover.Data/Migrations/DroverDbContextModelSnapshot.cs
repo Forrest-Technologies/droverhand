@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261206173136_SpaceRules";
+    public override string LastMigrationId => "20261206210653_SuggestionForAllBots";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2590,6 +2590,10 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)")
                     .HasColumnName("effect");
+
+                b.Property<bool>("ForAllBots")
+                    .HasColumnType("boolean")
+                    .HasColumnName("for_all_bots");
 
                 b.Property<Guid>("MessageId")
                     .HasColumnType("uuid")
