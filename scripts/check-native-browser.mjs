@@ -4577,7 +4577,11 @@ async function checkCardDisplay(page, name, width, theme) {
         await waitForShown(page, 'Checklist item 25');
         assert.equal(await page.getByText('Checklist item 1', { exact: true }).count(), 0);
     } else if (name === 'conversation-board') {
-        await waitForShown(page, 'Needs attention');
+        await page.getByRole('group', { name: 'Late parcels: 4, Needs attention', exact: true })
+            .getByText('Needs attention', { exact: true }).waitFor({ state: 'attached' });
+        await waitForShown(page, 'Sample international shipping backlog');
+        await waitForShown(page, 'Sample warehouse inventory count');
+        await waitForShown(page, 'Failed');
         await page.getByRole('link', { name: 'Top product, shop.example', exact: true }).waitFor({ state: 'attached' });
         await waitForShown(page, '(shop.example)');
     } else {
