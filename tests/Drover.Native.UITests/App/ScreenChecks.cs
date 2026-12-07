@@ -396,7 +396,14 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             await AtWidth(width);
             await Press("ComposerMore");
             await AreWhereDrawn($"at {Width():0} px with the options open", "ComposerMore", "ComposerAttach", "ComposerSend");
-            var oneLine = (await Shown("ComposerField")).ActualHeight;
+            var oneLine = field.ActualHeight;
+            if (Width() >= 360)
+            {
+                await Type("ComposerField", Message);
+                field.UpdateLayout();
+                Require(field.ActualHeight <= oneLine + 1, "a short draft should fit on one line with unused actions hidden");
+            }
+
             await Type("ComposerField", "one\ntwo\nthree");
             await Until("the field to grow", () => Find("ComposerField") is { } grown && grown.ActualHeight > oneLine + 20 ? grown : null);
             await AreWhereDrawn($"at {Width():0} px with the field three lines tall", "ComposerMore", "ComposerAttach", "ComposerSend");

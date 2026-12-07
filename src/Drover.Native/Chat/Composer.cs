@@ -31,7 +31,11 @@ public sealed class Composer : Grid
 
     private readonly Grid row = new();
 
-    private readonly FrameworkElement[] actions;
+    private readonly StackPanel actions = new()
+    {
+        Orientation = Orientation.Horizontal,
+        VerticalAlignment = VerticalAlignment.Bottom,
+    };
 
 
     private readonly IconButton more = new()
@@ -124,7 +128,6 @@ public sealed class Composer : Grid
         AutomationProperties.SetAutomationId(media, "ComposerMedia");
         AutomationProperties.SetAutomationId(more, "ComposerMore");
 
-        actions = [discard, voiceStatus, microphone, stop, send];
         BuildField();
         BuildRow();
 
@@ -308,17 +311,18 @@ public sealed class Composer : Grid
     {
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
 
-        // One line at every width: the plus, the field, then discard, the time recorded, the microphone, Stop, Send.
         SetColumn(fieldBox, 1);
+        SetColumn(actions, 2);
         row.Children.Add(more);
         row.Children.Add(fieldBox);
-        for (var index = 0; index < actions.Length; index++)
-        {
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            SetColumn(actions[index], index + 2);
-            row.Children.Add(actions[index]);
-        }
+        actions.Children.Add(discard);
+        actions.Children.Add(voiceStatus);
+        actions.Children.Add(microphone);
+        actions.Children.Add(stop);
+        actions.Children.Add(send);
+        row.Children.Add(actions);
 
         voiceStatus.VerticalAlignment = VerticalAlignment.Bottom;
         voiceStatus.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -444,7 +448,7 @@ public sealed class Composer : Grid
         var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
         var block = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
         column.Padding = new(inline, block, inline, block);
-        row.ColumnSpacing = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
+        row.ColumnSpacing = actions.Spacing = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
     }
 
     private void Paint()
