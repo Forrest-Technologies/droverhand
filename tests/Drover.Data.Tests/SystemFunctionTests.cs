@@ -505,10 +505,12 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
                 asSpace);
         }
 
+        // A call routine lookup that finds nothing writes no row, so a stranger cannot grow the table. CallRoutineLookupTests covers it.
+        var audited = calls.Where(call => call.Name != "find_call_routine" || call.Rows > 0).ToList();
         var audit = await Query(AdminFor(scratch), "SELECT function_name, caller, row_count FROM sys.audit ORDER BY id");
-        audit.Select(row => (string)row[0]!).Should().Equal(calls.Select(call => call.Name));
+        audit.Select(row => (string)row[0]!).Should().Equal(audited.Select(call => call.Name));
         audit.Should().OnlyContain(row => (string)row[1]! == "drover_app");
-        audit.Select(row => (int)row[2]!).Should().Equal(calls.Select(call => call.Rows));
+        audit.Select(row => (int)row[2]!).Should().Equal(audited.Select(call => call.Rows));
     }
 
     [Fact]

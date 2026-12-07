@@ -32,4 +32,10 @@ public enum ScheduleOutcome
 
     /// <summary>A call routine was called more often in an hour than the server allows, so the call was refused and nothing was sent.</summary>
     CallsOverRate,
+
+    /// <summary>
+    /// A call routine's owner is still in the space but no longer an owner or admin of it, so the call was refused and
+    /// nothing was sent. The routine stays on and takes calls again if the owner is made an owner or admin again.
+    /// </summary>
+    OwnerNotAdmin,
 }

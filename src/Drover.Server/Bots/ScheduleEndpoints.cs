@@ -16,8 +16,11 @@ namespace Drover.Server.Bots;
 /// <item>A call that started the routine is answered <c>202</c> with an empty body as soon as its run is queued. The
 /// bot's reply is never returned.</item>
 /// <item>Every refusal is <c>404</c> with an empty body, whatever its reason, so the address tells a stranger nothing.</item>
-/// <item>The body is read before any tenant scope is opened, and no further than one byte past the deployment's
-/// <c>MaxCallBodyBytes</c>. The server's own body limit does not apply, because its refusal would answer differently.</item>
+/// <item>Calls from one address are limited as sign-in attempts are, and one past the limit gets the same 404.</item>
+/// <item>While calls are off, or when the declared length is past the limit, the call is refused before its body is
+/// read. Otherwise the body is read before any tenant scope is opened, and no further than one byte past the
+/// deployment's <c>MaxCallBodyBytes</c>, or <see cref="RoutineCalls.MaxBodyCeilingBytes"/> when that is lower, so "No
+/// limit" still has an end. The server's own body limit does not apply, because its refusal would answer differently.</item>
 /// </list>
 /// </remarks>
 public static class ScheduleEndpoints
@@ -59,6 +62,7 @@ public static class ScheduleEndpoints
     {
         app.MapPost($"{RoutineCallPaths.Prefix}{{routineKey}}", Call)
             .AllowAnonymous()
+            .RequireRateLimiting(SecurityServiceExtensions.RoutineCallRateLimit)
             .WithBodyLimit(long.MaxValue)
             .ExcludeFromDescription();
         return app;
@@ -111,10 +115,19 @@ public static class ScheduleEndpoints
         RoutineCalls calls,
         IOptions<DeploymentPolicyOptions> deployment)
     {
-        var secret = context.Request.Headers[RoutineCallPaths.SecretHeader] is { Count: 1 } header ? header[0] : null;
-        var body = await ReadBody(context.Request, deployment.Value.Rules.MaxCallBodyBytes, context.RequestAborted);
-        var started = await calls.Receive(routineKey, secret, body, context.RequestAborted);
         context.Response.Headers.CacheControl = "no-store";
+        var rules = deployment.Value.Rules;
+        var maxBytes = Math.Min(rules.MaxCallBodyBytes, RoutineCalls.MaxBodyCeilingBytes);
+
+        // Refused before a byte of the body is read: calls that are off, and a body that says it is too large.
+        if (!rules.AllowCallRoutines || context.Request.ContentLength > maxBytes)
+        {
+            return Results.StatusCode(StatusCodes.Status404NotFound);
+        }
+
+        var secret = context.Request.Headers[RoutineCallPaths.SecretHeader] is { Count: 1 } header ? header[0] : null;
+        var body = await ReadBody(context.Request, maxBytes, context.RequestAborted);
+        var started = await calls.Receive(routineKey, secret, body, context.RequestAborted);
         return started ? Results.StatusCode(StatusCodes.Status202Accepted) : Results.StatusCode(StatusCodes.Status404NotFound);
     }
 

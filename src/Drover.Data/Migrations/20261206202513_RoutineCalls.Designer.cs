@@ -722,7 +722,7 @@ partial class RoutineCalls
                     {
                         t.HasCheckConstraint("ck_bot_schedules_call", "(trigger = 'call' AND call_key IS NOT NULL AND call_secret_hash IS NOT NULL AND cron = '' AND next_run_at IS NULL) OR (trigger = 'time' AND call_key IS NULL AND call_secret_hash IS NULL)");
 
-                        t.HasCheckConstraint("ck_bot_schedules_last_outcome", "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left', 'send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time', 'calls_over_rate')");
+                        t.HasCheckConstraint("ck_bot_schedules_last_outcome", "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left', 'send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time', 'calls_over_rate', 'owner_not_admin')");
 
                         t.HasCheckConstraint("ck_bot_schedules_thread_mode", "thread_mode IN ('new_thread', 'same_thread', 'only_when_needed', 'daily_review')");
 

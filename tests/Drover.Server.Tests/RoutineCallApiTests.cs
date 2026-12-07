@@ -23,15 +23,19 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
 
     private ScriptedModelProvider? model;
 
+    private int callsPerHour = MaxCallsPerHour;
+
+    private int permitsPerAddress = 1000;
+
     #endregion
 
     #region Overrides
 
     protected override IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
     {
-        ["Drover:SignInRateLimit:PermitLimit"] = "1000",
+        ["Drover:SignInRateLimit:PermitLimit"] = permitsPerAddress.ToString(CultureInfo.InvariantCulture),
         [$"Drover:Policy:Rules:{nameof(DeploymentPolicy.MaxCallBodyBytes)}"] = MaxBodyBytes.ToString(CultureInfo.InvariantCulture),
-        [$"Drover:Policy:Rules:{nameof(DeploymentPolicy.MaxCallsPerRoutinePerHour)}"] = MaxCallsPerHour.ToString(CultureInfo.InvariantCulture),
+        [$"Drover:Policy:Rules:{nameof(DeploymentPolicy.MaxCallsPerRoutinePerHour)}"] = callsPerHour.ToString(CultureInfo.InvariantCulture),
     };
 
     protected override void ConfigureServices(IServiceCollection services) =>
@@ -106,7 +110,9 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
 
         (await InSpace(spaceId, ownerId, db => db.Runs.CountAsync(Token))).Should().Be(0, "no refusal starts a run");
         var stored = await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().ToDictionaryAsync(schedule => schedule.Id, Token));
-        stored[routine.Id].Should().Match<BotSchedule>(counted => counted.CallsToday == 4 && counted.CallsRefusedToday == 4 && counted.LastOutcome == null);
+        stored[routine.Id].Should().Match<BotSchedule>(
+            counted => counted.CallsToday == 3 && counted.CallsRefusedToday == 3 && counted.LastOutcome == null,
+            "the three secrets that did not match are counted; a body that says it is too large is refused before it reaches the routine");
         stored[paused.Id].Should().Match<BotSchedule>(counted => counted.CallsToday == 1 && counted.CallsRefusedToday == 1);
         stored[off.Id].CallsToday.Should().Be(0, "a routine that is off is not found, so nothing is counted on it");
     }
@@ -167,7 +173,8 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         overRate.StatusCode.Should().Be(HttpStatusCode.NotFound, $"at most {MaxCallsPerHour} calls start a routine in an hour");
         (await overRate.Content.ReadAsByteArrayAsync(Token)).Should().BeEmpty();
         refused.Should().Match<BotScheduleResponse>(schedule =>
-            schedule.LastOutcome == "calls_over_rate" && schedule.LastRunId == null && schedule.CallsToday == 4 && schedule.CallsRefusedToday == 2);
+            schedule.LastOutcome == "calls_over_rate" && schedule.LastRunId == null && schedule.CallsToday == 3 && schedule.CallsRefusedToday == 1,
+            "the body that said it was too large never reached the routine");
         nextHour.StatusCode.Should().Be(HttpStatusCode.Accepted, "the rate counts one hour");
         (await InSpace(spaceId, ownerId, db => db.Runs.CountAsync(Token))).Should().Be(3);
     }
@@ -212,6 +219,127 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         options.Should().Be(new RoutineOptionsResponse(true, MaxBodyBytes, MaxCallsPerHour));
     }
 
+    [Fact]
+    public async Task Calls_from_one_address_past_its_limit_get_the_same_404_and_reach_nothing()
+    {
+        permitsPerAddress = 2;
+        await RestartServer();
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var routine = await MakeCallRoutine(owner, spaceId, botId);
+        var wrong = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+
+        var first = await Call(routine.CallPath!, wrong, Body);
+        await Call(routine.CallPath!, wrong, Body);
+        var limited = await Call(routine.CallPath!, routine.CallSecret, Body);
+
+        limited.StatusCode.Should().Be(HttpStatusCode.NotFound, "a call past the address's limit is refused even with the right secret");
+        (await Shape(limited)).Should().Equal(await Shape(first), "being limited must look exactly like any other refusal");
+        (await InSpace(spaceId, ownerId, db => db.Runs.CountAsync(Token))).Should().Be(0);
+        (await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().SingleAsync(found => found.Id == routine.Id, Token)))
+            .CallsToday.Should().Be(2, "the limited call never reached the routine");
+    }
+
+    [Fact]
+    public async Task A_body_that_says_it_is_too_large_is_refused_before_it_is_read()
+    {
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var routine = await MakeCallRoutine(owner, spaceId, botId);
+        var endless = new Pipe();
+        using var http = NewOutsideClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, routine.CallPath) { Content = new StreamContent(endless.Reader.AsStream()) };
+        request.Content.Headers.ContentLength = MaxBodyBytes + 1;
+        request.Headers.Add("X-Drover-Secret", routine.CallSecret);
+        using var waited = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        waited.CancelAfter(TimeSpan.FromSeconds(10));
+
+        var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, waited.Token);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound, "the declared length is past the limit, so not a byte is waited for");
+        (await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().SingleAsync(found => found.Id == routine.Id, Token)))
+            .CallsToday.Should().Be(0, "it never reached the routine");
+        await endless.Writer.CompleteAsync();
+    }
+
+    [Fact]
+    public async Task A_wrong_secret_is_judged_no_further_and_changes_only_the_counts()
+    {
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var routine = await MakeCallRoutine(owner, spaceId, botId);
+        (await owner.Post($"{Space(spaceId)}/bots/{botId}/pause", null)).EnsureSuccessStatusCode();
+
+        var wrong = await Call(routine.CallPath!, Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)), Body);
+        var afterWrong = await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().SingleAsync(found => found.Id == routine.Id, Token));
+        var right = await Call(routine.CallPath!, routine.CallSecret, Body);
+        var afterRight = await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().SingleAsync(found => found.Id == routine.Id, Token));
+
+        wrong.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        right.StatusCode.Should().Be(HttpStatusCode.NotFound, "a paused bot takes no calls");
+        afterWrong.Should().Match<BotSchedule>(stored =>
+            stored.CallsToday == 1 && stored.CallsRefusedToday == 1 && stored.LastOutcome == null && stored.LastRunAt == null
+            && stored.CallHourStartedAt == null && stored.Enabled,
+            "a wrong secret is counted and nothing else: the routine is not judged for it");
+        afterRight.Should().Match<BotSchedule>(stored =>
+            stored.CallsToday == 2 && stored.CallsRefusedToday == 2 && stored.LastOutcome == ScheduleOutcome.BotPaused && stored.Enabled,
+            "only a call with the right secret is judged, and the admins see why it stopped");
+    }
+
+    [Fact]
+    public async Task A_call_is_refused_when_its_owner_is_no_longer_an_owner_or_admin_and_the_admins_see_why()
+    {
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var (demotedEmail, demotedPassword, demotedId) = await SeedMember(spaceId, "bob", MembershipRole.Admin);
+        var (removedEmail, removedPassword, removedId) = await SeedMember(spaceId, "dana", MembershipRole.Admin);
+        var demotedRoutine = await MakeCallRoutine(await SignedIn(demotedEmail, demotedPassword), spaceId, botId);
+        var removedRoutine = await MakeCallRoutine(await SignedIn(removedEmail, removedPassword), spaceId, botId);
+        await InSpace(spaceId, ownerId, async db =>
+        {
+            (await db.Memberships.SingleAsync(membership => membership.UserId == demotedId, Token)).Role = MembershipRole.Member;
+            db.Memberships.Remove(await db.Memberships.SingleAsync(membership => membership.UserId == removedId, Token));
+            return await db.SaveChangesAsync(Token);
+        });
+
+        var byDemoted = await Call(demotedRoutine.CallPath!, demotedRoutine.CallSecret, Body);
+        var byRemoved = await Call(removedRoutine.CallPath!, removedRoutine.CallSecret, Body);
+        var stored = await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().ToDictionaryAsync(schedule => schedule.Id, Token));
+        var listed = await GetFor<List<BotScheduleResponse>>(owner, Schedules(spaceId, botId));
+
+        byDemoted.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        byRemoved.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Shape(byDemoted)).Should().Equal(await Shape(byRemoved));
+        (await InSpace(spaceId, ownerId, db => db.Runs.CountAsync(Token))).Should().Be(0, "no run starts as someone who may no longer make a call routine");
+        stored[demotedRoutine.Id].Should().Match<BotSchedule>(schedule =>
+            schedule.LastOutcome == ScheduleOutcome.OwnerNotAdmin && schedule.Enabled && schedule.CallsRefusedToday == 1,
+            "the routine stays on, so it takes calls again if its owner is made an admin again");
+        stored[removedRoutine.Id].Should().Match<BotSchedule>(schedule =>
+            schedule.LastOutcome == ScheduleOutcome.OwnerLeft && !schedule.Enabled,
+            "an owner who left turns the routine off, as it does a time routine");
+        listed.Single(schedule => schedule.Id == demotedRoutine.Id).LastOutcome.Should().Be("owner_not_admin", "the space's admins see why calls stopped");
+    }
+
+    [Fact]
+    public async Task A_call_that_would_queue_nothing_is_refused_and_says_so()
+    {
+        script = new ScriptedModel([new TextOutput("Working on the first one."), new PauseOutput()]);
+        callsPerHour = 10;
+        await RestartServer();
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var routine = await MakeCallRoutine(owner, spaceId, botId);
+
+        var first = await Call(routine.CallPath!, routine.CallSecret, Body);
+        await script.Paused.WaitAsync(patience, Token);
+        var waiting = await Call(routine.CallPath!, routine.CallSecret, """{"build":"1483"}""");
+        var dropped = await Call(routine.CallPath!, routine.CallSecret, """{"build":"1484"}""");
+        var stored = await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().SingleAsync(found => found.Id == routine.Id, Token));
+        var bodies = await InSpace(spaceId, ownerId, db => db.Messages.AsNoTracking().Select(message => message.Parts).ToListAsync(Token));
+
+        first.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        waiting.StatusCode.Should().Be(HttpStatusCode.Accepted, "its message waits for the run under way and starts the next one");
+        dropped.StatusCode.Should().Be(HttpStatusCode.NotFound, "the conversation already holds this routine's waiting message, so this body would be dropped");
+        stored.Should().Match<BotSchedule>(schedule =>
+            schedule.LastOutcome == ScheduleOutcome.StillWaiting && schedule.CallsToday == 3 && schedule.CallsRefusedToday == 1 && schedule.CallsThisHour == 2);
+        bodies.SelectMany(parts => parts).OfType<CallBodyPart>().Select(part => part.Text).Should().NotContain("""{"build":"1484"}""");
+    }
+
     #endregion
 
     #region Private Methods
@@ -219,6 +347,13 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
     private static string Space(Guid spaceId) => $"/api/spaces/{spaceId}";
 
     private static string Schedules(Guid spaceId, Guid botId) => $"{Space(spaceId)}/bots/{botId}/schedules";
+
+    private async Task<ApiClient> SignedIn(string email, string password)
+    {
+        var client = NewClient();
+        (await client.SignIn(email, password)).EnsureSuccessStatusCode();
+        return client;
+    }
 
     private async Task<(ApiClient Client, Guid UserId, Guid SpaceId, Guid BotId)> SignedInOwner()
     {

@@ -163,7 +163,7 @@ The status page (`/status`, for admins) has a row for it. It warns when the addr
 
 ## Starting a routine from another system
 
-A routine can be started by a call instead of a time. In a bot's Routines, choose **When called from another system**. Saving it shows the routine's address and its secret once; copy the secret then, because DroverHand keeps only a fingerprint of it. **Replace the secret** in the routine's menu makes a new one and ends the old one at once.
+A routine can be started by a call instead of a time. In a bot's Routines, choose **When called from another system**. Saving it shows the routine's address and its secret once; copy the secret then, because DroverHand keeps only a fingerprint of it. **Replace the secret**, a button on the open routine's row, makes a new one and ends the old one at once.
 
 The other system sends the secret in the `X-Drover-Secret` header and anything it likes as the body:
 
@@ -174,7 +174,7 @@ curl -X POST "https://drover.example.com/api/calls/ADDRESS_KEY" \
   --data '{"build":"1482","status":"failed"}'
 ```
 
-A call that starts the routine is answered `202` with no body. Every refusal (a wrong secret, an unknown address, a routine that is off, a paused bot, a body that is too large, too many calls in an hour) is `404` with no body, so the address tells a stranger nothing. The routine's row counts the calls today and how many were refused.
+A call that starts the routine is answered `202` with no body. Every refusal (a wrong secret, an unknown address, a routine that is off, a paused bot, a routine whose maker is no longer an owner or admin, a body that is too large, too many calls in an hour, too many calls from one address, a call that would queue nothing because the routine's earlier message still waits) is `404` with no body, so the address tells a stranger nothing. Calls from one address are limited by the same numbers as sign-in attempts (`Drover__SignInRateLimit__PermitLimit` and `Drover__SignInRateLimit__Window`). The routine's row counts the calls today and how many were refused.
 
 - `Drover__Policy__Rules__AllowCallRoutines` turns these routines on or off. It is on for a self-hosted server.
 - `Drover__Policy__Rules__MaxCallBodyBytes` is the largest body taken (1 MB by default).

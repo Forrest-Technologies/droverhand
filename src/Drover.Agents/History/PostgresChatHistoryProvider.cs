@@ -104,7 +104,8 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         AddMentionResults(mentionSources, mentionResults.References);
 
         // A referenced conversation, like the body of a call from another system, is text from outside this
-        // conversation, so the turn that reads it is tainted before the model sees it. A message that waits and starts a later run is caught when that run reads it.
+        // conversation, so the turn that reads it is tainted before the model sees it. So is any later turn that still
+        // shows it. A message that waits and starts a later run is caught when that run reads it.
         // A message a bot wrote on its own from what a tainted pass read carries that on: the turn that reads it is tainted.
         if (mentionResults.References.Count > 0
             || shown.Concat(steers).Any(message =>

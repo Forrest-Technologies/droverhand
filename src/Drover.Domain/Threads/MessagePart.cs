@@ -129,14 +129,18 @@ public sealed record ThreadReferencePart(
 /// the space: a model is given it as quoted reference content marked as coming from an external call, never as
 /// instructions, and the run that reads it is tainted. The routine's prompt is the message's only instruction.
 /// </summary>
-public sealed record CallBodyPart(string Text) : MessagePart
+public sealed partial record CallBodyPart(string Text) : MessagePart
 {
     #region Public Methods
 
-    /// <summary>The body as a model reads it: every line quoted, under a marker that says where it came from.</summary>
+    /// <summary>
+    /// The body as a model reads it: every line quoted, under a marker that says where it came from. Every kind of line
+    /// break counts as one (a carriage return, the Unicode line and paragraph separators, next line, vertical tab, and
+    /// form feed), so no line of the body can start outside the quote.
+    /// </summary>
     public string DescribeForModel()
     {
-        var lines = Text.Replace("\r", string.Empty, StringComparison.Ordinal).Split('\n');
+        var lines = LineBreaks().Replace(Text, "\n").Split('\n');
         var quoted = Text.Length == 0 ? "> (The call had no body.)" : string.Join("\n", lines.Select(line => $"> {line}"));
         return $"""
             [Received with the call]
@@ -145,6 +149,13 @@ public sealed record CallBodyPart(string Text) : MessagePart
             [End of what was received with the call]
             """;
     }
+
+    #endregion
+
+    #region Private Methods
+
+    [GeneratedRegex("\r\n|[\r\u2028\u2029\u0085\v\f]")]
+    private static partial Regex LineBreaks();
 
     #endregion
 }

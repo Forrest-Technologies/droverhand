@@ -86,7 +86,7 @@ public partial class RoutineCalls : Migration
         migrationBuilder.AddCheckConstraint(
             name: "ck_bot_schedules_last_outcome",
             table: "bot_schedules",
-            sql: "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left', 'send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time', 'calls_over_rate')");
+            sql: "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left', 'send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time', 'calls_over_rate', 'owner_not_admin')");
 
         migrationBuilder.AddCheckConstraint(
             name: "ck_bot_schedules_trigger",
@@ -99,7 +99,10 @@ public partial class RoutineCalls : Migration
         // A call from another system names a routine by its address and carries no space and no person, so finding the
         // routine has no tenant. Only an enabled call routine matches; a time routine, a turned-off routine, and an
         // unknown key all return no row, alike. The secret is checked afterwards, inside the routine's own tenant
-        // scope as its owner, so the hash never leaves the tenant's rows. Ids only.
+        // scope as its owner, so the hash never leaves the tenant's rows. Ids only. The audit row is written only when a
+        // routine was found: anyone may call an address, so a row for every unknown key would let a stranger grow
+        // sys.audit without limit. It cannot wait for the secret to match, because the application role may not write
+        // sys.audit and a second function only for that would widen the sys path.
         migrationBuilder.CreateSystemFunction(
             "find_call_routine",
             [("routine_key", "text")],
@@ -117,7 +120,7 @@ public partial class RoutineCalls : Migration
                 LIMIT 1),
               logged AS (
                 INSERT INTO sys.audit (function_name, caller, row_count)
-                SELECT 'find_call_routine', session_user, count(*)::integer FROM found)
+                SELECT 'find_call_routine', session_user, count(*)::integer FROM found HAVING count(*) > 0)
               SELECT found_space, found_schedule, found_owner FROM found;
             END;
             """);

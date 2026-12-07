@@ -327,6 +327,7 @@ public static class RoutineWords
             "time_zone_unknown" => new(when, RoutineOutcome.DidNotRun, "this server does not know its time zone. Choose its time zone again", null),
             "no_future_time" => new(when, RoutineOutcome.DidNotRun, "it has no time left to run at, so it was turned off", null),
             "calls_over_rate" => new(when, RoutineOutcome.DidNotRun, "a call was refused because more calls came in one hour than this server takes", null),
+            "owner_not_admin" => new(when, RoutineOutcome.DidNotRun, "a call was refused because the person who made it is no longer an owner or admin of the space", null),
             _ => new(when, RoutineOutcome.DidNotRun, null, null),
         };
     }

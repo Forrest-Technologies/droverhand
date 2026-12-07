@@ -61,9 +61,29 @@ public sealed class CallRoutineLookupTests(PostgresFixture postgres)
         readable.Single().Should().Equal(false, false);
     }
 
+    [Fact]
+    public async Task Only_a_lookup_that_found_a_routine_writes_an_audit_row()
+    {
+        await using var provider = postgres.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var routine = await SaveRoutine(provider, world.SpaceA, world.UserA1, ScheduleTrigger.Call, enabled: true);
+        var before = await CountAudit();
+
+        await Find(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)));
+        await Find(string.Empty);
+        var afterUnknown = await CountAudit();
+        await Find(routine.Key);
+
+        afterUnknown.Should().Be(before, "anyone may call an address, so an unknown key must not grow sys.audit");
+        (await CountAudit()).Should().Be(before + 1, "a lookup that found a routine is audited once");
+    }
+
     #endregion
 
     #region Private Methods
+
+    private async Task<long> CountAudit() =>
+        (long)(await Query(postgres.AdminConnectionString, "SELECT count(*) FROM sys.audit WHERE function_name = 'find_call_routine'")).Single()[0]!;
 
     private static async Task<(Guid Id, string Key)> SaveRoutine(
         IServiceProvider provider,

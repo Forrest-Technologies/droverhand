@@ -16,6 +16,12 @@ public static class SecurityServiceExtensions
 
     public const string PushTestRateLimit = "push-test";
 
+    /// <summary>
+    /// The limit on calls to routine addresses from one address, the sign-in limit's numbers in a policy of its own.
+    /// A call past it is answered as every other refused call is: an empty 404.
+    /// </summary>
+    public const string RoutineCallRateLimit = "routine-call";
+
     public const string AntiforgeryHeader = "X-XSRF-TOKEN";
 
     public const string AntiforgeryCookie = "XSRF-TOKEN";
@@ -53,6 +59,7 @@ public static class SecurityServiceExtensions
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.AddPolicy(SignInRateLimit, PartitionByAddress);
             options.AddPolicy(PushTestRateLimit, PartitionByPerson);
+            options.AddPolicy(RoutineCallRateLimit, new RoutineCallRateLimitPolicy());
         });
         return services;
     }
@@ -119,6 +126,30 @@ public static class SecurityServiceExtensions
     {
         response.StatusCode = statusCode;
         return Task.CompletedTask;
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    /// <summary>
+    /// The per-address limit on routine calls. Its refusal is the same empty 404 every refused call gets, so a caller
+    /// cannot tell being limited from a wrong secret or an unknown address.
+    /// </summary>
+    private sealed class RoutineCallRateLimitPolicy : IRateLimiterPolicy<string>
+    {
+        #region Interface Implementations
+
+        public Func<OnRejectedContext, CancellationToken, ValueTask>? OnRejected { get; } = (context, _) =>
+        {
+            context.HttpContext.Response.StatusCode = StatusCodes.Status404NotFound;
+            context.HttpContext.Response.Headers.CacheControl = "no-store";
+            return ValueTask.CompletedTask;
+        };
+
+        public RateLimitPartition<string> GetPartition(HttpContext httpContext) => PartitionByAddress(httpContext);
+
+        #endregion
     }
 
     #endregion

@@ -21,7 +21,8 @@ public sealed record BotScheduleBody(string? Cron, string? TimeZone, string? Pro
 /// does not know its time zone, or "no_future_time" when it has no time left to run at and was turned off.
 /// <see cref="LastRunId"/>, <see cref="LastThreadId"/> (the conversation of that run) and <see cref="LastReason"/> (why
 /// it failed, in words) are given only to a caller who can see that conversation. A run whose conversation is still hidden has no <see cref="LastThreadId"/>.
-/// A last outcome of "calls_over_rate" says a call routine was called more often in an hour than the server allows.
+/// A last outcome of "calls_over_rate" says a call routine was called more often in an hour than the server allows, and
+/// "owner_not_admin" that a call was refused because the routine's owner is no longer an owner or admin of the space.
 /// <see cref="Trigger"/> is "time" or "call". A call routine's <see cref="CallPath"/> is its address on this server,
 /// <c>/api/calls/{key}</c>, and <see cref="CallsToday"/> and <see cref="CallsRefusedToday"/> count the calls of the day
 /// <see cref="CallsDay"/>, in UTC. <see cref="CallSecret"/> is set only in the answer that made the secret: when a

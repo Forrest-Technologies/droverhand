@@ -455,6 +455,15 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
         {
             saved.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             (await saved.Content.ReadAsStringAsync(Token)).Should().Contain(ScheduleService.CallRoutinesOff);
+
+            // While calls are off a call is refused before its body is read: this one never ends.
+            var endless = new Pipe();
+            using var http = NewOutsideClient();
+            using var waited = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            waited.CancelAfter(TimeSpan.FromSeconds(10));
+            var unread = await http.PostAsync($"/api/calls/{new string('k', 32)}", new StreamContent(endless.Reader.AsStream()), waited.Token);
+            unread.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            await endless.Writer.CompleteAsync();
         }
     }
 

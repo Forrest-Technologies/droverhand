@@ -21,6 +21,12 @@ public sealed class RoutineCalls(RunScopes scopes, IOptions<DeploymentPolicyOpti
     /// <summary>The longest address key looked up. A key the server makes is 32 characters.</summary>
     public const int MaxKeyLength = 64;
 
+    /// <summary>
+    /// The most bytes of a call's body ever read, whatever the deployment's <c>MaxCallBodyBytes</c> says, so a server
+    /// set to no limit still never holds an unbounded body in memory.
+    /// </summary>
+    public const int MaxBodyCeilingBytes = 16 * 1024 * 1024;
+
     #endregion
 
     #region Properties

@@ -173,10 +173,19 @@ public sealed class ScheduleFiring(
     /// Handles one call to a call routine's address, inside a tenant scope as the routine's owner in the routine's space,
     /// which <c>sys.find_call_routine</c> named. True when the call started the routine: its prompt is sent with the
     /// call's body attached as material from outside, exactly as a due time sends a time routine. False for every
-    /// refusal, which the caller answers alike. The secret is compared in constant time with the stored hash, and the
-    /// comparison is made on every path, whether or not the routine can be called. A call is counted on the routine
-    /// whether it is refused or not; past the hourly rate, the routine's last outcome says so.
+    /// refusal, which the caller answers alike.
     /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>The secret is compared in constant time with the stored hash before the row is locked or written, so a call
+    /// with a wrong secret costs one read and one counting statement with no row lock.</item>
+    /// <item>Only after the secret matched is the row locked, compared again (it may have been replaced or turned off in
+    /// between), and the call judged. What stops a matched call that the routine's admins should see (the owner left or
+    /// is no longer an owner or admin, the bot was removed or paused, the hourly rate) is written as its last outcome.</item>
+    /// <item>A call that would queue nothing is refused, not answered as started: when the conversation already holds
+    /// this routine's earlier message, the body would be dropped.</item>
+    /// </list>
+    /// </remarks>
     public async Task<bool> ReceiveCall(Guid scheduleId, byte[] presentedHash, CallBody body, CancellationToken cancellationToken)
     {
         BotSchedule schedule;
@@ -184,43 +193,57 @@ public sealed class ScheduleFiring(
 
         await using (var work = await scope.Begin(cancellationToken))
         {
-            var locked = await schedules.LockSchedule(scheduleId, cancellationToken);
-            var callable = locked is { Trigger: ScheduleTrigger.Call, Enabled: true, CallSecretHash: not null };
-            var secretMatches = CryptographicOperations.FixedTimeEquals(
-                presentedHash, callable ? locked!.CallSecretHash! : RoutineCalls.UnmatchableHash);
+            var stored = await schedules.FindCallSecretHash(scheduleId, cancellationToken);
+            var secretMatches = CryptographicOperations.FixedTimeEquals(presentedHash, stored ?? RoutineCalls.UnmatchableHash);
 
-            if (!callable)
+            if (stored is null)
             {
                 return false;
             }
 
-            schedule = locked!;
             var now = time.GetUtcNow();
+
+            if (!secretMatches)
+            {
+                await schedules.CountRefusedCall(scheduleId, DateOnly.FromDateTime(now.UtcDateTime), cancellationToken);
+                await work.Commit(cancellationToken);
+                logger.LogInformation("A call to routine {ScheduleId} was refused", scheduleId);
+                return false;
+            }
+
+            if (await schedules.LockSchedule(scheduleId, cancellationToken) is not { Trigger: ScheduleTrigger.Call, Enabled: true, CallSecretHash: { } hash } locked
+                || !CryptographicOperations.FixedTimeEquals(presentedHash, hash))
+            {
+                return false;
+            }
+
+            schedule = locked;
             var limits = await policies.GetCalls(schedule.SpaceId, cancellationToken);
             Count(schedule, now);
-            var verdict = secretMatches ? await Judge(schedule, body, limits, now, cancellationToken) : CallVerdict.Refused;
+            var refusal = await Judge(schedule, body, limits, now, cancellationToken);
 
-            if (verdict is not CallVerdict.Starts)
+            if (refusal is { } refused)
             {
-                schedule.CallsRefusedToday += 1;
-
-                if (verdict is CallVerdict.OverRate)
-                {
-                    schedule.LastRunAt = now;
-                    schedule.LastRunId = null;
-                    schedule.LastOutcome = ScheduleOutcome.CallsOverRate;
-                }
-
+                Refuse(schedule, refused, now);
                 await work.Commit(cancellationToken);
-                logger.LogInformation("A call to routine {ScheduleId} of bot {BotId} was refused", schedule.Id, schedule.BotId);
+                logger.LogInformation("A call to routine {ScheduleId} of bot {BotId} was refused: {Outcome}", schedule.Id, schedule.BotId, refused.Outcome);
                 return false;
             }
 
-            schedule.CallsThisHour += 1;
             fire = await Send(schedule, schedule.OwnerUserId, now, cancellationToken, body: new CallBodyPart(body.Text));
             schedule.LastRunAt = now;
             schedule.LastOutcome = fire.Outcome;
             schedule.LastRunId = fire.Queued?.Run.Id;
+
+            if (fire.Outcome is ScheduleOutcome.StillWaiting)
+            {
+                schedule.CallsRefusedToday += 1;
+                await work.Commit(cancellationToken);
+                logger.LogInformation("A call to routine {ScheduleId} of bot {BotId} was refused: its earlier message still waits", schedule.Id, schedule.BotId);
+                return false;
+            }
+
+            schedule.CallsThisHour += 1;
             await work.Commit(cancellationToken);
         }
 
@@ -239,18 +262,32 @@ public sealed class ScheduleFiring(
     #region Private Methods
 
     /// <summary>
-    /// Whether a call with the right secret starts the routine. It is refused for a body past the space's limit, or a
-    /// routine whose bot is paused or gone or whose owner has left; that is answered as a wrong address is and leaves the
-    /// last outcome alone. A call past the hourly rate is refused too, and that one is written as the last outcome.
+    /// Why a call with the right secret does not start the routine, or null when it does. A body past the space's
+    /// limit is refused with no outcome written. An owner who left, or a removed bot, turns the routine off as it does a
+    /// time routine; an owner who is no longer an owner or admin, a paused bot, and a call past the hourly rate leave it
+    /// on. Each of those is written as the last outcome, so the space's admins see why calls stopped.
     /// </summary>
-    private async Task<CallVerdict> Judge(
+    private async Task<CallRefusal?> Judge(
         BotSchedule schedule, CallBody body, CallLimits limits, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        if (body.TooLarge || body.Bytes > limits.MaxBodyBytes
-            || await FindGone(schedule, cancellationToken) is not null
-            || await bots.FindBot(schedule.BotId, cancellationToken) is { Status: BotStatus.Paused })
+        if (body.TooLarge || body.Bytes > limits.MaxBodyBytes)
         {
-            return CallVerdict.Refused;
+            return new CallRefusal(null, TurnOff: false);
+        }
+
+        if (await FindGone(schedule, cancellationToken) is { } gone)
+        {
+            return new CallRefusal(gone.Outcome, TurnOff: true);
+        }
+
+        if (await accounts.FindRole(schedule.SpaceId, schedule.OwnerUserId, cancellationToken) is not (MembershipRole.Owner or MembershipRole.Admin))
+        {
+            return new CallRefusal(ScheduleOutcome.OwnerNotAdmin, TurnOff: false);
+        }
+
+        if (await bots.FindBot(schedule.BotId, cancellationToken) is { Status: BotStatus.Paused })
+        {
+            return new CallRefusal(ScheduleOutcome.BotPaused, TurnOff: false);
         }
 
         if (schedule.CallHourStartedAt is not { } started || now - started >= TimeSpan.FromHours(1))
@@ -259,7 +296,27 @@ public sealed class ScheduleFiring(
             schedule.CallsThisHour = 0;
         }
 
-        return schedule.CallsThisHour >= limits.MaxPerRoutinePerHour ? CallVerdict.OverRate : CallVerdict.Starts;
+        return schedule.CallsThisHour >= limits.MaxPerRoutinePerHour ? new CallRefusal(ScheduleOutcome.CallsOverRate, TurnOff: false) : null;
+    }
+
+    /// <summary>Counts a refused call on the routine and writes why, when the reason is one its admins should see.</summary>
+    private static void Refuse(BotSchedule schedule, CallRefusal refusal, DateTimeOffset now)
+    {
+        schedule.CallsRefusedToday += 1;
+
+        if (refusal.Outcome is not { } outcome)
+        {
+            return;
+        }
+
+        schedule.LastRunAt = now;
+        schedule.LastRunId = null;
+        schedule.LastOutcome = outcome;
+
+        if (refusal.TurnOff)
+        {
+            schedule.Enabled = false;
+        }
     }
 
     /// <summary>Counts a call on the routine, starting the day's counts again on a new day in UTC.</summary>
@@ -454,12 +511,8 @@ public sealed class ScheduleFiring(
 
     #region Nested Types
 
-    private enum CallVerdict
-    {
-        Starts,
-        Refused,
-        OverRate,
-    }
+    /// <summary>Why a call with the right secret was refused: the outcome to write, if any, and whether the routine is turned off.</summary>
+    private readonly record struct CallRefusal(ScheduleOutcome? Outcome, bool TurnOff);
 
     #endregion
 }
