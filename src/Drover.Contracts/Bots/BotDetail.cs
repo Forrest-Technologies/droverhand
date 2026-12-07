@@ -132,7 +132,6 @@ public sealed record RunLimitsBody(
     int? MaxSteps,
     int? MaxTokens,
     int? MaxDelegations,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UncappedUsageAcknowledged = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxJudgedChecks = null);
 
 /// <summary>
@@ -140,7 +139,7 @@ public sealed record RunLimitsBody(
 /// most a bot's own limit may be. A bot's limit only lowers these. A null model-call limit means the space sets none;
 /// <see cref="NoLimit"/> is used for the other limits that need a numeric sentinel.
 /// </summary>
-public sealed record BotRunLimitOptions(int? MaxSteps, int MaxTokens, int MaxDelegations, bool CanRemoveUsageLimit = false)
+public sealed record BotRunLimitOptions(int? MaxSteps, int MaxTokens, int MaxDelegations)
 {
     /// <summary>A limit the space does not set: the largest number, since every limit narrows by taking the lower.</summary>
     public const int NoLimit = int.MaxValue;

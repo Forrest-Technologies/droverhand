@@ -431,7 +431,8 @@ public sealed class ConversationModelApiTests(PostgresServer postgres) : ServerT
         var client = await SignIn(alice);
         var bot = await CreateBot(client, alice.SpaceId);
 
-        // At the server's 5,000,000 tokens a run, $15 a million is $75 at most: inside the server's $100. $40 is $200.
+        // The space lets a run use 5,000,000 tokens, so $15 a million is $75 at most: inside the server's $100. $40 is $200.
+        await SetSpaceSettings(alice, new SpaceSettings { MaxTokensPerRun = 5_000_000 });
         await SeedModel(alice, bot.ModelConnectionId, "fits", "Fits", new ModelPricing { InputPerMillion = 3, OutputPerMillion = 15 });
         await SeedModel(alice, bot.ModelConnectionId, "dear", "Dear", new ModelPricing { InputPerMillion = 40, OutputPerMillion = 10 });
         var thread = await PostFor<ThreadSummary>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/threads", new CreateThreadRequest(null), HttpStatusCode.Created);
@@ -441,7 +442,7 @@ public sealed class ConversationModelApiTests(PostgresServer postgres) : ServerT
         var fits = await PutFor<ConversationModelChoice>(client, $"{path}/model", new ChooseModelRequest("fits"));
 
         // The space lowers what a run tree may cost to $50: the choice made under the server's limit no longer fits.
-        await SetSpaceSettings(alice, new SpaceSettings { MaxDelegationTreeCostCents = 5_000 });
+        await SetSpaceSettings(alice, new SpaceSettings { MaxTokensPerRun = 5_000_000, MaxDelegationTreeCostCents = 5_000 });
         var narrowed = await GetFor<ConversationModelChoice>(client, $"{path}/models");
         var again = await client.Put($"{path}/model", new ChooseModelRequest("fits"));
         var sent = await PostFor<SendMessageResponse>(client, $"{path}/messages", new SendMessageRequest("Hello"), HttpStatusCode.Accepted);
@@ -472,6 +473,20 @@ public sealed class ConversationModelApiTests(PostgresServer postgres) : ServerT
         var chosen = await PutFor<ConversationModelChoice>(client, $"{Space(alice.SpaceId)}/threads/{thread.Id}/model", new ChooseModelRequest("dear"));
 
         chosen.Chosen.Should().Be("dear", "a run of this bot can use at most a million tokens, so $40 at most");
+    }
+
+    [Fact]
+    public async Task With_no_token_limit_any_priced_model_can_be_chosen()
+    {
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var bot = await CreateBot(client, alice.SpaceId);
+        await SeedModel(alice, bot.ModelConnectionId, "dear", "Dear", new ModelPricing { InputPerMillion = 400, OutputPerMillion = 100 });
+        var thread = await PostFor<ThreadSummary>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/threads", new CreateThreadRequest(null), HttpStatusCode.Created);
+
+        var chosen = await PutFor<ConversationModelChoice>(client, $"{Space(alice.SpaceId)}/threads/{thread.Id}/model", new ChooseModelRequest("dear"));
+
+        chosen.Chosen.Should().Be("dear", "no token limit means the price cannot bound a run, so the run's cost limit stops it instead");
     }
 
     [Fact]

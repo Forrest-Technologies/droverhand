@@ -400,10 +400,11 @@ public sealed class ConversationModels(
     /// <summary>
     /// A model fits when a run that used every token it may at the model's higher price would still cost no more than
     /// the tree may. A model with no known price is taken on trust, as the bot editor takes a model the catalog does
-    /// not know.
+    /// not know. With no limit on tokens the price cannot bound a run, so every model fits and the tree's cost limit
+    /// stops it as it runs.
     /// </summary>
     private static bool Fits(ModelPricing pricing, (int MaxTokens, decimal MaxCost) budget) =>
-        Math.Max(pricing.InputPerMillion ?? 0, pricing.OutputPerMillion ?? 0) * budget.MaxTokens / 1_000_000m <= budget.MaxCost;
+        budget.MaxTokens == int.MaxValue || Math.Max(pricing.InputPerMillion ?? 0, pricing.OutputPerMillion ?? 0) * budget.MaxTokens / 1_000_000m <= budget.MaxCost;
 
     private static bool IsChatModel(ModelCatalogEntry entry) =>
         !entry.Traits.Contains("voice-only", StringComparer.Ordinal);

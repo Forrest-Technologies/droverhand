@@ -573,7 +573,7 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
             { "host with a scheme", nothing with { SandboxSettings = new SandboxSettingsBody("allowlist", ["https://example.com"], null) }, "is not a host name" },
             { "shared with a stranger", nothing with { SandboxPolicy = "named", SandboxSharedWith = [Guid.CreateVersion7()] }, "only with bots of this space" },
             { "no model calls at all", nothing with { RunLimits = new RunLimitsBody(0, null, null) }, "The limit on model calls is a whole number of 1 or more" },
-            { "more tokens than the space allows", nothing with { RunLimits = new RunLimitsBody(null, DeploymentPolicy.SelfHostedMaxTokensPerRun + 1, null) }, "The limit on tokens is a whole number from 1 to 5,000,000" },
+            { "no tokens at all", nothing with { RunLimits = new RunLimitsBody(null, 0, null) }, "The limit on tokens is a whole number of 1 or more" },
             { "fewer handoffs than none", nothing with { RunLimits = new RunLimitsBody(null, null, -1) }, "The limit on handoffs is a whole number of 0 or more" },
             { "negative build limit", nothing with { BuildLimits = new BuildLimitsBody(-1, null) }, "build limit" },
             { "endless reasoning effort on a model nobody knows", nothing with { ModelSettings = new ModelSettingsBody(null, null, new string('x', 2_000_000), "off", false) }, "reasoning effort" },
@@ -597,7 +597,7 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
 
         var options = await GetFor<BotRunLimitOptions>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/limits/options");
 
-        options.Should().Be(new BotRunLimitOptions(null, DeploymentPolicy.SelfHostedMaxTokensPerRun, DeploymentPolicy.SelfHostedMaxRunsPerDelegationTree, CanRemoveUsageLimit: true));
+        options.Should().Be(new BotRunLimitOptions(null, DeploymentPolicy.SelfHostedMaxTokensPerRun, DeploymentPolicy.SelfHostedMaxRunsPerDelegationTree));
     }
 
     [Fact]
