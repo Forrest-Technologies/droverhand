@@ -95,7 +95,31 @@ public sealed class PolicyService(IOptions<DeploymentPolicyOptions> options, Acc
     /// What one run in the space may use: each deployment ceiling, or the space's own value if lower. A run hands
     /// work over at most as often as its tree may hold runs beside its root.
     /// </summary>
-    public RunCeilings Runs(SpaceSettings space) =>
+    public RunCeilings Runs(SpaceSettings space)
+    {
+        var spaceOnly = RunsBeforeBotDefaults(space);
+
+        // Bot defaults the space marks as not changeable are a ceiling for every bot, read at every run, so a bot made
+        // before they were set is held to them too. They only lower what the deployment and the space allow.
+        if (space.BotDefaults is not { LimitsChangeable: false } defaults)
+        {
+            return spaceOnly;
+        }
+
+        return spaceOnly with
+        {
+            MaxSteps = Lower(defaults.MaxSteps, spaceOnly.MaxSteps),
+            MaxTokens = Lower(defaults.MaxTokens, spaceOnly.MaxTokens),
+            MaxDelegations = Lower(defaults.MaxDelegations, spaceOnly.MaxDelegations),
+            CanRemoveUsageLimit = spaceOnly.CanRemoveUsageLimit && defaults.MaxTokens is null,
+        };
+    }
+
+    /// <summary>
+    /// What one run in the space may use before the space's bot defaults narrow it: the ceiling a bot default is
+    /// checked against when it is saved.
+    /// </summary>
+    public RunCeilings RunsBeforeBotDefaults(SpaceSettings space) =>
         new(
             Lower(space.MaxStepsPerRun, Deployment.MaxStepsPerRun),
             Lower(space.MaxTokensPerRun, Deployment.MaxTokensPerRun),

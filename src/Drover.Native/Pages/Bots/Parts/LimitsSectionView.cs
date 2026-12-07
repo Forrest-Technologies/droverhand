@@ -5,6 +5,8 @@ public sealed class LimitsSectionView : EditorPart
 {
     #region Private Fields
 
+    private readonly SpaceDefaultMark defaultMark;
+
     private readonly Field steps;
 
     private readonly Field tokens;
@@ -24,6 +26,8 @@ public sealed class LimitsSectionView : EditorPart
     public LimitsSectionView(BotEditorViewModel editor)
         : base(editor)
     {
+        defaultMark = new SpaceDefaultMark(editor, BotDefaultChoices.Limits);
+        Parts.Add(defaultMark);
         steps = DraftField(LimitsSectionFields.StepsLabel, (draft, value) => draft.MaxSteps = value);
         tokens = DraftField(LimitsSectionFields.TokensLabel, (draft, value) => draft.MaxTokens = value);
         delegations = DraftField(LimitsSectionFields.DelegationsLabel, (draft, value) => draft.MaxDelegations = value);
@@ -55,6 +59,7 @@ public sealed class LimitsSectionView : EditorPart
 
     protected override void Update()
     {
+        defaultMark.Show(Editor.FollowsDefault(BotDefaultChoices.Limits));
         var options = Editor.RunLimitOptions;
         (steps.Placeholder, steps.Hint) = (LimitsSectionFields.StepsPlaceholder(options), LimitsSectionFields.StepsHint(options));
         (tokens.Placeholder, tokens.Hint) = (LimitsSectionFields.Placeholder(options?.MaxTokens), LimitsSectionFields.TokensHint(options));

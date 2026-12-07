@@ -1446,7 +1446,7 @@ public sealed class SandboxBroker(
         DateTimeOffset createdAt)
     {
         var bots = services.GetRequiredService<BotRepository>();
-        await bots.LockTree(CancellationToken.None);
+        await services.GetRequiredService<BotService>().LockSpaceAndTree(CancellationToken.None);
         var bot = await bots.FindBot(person.BotId, CancellationToken.None);
         var owner = bot?.Id == target.Owner.Id ? bot : await bots.FindBot(target.Owner.Id, CancellationToken.None);
 

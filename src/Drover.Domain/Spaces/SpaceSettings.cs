@@ -78,5 +78,8 @@ public sealed record SpaceSettings
     /// <summary>True keeps every bot at least as careful as <see cref="ApprovalLevel"/>: a bot's own level may only be stricter.</summary>
     public bool ApprovalLevelLocked { get; init; }
 
+    /// <summary>What a new bot of the space starts with, and which of those a bot may loosen.</summary>
+    public BotDefaults BotDefaults { get; init; } = new();
+
     #endregion
 }

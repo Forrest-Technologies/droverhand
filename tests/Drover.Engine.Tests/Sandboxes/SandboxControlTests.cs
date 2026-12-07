@@ -3019,6 +3019,43 @@ public sealed class SandboxControlTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_reset_makes_the_replacement_before_waiting_for_the_space_lock_to_swap_it()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await ControlWorld(provider);
+        var control = Control(world);
+        await control.Run(world.SpaceId, world.UserId, world.BotId, "true", RunWorld.Token);
+        var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = world.Transact(async services =>
+        {
+            await services.GetRequiredService<AccountRepository>().GetSpaceForUpdate(world.SpaceId, RunWorld.Token);
+            locked.SetResult();
+            await release.Task.WaitAsync(RunWorld.Token);
+            // A reset waiting on the space row must not hold the tree lock.
+            await services.GetRequiredService<BotRepository>().LockTree(RunWorld.Token);
+            return true;
+        });
+        await locked.Task.WaitAsync(RunWorld.Token);
+        var reset = control.Rebuild(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
+
+        try
+        {
+            await world.WaitForALockWait();
+            provider.Created.Should().Be(2);
+            reset.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            release.TrySetResult();
+            await holder;
+            await reset;
+        }
+
+        (await reset).Refusal.Should().Be(SandboxControlRefusal.None);
+    }
+
+    [Fact]
     public async Task A_reset_overtaken_by_a_desktop_change_destroys_what_it_made()
     {
         var provider = DesktopProvider();
