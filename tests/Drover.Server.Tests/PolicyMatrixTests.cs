@@ -537,12 +537,20 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
         offered.DesktopAllowed.Should().Be(Setting(nameof(DeploymentPolicy.AllowDesktopSandboxes)) == "true");
         open.StatusCode.Should().Be(offered.OpenNetworkAllowed ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
         desktop.StatusCode.Should().Be(offered.DesktopAllowed ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
-        tooManyTokens.StatusCode.Should().Be(tokens is int.MaxValue ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
+        tooManyTokens.StatusCode.Should().Be(
+            tokens is int.MaxValue ? HttpStatusCode.OK : HttpStatusCode.BadRequest,
+            "no default may pass the deployment's token ceiling");
         tooManySteps.StatusCode.Should().Be(steps is int.MaxValue ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
 
         await using var scope = Services.CreateAsyncScope();
         var policies = scope.ServiceProvider.GetRequiredService<PolicyService>();
         var unlocked = policies.Runs(new SpaceSettings());
+
+        var blankLocked = new SpaceSettings { BotDefaults = new BotDefaults { LimitsChangeable = false } };
+        policies.Runs(blankLocked).MaxTokens.Should().Be(tokens, "a blank lock inherits the deployment's token limit");
+        policies.Runs(blankLocked with { MaxTokensPerRun = 500 }).MaxTokens.Should().Be(500,
+            "a blank lock inherits the space's token limit when it is stricter");
+
         policies.Runs(new SpaceSettings { BotDefaults = new BotDefaults { MaxSteps = int.MaxValue, MaxTokens = int.MaxValue, LimitsChangeable = false } })
             .Should().Be(unlocked, "a locked default never raises a ceiling");
         policies.Runs(new SpaceSettings { BotDefaults = new BotDefaults { MaxSteps = 3, MaxTokens = 1000, MaxDelegations = 0 } })

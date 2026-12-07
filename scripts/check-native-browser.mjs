@@ -46,6 +46,15 @@ const server = http.createServer(async (request, response) => {
         response.on('close', () => streams.delete(response));
         return;
     }
+    if (pathname === `/api/spaces/${spaceId}/files/${sampleAudio.id}`) {
+        const download = new URL(request.url, 'http://localhost').searchParams.get('download') === 'true';
+        response.writeHead(200, {
+            'Content-Type': download ? 'application/octet-stream' : 'audio/mpeg',
+            'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${sampleAudio.name}"`,
+            'Content-Length': sampleAudioBytes.length,
+        }).end(sampleAudioBytes);
+        return;
+    }
     const relative = pathname.replace(/^\//, '');
     let file = path.resolve(webRoot, relative);
     response.setHeader('Content-Security-Policy', policy);
@@ -300,9 +309,16 @@ const catalogOf = id => conversationModels.filter(model => model.connectionId ==
     price: { inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: null, currency: 'USD' },
     privacyMode: null, traits: [], state: 'available', lastSeenAt: '2026-11-18T00:00:00Z',
 }));
-const thread = { id: '0196f1a0-0000-7000-8000-000000000005', botId, lastActivityAt: '2026-11-18T00:00:00Z', isMain: true };
+// The sample conversation's last run finished in nine seconds, so its time stands in the bar under the composer.
+const thread = {
+    id: '0196f1a0-0000-7000-8000-000000000005', botId, lastActivityAt: '2026-11-18T00:00:00Z', isMain: true,
+    lastRunTiming: {
+        runId: '0196f1a0-0000-7000-8000-0000000000a9', status: 'completed',
+        startedAt: '2026-11-17T23:59:51Z', finishedAt: '2026-11-18T00:00:00Z',
+    },
+};
 const sideLinkThread = {
-    ...thread, id: '0196f1a0-0000-7000-8000-000000000098', isMain: false, title: 'Sample side chat',
+    ...thread, id: '0196f1a0-0000-7000-8000-000000000098', isMain: false, title: 'Sample side chat', lastRunTiming: null,
 };
 const olderSideChat = {
     ...sideLinkThread, id: '0196f1a0-0000-7000-8000-000000000097',
@@ -389,6 +405,19 @@ const panelFile = {
     id: '0196f1a0-0000-7000-8000-000000000008', name: 'sample-panel.png',
     contentType: 'image/png', kind: 'image', size: 80, width: 16, height: 16,
 };
+const sampleAudio = {
+    id: '0196f1a0-0000-7000-8000-0000000000a9', name: 'sample-tone.mp3',
+    contentType: 'audio/mpeg', kind: 'other', size: 432,
+};
+// A short, generated 440 Hz tone with no metadata, encoded as MP3.
+const sampleAudioBytes = Buffer.from([
+    '/+MYxAAK+I7FuUMAAqoFKLbQHd3d3P4iIifu7u//1wMDA3NQQOIg+D78EHXf4Y4DfpDHLv5zp93SJoc4WcQ3/GVEJRyhC3+D',
+    '/+MYxA8QmUKQAZRQAG8H6ge5ABlxEnAPiYDmR1gd6mHvgGgCQCorCKC6//IR6KpEPh8ab//5CgNCUJA1/4lOg1W0AAWyC2TV',
+    '/+MYxAcNwJ5yWdUAAvb//UZEWNiHBdIGzQGARIBhnpAY6EABwiDIw7ybIiXTnW/0f7f9///t+/1f//+v6QaAAAcIXfYf6vt/',
+    '/+MYxAsPAKJbGVYAAJcEJBsiFwuECABYGDEI4GFsWoGg1ZYGYgFgowN7hZsQjG2soen/fuof/T93/9P/++v/QTd/8wWeJu4I',
+    '/+MYxAoOcSKwAZNQANJJ0AOJCoYDjA1PGY/f4bCwRjUfmf/+XMJBYCf+SPgRB//8CIPgRDf/96L0X///oQWqD+Uv5jGoZ5Sl',
+    '/+MYxAsM8KKUUcUIAC6CQeFlAUARZQ6UYDQcLPKgrDUGj2VBXiI8qVBXiI9rBXlj3DXU/kupTEFNRTQuMFVVVVVVVVVVVVVV',
+].join(''), 'base64');
 const oldPanelFile = {
     id: '0196f1a0-0000-7000-8000-000000000018', name: 'sample-older-panel.png',
     contentType: 'image/png', kind: 'image', size: 80,
@@ -423,6 +452,7 @@ messages[0].parts.push({ kind: 'file', fileId: sampleFile.id, file: sampleFile }
 messages[0].parts.push(...concurrentPictures.map(file => ({ kind: 'file', fileId: file.id, file })));
 messages[0].parts.push({ kind: 'file', fileId: retryPicture.id, file: retryPicture });
 messages[0].parts.push({ kind: 'file', fileId: exhaustedPicture.id, file: exhaustedPicture });
+messages[0].parts.push({ kind: 'file', fileId: sampleAudio.id, file: sampleAudio });
 messages[0].parts.push({ kind: 'file', fileId: oldPanelFile.id, file: oldPanelFile });
 const searchTopMessageId = '0196f1a0-0000-7000-8000-000000000101';
 const searchBottomMessageId = '0196f1a0-0000-7000-8000-000000000125';
@@ -674,7 +704,11 @@ board.figures = [
     { value: '1,240', label: 'Orders', state: 'ok' }, { value: 'USD 18,300', label: 'Takings' },
     { value: '37', label: 'Returns' }, { value: '4', label: 'Late parcels', state: 'attention' },
 ];
-board.states = [{ label: 'Payments', state: 'ok' }];
+board.states = [
+    { label: 'Payments', state: 'ok' },
+    { label: 'Sample international shipping backlog', state: 'attention' },
+    { label: 'Sample warehouse inventory count', state: 'failed' },
+];
 board.rows = [{ label: 'Top product', value: 'Blue mug', link: 'https://shop.example/' }];
 boardResult.result = JSON.stringify(board);
 const unknownCard = JSON.stringify({ kind: 'future', title: 'Sample newer card', fallback: 'Read this fallback.' });
@@ -1434,6 +1468,10 @@ try {
                     } else {
                         body = { refusal: attempt === 4 ? 1 : attempt === 6 ? 2 : 0 };
                     }
+                }
+                else if (address === `/api/spaces/${spaceId}/files/${sampleAudio.id}`) {
+                    await route.fallback();
+                    return;
                 }
                 else if (address.endsWith(`/files/${panelFile.id}/native-preview`)) {
                     body = { image: samplePng };
@@ -2651,6 +2689,8 @@ try {
                     await waitForShown(page, `You chose ${pickerCard.choices[1]}.`);
                 }
                 if (name === 'conversation') {
+                    await page.screenshot({ path: path.join(pictures, `finished-run-time-${width}-${theme}.png`) });
+                    await checkFinishedRunTime(page);
                     await checkComposerBounds(page, width);
                     await checkPastedAndDroppedFiles(page, uploadedFiles, width, theme);
                     await checkStopBounds(page, width);
@@ -2659,6 +2699,7 @@ try {
                     await checkApprovalKeepsPosition(page, width, theme);
                 }
                 if (name === 'conversation') {
+                    await checkMediaDialog(page, width, theme);
                     const preview = page.getByRole('button', { name: 'Preview sample-preview.md', exact: true });
                     const closePreview = page.getByRole('button', { name: 'Close preview of sample-preview.md' });
                     const download = page.getByRole('link', { name: 'Download sample-preview.md' });
@@ -2722,6 +2763,7 @@ try {
                     await openBeside(page, 'Files');
                     const panel = page.getByRole('region', { name: 'Files exchanged with Sample bot', exact: true });
                     await checkSingleInlinePicture(panel, panelFile);
+                    await checkPictureDialog(page, panel, panelFile);
                     const panelPicturePath = `/api/spaces/${spaceId}/files/${panelFile.id}/native-preview`;
                     assert.equal(previewRequestCount(panelPicturePath), 1, 'The Files panel reads its inline picture once.');
 
@@ -3249,6 +3291,16 @@ async function composerRingCheck(page) {
     return { settled, close: () => reader.close() };
 }
 
+// A finished run takes no row above the composer. Its time is in the bar under it, said in words to a screen reader.
+async function checkFinishedRunTime(page) {
+    const took = page.locator('[xamlautomationid="ConversationRunTime"]');
+    await took.and(page.locator('[aria-label="completed, took 9 seconds"]')).waitFor({ state: 'attached', timeout: 10000 });
+    const box = await took.boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, 'The run time is drawn in the bar.');
+    assert.equal(await page.locator('[xamlautomationid="LiveStrip"]').isVisible(), false,
+        'A finished run leaves no strip above the composer.');
+}
+
 async function checkComposerBounds(page, width) {
     const field = page.getByRole('textbox', { name: 'Message to Sample bot', exact: true });
     const buttons = ['More options', 'Send'];
@@ -3271,10 +3323,17 @@ async function checkComposerBounds(page, width) {
             const [moreBounds, sendBounds] = await Promise.all([
                 more.boundingBox(), page.getByRole('button', { name: 'Send', exact: true }).boundingBox(),
             ]);
-            assert.ok(before.width >= width * 0.75, 'The phone composer gives most of the width to its text field.');
-            assert.ok(moreBounds && sendBounds && moreBounds.y >= before.y + before.height - 2
-                && Math.abs(moreBounds.y + moreBounds.height - sendBounds.y - sendBounds.height) < 2,
-                'The phone composer keeps its controls in one row below the field.');
+            assert.ok(before && moreBounds && sendBounds, 'The phone composer field and buttons are drawn.');
+            const spaceBefore = before.x - (moreBounds.x + moreBounds.width);
+            const spaceAfter = sendBounds.x - (before.x + before.width);
+            assert.ok(spaceBefore >= -1 && spaceAfter >= -1
+                && before.width >= (before.width + spaceBefore + spaceAfter) * 0.9,
+                'The phone composer gives the text field the available width between its buttons.');
+            const moreBottom = moreBounds.y + moreBounds.height;
+            const sendBottom = sendBounds.y + sendBounds.height;
+            assert.ok(Math.abs(moreBottom - sendBottom) < 2
+                && moreBottom > before.y && moreBounds.y < before.y + before.height,
+                'The phone composer keeps its buttons alongside the multiline field.');
         }
         await more.press('Enter');
         await attach.waitFor({ state: 'visible', timeout: 5000 });
@@ -4204,6 +4263,45 @@ async function waitForPreviewLoaded(page) {
     await shown(page, 'Loading preview.').waitFor({ state: 'detached', timeout: 10000 });
 }
 
+async function checkMediaDialog(page, width, theme) {
+    const address = page.url();
+    const play = page.getByRole('button', { name: `Play ${sampleAudio.name}`, exact: true });
+    await play.waitFor({ state: 'attached' });
+    await play.press('Enter');
+    const player = page.locator(`audio[aria-label="Player for ${sampleAudio.name}"]`);
+    await player.waitFor({ state: 'visible' });
+    await page.waitForFunction(name => {
+        const audio = document.querySelector(`audio[aria-label="Player for ${name}"]`);
+        return audio?.readyState >= HTMLMediaElement.HAVE_METADATA && audio.duration > 0;
+    }, sampleAudio.name);
+    assert.equal(await player.evaluate(audio => audio.paused), true, 'Playback waits for the person to press Play.');
+    await player.evaluate(audio => audio.play());
+    await page.waitForFunction(name =>
+        document.querySelector(`audio[aria-label="Player for ${name}"]`).currentTime > 0, sampleAudio.name);
+    assert.equal(page.url(), address);
+    const saved = page.waitForEvent('download');
+    await page.getByRole('button', { name: `Download ${sampleAudio.name}`, exact: true }).press('Enter');
+    const download = await saved;
+    assert.equal(download.suggestedFilename(), sampleAudio.name);
+    assert.deepEqual(await fs.readFile(await download.path()), sampleAudioBytes);
+    await page.screenshot({ path: path.join(pictures, `media-player-${width}-${theme}.png`) });
+    await page.keyboard.press('Escape');
+    await player.waitFor({ state: 'detached' });
+    assert.equal(page.url(), address);
+}
+
+async function checkPictureDialog(page, surface, file) {
+    const address = page.url();
+    const opener = surface.getByRole('button', { name: `View ${file.name}`, exact: true });
+    // Use the button coordinates. Uno's canvas receives the pointer event above its semantic button.
+    await opener.click({ force: true });
+    const download = page.getByRole('button', { name: `Download ${file.name}`, exact: true });
+    await download.waitFor({ state: 'attached' });
+    await page.keyboard.press('Escape');
+    await download.waitFor({ state: 'detached' });
+    assert.equal(page.url(), address);
+}
+
 async function checkSingleInlinePicture(surface, file) {
     const image = surface.getByRole('img', { name: file.name, exact: true });
     await image.waitFor({ state: 'attached', timeout: 10000 });
@@ -4549,7 +4647,11 @@ async function checkCardDisplay(page, name, width, theme) {
         await waitForShown(page, 'Checklist item 25');
         assert.equal(await page.getByText('Checklist item 1', { exact: true }).count(), 0);
     } else if (name === 'conversation-board') {
-        await waitForShown(page, 'Needs attention');
+        await page.getByRole('group', { name: 'Late parcels: 4, Needs attention', exact: true })
+            .getByText('Needs attention', { exact: true }).waitFor({ state: 'attached' });
+        await waitForShown(page, 'Sample international shipping backlog');
+        await waitForShown(page, 'Sample warehouse inventory count');
+        await waitForShown(page, 'Failed');
         await page.getByRole('link', { name: 'Top product, shop.example', exact: true }).waitFor({ state: 'attached' });
         await waitForShown(page, '(shop.example)');
     } else {

@@ -24,7 +24,7 @@ DroverHand does this the way the framework intends: by implementing its storage 
 | Conversation content is stored in DroverHand's own `messages` schema. | It is the product's data and must outlive any framework version. |
 | Framework session state and workflow checkpoints are stored as opaque JSON with the framework version beside them. | They are working state, not records. If a new framework version cannot read an old blob, DroverHand discards it and rebuilds from `messages`. An in-flight run restarts its current step. |
 
-The engine still talks to the framework through one small interface, `IAgentRuntime`, so the run engine can be tested without a model. That interface is now a seam for testing, not a hedge against the framework.
+The engine talks to the built-in framework through `IAgentRuntime`, which also lets the run engine be tested without a model. The current server registers one runtime. [ADR 0037](../adr/0037-external-agent-runtime-boundaries.md) defines the boundary for adding a second: pin the choice for the run, keep tools behind the governor, and hold conversation content in DroverHand. The built-in runtime keeps its existing session and recovery behavior.
 
 ## Adoption map
 

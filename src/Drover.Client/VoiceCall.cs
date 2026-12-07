@@ -20,8 +20,11 @@ public sealed record VoiceCallBotSaid(string Text) : VoiceCallEvent;
 /// <summary>A piece of the bot's voice: 16-bit little-endian samples, one channel, 24,000 a second.</summary>
 public sealed record VoiceCallAudio(ReadOnlyMemory<byte> Samples) : VoiceCallEvent;
 
-/// <summary>A live avatar frame encoded as JPEG.</summary>
-public sealed record VoiceCallAvatarFrame(byte[] Jpeg) : VoiceCallEvent;
+/// <summary>A live avatar frame encoded as JPEG, with its answer and position in that answer's audio when known.</summary>
+public sealed record VoiceCallAvatarFrame(byte[] Jpeg, int? AudioMs, long? Answer) : VoiceCallEvent;
+
+/// <summary>The avatar has stopped producing pictures for now, while its stream and the call stay open.</summary>
+public sealed record VoiceCallAvatarStalled : VoiceCallEvent;
 
 /// <summary>The avatar stream ended while voice can continue.</summary>
 public sealed record VoiceCallAvatarUnavailable : VoiceCallEvent;
@@ -213,7 +216,9 @@ public sealed class VoiceCall(WebSocket socket) : IAsyncDisposable
             VoiceCallMessages.PersonSaid => new VoiceCallPersonSaid(frame.Text ?? string.Empty),
             VoiceCallMessages.BotSaying => new VoiceCallBotSaying(frame.Text ?? string.Empty),
             VoiceCallMessages.BotSaid => new VoiceCallBotSaid(frame.Text ?? string.Empty),
-            VoiceCallMessages.AvatarFrame when frame.Jpeg is { Length: > 0 } jpeg => new VoiceCallAvatarFrame(jpeg),
+            VoiceCallMessages.AvatarFrame when frame.Jpeg is { Length: > 0 } jpeg =>
+                new VoiceCallAvatarFrame(jpeg, frame.AvatarAudioMs, frame.AvatarAnswer),
+            VoiceCallMessages.AvatarStalled => new VoiceCallAvatarStalled(),
             VoiceCallMessages.AvatarUnavailable => new VoiceCallAvatarUnavailable(),
             VoiceCallMessages.Failed => new VoiceCallFailed(frame.Message ?? string.Empty),
             VoiceCallMessages.Ended => new VoiceCallEnded(frame.Reason ?? VoiceCallEndReasons.Server),

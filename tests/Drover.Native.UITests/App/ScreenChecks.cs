@@ -388,14 +388,22 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     /// </summary>
     private async Task ComposerBounds()
     {
-        await Shown("ComposerField");
+        var field = await Shown("ComposerField") as TextBox ?? throw new CheckFailedException("the composer field is missing");
+        Require(field.FontSize == Tokens.Number("DvText14"), "the composer should use the interface body size");
 
         foreach (var width in requiredWidths)
         {
             await AtWidth(width);
             await Press("ComposerMore");
             await AreWhereDrawn($"at {Width():0} px with the options open", "ComposerMore", "ComposerAttach", "ComposerSend");
-            var oneLine = (await Shown("ComposerField")).ActualHeight;
+            var oneLine = field.ActualHeight;
+            if (Targets.IsCoarse && Width() >= 360)
+            {
+                await Type("ComposerField", Message);
+                field.UpdateLayout();
+                Require(field.ActualHeight <= oneLine + 1, "a short draft should fit on one line with unused actions hidden");
+            }
+
             await Type("ComposerField", "one\ntwo\nthree");
             await Until("the field to grow", () => Find("ComposerField") is { } grown && grown.ActualHeight > oneLine + 20 ? grown : null);
             await AreWhereDrawn($"at {Width():0} px with the field three lines tall", "ComposerMore", "ComposerAttach", "ComposerSend");

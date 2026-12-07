@@ -273,10 +273,11 @@ public sealed class Composer : Grid
 
     private void BuildField()
     {
-        var size = Tokens.Number(Targets.IsCoarse ? "DvText16" : "DvText14");
+        var size = Tokens.Number("DvText14");
         var line = size * Tokens.Number("DvLeadingText");
         var block = Tokens.Number("DvSpace2");
-        var inside = new Thickness(Tokens.Number("DvSpace3"), block, Tokens.Number("DvSpace3"), block);
+        var inline = Tokens.Number(Targets.IsCoarse ? "DvSpace2" : "DvSpace3");
+        var inside = new Thickness(inline, block, inline, block);
 
         field.Padding = inside;
         field.FontFamily = Tokens.FontUi;
@@ -414,7 +415,8 @@ public sealed class Composer : Grid
         voiceStatus.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         voiceStatus.Text = recording ? voice.Elapsed : VoiceWords.WritingItDown;
         voiceStatus.FontFamily = recording ? Tokens.FontMono : Tokens.FontUi;
-        voiceStatus.Margin = new(0, 0, 0, (Tokens.Number("DvTargetTouch") - voiceStatus.LineHeight) / 2);
+        var bottomMargin = (Tokens.Number("DvTargetTouch") - voiceStatus.LineHeight) / 2;
+        voiceStatus.Margin = new(voiceStatus.Margin.Left, 0, 0, bottomMargin);
         spoken.Say(listens ? voice.Announcement : null);
     }
 
@@ -443,7 +445,22 @@ public sealed class Composer : Grid
         var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
         var block = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
         column.Padding = new(inline, block, inline, block);
-        row.ColumnSpacing = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
+
+        // Grid column spacing stays even when an action is collapsed. A margin takes space only while its action shows.
+        var spacing = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
+        var compactTouch = phone && Targets.IsCoarse;
+        row.ColumnSpacing = compactTouch ? 0 : spacing;
+        var gap = compactTouch ? spacing : 0;
+        if (gap == more.Margin.Right)
+        {
+            return;
+        }
+
+        more.Margin = new(0, 0, gap, 0);
+        foreach (var action in actions)
+        {
+            action.Margin = new(gap, 0, 0, action.Margin.Bottom);
+        }
     }
 
     private void Paint()

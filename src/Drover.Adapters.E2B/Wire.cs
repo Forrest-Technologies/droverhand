@@ -26,6 +26,8 @@ internal sealed record SandboxReply(
     string? EnvdAccessToken,
     string? EnvdVersion);
 
+internal sealed record ConnectReply(SandboxReply Sandbox, bool WasPaused);
+
 /// <summary>GET /sandboxes/{id} (SandboxDetail). The times are read with <see cref="ProtoTime"/>.</summary>
 internal sealed record SandboxDetailReply(
     [property: JsonPropertyName("sandboxID")] string SandboxId,

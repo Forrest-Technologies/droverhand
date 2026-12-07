@@ -528,6 +528,8 @@ The return is a loopback address on the machine with the browser, so the browser
 
 Not confirmed by any working source, and left to the owner's `Live` test (`AnthropicPlanLiveTests`): whether the provider accepts a `state` that is not the verifier, whether its model list answers a plan token, and whether it serves tool names of DroverHand's own spelling.
 
+The Claude plan card distinguishes catalog access from a successful reply. A person can start sign-in again from the existing connection without signing out first. A model call that gets HTTP 401 can renew an expiring sign-in and retry once before any output has reached the engine. A 400 or 403 does not trigger renewal or change who pays for the call. A recognized rejection and an Anthropic request ID, when present, appear in the run's error details.
+
 ### Poe sign-in
 
 `PoeSignIn` and `PoeProvider` (`Drover.Adapters.OpenAICompatible`), kind `poe_signin`, on the flow the provider documents for any app that registers (https://creator.poe.com/docs/external-applications/sign-in-with-poe, read 2026-12-01). No client id is shipped. The operator registers an app at https://poe.com/api/clients and sets `ClientId`. It is not a personal plan (`IsPersonalPlan` is false), so the hosted preset keeps it on. A pasted key for the same service stays available beside this kind.

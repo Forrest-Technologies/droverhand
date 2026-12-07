@@ -86,6 +86,7 @@ builder.Services.AddHostedService<MigrationStartupCheck>();
 builder.Services.AddHostedService<SandboxHoldsRelease>();
 
 var app = builder.Build();
+_ = app.Services.GetRequiredService<AgentRuntimeCatalog>();
 try
 {
     fileStore.CheckWritable();
@@ -113,6 +114,7 @@ api.MapAccountEndpoints();
 api.MapNativeSessionEndpoints(app);
 api.MapRegistrationEndpoints();
 api.MapPolicyEndpoints();
+api.MapAgentRuntimeEndpoints();
 api.MapModelProviderKindEndpoints();
 api.MapTimeZones();
 api.MapSpaceEndpoints();

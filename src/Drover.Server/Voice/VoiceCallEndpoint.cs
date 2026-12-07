@@ -37,6 +37,9 @@ public static class VoiceCallEndpoint
                 || (publicAddress is not null && SameOrigin(from, publicAddress)));
     }
 
+    internal static AvatarVideoLimits SelectAvatarVideoLimits(string? requested) =>
+        requested is "narrow" ? AvatarVideoLimits.Narrow : AvatarVideoLimits.Default;
+
     #endregion
 
     #region Endpoints
@@ -59,7 +62,13 @@ public static class VoiceCallEndpoint
         }
 
         var access = context.GetSpaceAccess();
-        var prepared = await voice.PrepareCall(access.SpaceId, access.UserId, threadId, context.RequestAborted);
+        var videoAtStart = context.Request.Query["avatar"] == "1";
+        var prepared = await voice.PrepareCall(
+            access.SpaceId,
+            access.UserId,
+            threadId,
+            videoAtStart,
+            context.RequestAborted);
 
         if (prepared.Value is not { } plan)
         {
@@ -91,7 +100,10 @@ public static class VoiceCallEndpoint
             using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping, guard.Ended);
             var call = new VoiceCallSession(plan, session, socket, voice, time, loggers.CreateLogger(typeof(VoiceCallEndpoint)));
             var avatarLog = loggers.CreateLogger<CallAvatars>();
-            call.UseAvatar(() => avatars.ForCall(plan, avatarLog), startOn: context.Request.Query["avatar"] == "1");
+            var videoLimits = SelectAvatarVideoLimits(context.Request.Query["video"].ToString());
+            call.UseAvatar(
+                () => avatars.ForCall(plan, avatarLog, videoLimits),
+                startOn: videoAtStart);
 
             await call.Run(lifetime.ApplicationStopping, ending.Token);
         }

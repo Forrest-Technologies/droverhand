@@ -756,6 +756,43 @@ public sealed class CrewToolsTests(PostgresServer postgres)
         (await ReadBot(world, scoutId)).SandboxPolicy.Should().Be(SandboxPolicy.None);
     }
 
+    [Theory]
+    [InlineData(SandboxPolicy.Subtree, NetworkAccess.Off, false, "shared more widely")]
+    [InlineData(SandboxPolicy.Private, NetworkAccess.Open, false, "network access")]
+    [InlineData(SandboxPolicy.Private, NetworkAccess.Off, true, "screen")]
+    public async Task A_bot_cannot_edit_a_sandbox_above_its_own_ceiling(
+        SandboxPolicy policy, NetworkAccess network, bool desktop, string refusal)
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel(), everyHost: services =>
+        {
+            services.AddSingleton<ISandboxProvider>(new FakeSandboxProvider());
+            services.AddSandboxTools();
+        });
+        await SetMaker(world, memory: false, SandboxPolicy.Private, NetworkAccess.Off, desktop: false, maxSteps: null);
+        var targetId = await world.NewBotBeneath(world.BotId, "Scout", "Finds sources.");
+
+        var result = await world.Transact(async services =>
+        {
+            var service = services.GetRequiredService<BotService>();
+            var view = await service.FindBotView(targetId, RunWorld.Token);
+            view.Should().NotBeNull();
+            var edit = BotEdit.Keeping(view!) with
+            {
+                SandboxPolicy = policy,
+                SandboxSettings = new() { Network = network, Desktop = desktop },
+            };
+
+            return await service.Update(targetId, edit, AuditActor.BotFor(world.BotId, world.UserId), RunWorld.Token);
+        });
+
+        result.Problem.Should().Contain(refusal);
+        result.Bot.Should().BeNull();
+        var stored = await ReadBot(world, targetId);
+        stored.SandboxPolicy.Should().Be(SandboxPolicy.None);
+        stored.SandboxSettings.Network.Should().Be(NetworkAccess.Off);
+        stored.SandboxSettings.Desktop.Should().BeFalse();
+    }
+
     [Fact]
     public async Task CrewChange_refuses_gated_tools_and_applies_non_gated_changes()
     {

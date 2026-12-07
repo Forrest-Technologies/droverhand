@@ -7,4 +7,5 @@ namespace Drover.Presentation.Platform;
 /// </summary>
 public sealed record CallConnection(
     Func<Uri, CancellationToken, Task<WebSocket>>? Connect,
-    Func<bool>? ShowLiveAvatar = null);
+    Func<bool>? ShowLiveAvatar = null,
+    Func<bool>? UseNarrowAvatarVideo = null);

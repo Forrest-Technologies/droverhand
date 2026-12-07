@@ -587,8 +587,9 @@ public sealed class MessageList : Grid
 
     private void ShowLive(MessageListViewModel list)
     {
+        // The strip has a row of its own only while a run works. A finished run's time is in the bar under the composer.
         live.Work = list.Live;
-        liveEdge.Visibility = Shown(list.Live.Shown);
+        liveEdge.Visibility = Shown(list.Live is { Shown: true, EndedAt: null });
     }
 
     private void ShowFailure(MessageListViewModel list)

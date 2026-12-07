@@ -738,6 +738,12 @@ public sealed class ModelConnectionsPage : Screen
             }
         }
 
+        if (connection.SignIn is { Status: Drover.Contracts.Models.ModelSignInStatuses.Active }
+            && model.SignInKindOf(connection) is not null && !model.IsOff(connection))
+        {
+            menu.Items.Add(PageParts.MenuEntry("Sign in again", () => Run(() => model.SignInAgain(connection, ModelSignInPanel.OpenApprovalPage)), enabled));
+        }
+
         // Rare, so it is a text item here: it removes the caller's own sign-in and asks nothing.
         if (connection.SignIn is { Status: not Drover.Contracts.Models.ModelSignInStatuses.None })
         {

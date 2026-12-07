@@ -8,11 +8,15 @@ public sealed class SimliProvider(IHttpClientFactory clients, ILogger<SimliProvi
     public const string HttpClientName = "SimliAvatar";
 
     public async Task<ILiveAvatar> Open(
-        string key, Guid face, Func<IPAddress, bool> allowMediaAddress, CancellationToken cancellationToken)
+        string key,
+        Guid face,
+        Func<IPAddress, bool> allowMediaAddress,
+        CancellationToken cancellationToken,
+        AvatarVideoLimits? limits = null)
     {
         using var api = new SimliRestClient(httpClient: clients.CreateClient(HttpClientName));
         api.AuthorizeUsingApiKeyInHeader(key);
-        return await SimliAvatar.Connect(api, face.ToString(), allowMediaAddress, logger, cancellationToken);
+        return await SimliAvatar.Connect(api, face.ToString(), allowMediaAddress, logger, cancellationToken, limits);
     }
 
     public async Task<(IReadOnlyList<SimliFace> Faces, string? Problem)> ReadFaces(string key, CancellationToken cancellationToken)

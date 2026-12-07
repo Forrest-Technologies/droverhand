@@ -111,15 +111,22 @@ public sealed class LiveStrip : Border
         set
         {
             var stateChanged = value.State != work.State;
+            var endChanged = value.EndedAt != work.EndedAt || value.BeganAt != work.BeganAt;
             work = value;
             Show(stateChanged);
             UpdateClock();
+            if (endChanged)
+            {
+                WorkChanged?.Invoke();
+            }
         }
     }
 
     internal string? StateLabel => stateLabel;
 
     internal event Action? StateLabelChanged;
+
+    internal event Action? WorkChanged;
 
     #endregion
 

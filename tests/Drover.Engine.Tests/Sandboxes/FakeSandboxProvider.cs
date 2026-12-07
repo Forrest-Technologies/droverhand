@@ -200,15 +200,16 @@ public sealed class FakeSandboxProvider : ISandboxProvider
         }
 
         var found = Check(sandbox);
+        var wasPaused = found.State is ProviderSandboxState.Paused;
 
-        if (found.State is ProviderSandboxState.Paused && NewTokenOnResume)
+        if (wasPaused && NewTokenOnResume)
         {
             found.Token = NewToken();
         }
 
         found.State = ProviderSandboxState.Running;
         found.KeptFor = idle;
-        return sandbox with { AccessToken = found.Token };
+        return sandbox with { AccessToken = found.Token, WasPaused = wasPaused };
     }
 
     public Task Destroy(SandboxHandle sandbox, CancellationToken cancellationToken)
@@ -305,7 +306,10 @@ public sealed class FakeSandboxProvider : ISandboxProvider
 
         if (!sandboxes.TryGetValue(sandbox.ProviderSandboxId, out var found) || found.State is ProviderSandboxState.Gone)
         {
-            throw new SandboxProviderException(SandboxFailure.NotFound, "The sandbox does not exist.");
+            throw new SandboxProviderException(SandboxFailure.NotFound, "The sandbox does not exist.")
+            {
+                OperationNotStarted = true,
+            };
         }
 
         if (MetadataMismatch || found.SpaceId != sandbox.SpaceId || found.GroupId != sandbox.SharingGroupId)
@@ -323,7 +327,10 @@ public sealed class FakeSandboxProvider : ISandboxProvider
 
         if (found.State is not ProviderSandboxState.Running)
         {
-            throw new SandboxProviderException(SandboxFailure.NotRunning, "The sandbox is paused.");
+            throw new SandboxProviderException(SandboxFailure.NotRunning, "The sandbox is paused.")
+            {
+                OperationNotStarted = true,
+            };
         }
 
         return found.Token == sandbox.AccessToken

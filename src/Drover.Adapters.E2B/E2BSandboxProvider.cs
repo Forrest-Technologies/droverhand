@@ -26,9 +26,17 @@ public sealed partial class E2BSandboxProvider(
 
     public const string EnvdClientName = "drover-e2b-envd";
 
+    private static readonly Version verifiedEnvdVersion = new(0, 10, 2);
+
     private readonly ControlPlaneClient api = new(httpClients, options.Value, logger);
 
     private readonly EnvdClient envd = new(httpClients, options.Value, time, logger);
+
+    private readonly CheckedRecords checkedRecords = new(time);
+
+    private readonly HashSet<string> warnedDaemonVersions = [];
+
+    private readonly object daemonVersionGate = new();
 
     /// <summary>
     /// A screen whenever a desktop template is configured, and every network setting. Pausing keeps running programs:
@@ -88,59 +96,117 @@ public sealed partial class E2BSandboxProvider(
             throw FailureMapping.Malformed();
         }
 
+        WarnIfDaemonIsOlder(created);
+
         logger.LogInformation("Created sandbox {SandboxId} for sharing group {SharingGroupId}", created.SandboxId, spec.SharingGroupId);
 
         return new SandboxHandle(created.SandboxId, spec.SpaceId, spec.SharingGroupId, created.EnvdAccessToken);
     }
 
-    public async Task<SandboxInfo> Describe(SandboxHandle sandbox, CancellationToken cancellationToken) =>
-        await Find(sandbox, cancellationToken) is { } detail
-            ? new SandboxInfo(
-                StateOf(detail),
+    public async Task<SandboxInfo> Describe(SandboxHandle sandbox, CancellationToken cancellationToken)
+    {
+        return await ForgetWhenFails(sandbox, async () =>
+        {
+            var detail = await Find(sandbox, cancellationToken);
+
+            if (detail is null)
+            {
+                checkedRecords.Forget(sandbox.ProviderSandboxId);
+                return new SandboxInfo(ProviderSandboxState.Gone, new Dictionary<string, string>(), null);
+            }
+
+            var state = StateOf(detail);
+
+            if (state != ProviderSandboxState.Running)
+            {
+                checkedRecords.Forget(sandbox.ProviderSandboxId);
+            }
+
+            return new SandboxInfo(
+                state,
                 detail.Metadata ?? new Dictionary<string, string>(),
-                ProtoTime.Parse(detail.EndAt))
-            : new SandboxInfo(ProviderSandboxState.Gone, new Dictionary<string, string>(), null);
+                ProtoTime.Parse(detail.EndAt));
+        });
+    }
 
     public async Task KeepAlive(SandboxHandle sandbox, TimeSpan idle, CancellationToken cancellationToken)
     {
-        await Check(sandbox, cancellationToken);
-        await api.SetTimeout(sandbox.ProviderSandboxId, Seconds(idle), cancellationToken);
+        await ForgetWhenFails(sandbox, async () =>
+        {
+            await Check(sandbox, cancellationToken);
+            await api.SetTimeout(sandbox.ProviderSandboxId, Seconds(idle), cancellationToken);
+        });
     }
 
     public async Task Pause(SandboxHandle sandbox, CancellationToken cancellationToken)
     {
-        if (StateOf(await Check(sandbox, cancellationToken)) == ProviderSandboxState.Running)
+        try
         {
-            try
+            if ((await Check(sandbox, cancellationToken)).State == ProviderSandboxState.Running)
             {
-                await api.Pause(sandbox.ProviderSandboxId, cancellationToken);
-            }
-            catch (SandboxProviderException failure) when (failure.Failure is SandboxFailure.Conflict)
-            {
-                // A pause that lost a race is a success when the record now says paused.
-                if (StateOf(await Check(sandbox, cancellationToken)) != ProviderSandboxState.Paused)
+                try
                 {
-                    throw;
+                    await api.Pause(sandbox.ProviderSandboxId, cancellationToken);
+                }
+                catch (SandboxProviderException failure) when (failure.Failure is SandboxFailure.Conflict)
+                {
+                    // A pause that lost a race is a success when the record now says paused.
+                    checkedRecords.Forget(sandbox.ProviderSandboxId);
+
+                    if ((await Check(sandbox, cancellationToken)).State != ProviderSandboxState.Paused)
+                    {
+                        throw;
+                    }
                 }
             }
+        }
+        finally
+        {
+            checkedRecords.Forget(sandbox.ProviderSandboxId);
         }
     }
 
     public async Task<SandboxHandle> Resume(SandboxHandle sandbox, TimeSpan idle, CancellationToken cancellationToken)
     {
-        await Check(sandbox, cancellationToken);
+        try
+        {
+            var checkedRecord = await Check(sandbox, cancellationToken);
 
-        var resumed = await api.Connect(sandbox.ProviderSandboxId, Seconds(idle), cancellationToken);
+            var resumed = await api.Connect(sandbox.ProviderSandboxId, Seconds(idle), cancellationToken);
+            WarnIfDaemonIsOlder(resumed.Sandbox);
+            checkedRecords.UpdateState(
+                sandbox,
+                ProviderSandboxState.Running,
+                checkedRecord.InvalidationSequence);
 
-        return string.IsNullOrEmpty(resumed.EnvdAccessToken) ? sandbox : sandbox with { AccessToken = resumed.EnvdAccessToken };
+            return sandbox with
+            {
+                AccessToken = string.IsNullOrEmpty(resumed.Sandbox.EnvdAccessToken)
+                    ? sandbox.AccessToken
+                    : resumed.Sandbox.EnvdAccessToken,
+                WasPaused = resumed.WasPaused,
+            };
+        }
+        catch
+        {
+            checkedRecords.Forget(sandbox.ProviderSandboxId);
+            throw;
+        }
     }
 
     public async Task Destroy(SandboxHandle sandbox, CancellationToken cancellationToken)
     {
-        if (await Find(sandbox, cancellationToken) is not null)
+        try
         {
-            await api.Kill(sandbox.ProviderSandboxId, cancellationToken);
-            logger.LogInformation("Destroyed sandbox {SandboxId}", sandbox.ProviderSandboxId);
+            if (await Find(sandbox, cancellationToken) is not null)
+            {
+                await api.Kill(sandbox.ProviderSandboxId, cancellationToken);
+                logger.LogInformation("Destroyed sandbox {SandboxId}", sandbox.ProviderSandboxId);
+            }
+        }
+        finally
+        {
+            checkedRecords.Forget(sandbox.ProviderSandboxId);
         }
     }
 
@@ -149,40 +215,67 @@ public sealed partial class E2BSandboxProvider(
         CommandRequest command,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await CheckRunning(sandbox, cancellationToken);
+        var completed = false;
 
-        await foreach (var output in envd.Start(sandbox, command, cancellationToken))
+        try
         {
-            yield return output;
+            await CheckRunning(sandbox, cancellationToken);
+
+            await foreach (var output in envd.Start(sandbox, command, cancellationToken))
+            {
+                yield return output;
+            }
+
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                checkedRecords.Forget(sandbox.ProviderSandboxId);
+            }
         }
     }
 
     public async Task<Stream> ReadFile(SandboxHandle sandbox, string path, CancellationToken cancellationToken)
     {
-        await CheckRunning(sandbox, cancellationToken);
-
-        return await envd.ReadFile(sandbox, path, cancellationToken);
+        return await ForgetWhenFails(sandbox, async () =>
+        {
+            await CheckRunning(sandbox, cancellationToken);
+            var stream = await envd.ReadFile(sandbox, path, cancellationToken);
+            return new FailureObservedStream(
+                stream,
+                () => checkedRecords.Forget(sandbox.ProviderSandboxId));
+        });
     }
 
     public async Task WriteFile(SandboxHandle sandbox, string path, Stream content, CancellationToken cancellationToken)
     {
-        await CheckRunning(sandbox, cancellationToken);
-        await envd.WriteFile(sandbox, path, content, cancellationToken);
+        await ForgetWhenFails(sandbox, async () =>
+        {
+            await CheckRunning(sandbox, cancellationToken);
+            await envd.WriteFile(sandbox, path, content, cancellationToken);
+        });
     }
 
     public async Task<IReadOnlyList<SandboxEntry>> ListFiles(SandboxHandle sandbox, string path, CancellationToken cancellationToken)
     {
-        await CheckRunning(sandbox, cancellationToken);
-
-        return await envd.ListDir(sandbox, path, cancellationToken);
+        return await ForgetWhenFails(sandbox, async () =>
+        {
+            await CheckRunning(sandbox, cancellationToken);
+            return await envd.ListDir(sandbox, path, cancellationToken);
+        });
     }
 
     public async Task SetNetworkPolicy(SandboxHandle sandbox, NetworkPolicy policy, CancellationToken cancellationToken)
     {
         var rules = NetworkRules.ForUpdate(policy);
 
-        await Check(sandbox, cancellationToken);
-        await api.UpdateNetwork(sandbox.ProviderSandboxId, rules, cancellationToken);
+        await ForgetWhenFails(sandbox, async () =>
+        {
+            await Check(sandbox, cancellationToken);
+            await api.UpdateNetwork(sandbox.ProviderSandboxId, rules, cancellationToken);
+        });
     }
 
     #endregion
@@ -191,15 +284,30 @@ public sealed partial class E2BSandboxProvider(
 
     private async Task CheckRunning(SandboxHandle sandbox, CancellationToken cancellationToken)
     {
-        if (StateOf(await Check(sandbox, cancellationToken)) != ProviderSandboxState.Running)
+        if ((await Check(sandbox, cancellationToken)).State != ProviderSandboxState.Running)
         {
             throw FailureMapping.Paused();
         }
     }
 
-    private async Task<SandboxDetailReply> Check(SandboxHandle sandbox, CancellationToken cancellationToken) =>
-        await Find(sandbox, cancellationToken)
-        ?? throw FailureMapping.FromStatus((int)HttpStatusCode.NotFound, Plane.ControlPlane);
+    private async Task<CheckedRecords.CheckedRecordLookup> Check(
+        SandboxHandle sandbox,
+        CancellationToken cancellationToken)
+    {
+        var cached = checkedRecords.Get(sandbox);
+
+        if (cached.State is not null)
+        {
+            return cached;
+        }
+
+        var detail = await Find(sandbox, cancellationToken)
+            ?? throw FailureMapping.NotFoundBeforeOperation();
+        var state = StateOf(detail);
+        checkedRecords.Store(sandbox, state, cached.InvalidationSequence);
+
+        return cached with { State = state };
+    }
 
     /// <summary>
     /// The provider's record of the handle's sandbox, or null when it is gone. An id that is not E2B's shape is
@@ -238,6 +346,56 @@ public sealed partial class E2BSandboxProvider(
     #endregion
 
     #region Private Methods
+
+    private async Task ForgetWhenFails(SandboxHandle sandbox, Func<Task> operation)
+    {
+        try
+        {
+            await operation();
+        }
+        catch
+        {
+            checkedRecords.Forget(sandbox.ProviderSandboxId);
+            throw;
+        }
+    }
+
+    private async Task<T> ForgetWhenFails<T>(SandboxHandle sandbox, Func<Task<T>> operation)
+    {
+        try
+        {
+            return await operation();
+        }
+        catch
+        {
+            checkedRecords.Forget(sandbox.ProviderSandboxId);
+            throw;
+        }
+    }
+
+    private void WarnIfDaemonIsOlder(SandboxReply sandbox)
+    {
+        if (sandbox.EnvdVersion is null
+            || !Version.TryParse(sandbox.EnvdVersion, out var version)
+            || version >= verifiedEnvdVersion)
+        {
+            return;
+        }
+
+        lock (daemonVersionGate)
+        {
+            if (!warnedDaemonVersions.Add(sandbox.SandboxId))
+            {
+                return;
+            }
+        }
+
+        logger.LogWarning(
+            "Sandbox {SandboxId} uses daemon {DaemonVersion}, older than verified version {VerifiedVersion}",
+            sandbox.SandboxId,
+            sandbox.EnvdVersion,
+            verifiedEnvdVersion);
+    }
 
     private ProviderSandboxState StateOf(SandboxDetailReply detail)
     {

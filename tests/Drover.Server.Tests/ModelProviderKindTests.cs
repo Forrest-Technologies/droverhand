@@ -68,7 +68,8 @@ public sealed class ModelProviderKindTests(PostgresServer postgres) : ServerTest
             SignInName: "Claude",
             UsagePage: null,
             PersonalPlan: true,
-            SignInReturn: "http://localhost:53692/callback"));
+            SignInReturn: "http://localhost:53692/callback",
+            ChecksCatalogOnly: true));
         kinds.Single(kind => kind.Kind == PoeSignIn.ConnectionKind).Should().BeEquivalentTo(new ModelProviderKindResponse(
             PoeSignIn.ConnectionKind,
             "Poe",

@@ -61,7 +61,8 @@ public static class ModelResponses
             signIn ? descriptor.SignInName ?? descriptor.DisplayName : null,
             signIn ? descriptor.UsagePage?.AbsoluteUri : null,
             signIn && personalPlan,
-            signIn ? descriptor.SignInReturn?.AbsoluteUri : null);
+            signIn ? descriptor.SignInReturn?.AbsoluteUri : null,
+            descriptor.ChecksCatalogOnly);
 
     public static ModelCatalogResponse ToResponse(this ModelCatalogEntry entry)
     {

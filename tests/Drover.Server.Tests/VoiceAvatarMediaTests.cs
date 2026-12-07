@@ -30,7 +30,7 @@ public sealed class VoiceAvatarMediaTests
             await connected.Task.WaitAsync(stopped);
             await show(avatar, stopped);
         }, NullLogger.Instance);
-        var running = call.Run(_ => { }, () => { }, ending.Token);
+        var running = call.Run((_, _) => { }, () => { }, () => { }, ending.Token);
 
         for (var chunk = 0; chunk < 150; chunk++)
         {
@@ -65,7 +65,7 @@ public sealed class VoiceAvatarMediaTests
         ending.CancelAfter(TimeSpan.FromSeconds(10));
         var avatar = new ScriptedAvatar();
         var call = new CallAvatar((show, stopped) => show(avatar, stopped), NullLogger.Instance);
-        var running = call.Run(_ => { }, () => { }, ending.Token);
+        var running = call.Run((_, _) => { }, () => { }, () => { }, ending.Token);
         (await avatar.Next(ending.Token)).Should().Be("speak 3200");
 
         call.Speak(new byte[6]);
@@ -89,7 +89,7 @@ public sealed class VoiceAvatarMediaTests
         var time = new FakeTimeProvider();
         var avatar = new ScriptedAvatar();
         var call = new CallAvatar((show, stopped) => show(avatar, stopped), NullLogger.Instance, time);
-        var running = call.Run(_ => { }, () => { }, ending.Token);
+        var running = call.Run((_, _) => { }, () => { }, () => { }, ending.Token);
         (await avatar.Next(ending.Token)).Should().Be("speak 3200");
 
         // 100 ms of speech, then more while it is still being heard: one answer, nothing cleared.
@@ -107,6 +107,42 @@ public sealed class VoiceAvatarMediaTests
 
         await ending.CancelAsync();
         await running;
+    }
+
+    [Fact]
+    public async Task Pictures_wait_for_the_provider_clear_before_using_the_new_answer_clock()
+    {
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ending.CancelAfter(TimeSpan.FromSeconds(5));
+        var avatar = new ScriptedAvatar();
+        var call = new CallAvatar((show, stopped) => show(avatar, stopped), NullLogger.Instance);
+        var pictures = Channel.CreateUnbounded<(byte[] Jpeg, CallAvatar.SpeechPosition? Timing)>();
+        var running = call.Run((jpeg, timing) => pictures.Writer.TryWrite((jpeg, timing)),
+            () => { }, () => { }, ending.Token);
+
+        try
+        {
+            (await avatar.Next(ending.Token)).Should().Be("speak 3200");
+            avatar.HoldClear();
+            call.Interrupt();
+            (await avatar.Next(ending.Token)).Should().Be("clear");
+            call.Resume();
+            call.Speak(new byte[4800], answer: 2);
+            await avatar.Picture(new LiveAvatarFrame([1], 9000), ending.Token);
+            pictures.Reader.TryRead(out _).Should().BeFalse();
+
+            avatar.ReleaseClear();
+            (await avatar.Next(ending.Token)).Should().Be("speak 3200");
+            await avatar.Picture(new LiveAvatarFrame([2], 18_000), ending.Token);
+            var shown = await pictures.Reader.ReadAsync(ending.Token);
+            shown.Jpeg.Should().Equal(2);
+            shown.Timing.Should().Be(new CallAvatar.SpeechPosition(2, 0));
+        }
+        finally
+        {
+            await ending.CancelAsync();
+            await running;
+        }
     }
 
     #endregion
@@ -134,7 +170,7 @@ public sealed class VoiceAvatarMediaTests
             return Task.CompletedTask;
         }
 
-        public async IAsyncEnumerable<byte[]> Video([EnumeratorCancellation] CancellationToken cancellationToken)
+        public async IAsyncEnumerable<LiveAvatarFrame> Video([EnumeratorCancellation] CancellationToken cancellationToken)
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             yield break;
@@ -151,12 +187,28 @@ public sealed class VoiceAvatarMediaTests
 
         private readonly Channel<string> happened = Channel.CreateUnbounded<string>();
 
+        private readonly Channel<(LiveAvatarFrame Frame, TaskCompletionSource Shown)> pictures =
+            Channel.CreateUnbounded<(LiveAvatarFrame, TaskCompletionSource)>();
+
+        private TaskCompletionSource? clearing;
+
         #endregion
 
         #region Public Methods
 
         public Task<string> Next(CancellationToken cancellationToken) =>
             happened.Reader.ReadAsync(cancellationToken).AsTask();
+
+        public void HoldClear() => clearing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseClear() => clearing?.TrySetResult();
+
+        public async Task Picture(LiveAvatarFrame frame, CancellationToken cancellationToken)
+        {
+            var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await pictures.Writer.WriteAsync((frame, shown), cancellationToken);
+            await shown.Task.WaitAsync(cancellationToken);
+        }
 
         #endregion
 
@@ -165,13 +217,22 @@ public sealed class VoiceAvatarMediaTests
         public Task Speak(ReadOnlyMemory<byte> pcm, CancellationToken cancellationToken) =>
             happened.Writer.WriteAsync($"speak {pcm.Length}", cancellationToken).AsTask();
 
-        public Task Interrupt(CancellationToken cancellationToken) =>
-            happened.Writer.WriteAsync("clear", cancellationToken).AsTask();
-
-        public async IAsyncEnumerable<byte[]> Video([EnumeratorCancellation] CancellationToken cancellationToken)
+        public async Task Interrupt(CancellationToken cancellationToken)
         {
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            yield break;
+            await happened.Writer.WriteAsync("clear", cancellationToken);
+            if (clearing is { } blocked)
+            {
+                await blocked.Task.WaitAsync(cancellationToken);
+            }
+        }
+
+        public async IAsyncEnumerable<LiveAvatarFrame> Video([EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await foreach (var (frame, shown) in pictures.Reader.ReadAllAsync(cancellationToken))
+            {
+                yield return frame;
+                shown.TrySetResult();
+            }
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

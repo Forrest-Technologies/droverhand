@@ -294,7 +294,9 @@ public sealed class SandboxControlService(
                         () => RecordDone(person.Tenant, userId, botId, audit),
                         () => Refusal(person.Tenant, spaceId, userId, botId, cancellationToken),
                         cancellationToken);
-                    return await sandbox.Act(person, action, doing, steps, cancellationToken) is not null
+                    return await sandbox.Act(
+                        person, action, doing, steps, cancellationToken,
+                        services => RequireRole(services, person, cancellationToken), epoch) is not null
                         ? true
                         : throw new BuiltinToolException(NoSandboxYet);
                 },
@@ -339,7 +341,9 @@ public sealed class SandboxControlService(
             new Audit("sandbox.command", null),
             async (sandbox, person) =>
             {
-                var result = await sandbox.Run(person, command, CommandLimit, cancellationToken);
+                var result = await sandbox.Run(
+                    person, command, CommandLimit, cancellationToken,
+                    services => RequireRole(services, person, cancellationToken));
                 return new SandboxCommandResponse(result.ExitCode, result.Stdout, result.Stderr, result.Truncated, result.TimedOut, result.NewSandbox);
             },
             cancellationToken);
@@ -553,7 +557,9 @@ public sealed class SandboxControlService(
     {
         try
         {
-            return await sandbox.Screenshot(person, key.Wake, CancellationToken.None);
+            return await sandbox.Screenshot(
+                person, key.Wake, CancellationToken.None,
+                services => RequireRole(services, person, CancellationToken.None));
         }
         finally
         {

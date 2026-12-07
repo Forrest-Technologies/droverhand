@@ -29,8 +29,12 @@ public sealed class AnthropicPlanWireTests
 
         await provider.CreateChatClient(connection, token, Model, new ModelSettings()).GetResponse(Prompt("Say hello.", "Be brief."), Token);
         await provider.ListModels(connection, token, Token);
-        await provider.TestConnection(connection, token, Token);
+        var check = await provider.TestConnection(connection, token, Token);
 
+        check.Succeeded.Should().BeTrue();
+        check.Message.Should().Contain("model catalog");
+        server.Sent[^1].Method.Should().Be(HttpMethod.Get);
+        server.Sent[^1].RequestUri!.AbsolutePath.Should().Be("/v1/models");
         server.Sent.Should().HaveCount(4);
         server.Sent.Should().OnlyContain(request => request.RequestUri!.Host == "api.anthropic.com");
         server.Sent.Should().OnlyContain(request => request.Headers.Authorization!.Scheme == "Bearer" && request.Headers.Authorization.Parameter == token);

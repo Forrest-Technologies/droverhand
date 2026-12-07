@@ -225,6 +225,35 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
     }
 
     [Fact]
+    public async Task One_save_can_unlock_run_limits_and_lock_memory()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var bot = await CreateBot(client, owner.SpaceId, "Helper");
+        var defaultsRoute = Defaults(owner.SpaceId);
+        var botRoute = $"{Space(owner.SpaceId)}/bots/{bot.Id}/definition";
+        await PutFor<BotDetail>(client, botRoute, Nothing() with
+        {
+            MemorySettings = new MemorySettingsBody(true, "summarization", null, null),
+            RunLimits = new RunLimitsBody(9, null, null),
+        });
+        var lockedLimits = Plain() with { LimitsChangeable = false, MaxSteps = 5 };
+        await PutFor<SpaceBotDefaultsResponse>(client, defaultsRoute, new SetBotDefaultsRequest(lockedLimits));
+
+        var lockedMemory = lockedLimits with { LimitsChangeable = true, MemoryChangeable = false };
+        var preview = await PostOk<BotDefaultsPreview>(client, $"{defaultsRoute}/preview", lockedMemory);
+        preview.Changes.Select(change => change.BotId).Should().Equal(bot.Id);
+
+        await PutFor<SpaceBotDefaultsResponse>(
+            client, defaultsRoute, new SetBotDefaultsRequest(lockedMemory, preview.Fingerprint));
+
+        (await GetFor<SpaceBotDefaultsResponse>(client, defaultsRoute)).Defaults.Should().Be(lockedMemory);
+        var stored = await GetFor<BotDetail>(client, botRoute);
+        stored.MemorySettings.Enabled.Should().BeFalse();
+        stored.RunLimits.MaxSteps.Should().Be(9);
+    }
+
+    [Fact]
     public async Task A_bot_stored_above_a_locked_default_cannot_be_saved_or_duplicated_until_it_is_brought_down()
     {
         var owner = await SeedPerson("owner");

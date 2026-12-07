@@ -17,6 +17,8 @@ public sealed class ConversationStatus : Border
 
     private readonly TextBlock activity = Text();
 
+    private readonly TextBlock took = Text();
+
     private readonly Icon expand = new()
     {
         NameOfIcon = IconName.ChevronDown,
@@ -38,6 +40,8 @@ public sealed class ConversationStatus : Border
 
     private string? liveStateLabel;
 
+    private LiveWork? finishedRun;
+
     #endregion
 
     #region Constructors
@@ -51,6 +55,7 @@ public sealed class ConversationStatus : Border
 
         var chrome = new Grid();
         chrome.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        chrome.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         chrome.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         chrome.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
 
@@ -71,13 +76,18 @@ public sealed class ConversationStatus : Border
 
         current.Margin = Tokens.Space("DvSpace3", "DvSpace1");
         activity.Margin = Tokens.Space("DvSpace2", "DvSpace1");
+        took.Margin = Tokens.Space("DvSpace2", "DvSpace1");
+        took.TextTrimming = TextTrimming.None;
+        AutomationProperties.SetAutomationId(took, "ConversationRunTime");
         Grid.SetColumn(activity, 1);
-        Grid.SetColumn(usageButton, 2);
+        Grid.SetColumn(took, 2);
+        Grid.SetColumn(usageButton, 3);
         usageButton.Padding = new(0);
         usageButton.Content = figures;
         chrome.Children.Add(current);
         chrome.Children.Add(modelButton);
         chrome.Children.Add(activity);
+        chrome.Children.Add(took);
         chrome.Children.Add(usageButton);
         Child = chrome;
 
@@ -109,6 +119,19 @@ public sealed class ConversationStatus : Border
             if (liveStateLabel != value)
             {
                 liveStateLabel = value;
+                Show();
+            }
+        }
+    }
+
+    /// <summary>The last run once it has ended. Its time stands here, so it takes no row above the composer.</summary>
+    internal LiveWork? FinishedRun
+    {
+        set
+        {
+            if (finishedRun != value)
+            {
+                finishedRun = value;
                 Show();
             }
         }
@@ -193,7 +216,8 @@ public sealed class ConversationStatus : Border
         }
 
         var canPick = Picker is not null && composer is not null && ModelPicker.Offers(composer);
-        var visible = model is { Enabled: true } && (state is not null || model.Usage is not null || name is not null || canPick);
+        var visible = model is { Enabled: true }
+            && (state is not null || model.Usage is not null || name is not null || canPick || finishedRun is not null);
 
         Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         modelButton.Visibility = canPick ? Visibility.Visible : Visibility.Collapsed;
@@ -209,11 +233,33 @@ public sealed class ConversationStatus : Border
         activity.Visibility = state is null ? Visibility.Collapsed : Visibility.Visible;
         activity.MaxWidth = Tokens.Number("DvMenuWidth") / 2;
         ToolTipService.SetToolTip(activity, state);
+        ShowTook();
         PaintFigures(parts.Where(part => part.IsNumber), visible ? model?.Usage : null);
         Background = Tokens.Brush(this, "DvBg1");
         BorderBrush = Tokens.Brush(this, "DvLine");
         current.Foreground = Tokens.Brush(this, "DvText2");
         activity.Foreground = Tokens.Brush(this, "DvIon");
+    }
+
+    // A finished run reads as its time alone when it completed, and as its state and time when it did not, so a failure is
+    // never only a number. The accessible name says it in words.
+    private void ShowTook()
+    {
+        var duration = finishedRun is { EndedAt: not null } run ? run.Elapsed(run.EndedAt.Value) : null;
+        took.Visibility = duration is null ? Visibility.Collapsed : Visibility.Visible;
+        if (duration is not { } time || finishedRun is not { } ended)
+        {
+            took.Text = string.Empty;
+            return;
+        }
+
+        var clock = Words.Clock(time);
+        var completed = string.Equals(ended.State, "completed", StringComparison.OrdinalIgnoreCase);
+        took.Text = completed || ended.State is null ? clock : $"{ended.State} {clock}";
+        var words = $"{ended.State ?? "Finished"}, took {Words.Duration(time)}";
+        AutomationProperties.SetName(took, words);
+        ToolTipService.SetToolTip(took, words);
+        took.Foreground = Tokens.Brush(this, "DvText2");
     }
 
     // The button reads as the picker's chip label: the model, then the effort after a dot. The name is the model and the

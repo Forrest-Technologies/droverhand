@@ -2,13 +2,15 @@ namespace Drover.Adapters.LiveAvatars;
 
 /// <summary>
 /// Decodes the provider's H.264 and sends JPEG frames every client can display. The provider's picture is kept at its
-/// own size up to <see cref="Edge"/> pixels, so the call shows the face as sharp as it was rendered.
+/// own size up to the selected edge limit, so the call shows the face as sharply as the client can receive it.
 /// </summary>
-internal sealed class AvatarVideo
+internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null)
 {
     #region Private Fields
 
     private readonly H264Decoder decoder = new([]) { ConcealErrors = true };
+
+    private readonly AvatarVideoLimits limits = selectedLimits ?? AvatarVideoLimits.Default;
 
     private uint? lastFrame;
 
@@ -16,11 +18,9 @@ internal sealed class AvatarVideo
 
     #region Constants
 
-    internal const int Edge = 720;
-
     private const int Quality = 85;
 
-    private const int MinFrameTicks = 3600; // At most 25 frames per second on a 90 kHz RTP clock, smooth enough for lips.
+    private const int RtpTicksPerSecond = 90_000;
 
     private static readonly SKSamplingOptions sampling = new(SKCubicResampler.Mitchell);
 
@@ -28,7 +28,7 @@ internal sealed class AvatarVideo
 
     #region Public Methods
 
-    public async IAsyncEnumerable<byte[]> Read(
+    public async IAsyncEnumerable<LiveAvatarFrame> Read(
         PeerConnection peer, ILogger logger, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var waitingForKeyFrame = true;
@@ -37,11 +37,11 @@ internal sealed class AvatarVideo
         long? lastRequest = null;
         await foreach (var frame in peer.ReceiveVideoAsync(cancellationToken))
         {
-            byte[]? jpeg = null;
+            LiveAvatarFrame? picture = null;
             try
             {
                 // Decode even before an IDR so the decoder can retain separately transmitted parameter sets.
-                jpeg = Decode(frame, out var damaged, show: !waitingForKeyFrame || frame.IsKeyFrame);
+                picture = DecodeFrame(frame, out var damaged, show: !waitingForKeyFrame || frame.IsKeyFrame);
                 waitingForKeyFrame = damaged || (waitingForKeyFrame && !frame.IsKeyFrame);
             }
             catch (Exception error) when (error is InvalidDataException or EndOfStreamException)
@@ -71,15 +71,20 @@ internal sealed class AvatarVideo
                 }
             }
 
-            if (jpeg is not null)
+            if (picture is not null)
             {
                 loggedDecodeFailure = false;
-                yield return jpeg;
+                yield return picture;
             }
         }
     }
 
     internal byte[]? Decode(EncodedVideoFrame packet, out bool damaged, bool show = true)
+    {
+        return DecodeFrame(packet, out damaged, show)?.Jpeg;
+    }
+
+    internal LiveAvatarFrame? DecodeFrame(EncodedVideoFrame packet, out bool damaged, bool show = true)
     {
         if (packet.Codec is not VideoCodec.H264)
         {
@@ -87,7 +92,7 @@ internal sealed class AvatarVideo
         }
 
         damaged = false;
-        byte[]? latest = null;
+        LiveAvatarFrame? latest = null;
         foreach (var frame in decoder.Decode(packet.Payload, packet.Timestamp))
         {
             using (frame)
@@ -99,9 +104,10 @@ internal sealed class AvatarVideo
                 }
 
                 var timestamp = (uint)frame.Pts;
-                if (show && (lastFrame is not { } last || unchecked(timestamp - last) >= MinFrameTicks))
+                var minFrameTicks = (uint)(RtpTicksPerSecond / limits.FramesPerSecond);
+                if (show && (lastFrame is not { } last || unchecked(timestamp - last) >= minFrameTicks))
                 {
-                    latest = Encode(frame);
+                    latest = new(Encode(frame), timestamp);
                     lastFrame = timestamp;
                 }
             }
@@ -114,7 +120,7 @@ internal sealed class AvatarVideo
 
     #region Private Methods
 
-    private static byte[] Encode(VideoFrame frame)
+    private byte[] Encode(VideoFrame frame)
     {
         if (frame.Format is not PixelFormat.Yuv420P)
         {
@@ -123,7 +129,7 @@ internal sealed class AvatarVideo
 
         using var full = new SKBitmap(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
         Convert(frame, full);
-        var scale = Math.Min(1.0, (double)Edge / Math.Max(frame.Width, frame.Height));
+        var scale = Math.Min(1.0, (double)limits.MaxEdge / Math.Max(frame.Width, frame.Height));
         if (scale >= 1.0)
         {
             return Jpeg(full);

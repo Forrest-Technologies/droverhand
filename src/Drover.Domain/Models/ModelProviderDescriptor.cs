@@ -23,6 +23,7 @@ namespace Drover.Domain.Models;
 /// <param name="SignInReturn">For a sign-in kind whose browser comes back to the person's own computer, the loopback
 /// address it comes back to (scheme, host, preferred port and path), so a device that listens listens where the
 /// provider sends it; only the port may vary. Null otherwise.</param>
+/// <param name="ChecksCatalogOnly">True if the connection check can list models without proving replies work.</param>
 public sealed record ModelProviderDescriptor(
     string Kind,
     string DisplayName,
@@ -34,4 +35,5 @@ public sealed record ModelProviderDescriptor(
     IReadOnlyList<ModelProviderPreset>? NamedProviders = null,
     string? SignInName = null,
     Uri? UsagePage = null,
-    Uri? SignInReturn = null);
+    Uri? SignInReturn = null,
+    bool ChecksCatalogOnly = false);
