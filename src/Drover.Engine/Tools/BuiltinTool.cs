@@ -25,10 +25,11 @@ public sealed record BuiltinTool(
     public bool AlwaysAsks { get; init; }
 
     /// <summary>
-    /// A call spends money, such as placing a phone call. A space whose approval level asks only before purchases still
-    /// asks before such a call when the tool is granted Ask.
+    /// Whether a call on this tool granted Ask still needs a person when the approval level asks only before risky
+    /// actions. Every built-in tool states one: <c>BuiltinToolRiskTests</c> fails for a tool left at
+    /// <see cref="ToolRisk.Unstated"/>, which the gate treats as risky.
     /// </summary>
-    public bool SpendsMoney { get; init; }
+    public ToolRisk Risk { get; init; }
 
     /// <summary>
     /// Running a call twice has the same effect as running it once, so a call cut off by a restart may run again,

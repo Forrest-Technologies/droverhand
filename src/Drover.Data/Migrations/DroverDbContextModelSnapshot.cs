@@ -531,7 +531,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("bots", t =>
                     {
-                        t.HasCheckConstraint("ck_bots_approval_level", "approval_level IN ('ask_before_writes', 'ask_before_purchases', 'never_ask')");
+                        t.HasCheckConstraint("ck_bots_approval_level", "approval_level IN ('ask_before_writes', 'ask_before_risky', 'never_ask')");
 
                         t.HasCheckConstraint("ck_bots_depth", "depth >= 0");
 

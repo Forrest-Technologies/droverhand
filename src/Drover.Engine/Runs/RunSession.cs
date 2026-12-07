@@ -33,12 +33,13 @@ public sealed record RunTool(Tool Tool, GrantEffect Effect, string ModelName, Bu
     /// </summary>
     public bool MayRunAgain => IsKnownToOnlyRead || IsDelegation || Builtin is { IsIdempotent: true };
 
-    /// <summary>A built-in tool that runs commands, reads files, or looks at or acts on a screen, on the bot's computer.</summary>
-    public bool UsesComputer => Builtin is not null
-        && (SandboxTools.IsSandboxTool(Builtin.Name) || ComputerTools.IsComputerTool(Builtin.Name));
-
-    /// <summary>A built-in tool marked as one that spends money, such as placing a phone call.</summary>
-    public bool SpendsMoney => Builtin is { SpendsMoney: true };
+    /// <summary>
+    /// Whether a call still needs a person at the middle approval level. A built-in tool states its own; a tool server's
+    /// tool is contained only when it is marked read-only.
+    /// </summary>
+    public ToolRisk Risk => Builtin is not null
+        ? Builtin.Risk
+        : Sensitivity is ToolSensitivity.Read ? ToolRisk.Contained : ToolRisk.Risky;
 }
 
 /// <summary>
@@ -65,9 +66,6 @@ public sealed class RunSession(
     ApprovalLevel approvalLevel = ApprovalLevel.AskBeforeWrites) : IAsyncDisposable
 {
     #region Private Fields
-
-    // The level read when the run was loaded, and again by the gate each time it reads the grant as it stands now.
-    private ApprovalLevel approvalLevel = approvalLevel;
 
     private const int PreviewLength = 500;
 
@@ -507,28 +505,29 @@ public sealed class RunSession(
 
     #region Grants And Taint
 
-    /// <summary>The approval level that decides for this run's bot, as the gate last read it.</summary>
-    public ApprovalLevel ApprovalLevel => approvalLevel;
-
-    /// <summary>The gate read the bot's approval level as it stands now. Every later decision uses it.</summary>
-    public void UseApprovalLevel(ApprovalLevel level) => approvalLevel = level;
+    /// <summary>
+    /// The approval level that decided for this run's bot when the run was loaded, for the tools offered at the start.
+    /// The gate reads the level again at every call and passes it to <see cref="EffectNow"/>; nothing changes this one.
+    /// </summary>
+    public ApprovalLevel LoadedApprovalLevel { get; } = approvalLevel;
 
     /// <summary>
     /// What the bot may do with the tool right now: the grant, except that "allow" on a built-in tool that always asks
-    /// behaves as "ask", so it never runs on allow alone. A grant of "ask" then answers to the bot's approval level
-    /// (<see cref="ApprovalLevels.NeedsPerson"/>): where the level needs no person the call runs as on "allow". A tool
+    /// behaves as "ask", so it never runs on allow alone. A grant of "ask" then answers to <paramref name="level"/>, the
+    /// bot's approval level as the caller read it for this call (<see cref="ApprovalLevels.NeedsPerson"/>): where the
+    /// level needs no person the call runs as on "allow". A tool
     /// that always asks is never loosened, and neither is a tool whose definition waits for review
     /// (<paramref name="reviewed"/> false). What the run read changes nothing here, with one exception: a planning pass
     /// also answers to its person's level (<see cref="InitiativeGate"/>), which depends on what it has read.
     /// </summary>
-    public GrantEffect EffectNow(RunTool tool, GrantEffect granted, bool reviewed = true)
+    public GrantEffect EffectNow(RunTool tool, GrantEffect granted, ApprovalLevel level, bool reviewed = true)
     {
         var effect = granted is GrantEffect.Allow && tool.Builtin is { AlwaysAsks: true } ? GrantEffect.Ask : granted;
 
         if (effect is GrantEffect.Ask
             && reviewed
             && tool.Builtin is not { AlwaysAsks: true }
-            && !ApprovalLevels.NeedsPerson(approvalLevel, tool.Sensitivity, tool.SpendsMoney, tool.UsesComputer))
+            && !ApprovalLevels.NeedsPerson(level, tool.Risk))
         {
             effect = GrantEffect.Allow;
         }
@@ -616,7 +615,7 @@ public sealed class RunSession(
                 tool?.Tool.Name ?? modelName,
                 tool?.Tool.Title ?? tool?.Tool.Name ?? modelName,
                 redactor.Redact(arguments).GetRawText(),
-                (tool is null ? GrantEffect.Deny : EffectNow(tool, tool.Effect)).ToString().ToLowerInvariant()));
+                (tool is null ? GrantEffect.Deny : EffectNow(tool, tool.Effect, LoadedApprovalLevel)).ToString().ToLowerInvariant()));
     }
 
     public async Task StartTool(string callId)

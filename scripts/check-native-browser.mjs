@@ -168,7 +168,7 @@ const spaceInstructions = {
 };
 const outputStyle = { text: 'Sample style: lead with the answer, then the steps.' };
 // The space's approval level, read by the Approvals page and by the bot editor's Tools section.
-const spaceApprovals = { level: 'purchases', locked: false, available: ['writes', 'purchases', 'never'], inForce: 'purchases' };
+const spaceApprovals = { level: 'risky', locked: false, available: ['writes', 'risky', 'never'], inForce: 'risky' };
 const initiativePlan = Array.from({ length: 45 }, (_, index) => ({
     id: `0196f1a0-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
     list: 'goals',
@@ -2221,7 +2221,7 @@ try {
                 }
                 if (name === 'approvals' || name === 'approvals-member') {
                     await page.getByRole('combobox', { name: 'Approvals for all bots', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
-                    await waitForShown(page, 'A tool set to Ask runs without asking, unless it spends money, such as placing a phone call, or uses the bot\'s computer.');
+                    await waitForShown(page, 'A tool set to Ask runs without asking, unless it sends or posts outside the space, costs money, deletes, uses the bot\'s computer, or sets up routines or rules. Routines and delegated work run the rest with nobody present.');
                     if (name === 'approvals') {
                         await page.getByRole('button', { name: 'Save changes', exact: true }).waitFor({ state: 'attached' });
                     } else {

@@ -11,7 +11,7 @@ public static class ApprovalLevels
 
     public const string AskBeforeWritesName = "writes";
 
-    public const string AskBeforePurchasesName = "purchases";
+    public const string AskBeforeRiskyName = "risky";
 
     public const string NeverAskName = "never";
 
@@ -23,7 +23,7 @@ public static class ApprovalLevels
     #region Properties
 
     /// <summary>Every level, strictest first.</summary>
-    public static IReadOnlyList<ApprovalLevel> All { get; } = [ApprovalLevel.AskBeforeWrites, ApprovalLevel.AskBeforePurchases, ApprovalLevel.NeverAsk];
+    public static IReadOnlyList<ApprovalLevel> All { get; } = [ApprovalLevel.AskBeforeWrites, ApprovalLevel.AskBeforeRisky, ApprovalLevel.NeverAsk];
 
     #endregion
 
@@ -31,7 +31,7 @@ public static class ApprovalLevels
 
     public static string Name(ApprovalLevel level) => level switch
     {
-        ApprovalLevel.AskBeforePurchases => AskBeforePurchasesName,
+        ApprovalLevel.AskBeforeRisky => AskBeforeRiskyName,
         ApprovalLevel.NeverAsk => NeverAskName,
         _ => AskBeforeWritesName,
     };
@@ -39,7 +39,7 @@ public static class ApprovalLevels
     public static ApprovalLevel? Parse(string? name) => name switch
     {
         AskBeforeWritesName => ApprovalLevel.AskBeforeWrites,
-        AskBeforePurchasesName => ApprovalLevel.AskBeforePurchases,
+        AskBeforeRiskyName => ApprovalLevel.AskBeforeRisky,
         NeverAskName => ApprovalLevel.NeverAsk,
         _ => null,
     };
@@ -49,12 +49,24 @@ public static class ApprovalLevels
 
     /// <summary>
     /// The level that decides for one bot. The bot's own level when it chose one, else the space's. A bot may always be
-    /// stricter than its space; it may be looser only while the space has not locked its level. Nothing is looser than
-    /// <paramref name="loosestAllowed"/>, the deployment's floor. A value that is not a member counts as the strictest.
+    /// stricter than its space; it may be looser only while the space has not locked its level. It is never looser than
+    /// any of its ancestors (<paramref name="ancestors"/>, each its own level or null for one that follows the space),
+    /// as a grant never is. Nothing is looser than <paramref name="loosestAllowed"/>, the deployment's floor. A value
+    /// that is not a member counts as the strictest.
     /// </summary>
-    public static ApprovalLevel Effective(ApprovalLevel space, bool spaceLocked, ApprovalLevel? bot, ApprovalLevel loosestAllowed)
+    public static ApprovalLevel Effective(
+        ApprovalLevel space,
+        bool spaceLocked,
+        ApprovalLevel? bot,
+        IEnumerable<ApprovalLevel?> ancestors,
+        ApprovalLevel loosestAllowed)
     {
         var chosen = Known(bot ?? space);
+
+        foreach (var ancestor in ancestors)
+        {
+            chosen = Strictest(chosen, Known(ancestor ?? space));
+        }
 
         if (spaceLocked)
         {
@@ -65,14 +77,14 @@ public static class ApprovalLevels
     }
 
     /// <summary>
-    /// True when a call on a tool granted Ask needs a person under <paramref name="level"/>. Critical tools count as
-    /// spending money: that kind is meant for what cannot be taken back.
+    /// True when a call on a tool granted Ask needs a person under <paramref name="level"/>. At the middle level only a
+    /// risky tool does; a tool whose risk is not stated counts as risky.
     /// </summary>
-    public static bool NeedsPerson(ApprovalLevel level, ToolSensitivity sensitivity, bool spendsMoney, bool usesComputer) =>
+    public static bool NeedsPerson(ApprovalLevel level, ToolRisk risk) =>
         Known(level) switch
         {
             ApprovalLevel.NeverAsk => false,
-            ApprovalLevel.AskBeforePurchases => spendsMoney || usesComputer || sensitivity is ToolSensitivity.Critical,
+            ApprovalLevel.AskBeforeRisky => risk is not ToolRisk.Contained,
             _ => true,
         };
 

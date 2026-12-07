@@ -1235,7 +1235,7 @@ public sealed partial class RunExecutor(
         InputSchema = tool.Builtin?.InputSchema ?? tool.Tool.InputSchema,
         DefinitionHash = tool.Tool.DefinitionHash,
         Sensitivity = tool.Sensitivity,
-        RequiresApproval = session.EffectNow(tool, tool.Effect) is GrantEffect.Ask
+        RequiresApproval = session.EffectNow(tool, tool.Effect, session.LoadedApprovalLevel) is GrantEffect.Ask
             || tool.Builtin is { RequiresApprovalForCall: not null }
             || session.RuleAsks(tool)
             || session.JudgedRuleReaches(tool)

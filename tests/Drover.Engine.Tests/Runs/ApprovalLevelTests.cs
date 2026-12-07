@@ -113,38 +113,98 @@ public sealed class ApprovalLevelTests(PostgresServer postgres)
 
     #endregion
 
-    #region Ask Only Before Purchases
+    #region Ask Before Risky Actions
 
     [Fact]
-    public async Task Asking_only_before_purchases_runs_an_ordinary_write()
+    public async Task Asking_before_risky_actions_runs_a_contained_write()
     {
-        await using var world = await Writing();
-        await world.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.AskBeforePurchases });
+        var tools = new TestTools().Add("test.write", ToolSensitivity.Write).Mark("test.write", ToolRisk.Contained);
+        await using var world = await Writing(tools: tools);
+        await world.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.AskBeforeRisky });
         world.StartHost();
 
         await ExpectRan(world);
     }
 
     [Fact]
-    public async Task Asking_only_before_purchases_still_refuses_a_tool_that_spends_money()
+    public async Task Asking_before_risky_actions_still_refuses_a_risky_tool()
     {
-        var tools = new TestTools().Add("test.write", ToolSensitivity.Write).SpendMoney("test.write");
+        var tools = new TestTools().Add("test.write", ToolSensitivity.Write).Mark("test.write", ToolRisk.Risky);
         await using var world = await Writing(tools: tools);
-        await world.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.AskBeforePurchases });
+        await world.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.AskBeforeRisky });
         world.StartHost();
 
         await ExpectRefused(world);
     }
 
     [Fact]
-    public async Task Asking_only_before_purchases_still_refuses_a_critical_tool()
+    public async Task Asking_before_risky_actions_refuses_a_tool_with_no_risk_mark()
     {
-        var tools = new TestTools().Add("test.write", ToolSensitivity.Critical);
-        await using var world = await Writing(tools: tools);
-        await world.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.AskBeforePurchases });
+        await using var world = await Writing();
+        await world.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.AskBeforeRisky });
         world.StartHost();
 
         await ExpectRefused(world);
+    }
+
+    #endregion
+
+    #region The Bot Tree
+
+    [Fact]
+    public async Task A_child_bot_set_to_never_ask_is_held_to_its_parents_stricter_level()
+    {
+        await using var world = await Writing();
+        await world.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.NeverAsk });
+        await SetBotLevel(world, ApprovalLevel.NeverAsk);
+        await PutUnderParent(world, ApprovalLevel.AskBeforeWrites);
+        world.StartHost();
+
+        await ExpectRefused(world);
+    }
+
+    [Fact]
+    public async Task A_child_bot_under_a_parent_that_never_asks_runs_the_tool()
+    {
+        await using var world = await Writing();
+        await world.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.NeverAsk });
+        await PutUnderParent(world, null);
+        world.StartHost();
+
+        await ExpectRan(world);
+    }
+
+    #endregion
+
+    #region Each Call Reads Its Own Level
+
+    [Fact]
+    public async Task A_level_tightened_during_a_run_holds_the_next_call_in_that_run()
+    {
+        RunWorld? running = null;
+        var tools = new TestTools()
+            .Add("test.tighten", ToolSensitivity.Write, async (_, _) =>
+            {
+                await running!.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.AskBeforeWrites });
+                return JsonElement.Parse("""{"ok":true}""");
+            })
+            .Mark("test.tighten", ToolRisk.Contained)
+            .Add("test.write", ToolSensitivity.Write)
+            .Mark("test.write", ToolRisk.Contained);
+        var script = new ScriptedModel([new ToolCallOutput("c1", "test_tighten")], [new ToolCallOutput("c2", "test_write")], [new TextOutput("Done.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        running = world;
+        await world.Grant("test.tighten", GrantEffect.Ask);
+        await world.Grant("test.write", GrantEffect.Ask);
+        await world.SetSpaceSettings(new SpaceSettings { ApprovalLevel = ApprovalLevel.NeverAsk });
+        world.StartHost();
+
+        var runId = await world.Post(await world.NewThread(), "Tighten, then write");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        tools.Count("test.tighten").Should().Be(1);
+        tools.Count("test.write").Should().Be(0, "the level is read again for every call, never kept from an earlier one");
     }
 
     #endregion
@@ -185,6 +245,34 @@ public sealed class ApprovalLevelTests(PostgresServer postgres)
             (await db.Bots.SingleAsync(bot => bot.Id == world.BotId, RunWorld.Token)).ApprovalLevel = level;
             return true;
         });
+
+    /// <summary>
+    /// Makes the run's bot the child of a new bot at <paramref name="parentLevel"/> (null follows the space), holding
+    /// the test tool at Ask so the child's own grant is within its ceiling.
+    /// </summary>
+    private static async Task PutUnderParent(RunWorld world, ApprovalLevel? parentLevel)
+    {
+        var parentId = await world.Read(async db =>
+        {
+            var child = await db.Bots.SingleAsync(bot => bot.Id == world.BotId, RunWorld.Token);
+            var parent = new Bot
+            {
+                Name = "Parent",
+                Handle = "parent",
+                Instructions = "Answer briefly.",
+                ModelConnectionId = child.ModelConnectionId,
+                Model = child.Model,
+                ApprovalLevel = parentLevel,
+            };
+            db.Bots.Add(parent);
+            db.BotAncestors.Add(new BotAncestor { AncestorBotId = parent.Id, DescendantBotId = parent.Id, Distance = 0 });
+            db.BotAncestors.Add(new BotAncestor { AncestorBotId = parent.Id, DescendantBotId = child.Id, Distance = 1 });
+            child.ParentBotId = parent.Id;
+            child.Depth = 1;
+            return parent.Id;
+        });
+        await world.GrantTo(parentId, "test.write", GrantEffect.Ask);
+    }
 
     private static Task<Guid> AddRule(RunWorld world, string name, RuleEffect effect) =>
         world.Read(db =>

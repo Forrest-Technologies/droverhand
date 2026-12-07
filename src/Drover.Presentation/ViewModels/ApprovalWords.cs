@@ -10,7 +10,7 @@ public static class ApprovalWords
 
     public const string Writes = "writes";
 
-    public const string Purchases = "purchases";
+    public const string Risky = "risky";
 
     public const string Never = "never";
 
@@ -22,7 +22,7 @@ public static class ApprovalWords
     #region Properties
 
     /// <summary>Every level, strictest first.</summary>
-    public static IReadOnlyList<string> All { get; } = [Writes, Purchases, Never];
+    public static IReadOnlyList<string> All { get; } = [Writes, Risky, Never];
 
     #endregion
 
@@ -30,17 +30,17 @@ public static class ApprovalWords
 
     public static string Title(string level) => level switch
     {
-        Purchases => "Ask only before purchases and computers",
+        Risky => "Ask before risky actions",
         Never => "Never ask",
         _ => "Ask before anything that writes",
     };
 
     public static string About(string level) => level switch
     {
-        Purchases =>
-            "A tool set to Ask runs without asking, unless it spends money, such as placing a phone call, or uses the bot's computer.",
+        Risky =>
+            "A tool set to Ask runs without asking, unless it sends or posts outside the space, costs money, deletes, uses the bot's computer, or sets up routines or rules. Routines and delegated work run the rest with nobody present.",
         Never =>
-            "A tool set to Ask runs without asking. Rules that block or ask still apply, and making a bot, taking over a screen and typing a secret always ask.",
+            "A tool set to Ask runs without asking, also in routines and delegated work with nobody present. Rules that block or ask still apply, and making a bot, taking over a screen and typing a secret always ask.",
         _ => "A tool set to Ask never runs without a person's approval. Tools that change something start at Ask.",
     };
 

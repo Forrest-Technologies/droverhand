@@ -76,7 +76,7 @@ Notes:
 
 - `status` is `active`, `paused`, or `removed`. A bot is effectively paused when it or any ancestor is paused.
 - `suggest_rules` defaults to on. An owner or an admin turns it off. While it is off, the server does not read a person's message for a rule to offer.
-- `approval_level` is the bot's own approval level (`ask_before_writes`, `ask_before_purchases`, or `never_ask`), or null when it follows its space's ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md#approval-levels)).
+- `approval_level` is the bot's own approval level (`ask_before_writes`, `ask_before_risky`, or `never_ask`), or null when it follows its space's ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md#approval-levels)).
 - `accepts_bot_requests` controls whether a bot can receive a request through `message_bot` or `delegate`. It defaults to true.
 - `sandbox_policy` is `none`, `private`, `subtree`, or `named`. A bot with a sandbox defaults to `private`.
 - `build_limits` narrows the space caps for one bot: how many children it may create and how deep beneath itself.

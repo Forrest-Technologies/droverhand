@@ -56,7 +56,10 @@ public static class MemoryTools
                     services => services.GetRequiredService<MemoryService>().Save(Writer(call), text, cancellationToken),
                     cancellationToken);
                 return Result(new { note = Describe(note), characters_used = used, characters_allowed = limits.NotesCharacters });
-            });
+            })
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     public static BuiltinTool ChangeNote() =>
         new(
@@ -73,7 +76,10 @@ public static class MemoryTools
                     services => services.GetRequiredService<MemoryService>().Change(Writer(call), noteId, text, cancellationToken),
                     cancellationToken);
                 return Result(new { note = Describe(note), before, characters_used = used, characters_allowed = limits.NotesCharacters });
-            });
+            })
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     public static BuiltinTool ForgetNote() =>
         new(
@@ -89,7 +95,10 @@ public static class MemoryTools
                     services => services.GetRequiredService<MemoryService>().Forget(Writer(call), noteId, cancellationToken),
                     cancellationToken);
                 return Result(new { removed = note.Id, text = note.Text });
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     public static BuiltinTool ListNotes() =>
         new(
@@ -110,7 +119,10 @@ public static class MemoryTools
                     characters_allowed = limits.NotesCharacters,
                     longest_note = limits.NoteCharacters,
                 });
-            });
+            })
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     #endregion
 

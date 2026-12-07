@@ -151,13 +151,12 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
         get
         {
             var space = SpaceApprovals;
-            var spaceLevel = space?.InForce ?? ApprovalWords.Writes;
             var allowed = space?.Available ?? ApprovalWords.All;
             var ceiling = space is { Locked: true } ? ApprovalWords.All.ToList().IndexOf(space.Level) : int.MaxValue;
             var own = Draft?.ApprovalLevel;
             return
             [
-                new(ApprovalWords.FollowSpace, SameAsSpace(spaceLevel)),
+                new(ApprovalWords.FollowSpace, SameAsSpace),
                 .. ApprovalWords.All
                     .Where(level => level == own || (allowed.Contains(level) && ApprovalWords.All.ToList().IndexOf(level) <= ceiling))
                     .Select(level => new ChoiceOption(level, ApprovalWords.Title(level))),
@@ -168,11 +167,14 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
     /// <summary>What the bot's chosen level means, in one sentence.</summary>
     public string ApprovalAbout => Draft?.ApprovalLevel is { } own && own != ApprovalWords.FollowSpace
         ? ApprovalWords.About(own)
-        : ApprovalWords.About(SpaceApprovals?.InForce ?? ApprovalWords.Writes);
+        : SpaceLevelAbout(SpaceApprovals?.InForce ?? ApprovalWords.Writes);
 
     public static string ApprovalLevelLabel => "Approvals";
 
-    public static string SameAsSpace(string level) => $"Same as the space: {ApprovalWords.Title(level)}";
+    /// <summary>The first choice: short enough for a phone, with the space's level named in the sentence under it.</summary>
+    public static string SameAsSpace => "Same as the space";
+
+    public static string SpaceLevelAbout(string level) => $"The space's level: {ApprovalWords.Title(level)}. {ApprovalWords.About(level)}";
 
     public static string ApprovalLink => "Change approvals for all bots";
 

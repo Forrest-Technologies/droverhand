@@ -613,9 +613,16 @@ public sealed class BotService(
             return (null, ApprovalLevelService.LooserThanServer(policies.Deployment.LoosestApprovalLevel));
         }
 
-        return space.ApprovalLevelLocked && chosen > space.ApprovalLevel
-            ? (null, ApprovalLevelService.LooserThanLockedSpace(space.ApprovalLevel))
-            : (chosen, null);
+        if (space.ApprovalLevelLocked && chosen > space.ApprovalLevel)
+        {
+            return (null, ApprovalLevelService.LooserThanLockedSpace(space.ApprovalLevel));
+        }
+
+        var above = (await bots.ListAncestorApprovalLevels(bot.Id, cancellationToken))
+            .Select(level => level ?? space.ApprovalLevel)
+            .DefaultIfEmpty(chosen)
+            .Min();
+        return chosen > above ? (null, ApprovalLevelService.LooserThanBotAbove(above)) : (chosen, null);
     }
 
     /// <summary>

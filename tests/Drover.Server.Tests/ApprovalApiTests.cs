@@ -31,9 +31,9 @@ public sealed class ApprovalApiTests(PostgresServer postgres) : ServerTestBase(p
         var saved = await PutFor<SpaceApprovalsResponse>(asAdmin, route, new SetSpaceApprovalsRequest("never", true));
         var read = await GetFor<SpaceApprovalsResponse>(asMember, route);
 
-        first.Should().BeEquivalentTo(new SpaceApprovalsResponse("writes", false, ["writes", "purchases", "never"], "writes"));
+        first.Should().BeEquivalentTo(new SpaceApprovalsResponse("writes", false, ["writes", "risky", "never"], "writes"));
         denied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        saved.Should().BeEquivalentTo(new SpaceApprovalsResponse("never", true, ["writes", "purchases", "never"], "never"));
+        saved.Should().BeEquivalentTo(new SpaceApprovalsResponse("never", true, ["writes", "risky", "never"], "never"));
         read.Should().BeEquivalentTo(saved);
     }
 
@@ -59,9 +59,9 @@ public sealed class ApprovalApiTests(PostgresServer postgres) : ServerTestBase(p
         var client = await SignIn(owner);
         var route = $"{Space(owner.SpaceId)}/approvals";
 
-        await PutFor<SpaceApprovalsResponse>(client, route, new SetSpaceApprovalsRequest("purchases", false));
-        await PutFor<SpaceApprovalsResponse>(client, route, new SetSpaceApprovalsRequest("purchases", false));
-        await PutFor<SpaceApprovalsResponse>(client, route, new SetSpaceApprovalsRequest("purchases", true));
+        await PutFor<SpaceApprovalsResponse>(client, route, new SetSpaceApprovalsRequest("risky", false));
+        await PutFor<SpaceApprovalsResponse>(client, route, new SetSpaceApprovalsRequest("risky", false));
+        await PutFor<SpaceApprovalsResponse>(client, route, new SetSpaceApprovalsRequest("risky", true));
 
         var rows = await InSpace(owner.SpaceId, owner.UserId, services =>
             services.GetRequiredService<AuditRepository>().ListEntriesAbout(owner.SpaceId, Token));
@@ -69,7 +69,7 @@ public sealed class ApprovalApiTests(PostgresServer postgres) : ServerTestBase(p
 
         changes.Should().HaveCount(2);
         changes.Should().OnlyContain(row => row.TargetKind == AuditTargets.Space && row.ActorId == owner.UserId);
-        changes.Select(row => row.Data.GetRawText()).Should().ContainSingle(raw => raw.Contains("\"writes\"") && raw.Contains("\"purchases\""));
+        changes.Select(row => row.Data.GetRawText()).Should().ContainSingle(raw => raw.Contains("\"writes\"") && raw.Contains("\"risky\""));
     }
 
     #endregion
@@ -85,14 +85,14 @@ public sealed class ApprovalApiTests(PostgresServer postgres) : ServerTestBase(p
         var route = $"{Space(owner.SpaceId)}/bots/{bot.Id}/definition";
 
         var first = await GetFor<BotDetail>(client, route);
-        var chosen = await PutFor<BotDetail>(client, route, Nothing() with { ApprovalLevel = "purchases" });
+        var chosen = await PutFor<BotDetail>(client, route, Nothing() with { ApprovalLevel = "risky" });
         var kept = await PutFor<BotDetail>(client, route, Nothing() with { Name = "Renamed" });
         var following = await PutFor<BotDetail>(client, route, Nothing() with { ApprovalLevel = "space" });
         var unknown = await client.Put(route, Nothing() with { ApprovalLevel = "sometimes" });
 
         first.ApprovalLevel.Should().Be("space");
-        chosen.ApprovalLevel.Should().Be("purchases");
-        kept.ApprovalLevel.Should().Be("purchases", "an update that leaves the level out keeps it");
+        chosen.ApprovalLevel.Should().Be("risky");
+        kept.ApprovalLevel.Should().Be("risky", "an update that leaves the level out keeps it");
         following.ApprovalLevel.Should().Be("space");
         unknown.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Title(unknown)).Should().Be(ApprovalLevelService.UnknownBotLevel);
@@ -100,7 +100,7 @@ public sealed class ApprovalApiTests(PostgresServer postgres) : ServerTestBase(p
         var rows = await InSpace(owner.SpaceId, owner.UserId, services =>
             services.GetRequiredService<AuditRepository>().ListEntriesAbout(bot.Id, Token));
         rows.Where(row => row.Action == "bot.updated").Select(row => row.Data.GetRawText())
-            .Should().Contain(raw => raw.Contains("approval_level") && raw.Contains("\"purchases\"") && raw.Contains("\"space\""));
+            .Should().Contain(raw => raw.Contains("approval_level") && raw.Contains("\"risky\"") && raw.Contains("\"space\""));
     }
 
     [Fact]
@@ -115,7 +115,7 @@ public sealed class ApprovalApiTests(PostgresServer postgres) : ServerTestBase(p
         await PutFor<SpaceApprovalsResponse>(client, $"{Space(owner.SpaceId)}/approvals", new SetSpaceApprovalsRequest("writes", true));
         var renamed = await PutFor<BotDetail>(client, route, Nothing() with { Name = "Renamed" });
         var stricter = await PutFor<BotDetail>(client, route, Nothing() with { ApprovalLevel = "writes" });
-        var looser = await client.Put(route, Nothing() with { ApprovalLevel = "purchases" });
+        var looser = await client.Put(route, Nothing() with { ApprovalLevel = "risky" });
 
         renamed.ApprovalLevel.Should().Be("never", "an unrelated save is not refused; the gate holds the bot at the space level");
         stricter.ApprovalLevel.Should().Be("writes");

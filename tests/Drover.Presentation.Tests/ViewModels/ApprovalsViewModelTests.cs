@@ -10,7 +10,7 @@ public sealed class ApprovalsViewModelTests : ViewModelTest
 
     private static readonly string path = $"/api/spaces/{SpaceId}/approvals";
 
-    private static readonly SpaceApprovalsResponse stored = new("writes", false, ["writes", "purchases", "never"], "writes");
+    private static readonly SpaceApprovalsResponse stored = new("writes", false, ["writes", "risky", "never"], "writes");
 
     #endregion
 
@@ -26,7 +26,7 @@ public sealed class ApprovalsViewModelTests : ViewModelTest
 
         screen.State.Should().Be(ProjectScreenState.Ready);
         screen.CanManage.Should().BeTrue();
-        screen.Choices.Select(choice => choice.Label).Should().Equal("Ask before anything that writes", "Ask only before purchases and computers", "Never ask");
+        screen.Choices.Select(choice => choice.Label).Should().Equal("Ask before anything that writes", "Ask before risky actions", "Never ask");
         screen.About.Should().Be(ApprovalWords.About("writes"));
         screen.ServerNote.Should().BeNull();
         screen.HasChanges.Should().BeFalse();
@@ -82,7 +82,7 @@ public sealed class ApprovalsViewModelTests : ViewModelTest
         var screen = Make<ApprovalsViewModel>();
         await screen.Open();
 
-        screen.Choose("purchases");
+        screen.Choose("risky");
         await screen.Save();
 
         screen.Problem.Should().Contain("does not let bots ask less");

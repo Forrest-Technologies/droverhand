@@ -20,7 +20,7 @@ public partial class _20261206224735_BotApprovalLevel : Migration
         migrationBuilder.AddCheckConstraint(
             name: "ck_bots_approval_level",
             table: "bots",
-            sql: "approval_level IN ('ask_before_writes', 'ask_before_purchases', 'never_ask')");
+            sql: "approval_level IN ('ask_before_writes', 'ask_before_risky', 'never_ask')");
     }
 
     /// <inheritdoc />

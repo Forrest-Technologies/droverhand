@@ -66,11 +66,11 @@ public sealed class TestTools
         return this;
     }
 
-    /// <summary>Marks a tool as one that spends money, as placing a phone call does.</summary>
-    public TestTools SpendMoney(string name)
+    /// <summary>Gives a tool the risk mark every built-in tool carries. A test tool with no mark counts as risky.</summary>
+    public TestTools Mark(string name, ToolRisk risk)
     {
         var index = tools.FindIndex(tool => tool.Name == name);
-        tools[index] = tools[index] with { SpendsMoney = true };
+        tools[index] = tools[index] with { Risk = risk };
         return this;
     }
 

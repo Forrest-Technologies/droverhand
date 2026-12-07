@@ -82,7 +82,10 @@ public static class SandboxTools
                     error = result.TimedOut ? "The command did not finish within its time limit and was stopped." : null,
                     note = result.NewSandbox ? NewSandboxNote : null,
                 });
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     public static BuiltinTool ReadFile(SandboxBroker broker) =>
         new(
@@ -105,7 +108,10 @@ public static class SandboxTools
                     binary = result.Content is null ? true : (bool?)null,
                     note = result.NewSandbox ? NewSandboxNote : null,
                 });
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     public static BuiltinTool WriteFile(SandboxBroker broker) =>
         new(
@@ -128,7 +134,10 @@ public static class SandboxTools
                     bytes = Encoding.UTF8.GetByteCount(content),
                     note = newSandbox ? NewSandboxNote : null,
                 });
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     public static BuiltinTool ListFiles(SandboxBroker broker) =>
         new(
@@ -150,7 +159,10 @@ public static class SandboxTools
                     truncated = result.Truncated,
                     note = result.NewSandbox ? NewSandboxNote : null,
                 });
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     /// <summary>
     /// Shares one file of the sandbox into the conversation, as a card the person can open or download. The bot can
@@ -180,6 +192,7 @@ public static class SandboxTools
                 });
             })
         {
+            Risk = ToolRisk.Risky,
             IsIdempotent = true,
         };
 

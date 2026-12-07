@@ -66,7 +66,10 @@ public static class CrewTools
                     services => services.GetRequiredService<CrewService>().List(call.BotId, cancellationToken),
                     cancellationToken);
                 return Result(new { bots = crew.Select(Describe) });
-            });
+            })
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     public static BuiltinTool AddToCrew() =>
         new(
@@ -102,6 +105,7 @@ public static class CrewTools
                 return Result(Describe(made));
             })
         {
+            Risk = ToolRisk.Risky,
             AlwaysAsks = true,
             DescribeForApproval = (call, cancellationToken) => call.Tenant.Transact(
                 services => services.GetRequiredService<CrewService>().DescribeAddition(call.BotId, LenientAddition(call.Arguments), cancellationToken),
@@ -144,6 +148,7 @@ public static class CrewTools
                 return Result(Describe(changed));
             })
         {
+            Risk = ToolRisk.Contained,
             RequiresApprovalForCall = async (call, cancellationToken) =>
             {
                 if (LenientId(call.Arguments, "bot_id") is not { } targetId)
@@ -198,7 +203,10 @@ public static class CrewTools
                     beneath = moved is null || beneath is not { } chosen ? null : Words.Of(chosen),
                     bots_beneath = moved,
                 });
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     #endregion
 

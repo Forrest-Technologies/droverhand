@@ -259,7 +259,7 @@ public sealed class RunGovernor(
     public async Task<bool> ClearsWithoutAPerson(string callId, string toolName, JsonElement arguments, CancellationToken cancellationToken)
     {
         if (session.FindToolByModelName(toolName) is not { } tool
-            || session.EffectNow(tool, tool.Effect) is not GrantEffect.Allow
+            || session.EffectNow(tool, tool.Effect, session.LoadedApprovalLevel) is not GrantEffect.Allow
             || !(session.RuleAsks(tool) || session.JudgedRuleReaches(tool) || session.MayAskLater(tool) || tool.Builtin is { RequiresApprovalForCall: not null }))
         {
             return false;
@@ -512,7 +512,7 @@ public sealed class RunGovernor(
 
     /// <summary>
     /// The bot's state and what it may do with the tool as they stand now: its live grant, read through its approval
-    /// level as it stands now, which the run then keeps using. A grant of ask on a tool whose changed definition waits
+    /// level as it stands now. A grant of ask on a tool whose changed definition waits
     /// for a person's review is never loosened by the level.
     /// </summary>
     private async Task<(BotStatus? Status, GrantEffect? Effect)> ReadLive(IServiceProvider services, RunTool tool, CancellationToken cancellationToken)
@@ -520,10 +520,10 @@ public sealed class RunGovernor(
         var current = await services.GetRequiredService<BotRepository>().FindBot(bot.Id, cancellationToken);
         var granted = await services.GetRequiredService<ToolRepository>().FindEffectiveGrant(bot.Id, tool.Tool.Id, cancellationToken);
 
-        if (current is not null)
-        {
-            session.UseApprovalLevel(await services.GetRequiredService<PolicyService>().GetApprovalLevel(current, cancellationToken));
-        }
+        // Read for this call alone and passed along, never kept on the session: calls that only read run side by side.
+        var level = current is null
+            ? ApprovalLevel.AskBeforeWrites
+            : await services.GetRequiredService<PolicyService>().GetApprovalLevel(current, cancellationToken);
 
         if (granted is not { } effect)
         {
@@ -533,7 +533,7 @@ public sealed class RunGovernor(
         var reviewed = effect is not GrantEffect.Ask
             || tool.Tool.SourceKind is not ToolSourceKind.Mcp
             || (await services.GetRequiredService<ToolConnectionRepository>().ListToolsNeedingReview([tool.Tool.Id], cancellationToken)).Count == 0;
-        return (current?.Status, session.EffectNow(tool, effect, reviewed));
+        return (current?.Status, session.EffectNow(tool, effect, level, reviewed));
     }
 
     private static RuleSubject CallSubject(RunTool tool, JsonElement arguments) => new()

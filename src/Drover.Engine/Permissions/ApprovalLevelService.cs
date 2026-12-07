@@ -15,9 +15,9 @@ public sealed class ApprovalLevelService(AccountRepository accounts, PolicyServi
 
     public const string ChangedAction = "space.approval_level_changed";
 
-    public const string UnknownLevel = "Choose ask before anything that writes, ask only before purchases and computers, or never ask.";
+    public const string UnknownLevel = "Choose ask before anything that writes, ask before risky actions, or never ask.";
 
-    public const string UnknownBotLevel = "Choose the space's level, ask before anything that writes, ask only before purchases and computers, or never ask.";
+    public const string UnknownBotLevel = "Choose the space's level, ask before anything that writes, ask before risky actions, or never ask.";
 
     #endregion
 
@@ -26,13 +26,16 @@ public sealed class ApprovalLevelService(AccountRepository accounts, PolicyServi
     /// <summary>The level as a person reads it, as the Approvals page names it.</summary>
     public static string Title(ApprovalLevel level) => level switch
     {
-        ApprovalLevel.AskBeforePurchases => "Ask only before purchases and computers",
+        ApprovalLevel.AskBeforeRisky => "Ask before risky actions",
         ApprovalLevel.NeverAsk => "Never ask",
         _ => "Ask before anything that writes",
     };
 
     public static string LooserThanServer(ApprovalLevel loosest) =>
         $"This server does not let bots ask less than \"{Title(loosest)}\".";
+
+    public static string LooserThanBotAbove(ApprovalLevel above) =>
+        $"A bot is never less careful than the bots above it, and one of them is at \"{Title(above)}\".";
 
     public static string LooserThanLockedSpace(ApprovalLevel space) =>
         $"This space keeps every bot at \"{Title(space)}\" or stricter. An owner or admin can change that on the Approvals page.";

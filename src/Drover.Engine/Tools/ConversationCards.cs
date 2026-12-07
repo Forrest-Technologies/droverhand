@@ -48,6 +48,7 @@ public static class ConversationCards
             ToolSensitivity.Read,
             (call, _) => Task.FromResult(Write(call, limits)))
         {
+            Risk = ToolRisk.Contained,
             IsIdempotent = true,
         };
 
