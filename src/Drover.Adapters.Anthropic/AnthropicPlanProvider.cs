@@ -73,7 +73,7 @@ public sealed class AnthropicPlanProvider(IHttpClientFactory httpClients, IOptio
         {
             using var client = httpClients.CreateClient(AnthropicProvider.HttpClientName);
             await AnthropicModels.CheckKey(client, Destination(apiKey), connection.Limits, cancellation);
-            return ConnectionTestResult.Ok("Connected to your Claude plan.");
+            return ConnectionTestResult.Ok("Claude returned its model catalog. This check does not send a chat message.");
         }
         catch (ModelProviderException failure)
         {

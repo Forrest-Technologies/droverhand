@@ -27,6 +27,61 @@ public sealed class AnthropicFailureTests
         AssertClean(failure, subject.ApiKey);
     }
 
+    [Theory]
+    [InlineData("authentication_error", 401)]
+    [InlineData("authentication_error", 400)]
+    [InlineData("permission_error", 403)]
+    public void Authentication_and_permission_errors_keep_the_actual_status(string type, int status)
+    {
+        var failure = AnthropicFailures.FromError(status, new(type, null, null, null), null);
+
+        failure.HttpStatus.Should().Be(status);
+        failure.Failure.Should().Be(ModelFailure.InvalidKey);
+    }
+
+    [Theory]
+    [InlineData("claude_code_version_too_old", "req_TestRequest12345", "newer Claude Code client version")]
+    [InlineData("available_tools_limit_exceeded", "req_TestRequest12345", "number or size of the available tools")]
+    [InlineData("private-provider-code", "req_TestRequest12345", "The provider refused the request")]
+    [InlineData("private-provider-code", "req_text with spaces", "The provider refused the request")]
+    public void A_bad_request_keeps_only_recognized_diagnostics(string code, string requestId, string reason)
+    {
+        var body = JsonSerializer.Serialize(new
+        {
+            error = new { type = "invalid_request_error", message = "private provider message", details = new { error_code = code } },
+            request_id = requestId,
+        });
+
+        var failure = AnthropicFailures.FromError(400, AnthropicError.Parse(body), null);
+
+        failure.HttpStatus.Should().Be(400);
+        failure.Failure.Should().Be(ModelFailure.Rejected);
+        failure.Message.Should().Contain(reason).And.NotContain("private provider message").And.NotContain("private-provider-code");
+        if (requestId.Contains(' '))
+        {
+            failure.Message.Should().NotContain(requestId);
+        }
+        else
+        {
+            failure.Message.Should().Contain(requestId);
+        }
+    }
+
+    [Fact]
+    public void A_third_party_extra_usage_rejection_reports_the_policy_without_provider_text()
+    {
+        var error = new AnthropicError(
+            "invalid_request_error",
+            "Third-party apps now draw from your extra usage, not your plan limits. Private provider text.",
+            Code: null,
+            RequestId: "req_TestRequest12345");
+
+        var failure = AnthropicFailures.FromError(400, error, null);
+
+        failure.Failure.Should().Be(ModelFailure.Rejected);
+        failure.Message.Should().Be("Anthropic requires extra usage for this third-party request (HTTP 400). Anthropic request ID req_TestRequest12345.");
+    }
+
     [Fact]
     public async Task A_rate_limit_carries_the_wait_the_provider_named_and_its_headers()
     {

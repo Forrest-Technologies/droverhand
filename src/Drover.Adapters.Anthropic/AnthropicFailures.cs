@@ -31,6 +31,9 @@ internal static class AnthropicFailures
     /// </summary>
     private const string PromptTooLong = "prompt is too long";
 
+    /// <summary>The policy rejection reported in leohenon/pi-anthropic-oauth#24 without an error code.</summary>
+    private const string ThirdPartyExtraUsage = "Third-party apps now draw from your extra usage, not your plan limits.";
+
     private static readonly string[] spendLimitCodes =
         ["enforced_spend_limit_reached", "contract_spend_limit_reached", "linked_organization_spend_limit_reached"];
 
@@ -104,7 +107,11 @@ internal static class AnthropicFailures
                 "The provider is overloaded right now. Try again in a moment.",
                 retryAfter),
             ("rate_limit_error", _) => ModelProviderException.FromStatus((int)HttpStatusCode.TooManyRequests, retryAfter),
-            ("authentication_error" or "permission_error", _) => ModelProviderException.FromStatus((int)HttpStatusCode.Unauthorized),
+            ("authentication_error" or "permission_error", _) => new(
+                ModelFailure.InvalidKey,
+                "The provider rejected the API key. Check the key on the connection and save it again.")
+            { HttpStatus = status },
+            (_, 400) => FromBadRequest(error),
             (_, { } known) => ModelProviderException.FromStatus(known, retryAfter),
             ("api_error" or "timeout_error", null) => ModelProviderException.FromStatus((int)HttpStatusCode.InternalServerError),
             _ => new(ModelFailure.Rejected, "The provider stopped before the reply was finished."),
@@ -129,6 +136,30 @@ internal static class AnthropicFailures
     #endregion
 
     #region Private Methods
+
+    private static ModelProviderException FromBadRequest(AnthropicError error)
+    {
+        var generic = ModelProviderException.FromStatus((int)HttpStatusCode.BadRequest);
+        var message = error.Code switch
+        {
+            "claude_code_version_too_old" => "Anthropic requires a newer Claude Code client version for this request (HTTP 400).",
+            "available_tools_limit_exceeded" => "Anthropic rejected the number or size of the available tools (HTTP 400).",
+            "organization_on_hold" => "Anthropic put the organization on hold (HTTP 400).",
+            _ when error.Type is "invalid_request_error"
+                && error.Message?.StartsWith(ThirdPartyExtraUsage, StringComparison.OrdinalIgnoreCase) == true =>
+                "Anthropic requires extra usage for this third-party request (HTTP 400).",
+            _ => generic.Message,
+        };
+
+        if (error.RequestId is { Length: >= 12 and <= 64 } requestId
+            && requestId.StartsWith("req_", StringComparison.Ordinal)
+            && requestId.Skip(4).All(char.IsAsciiLetterOrDigit))
+        {
+            message = $"{message} Anthropic request ID {requestId}.";
+        }
+
+        return new(generic.Failure, message) { HttpStatus = generic.HttpStatus };
+    }
 
     private static ModelProviderException? Describe(Exception exception, TimeSpan? retryAfter) => exception switch
     {
@@ -161,12 +192,12 @@ internal static class AnthropicFailures
     #endregion
 }
 
-/// <summary>What the provider said went wrong: the error's type, its message (never shown), and its code.</summary>
-internal sealed record AnthropicError(string? Type, string? Message, string? Code)
+/// <summary>What the provider said went wrong: the error's type, its message (never shown), its code, and the request ID.</summary>
+internal sealed record AnthropicError(string? Type, string? Message, string? Code, string? RequestId)
 {
     #region Properties
 
-    public static AnthropicError None { get; } = new(null, null, null);
+    public static AnthropicError None { get; } = new(null, null, null, null);
 
     #endregion
 
@@ -203,7 +234,7 @@ internal sealed record AnthropicError(string? Type, string? Message, string? Cod
 
         var error = root.TryGetProperty("error", out var inner) && inner.ValueKind is JsonValueKind.Object ? inner : root;
         var details = error.TryGetProperty("details", out var found) && found.ValueKind is JsonValueKind.Object ? found : default;
-        return new(Text(error, "type"), Text(error, "message"), Text(details, "error_code"));
+        return new(Text(error, "type"), Text(error, "message"), Text(details, "error_code"), Text(root, "request_id"));
     }
 
     #endregion

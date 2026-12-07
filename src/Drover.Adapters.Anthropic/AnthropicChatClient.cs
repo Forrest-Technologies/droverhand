@@ -478,7 +478,7 @@ internal sealed class AnthropicChatClient(
     }
 
     private static ModelProviderException WithHeaders(ModelProviderException failure, IReadOnlyDictionary<string, string> headers) =>
-        new(failure.Failure, failure.Message, failure.RetryAfter) { ResponseHeaders = headers };
+        new(failure.Failure, failure.Message, failure.RetryAfter) { HttpStatus = failure.HttpStatus, ResponseHeaders = headers };
 
     #endregion
 

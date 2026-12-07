@@ -430,17 +430,19 @@ public sealed class ModelSignInFlowTests : IDisposable
         model.SignInActionWords(signedOut).Should().Be("Continue with Sample");
     }
 
-    [Fact]
-    public async Task Sign_in_again_starts_the_flow_at_once_from_the_card()
+    [Theory]
+    [InlineData(ModelSignInStatuses.NeedsSignIn)]
+    [InlineData(ModelSignInStatuses.Active)]
+    public async Task Sign_in_again_starts_the_flow_at_once_from_the_card(string status)
     {
-        var ended = signedIn with { SignIn = new(ModelSignInStatuses.NeedsSignIn, "sam@example.test") };
-        server.AnswerInTurn("GET", space, (ModelConnectionSummary[])[ended], (ModelConnectionSummary[])[signedIn]);
+        var connection = signedIn with { SignIn = new(status, "sam@example.test") };
+        server.AnswerInTurn("GET", space, (ModelConnectionSummary[])[connection], (ModelConnectionSummary[])[signedIn]);
         var model = Models();
         await model.Open();
 
-        var running = model.SignInAgain(ended, Open);
+        var running = model.SignInAgain(connection, Open);
         await Until(() => opened.Count == 1);
-        model.SigningInTo.Should().Be(ended.Id);
+        model.SigningInTo.Should().Be(connection.Id);
         listener.Current!.Bring("code=sample-code&state=sample");
         await running;
 

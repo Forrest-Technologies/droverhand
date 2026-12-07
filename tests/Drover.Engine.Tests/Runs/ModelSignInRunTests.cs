@@ -41,6 +41,31 @@ public sealed class ModelSignInRunTests(PostgresServer postgres)
         signIn.Revoked.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData(401, false, 1, RunStatus.Completed)]
+    [InlineData(401, true, 1, RunStatus.Failed)]
+    [InlineData(400, false, 0, RunStatus.Failed)]
+    [InlineData(403, false, 0, RunStatus.Failed)]
+    public async Task An_unexpired_token_is_renewed_once_only_after_an_authentication_rejection(
+        int providerStatus, bool rejectAgain, int refreshes, RunStatus expected)
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel([new TextOutput("Hi.")]), new TestTools());
+        var signIn = new FakeModelSignIn(ScriptedModelProvider.ConnectionKind);
+        var host = world.StartHost(replaceServices: services => services.AddSingleton<IModelSignIn>(signIn));
+        await ModelCredentialsTests.SignIn(world, host, signIn, world.UserId);
+        var attempts = 0;
+        world.Model.BeforeCall = _ => Interlocked.Increment(ref attempts) == 1 || rejectAgain
+            ? Task.FromException(ModelProviderException.FromStatus(providerStatus))
+            : Task.CompletedTask;
+
+        var run = await world.WaitForStatus(await world.Post(await world.NewThread(), "Hello?"), RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(expected, run.Error?.Message);
+        attempts.Should().Be(1 + refreshes);
+        signIn.Refreshes.Should().Be(refreshes);
+        (await world.Read(db => db.ModelConnectionCredentials.SingleAsync(RunWorld.Token))).Status.Should().Be(ModelSignInStatus.Active);
+    }
+
     [Fact]
     public async Task A_key_the_provider_refuses_ends_the_sign_in_and_the_next_run_is_told_to_sign_in_again_with_no_call()
     {
