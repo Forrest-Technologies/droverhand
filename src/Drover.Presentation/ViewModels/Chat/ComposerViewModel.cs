@@ -14,7 +14,7 @@ public sealed partial class ComposerViewModel : ObservableObject
     private string botName = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsSend), nameof(HasTwoActions))]
+    [NotifyPropertyChangedFor(nameof(ShowsSend))]
     private bool running;
 
     [ObservableProperty]
@@ -37,11 +37,11 @@ public sealed partial class ComposerViewModel : ObservableObject
     private bool dropping;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSomething), nameof(CanSend), nameof(ShowsSend), nameof(HasTwoActions))]
+    [NotifyPropertyChangedFor(nameof(HasSomething), nameof(CanSend), nameof(ShowsSend))]
     private IReadOnlyList<AttachmentItem> attachments = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSomething), nameof(CanSend), nameof(ShowsSend), nameof(HasTwoActions))]
+    [NotifyPropertyChangedFor(nameof(HasSomething), nameof(CanSend), nameof(ShowsSend))]
     private string text = string.Empty;
 
     [ObservableProperty]
@@ -114,9 +114,6 @@ public sealed partial class ComposerViewModel : ObservableObject
 
     /// <summary>Send comes back beside Stop once there is something written: a message sent now reaches the bot at its next step.</summary>
     public bool ShowsSend => !Running || HasSomething;
-
-    /// <summary>True while Stop and Send stand side by side, which a narrow window lays out on two rows.</summary>
-    public bool HasTwoActions => Running && HasSomething;
 
     /// <summary>The value of the option that answers with the bot's own model.</summary>
     public static string BotsOwnModel => string.Empty;

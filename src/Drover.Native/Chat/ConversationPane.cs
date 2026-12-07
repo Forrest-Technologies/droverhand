@@ -51,6 +51,7 @@ public sealed class ConversationPane : Grid
         status = new() { Picker = picker };
         statusHost.Child = status;
         list.RunIndicator.StateLabelChanged += UpdateStatusLabel;
+        list.RunIndicator.WorkChanged += UpdateStatusLabel;
         RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
         RowDefinitions.Add(new() { Height = GridLength.Auto });
         RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -69,6 +70,16 @@ public sealed class ConversationPane : Grid
         Children.Add(list);
         Children.Add(center);
         Children.Add(composer);
+
+        // The messages stand above the composer and move when it grows or shrinks, as when its words wrap onto
+        // another line. A browser keeps their accessible boxes where they were until they are built again.
+        composer.SizeChanged += (_, change) =>
+        {
+            if (change.PreviousSize.Height != change.NewSize.Height)
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => SemanticTree.PutBack(list));
+            }
+        };
         Children.Add(picker);
         Children.Add(readBox);
         Children.Add(statusHost);
@@ -228,8 +239,12 @@ public sealed class ConversationPane : Grid
         Paint();
     }
 
-    private void UpdateStatusLabel() =>
-        status.LiveStateLabel = list.Visibility is Visibility.Visible ? list.RunIndicator.StateLabel : null;
+    private void UpdateStatusLabel()
+    {
+        var shown = list.Visibility is Visibility.Visible;
+        status.LiveStateLabel = shown ? list.RunIndicator.StateLabel : null;
+        status.FinishedRun = shown && list.RunIndicator.Work.EndedAt is not null ? list.RunIndicator.Work : null;
+    }
 
     // Files held over the conversation, its messages as much as its field: the composer's frame and a line of words say
     // it will take them. Anything else, or a conversation that cannot take files now, is refused, the cursor says so,

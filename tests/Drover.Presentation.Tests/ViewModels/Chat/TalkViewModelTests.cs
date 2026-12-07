@@ -1783,7 +1783,7 @@ public sealed class TalkViewModelTests : WorkspaceTest
         await Do(() =>
         {
             MainPane.Composer.Text = "Keep it short";
-            MainPane.Composer.HasTwoActions.Should().BeTrue("Send comes back beside Stop once there is something written");
+            MainPane.Composer.ShowsSend.Should().BeTrue("Send comes back beside Stop once there is something written");
             return MainPane.Composer.Send();
         });
 

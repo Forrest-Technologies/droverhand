@@ -37,7 +37,11 @@ public sealed class ShellView : Grid
 
         Children.Add(new ToastHost(frame) { Model = ActivatorUtilities.CreateInstance<ToastHostViewModel>(services) });
         Children.Add(new RetiredAppRequest(ActivatorUtilities.CreateInstance<RetiredAppViewModel>(services)));
-#if ANDROID || __IOS__
+#if ANDROID
+        // Keep the window background under the system bars and the controls inside their visible bounds, and lay the
+        // screen out above the on-screen keyboard so a composer at its foot stays whole while a person types.
+        SafeArea.Attach(this, avoidKeyboard: true);
+#elif __IOS__
         // Keep the window background under the system bars and the controls inside their visible bounds.
         SafeArea.Attach(this);
 #endif

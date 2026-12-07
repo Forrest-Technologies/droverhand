@@ -105,6 +105,61 @@ public sealed class SandboxControlLiveTests(PostgresServer postgres)
     }
 
     /// <summary>
+    /// A restart of a real sandbox ends what runs in it and keeps its files, and the provider's own process inside the
+    /// sandbox still answers the next command. This is the proof that the stop command does not reach that process.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public async Task A_restart_of_a_real_sandbox_stops_a_running_process_keeps_a_file_and_the_next_command_runs()
+    {
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel([new TextOutput("Done.")]),
+            everyHost: services =>
+            {
+                services.AddE2BSandboxProvider(options =>
+                {
+                    options.ApiKey = Environment.GetEnvironmentVariable(KeyVariable)
+                        ?? throw new InvalidOperationException($"Set {KeyVariable} to an E2B API key to run the live sandbox control test.");
+                    options.Domain = Environment.GetEnvironmentVariable(DomainVariable) ?? options.Domain;
+                });
+                services.AddSandboxTools();
+            });
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.SandboxPolicy = SandboxPolicy.Private;
+            bot.SandboxSettings = new SandboxSettings { Network = NetworkAccess.Off, IdleTimeoutMinutes = 3 };
+            return true;
+        });
+        var host = world.StartHost();
+        var control = host.Services.GetRequiredService<SandboxControlService>();
+        var provider = host.Services.GetRequiredService<ISandboxProvider>();
+        var (space, person, botId) = (world.SpaceId, world.UserId, world.BotId);
+
+        try
+        {
+            var started = await control.Run(space, person, botId, "echo kept > ~/kept.txt; nohup sleep 600 > /dev/null 2>&1 & echo started", RunWorld.Token);
+            started.Problem.Should().BeNull();
+            (await control.Run(space, person, botId, "pgrep -x sleep > /dev/null && echo sleeping", RunWorld.Token)).Value!.Stdout.Should().Be("sleeping\n");
+            var before = await LiveRow(world);
+
+            var restarted = await control.Restart(space, person, botId, RunWorld.Token);
+
+            restarted.Problem.Should().BeNull();
+            restarted.Value!.State.Should().Be("running");
+            var after = await control.Run(space, person, botId, "cat ~/kept.txt; pgrep -x sleep || echo no-sleep", RunWorld.Token);
+            after.Problem.Should().BeNull("the next command runs after a restart");
+            after.Value!.Stdout.Should().Be("kept\nno-sleep\n");
+            (await LiveRow(world)).ProviderSandboxId.Should().Be(before.ProviderSandboxId, "a restart keeps the sandbox");
+            Note($"Restarted {before.ProviderSandboxId}: the file is kept and nothing is left sleeping");
+        }
+        finally
+        {
+            await DestroyCreated(world, provider);
+        }
+    }
+
+    /// <summary>
     /// The pointer kinds against the real desktop tooling: a press holds the left button down where it was made, a move
     /// carries the held button to the new point, a release lets go of it there, and a drag ends at its end point with
     /// nothing held. The display's own pointer state is read after each step from the person's terminal, which takes no

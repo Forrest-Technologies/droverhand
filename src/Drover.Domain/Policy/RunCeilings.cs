@@ -10,10 +10,6 @@ public sealed record RunCeilings(
     int MaxDelegations,
     int MaxUnmeteredModelCalls = DeploymentPolicy.SelfHostedMaxUnmeteredModelCallsPerRun)
 {
-    public bool CanRemoveUsageLimit { get; init; }
-
-    public bool TokensUnlimited { get; init; }
-
     /// <summary>The most rule checks by a decision model one run makes. Past it, every judged rule counts as unsure.</summary>
     public int MaxJudgedChecks { get; init; } = int.MaxValue;
 
@@ -23,7 +19,6 @@ public sealed record RunCeilings(
     public RunCeilings NarrowedBy(RunLimits bot) =>
         new(Lower(bot.MaxSteps, MaxSteps), Lower(bot.MaxTokens, MaxTokens), Lower(bot.MaxDelegations, MaxDelegations), MaxUnmeteredModelCalls)
         {
-            TokensUnlimited = CanRemoveUsageLimit && bot.UncappedUsageAcknowledged && bot.MaxTokens is null,
             MaxJudgedChecks = Lower(bot.MaxJudgedChecks, MaxJudgedChecks),
         };
 

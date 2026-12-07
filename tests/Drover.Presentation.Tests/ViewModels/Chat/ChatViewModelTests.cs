@@ -291,7 +291,7 @@ public sealed class ChatViewModelTests : IDisposable
         var composer = Composer(running: true, onSend: sent.Add);
 
         composer.Text = "Use the shorter name";
-        (composer.ShowsStop, composer.ShowsSend, composer.HasTwoActions).Should().Be((true, true, true));
+        (composer.ShowsStop, composer.ShowsSend).Should().Be((true, true));
         await composer.Send();
 
         sent.Should().Equal("Use the shorter name");

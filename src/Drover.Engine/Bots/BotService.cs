@@ -52,6 +52,18 @@ public sealed class BotService(
 
     #region Public Methods
 
+    // Take the space row, then the tree lock, then any lock needed to retire a sandbox.
+    // Set and Apply hold the first two locks when they call Update in the same transaction.
+    internal async Task LockSpaceAndTree(CancellationToken cancellationToken)
+    {
+        if (tenant.SpaceId is { } spaceId)
+        {
+            await accounts.GetSpaceForUpdate(spaceId, cancellationToken);
+        }
+
+        await bots.LockTree(cancellationToken);
+    }
+
     public Task<List<Bot>> ListBots(CancellationToken cancellationToken) => bots.ListBots(cancellationToken);
 
     public async Task<Bot?> FindBot(Guid id, CancellationToken cancellationToken) =>
@@ -474,7 +486,7 @@ public sealed class BotService(
             SandboxSettings = source.SandboxSettings,
             Voice = source.Voice,
             BuildLimits = source.BuildLimits,
-            RunLimits = source.RunLimits with { UncappedUsageAcknowledged = false },
+            RunLimits = source.RunLimits,
             AcceptsBotRequests = source.AcceptsBotRequests,
             SuggestRules = source.SuggestRules,
             InitiativeAllowed = source.InitiativeAllowed,
@@ -967,18 +979,6 @@ public sealed class BotService(
 
     private async Task<SpaceSettings> GetSpaceCaps(CancellationToken cancellationToken) =>
         tenant.SpaceId is { } spaceId ? (await accounts.GetSpace(spaceId, cancellationToken))?.Settings ?? new() : new();
-
-    // Take the space row, then the tree lock, then any lock needed to retire a sandbox.
-    // Set and Apply hold the first two locks when they call Update in the same transaction.
-    private async Task LockSpaceAndTree(CancellationToken cancellationToken)
-    {
-        if (tenant.SpaceId is { } spaceId)
-        {
-            await accounts.GetSpaceForUpdate(spaceId, cancellationToken);
-        }
-
-        await bots.LockTree(cancellationToken);
-    }
 
     /// <summary>
     /// Why the space cannot hold another bot, or null when it can: its bots that have not been removed, against the
@@ -1510,13 +1510,12 @@ public sealed class BotService(
     private static string? FindRunLimitProblem(RunLimits limits, RunCeilings space) =>
         limits switch
         {
-            { UncappedUsageAcknowledged: true } when !space.CanRemoveUsageLimit => "This space requires a token limit.",
-            { UncappedUsageAcknowledged: true, MaxTokens: not null } => "Choose a token limit or unlimited tokens.",
             { MaxSteps: { } steps } when steps < 1 || steps > space.MaxSteps => space.MaxSteps is int.MaxValue
                 ? "The limit on model calls is a whole number of 1 or more."
                 : $"The limit on model calls is a whole number from 1 to {space.MaxSteps}, the most this space allows.",
-            { MaxTokens: { } tokens } when tokens < 1 || tokens > space.MaxTokens =>
-                $"The limit on tokens is a whole number from 1 to {space.MaxTokens:N0}, the most this space allows.",
+            { MaxTokens: { } tokens } when tokens < 1 || tokens > space.MaxTokens => space.MaxTokens is int.MaxValue
+                ? "The limit on tokens is a whole number of 1 or more."
+                : $"The limit on tokens is a whole number from 1 to {space.MaxTokens:N0}, the most this space allows.",
             { MaxDelegations: { } delegations } when delegations < 0 || delegations > space.MaxDelegations => space.MaxDelegations is int.MaxValue
                 ? "The limit on handoffs is a whole number of 0 or more."
                 : $"The limit on handoffs is a whole number from 0 to {space.MaxDelegations}, the most this space allows.",

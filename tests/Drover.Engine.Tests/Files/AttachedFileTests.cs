@@ -235,6 +235,61 @@ public sealed class AttachedFileTests(PostgresServer postgres)
         TextsOf(world.Model.Requests[0]).Should().Contain(text => text.Contains("this conversation is private", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_file_is_not_copied_into_a_sandbox_a_person_paused_and_the_bot_is_told_why()
+    {
+        var sandbox = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(sandbox, new ScriptedModel([new TextOutput("Got it.")]));
+        var threadId = await world.NewSharedThread();
+        var upload = await world.Upload(threadId, "report.zip", Zip);
+        var idle = world.IdleHost();
+        var control = idle.Services.GetRequiredService<SandboxControlService>();
+        await control.Run(world.SpaceId, world.UserId, world.BotId, "true", RunWorld.Token);
+        await control.Pause(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
+        var runId = await PostWith(world, threadId, "Keep the report", upload.File!.Id);
+        world.StartHost();
+
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        sandbox.Only().State.Should().Be(ProviderSandboxState.Paused, "a person's pause holds through the run");
+        sandbox.Only().Files.Should().NotContainKey($"attachments/{upload.File.Id:N}/report.zip");
+        TextsOf(world.Model.Requests[0]).Should().Contain(text => text.Contains("A person paused this sandbox", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_file_is_not_copied_into_a_sandbox_whose_screen_a_person_holds()
+    {
+        var sandbox = ComputerToolsTests.DesktopProvider();
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "computer_handover", """{"reason":"Sign in to the mail site with your passkey."}""")],
+            [new TextOutput("Got it.")]);
+        await using var world = await SandboxWorld(sandbox, script);
+        await world.Read(async db =>
+        {
+            (await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token)).SandboxSettings = new SandboxSettings { Desktop = true };
+            (await db.ModelCatalog.SingleAsync(RunWorld.Token)).Capabilities = new ModelCapabilities { Vision = true };
+            return true;
+        });
+
+        foreach (var tool in ComputerTools.Names)
+        {
+            await world.Grant(tool, GrantEffect.Allow);
+        }
+
+        world.StartHost();
+        var holding = await world.Post(await world.NewSharedThread(), "Read my mail");
+        (await world.WaitForStatus(holding, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed)).StatusReason
+            .Should().Be(RunReasons.AwaitingTakeover, "the first run hands the screen to a person");
+        var threadId = await world.NewSharedThread();
+        var upload = await world.Upload(threadId, "report.zip", Zip);
+
+        var runId = await PostWith(world, threadId, "Keep the report", upload.File!.Id);
+
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        sandbox.Created.Should().Be(0, "nothing is put in a sandbox whose screen a person holds, so none is made for it");
+        TextsOf(world.Model.Requests[1]).Should().Contain(text => text.Contains("could not be put in the sandbox", StringComparison.Ordinal));
+    }
+
     #endregion
 
     #region Allow Means Allow

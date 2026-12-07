@@ -75,14 +75,16 @@ internal sealed class ControlPlaneClient(IHttpClientFactory httpClients, E2BOpti
     /// Resumes a paused sandbox or extends a running one. A snapshot taken while the sandbox's agent was not answering
     /// can only resume from disk, so that one refusal is answered by asking again without memory.
     /// </summary>
-    public async Task<SandboxReply> Connect(string sandboxId, int seconds, CancellationToken cancellationToken)
+    public async Task<ConnectReply> Connect(string sandboxId, int seconds, CancellationToken cancellationToken)
     {
         using var request = Build(HttpMethod.Post, $"v2/{SandboxPath(sandboxId)}/connect", new ConnectSandboxRequest(seconds, null));
         using var response = await Send(request, cancellationToken);
 
         if (response.IsSuccessStatusCode)
         {
-            return await ReadJson<SandboxReply>(response, cancellationToken);
+            return new(
+                await ReadJson<SandboxReply>(response, cancellationToken),
+                response.StatusCode == HttpStatusCode.Created);
         }
 
         var error = await ProviderErrors.ReadError(response, logger, cancellationToken);
@@ -97,7 +99,7 @@ internal sealed class ControlPlaneClient(IHttpClientFactory httpClients, E2BOpti
         using var fromDisk = Build(HttpMethod.Post, $"v2/{SandboxPath(sandboxId)}/connect", new ConnectSandboxRequest(seconds, false));
         using var resumed = await SendExpectingSuccess(fromDisk, cancellationToken);
 
-        return await ReadJson<SandboxReply>(resumed, cancellationToken);
+        return new(await ReadJson<SandboxReply>(resumed, cancellationToken), WasPaused: true);
     }
 
     public async Task UpdateNetwork(string sandboxId, NetworkConfig network, CancellationToken cancellationToken)

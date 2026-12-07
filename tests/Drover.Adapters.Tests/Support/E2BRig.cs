@@ -35,13 +35,21 @@ public static class E2BRig
             IdleTimeout = TimeSpan.FromMinutes(2),
         };
 
-    public static E2BRigged Start(string fixtureName, Action<E2BOptions>? configure = null) =>
-        Start(RecordedFixture.Load("e2b", fixtureName), configure);
+    public static E2BRigged Start(
+        string fixtureName,
+        Action<E2BOptions>? configure = null,
+        TimeProvider? time = null,
+        ILogger<E2BSandboxProvider>? logger = null) =>
+        Start(RecordedFixture.Load("e2b", fixtureName), configure, time, logger);
 
-    public static E2BRigged Start(RecordedFixture fixture, Action<E2BOptions>? configure = null)
+    public static E2BRigged Start(
+        RecordedFixture fixture,
+        Action<E2BOptions>? configure = null,
+        TimeProvider? time = null,
+        ILogger<E2BSandboxProvider>? logger = null)
     {
         var handler = new RecordedHandler(fixture);
-        var provider = Provider(new FixtureHttpClientFactory(handler), configure);
+        var provider = Provider(new FixtureHttpClientFactory(handler), configure, time, logger);
 
         return new E2BRigged(
             new SandboxUnderTest(provider, Spec(), DesktopSpec(provider), "/home/user/probe", handler.Calls, NoWait),
@@ -57,12 +65,20 @@ public static class E2BRig
             ? (spec ?? Spec()) with { Desktop = true, Environment = new Dictionary<string, string> { ["DISPLAY"] = ":0" } }
             : null;
 
-    public static E2BSandboxProvider Provider(IHttpClientFactory httpClients, Action<E2BOptions>? configure = null)
+    public static E2BSandboxProvider Provider(
+        IHttpClientFactory httpClients,
+        Action<E2BOptions>? configure = null,
+        TimeProvider? time = null,
+        ILogger<E2BSandboxProvider>? logger = null)
     {
         var options = new E2BOptions { ApiKey = TestKeys.Generate(), Domain = Domain };
         configure?.Invoke(options);
 
-        return new(httpClients, Options.Create(options), TimeProvider.System, NullLogger<E2BSandboxProvider>.Instance);
+        return new(
+            httpClients,
+            Options.Create(options),
+            time ?? TimeProvider.System,
+            logger ?? NullLogger<E2BSandboxProvider>.Instance);
     }
 
     /// <summary>

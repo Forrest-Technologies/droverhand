@@ -61,7 +61,7 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
             [new ToolCallOutput("c2", "computer_key", """{"keys":["ctrl","l"]}""")],
             [new ToolCallOutput("c3", "computer_scroll", """{"direction":"up","amount":4}""")],
             [new TextOutput("Done.")]);
-        await using var world = await ComputerWorld(provider, script);
+        await using var world = await ComputerWorld(provider, script, time: new FakeTimeProvider(DateTimeOffset.UtcNow));
         world.StartHost();
 
         var runId = await world.Post(await world.NewThread(), "Type, press, and scroll");
@@ -77,8 +77,7 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
             "xdotool click --repeat 4 4");
         var startDisplay = DesktopCommands.StartDisplay().Arguments;
         provider.Commands.Where(command => command.Program == "/bin/bash").Select(command => command.Arguments)
-            .Should().HaveCount(3, "the display is checked before each action")
-            .And.AllSatisfy(arguments => arguments.Should().Equal(startDisplay));
+            .Should().ContainSingle("the actions share one recent display check").Which.Should().Equal(startDisplay);
     }
 
     [Fact]
@@ -383,7 +382,8 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
         bool vision = true,
         NetworkAccess network = NetworkAccess.Off,
         DeploymentPolicy? policy = null,
-        bool grant = true)
+        bool grant = true,
+        TimeProvider? time = null)
     {
         var world = await RunWorld.Create(
             postgres,
@@ -392,6 +392,11 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
             {
                 services.AddSingleton<ISandboxProvider>(provider);
                 services.AddSandboxTools();
+
+                if (time is not null)
+                {
+                    services.AddSingleton(time);
+                }
 
                 if (policy is not null)
                 {

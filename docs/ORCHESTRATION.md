@@ -187,6 +187,7 @@ Check these before it is put in front of the owner. Most are mechanical; the bui
 6. Interface change: screenshots in dark, light, and 360 px wide, and nothing from the "never does" list in `DESIGN.md`.
 7. `docs/architecture` still describes what the code does. If the change made a section wrong, the section is fixed in the same pull request.
 8. A changed decision has an ADR that supersedes the old one.
+9. "Still open in this area" holds the output of `scripts/area-status.sh` for the change's area, or "none" with the command that showed it. The body does not call the area finished, complete, or as good as it can be while an issue with its label is open (`AGENTS.md` section 13a).
 
 Have a second agent review anything in lane A, #8, #9, #10, and #14. Those are where a mistake is expensive.
 
