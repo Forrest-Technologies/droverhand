@@ -11,13 +11,13 @@ public sealed class BuiltinToolRiskTests(PostgresServer postgres) : ServerTestBa
     /// <summary>Tools that still ask a person at the middle level: they leave the space, cost money, delete, or set up unattended work.</summary>
     private static readonly string[] risky =
     [
-        "phone.call", "image.create", "crew.add", "crew.remove", "memory.forget",
+        "phone.call", "image.create", "crew.add", "crew.change", "crew.remove", "memory.forget",
         "routine.manage_own", "routine.manage_descendant",
         "rule.manage_own", "rule.add_for_descendant", "rule.change_for_descendant",
         "sandbox.run", "sandbox.share_file", "computer.click", "computer.type",
     ];
 
-    /// <summary>Tools that run unasked at the middle level: a delegated bot is gated itself, and the web tools follow their own setting.</summary>
+    /// <summary>Tools that run unasked at the middle level: a bot they start is gated by its own level, and the web tools follow their own setting.</summary>
     private static readonly string[] contained =
     [
         "time.now", "delegate", "message_bot", "web.fetch", "web.search", "memory.save", "memory.list",

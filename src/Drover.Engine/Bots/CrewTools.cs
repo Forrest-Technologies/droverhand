@@ -148,7 +148,7 @@ public static class CrewTools
                 return Result(Describe(changed));
             })
         {
-            Risk = ToolRisk.Contained,
+            Risk = ToolRisk.Risky,
             RequiresApprovalForCall = async (call, cancellationToken) =>
             {
                 if (LenientId(call.Arguments, "bot_id") is not { } targetId)
