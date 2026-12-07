@@ -8,6 +8,18 @@ public sealed class SignInRateLimitOptions
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
+/// <summary>
+/// How many calls to routine addresses one address may make in a window, across every routine on the server. A CI
+/// system on one outgoing address shares it, and so does every caller behind a proxy that is not named in
+/// <c>Drover:Proxy:TrustedAddresses</c>.
+/// </summary>
+public sealed class RoutineCallRateLimitOptions
+{
+    public int PermitLimit { get; set; } = 60;
+
+    public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
+}
+
 public static class SecurityServiceExtensions
 {
     #region Constants
@@ -17,8 +29,8 @@ public static class SecurityServiceExtensions
     public const string PushTestRateLimit = "push-test";
 
     /// <summary>
-    /// The limit on calls to routine addresses from one address, the sign-in limit's numbers in a policy of its own.
-    /// A call past it is answered as every other refused call is: an empty 404.
+    /// The limit on calls to routine addresses from one address, with numbers of its own in
+    /// <see cref="RoutineCallRateLimitOptions"/>. A call past it is answered as every other refused call is: an empty 404.
     /// </summary>
     public const string RoutineCallRateLimit = "routine-call";
 
@@ -39,6 +51,7 @@ public static class SecurityServiceExtensions
     {
         var previewOrigin = PreviewOrigin.Read(configuration);
         services.Configure<SignInRateLimitOptions>(configuration.GetSection("Drover:SignInRateLimit"));
+        services.Configure<RoutineCallRateLimitOptions>(configuration.GetSection("Drover:RoutineCallRateLimit"));
         services.Configure<ConversationExportLimitOptions>(configuration.GetSection("Drover:ConversationExportLimit"));
         services.TryAddSingleton<ConversationExportLimiter>();
         services.AddAuthentication(NativeBearer.SelectForApi).AddCookie(ConfigureSessionCookie).AddNativeBearer();
@@ -133,8 +146,8 @@ public static class SecurityServiceExtensions
     #region Nested Types
 
     /// <summary>
-    /// The per-address limit on routine calls. Its refusal is the same empty 404 every refused call gets, so a caller
-    /// cannot tell being limited from a wrong secret or an unknown address.
+    /// The per-address limit on routine calls. Its refusal has the same status, body and headers as every other
+    /// refused call.
     /// </summary>
     private sealed class RoutineCallRateLimitPolicy : IRateLimiterPolicy<string>
     {
@@ -147,7 +160,11 @@ public static class SecurityServiceExtensions
             return ValueTask.CompletedTask;
         };
 
-        public RateLimitPartition<string> GetPartition(HttpContext httpContext) => PartitionByAddress(httpContext);
+        public RateLimitPartition<string> GetPartition(HttpContext httpContext)
+        {
+            var limits = httpContext.RequestServices.GetRequiredService<IOptions<RoutineCallRateLimitOptions>>().Value;
+            return Partition(httpContext, limits.PermitLimit, limits.Window);
+        }
 
         #endregion
     }

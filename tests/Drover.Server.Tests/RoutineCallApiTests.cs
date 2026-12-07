@@ -25,18 +25,29 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
 
     private int callsPerHour = MaxCallsPerHour;
 
-    private int permitsPerAddress = 1000;
+    private int? callsPerAddress;
 
     #endregion
 
     #region Overrides
 
-    protected override IReadOnlyDictionary<string, string?> Settings => new Dictionary<string, string?>
+    protected override IReadOnlyDictionary<string, string?> Settings
     {
-        ["Drover:SignInRateLimit:PermitLimit"] = permitsPerAddress.ToString(CultureInfo.InvariantCulture),
-        [$"Drover:Policy:Rules:{nameof(DeploymentPolicy.MaxCallBodyBytes)}"] = MaxBodyBytes.ToString(CultureInfo.InvariantCulture),
-        [$"Drover:Policy:Rules:{nameof(DeploymentPolicy.MaxCallsPerRoutinePerHour)}"] = callsPerHour.ToString(CultureInfo.InvariantCulture),
-    };
+        get
+        {
+            var settings = new Dictionary<string, string?>
+            {
+                ["Drover:SignInRateLimit:PermitLimit"] = "1000",
+                [$"Drover:Policy:Rules:{nameof(DeploymentPolicy.MaxCallBodyBytes)}"] = MaxBodyBytes.ToString(CultureInfo.InvariantCulture),
+                [$"Drover:Policy:Rules:{nameof(DeploymentPolicy.MaxCallsPerRoutinePerHour)}"] = callsPerHour.ToString(CultureInfo.InvariantCulture),
+            };
+            if (callsPerAddress is { } permits)
+            {
+                settings["Drover:RoutineCallRateLimit:PermitLimit"] = permits.ToString(CultureInfo.InvariantCulture);
+            }
+            return settings;
+        }
+    }
 
     protected override void ConfigureServices(IServiceCollection services) =>
         services.AddSingleton<IModelClientProvider>(_ => model ??= new ScriptedModelProvider(script));
@@ -222,7 +233,7 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
     [Fact]
     public async Task Calls_from_one_address_past_its_limit_get_the_same_404_and_reach_nothing()
     {
-        permitsPerAddress = 2;
+        callsPerAddress = 2;
         await RestartServer();
         var (owner, ownerId, spaceId, botId) = await SignedInOwner();
         var routine = await MakeCallRoutine(owner, spaceId, botId);
@@ -237,6 +248,22 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         (await InSpace(spaceId, ownerId, db => db.Runs.CountAsync(Token))).Should().Be(0);
         (await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().SingleAsync(found => found.Id == routine.Id, Token)))
             .CallsToday.Should().Be(2, "the limited call never reached the routine");
+    }
+
+    [Fact]
+    public async Task By_default_one_address_may_call_more_often_than_it_may_sign_in()
+    {
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var routine = await MakeCallRoutine(owner, spaceId, botId);
+        var wrong = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+
+        for (var call = 0; call < 15; call++)
+        {
+            (await Call(routine.CallPath!, wrong, Body)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+
+        (await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().SingleAsync(found => found.Id == routine.Id, Token)))
+            .CallsRefusedToday.Should().Be(15, "the default limit of 60 a minute let every call reach the routine, past the default sign-in limit of 10");
     }
 
     [Fact]

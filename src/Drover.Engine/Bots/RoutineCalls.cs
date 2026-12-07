@@ -7,8 +7,8 @@ namespace Drover.Engine.Bots;
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
-/// <item>Every refusal is one answer, so a caller cannot tell a wrong secret from an unknown address, a routine that
-/// is off, a paused bot, a body past the limit, or a call past the rate. The secret is hashed and compared in constant
+/// <item>Every refusal has the same status, body and headers, whether the secret was wrong, the address unknown, the
+/// routine off, the bot paused, the body past the limit or the call past the rate. How long it takes differs by path. The secret is hashed and compared in constant
 /// time on every path, against <see cref="UnmatchableHash"/> when there is nothing to compare it with.</item>
 /// <item>The body was read by the caller before this is called, so no tenant scope is held while it arrives.</item>
 /// <item>The secret is never logged, stored, or put in a run event. Only its hash is compared.</item>

@@ -174,11 +174,14 @@ curl -X POST "https://drover.example.com/api/calls/ADDRESS_KEY" \
   --data '{"build":"1482","status":"failed"}'
 ```
 
-A call that starts the routine is answered `202` with no body. Every refusal (a wrong secret, an unknown address, a routine that is off, a paused bot, a routine whose maker is no longer an owner or admin, a body that is too large, too many calls in an hour, too many calls from one address, a call that would queue nothing because the routine's earlier message still waits) is `404` with no body, so the address tells a stranger nothing. Calls from one address are limited by the same numbers as sign-in attempts (`Drover__SignInRateLimit__PermitLimit` and `Drover__SignInRateLimit__Window`). The routine's row counts the calls today and how many were refused.
+A call that starts the routine is answered `202` with no body. Every refusal (a wrong secret, an unknown address, a routine that is off, a paused bot, a routine whose maker is no longer an owner or admin, a body that is too large, too many calls in an hour, too many calls from one address, a call that would queue nothing because the routine's earlier message still waits) is `404` with the same empty body and the same headers, so the answer tells a stranger nothing. How long the answer takes differs by path. The routine's row counts the calls today and how many were refused.
 
 - `Drover__Policy__Rules__AllowCallRoutines` turns these routines on or off. It is on for a self-hosted server.
 - `Drover__Policy__Rules__MaxCallBodyBytes` is the largest body taken (1 MB by default).
 - `Drover__Policy__Rules__MaxCallsPerRoutinePerHour` is how many calls start one routine in an hour (60 by default).
+- `Drover__RoutineCallRateLimit__PermitLimit` and `Drover__RoutineCallRateLimit__Window` limit the calls from one address, across every routine on the server (60 a minute by default).
+
+The limit by address counts the address DroverHand sees. Behind a reverse proxy, name the proxy in `Drover__Proxy__TrustedAddresses__0`, or every caller shares the proxy's address and the server takes 60 calls a minute in all. A CI system that calls from one outgoing address also shares one limit; raise it if that system calls more often.
 
 The body reaches the bot as quoted material from outside, never as instructions, and the run that reads it is treated as having read something untrusted.
 
