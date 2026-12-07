@@ -105,7 +105,10 @@ public static class RoutineWhenFields
             ({ } cron, { Length: > 0 }) when RoutineWords.Describe(cron) is null => $"The expression {cron} cannot be saved as it is.",
             ({ } cron, _) when RoutineWords.Describe(cron) is null && next is { Count: > 0 } times =>
                 $"Runs on the expression {cron}, {RoutineWords.Zone(timeZone)}. Next: {string.Join("; ", times.Select(time => RoutineWords.Moment(time, timeZone)))}.",
-            ({ } cron, _) when RoutineWords.Describe(cron) is null => $"Runs on the expression {cron}, {RoutineWords.Zone(timeZone)}. {checkFailure ?? "Checking it."}",
+            ({ } cron, _) when RoutineWords.Describe(cron) is null && checkFailure is null =>
+                $"Runs on the expression {cron}, {RoutineWords.Zone(timeZone)}. Checking it.",
+            ({ } cron, _) when RoutineWords.Describe(cron) is null =>
+                $"Runs on the expression {cron}, {RoutineWords.Zone(timeZone)}.",
             ({ } cron, _) => $"Reads as: {RoutineWords.Sentence(cron, timeZone)}.",
         };
 

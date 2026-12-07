@@ -176,7 +176,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
     public string? CheckFailure { get; private set; }
 
     /// <summary>What to show under the fields as a problem: the server's refusal, or that it could not be asked.</summary>
-    public string? WhenProblem => Refusal ?? (When.Rhythm is RoutineRhythm.Custom ? null : CheckFailure);
+    public string? WhenProblem => Refusal ?? CheckFailure;
 
     /// <summary>The time zones the server offers, or null until it has answered or when it could not.</summary>
     public IReadOnlyList<TimeZoneChoice>? TimeZones { get; private set; }

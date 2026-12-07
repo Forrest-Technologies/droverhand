@@ -1830,6 +1830,54 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         part.Reads.Should().StartWith("Reads as:", "the sentence still says what the fields come to; the failure is shown beside it");
     }
 
+    [Theory]
+    [InlineData("42 7 * * *", "Reads as:")]
+    [InlineData("*/20 9-17 * * 1-5", "Runs on the expression")]
+    public async Task A_failed_custom_time_check_is_shown_once(string cron, string summary)
+    {
+        Server.Refuse("POST", $"{bot}/schedules/check", HttpStatusCode.InternalServerError, "Sample failure.");
+        Server.Answer("GET", "/api/time-zones", zonesOnOffer);
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+        part.Add();
+
+        var custom = RoutineWhenFields.ChooseRhythm(part.When, nameof(RoutineRhythm.Custom));
+        await part.ChangeWhen(RoutineWhenFields.SetCron(custom, cron));
+
+        var failure = "DroverHand could not check this time.";
+        part.WhenProblem.Should().StartWith(failure);
+        part.Reads.Should().StartWith(summary).And.NotContain(failure).And.NotContain("Checking it.");
+    }
+
+    [Fact]
+    public async Task A_routine_saved_at_0742_reopens_with_07_and_42_selected()
+    {
+        var saved = Routine(enabled: false) with { Cron = "42 7 * * *" };
+        Server.Answer("POST", $"{bot}/schedules", saved, HttpStatusCode.Created);
+        Server.Answer("POST", $"{bot}/schedules/check", new ScheduleCheckResponse(null, []));
+        Server.Answer("GET", "/api/time-zones", zonesOnOffer);
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+
+        part.Add();
+        part.Prompt = saved.Prompt;
+        var daily = RoutineWhenFields.ChooseRhythm(part.When, nameof(RoutineRhythm.EveryDay));
+        await part.ChangeWhen(At(daily, "07:42"));
+        await part.ChooseTimeZone("UTC");
+        await part.Save();
+        part.Edit(part.Schedules.Single());
+
+        Server.Sent("POST", $"{bot}/schedules").Should().ContainSingle().Which.Should()
+            .Contain("\"cron\":\"42 7 * * *\"");
+        RoutineWhenFields.AtShown(part.When).Should().BeTrue();
+        var hour = RoutineWhenFields.Hour(part.When);
+        var minute = RoutineWhenFields.MinuteOfHour(part.When);
+        RoutineWhenFields.HourOptions.Single(option => option.Value == hour).Label.Should().Be("07");
+        RoutineWhenFields.MinuteOptions.Single(option => option.Value == minute).Label.Should().Be("42");
+    }
+
     [Fact]
     public async Task Routines_are_listed_by_next_run()
     {

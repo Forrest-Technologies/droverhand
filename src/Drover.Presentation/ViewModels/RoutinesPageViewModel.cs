@@ -152,6 +152,14 @@ public sealed partial class RoutinesPageViewModel(
     /// <summary>The routines that are on, in the order they run, each with the day it is listed under.</summary>
     public IReadOnlyList<RoutineListRow> Upcoming => [.. Days.SelectMany(day => day.Rows)];
 
+    public ListWindow<RoutineListRow> UpcomingWindow { get; } = new(row => row.Id.ToString())
+    {
+        StartAtBeginning = true,
+        Page = 30,
+        Most = 60,
+        Step = 15,
+    };
+
     public string OffSummary => Words.Count(Off.Count, "routine");
 
     private Guid SpaceId => session.Space?.Id ?? throw new InvalidOperationException("A signed-in person always has a space.");

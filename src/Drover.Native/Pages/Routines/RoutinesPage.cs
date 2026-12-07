@@ -28,8 +28,6 @@ public sealed class RoutinesPage : Screen
     private readonly StackPanel offRows = new() { Spacing = Tokens.Number("DvSpace2") };
 
     // A space may hold any number of routines, so a page of each list is drawn and the rest is a step away.
-    private readonly ListWindow<RoutineListRow> upcomingWindow = new(row => row.Id.ToString()) { Page = 30, Most = 60, Step = 15 };
-
     private readonly ListWindow<RoutineListRow> offWindow = new(row => row.Id.ToString()) { Page = 30, Most = 60, Step = 15 };
 
     private string? noticeShown;
@@ -89,8 +87,10 @@ public sealed class RoutinesPage : Screen
 
     private void ShowUpcoming()
     {
-        upcomingWindow.Show(model.Upcoming);
-        upcoming.Shown(model.Upcoming.Count > 0);
+        var upcomingWindow = model.UpcomingWindow;
+        var rows = model.Upcoming;
+        upcomingWindow.Show(rows);
+        upcoming.Shown(rows.Count > 0);
         List<UIElement> shown = [];
 
         if (upcomingWindow.Earlier > 0)

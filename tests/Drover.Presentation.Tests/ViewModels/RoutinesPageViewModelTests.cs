@@ -38,6 +38,25 @@ public sealed class RoutinesPageViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task The_first_page_shows_the_30_soonest_of_31_upcoming_routines()
+    {
+        var routines = Enumerable.Range(1, 31).Reverse()
+            .Select(number => At(number, "0 9 * * *", now.AddMinutes(number)))
+            .ToArray();
+        Answer(schedules, routines);
+        var screen = Page("UTC");
+
+        await screen.Open();
+        var window = screen.UpcomingWindow;
+        window.Show(screen.Upcoming);
+
+        window.Shown.Select(row => row.Id).Should().Equal(Enumerable.Range(1, 30).Select(Id));
+        (window.Earlier, window.Later).Should().Be((0, 1));
+        window.ShowLater().Should().BeTrue();
+        window.Shown[^1].Id.Should().Be(Id(31));
+    }
+
+    [Fact]
     public async Task Turned_off_routines_come_last()
     {
         Answer(schedules, At(1, "0 9 * * *", null, false), At(2, "0 7 * * *", new DateTimeOffset(2026, 3, 11, 7, 0, 0, TimeSpan.Zero)), At(3, "0 6 * * *", null));
@@ -153,7 +172,7 @@ public sealed class RoutinesPageViewModelTests : ViewModelTest
 
     #region Private Methods
 
-    private static Guid Id(int number) => Guid.Parse($"0196f1a0-0000-7000-8000-00000000010{number}");
+    private static Guid Id(int number) => Guid.Parse($"0196f1a0-0000-7000-8000-0000000001{number:00}");
 
     private static BotSummary Bot() =>
         new(botId, "Sample bot", "sample-bot", string.Empty, Guid.NewGuid(), "sample-large", "active");
