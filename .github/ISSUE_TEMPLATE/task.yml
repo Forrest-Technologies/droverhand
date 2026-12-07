@@ -11,6 +11,26 @@ body:
     attributes:
       value: |
         Treat this issue as the prompt. Someone with no other context should be able to finish it from what is written here plus the linked documents.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The one capability this task belongs to. A maintainer applies the matching `area:` label.
+      options:
+        - computers
+        - routines
+        - voice
+        - group chats
+        - pages
+        - tools
+        - memory
+        - apps
+        - install
+        - settings
+        - models
+        - security
+    validations:
+      required: true
   - type: textarea
     id: context
     attributes:
