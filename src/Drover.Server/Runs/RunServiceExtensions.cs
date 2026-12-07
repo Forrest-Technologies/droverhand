@@ -34,6 +34,9 @@ public static class RunServiceExtensions
         services.TryAddSingleton<IValidateOptions<FilesOptions>, FilesOptionsValidator>();
         services.AddDroverAgents(execution => new ModelChatClientBridge(
             execution.Model ?? throw new InvalidOperationException("The engine starts every run with its model client.")));
+        services.AddAgentRuntime(
+            new(AgentRuntimeDescriptor.DefaultKind, "Built-in runtime", ["streaming", "governed_tools", "durable_history", "usage"], [], false),
+            provider => provider.GetRequiredService<IAgentRuntime>());
         services.AddMcpToolSource();
 
         // Signing in to a tool server sends the person's browser away and back, so this server must know its own

@@ -173,6 +173,7 @@ public static class DeploymentPolicyExtensions
         policy with
         {
             SubscriptionSignIn = SubscriptionSignInMode.OnlyWithOperatorApproval,
+            AgentRuntimes = AgentRuntimeSet.OperatorList,
             ModelProviders = ModelProviderSet.OperatorList,
             DecisionModelKinds = ModelProviderSet.OperatorList,
         };

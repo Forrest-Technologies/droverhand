@@ -285,6 +285,10 @@ public sealed record DeploymentPolicy
         return problems;
     }
 
+    public bool OffersAgentRuntime(string kind) =>
+        kind == AgentRuntimeDescriptor.DefaultKind || AgentRuntimes is AgentRuntimeSet.All
+        || AllowedAgentRuntimeKinds.Contains(kind, StringComparer.Ordinal);
+
     /// <summary>Whether this deployment offers a kind of decision model: every kind under All, the listed ones otherwise.</summary>
     public bool OffersDecisionModel(string kind) =>
         DecisionModelKinds is ModelProviderSet.All || AllowedDecisionModelKinds.Contains(kind, StringComparer.Ordinal);
@@ -596,6 +600,11 @@ public sealed record DeploymentPolicy
     /// provider offers to any app stays on.
     /// </summary>
     public SubscriptionSignInMode SubscriptionSignIn { get; init; } = SubscriptionSignInMode.Available;
+
+    public AgentRuntimeSet AgentRuntimes { get; init; } = AgentRuntimeSet.All;
+
+    /// <summary>Additional runtime kinds offered when the deployment uses an operator list.</summary>
+    public IReadOnlyList<string> AllowedAgentRuntimeKinds { get; init; } = [];
 
     public ModelProviderSet ModelProviders { get; init; } = ModelProviderSet.All;
 
@@ -1065,6 +1074,14 @@ public sealed record DeploymentPolicy
             nameof(SubscriptionSignIn),
             policy => policy.SubscriptionSignIn,
             Enforcement.Now("ModelSignIns, on every sign-in route, and ModelCredentials, on every use of a sign-in")),
+        PolicyRule.Choice(
+            nameof(AgentRuntimes),
+            policy => policy.AgentRuntimes,
+            Enforcement.Now("AgentRuntimeCatalog, on runtime discovery and selection")),
+        PolicyRule.Names(
+            nameof(AllowedAgentRuntimeKinds),
+            policy => policy.AllowedAgentRuntimeKinds,
+            Enforcement.Now("AgentRuntimeCatalog, when AgentRuntimes is OperatorList")),
         PolicyRule.Choice(
             nameof(ModelProviders),
             policy => policy.ModelProviders,
