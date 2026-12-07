@@ -50,7 +50,12 @@ internal static class CheckCards
                 new { value = "12", label = "Open carts", state = (string?)"ok" },
                 new { value = "2.4 h", label = "Handling time", state = (string?)null },
             },
-            states = new[] { new { label = "Payments", state = "ok" }, new { label = "Shipping", state = "attention" } },
+            states = new[]
+            {
+                new { label = "Payments", state = "ok" },
+                new { label = "Sample international shipping backlog", state = "attention" },
+                new { label = "Sample warehouse inventory count", state = "failed" },
+            },
             rows = new[]
             {
                 new { label = Checks.AgentCardSamples.BoardLinkLabel, value = (string?)"Blue mug", link = (string?)Checks.AgentCardSamples.BoardLinkAddress },

@@ -704,7 +704,11 @@ board.figures = [
     { value: '1,240', label: 'Orders', state: 'ok' }, { value: 'USD 18,300', label: 'Takings' },
     { value: '37', label: 'Returns' }, { value: '4', label: 'Late parcels', state: 'attention' },
 ];
-board.states = [{ label: 'Payments', state: 'ok' }];
+board.states = [
+    { label: 'Payments', state: 'ok' },
+    { label: 'Sample international shipping backlog', state: 'attention' },
+    { label: 'Sample warehouse inventory count', state: 'failed' },
+];
 board.rows = [{ label: 'Top product', value: 'Blue mug', link: 'https://shop.example/' }];
 boardResult.result = JSON.stringify(board);
 const unknownCard = JSON.stringify({ kind: 'future', title: 'Sample newer card', fallback: 'Read this fallback.' });
@@ -3319,10 +3323,17 @@ async function checkComposerBounds(page, width) {
             const [moreBounds, sendBounds] = await Promise.all([
                 more.boundingBox(), page.getByRole('button', { name: 'Send', exact: true }).boundingBox(),
             ]);
-            assert.ok(before.width >= width * 0.75, 'The phone composer gives most of the width to its text field.');
-            assert.ok(moreBounds && sendBounds && moreBounds.y >= before.y + before.height - 2
-                && Math.abs(moreBounds.y + moreBounds.height - sendBounds.y - sendBounds.height) < 2,
-                'The phone composer keeps its controls in one row below the field.');
+            assert.ok(before && moreBounds && sendBounds, 'The phone composer field and buttons are drawn.');
+            const spaceBefore = before.x - (moreBounds.x + moreBounds.width);
+            const spaceAfter = sendBounds.x - (before.x + before.width);
+            assert.ok(spaceBefore >= -1 && spaceAfter >= -1
+                && before.width >= (before.width + spaceBefore + spaceAfter) * 0.9,
+                'The phone composer gives the text field the available width between its buttons.');
+            const moreBottom = moreBounds.y + moreBounds.height;
+            const sendBottom = sendBounds.y + sendBounds.height;
+            assert.ok(Math.abs(moreBottom - sendBottom) < 2
+                && moreBottom > before.y && moreBounds.y < before.y + before.height,
+                'The phone composer keeps its buttons alongside the multiline field.');
         }
         await more.press('Enter');
         await attach.waitFor({ state: 'visible', timeout: 5000 });
@@ -4636,7 +4647,11 @@ async function checkCardDisplay(page, name, width, theme) {
         await waitForShown(page, 'Checklist item 25');
         assert.equal(await page.getByText('Checklist item 1', { exact: true }).count(), 0);
     } else if (name === 'conversation-board') {
-        await waitForShown(page, 'Needs attention');
+        await page.getByRole('group', { name: 'Late parcels: 4, Needs attention', exact: true })
+            .getByText('Needs attention', { exact: true }).waitFor({ state: 'attached' });
+        await waitForShown(page, 'Sample international shipping backlog');
+        await waitForShown(page, 'Sample warehouse inventory count');
+        await waitForShown(page, 'Failed');
         await page.getByRole('link', { name: 'Top product, shop.example', exact: true }).waitFor({ state: 'attached' });
         await waitForShown(page, '(shop.example)');
     } else {
