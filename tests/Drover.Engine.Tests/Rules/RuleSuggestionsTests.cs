@@ -802,6 +802,39 @@ public sealed class RuleSuggestionsTests(PostgresServer postgres)
         (await world.ReadUsage(memberRun)).Should().NotContain(record => record.Model == "scripted-judge");
     }
 
+    [Fact]
+    public async Task A_suggestion_stored_while_its_run_ends_waits_for_the_run_and_neither_is_lost()
+    {
+        var judge = new ScriptedDecisionModel { Answer = Answer() };
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel([new TextOutput("Noted.")]), new TestTools());
+        var host = world.IdleHost(replaceServices: judge.InEverySpace());
+        var thread = await world.NewThread();
+        var (runId, messageId) = await SeedRunAndMessage(world, thread, Sentence, null, null, null);
+        Task? screening = null;
+
+        // A worker ending the run holds the run row, as its event writes do, and then locks the thread. The screening
+        // stores its card at that moment: it must wait for the run without holding the thread, or the two deadlock
+        // and one of them is lost.
+        var ended = await world.Transact(async services =>
+        {
+            await services.GetRequiredService<DroverDbContext>().Database
+                .ExecuteSqlAsync($"UPDATE runs SET last_event_seq = last_event_seq WHERE id = {runId}", RunWorld.Token);
+            screening = Task.Run(async () =>
+            {
+                await using var scope = host.Services.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<RuleSuggestions>().Screen(
+                    new ScreenRequest(world.SpaceId, world.UserId, thread, messageId, runId, runId, world.BotId),
+                    RunWorld.Token);
+            });
+            await world.WaitForALockWait();
+            return await services.GetRequiredService<ThreadRepository>().GetThreadForUpdate(thread, RunWorld.Token);
+        });
+        await screening!.WaitAsync(patience, RunWorld.Token);
+
+        ended.Should().NotBeNull("the run's end took the thread without a deadlock");
+        (await Stored(world, messageId)).Should().ContainSingle("the card waited for the run and was stored after it");
+    }
+
     #endregion
 
     #region Sandbox Fixtures

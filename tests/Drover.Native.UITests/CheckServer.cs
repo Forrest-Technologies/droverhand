@@ -18,8 +18,9 @@ internal sealed class CheckServer(
     public const string Reply = "Hello from the check bot.";
 
     // The screen checks send a message and get its reply, then one that is offered as a rule and get its reply.
-    // The next turn holds its run until the run is stopped, so the composer shows Stop for as long as that check
-    // needs to look at it. The card step then asks for cards: one turn of tool calls and the reply after it. The rest
+    // The next turn says it started and then holds its run until the run is stopped, so the composer shows Stop for
+    // as long as that check needs to look at it. The check stops it only once those words are shown, so the held
+    // turn is always taken by the run it was meant for. The card step then asks for cards: one turn of tool calls and the reply after it. The rest
     // are spare, in case the engine asks the model for anything else. The Android proof sends more messages and holds
     // none.
     private static readonly IReadOnlyList<ModelOutput>[] cardTurns = [CheckCards.Turn(), [new TextOutput(Reply)]];
@@ -30,7 +31,7 @@ internal sealed class CheckServer(
     [
         [new TextOutput(Reply)],
         [new TextOutput(Reply)],
-        sandbox is null ? [new PauseOutput()] : [new TextOutput(Reply)],
+        sandbox is null ? [new TextOutput(Checks.HeldRun.Started), new PauseOutput()] : [new TextOutput(Reply)],
         .. sandbox is null ? cardTurns : [],
         .. Enumerable.Repeat<IReadOnlyList<ModelOutput>>([new TextOutput(Reply)], 8),
     ]);
@@ -64,7 +65,7 @@ internal sealed class CheckServer(
         var seen = script.Requests;
         text.AppendLine($"The scripted model was called {seen.Count} times.");
 
-        foreach (var (request, number) in seen.TakeLast(3).Select((request, index) => (request, seen.Count - 2 + index)))
+        foreach (var (request, number) in seen.TakeLast(3).Select((request, index) => (request, seen.Count - Math.Min(3, seen.Count) + index)))
         {
             text.AppendLine($"Call {number}: {string.Join(" / ", request.TakeLast(3).Select(message => $"{message.Role}: {message.Summary}"))}");
         }

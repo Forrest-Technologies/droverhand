@@ -399,6 +399,14 @@ public sealed partial class RuleSuggestions(
                         return;
                     }
 
+                    // The run tree's root is locked before anything that points at the thread is written: run first,
+                    // thread second, the order a worker ends a run in. Storing the card first would hold the thread
+                    // row while waiting for the run, and a run ending at that moment would deadlock with it.
+                    if (await services.GetRequiredService<RunRepository>().GetRunForUpdate(request.RootRunId, cancellationToken) is null)
+                    {
+                        return;
+                    }
+
                     var suggestions = services.GetRequiredService<RuleSuggestionRepository>();
 
                     // Another message may have earned one while the model was answering; its card waits its turn.
