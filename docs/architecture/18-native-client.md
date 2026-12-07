@@ -600,7 +600,7 @@ No screen class derives from `PendingScreen` any more; the class stays for a scr
 written. The last two to move were the bot editor and the share screen.
 
 Projects have a native list and a native project screen (`ProjectListPage`, `ProjectPage`) with view models in
-`Drover.Presentation` and screenshots from the browser check in the CI artifact. An owner or admin creates a project
+`Drover.Presentation` and screenshots from the browser check, which runs locally only for now (#1464). An owner or admin creates a project
 from a dialog and changes its name and instructions in a sheet. Removal and file removal ask first and are reached from
 icon buttons. A member sees no edit or more action and can still open a project, start a conversation with a bot, and
 move a conversation they own. The server still decides each request. The sheet and dialogs are bound both ways to the
