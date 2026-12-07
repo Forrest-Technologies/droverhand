@@ -362,7 +362,8 @@ public sealed class SandboxControlService(
             null,
             work,
             cancellationToken,
-            access: CheckMember);
+            access: CheckMember,
+            clearsPause: false);
 
     /// <summary>
     /// Lets go of every button a person still holds down, as the host stops, while a release can still reach the
@@ -431,7 +432,8 @@ public sealed class SandboxControlService(
         Func<SandboxBroker, SandboxCaller, Task<T>> work,
         CancellationToken cancellationToken,
         Func<T, bool>? auditWhen = null,
-        Func<IServiceProvider, Guid, Guid, Guid, CancellationToken, Task<SandboxControlRefusal?>>? access = null)
+        Func<IServiceProvider, Guid, Guid, Guid, CancellationToken, Task<SandboxControlRefusal?>>? access = null,
+        bool clearsPause = true)
     {
         var tenant = scopes.For(spaceId, userId);
         var check = access ?? Check;
@@ -452,7 +454,7 @@ public sealed class SandboxControlService(
 
         try
         {
-            value = await work(broker, new SandboxCaller(tenant, botId));
+            value = await work(broker, new SandboxCaller(tenant, botId, ClearsPause: clearsPause));
         }
         catch (RoleLostException lost)
         {

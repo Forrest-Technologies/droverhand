@@ -2819,6 +2819,32 @@ public sealed class SandboxControlTests(PostgresServer postgres)
         provider.Commands.Should().ContainSingle("only the person's own command ran");
     }
 
+    [Fact]
+    public async Task A_members_secret_input_cannot_end_a_persons_pause()
+    {
+        var provider = DesktopProvider();
+        await using var world = await ControlWorld(provider, desktop: true);
+        var control = Control(world);
+        var member = await world.AddMember(MembershipRole.Member);
+        await StartDesktop(world, control, provider);
+        await control.Pause(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+
+        var card = await control.ControlSecret(
+            world.SpaceId,
+            member,
+            world.BotId,
+            (broker, caller) => broker.SecretScreenshot(caller, row.Id, RunWorld.Token),
+            RunWorld.Token);
+
+        card.Refusal.Should().Be(SandboxControlRefusal.Refused);
+        card.Problem.Should().Be(PausedSentence);
+        provider.Only().State.Should().Be(ProviderSandboxState.Paused);
+        provider.Commands.Should().BeEmpty();
+        var after = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        after.PausedByPersonAt.Should().Be(row.PausedByPersonAt);
+    }
+
     [Theory]
     [InlineData("resume")]
     [InlineData("command")]
@@ -2990,6 +3016,44 @@ public sealed class SandboxControlTests(PostgresServer postgres)
         (await world.Read(db => db.Secrets.CountAsync(secret => secret.Kind == SecretKind.SandboxToken, RunWorld.Token))).Should().Be(1);
         (await control.Run(world.SpaceId, world.UserId, world.BotId, "echo new", RunWorld.Token)).Value!.ExitStatus.Should().Be(0);
         provider.Created.Should().Be(2, "the next use runs on the new sandbox");
+    }
+
+    [Fact]
+    public async Task A_reset_overtaken_by_a_desktop_change_destroys_what_it_made()
+    {
+        var provider = DesktopProvider();
+        await using var world = await ControlWorld(provider, desktop: true);
+        var control = Control(world);
+        await StartDesktop(world, control, provider);
+        var old = provider.Only();
+        provider.BeforeCreate = async (_, _) => await GiveSandbox(world, SandboxPolicy.Private, desktop: false);
+
+        var reset = await control.Rebuild(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
+
+        reset.Refusal.Should().Be(SandboxControlRefusal.Refused);
+        reset.Problem.Should().Be("The sandbox changed while it was being reset, so nothing was replaced. Try again.");
+        provider.Created.Should().Be(2);
+        provider.Destroys.Should().ContainSingle().Which.ProviderSandboxId.Should().NotBe(old.Id);
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        row.ProviderSandboxId.Should().Be(old.Id);
+    }
+
+    [Fact]
+    public async Task A_reset_records_the_owners_current_policy_when_the_owner_has_not_changed()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await ControlWorld(provider);
+        var control = Control(world);
+        await control.Run(world.SpaceId, world.UserId, world.BotId, "true", RunWorld.Token);
+        provider.BeforeCreate = async (_, _) => await GiveSandbox(world, SandboxPolicy.Named, desktop: false);
+
+        var reset = await control.Rebuild(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
+
+        reset.Refusal.Should().Be(SandboxControlRefusal.None);
+        var live = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(
+            row => row.State == SandboxState.Running, RunWorld.Token));
+        live.OwnerBotId.Should().Be(world.BotId);
+        live.Policy.Should().Be(SandboxPolicy.Named);
     }
 
     [Fact]

@@ -905,7 +905,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
         var person = new SandboxCaller(
             world.Hosts[^1].Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId),
-            world.BotId);
+            world.BotId,
+            ClearsPause: true);
 
         (await broker.Pause(person, RunWorld.Token)).Should().BeTrue();
         provider.NetworksSet.Should().BeEmpty("a pause sets no rules");
@@ -1082,8 +1083,11 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         row.AppliedNetwork?.Access.Should().Be(NetworkAccess.Off);
     }
 
-    [Fact]
-    public async Task A_pause_during_a_command_leaves_the_rules_unknown_and_they_are_set_again_on_the_next_use()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_pause_during_a_command_leaves_the_rules_unknown_and_they_are_set_again_on_the_next_use(
+        bool longUse)
     {
         var provider = new FakeSandboxProvider();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1092,16 +1096,23 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
             command.Arguments.Any(argument => argument.Contains("hold-me", StringComparison.Ordinal))
                 ? HoldIt(entered, release, cancellationToken)
                 : Printing(command);
-        await using var world = await SandboxWorld(provider);
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
         await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Off);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
         await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
 
-        var running = broker.Run(Call(world, world.BotId), null, "printf hold-me", null, null, RunWorld.Token);
+        var running = broker.Run(
+            Call(world, world.BotId),
+            null,
+            "printf hold-me",
+            null,
+            longUse ? TimeSpan.FromHours(1) : null,
+            RunWorld.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
         var person = new SandboxCaller(
             world.Hosts[^1].Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId),
-            world.BotId);
+            world.BotId,
+            ClearsPause: true);
 
         (await broker.Pause(person, RunWorld.Token)).Should().BeTrue("the pause goes through while the command runs");
         var pausedRow = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
@@ -1110,6 +1121,7 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
         release.TrySetResult();
         await running;
+        provider.KeepAlives.Should().Be(0, "releasing a lease cannot keep a paused sandbox alive");
         var after = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
         after.State.Should().Be(
             SandboxState.Paused, "a pause that landed during the command is not undone when the command returns");
@@ -1119,6 +1131,35 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         // A person's pause holds until a person uses the sandbox, so the next use is the person's.
         await broker.Run(person, "true", TimeSpan.FromMinutes(1), RunWorld.Token);
         provider.NetworksSet.Should().ContainSingle().Which.Access.Should().Be(NetworkAccess.Off);
+    }
+
+    [Fact]
+    public async Task A_bot_resume_overtaken_by_a_persons_pause_is_undone_before_work()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        provider.Commands.Clear();
+        provider.BeforeResume = async (_, _) =>
+        {
+            (await broker.Pause(Person(world), RunWorld.Token)).Should().BeTrue();
+        };
+
+        var run = () => broker.Run(
+            Call(world, world.BotId), null, "true", null, TimeSpan.FromHours(1), RunWorld.Token);
+
+        var refused = await run.Should().ThrowAsync<BuiltinToolException>();
+        refused.Which.Message.Should().StartWith("A person paused this sandbox, so nothing was done in it.");
+        provider.Pauses.Should().HaveCount(2);
+        provider.Only().State.Should().Be(ProviderSandboxState.Paused);
+        provider.NetworksSet.Should().BeEmpty();
+        provider.Commands.Should().BeEmpty();
+        provider.KeepAlives.Should().Be(0);
+        var after = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        after.State.Should().Be(SandboxState.Paused);
+        after.PausedByPersonAt.Should().NotBeNull();
     }
 
     [Fact]
@@ -1250,7 +1291,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
             var person = new SandboxCaller(
                 world.Hosts[^1].Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId),
-                world.BotId);
+                world.BotId,
+                ClearsPause: true);
             var pressed = await broker.Act(
                 person,
                 new CommandRequest { Program = "/bin/true" },
@@ -1282,7 +1324,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Open);
         var person = new SandboxCaller(
             world.Hosts[^1].Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId),
-            world.BotId);
+            world.BotId,
+            ClearsPause: true);
 
         await broker.Screenshot(person, wake: false, RunWorld.Token);
 
@@ -2003,7 +2046,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
     /// <summary>The world's person acting on the bot's own sandbox.</summary>
     private static SandboxCaller Person(RunWorld world) =>
-        new(world.Hosts[^1].Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId), world.BotId);
+        new(world.Hosts[^1].Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId),
+            world.BotId, ClearsPause: true);
 
     /// <summary>A tool call of the bot in a run of the world's person, made directly, outside any model step.</summary>
     private static BuiltinToolCall Call(RunWorld world, Guid botId) =>

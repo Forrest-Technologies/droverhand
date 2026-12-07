@@ -294,16 +294,26 @@ public sealed class BotService(
             return new BotChange(null, approvalProblem);
         }
 
-        // A policy change takes the tree lock before anything here locks a sandbox row, the order Remove and Move keep,
-        // so a save that also changes the screen cannot deadlock with them. Whether the policy changed is then decided
-        // from the bot as stored once the lock is held, so a change another save committed meanwhile is seen.
         SandboxPolicy? formerPolicy = null;
+        var desktopChanged = bot.SandboxSettings.Desktop != edit.SandboxSettings!.Desktop;
 
-        if (edit.SandboxPolicy != bot.SandboxPolicy)
+        if (edit.SandboxPolicy != bot.SandboxPolicy || desktopChanged)
         {
+            // Avatar cleanup can update the space's file quota later in this save. Lock that row before the tree.
+            if ((bot.Avatar.FileId is not null && bot.Avatar.FileId != edit.Avatar.FileId)
+                || (bot.Avatar.SheetFileId is not null && bot.Avatar.SheetFileId != edit.Avatar.SheetFileId))
+            {
+                await accounts.LockSpace(bot.SpaceId, cancellationToken);
+            }
+
             await bots.LockTree(cancellationToken);
-            var stored = (await bots.FindBot(id, cancellationToken))?.SandboxPolicy ?? bot.SandboxPolicy;
-            formerPolicy = stored != edit.SandboxPolicy ? stored : null;
+            if (await bots.FindBot(id, cancellationToken) is not { Status: not BotStatus.Removed } stored)
+            {
+                return BotChange.NotFound;
+            }
+
+            formerPolicy = stored.SandboxPolicy != edit.SandboxPolicy ? stored.SandboxPolicy : null;
+            desktopChanged = stored.SandboxSettings.Desktop != edit.SandboxSettings.Desktop;
         }
 
         var before = Snapshot(bot, await bots.ListSandboxShares(id, cancellationToken));
@@ -311,7 +321,7 @@ public sealed class BotService(
 
         // A screen is part of the machine a sandbox is made from, so a change to it takes the bot's sandbox out of use.
         // Its next use makes one of the new kind and destroys this one; its files go with it, as the editor says.
-        if (bot.SandboxSettings.Desktop != edit.SandboxSettings!.Desktop
+        if (desktopChanged
             && await sandboxes.RetireLiveForOwner(bot.Id, time.GetUtcNow(), cancellationToken))
         {
             logger.LogInformation("Bot {BotId} changed its sandbox's screen; its sandbox is retired", bot.Id);

@@ -227,6 +227,10 @@ public sealed class AccountRepository(DroverDbContext db)
     public Task<Space?> GetSpaceForUpdate(Guid id, CancellationToken cancellationToken) =>
         db.Spaces.SingleOrDefaultAsync(space => space.Id == id, cancellationToken);
 
+    /// <summary>Locks a space before a transaction changes its file quota and locks other rows.</summary>
+    public Task LockSpace(Guid id, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlAsync($"SELECT id FROM spaces WHERE id = {id} FOR NO KEY UPDATE", cancellationToken);
+
     public void Add(Space space) => db.Spaces.Add(space);
 
     public void Add(User user) => db.Users.Add(user);
