@@ -826,6 +826,30 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
         whole.StatusCode.Should().Be(HttpStatusCode.OK, "the editor sends back what it read");
     }
 
+    [Fact]
+    public async Task A_bot_set_to_no_sandbox_answers_its_save_and_its_sandbox_is_retired_and_read_as_none()
+    {
+        sandboxes = new MemorySandboxProvider();
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var bot = await CreateBot(client, alice.SpaceId);
+        var definition = $"{Space(alice.SpaceId)}/bots/{bot.Id}/definition";
+        var sandbox = $"{Space(alice.SpaceId)}/bots/{bot.Id}/sandbox";
+        await PutFor<BotDetail>(client, definition, Nothing() with { SandboxPolicy = "private", SandboxSettings = new SandboxSettingsBody("off", [], null) });
+        (await client.Post($"{sandbox}/commands", new SandboxCommandRequest("true"))).EnsureSuccessStatusCode();
+
+        var saved = await client.Put(definition, Nothing() with { SandboxPolicy = "none" });
+        var status = await GetFor<BotSandboxStatus>(client, sandbox);
+        var live = await InSpace(alice.SpaceId, alice.UserId, services =>
+            services.GetRequiredService<SandboxRepository>().FindLiveForOwner(bot.Id, Token));
+
+        saved.StatusCode.Should().Be(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync(Token));
+        status.Should().Match<BotSandboxStatus>(found => found.State == "none" && !found.HasSandbox);
+        live.Should().BeNull("the sandbox it had is retired, for the sweep to pause and later destroy");
+        (await Audit(alice, bot.Id)).Where(entry => entry.Action == "bot.updated" && entry.Data.TryGetProperty("sandboxes_retired", out _))
+            .Should().ContainSingle().Which.Data.GetProperty("sandboxes_retired")[0].GetGuid().Should().Be(bot.Id);
+    }
+
     #endregion
 
     #region Access

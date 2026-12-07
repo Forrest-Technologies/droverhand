@@ -55,6 +55,38 @@ public sealed class SandboxGroupsTests
 
     #endregion
 
+    #region Still Owns
+
+    [Fact]
+    public void A_bot_with_no_sandbox_owns_none_even_with_no_share_above_it()
+    {
+        SandboxGroups.StillOwns(bottom, SandboxPolicy.None, Path(SandboxPolicy.Private, SandboxPolicy.Private, SandboxPolicy.None)).Should().BeFalse();
+        SandboxGroups.StillOwns(bottom, SandboxPolicy.None, Path(SandboxPolicy.None)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_bot_with_no_subtree_share_above_it_owns_its_own_sandbox()
+    {
+        SandboxGroups.StillOwns(bottom, SandboxPolicy.Private, Path(SandboxPolicy.Named, SandboxPolicy.Private, SandboxPolicy.Private)).Should().BeTrue();
+        SandboxGroups.StillOwns(bottom, SandboxPolicy.Named, Path(SandboxPolicy.Named)).Should().BeTrue();
+        SandboxGroups.StillOwns(bottom, SandboxPolicy.Subtree, Path(SandboxPolicy.Private, SandboxPolicy.Subtree)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_bot_beneath_a_subtree_share_owns_none_of_its_own()
+    {
+        SandboxGroups.StillOwns(bottom, SandboxPolicy.Private, Path(SandboxPolicy.Private, SandboxPolicy.Subtree, SandboxPolicy.Private)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_subtree_bot_beneath_another_subtree_share_owns_none_of_its_own()
+    {
+        SandboxGroups.StillOwns(bottom, SandboxPolicy.Subtree, Path(SandboxPolicy.Subtree, SandboxPolicy.Private, SandboxPolicy.Subtree)).Should().BeFalse();
+        SandboxGroups.StillOwns(top, SandboxPolicy.Subtree, [new(top, 0, SandboxPolicy.Subtree)]).Should().BeTrue("the highest subtree bot keeps its own");
+    }
+
+    #endregion
+
     #region May Enter
 
     [Fact]

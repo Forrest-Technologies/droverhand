@@ -241,6 +241,28 @@ As built:
 - Removing a bot with bots beneath it asks what happens to them, whatever its sandbox policy ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md#pausing-and-removing)). With `remove`, every bot of the branch is removed, and each one's own live sandbox is retired the same way. With `keep`, they move up beneath the removed bot's parent and the removed bot is no longer on their path, so a `subtree` child becomes the owner of a new sandbox on its next use, or joins the share of a `subtree` bot above, and the removed owner's sandbox is retired like any other.
 - The retention period is not a space setting yet: every space keeps seven days, and the deployment rule `MaxSandboxRetentionDays` caps how long a retired sandbox may be kept (no cap on a self-hosted server by default; fourteen days on the hosted preset). There is no screen yet to recover files from a retired sandbox or give it to another bot.
 
+### When a bot's sandbox policy changes
+
+A change of policy can take a sandbox from its owner, and nothing would use or clean up a live sandbox whose owner no longer owns it. So when a save changes a bot's policy, the sandbox each bot no longer owns is retired the way a removed bot's is: paused by the sweep within a minute, kept for the retention period, then destroyed.
+
+| Change | What happens |
+| --- | --- |
+| A bot set to `none` | Its own sandbox is retired. A `subtree` owner set to `none` loses the share too, and each bot beneath it gets its own sandbox on its next use. |
+| A bot set to `subtree` | Each bot beneath it that owned a sandbox now works in this bot's, so each of their sandboxes is retired. This bot keeps its own. |
+| A `subtree` owner set to `private` or `named` | It keeps its sandbox. The bots beneath it get their own on their next use. |
+| `private` and `named`, either way | Nothing is retired. |
+
+As built:
+
+- `BotService.Update`, when the edit changes the policy, takes the tree lock, then looks at the bot and, when the old or the new policy is `subtree`, every bot beneath it that is not removed. For each one with a live sandbox (`SandboxRepository.ListLiveOwners`) it works out the path as it will be after the edit (the stored path with the edited bot's entry carrying the new policy) and asks `SandboxGroups.StillOwns`; a bot that no longer owns its sandbox has it retired (`RetireLiveForOwner`, due after the retention period). A save that does not change the policy takes no tree lock and retires nothing. A change of the Desktop switch still retires the bot's sandbox due now, and runs first.
+- `BotService.Move` does the same for the moved bot and every bot beneath it, from their paths as they will be beneath the new parent, so a bot moved beneath a `subtree` share has its own sandbox retired.
+- The `bot.updated` or `bot.moved` audit row names the bots whose sandbox was retired (`sandboxes_retired`).
+- Nothing in the save calls the provider; the sweep pauses and destroys.
+- A sandbox kept for its retention is not being replaced: the state reads `replacing` only while a retired sandbox of the owner is due. A bot set to `none` and back reads `none` and makes a new sandbox on its next use.
+- The migration `RetireStrandedSandboxes` retired, once, every live sandbox left behind before this: one whose owner has policy `none` or was removed, or sits beneath a `subtree` bot that is not removed. It kept each for seven days.
+
+Proof, in `SandboxSweepTests`: `A_bot_set_to_no_sandbox_has_its_sandbox_retired_paused_and_destroyed_after_its_retention`, `A_parent_that_starts_sharing_with_its_subtree_retires_the_sandboxes_of_the_bots_beneath_it`, `A_subtree_owner_set_to_private_keeps_its_sandbox`, `A_subtree_owner_set_to_no_sandbox_has_its_sandbox_retired`, `A_private_bot_set_to_share_by_name_keeps_its_sandbox`, `A_save_with_no_policy_change_retires_nothing_and_does_not_wait_for_the_tree` and `A_bot_moved_beneath_a_subtree_share_has_its_sandbox_and_its_branchs_retired`; in `SandboxControlTests`: `A_sandbox_kept_for_its_retention_does_not_read_as_being_replaced`; in `RetireStrandedSandboxesMigrationTests`: `A_stranded_sandbox_of_each_shape_is_retired_in_every_space_and_a_correctly_owned_one_is_left_alone`.
+
 ### Retiring and the sweep
 
 `SandboxSweep` in `Drover.Engine`, run by the `SandboxSweeper` hosted service once when the server starts and then every minute, only on a server with a sandbox provider. A pass:
@@ -501,7 +523,7 @@ The screen is a POST, with the antiforgery token like every state-changing call,
 
 **Screens that meet.** Requests for the same bot's screen and wake setting that arrive while one is being taken share it, so a page left open twice does not double the provider calls.
 
-**State without asking the provider.** The provider pauses a sandbox on its own once its idle time runs out, so a `running` row past its `expires_at` reads as `paused`. `replacing` means a sandbox taken out of use is not destroyed yet (the provider could not be reached, or the Desktop switch changed and the next use has not come).
+**State without asking the provider.** The provider pauses a sandbox on its own once its idle time runs out, so a `running` row past its `expires_at` reads as `paused`. `replacing` means a sandbox taken out of use is due to be destroyed and is not destroyed yet (the provider could not be reached, or the Desktop switch changed and the next use has not come). One kept for its retention, after its bot stopped owning it, does not count.
 
 **Audit.** Every attempt that reaches the broker writes one `audit_log` row when it ends: `sandbox.paused`, `sandbox.resumed`, `sandbox.rebuilt`, `sandbox.turned_off`, `sandbox.command`, or `sandbox.input` with the kind of input (`click`, `type`, `password`, `key`, `scroll`, `open_terminal`, `down`, `move`, `up`, `drag`). The row's `about` carries `outcome`: `done`, `refused`, `cancelled`, or `failed`. The row is written in its own short transaction with no request token, so a client that disconnects after the work cannot cancel the record of it. A power control that found no sandbox to act on still writes nothing. Taking over the screen at a bot's request and handing it back write `sandbox.taken_over` and `sandbox.handed_back` with their own outcome ([A person takes over](#a-person-takes-over)). Never the text typed, the command, its output, a path, the refusal sentence, or a picture. Looking at the screen and reading the state write nothing, and neither does a refusal before the broker is reached.
 
