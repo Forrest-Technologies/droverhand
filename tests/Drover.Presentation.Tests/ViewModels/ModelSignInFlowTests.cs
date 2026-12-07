@@ -420,6 +420,7 @@ public sealed class ModelSignInFlowTests : IDisposable
 
         model.SignInFacts(signedIn).Should().Be("Using Sample plan · sam@example.test");
         model.SignInActionWords(signedIn).Should().BeNull();
+        model.StatusOf(signedIn).Should().Be((BadgeKind.Neutral, "Catalog available"));
         model.SignInKindOf(signedIn)!.UsagePage.Should().Be("https://usage.example.test/");
         model.SignInFacts(ended).Should().Be("Your Sample sign-in has ended.");
         model.SignInActionWords(ended).Should().Be("Sign in again");
@@ -500,7 +501,7 @@ public sealed class ModelSignInFlowTests : IDisposable
     private static ModelProviderKindResponse[] WithPlan() =>
     [
         .. SampleProviders.WithOwnWire(),
-        new("sample_plan_signin", "Sample plan", "required", "fixed", null, null, false, [], SignIn: true, SignInName: "Sample", UsagePage: "https://usage.example.test/", PersonalPlan: true),
+        new("sample_plan_signin", "Sample plan", "required", "fixed", null, null, false, [], SignIn: true, SignInName: "Sample", UsagePage: "https://usage.example.test/", PersonalPlan: true, ChecksCatalogOnly: true),
     ];
 
     #endregion

@@ -35,7 +35,8 @@ public sealed class AnthropicPlanProvider(IHttpClientFactory httpClients, IOptio
         KeyHint: null,
         ReportsCapabilities: false,
         SignInName: "Claude",
-        SignInReturn: options.CurrentValue.RedirectUri);
+        SignInReturn: options.CurrentValue.RedirectUri,
+        ChecksCatalogOnly: true);
 
     #endregion
 
