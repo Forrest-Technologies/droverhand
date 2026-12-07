@@ -517,6 +517,41 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
     }
 
     [Fact]
+    public async Task No_bot_default_loosens_the_sandbox_or_run_rules_and_a_locked_default_only_lowers_them()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("defaults");
+        var client = NewClient();
+        (await client.SignIn(email, password)).EnsureSuccessStatusCode();
+        var route = $"/api/spaces/{spaceId}/bot-defaults";
+        var plain = new BotDefaultsBody(null, null, false, true, null, "private", "off", false, true, null, null, null, true);
+        var steps = Limit(nameof(DeploymentPolicy.MaxStepsPerRun));
+        var tokens = Limit(nameof(DeploymentPolicy.MaxTokensPerRun));
+
+        var offered = (await (await client.Get(route)).Content.ReadFromJsonAsync<SpaceBotDefaultsResponse>(Token))!;
+        var open = await client.Put(route, new SetBotDefaultsRequest(plain with { SandboxNetwork = "open" }));
+        var desktop = await client.Put(route, new SetBotDefaultsRequest(plain with { SandboxDesktop = true }));
+        var tooManyTokens = await client.Put(route, new SetBotDefaultsRequest(plain with { MaxTokens = Above(tokens) }));
+        var tooManySteps = await client.Put(route, new SetBotDefaultsRequest(plain with { MaxSteps = Above(steps) }));
+
+        offered.OpenNetworkAllowed.Should().Be(Setting(nameof(DeploymentPolicy.AllowOpenSandboxNetwork)) == "true");
+        offered.DesktopAllowed.Should().Be(Setting(nameof(DeploymentPolicy.AllowDesktopSandboxes)) == "true");
+        open.StatusCode.Should().Be(offered.OpenNetworkAllowed ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
+        desktop.StatusCode.Should().Be(offered.DesktopAllowed ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
+        tooManyTokens.StatusCode.Should().Be(HttpStatusCode.BadRequest, "no default may pass the deployment's token ceiling");
+        tooManySteps.StatusCode.Should().Be(steps is int.MaxValue ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
+
+        await using var scope = Services.CreateAsyncScope();
+        var policies = scope.ServiceProvider.GetRequiredService<PolicyService>();
+        var unlocked = policies.Runs(new SpaceSettings());
+        policies.Runs(new SpaceSettings { BotDefaults = new BotDefaults { MaxSteps = int.MaxValue, MaxTokens = int.MaxValue, LimitsChangeable = false } })
+            .Should().Be(unlocked with { CanRemoveUsageLimit = false }, "a locked default never raises a ceiling");
+        policies.Runs(new SpaceSettings { BotDefaults = new BotDefaults { MaxSteps = 3, MaxTokens = 1000, MaxDelegations = 0 } })
+            .Should().Be(unlocked, "a default bots may change is where a new bot starts, not a ceiling");
+        policies.Runs(new SpaceSettings { BotDefaults = new BotDefaults { MaxSteps = 3, MaxTokens = 1000, MaxDelegations = 0, LimitsChangeable = false } })
+            .Should().Be(unlocked with { MaxSteps = 3, MaxTokens = 1000, MaxDelegations = 0, CanRemoveUsageLimit = false });
+    }
+
+    [Fact]
     public async Task AllowBotsBuildingBots_decides_whether_a_new_bot_at_the_top_is_given_the_crew_tools()
     {
         var (email, password, _, spaceId) = await SeedPerson("crewlead");

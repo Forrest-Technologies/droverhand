@@ -64,7 +64,7 @@ public sealed class CrewService(
 
     /// <summary>
     /// Makes a bot beneath the calling bot, or beneath a bot already beneath it. Uses the requested model and
-    /// connection when specified (falling back to the calling bot's when omitted), and grants any requested tools
+    /// connection when specified (the space's default model when omitted, or the calling bot's without one), and grants any requested tools
     /// bounded by what the calling bot and parent are allowed to grant.
     /// </summary>
     public async Task<CrewBotResult> Add(Guid botId, CrewAddition addition, CancellationToken cancellationToken)
@@ -124,7 +124,8 @@ public sealed class CrewService(
             return [];
         }
 
-        var modelDetail = await DescribeModelForApproval(caller.Model, addition.Model, addition.Connection, preferredModel: null, cancellationToken);
+        var startingModel = (await FindDefaultModel(cancellationToken))?.Model ?? caller.Model;
+        var modelDetail = await DescribeModelForApproval(startingModel, addition.Model, addition.Connection, preferredModel: null, cancellationToken);
         List<ToolApprovalDetail> details = [new(ToolApprovalRequested.ModelDetail, modelDetail)];
 
         if (addition.Tools is { Count: > 0 })
@@ -351,10 +352,25 @@ public sealed class CrewService(
     {
         if (addition.Model is null && addition.Connection is null)
         {
-            return await DescribeStoredModel(caller.ModelConnectionId, caller.Model, cancellationToken);
+            // A bot made by a bot starts from the space's default model, as one a person makes does; without one, from its maker's.
+            var (connectionId, model) = await FindDefaultModel(cancellationToken) ?? (caller.ModelConnectionId, caller.Model);
+            return await DescribeStoredModel(connectionId, model, cancellationToken);
         }
 
         return await ResolveRequestedModel(addition.Model, addition.Connection, preferredModel: null, cancellationToken);
+    }
+
+    // The space's default model for new bots, when it has one on a connection that is still there.
+    private async Task<(Guid ConnectionId, string Model)?> FindDefaultModel(CancellationToken cancellationToken)
+    {
+        if (tenant.SpaceId is not { } spaceId
+            || await accounts.GetSpace(spaceId, cancellationToken) is not { Settings.BotDefaults: { ModelConnectionId: { } connectionId, Model: { } model } }
+            || await modelConnections.FindConnection(connectionId, cancellationToken) is null)
+        {
+            return null;
+        }
+
+        return (connectionId, model);
     }
 
     private async Task<ResolvedModel> ResolveModelForChange(Bot target, CrewChange change, CancellationToken cancellationToken)

@@ -653,6 +653,27 @@ public sealed class RunEngineTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_limit_the_space_does_not_let_bots_change_holds_a_bot_made_before_it_was_set()
+    {
+        var tools = new TestTools().Add("test.lookup", ToolSensitivity.Read);
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "test_lookup")],
+            [new ToolCallOutput("c2", "test_lookup")],
+            [new ToolCallOutput("c3", "test_lookup")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        await world.SetRunLimits(new RunLimits { MaxSteps = 50 });
+        await world.SetSpaceSettings(new SpaceSettings { BotDefaults = new BotDefaults { MaxSteps = 2, LimitsChangeable = false } });
+        world.StartHost();
+
+        var runId = await world.Post(await world.NewThread(), "Loop");
+        var run = await world.WaitForStatus(runId, RunStatus.Failed, RunStatus.Completed);
+
+        run.Status.Should().Be(RunStatus.Failed);
+        run.StatusReason.Should().Be(RunReasons.StepLimit);
+        script.Requests.Should().HaveCount(2, "the bot's own 50 is looser than the space lets bots be");
+    }
+
+    [Fact]
     public async Task A_run_with_missing_or_zero_token_usage_still_stops_at_a_safety_bound()
     {
         var tools = new TestTools().Add("test.lookup", ToolSensitivity.Read);

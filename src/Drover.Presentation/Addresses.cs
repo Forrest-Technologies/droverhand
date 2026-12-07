@@ -52,6 +52,9 @@ public static class Addresses
     /// <summary>Which calls on a tool set to Ask still need a person, for every bot in the space.</summary>
     public const string Approvals = "/approvals";
 
+    /// <summary>What every new bot in the space starts with, and applying a default to the bots already there.</summary>
+    public const string BotDefaults = "/bot-defaults";
+
     #endregion
 
     #region Public Methods
