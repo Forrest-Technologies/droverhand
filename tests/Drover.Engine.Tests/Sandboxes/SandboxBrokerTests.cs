@@ -910,7 +910,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         (await broker.Pause(person, RunWorld.Token)).Should().BeTrue();
         provider.NetworksSet.Should().BeEmpty("a pause sets no rules");
 
-        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        // A person's pause holds until a person uses the sandbox, so the first use after it is the person's.
+        await broker.Run(person, "true", TimeSpan.FromMinutes(1), RunWorld.Token);
         provider.NetworksSet.Should().ContainSingle().Which.Access.Should().Be(NetworkAccess.Allowlist);
 
         await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
@@ -1115,7 +1116,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         after.AppliedNetwork.Should().BeNull(
             "nothing may claim the rules are in force after a pause the command did not survive");
 
-        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        // A person's pause holds until a person uses the sandbox, so the next use is the person's.
+        await broker.Run(person, "true", TimeSpan.FromMinutes(1), RunWorld.Token);
         provider.NetworksSet.Should().ContainSingle().Which.Access.Should().Be(NetworkAccess.Off);
     }
 

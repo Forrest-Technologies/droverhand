@@ -1,7 +1,7 @@
 namespace Drover.Server.Sandboxes;
 
 /// <summary>
-/// A person's controls for a bot's own sandbox: its state, pause, resume, rebuild, turn off, its screen, the mouse and
+/// A person's controls for a bot's own sandbox: its state, pause, resume, restart, rebuild, turn off, its screen, the mouse and
 /// keyboard, and a terminal. For the space's owners and admins, the people who may change the bot. These wait on the
 /// sandbox provider, so they sit outside the tenant scope filter: the service opens its own short transactions and
 /// holds none across a provider call. Every state-changing call is a POST and carries the antiforgery token, the
@@ -27,6 +27,8 @@ public static class SandboxEndpoints
         sandbox.MapGet("/", GetStatus).WithName("GetBotSandbox");
         sandbox.MapPost("/pause", Pause).WithName("PauseBotSandbox");
         sandbox.MapPost("/resume", Resume).WithName("ResumeBotSandbox");
+        sandbox.MapPost("/restart", Restart).WithName("RestartBotSandbox")
+            .WithSummary("Stops everything running in the sandbox. Its files are kept.");
         sandbox.MapPost("/rebuild", Rebuild).WithName("RebuildBotSandbox")
             .WithSummary("Replaces the sandbox with a fresh one. Its files are gone.");
         sandbox.MapPost("/turn-off", TurnOff).WithName("TurnOffBotSandbox")
@@ -68,6 +70,12 @@ public static class SandboxEndpoints
     {
         var access = context.GetSpaceAccess();
         return Answer(await sandboxes.Resume(access.SpaceId, access.UserId, botId, context.RequestAborted), TypedResults.Ok);
+    }
+
+    private static async Task<Results<Ok<BotSandboxStatus>, NotFound, ProblemHttpResult>> Restart(Guid botId, HttpContext context, SandboxControlService sandboxes)
+    {
+        var access = context.GetSpaceAccess();
+        return Answer(await sandboxes.Restart(access.SpaceId, access.UserId, botId, context.RequestAborted), TypedResults.Ok);
     }
 
     private static async Task<Results<Ok<BotSandboxStatus>, NotFound, ProblemHttpResult>> Rebuild(Guid botId, HttpContext context, SandboxControlService sandboxes)

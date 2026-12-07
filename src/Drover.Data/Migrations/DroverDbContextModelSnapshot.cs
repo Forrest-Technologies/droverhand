@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261206231500_RoutineCalls";
+    public override string LastMigrationId => "20261208090000_SandboxPausedByPerson";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -3260,6 +3260,10 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("OwnerBotId")
                     .HasColumnType("uuid")
                     .HasColumnName("owner_bot_id");
+
+                b.Property<DateTimeOffset?>("PausedByPersonAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("paused_by_person_at");
 
                 b.Property<string>("Policy")
                     .IsRequired()
