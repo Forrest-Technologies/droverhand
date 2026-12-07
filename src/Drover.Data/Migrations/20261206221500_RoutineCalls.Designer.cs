@@ -14,7 +14,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Drover.Data.Migrations;
 
 [DbContext(typeof(DroverDbContext))]
-[Migration("20261206202513_RoutineCalls")]
+[Migration("20261206221500_RoutineCalls")]
 partial class RoutineCalls
 {
     /// <inheritdoc />
@@ -2640,6 +2640,10 @@ partial class RoutineCalls
                     .HasMaxLength(32)
                     .HasColumnType("character varying(32)")
                     .HasColumnName("effect");
+
+                b.Property<bool>("ForAllBots")
+                    .HasColumnType("boolean")
+                    .HasColumnName("for_all_bots");
 
                 b.Property<Guid>("MessageId")
                     .HasColumnType("uuid")
