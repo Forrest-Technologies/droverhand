@@ -245,16 +245,366 @@ public sealed class E2BWireTests
     }
 
     [Fact]
-    public async Task Every_operation_reads_the_providers_record_before_it_acts()
+    public async Task The_first_operation_reads_the_providers_record_and_the_next_within_the_fresh_time_does_not()
     {
         var rig = E2BRig.Start(SandboxScenarios.RoundTripsBinary);
         var handle = await rig.Subject.Provider.Create(rig.Subject.Spec, CancellationToken.None);
 
         await rig.Subject.Provider.WriteFile(handle, "/home/user/probe/data.bin", new MemoryStream([1, 2]), CancellationToken.None);
+        await rig.Subject.Provider.WriteFile(handle, "/home/user/probe/data.bin", new MemoryStream([3, 4]), CancellationToken.None);
 
         rig.Handler.Requests.Skip(1).Select(request => $"{request.Method} {request.Uri.Host}{request.Uri.AbsolutePath}").Should().Equal(
             $"GET api.e2b.dev/sandboxes/{E2BRig.SandboxId}",
+            $"POST 49983-{E2BRig.SandboxId}.e2b.dev/files",
             $"POST 49983-{E2BRig.SandboxId}.e2b.dev/files");
+    }
+
+    [Fact]
+    public async Task A_handle_for_another_group_is_checked_at_the_provider_even_when_the_sandbox_is_cached()
+    {
+        var rig = E2BRig.Start(SandboxScenarios.RoundTripsBinary);
+        var handle = await rig.Subject.Provider.Create(rig.Subject.Spec, CancellationToken.None);
+
+        await rig.Subject.Provider.WriteFile(handle, "/home/user/probe/data.bin", new MemoryStream([1]), CancellationToken.None);
+
+        var failure = await FluentActions.Awaiting(() => rig.Subject.Provider.WriteFile(
+                handle with { SharingGroupId = Guid.NewGuid() },
+                "/home/user/probe/data.bin",
+                new MemoryStream([2]),
+                CancellationToken.None))
+            .Should().ThrowAsync<SandboxProviderException>();
+
+        failure.Which.Failure.Should().Be(SandboxFailure.HandleMismatch);
+        rig.Handler.Requests.TakeLast(1).Should().ContainSingle().Which.Method.Should().Be(HttpMethod.Get);
+        rig.Handler.Requests.Count(request => request.Uri.AbsolutePath == "/files").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Pause_forgets_the_checked_record()
+    {
+        var fixture = RecordedFixture.Parse(
+            $$$"""
+            {
+              "provenance":"hand-written",
+              "note":"A running sandbox pauses after a checked daemon operation.",
+              "exchanges":[
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","body":{{{Record("running")}}}},
+                {"method":"POST","path":"/files","body":{}},
+                {"method":"POST","path":"/sandboxes/{{{E2BRig.SandboxId}}}/pause","status":204},
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","body":{{{Record("paused")}}}}
+              ]
+            }
+            """);
+        var rig = E2BRig.Start(fixture);
+        var handle = E2BRig.Handle();
+
+        await rig.Subject.Provider.WriteFile(handle, "/home/user/probe/data.bin", new MemoryStream([1]), CancellationToken.None);
+        await rig.Subject.Provider.Pause(handle, CancellationToken.None);
+
+        var failure = await FluentActions.Awaiting(() => rig.Subject.Provider.ListFiles(handle, "/home/user", CancellationToken.None))
+            .Should().ThrowAsync<SandboxProviderException>();
+
+        failure.Which.Failure.Should().Be(SandboxFailure.NotRunning);
+        failure.Which.OperationNotStarted.Should().BeTrue();
+        rig.Handler.Requests.Count(request => request.Method == HttpMethod.Get && request.Uri.Host == "api.e2b.dev").Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Destroy_forgets_the_checked_record()
+    {
+        var rig = E2BRig.Start(SandboxScenarios.Destroys);
+
+        await rig.Subject.Provider.Destroy(E2BRig.Handle(), CancellationToken.None);
+
+        var failure = await FluentActions.Awaiting(() => rig.Subject.Provider.ListFiles(
+                E2BRig.Handle(), "/home/user", CancellationToken.None))
+            .Should().ThrowAsync<SandboxProviderException>();
+
+        failure.Which.Failure.Should().Be(SandboxFailure.NotFound);
+        failure.Which.OperationNotStarted.Should().BeTrue();
+        rig.Handler.Requests.Count(request => request.Method == HttpMethod.Get).Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(404)]
+    [InlineData(500)]
+    public async Task A_daemon_failure_forgets_the_checked_record_without_claiming_the_operation_never_started(int status)
+    {
+        var fixture = RecordedFixture.Parse(
+            $$$"""
+            {
+              "provenance":"hand-written",
+              "note":"A daemon operation fails after the provider record passes.",
+              "exchanges":[
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","body":{{{Record("running")}}}},
+                {"method":"POST","path":"/files","status":{{{status}}},"body":{"code":"internal","message":"failed"}}
+              ]
+            }
+            """);
+        var rig = E2BRig.Start(fixture);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var failure = await FluentActions.Awaiting(() => rig.Subject.Provider.WriteFile(
+                    E2BRig.Handle(), "/home/user/probe/data.bin", new MemoryStream([1]), CancellationToken.None))
+                .Should().ThrowAsync<SandboxProviderException>();
+
+            failure.Which.OperationNotStarted.Should().BeFalse();
+        }
+
+        rig.Handler.Requests.Count(request => request.Method == HttpMethod.Get).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Describe_always_asks_the_provider()
+    {
+        var rig = E2BRig.Start(SandboxScenarios.RoundTripsBinary);
+
+        await rig.Subject.Provider.WriteFile(
+            E2BRig.Handle(), "/home/user/probe/data.bin", new MemoryStream([1]), CancellationToken.None);
+        await rig.Subject.Provider.Describe(E2BRig.Handle(), CancellationToken.None);
+
+        rig.Handler.Requests.Count(request => request.Method == HttpMethod.Get && request.Uri.Host == "api.e2b.dev").Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Describe_observing_a_pause_forgets_a_running_checked_record()
+    {
+        var fixture = RecordedFixture.Parse(
+            $$$"""
+            {
+              "provenance":"hand-written",
+              "note":"A sandbox pauses after a checked daemon operation.",
+              "exchanges":[
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","body":{{{Record("running")}}}},
+                {"method":"POST","path":"/files","body":{}},
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","body":{{{Record("paused")}}}}
+              ]
+            }
+            """);
+        var rig = E2BRig.Start(fixture);
+
+        await rig.Subject.Provider.WriteFile(
+            E2BRig.Handle(), "/home/user/probe/data.bin", new MemoryStream([1]), CancellationToken.None);
+        (await rig.Subject.Provider.Describe(E2BRig.Handle(), CancellationToken.None)).State
+            .Should().Be(ProviderSandboxState.Paused);
+        await FluentActions.Awaiting(() => rig.Subject.Provider.ListFiles(E2BRig.Handle(), "/home/user", CancellationToken.None))
+            .Should().ThrowAsync<SandboxProviderException>();
+
+        rig.Handler.Requests.Count(request => request.Method == HttpMethod.Get).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task Describe_observing_a_gone_sandbox_forgets_a_running_checked_record()
+    {
+        var fixture = RecordedFixture.Parse(
+            $$$"""
+            {
+              "provenance":"hand-written",
+              "note":"A sandbox disappears after a checked daemon operation.",
+              "exchanges":[
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","body":{{{Record("running")}}}},
+                {"method":"POST","path":"/files","body":{}},
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","status":404,"body":{"code":404,"message":"gone"}}
+              ]
+            }
+            """);
+        var rig = E2BRig.Start(fixture);
+
+        await rig.Subject.Provider.WriteFile(
+            E2BRig.Handle(), "/home/user/probe/data.bin", new MemoryStream([1]), CancellationToken.None);
+        (await rig.Subject.Provider.Describe(E2BRig.Handle(), CancellationToken.None)).State
+            .Should().Be(ProviderSandboxState.Gone);
+        await FluentActions.Awaiting(() => rig.Subject.Provider.ListFiles(E2BRig.Handle(), "/home/user", CancellationToken.None))
+            .Should().ThrowAsync<SandboxProviderException>();
+
+        rig.Handler.Requests.Count(request => request.Method == HttpMethod.Get).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task A_checked_record_expires_after_five_seconds()
+    {
+        var time = new FakeTimeProvider();
+        var rig = E2BRig.Start(SandboxScenarios.RoundTripsBinary, time: time);
+
+        await rig.Subject.Provider.WriteFile(
+            E2BRig.Handle(), "/home/user/probe/data.bin", new MemoryStream([1]), CancellationToken.None);
+        time.Advance(TimeSpan.FromSeconds(5));
+        await rig.Subject.Provider.WriteFile(
+            E2BRig.Handle(), "/home/user/probe/data.bin", new MemoryStream([2]), CancellationToken.None);
+
+        rig.Handler.Requests.Count(request => request.Method == HttpMethod.Get).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Repeated_connects_do_not_extend_the_checked_record_fresh_time()
+    {
+        var fixture = RecordedFixture.Parse(
+            $$$"""
+            {
+              "provenance":"hand-written",
+              "note":"Repeated connections do not revalidate the provider metadata.",
+              "exchanges":[
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","body":{{{Record("running")}}}},
+                {"method":"POST","path":"/v2/sandboxes/{{{E2BRig.SandboxId}}}/connect","body":{"sandboxID":"{{{E2BRig.SandboxId}}}","envdAccessToken":"fixture-envd-token","envdVersion":"0.10.2"}},
+                {"method":"POST","path":"/files","body":{}}
+              ]
+            }
+            """);
+        var time = new FakeTimeProvider();
+        var rig = E2BRig.Start(fixture, time: time);
+
+        await rig.Subject.Provider.Resume(E2BRig.Handle(), TimeSpan.FromMinutes(2), CancellationToken.None);
+        time.Advance(TimeSpan.FromSeconds(4));
+        await rig.Subject.Provider.Resume(E2BRig.Handle(), TimeSpan.FromMinutes(2), CancellationToken.None);
+        time.Advance(TimeSpan.FromSeconds(1));
+        await rig.Subject.Provider.WriteFile(
+            E2BRig.Handle(), "/home/user/probe/data.bin", new MemoryStream([1]), CancellationToken.None);
+
+        rig.Handler.Requests.Count(request => request.Method == HttpMethod.Get).Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Invalidation_fences_an_in_flight_check_or_resume_state_refresh(bool checkIsInFlight)
+    {
+        var handler = new InvalidationRaceHandler(checkIsInFlight);
+        var provider = E2BRig.Provider(new FixtureHttpClientFactory(handler));
+        var target = E2BRig.Handle();
+        Task pending;
+
+        if (checkIsInFlight)
+        {
+            pending = provider.WriteFile(
+                target,
+                "/home/user/probe/data.bin",
+                new MemoryStream([1]),
+                CancellationToken.None);
+        }
+        else
+        {
+            pending = provider.Resume(target, TimeSpan.FromMinutes(2), CancellationToken.None);
+        }
+
+        await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        var invalidated = checkIsInFlight
+            ? target
+            : target with { ProviderSandboxId = "unrelated-sandbox" };
+        await provider.Destroy(invalidated, CancellationToken.None);
+        handler.Release.TrySetResult();
+        await pending;
+
+        if (checkIsInFlight)
+        {
+            await provider.WriteFile(
+                target,
+                "/home/user/probe/data.bin",
+                new MemoryStream([2]),
+                CancellationToken.None);
+
+            handler.ApiGets.Should().Be(3);
+        }
+        else
+        {
+            var failure = await FluentActions.Awaiting(() => provider.ListFiles(
+                    target,
+                    "/home/user",
+                    CancellationToken.None))
+                .Should().ThrowAsync<SandboxProviderException>();
+
+            failure.Which.Failure.Should().Be(SandboxFailure.NotRunning);
+            handler.DaemonCalls.Should().Be(0);
+        }
+    }
+
+    [Fact]
+    public async Task A_read_stream_failure_forgets_the_checked_record_and_disposes_the_provider_stream()
+    {
+        var handler = new ReadFailureHandler();
+        var provider = E2BRig.Provider(new FixtureHttpClientFactory(handler));
+        var stream = await provider.ReadFile(E2BRig.Handle(), "/home/user/probe/data.bin", CancellationToken.None);
+        var buffer = new byte[1];
+
+        (await stream.ReadAsync(buffer, TestContext.Current.CancellationToken)).Should().Be(1);
+        await FluentActions.Awaiting(async () => await stream.ReadAsync(buffer, TestContext.Current.CancellationToken))
+            .Should().ThrowAsync<IOException>();
+        await stream.DisposeAsync();
+
+        handler.Body.Disposed.Should().BeTrue();
+
+        await provider.WriteFile(
+            E2BRig.Handle(),
+            "/home/user/probe/data.bin",
+            new MemoryStream([1]),
+            CancellationToken.None);
+
+        handler.ApiGets.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(200, false)]
+    [InlineData(201, true)]
+    public async Task Resume_reports_whether_connect_resumed_a_paused_sandbox(int status, bool expected)
+    {
+        var fixture = RecordedFixture.Parse(
+            $$$"""
+            {
+              "provenance":"hand-written",
+              "note":"Connect uses its documented status to distinguish extension from resume.",
+              "exchanges":[
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","body":{{{Record("running")}}}},
+                {"method":"POST","path":"/v2/sandboxes/{{{E2BRig.SandboxId}}}/connect","status":{{{status}}},"body":{"sandboxID":"{{{E2BRig.SandboxId}}}","envdAccessToken":"fixture-envd-token","envdVersion":"0.10.2"}}
+              ]
+            }
+            """);
+        var rig = E2BRig.Start(fixture);
+
+        var resumed = await rig.Subject.Provider.Resume(E2BRig.Handle(), TimeSpan.FromMinutes(2), CancellationToken.None);
+
+        resumed.WasPaused.Should().Be(expected);
+    }
+
+    [Fact]
+    public void Checked_records_drop_the_oldest_after_one_thousand_twenty_four_entries()
+    {
+        var records = new CheckedRecords(new FakeTimeProvider());
+        var handles = Enumerable.Range(0, 1025)
+            .Select(index => new SandboxHandle($"sandbox-{index}", E2BRig.SpaceId, E2BRig.SharingGroupId, "token"))
+            .ToList();
+
+        foreach (var handle in handles)
+        {
+            records.Store(handle, ProviderSandboxState.Running, 0);
+        }
+
+        records.Get(handles[0]).State.Should().BeNull();
+        records.Get(handles[^1]).State.Should().Be(ProviderSandboxState.Running);
+    }
+
+    [Fact]
+    public async Task An_older_daemon_is_logged_once()
+    {
+        var fixture = RecordedFixture.Parse(
+            $$$"""
+            {
+              "provenance":"hand-written",
+              "note":"Creation and connection report the same older daemon.",
+              "exchanges":[
+                {"method":"POST","path":"/v2/sandboxes","status":201,"body":{"sandboxID":"{{{E2BRig.SandboxId}}}","envdAccessToken":"fixture-envd-token","envdVersion":"0.10.1"}},
+                {"method":"GET","path":"/sandboxes/{{{E2BRig.SandboxId}}}","body":{{{Record("running")}}}},
+                {"method":"POST","path":"/v2/sandboxes/{{{E2BRig.SandboxId}}}/connect","body":{"sandboxID":"{{{E2BRig.SandboxId}}}","envdAccessToken":"fixture-envd-token","envdVersion":"0.10.1"}}
+              ]
+            }
+            """);
+        var log = new CapturedLog();
+        var rig = E2BRig.Start(fixture, logger: log);
+        var handle = await rig.Subject.Provider.Create(rig.Subject.Spec, CancellationToken.None);
+
+        await rig.Subject.Provider.Resume(handle, TimeSpan.FromMinutes(2), CancellationToken.None);
+
+        log.Lines.Count(line => line.Contains("0.10.1", StringComparison.Ordinal)).Should().Be(1);
     }
 
     [Fact]
@@ -876,6 +1226,167 @@ public sealed class E2BWireTests
                 },
             ],
         });
+
+    private sealed class InvalidationRaceHandler(bool checkIsInFlight) : HttpMessageHandler
+    {
+        #region Properties
+
+        public int ApiGets { get; private set; }
+
+        public int DaemonCalls { get; private set; }
+
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        #endregion
+
+        #region Overrides
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get && request.RequestUri!.Host == "api.e2b.dev")
+            {
+                ApiGets++;
+
+                if (checkIsInFlight && ApiGets == 1)
+                {
+                    Started.TrySetResult();
+                    await Release.Task.WaitAsync(cancellationToken);
+                    return Json(Record("running"));
+                }
+
+                if (request.RequestUri.AbsolutePath.Contains("unrelated", StringComparison.Ordinal)
+                    || checkIsInFlight && ApiGets == 2)
+                {
+                    return Json("""{"code":404,"message":"gone"}""", HttpStatusCode.NotFound);
+                }
+
+                return Json(Record(checkIsInFlight ? "running" : "paused"));
+            }
+
+            if (request.RequestUri!.AbsolutePath.EndsWith("/connect", StringComparison.Ordinal))
+            {
+                Started.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+
+                return Json(
+                    $$$"""{"sandboxID":"{{{E2BRig.SandboxId}}}","envdAccessToken":"fixture-envd-token","envdVersion":"0.10.2"}""",
+                    HttpStatusCode.Created);
+            }
+
+            DaemonCalls++;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+        }
+
+        #endregion
+    }
+
+    private sealed class ReadFailureHandler : HttpMessageHandler
+    {
+        #region Properties
+
+        public int ApiGets { get; private set; }
+
+        public FailingReadStream Body { get; } = new();
+
+        #endregion
+
+        #region Overrides
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get && request.RequestUri!.Host == "api.e2b.dev")
+            {
+                ApiGets++;
+                return Task.FromResult(Json(Record("running")));
+            }
+
+            if (request.Method == HttpMethod.Get)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(Body),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
+        }
+
+        #endregion
+    }
+
+    private sealed class FailingReadStream : Stream
+    {
+        #region Private Fields
+
+        private int reads;
+
+        #endregion
+
+        #region Properties
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public bool Disposed { get; private set; }
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        #endregion
+
+        #region Overrides
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (reads++ > 0)
+            {
+                throw new IOException("The test stream failed.");
+            }
+
+            buffer[0] = 42;
+            return 1;
+        }
+
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(Read(buffer.Span));
+
+        public override void Flush() => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+
+        #endregion
+    }
+
+    private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) =>
+        new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
     /// <summary>Keeps each formatted log line, so a test can say what did and did not reach it.</summary>
     private sealed class CapturedLog : ILogger<E2BSandboxProvider>

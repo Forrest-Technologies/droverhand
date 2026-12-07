@@ -87,7 +87,16 @@ internal static class FailureMapping
             "The provider's record of this sandbox names another space or sharing group, so nothing was done.");
 
     public static SandboxProviderException Paused() =>
-        new(SandboxFailure.NotRunning, "The sandbox is paused. Resume it before using it.");
+        new(SandboxFailure.NotRunning, "The sandbox is paused. Resume it before using it.")
+        {
+            OperationNotStarted = true,
+        };
+
+    public static SandboxProviderException NotFoundBeforeOperation() =>
+        new(SandboxFailure.NotFound, "The sandbox provider has no such sandbox, file, or folder.")
+        {
+            OperationNotStarted = true,
+        };
 
     public static SandboxProviderException MissingKey() =>
         new(SandboxFailure.InvalidKey, "No sandbox provider key is set. Add one in the server's sandbox settings.");

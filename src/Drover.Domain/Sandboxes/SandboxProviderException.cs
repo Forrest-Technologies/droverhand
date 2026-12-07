@@ -13,5 +13,8 @@ public sealed class SandboxProviderException(SandboxFailure failure, string mess
 
     public TimeSpan? RetryAfter { get; } = retryAfter;
 
+    /// <summary>Whether a provider preflight refused the operation before sending it to the sandbox.</summary>
+    public bool OperationNotStarted { get; init; }
+
     #endregion
 }

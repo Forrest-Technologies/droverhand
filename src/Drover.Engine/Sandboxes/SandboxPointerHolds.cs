@@ -563,6 +563,22 @@ internal sealed class SandboxPointerHolds(
 
     #region The Gate
 
+    internal Task<T> PrepareInput<T>(
+        Guid spaceId,
+        Guid sandboxId,
+        PowerSample epoch,
+        Func<Task<T>> prepare,
+        CancellationToken cancellationToken) =>
+        OnScreen(
+            spaceId,
+            sandboxId,
+            async screen =>
+            {
+                RefuseUnsafe(screen, spaceId, sandboxId, epoch, refuseStuck: false);
+                return await prepare();
+            },
+            cancellationToken);
+
     private async Task<T> OnScreen<T>(
         Guid spaceId,
         Guid sandboxId,

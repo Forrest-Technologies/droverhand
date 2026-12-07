@@ -6,6 +6,9 @@ namespace Drover.Domain.Sandboxes;
 /// </summary>
 public sealed record SandboxHandle(string ProviderSandboxId, Guid SpaceId, Guid SharingGroupId, string AccessToken)
 {
+    /// <summary>Whether the provider woke a paused sandbox when it returned this handle from a resume.</summary>
+    public bool WasPaused { get; init; }
+
     private bool PrintMembers(StringBuilder builder)
     {
         builder.Append($"ProviderSandboxId = {ProviderSandboxId}, SpaceId = {SpaceId}, SharingGroupId = {SharingGroupId}");
