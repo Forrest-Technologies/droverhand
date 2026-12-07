@@ -752,8 +752,10 @@ the trailing edge of a wrapped message. A step of a bot's turn that has no words
 work ledger and shows no timestamp. When the reader scrolls away from the latest messages, a date pill in
 its own row shows the date of the first visible timed message.
 Hover over the timestamp, or press it, to see the full local date and time with its UTC offset.
-The conversation's live strip has its own row below the message list and counts elapsed time from the run event log. At the end it holds the final duration,
-and reopening a conversation reads its most recent finished run's timing from the server.
+The conversation's live strip has its own row below the message list while a run works and counts elapsed time from the
+run event log. When the run ends the row goes, so it takes no room above the composer, and the final duration stands in
+the conversation bar under the composer, beside the usage: the time alone for a completed run, the state and the time
+otherwise. Reopening a conversation reads its most recent finished run's timing from the server.
 
 A streaming reply is parsed and laid out again for each stretch of text that arrives, as the web client does. The
 list draws at most once in a quarter of the shortest duration, and after what the person is doing, so a reply
