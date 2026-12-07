@@ -16,6 +16,7 @@ public sealed class RoutineDeliveryMapping : IEntityTypeConfiguration<RoutineDel
         builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.SignedBodyHash })
             .IsUnique()
             .HasFilter("signed_body_hash IS NOT NULL");
+        builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.ReceivedAt });
         builder.WithinSpace<RoutineDelivery, BotSchedule>(nameof(RoutineDelivery.ScheduleId), onDelete: DeleteBehavior.Cascade);
     }
 

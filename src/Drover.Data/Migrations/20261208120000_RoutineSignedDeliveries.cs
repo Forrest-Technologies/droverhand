@@ -124,6 +124,11 @@ public partial class _20261208120000_RoutineSignedDeliveries : Migration
             unique: true);
 
         migrationBuilder.CreateIndex(
+            name: "ix_routine_deliveries_space_id_schedule_id_received_at",
+            table: "routine_deliveries",
+            columns: ["space_id", "schedule_id", "received_at"]);
+
+        migrationBuilder.CreateIndex(
             name: "ix_routine_deliveries_space_id_schedule_id_signed_body_hash",
             table: "routine_deliveries",
             columns: ["space_id", "schedule_id", "signed_body_hash"],

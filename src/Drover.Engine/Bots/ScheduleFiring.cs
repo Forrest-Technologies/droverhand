@@ -65,6 +65,7 @@ public sealed class ScheduleFiring(
     UserSignalHub signals,
     PolicyService policies,
     ISecretVault vault,
+    IOptions<RoutineDeliveryOptions> deliveryOptions,
     TimeProvider time,
     ILogger<ScheduleFiring> logger)
 {
@@ -190,10 +191,9 @@ public sealed class ScheduleFiring(
     /// </summary>
     /// <remarks>
     /// <list type="bullet">
-    /// <item>The secret is compared in constant time with the stored hash before the row is locked or written, so a call
-    /// with a wrong secret costs one read and one counting statement with no row lock.</item>
-    /// <item>Only after the secret matched is the row locked, compared again (it may have been replaced or turned off in
-    /// between), and the call judged. What stops a matched call that the routine's admins should see (the owner left or
+    /// <item>The header secret or signature is verified before locking the schedule for firing. A signed call's
+    /// size, signature format, and timestamp are checked before revealing the signing key.</item>
+    /// <item>Under the lock, current authentication settings must still match the verified settings. What stops a matched call that the routine's admins should see (the owner left or
     /// is no longer an owner or admin, the bot was removed or paused, the hourly rate) is written as its last outcome.</item>
     /// <item>A call that would queue nothing is refused, not answered as started: when the conversation already holds
     /// this routine's earlier message, the body would be dropped.</item>
@@ -208,28 +208,54 @@ public sealed class ScheduleFiring(
 
         await using (var work = await scope.Begin(cancellationToken))
         {
-            var stored = await schedules.FindCallSecretHash(scheduleId, cancellationToken);
+            var found = await schedules.FindEnabledCall(scheduleId, cancellationToken);
+            var stored = found?.CallSecretHash;
             var secretMatches = CryptographicOperations.FixedTimeEquals(presentedHash, stored ?? RoutineCalls.UnmatchableHash);
-            if (stored is not null && !secretMatches)
+            if (found is null)
             {
-                await schedules.CountRefusedCall(scheduleId, DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime), cancellationToken);
+                return false;
+            }
+
+            CallSignatureResult? signature = null;
+            var arrived = time.GetUtcNow();
+            if (found.CallSigningSecretId is { } secretId)
+            {
+                signature = await VerifySigned(found, secretId, body, header, arrived, cancellationToken);
+                if (signature is null)
+                {
+                    return false;
+                }
+
+                if (signature.Refusal is { } reason)
+                {
+                    var refusal = CallSettings.Write(new RoutineCallRefusal(arrived, reason))!;
+                    await schedules.CountRefusedSignedCall(found.SpaceId, found.Id, secretId, arrived, refusal, cancellationToken);
+                    await work.Commit(cancellationToken);
+                    return false;
+                }
+            }
+            else if (!secretMatches)
+            {
+                await schedules.CountRefusedCall(scheduleId, DateOnly.FromDateTime(arrived.UtcDateTime), cancellationToken);
                 await work.Commit(cancellationToken);
                 logger.LogInformation("A call to routine {ScheduleId} was refused", scheduleId);
                 return false;
             }
 
-            if (await schedules.LockSchedule(scheduleId, cancellationToken) is not { Trigger: ScheduleTrigger.Call, Enabled: true } locked)
+            if (await schedules.LockSchedule(scheduleId, cancellationToken) is not
+                { Trigger: ScheduleTrigger.Call, Enabled: true } locked)
             {
                 return false;
             }
 
             schedule = locked;
             var now = time.GetUtcNow();
-            if (schedule.CallSigningSecretId is { } secretId)
+            if (signature?.DeliveryId is { } deliveryId && schedule.CallSigningSecretId == found.CallSigningSecretId
+                && schedule.CallAuthJson == found.CallAuthJson)
             {
-                result = await ReceiveSigned(schedule, secretId, body, header, now, cancellationToken);
+                result = await ReceiveSigned(schedule, deliveryId, signature, body, now, cancellationToken);
             }
-            else if (schedule.CallSecretHash is { } hash && CryptographicOperations.FixedTimeEquals(presentedHash, hash))
+            else if (signature is null && schedule.CallSecretHash is { } hash && CryptographicOperations.FixedTimeEquals(presentedHash, hash))
             {
                 result = await ReceiveHeaderSecret(schedule, body, now, cancellationToken);
             }
@@ -276,35 +302,44 @@ public sealed class ScheduleFiring(
         return await StartCall(schedule, body.Text, now, cancellationToken);
     }
 
-    private async Task<CallResult> ReceiveSigned(
+    private async Task<CallSignatureResult?> VerifySigned(
         BotSchedule schedule, Guid secretId, CallBody body, Func<string, string?>? header, DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        Count(schedule, now);
         var limits = await policies.GetCalls(schedule.SpaceId, cancellationToken);
         if (body.TooLarge || body.Bytes > limits.MaxBodyBytes)
         {
-            schedule.CallsRefusedToday += 1;
-            return new(false);
+            return null;
         }
 
         var auth = CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson)
             ?? throw new InvalidOperationException("The signing configuration for the routine is missing.");
-        var secret = await vault.Reveal(secretId, cancellationToken);
-        var signature = CallSignature.Verify(auth, secret, body.Raw, header ?? (_ => null), now);
-        if (signature.DeliveryId is not { } deliveryId)
+        var (prepared, refusal) = CallSignature.Prepare(auth, header ?? (_ => null), now);
+        if (prepared is null)
         {
-            schedule.CallsRefusedToday += 1;
-            schedule.LastCallRefusalJson = CallSettings.Write(new RoutineCallRefusal(now,
-                signature.Refusal ?? throw new InvalidOperationException("The signing refusal reason is missing.")));
-            return new(false);
+            return new(null, null, refusal);
         }
 
+        var secret = await vault.Reveal(secretId, cancellationToken);
+        return CallSignature.Verify(auth, secret, body.Raw, prepared);
+    }
+
+    private async Task<CallResult> ReceiveSigned(
+        BotSchedule schedule, string deliveryId, CallSignatureResult signature, CallBody body, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        Count(schedule, now);
+        var limits = await policies.GetCalls(schedule.SpaceId, cancellationToken);
+        var auth = CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson)!;
         if (await Judge(schedule, body, limits, cancellationToken) is { } refusal)
         {
             Refuse(schedule, refusal, now);
             return new(false);
         }
+
+        var days = Math.Max(1, deliveryOptions.Value.DeliveryRetentionDays);
+        var earliest = Math.Min(days, (now - DateTimeOffset.MinValue).Days);
+        await schedules.PurgeDeliveries(schedule.SpaceId, schedule.Id, now.AddDays(-earliest), cancellationToken);
 
         // Raw body signatures do not cover delivery headers. Match the signed bytes too, so changing a header cannot replay a body.
         var signedBodyHash = auth.SignedContent == "body" ? signature.AuthenticatedContentId : null;

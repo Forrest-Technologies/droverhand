@@ -28,65 +28,70 @@ public static class CallSignature
 
     private const string HmacSha256 = "hmac_sha256";
 
-    private const string StandardWebhooks = "standard_webhooks";
-
     #endregion
 
     #region Public Methods
 
     public static CallSignatureResult Verify(
-        RoutineCallAuth auth,
-        string secret,
-        ReadOnlyMemory<byte> body,
-        Func<string, string?> header,
-        DateTimeOffset now)
+        RoutineCallAuth auth, string secret, ReadOnlyMemory<byte> body, Func<string, string?> header, DateTimeOffset now)
+    {
+        var (prepared, refusal) = Prepare(auth, header, now);
+        return prepared is null ? Refused(refusal!) : Verify(auth, secret, body, prepared);
+    }
+
+    internal static (PreparedCallSignature? Prepared, string? Refusal) Prepare(
+        RoutineCallAuth auth, Func<string, string?> header, DateTimeOffset now)
     {
         if (string.IsNullOrWhiteSpace(auth.SignatureHeader))
         {
-            return Refused(SignatureMissing);
+            return (null, SignatureMissing);
         }
 
         var signatureHeader = ReadHeader(auth.SignatureHeader, header);
 
         if (signatureHeader is null)
         {
-            return Refused(SignatureMissing);
+            return (null, SignatureMissing);
         }
 
         var timestamp = ReadTimestamp(auth, header);
 
         if (auth.TimestampHeader is not null && timestamp is null)
         {
-            return Refused(TimestampTooOld);
+            return (null, TimestampTooOld);
         }
 
         if (timestamp is { Moment: { } moment }
             && auth.ToleranceSeconds is { } tolerance
             && (tolerance < 0 || Math.Abs((now - moment).TotalSeconds) > tolerance))
         {
-            return Refused(TimestampTooOld);
+            return (null, TimestampTooOld);
         }
 
         var deliveryId = ReadHeader(auth.DeliveryIdHeader, header);
-        var signed = BuildSignedContent(auth, deliveryId, timestamp?.Text, body);
-        var key = ReadKey(auth, secret);
+        var signatures = ReadSignatures(signatureHeader, auth.Prefix ?? string.Empty, auth.Encoding);
+        if (signatures.Count == 0 || auth.Scheme != HmacSha256
+            || (auth.SignedContent != "body" && (auth.SignedContent != "id.timestamp.body" || deliveryId is null || timestamp is null)))
+        {
+            return (null, SignatureMismatch);
+        }
 
-        if (signed is null || key is null || auth.Scheme is not HmacSha256)
+        return (new(deliveryId, ReadHeader(auth.EventHeader, header), timestamp?.Text, signatures), null);
+    }
+
+    internal static CallSignatureResult Verify(
+        RoutineCallAuth auth, string secret, ReadOnlyMemory<byte> body, PreparedCallSignature prepared)
+    {
+        var signed = BuildSignedContent(auth, prepared.DeliveryId, prepared.Timestamp, body);
+        var key = ReadKey(auth, secret);
+        if (signed is not { } authenticated || key is null)
         {
             return Refused(SignatureMismatch);
         }
 
-        var authenticated = signed.Value;
         var expected = HMACSHA256.HashData(key, authenticated.Span);
-        var signatures = ReadSignatures(signatureHeader, auth.Prefix ?? string.Empty, auth.Encoding);
         var matches = false;
-
-        if (signatures.Count is 0)
-        {
-            signatures.Add(new byte[SHA256.HashSizeInBytes]);
-        }
-
-        foreach (var signature in signatures)
+        foreach (var signature in prepared.Signatures)
         {
             matches |= CryptographicOperations.FixedTimeEquals(expected, signature);
         }
@@ -97,8 +102,8 @@ public static class CallSignature
         }
 
         return new CallSignatureResult(
-            DeliveryId(deliveryId, authenticated.Span),
-            ReadHeader(auth.EventHeader, header),
+            DeliveryId(prepared.DeliveryId, authenticated.Span),
+            prepared.EventKind,
             null)
         {
             AuthenticatedContentId = Convert.ToHexStringLower(SHA256.HashData(authenticated.Span)),
@@ -136,12 +141,12 @@ public static class CallSignature
 
     private static byte[]? ReadKey(RoutineCallAuth auth, string secret)
     {
-        if (auth.PresetId is not StandardWebhooks)
+        if (auth.KeyEncoding is null or CallPresets.Utf8Key)
         {
             return Encoding.UTF8.GetBytes(secret);
         }
 
-        if (!secret.StartsWith("whsec_", StringComparison.Ordinal))
+        if (auth.KeyEncoding != CallPresets.PrefixedBase64Key || !secret.StartsWith("whsec_", StringComparison.Ordinal))
         {
             return null;
         }
@@ -266,3 +271,6 @@ public static class CallSignature
 
     #endregion
 }
+
+internal sealed record PreparedCallSignature(
+    string? DeliveryId, string? EventKind, string? Timestamp, IReadOnlyList<byte[]> Signatures);

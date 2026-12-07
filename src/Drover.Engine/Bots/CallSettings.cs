@@ -28,9 +28,9 @@ internal static class CallSettings
         }
 
         if (secret is not null && (string.IsNullOrWhiteSpace(secret) || secret.Length > FieldLimits.AvatarApiKey
-            || (auth?.PresetId == CallPresets.Standard && !ValidStandardSecret(secret))))
+            || (auth?.KeyEncoding == CallPresets.PrefixedBase64Key && !ValidPrefixedKey(secret))))
         {
-            return "Enter a signing secret in the format required by the preset.";
+            return "Enter a signing secret in the selected format.";
         }
 
         if (filter is null)
@@ -74,6 +74,7 @@ internal static class CallSettings
     private static bool ValidAuth(RoutineCallAuth auth) =>
         auth.Scheme == "hmac_sha256"
         && auth.Encoding is "hex" or "base64"
+        && auth.KeyEncoding is CallPresets.Utf8Key or CallPresets.PrefixedBase64Key
         && auth.SignedContent is "body" or "id.timestamp.body"
         && auth.SignatureHeader is not null && ValidHeader(auth.SignatureHeader)
         && ValidHeader(auth.DeliveryIdHeader) && ValidHeader(auth.EventHeader) && ValidHeader(auth.TimestampHeader)
@@ -88,7 +89,7 @@ internal static class CallSettings
         header is null || (header.Length is > 0 and <= FieldLimits.HeaderName
             && header.All(character => char.IsAsciiLetterOrDigit(character) || "!#$%&'*+-.^_`|~".Contains(character)));
 
-    private static bool ValidStandardSecret(string secret)
+    private static bool ValidPrefixedKey(string secret)
     {
         Span<byte> decoded = stackalloc byte[FieldLimits.AvatarApiKey];
         return secret.StartsWith("whsec_", StringComparison.Ordinal)

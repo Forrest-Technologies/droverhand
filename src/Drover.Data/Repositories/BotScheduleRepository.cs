@@ -122,16 +122,10 @@ public sealed class BotScheduleRepository(DroverDbContext db)
             .ToListAsync(cancellationToken))
         .SingleOrDefault();
 
-    /// <summary>
-    /// The secret's hash of the call routine <paramref name="id"/> when it is on and takes calls, or null. Read without
-    /// a lock or tracking, so a call with a wrong secret is compared without holding the row.
-    /// </summary>
-    public Task<byte[]?> FindCallSecretHash(Guid id, CancellationToken cancellationToken) =>
-        db.BotSchedules
-            .AsNoTracking()
-            .Where(schedule => schedule.Id == id && schedule.Trigger == ScheduleTrigger.Call && schedule.Enabled)
-            .Select(schedule => schedule.CallSecretHash)
-            .SingleOrDefaultAsync(cancellationToken);
+    public Task<BotSchedule?> FindEnabledCall(Guid id, CancellationToken cancellationToken) =>
+        db.BotSchedules.AsNoTracking()
+            .SingleOrDefaultAsync(schedule => schedule.Id == id && schedule.Trigger == ScheduleTrigger.Call && schedule.Enabled,
+                cancellationToken);
 
     /// <summary>
     /// Counts one refused call on the routine <paramref name="id"/> in a single statement, with no row lock, starting
@@ -149,6 +143,30 @@ public sealed class BotScheduleRepository(DroverDbContext db)
                     .SetProperty(schedule => schedule.CallsRepeatedToday, schedule => schedule.CallsDay == today ? schedule.CallsRepeatedToday : 0)
                     .SetProperty(schedule => schedule.CallsDay, (DateOnly?)today),
                 cancellationToken);
+
+    public async Task CountRefusedSignedCall(
+        Guid spaceId, Guid id, Guid secretId, DateTimeOffset at, string refusalJson, CancellationToken cancellationToken)
+    {
+        // An optional diagnostic must give way when a verified call or an edit already holds the routine.
+        await db.Database.ExecuteSqlAsync($"SET LOCAL lock_timeout = '1ms'", cancellationToken);
+        var today = DateOnly.FromDateTime(at.UtcDateTime);
+        await db.BotSchedules
+            .Where(schedule => schedule.SpaceId == spaceId && schedule.Id == id && schedule.Enabled
+                && schedule.CallSigningSecretId == secretId && (schedule.CallsDay == null || schedule.CallsDay <= today))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(schedule => schedule.CallsToday, schedule => schedule.CallsDay == today ? schedule.CallsToday + 1 : 1)
+                .SetProperty(schedule => schedule.CallsRefusedToday, schedule => schedule.CallsDay == today ? schedule.CallsRefusedToday + 1 : 1)
+                .SetProperty(schedule => schedule.CallsStartedToday, schedule => schedule.CallsDay == today ? schedule.CallsStartedToday : 0)
+                .SetProperty(schedule => schedule.CallsFilteredToday, schedule => schedule.CallsDay == today ? schedule.CallsFilteredToday : 0)
+                .SetProperty(schedule => schedule.CallsRepeatedToday, schedule => schedule.CallsDay == today ? schedule.CallsRepeatedToday : 0)
+                .SetProperty(schedule => schedule.LastCallRefusalJson, refusalJson)
+                .SetProperty(schedule => schedule.CallsDay, today),
+                cancellationToken);
+    }
+
+    public Task PurgeDeliveries(Guid spaceId, Guid scheduleId, DateTimeOffset before, CancellationToken cancellationToken) =>
+        db.RoutineDeliveries.Where(delivery => delivery.SpaceId == spaceId && delivery.ScheduleId == scheduleId
+            && delivery.ReceivedAt < before).ExecuteDeleteAsync(cancellationToken);
 
     public Task<bool> HasDelivery(
         Guid spaceId,

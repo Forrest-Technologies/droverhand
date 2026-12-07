@@ -72,7 +72,7 @@ public sealed class CallSignatureTests
             ("webhook-id", id),
             ("webhook-timestamp", timestamp));
         var auth = new RoutineCallAuth(
-            PresetId: "standard_webhooks",
+            KeyEncoding: CallPresets.PrefixedBase64Key,
             Scheme: "hmac_sha256",
             SignatureHeader: "webhook-signature",
             Prefix: "v1,",
@@ -91,7 +91,7 @@ public sealed class CallSignatureTests
     }
 
     [Fact]
-    public void A_delivery_recorded_from_the_standard_reference_sender_verifies()
+    public void A_synthetic_protocol_test_vector_verifies()
     {
         var key = SHA256.HashData(Encoding.UTF8.GetBytes("DroverHand Standard Webhooks recorded fixture"));
         var secret = $"whsec_{Convert.ToBase64String(key)}";

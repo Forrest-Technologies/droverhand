@@ -12,7 +12,8 @@ public record RoutineCallAuth(
     string? DeliveryIdHeader = null,
     string? EventHeader = null,
     string? RepositoryPointer = null,
-    string? LabelPointer = null);
+    string? LabelPointer = null,
+    string? KeyEncoding = null);
 
 public sealed record RoutineCallAuthRequest : RoutineCallAuth
 {

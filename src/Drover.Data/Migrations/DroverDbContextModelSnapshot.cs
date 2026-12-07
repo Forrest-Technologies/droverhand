@@ -927,6 +927,9 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .IsUnique()
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_delivery_id");
 
+                b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt")
+                    .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_received_at");
+
                 b.HasIndex("SpaceId", "ScheduleId", "SignedBodyHash")
                     .IsUnique()
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_signed_body_hash")

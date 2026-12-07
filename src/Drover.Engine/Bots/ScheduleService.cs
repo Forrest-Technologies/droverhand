@@ -386,7 +386,7 @@ public sealed class ScheduleService(
     private ScheduleChange TurnOffForOwner(BotSchedule schedule, ScheduleEdit edit, Guid actorUserId)
     {
         var call = schedule.Trigger is ScheduleTrigger.Call;
-        var rewrites = edit.CallAuth is not null || edit.EventFilter is not null || edit.Trigger != schedule.Trigger
+        var rewrites = ChangesCallSettings(schedule, edit) || edit.Trigger != schedule.Trigger
             || (!call && edit.Cron.Trim() != schedule.Cron)
             || (!call && edit.TimeZone.Trim() != schedule.TimeZone)
             || edit.Prompt != schedule.Prompt
@@ -410,6 +410,24 @@ public sealed class ScheduleService(
         return new ScheduleChange(schedule, null);
     }
 
+    private static bool ChangesCallSettings(BotSchedule schedule, ScheduleEdit edit)
+    {
+        if (edit.CallAuth is { } input && (input.Secret is not null
+            || CallPresets.Resolve(input) is not { } proposed
+            || proposed != CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson)))
+        {
+            return true;
+        }
+
+        return edit.EventFilter is { } filter && !SameFilter(schedule.EventFilterJson, WriteFilter(filter));
+    }
+
+    private static string? WriteFilter(RoutineEventFilter filter) =>
+        CallSettings.Write(filter == new RoutineEventFilter() ? null : filter);
+
+    private static bool SameFilter(string? previous, string? current) =>
+        JsonNode.DeepEquals(previous is null ? null : JsonNode.Parse(previous), current is null ? null : JsonNode.Parse(current));
+
     private static RunGlance? Glance(BotSchedule schedule, Dictionary<Guid, RunGlance> glances) =>
         schedule.LastRunId is { } runId && glances.TryGetValue(runId, out var glance) ? glance : null;
 
@@ -427,7 +445,7 @@ public sealed class ScheduleService(
             var current = CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson);
             var auth = edit.CallAuth is { } supplied ? CallPresets.Resolve(supplied) : current;
             var needsSecret = schedule.CallKey is null || (current is null) != (auth is null)
-                || current?.PresetId != auth?.PresetId || edit.CallAuth?.Secret is not null;
+                || current?.KeyEncoding != auth?.KeyEncoding || edit.CallAuth?.Secret is not null;
 
             schedule.Trigger = ScheduleTrigger.Call;
             schedule.Cron = string.Empty;
@@ -436,7 +454,7 @@ public sealed class ScheduleService(
             schedule.CallAuthJson = CallSettings.Write(auth);
             if (edit.EventFilter is { } filter)
             {
-                schedule.EventFilterJson = CallSettings.Write(filter == new RoutineEventFilter() ? null : filter);
+                schedule.EventFilterJson = WriteFilter(filter);
             }
 
             return needsSecret ? await SetCallSecret(schedule, auth, edit.CallAuth?.Secret, cancellationToken) : null;
@@ -466,7 +484,7 @@ public sealed class ScheduleService(
         BotSchedule schedule, RoutineCallAuth? auth, string? supplied, CancellationToken cancellationToken)
     {
         var bytes = RandomNumberGenerator.GetBytes(CallSecretBytes);
-        var secret = supplied ?? (auth?.PresetId == CallPresets.Standard
+        var secret = supplied ?? (auth?.KeyEncoding == CallPresets.PrefixedBase64Key
             ? $"whsec_{Convert.ToBase64String(bytes)}"
             : Base64Url.EncodeToString(bytes));
 
@@ -476,13 +494,11 @@ public sealed class ScheduleService(
         }
         else
         {
-            if (schedule.CallSigningSecretId is { } id)
+            var before = schedule.CallSigningSecretId;
+            schedule.CallSigningSecretId = await vault.Store(SecretKind.RoutineCallSigning, secret, null, cancellationToken);
+            if (before is { } id)
             {
-                await vault.Replace(id, secret, cancellationToken);
-            }
-            else
-            {
-                schedule.CallSigningSecretId = await vault.Store(SecretKind.RoutineCallSigning, secret, null, cancellationToken);
+                await vault.Delete(id, cancellationToken);
             }
 
             schedule.CallSecretHash = null;
@@ -506,9 +522,7 @@ public sealed class ScheduleService(
 
     private void RecordFilterChange(BotSchedule schedule, AuditActor actor, string? before)
     {
-        var previous = before is null ? null : JsonNode.Parse(before);
-        var current = schedule.EventFilterJson is { } filter ? JsonNode.Parse(filter) : null;
-        if (!JsonNode.DeepEquals(previous, current))
+        if (!SameFilter(before, schedule.EventFilterJson))
         {
             audit.Record(actor, "routine.filter_changed", AuditTargets.Bot, schedule.BotId, null, null, About(schedule));
         }
