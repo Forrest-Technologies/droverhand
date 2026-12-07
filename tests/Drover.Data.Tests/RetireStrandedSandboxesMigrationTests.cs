@@ -10,7 +10,7 @@ public sealed class RetireStrandedSandboxesMigrationTests(PostgresFixture postgr
 {
     #region Private Fields
 
-    private const string Before = "20261206210653_SuggestionForAllBots";
+    private const string Before = "20261206224735_BotApprovalLevel";
 
     private const string Migration = "20261207120000_RetireStrandedSandboxes";
 
