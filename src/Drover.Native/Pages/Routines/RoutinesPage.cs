@@ -30,6 +30,14 @@ public sealed class RoutinesPage : Screen
     // A space may hold any number of routines, so a page of each list is drawn and the rest is a step away.
     private readonly ListWindow<RoutineListRow> offWindow = new(row => row.Id.ToString()) { Page = 30, Most = 60, Step = 15 };
 
+    private readonly Button more = new()
+    {
+        Kind = ButtonKind.Quiet,
+        HorizontalAlignment = HorizontalAlignment.Left,
+    };
+
+    private readonly StatusNote moreProblem = new() { Kind = NoteKind.Danger };
+
     private string? noticeShown;
 
     #endregion
@@ -49,7 +57,10 @@ public sealed class RoutinesPage : Screen
         ready.Children.Add(memberNote);
         ready.Children.Add(upcoming);
         ready.Children.Add(off);
+        ready.Children.Add(moreProblem);
+        ready.Children.Add(more);
         ready.Children.Add(announcement);
+        more.Click += async (_, _) => await model.LoadMore();
 
         model.PropertyChanged += (_, _) => Refresh();
         Unloaded += (_, _) => model.Leave();
@@ -83,6 +94,9 @@ public sealed class RoutinesPage : Screen
         memberNote.Shown(!model.SeesTheSpace);
         ShowUpcoming();
         ShowOff();
+        more.Content = model.LoadingMore ? "Loading more routines" : "Load more routines";
+        more.Shown(model.HasMore);
+        moreProblem.Show(model.LoadMoreProblem);
     }
 
     private void ShowUpcoming()

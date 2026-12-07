@@ -49,7 +49,7 @@ public static class ScheduleEndpoints
         schedules.MapGet("/", ListSpace)
             .RequireSpaceRole(MembershipRole.Admin)
             .WithName("ListSpaceSchedules")
-            .WithSummary("Every routine of every bot of the space, leaving out removed bots: on first, then by next run, then by id. For owners and admins.");
+            .WithSummary("Up to 30 routines of live bots, ordered by enabled status, next run and id. For owners and admins.");
         schedules.MapGet("/mine", ListMine)
             .WithName("ListMySchedules")
             .WithSummary("The routines that run as the caller, across the space's bots, leaving out those of removed bots.");
@@ -86,10 +86,27 @@ public static class ScheduleEndpoints
 
     #region Endpoints
 
-    private static async Task<Ok<List<BotScheduleResponse>>> ListSpace(HttpContext context, ScheduleService schedules) =>
-        TypedResults.Ok((await schedules.ListSpaceSchedules(context.RequestAborted))
-            .Select(schedule => schedule.ToResponse())
-            .ToList());
+    private static async Task<Results<Ok<SchedulePage>, ProblemHttpResult>> ListSpace(
+        Guid? afterId,
+        bool? afterEnabled,
+        DateTimeOffset? afterNextRunAt,
+        HttpContext context,
+        ScheduleService schedules)
+    {
+        if (afterId.HasValue != afterEnabled.HasValue || (afterId is null && afterNextRunAt is not null))
+        {
+            return TypedResults.Problem(
+                title: "A routine page cursor needs its id and enabled status.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var page = await schedules.ListSpaceSchedules(
+            afterId, afterEnabled.GetValueOrDefault(), afterNextRunAt?.ToUniversalTime(), context.RequestAborted);
+        var last = page.HasMore ? page.Schedules[^1].Schedule : null;
+        return TypedResults.Ok(new SchedulePage(
+            [.. page.Schedules.Select(schedule => schedule.ToResponse())],
+            last is null ? null : new(last.Id, last.Enabled, last.NextRunAt)));
+    }
 
     private static Ok<List<TimeZoneChoice>> ListTimeZones(TimeProvider time) =>
         TypedResults.Ok(ScheduleTimeZones.List(time.GetUtcNow()).Select(zone => new TimeZoneChoice(zone.Id, zone.OffsetMinutes)).ToList());

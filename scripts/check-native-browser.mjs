@@ -1734,14 +1734,24 @@ try {
                     }
                     body = timeZoneSample;
                 }
-                // Every routine of the space for an owner, the person's own for a member; each relative to now, so the days read true.
+                // A page of the space's routines for an owner, the person's own for a member.
                 else if ((address === `/api/spaces/${spaceId}/schedules` || address === `/api/spaces/${spaceId}/schedules/mine`)
                     && method === 'GET' && current?.startsWith('routines')) {
                     if (current === 'routines-failed') {
                         await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
                         return;
                     }
-                    body = current === 'routines-empty' ? [] : routinesSample;
+                    const afterId = new URL(route.request().url()).searchParams.get('afterId');
+                    const { id, enabled, nextRunAt } = routinesSample[2];
+                    if (address.endsWith('/mine')) {
+                        body = routinesSample;
+                    } else if (current === 'routines-empty') {
+                        body = { schedules: [], next: null };
+                    } else if (afterId === id) {
+                        body = { schedules: routinesSample.slice(3), next: null };
+                    } else {
+                        body = { schedules: routinesSample.slice(0, 3), next: { id, enabled, nextRunAt } };
+                    }
                 }
                 else if (address.endsWith('/schedules/check') && current === 'routine-zones-failed') {
                     await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
@@ -2450,7 +2460,16 @@ try {
                         await page.getByRole('heading', { name: 'Today', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                         await page.getByRole('heading', { name: 'Tomorrow', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                         await waitForShown(page, 'Sample check for overdue invoices.');
+                        assert.equal(await shown(page, 'Turned off').count(), 0, 'the next page has yet to be read');
+                        const more = page.getByRole('button', { name: 'Load more routines', exact: true });
+                        if (width === 360) {
+                            await more.press('Enter');
+                        } else {
+                            const box = await showOnCanvas(page, more);
+                            await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+                        }
                         await waitForShown(page, 'Turned off');
+                        await more.waitFor({ state: 'detached' });
                         assert.equal(await page.getByRole('button', { name: 'Turn off', exact: true }).count(), 0, 'an owner changes routines in the bot editor');
                     } else if (name === 'routines-member') {
                         await waitForShown(page, 'These routines run as you. You can turn one off.');

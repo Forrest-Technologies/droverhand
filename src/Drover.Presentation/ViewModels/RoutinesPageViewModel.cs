@@ -102,6 +102,16 @@ public sealed partial class RoutinesPageViewModel(
     [ObservableProperty]
     private string? announcement;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMore))]
+    private ScheduleCursor? nextPage;
+
+    [ObservableProperty]
+    private bool loadingMore;
+
+    [ObservableProperty]
+    private string? loadMoreProblem;
+
     #endregion
 
     #region Properties
@@ -116,6 +126,8 @@ public sealed partial class RoutinesPageViewModel(
 
     /// <summary>Owners and admins see every routine of the space. Everyone else sees the ones that run as them.</summary>
     public bool SeesTheSpace => session.Space?.Role is "owner" or "admin";
+
+    public bool HasMore => NextPage is not null;
 
     public string EmptyTitleWords => SeesTheSpace ? EmptyTitle : MemberEmptyTitle;
 
@@ -192,11 +204,16 @@ public sealed partial class RoutinesPageViewModel(
     {
         var ticket = ++loadGeneration;
         LoadProblem = null;
+        NextPage = null;
+        LoadingMore = false;
+        LoadMoreProblem = null;
 
         try
         {
-            var found = SeesTheSpace ? await api.ListSpaceSchedules(SpaceId) : await api.ListMySchedules(SpaceId);
-            var named = await api.ListBots(SpaceId);
+            var spaceId = SpaceId;
+            var page = SeesTheSpace ? await api.ListSpaceSchedules(spaceId) : null;
+            var found = page?.Schedules ?? await api.ListMySchedules(spaceId);
+            var named = await api.ListBots(spaceId);
 
             if (ticket != loadGeneration)
             {
@@ -206,6 +223,7 @@ public sealed partial class RoutinesPageViewModel(
             bots = named.ToDictionary(bot => bot.Id);
             problems.Clear();
             Routines = found;
+            NextPage = page?.Next;
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
@@ -216,6 +234,44 @@ public sealed partial class RoutinesPageViewModel(
 
             logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(RoutinesPageViewModel));
             LoadProblem = Failures.Sentence(exception);
+        }
+    }
+
+    /// <summary>Reads the next server page and keeps the routines already read.</summary>
+    public async Task LoadMore()
+    {
+        if (LoadingMore || NextPage is not { } after)
+        {
+            return;
+        }
+
+        var ticket = loadGeneration;
+        LoadingMore = true;
+        LoadMoreProblem = null;
+
+        try
+        {
+            var page = await api.ListSpaceSchedules(SpaceId, after);
+            if (ticket == loadGeneration)
+            {
+                Routines = [.. page.Schedules.UnionBy(Routines ?? [], schedule => schedule.Id)];
+                NextPage = page.Next;
+            }
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogWarning(exception, "The next page of routines could not be read");
+            if (ticket == loadGeneration)
+            {
+                LoadMoreProblem = Failures.Sentence(exception, "Try loading more routines again.");
+            }
+        }
+        finally
+        {
+            if (ticket == loadGeneration)
+            {
+                LoadingMore = false;
+            }
         }
     }
 

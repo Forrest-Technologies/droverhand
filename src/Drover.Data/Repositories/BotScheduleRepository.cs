@@ -61,17 +61,34 @@ public sealed class BotScheduleRepository(DroverDbContext db)
             .ToListAsync(cancellationToken);
 
     /// <summary>
-    /// Every schedule in the transaction's space, leaving out those of removed bots: the ones that are on first, then by
-    /// the next time each is due, soonest first, with those that have no next time last, then by id. PostgreSQL puts
-    /// an unknown time after every known one when sorting up.
+    /// Schedules in the transaction's space, leaving out those of removed bots, ordered by enabled status, next run
+    /// (nulls last within each status), and id. A cursor carries those same keys, so its row need not still exist.
     /// </summary>
-    public Task<List<BotSchedule>> ListSchedulesOfLiveBots(CancellationToken cancellationToken) =>
-        db.BotSchedules.AsNoTracking()
-            .Where(schedule => db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed))
-            .OrderByDescending(schedule => schedule.Enabled)
+    public Task<List<BotSchedule>> ListSchedulesOfLiveBots(
+        Guid? afterId,
+        bool afterEnabled,
+        DateTimeOffset? afterNextRunAt,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var query = db.BotSchedules.AsNoTracking()
+            .Where(schedule => db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed));
+
+        if (afterId is { } id)
+        {
+            query = query.Where(schedule => (afterEnabled && !schedule.Enabled)
+                || (schedule.Enabled == afterEnabled
+                    && (schedule.NextRunAt > afterNextRunAt
+                        || (afterNextRunAt != null && schedule.NextRunAt == null)
+                        || (schedule.NextRunAt == afterNextRunAt && schedule.Id.CompareTo(id) > 0))));
+        }
+
+        return query.OrderByDescending(schedule => schedule.Enabled)
             .ThenBy(schedule => schedule.NextRunAt)
             .ThenBy(schedule => schedule.Id)
+            .Take(limit)
             .ToListAsync(cancellationToken);
+    }
 
     /// <summary>The schedule, tracked, when it runs as <paramref name="ownerUserId"/> and its bot is not removed.</summary>
     public Task<BotSchedule?> GetOwnedScheduleForUpdate(Guid ownerUserId, Guid id, CancellationToken cancellationToken) =>

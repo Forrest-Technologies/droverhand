@@ -38,6 +38,57 @@ public sealed class RoutinesPageViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task Opening_the_space_list_reads_only_the_first_server_page()
+    {
+        SignedIn();
+        Server.Answer("GET", $"/api/spaces/{SpaceId}/bots", (BotSummary[])[Bot()]);
+        var first = At(1, "0 9 * * *", now.AddDays(1));
+        var cursor = new ScheduleCursor(first.Id, first.Enabled, first.NextRunAt);
+        Server.Answer("GET", schedules, new SchedulePage([first], cursor));
+        var screen = Page("UTC");
+
+        await screen.Open();
+
+        screen.Upcoming.Select(row => row.Id).Should().Equal(first.Id);
+        screen.HasMore.Should().BeTrue();
+        Server.Addresses.Where(address => address.StartsWith($"GET {schedules}", StringComparison.Ordinal))
+            .Should().Equal($"GET {schedules}");
+    }
+
+    [Fact]
+    public async Task Loading_more_keeps_earlier_routines_and_retries_the_same_cursor()
+    {
+        var first = At(1, "0 9 * * *", now.AddMinutes(1));
+        var last = At(2, "0 9 * * *", null, false);
+        var cursor = new ScheduleCursor(first.Id, first.Enabled, first.NextRunAt);
+        Answer(schedules, first);
+        Server.Answer("GET", schedules, new SchedulePage([first], cursor));
+        var screen = Page("UTC");
+        await screen.Open();
+        Server.Refuse("GET", schedules, HttpStatusCode.InternalServerError, "Sample failure.");
+
+        await screen.LoadMore();
+
+        screen.State.Should().Be(RoutinesPageState.Listed);
+        screen.Upcoming.Select(row => row.Id).Should().Equal(first.Id);
+        screen.HasMore.Should().BeTrue();
+        screen.LoadMoreProblem.Should().NotBeNullOrEmpty();
+        Server.Answer("GET", schedules, new SchedulePage([first, last], null));
+
+        await screen.LoadMore();
+        await screen.LoadMore();
+
+        screen.Upcoming.Select(row => row.Id).Should().Equal(first.Id);
+        screen.Off.Select(row => row.Id).Should().Equal(last.Id);
+        screen.HasMore.Should().BeFalse();
+        screen.LoadMoreProblem.Should().BeNull();
+        var time = Uri.EscapeDataString(first.NextRunAt!.Value.ToString("O"));
+        var continuation = $"GET {schedules}?afterId={first.Id}&afterEnabled=True&afterNextRunAt={time}";
+        Server.Addresses.Where(address => address.StartsWith($"GET {schedules}", StringComparison.Ordinal))
+            .Should().Equal($"GET {schedules}", continuation, continuation);
+    }
+
+    [Fact]
     public async Task The_first_page_shows_the_30_soonest_of_31_upcoming_routines()
     {
         var routines = Enumerable.Range(1, 31).Reverse()
@@ -83,7 +134,7 @@ public sealed class RoutinesPageViewModelTests : ViewModelTest
         screen.State.Should().Be(RoutinesPageState.Failed);
         screen.LoadProblem.Should().NotBeNullOrEmpty();
 
-        Server.Answer("GET", schedules, (List<BotScheduleResponse>)[At(1, "0 9 * * *", now.AddDays(1))]);
+        Server.Answer("GET", schedules, new SchedulePage([At(1, "0 9 * * *", now.AddDays(1))], null));
         await screen.Load();
 
         screen.State.Should().Be(RoutinesPageState.Listed);
@@ -184,7 +235,7 @@ public sealed class RoutinesPageViewModelTests : ViewModelTest
     {
         SignedIn();
         Server.Answer("GET", $"/api/spaces/{SpaceId}/bots", (BotSummary[])[Bot()]);
-        Server.Answer("GET", path, routines.ToList());
+        Server.Answer("GET", path, new SchedulePage(routines, null));
     }
 
     private RoutinesPageViewModel Page(string zone) =>
