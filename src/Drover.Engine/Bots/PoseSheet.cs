@@ -185,16 +185,17 @@ internal static class PoseSheet
     }
 
     /// <summary>A picture as premultiplied BGRA, the one format the rest of the look pipeline reads and writes.</summary>
-    public static SKBitmap? Decode(ReadOnlyMemory<byte> source)
+    public static SKBitmap? Decode(
+        ReadOnlyMemory<byte> source, int maxDecodeEdge = MaxDimension, int maxOutputEdge = MaxDimension)
     {
         using var data = SKData.CreateCopy(source.Span);
         using var codec = SKCodec.Create(data);
         if (codec is null
-            || codec.FrameCount > 1
             || codec.Info.Width <= 0
             || codec.Info.Height <= 0
-            || codec.Info.Width > MaxDimension
-            || codec.Info.Height > MaxDimension)
+            || codec.Info.Width > maxDecodeEdge
+            || codec.Info.Height > maxDecodeEdge
+            || codec.FrameCount > 1)
         {
             return null;
         }
@@ -205,11 +206,14 @@ internal static class PoseSheet
             return null;
         }
 
-        var bitmap = new SKBitmap(new SKImageInfo(decoded.Width, decoded.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var scale = Math.Min(1d, maxOutputEdge / (double)Math.Max(decoded.Width, decoded.Height));
+        var width = Math.Max(1, (int)Math.Round(decoded.Width * scale));
+        var height = Math.Max(1, (int)Math.Round(decoded.Height * scale));
+        var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
         using var image = SKImage.FromBitmap(decoded);
-        canvas.DrawImage(image, new SKRect(0, 0, decoded.Width, decoded.Height), sampling);
+        canvas.DrawImage(image, SKRect.Create(width, height), sampling);
         canvas.Flush();
         return bitmap;
     }
