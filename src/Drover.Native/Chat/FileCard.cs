@@ -21,7 +21,7 @@ public sealed class FileCard : Grid
 
     private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace2"), HorizontalAlignment = HorizontalAlignment.Left };
 
-    private readonly OpensFile picture = new() { HoverFill = null, Radius = null, HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left };
+    private readonly PlainButton picture = new() { HoverFill = null, Radius = null, HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left };
 
     private readonly Border pictureFrame = new();
 
@@ -66,6 +66,20 @@ public sealed class FileCard : Grid
 
     private readonly Dialog previewDialog = new();
 
+    private readonly Dialog mediaDialog = new();
+
+    private readonly Image viewedPicture = new() { Stretch = Stretch.Uniform };
+
+    private readonly StatusNote mediaStatus = new();
+
+    private readonly StatusNote mediaExportStatus = new();
+
+    private readonly Button keepMedia = new();
+
+    private readonly Button playMedia = new() { Content = "Play", HorizontalAlignment = HorizontalAlignment.Left };
+
+    private readonly PlaybackView playback;
+
     private readonly NativeFilePreviewControl nativePreview;
 
     private readonly TextBlock caption = Styles.Text(null, "DvTextSecondary");
@@ -95,6 +109,7 @@ public sealed class FileCard : Grid
         this.model = model;
         api = reads ?? ((App)Application.Current).Services.GetRequiredService<DroverApi>();
         nativePreview = new(api);
+        playback = new(api, mediaStatus);
         batch = new(this, Apply, Draw);
 
         // A file takes the width its content needs, up to the width of a picture and the room it is given, as the
@@ -113,7 +128,7 @@ public sealed class FileCard : Grid
         pictureFrame.HorizontalAlignment = HorizontalAlignment.Left;
         picture.Content = pictureFrame;
         picture.Padding = new(0);
-        picture.Click += (_, _) => OpenFile(toKeep: false);
+        picture.Click += (_, _) => OpenMedia();
 
         showAll.Click += async (_, _) => await model.ShowAll();
         save.Click += async (_, _) => await model.Export(save: true);
@@ -126,7 +141,7 @@ public sealed class FileCard : Grid
         download.Padding = new(0);
         download.Width = download.Height = Targets.Minimum;
         download.RegisterPropertyChangedCallback(Control.ForegroundProperty, (_, _) => downloadMark.Foreground = download.Foreground);
-        download.Click += (_, _) => OpenFile(toKeep: true);
+        download.Click += async (_, _) => await KeepFile();
 
         if (OperatingSystem.IsBrowser())
         {
@@ -140,6 +155,23 @@ public sealed class FileCard : Grid
             {
                 previewSurface.Clear();
                 await model.ClosePreview();
+            }
+        });
+
+        playMedia.Click += (_, _) => OpenMedia();
+        keepMedia.Click += async (_, _) => await KeepFile();
+        var media = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+        media.Children.Add(viewedPicture);
+        media.Children.Add(playback);
+        media.Children.Add(mediaStatus);
+        media.Children.Add(mediaExportStatus);
+        mediaDialog.Body = media;
+        mediaDialog.Actions = keepMedia;
+        mediaDialog.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) =>
+        {
+            if (!mediaDialog.Open)
+            {
+                ResetMedia();
             }
         });
 
@@ -170,12 +202,15 @@ public sealed class FileCard : Grid
         column.Children.Add(caption);
         column.Children.Add(openPreview);
         column.Children.Add(previewProblem);
+        column.Children.Add(playMedia);
         column.Children.Add(nativePreview);
         Children.Add(column);
         Children.Add(previewDialog);
+        Children.Add(mediaDialog);
 
         Unloaded += async (_, _) =>
         {
+            mediaDialog.Open = false;
             ClearPicture();
             previewSurface.Clear();
             await model.ClosePreview();
@@ -218,6 +253,7 @@ public sealed class FileCard : Grid
     {
         if (model.File is { } before && before.Id != File?.Id)
         {
+            mediaDialog.Open = false;
             previewDialog.Open = false;
             previewSurface.Clear();
             _ = model.ClosePreview();
@@ -277,6 +313,11 @@ public sealed class FileCard : Grid
         openPreview.IsEnabled = !model.Previewing;
         AutomationProperties.SetName(openPreview, model.PreviewButtonName);
         previewProblem.Text = model.PreviewProblem;
+        playMedia.Visibility = FilePlayback.Extension(model.File.ContentType) is not null
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        AutomationProperties.SetName(playMedia, $"Play {model.File.Name}");
+        DrawMedia();
         ShowPreview();
     }
 
@@ -326,7 +367,7 @@ public sealed class FileCard : Grid
             (pictureFrame.Width, pictureFrame.Height) = (double.NaN, double.NaN);
         }
 
-        var pictureName = pictureFailed ? $"{model.PictureName}. {FileCardViewModel.PictureFailed}" : model.PictureName;
+        var pictureName = $"View {model.PictureName}";
         AutomationProperties.SetName(picture, pictureName);
         AutomationProperties.SetName(pictureFrame, pictureName);
     }
@@ -493,24 +534,77 @@ public sealed class FileCard : Grid
         }
     }
 
-    // In a browser the picture opens as the web client's link opens it, and "Download" asks the server for the file as
-    // one to keep, which is what the web client's download link does.
-    private void OpenFile(bool toKeep)
+    private void OpenMedia()
     {
-        if (model.File is not { } file || !Uri.TryCreate(file.Href, UriKind.Absolute, out var address) || address.Scheme is not ("http" or "https"))
+        if (model.File is not { } file || mediaDialog.Open)
         {
             return;
         }
 
-        var asked = toKeep && address.Query.Length is 0 ? new Uri($"{address}?download=true") : address;
-        _ = Launcher.LaunchUriAsync(asked);
+        mediaDialog.Title = file.Name;
+        keepMedia.Content = model.Delivers ? FileCardViewModel.Save : FileCardViewModel.Download;
+        AutomationProperties.SetName(keepMedia, model.Delivers ? model.SaveName : model.DownloadName);
+        mediaDialog.Open = true;
+        DrawMedia();
+
+        if (model.Kind is not FileKind.Image && FilePlayback.Extension(file.ContentType) is { } extension)
+        {
+            _ = playback.Open(file, extension);
+        }
+    }
+
+    private void DrawMedia()
+    {
+        if (!mediaDialog.Open)
+        {
+            return;
+        }
+
+        mediaExportStatus.Kind = exported.Kind;
+        mediaExportStatus.Text = model.ExportStatus;
+        if (model.Kind is FileKind.Image)
+        {
+            viewedPicture.Source = pictureSource;
+            viewedPicture.Visibility = pictureSource is null ? Visibility.Collapsed : Visibility.Visible;
+            AutomationProperties.SetName(viewedPicture, model.PictureName);
+            mediaStatus.Text = pictureSource is not null ? null
+                : pictureFailed ? FileCardViewModel.PictureFailed : "Loading picture.";
+        }
+    }
+
+    private void ResetMedia()
+    {
+        playback.Clear();
+        viewedPicture.Source = null;
+        viewedPicture.Visibility = Visibility.Collapsed;
+        mediaStatus.Text = null;
+        mediaExportStatus.Text = null;
+    }
+
+    private Task KeepFile()
+    {
+        if (model.Delivers)
+        {
+            return model.Export(save: true);
+        }
+
+        if (OperatingSystem.IsBrowser() && model.File is { } file
+            && Uri.TryCreate(file.Href, UriKind.Absolute, out var address))
+        {
+            return Link.Download($"{address.GetLeftPart(UriPartial.Path)}?download=true");
+        }
+
+        var note = mediaDialog.Open ? mediaExportStatus : exported;
+        note.Kind = NoteKind.Danger;
+        note.Text = "Saving files is unavailable on this device.";
+        return Task.CompletedTask;
     }
 
     #endregion
 
     #region Nested Types
 
-    // To assistive technology the picture and "Download" are links: they lead to the file.
+    // The browser downloads the original through a link.
     private sealed class OpensFile : PlainButton
     {
         protected override AutomationPeer OnCreateAutomationPeer() => new RoleButtonPeer(this, AutomationControlType.Hyperlink);

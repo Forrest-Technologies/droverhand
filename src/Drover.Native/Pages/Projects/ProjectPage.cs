@@ -517,7 +517,7 @@ public sealed class ProjectPage : Screen
             {
                 Func<Task> work = model.Delivers
                     ? () => model.Download(file)
-                    : () => OpenDownload(model.DownloadAddress(file.File.Id));
+                    : () => Link.Download(model.DownloadAddress(file.File.Id));
                 await Run(work);
             };
             Grid.SetColumn(download, column++);
@@ -695,16 +695,6 @@ public sealed class ProjectPage : Screen
     }
 
     private Task AddFile() => model.ChooseFiles(PickedFiles.ChooseAll);
-
-    private static Task OpenDownload(string address)
-    {
-        if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
-        {
-            _ = Launcher.LaunchUriAsync(uri);
-        }
-
-        return Task.CompletedTask;
-    }
 
     #endregion
 }

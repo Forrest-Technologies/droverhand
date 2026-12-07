@@ -15,6 +15,9 @@ internal static partial class PlatformFiles
     /// <summary>Saves text of the given media type under the name, as a download the browser keeps.</summary>
     public static Task<bool> SaveText(string name, string text, string mediaType) => Save(name, text, $"{mediaType};charset=utf-8");
 
+    [JSImport("globalThis.droverFiles.downloadAddress")]
+    public static partial void DownloadAddress(string address);
+
     #endregion
 
     #region Private Methods
