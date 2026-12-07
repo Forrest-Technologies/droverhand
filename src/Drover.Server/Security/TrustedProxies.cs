@@ -63,8 +63,12 @@ public static class TrustedProxies
             return app.UseForwardedHeaders();
         }
 
-        app.ApplicationServices.GetRequiredService<ILoggerFactory>().CreateLogger("Drover.Startup").LogInformation(
+        var log = app.ApplicationServices.GetRequiredService<ILoggerFactory>().CreateLogger("Drover.Startup");
+        log.LogInformation(
             "No reverse proxy is trusted. Behind one, set {Setting} to its address or network, or every person shares its address for the sign-in limit",
+            $"{Section}:TrustedAddresses");
+        log.LogInformation(
+            "No reverse proxy is trusted. Behind one, set {Setting} to its address or network, or every call to a routine shares one address limit",
             $"{Section}:TrustedAddresses");
         return app;
     }

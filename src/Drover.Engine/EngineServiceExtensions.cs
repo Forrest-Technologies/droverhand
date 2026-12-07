@@ -100,6 +100,7 @@ public static class EngineServiceExtensions
         services.AddScoped<ScheduleService>();
         services.AddScoped<ScheduleFiring>();
         services.AddSingleton<ScheduleRunner>();
+        services.AddSingleton<RoutineCalls>();
         services.AddScoped<RuleService>();
         services.AddSingleton<RuleSuggestions>();
         services.AddScoped<SandboxSecretService>();

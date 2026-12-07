@@ -26,6 +26,7 @@ global using Drover.Domain.Phone;
 global using Drover.Domain.Policy;
 global using Drover.Domain.Rules;
 global using Drover.Domain.Sandboxes;
+global using Drover.Domain.Threads;
 global using Drover.Domain.Tools;
 global using Drover.Tests.Common;
 global using Xunit;

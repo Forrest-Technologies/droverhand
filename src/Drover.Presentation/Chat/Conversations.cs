@@ -27,6 +27,8 @@ public static class Conversations
 
     private const string HandoffKind = "handoff";
 
+    private const string CallBodyKind = "call_body";
+
     #endregion
 
     #region Public Methods
@@ -217,6 +219,7 @@ public static class Conversations
         var shown = new ChatMessage(message.Id.ToString(), fromPerson, words, message.IsStreaming, message.IsPending)
         {
             SentBy = SentBy(message),
+            ReceivedWithCall = message.Parts.FirstOrDefault(part => part.Kind is CallBodyKind)?.Text,
             MayReply = message.Position is not null && !message.IsStreaming && !message.IsPending && !message.Withheld,
             Reasoning = fromPerson ? null : Reasoning(message),
             Model = fromPerson ? null : message.Model,
@@ -317,6 +320,7 @@ public static class Conversations
     private static string? SentBy(MessageView message) => message switch
     {
         { ScheduleId: null } => null,
+        { ScheduleCron: "" } => $"Sent by the routine '{RoutineWords.CalledSentence}'",
         { ScheduleCron: { } cron } => $"Sent by the routine '{RoutineWords.Describe(cron) ?? cron}'",
         _ => "Sent by a routine that has since been removed",
     };

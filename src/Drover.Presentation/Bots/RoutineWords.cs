@@ -56,7 +56,15 @@ public sealed record RoutineWhen(
 /// <summary>A routine's last run: when, how it ended, why when it did not finish, and where to read it.</summary>
 public sealed record RoutineLastRun(DateTimeOffset When, RoutineOutcome Outcome, string? Reason, string? ConversationHref);
 
-/// <summary>One routine as the Routines section lists it.</summary>
+/// <summary>
+/// The calls a routine started by a call took on one day (UTC), and how many of them were refused.
+/// </summary>
+public sealed record RoutineCallCounts(string Path, DateOnly? Day, int Count, int Refused);
+
+/// <summary>
+/// One routine as the Routines section lists it. <see cref="Calls"/> is set for a routine started by a call from
+/// another system, which has no time and no time zone.
+/// </summary>
 public sealed record RoutineItem(
     Guid Id,
     string Prompt,
@@ -64,7 +72,8 @@ public sealed record RoutineItem(
     string TimeZone,
     bool Enabled,
     DateTimeOffset? NextRun,
-    RoutineLastRun? LastRun);
+    RoutineLastRun? LastRun,
+    RoutineCallCounts? Calls = null);
 
 /// <summary>
 /// Routines in words. The editor builds a cron expression from a rhythm and reads any expression it could have
@@ -96,6 +105,9 @@ public static class RoutineWords
 
     /// <summary>The days of the week in the order the editor lists them, Monday first.</summary>
     public static IReadOnlyList<DayOfWeek> Week => week;
+
+    /// <summary>The sentence a routine started by a call is listed and read out as.</summary>
+    public const string CalledSentence = "When called from another system";
 
     #endregion
 
@@ -176,6 +188,36 @@ public static class RoutineWords
     public static string Sentence(string cron, string timeZone) =>
         $"{Describe(cron) ?? "On a custom schedule"}, {Zone(timeZone)}";
 
+    /// <summary>A routine's sentence: what starts it, a time or a call from another system.</summary>
+    public static string Sentence(BotScheduleResponse schedule) =>
+        IsCalled(schedule) ? CalledSentence : Sentence(schedule.Cron, schedule.TimeZone);
+
+    /// <summary>True for a routine started by a call from another system rather than at a time.</summary>
+    public static bool IsCalled(BotScheduleResponse schedule) => schedule.Trigger == "call";
+
+    /// <summary>
+    /// The calls line of a routine started by a call: "12 calls today, 2 refused". Null when it took none today
+    /// (UTC), since the counts start again each day.
+    /// </summary>
+    public static string? CallCounts(RoutineCallCounts? calls, DateOnly today) => calls switch
+    {
+        { Count: > 0, Refused: > 0 } when calls.Day == today => $"{Words.Count(calls.Count, "call")} today, {calls.Refused} refused",
+        { Count: > 0 } when calls.Day == today => $"{Words.Count(calls.Count, "call")} today",
+        _ => null,
+    };
+
+    /// <summary>
+    /// How another system calls the routine, as a command to copy. The secret stands as a variable, since it is shown
+    /// once and never again.
+    /// </summary>
+    public static string HowToCall(string address) =>
+        $$"""
+        curl -X POST "{{address}}" \
+          -H "X-Drover-Secret: $DROVER_ROUTINE_SECRET" \
+          -H "Content-Type: application/json" \
+          --data '{"text":"What happened"}'
+        """;
+
     /// <summary>A time zone as a person says it: "Europe/Berlin" is "Berlin time".</summary>
     public static string Zone(string timeZone) => timeZone switch
     {
@@ -226,7 +268,12 @@ public static class RoutineWords
     /// the server gave it, which it does only to someone who can read that conversation.
     /// </summary>
     public static RoutineItem Item(BotScheduleResponse schedule, string botName) =>
-        new(schedule.Id, schedule.Prompt, schedule.Cron, schedule.TimeZone, schedule.Enabled, schedule.NextRunAt, LastRun(schedule, botName));
+        new(schedule.Id, schedule.Prompt, schedule.Cron, schedule.TimeZone, schedule.Enabled, schedule.NextRunAt, LastRun(schedule, botName))
+        {
+            Calls = IsCalled(schedule)
+                ? new RoutineCallCounts(schedule.CallPath ?? string.Empty, schedule.CallsDay, schedule.CallsToday, schedule.CallsRefusedToday)
+                : null,
+        };
 
     /// <summary>The first line of a prompt, for a row that has room for one.</summary>
     public static string FirstLine(string prompt) =>
@@ -279,6 +326,8 @@ public static class RoutineWords
             "still_waiting" => new(when, RoutineOutcome.DidNotRun, "its earlier message still waits for the reply under way in its conversation", null),
             "time_zone_unknown" => new(when, RoutineOutcome.DidNotRun, "this server does not know its time zone. Choose its time zone again", null),
             "no_future_time" => new(when, RoutineOutcome.DidNotRun, "it has no time left to run at, so it was turned off", null),
+            "calls_over_rate" => new(when, RoutineOutcome.DidNotRun, "a call was refused because more calls came in one hour than this server takes", null),
+            "owner_not_admin" => new(when, RoutineOutcome.DidNotRun, "a call was refused because the person who made it is no longer an owner or admin of the space", null),
             _ => new(when, RoutineOutcome.DidNotRun, null, null),
         };
     }
