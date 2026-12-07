@@ -8,7 +8,22 @@ namespace Drover.Contracts.Bots;
 /// <see cref="Trigger"/> is "time" (the default) or "call": a call routine has no time, so its cron and time zone are
 /// not read, and it starts when another system calls its address with its secret.
 /// </summary>
-public sealed record BotScheduleBody(string? Cron, string? TimeZone, string? Prompt, string? ThreadMode, bool Enabled, string? Trigger = null);
+public sealed record BotScheduleBody(
+    string? Cron,
+    string? TimeZone,
+    string? Prompt,
+    string? ThreadMode,
+    bool Enabled,
+    string? Trigger = null,
+    RoutineCallAuthRequest? CallAuth = null,
+    RoutineEventFilter? EventFilter = null)
+{
+    #region Public Methods
+
+    public override string ToString() => nameof(BotScheduleBody);
+
+    #endregion
+}
 
 /// <summary>
 /// A stored schedule. <see cref="LastRunAt"/> is when it was last due and handled. <see cref="LastOutcome"/> says what
@@ -52,6 +67,12 @@ public sealed record BotScheduleResponse(
     #region Properties
 
     public string? CallSecret { get; init; }
+    public RoutineCallAuth? CallAuth { get; init; }
+    public RoutineEventFilter? EventFilter { get; init; }
+    public int CallsStartedToday { get; init; }
+    public int CallsFilteredToday { get; init; }
+    public int CallsRepeatedToday { get; init; }
+    public RoutineCallRefusal? LastRefusal { get; init; }
 
     #endregion
 

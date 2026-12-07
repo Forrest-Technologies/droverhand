@@ -54,6 +54,178 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
 
     #endregion
 
+    #region Signed Calls
+
+    [Fact]
+    public async Task A_preset_starts_one_tainted_run_when_two_servers_receive_the_same_delivery()
+    {
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var path = Schedules(spaceId, botId);
+        var presets = await GetFor<List<RoutineCallPreset>>(owner, $"{path}/call-presets");
+        presets.Select(preset => preset.Id).Should().Contain(["standard_webhooks", "custom"]);
+        var (email, password, _) = await SeedMember(spaceId, "reader", MembershipRole.Member);
+        var member = await SignedIn(email, password);
+        (await member.Get($"{path}/call-presets")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { Preset = "standard_webhooks" });
+        routine.CallAuth!.SignatureHeader.Should().Be("webhook-signature");
+        routine.CallSecret.Should().StartWith("whsec_");
+        var body = "{ \"build\": \"1482\" }";
+        using var primary = NewOutsideClient();
+        await using var peer = NewPeerServer();
+        using var secondary = peer.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            HandleCookies = false,
+        });
+        var timestamp = Time.GetUtcNow();
+        var responses = await Task.WhenAll(
+            CallSigned(primary, routine, body, "first", timestamp),
+            CallSigned(secondary, routine, body, "first", timestamp));
+
+        foreach (var response in responses)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+            (await response.Content.ReadAsStringAsync(Token)).Should().BeEmpty();
+            response.Dispose();
+        }
+
+        var after = await LastOf(owner, path);
+        var run = await WaitForCompleted(owner, spaceId, after.LastRunId!.Value);
+        var runs = await InSpace(spaceId, ownerId, db => db.Runs.AsNoTracking().ToListAsync(Token));
+        runs.Should().ContainSingle().Which.Should().Match<Run>(stored => stored.Id == run.Id && stored.Tainted);
+        var request = script.Requests.Should().ContainSingle().Which;
+        script.Instructions.Should().ContainSingle().Which.Should().NotContain(body);
+        request.Should().Contain(content => content.Role != "system" && content.Summary.Contains($"> Event kind: Unspecified\n> Delivery id: first\n> \n> {body}", StringComparison.Ordinal));
+        after.CallsStartedToday.Should().Be(1);
+        after.CallsRepeatedToday.Should().Be(1);
+        var received = await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.AsNoTracking().ToListAsync(Token));
+        received.Should().ContainSingle().Which.Should().Match<RoutineDelivery>(row =>
+            row.SpaceId == spaceId && row.ScheduleId == routine.Id && row.DeliveryId == "first"
+            && row.Outcome == RoutineDeliveryOutcome.Started);
+
+        var (other, otherId, otherSpace, otherBot) = await SignedInAdditionalOwner();
+        (await other.Get($"{Schedules(otherSpace, botId)}/call-presets")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await other.Post($"{Schedules(otherSpace, otherBot)}/{routine.Id}/call-secret", null))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await InSpace(otherSpace, otherId, db => db.RoutineDeliveries.CountAsync(Token))).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Refusals_match_the_header_secret_route_and_rotation_keeps_the_secret_in_the_vault()
+    {
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var path = Schedules(spaceId, botId);
+        var plain = await MakeCallRoutine(owner, spaceId, botId);
+        using var legacy = await Call(plain.CallPath!, null, Body);
+        var baseline = await Shape(legacy);
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { Preset = "standard_webhooks" });
+        using var client = NewOutsideClient();
+        using var missing = await Call(routine.CallPath!, routine.CallSecret, Body);
+        (await Shape(missing)).Should().Equal(baseline);
+        using var stale = await CallSigned(client, routine, Body, "stale", Time.GetUtcNow().AddMinutes(-6));
+        (await Shape(stale)).Should().Equal(baseline);
+        using var rawMismatch = await CallSigned(client, routine, "{ \"build\": 1 }", "raw", Time.GetUtcNow(), signedBody: """{"build":1}""");
+        (await Shape(rawMismatch)).Should().Equal(baseline);
+
+        var before = (await GetFor<List<BotScheduleResponse>>(owner, path)).Single(schedule => schedule.Id == routine.Id);
+        before.LastRefusal!.Reason.Should().Be(CallSignature.SignatureMismatch);
+        before.CallsRefusedToday.Should().Be(3);
+        before.CallSecret.Should().BeNull();
+        var stored = await InSpace(spaceId, ownerId, db => db.BotSchedules.AsNoTracking().SingleAsync(schedule => schedule.Id == routine.Id, Token));
+        stored.CallSecretHash.Should().BeNull();
+        var encrypted = await InSpace(spaceId, ownerId, db => db.Secrets.AsNoTracking().SingleAsync(secret => secret.Id == stored.CallSigningSecretId, Token));
+        encrypted.Kind.Should().Be(SecretKind.RoutineCallSigning);
+        Encoding.UTF8.GetString(encrypted.Ciphertext).Should().NotContain(routine.CallSecret!);
+
+        var replaced = await PostFor<BotScheduleResponse>(owner, $"{path}/{routine.Id}/call-secret", null, HttpStatusCode.OK);
+        replaced.CallSecret.Should().NotBe(routine.CallSecret);
+        using var old = await CallSigned(client, routine, Body, "rotated", Time.GetUtcNow());
+        (await Shape(old)).Should().Equal(baseline);
+        using var current = await CallSigned(client, replaced, Body, "rotated", Time.GetUtcNow());
+        current.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        var listed = await (await owner.Get(path)).Content.ReadAsStringAsync(Token);
+        listed.Should().NotContain(routine.CallSecret!).And.NotContain(replaced.CallSecret!);
+        var after = (await GetFor<List<BotScheduleResponse>>(owner, path)).Single(schedule => schedule.Id == routine.Id);
+        await WaitForCompleted(owner, spaceId, after.LastRunId!.Value);
+        var audit = await InSpace(spaceId, ownerId, db => db.AuditLog.AsNoTracking().ToListAsync(Token));
+        audit.Should().ContainSingle(entry => entry.Action == "routine.secret_replaced");
+        var events = await InSpace(spaceId, ownerId, db => db.RunEvents.AsNoTracking().Select(storedEvent => storedEvent.Data).ToListAsync(Token));
+        var persisted = JsonSerializer.Serialize(new { audit, events });
+        persisted.Should().NotContain(routine.CallSecret!).And.NotContain(replaced.CallSecret!);
+        Logs.Entries.Should().OnlyContain(entry =>
+            !entry.Text.Contains(routine.CallSecret!, StringComparison.Ordinal)
+            && !entry.Text.Contains(replaced.CallSecret!, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_verified_filtered_delivery_is_counted_once_even_if_the_unsigned_headers_change()
+    {
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var path = Schedules(spaceId, botId);
+        var auth = new RoutineCallAuthRequest
+        {
+            SignatureHeader = "X-Call-Signature",
+            Prefix = "sha256=",
+            EventHeader = "X-Call-Event",
+            DeliveryIdHeader = "X-Call-Delivery",
+            RepositoryPointer = "/repository",
+            LabelPointer = "/labels",
+            Secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
+        };
+        var filter = new RoutineEventFilter(Kinds: ["issue"], Repositories: ["main"], Labels: ["bug"]);
+        var routine = await MakeSignedRoutine(owner, path, auth, filter);
+        routine.CallSecret.Should().Be(auth.Secret);
+        using var resaved = await owner.Put($"{path}/{routine.Id}",
+            new BotScheduleBody(null, null, Prompt, "same_thread", true, "call", auth with { Secret = null }, filter));
+        resaved.StatusCode.Should().Be(HttpStatusCode.OK);
+        var audit = await InSpace(spaceId, ownerId, db => db.AuditLog.AsNoTracking().ToListAsync(Token));
+        audit.Should().ContainSingle(entry => entry.Action == "routine.filter_changed");
+
+        using var client = NewOutsideClient();
+        var body = """{"repository":"main","labels":[{"name":"bug"}]}""";
+        using var filtered = await CallSigned(client, routine, body, "drop", Time.GetUtcNow(), eventKind: "push");
+        using var replay = await CallSigned(client, routine, body, "changed", Time.GetUtcNow(), eventKind: "issue");
+        using var accepted = await CallSigned(client, routine, $"{body} ", "keep", Time.GetUtcNow(), eventKind: "issue");
+        filtered.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        replay.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        var read = await LastOf(owner, path);
+        read.CallsFilteredToday.Should().Be(1);
+        read.CallsRepeatedToday.Should().Be(1);
+        read.CallsStartedToday.Should().Be(1);
+        var rows = await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.AsNoTracking().ToListAsync(Token));
+        rows.Select(row => row.Outcome).Should().BeEquivalentTo([RoutineDeliveryOutcome.Filtered, RoutineDeliveryOutcome.Started]);
+    }
+
+    [Fact]
+    public async Task A_verified_delivery_still_obeys_the_existing_pause_and_rate_rules()
+    {
+        script.Then([new TextOutput("Second delivery.")]);
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var path = Schedules(spaceId, botId);
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { Preset = "standard_webhooks" });
+        using var client = NewOutsideClient();
+        for (var delivery = 0; delivery < MaxCallsPerHour; delivery++)
+        {
+            using var accepted = await CallSigned(client, routine, Body, $"delivery-{delivery}", Time.GetUtcNow());
+            accepted.StatusCode.Should().Be(HttpStatusCode.Accepted);
+            await WaitForCompleted(owner, spaceId, (await LastOf(owner, path)).LastRunId!.Value);
+        }
+
+        using var rateLimited = await CallSigned(client, routine, Body, "rate", Time.GetUtcNow());
+        rateLimited.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await owner.Post($"{Space(spaceId)}/bots/{botId}/pause", null)).EnsureSuccessStatusCode();
+        using var paused = await CallSigned(client, routine, Body, "paused", Time.GetUtcNow());
+        (await Shape(paused)).Should().Equal(await Shape(rateLimited));
+        (await InSpace(spaceId, ownerId, db => db.Runs.CountAsync(Token))).Should().Be(MaxCallsPerHour);
+        var received = await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.AsNoTracking().ToListAsync(Token));
+        received.Count(row => row.Outcome == RoutineDeliveryOutcome.Started).Should().Be(MaxCallsPerHour);
+        received.Should().ContainSingle(row => row.Outcome == RoutineDeliveryOutcome.RateLimited);
+    }
+
+    #endregion
+
     #region Calls
 
     [Fact]
@@ -372,6 +544,52 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
     #region Private Methods
 
     private static string Space(Guid spaceId) => $"/api/spaces/{spaceId}";
+
+    private async Task<(ApiClient Client, Guid UserId, Guid SpaceId, Guid BotId)> SignedInAdditionalOwner()
+    {
+        var (email, password, userId, spaceId) = await SeedPerson("other");
+        var client = await SignedIn(email, password);
+        return (client, userId, spaceId, await CreateBot(client, spaceId, "Other"));
+    }
+
+    private static Task<BotScheduleResponse> MakeSignedRoutine(
+        ApiClient owner, string path, RoutineCallAuthRequest auth, RoutineEventFilter? filter = null) =>
+        PostFor<BotScheduleResponse>(owner, path, new BotScheduleBody(null, null, Prompt, "same_thread", true, "call", auth, filter),
+            HttpStatusCode.Created);
+
+    private static async Task<HttpResponseMessage> CallSigned(
+        HttpClient client, BotScheduleResponse routine, string body, string deliveryId, DateTimeOffset at,
+        string? signedBody = null, string? eventKind = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, routine.CallPath)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        };
+        var auth = routine.CallAuth!;
+        if (auth.Preset == "standard_webhooks")
+        {
+            var timestamp = at.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+            var secret = Convert.FromBase64String(routine.CallSecret!["whsec_".Length..]);
+            var signature = Convert.ToBase64String(HMACSHA256.HashData(secret, Encoding.UTF8.GetBytes($"{deliveryId}.{timestamp}.{signedBody ?? body}")));
+            request.Headers.Add(auth.SignatureHeader!, $"v1,{signature}");
+            request.Headers.Add(auth.TimestampHeader!, timestamp);
+        }
+        else
+        {
+            var signature = Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(routine.CallSecret!), Encoding.UTF8.GetBytes(signedBody ?? body)));
+            request.Headers.Add(auth.SignatureHeader!, $"sha256={signature}");
+        }
+
+        request.Headers.Add(auth.DeliveryIdHeader!, deliveryId);
+        if (eventKind is not null)
+        {
+            request.Headers.Add(auth.EventHeader!, eventKind);
+        }
+
+        var response = await client.SendAsync(request, Token);
+        await response.Content.LoadIntoBufferAsync(Token);
+        return response;
+    }
 
     private static string Schedules(Guid spaceId, Guid botId) => $"{Space(spaceId)}/bots/{botId}/schedules";
 

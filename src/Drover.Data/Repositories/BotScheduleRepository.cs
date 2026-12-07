@@ -47,10 +47,6 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     public Task<BotSchedule?> FindSchedule(Guid botId, Guid id, CancellationToken cancellationToken) =>
         db.BotSchedules.AsNoTracking().SingleOrDefaultAsync(schedule => schedule.Id == id && schedule.BotId == botId, cancellationToken);
 
-    /// <summary>The schedule, tracked, so that a change to it is saved when the scope commits.</summary>
-    public Task<BotSchedule?> GetScheduleForUpdate(Guid botId, Guid id, CancellationToken cancellationToken) =>
-        db.BotSchedules.SingleOrDefaultAsync(schedule => schedule.Id == id && schedule.BotId == botId, cancellationToken);
-
     /// <summary>
     /// The schedules in the transaction's space that run as <paramref name="ownerUserId"/>, across its bots, leaving out
     /// those of removed bots. Row-level security only keeps spaces apart, so the owner filter is the access check.
@@ -87,6 +83,13 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     /// <summary>The schedule, tracked and locked until the transaction ends, so two firings of it take turns.</summary>
     public async Task<BotSchedule?> LockSchedule(Guid id, CancellationToken cancellationToken) =>
         (await db.BotSchedules.FromSql($"SELECT * FROM bot_schedules WHERE id = {id} FOR UPDATE").ToListAsync(cancellationToken))
+            .SingleOrDefault();
+
+    /// <summary>The bot's schedule, tracked and locked until the transaction ends.</summary>
+    public async Task<BotSchedule?> GetScheduleForUpdate(Guid botId, Guid id, CancellationToken cancellationToken) =>
+        (await db.BotSchedules
+            .FromSql($"SELECT * FROM bot_schedules WHERE id = {id} AND bot_id = {botId} FOR UPDATE")
+            .ToListAsync(cancellationToken))
             .SingleOrDefault();
 
     /// <summary>
@@ -141,8 +144,26 @@ public sealed class BotScheduleRepository(DroverDbContext db)
                 setters => setters
                     .SetProperty(schedule => schedule.CallsToday, schedule => schedule.CallsDay == today ? schedule.CallsToday + 1 : 1)
                     .SetProperty(schedule => schedule.CallsRefusedToday, schedule => schedule.CallsDay == today ? schedule.CallsRefusedToday + 1 : 1)
+                    .SetProperty(schedule => schedule.CallsStartedToday, schedule => schedule.CallsDay == today ? schedule.CallsStartedToday : 0)
+                    .SetProperty(schedule => schedule.CallsFilteredToday, schedule => schedule.CallsDay == today ? schedule.CallsFilteredToday : 0)
+                    .SetProperty(schedule => schedule.CallsRepeatedToday, schedule => schedule.CallsDay == today ? schedule.CallsRepeatedToday : 0)
                     .SetProperty(schedule => schedule.CallsDay, (DateOnly?)today),
                 cancellationToken);
+
+    public Task<bool> HasDelivery(
+        Guid spaceId,
+        Guid scheduleId,
+        string deliveryId,
+        string? signedBodyHash,
+        CancellationToken cancellationToken) =>
+        db.RoutineDeliveries.AnyAsync(
+            delivery => delivery.SpaceId == spaceId
+                && delivery.ScheduleId == scheduleId
+                && (delivery.DeliveryId == deliveryId
+                    || (signedBodyHash != null && delivery.SignedBodyHash == signedBodyHash)),
+            cancellationToken);
+
+    public void AddDelivery(RoutineDelivery delivery) => db.RoutineDeliveries.Add(delivery);
 
     public void Add(BotSchedule schedule) => db.BotSchedules.Add(schedule);
 

@@ -149,8 +149,9 @@ public static class ScheduleEndpoints
 
         var secret = context.Request.Headers[RoutineCallPaths.SecretHeader] is { Count: 1 } header ? header[0] : null;
         var body = await ReadBody(context.Request, maxBytes, context.RequestAborted);
-        var started = await calls.Receive(routineKey, secret, body, context.RequestAborted);
-        return started ? Results.StatusCode(StatusCodes.Status202Accepted) : Results.StatusCode(StatusCodes.Status404NotFound);
+        var accepted = await calls.Receive(routineKey, secret, body, context.RequestAborted, name =>
+            context.Request.Headers[name] is { Count: > 0 } values ? values.ToString() : null);
+        return accepted ? Results.StatusCode(StatusCodes.Status202Accepted) : Results.StatusCode(StatusCodes.Status404NotFound);
     }
 
     #endregion
@@ -171,8 +172,7 @@ public static class ScheduleEndpoints
     #region Private Methods
 
     /// <summary>
-    /// The body as text, read no further than one 16 KiB read chunk past <paramref name="maxBytes"/>. A longer body is marked too
-    /// large and its text is not kept. Bytes that are not UTF-8 become replacement characters: the body is only text.
+    /// The raw body, read no further than one 16 KiB chunk past <paramref name="maxBytes"/>. Bytes past the limit are discarded.
     /// </summary>
     private static async Task<CallBody> ReadBody(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
     {
@@ -185,13 +185,13 @@ public static class ScheduleEndpoints
         {
             if (kept.Length + read > maxBytes)
             {
-                return new CallBody(string.Empty, kept.Length + read, TooLarge: true);
+                return new CallBody(ReadOnlyMemory<byte>.Empty, kept.Length + read, TooLarge: true);
             }
 
             await kept.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }
 
-        return new CallBody(Encoding.UTF8.GetString(kept.GetBuffer(), 0, (int)kept.Length), kept.Length, TooLarge: false);
+        return new CallBody(kept.GetBuffer().AsMemory(0, (int)kept.Length), kept.Length, TooLarge: false);
     }
 
     #endregion

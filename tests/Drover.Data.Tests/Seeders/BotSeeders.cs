@@ -43,11 +43,27 @@ public sealed class BotScheduleSeeder : PlainSeeder<BotSchedule>
         ["id"] = Guid.CreateVersion7(),
         ["bot_id"] = seed.Parent("bots"),
         ["owner_user_id"] = seed.Placement.User,
-        ["cron"] = "0 9 * * *",
-        ["time_zone"] = "UTC",
+        ["trigger"] = "call",
+        ["cron"] = string.Empty,
+        ["time_zone"] = string.Empty,
+        ["call_key"] = seed.Unique("call"),
+        ["call_auth"] = "{}",
+        ["call_signing_secret_id"] = seed.Parent("secrets"),
         ["prompt"] = "Summarize the day.",
         ["thread_mode"] = "new_thread",
         ["enabled"] = true,
+    };
+}
+
+
+public sealed class RoutineDeliverySeeder : PlainSeeder<RoutineDelivery>
+{
+    protected override Dictionary<string, object?> Columns(SeedRow seed) => new()
+    {
+        ["id"] = Guid.CreateVersion7(),
+        ["schedule_id"] = seed.Parent("bot_schedules"),
+        ["delivery_id"] = seed.Unique("delivery"),
+        ["outcome"] = "started",
     };
 }
 

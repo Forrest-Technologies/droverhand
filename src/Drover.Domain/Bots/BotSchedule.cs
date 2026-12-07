@@ -59,6 +59,15 @@ public sealed class BotSchedule : ISpaceOwned
     /// </summary>
     public byte[]? CallSecretHash { get; set; }
 
+    /// <summary>The signed call's verification settings as JSON. Null for the header secret form.</summary>
+    public string? CallAuthJson { get; set; }
+
+    /// <summary>The signed call's encrypted shared secret. Null for the header secret form.</summary>
+    public Guid? CallSigningSecretId { get; set; }
+
+    /// <summary>The signed call's event filter as JSON. Null lets every verified delivery start the routine.</summary>
+    public string? EventFilterJson { get; set; }
+
     /// <summary>The day, in UTC, that <see cref="CallsToday"/> and <see cref="CallsRefusedToday"/> count.</summary>
     public DateOnly? CallsDay { get; set; }
 
@@ -67,6 +76,15 @@ public sealed class BotSchedule : ISpaceOwned
 
     /// <summary>How many of <see cref="CallsToday"/> were refused.</summary>
     public int CallsRefusedToday { get; set; }
+
+    public int CallsStartedToday { get; set; }
+
+    public int CallsFilteredToday { get; set; }
+
+    public int CallsRepeatedToday { get; set; }
+
+    /// <summary>The last signed call refusal as JSON, for the routine's owner. Never returned to the caller.</summary>
+    public string? LastCallRefusalJson { get; set; }
 
     /// <summary>When the hour that <see cref="CallsThisHour"/> counts began.</summary>
     public DateTimeOffset? CallHourStartedAt { get; set; }

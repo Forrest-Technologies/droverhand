@@ -11,6 +11,7 @@ public static class BotEndpoints
         bots.MapGet("/", ListBots).WithName("ListBots");
         bots.MapPost("/", CreateBot).RequireSpaceRole(MembershipRole.Admin).WithName("CreateBot");
         bots.MapGet("/{botId:guid}", GetBot).WithName("GetBot");
+        bots.MapGet("/{botId:guid}/schedules/call-presets", ListCallPresets).WithName("ListRoutineCallPresets");
         bots.MapGet("/{botId:guid}/threads", ListThreads).WithName("ListThreads");
         bots.MapGet("/{botId:guid}/side-chats", ListSideChats)
             .WithName("ListSideChats")
@@ -51,6 +52,12 @@ public static class BotEndpoints
             ? TypedResults.Created($"/api/spaces/{access.SpaceId}/bots/{bot.Id}", bot.ToSummary())
             : TypedResults.Problem(title: change.Problem, statusCode: StatusCodes.Status400BadRequest);
     }
+
+    private static async Task<Results<Ok<IReadOnlyList<RoutineCallPreset>>, NotFound>> ListCallPresets(
+        Guid botId, HttpContext context, BotService bots) =>
+        await bots.FindBot(botId, context.RequestAborted) is not null
+            ? TypedResults.Ok(CallPresets.All)
+            : TypedResults.NotFound();
 
     private static async Task<Results<Ok<BotSummary>, NotFound>> GetBot(Guid botId, HttpContext context, BotService bots) =>
         await bots.FindBot(botId, context.RequestAborted) is { } bot
