@@ -14,7 +14,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Drover.Data.Migrations;
 
 [DbContext(typeof(DroverDbContext))]
-[Migration("20261206221500_RoutineCalls")]
+[Migration("20261206231500_RoutineCalls")]
 partial class RoutineCalls
 {
     /// <inheritdoc />
@@ -370,6 +370,11 @@ partial class RoutineCalls
                     .HasDefaultValue(true)
                     .HasColumnName("accepts_bot_requests");
 
+                b.Property<string>("ApprovalLevel")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasColumnName("approval_level");
+
                 b.Property<string>("Avatar")
                     .IsRequired()
                     .ValueGeneratedOnAdd()
@@ -524,6 +529,8 @@ partial class RoutineCalls
 
                 b.ToTable("bots", t =>
                     {
+                        t.HasCheckConstraint("ck_bots_approval_level", "approval_level IN ('ask_before_writes', 'ask_before_risky', 'never_ask')");
+
                         t.HasCheckConstraint("ck_bots_depth", "depth >= 0");
 
                         t.HasCheckConstraint("ck_bots_sandbox_policy", "sandbox_policy IN ('none', 'private', 'subtree', 'named')");
