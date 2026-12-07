@@ -79,6 +79,14 @@ public sealed partial class DroverApi
     public Task<BotScheduleResponse> TurnOffMySchedule(Guid spaceId, Guid scheduleId, CancellationToken cancellationToken = default) =>
         Post<BotScheduleResponse>($"{Space(spaceId)}/schedules/mine/{scheduleId}/turn-off", null, cancellationToken);
 
+    /// <summary>Every routine of every bot of the space, on first and then by next run. For owners and admins.</summary>
+    public Task<List<BotScheduleResponse>> ListSpaceSchedules(Guid spaceId, CancellationToken cancellationToken = default) =>
+        Get<List<BotScheduleResponse>>($"{Space(spaceId)}/schedules", cancellationToken);
+
+    /// <summary>The time zones the server knows, by name with their offset from UTC now.</summary>
+    public Task<List<TimeZoneChoice>> ListTimeZones(CancellationToken cancellationToken = default) =>
+        Get<List<TimeZoneChoice>>("api/time-zones", cancellationToken);
+
     #endregion
 
     #region Files

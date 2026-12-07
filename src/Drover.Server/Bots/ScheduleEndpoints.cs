@@ -11,9 +11,23 @@ public static class ScheduleEndpoints
 {
     #region Public Methods
 
+    /// <summary>The time zones a routine may be set to. They are the server's, the same for every signed-in person, so they sit outside any space.</summary>
+    public static IEndpointRouteBuilder MapTimeZones(this RouteGroupBuilder api)
+    {
+        api.MapGet("/time-zones", ListTimeZones)
+            .RequireAuthorization()
+            .WithName("ListTimeZones")
+            .WithSummary("The time zones the server knows, by name with their offset from UTC now, ordered by name.");
+        return api;
+    }
+
     public static IEndpointRouteBuilder MapScheduleEndpoints(this RouteGroupBuilder space)
     {
         var schedules = space.MapGroup("/schedules").AddEndpointFilter<TenantScopeFilter>();
+        schedules.MapGet("/", ListSpace)
+            .RequireSpaceRole(MembershipRole.Admin)
+            .WithName("ListSpaceSchedules")
+            .WithSummary("Every routine of every bot of the space, leaving out removed bots: on first, then by next run, then by id. For owners and admins.");
         schedules.MapGet("/mine", ListMine)
             .WithName("ListMySchedules")
             .WithSummary("The routines that run as the caller, across the space's bots, leaving out those of removed bots.");
@@ -26,6 +40,14 @@ public static class ScheduleEndpoints
     #endregion
 
     #region Endpoints
+
+    private static async Task<Ok<List<BotScheduleResponse>>> ListSpace(HttpContext context, ScheduleService schedules) =>
+        TypedResults.Ok((await schedules.ListSpaceSchedules(context.RequestAborted))
+            .Select(schedule => schedule.ToResponse())
+            .ToList());
+
+    private static Ok<List<TimeZoneChoice>> ListTimeZones(TimeProvider time) =>
+        TypedResults.Ok(ScheduleTimeZones.List(time.GetUtcNow()).Select(zone => new TimeZoneChoice(zone.Id, zone.OffsetMinutes)).ToList());
 
     private static async Task<Ok<List<BotScheduleResponse>>> ListMine(HttpContext context, ScheduleService schedules) =>
         TypedResults.Ok((await schedules.ListMine(context.GetSpaceAccess().UserId, context.RequestAborted))

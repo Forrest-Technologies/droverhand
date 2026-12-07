@@ -18,16 +18,6 @@ public static class RoutineWhenFields
         new(nameof(RoutineRhythm.Custom), "Custom"),
     ];
 
-    private static readonly Lazy<IReadOnlyList<ChoiceOption>> timeZones = new(() =>
-    [
-        .. TimeZoneInfo.GetSystemTimeZones().Select(IanaId).OfType<string>()
-            .Where(id => id != "UTC")
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal)
-            .Prepend("UTC")
-            .Select(TimeZoneOption),
-    ]);
-
     #endregion
 
     #region Properties
@@ -39,6 +29,9 @@ public static class RoutineWhenFields
     public static string DaysLegend => "Days";
 
     public static string DayOfMonthLabel => "Day of the month";
+
+    public static IReadOnlyList<ChoiceOption> DayOfMonthOptions =>
+        [.. Enumerable.Range(1, RoutineWords.LastDayEveryMonthHas).Select(day => new ChoiceOption(Number(day), Number(day)))];
 
     public static string DayOfMonthHint => $"1 to {RoutineWords.LastDayEveryMonthHas}, so it runs every month. For the end of the month, use Custom.";
 
@@ -55,7 +48,37 @@ public static class RoutineWhenFields
 
     public static string AtLabel => "At";
 
+    public static string HourLabel => "Hour";
+
+    public static string MinuteOfHourLabel => "Minute";
+
+    public static IReadOnlyList<ChoiceOption> HourOptions => [.. Enumerable.Range(0, 24).Select(hour => new ChoiceOption(Number(hour), Two(hour)))];
+
+    public static IReadOnlyList<ChoiceOption> MinuteOptions => [.. Enumerable.Range(0, 60).Select(minute => new ChoiceOption(Number(minute), Two(minute)))];
+
     public static string TimeZoneLabel => "Time zone";
+
+    public static string TimeZoneHint => "A zone name, such as Europe/Berlin.";
+
+    public static string TimeZonesFailed => "DroverHand could not load the list of time zones. Type a zone name.";
+
+    public static string TimeZonesLoading => "Loading the time zones.";
+
+    public static string ZoneSearchLabel => "Search time zones";
+
+    public static string ThisDevice => "This device";
+
+    public static string AllTimeZones => "All time zones";
+
+    public static string NoTimeZone => "No time zone matches.";
+
+    public static string MoreTimeZones => "More time zones";
+
+    public static string EarlierTimeZones => "Earlier time zones";
+
+    public static string ChooseZoneTitle => "Choose a time zone";
+
+    public static string CloseZones => "Close";
 
     public static string LocalTimeZone => IanaId(TimeZoneInfo.Local) ?? "UTC";
 
@@ -63,21 +86,17 @@ public static class RoutineWhenFields
 
     #region Public Methods
 
-    /// <summary>Offers the device's named zones and keeps a saved zone even when it is absent from that list.</summary>
-    public static IReadOnlyList<ChoiceOption> TimeZones(string selected) =>
-        selected.Length == 0 || timeZones.Value.Any(option => option.Value == selected)
-            ? timeZones.Value
-            : [TimeZoneOption(selected), .. timeZones.Value];
-
     /// <summary>The time of day is asked for every rhythm but every few hours and a custom expression.</summary>
     public static bool AtShown(RoutineWhen when) => when.Rhythm is not (RoutineRhythm.EveryHours or RoutineRhythm.Custom);
 
-    public static string At(RoutineWhen when) => when.Time.ToString("HH:mm", CultureInfo.InvariantCulture);
+    public static string Hour(RoutineWhen when) => Number(when.Time.Hour);
+
+    public static string MinuteOfHour(RoutineWhen when) => Number(when.Time.Minute);
 
     public static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>What the fields come to, in words, always shown so a change to it is announced.</summary>
-    public static string Reads(RoutineWhen when, string timeZone, string? serverProblem, IReadOnlyList<DateTimeOffset>? next) =>
+    public static string Reads(RoutineWhen when, string timeZone, string? serverProblem, IReadOnlyList<DateTimeOffset>? next, string? checkFailure = null) =>
         (RoutineWords.Cron(when), serverProblem) switch
         {
             (null, _) when when.Rhythm is RoutineRhythm.ChosenDays => "Choose at least one day.",
@@ -86,7 +105,7 @@ public static class RoutineWhenFields
             ({ } cron, { Length: > 0 }) when RoutineWords.Describe(cron) is null => $"The expression {cron} cannot be saved as it is.",
             ({ } cron, _) when RoutineWords.Describe(cron) is null && next is { Count: > 0 } times =>
                 $"Runs on the expression {cron}, {RoutineWords.Zone(timeZone)}. Next: {string.Join("; ", times.Select(time => RoutineWords.Moment(time, timeZone)))}.",
-            ({ } cron, _) when RoutineWords.Describe(cron) is null => $"Runs on the expression {cron}, {RoutineWords.Zone(timeZone)}. Checking it.",
+            ({ } cron, _) when RoutineWords.Describe(cron) is null => $"Runs on the expression {cron}, {RoutineWords.Zone(timeZone)}. {checkFailure ?? "Checking it."}",
             ({ } cron, _) => $"Reads as: {RoutineWords.Sentence(cron, timeZone)}.",
         };
 
@@ -95,17 +114,23 @@ public static class RoutineWhenFields
     public static RoutineWhen ToggleDay(RoutineWhen when, DayOfWeek day, bool chosen) =>
         when with { Days = chosen ? when.Days.Add(day) : when.Days.Remove(day) };
 
-    public static RoutineWhen SetDayOfMonth(RoutineWhen when, string text) => when with { DayOfMonth = Whole(text, 0) };
+    /// <summary>A choice that is not a day every month has changes nothing.</summary>
+    public static RoutineWhen SetDayOfMonth(RoutineWhen when, string text) =>
+        Chosen(text, 1, RoutineWords.LastDayEveryMonthHas) is { } day ? when with { DayOfMonth = day } : when;
 
-    public static RoutineWhen SetHours(RoutineWhen when, string text) => when with { Hours = Whole(text, 0) };
+    /// <summary>A choice that is not one of the steps offered changes nothing.</summary>
+    public static RoutineWhen SetHours(RoutineWhen when, string text) =>
+        Chosen(text, 1, 23) is { } hours && RoutineWords.EvenHours.Contains(hours) ? when with { Hours = hours } : when;
 
-    public static RoutineWhen SetMinute(RoutineWhen when, string text) => when with { Time = new TimeOnly(0, Math.Clamp(Whole(text, 0), 0, 59)) };
+    /// <summary>The hour of the time of day, 0 to 23. The minute stays as it was.</summary>
+    public static RoutineWhen SetHour(RoutineWhen when, string text) =>
+        Chosen(text, 0, 23) is { } hour ? when with { Time = new TimeOnly(hour, when.Time.Minute) } : when;
+
+    /// <summary>The minute of the time of day, or past the hour, 0 to 59. The hour stays as it was.</summary>
+    public static RoutineWhen SetMinuteOfHour(RoutineWhen when, string text) =>
+        Chosen(text, 0, 59) is { } minute ? when with { Time = new TimeOnly(when.Time.Hour, minute) } : when;
 
     public static RoutineWhen SetCron(RoutineWhen when, string text) => when with { Cron = text };
-
-    /// <summary>A time field gives hours and minutes. Text that is not a time yet changes nothing, or null.</summary>
-    public static RoutineWhen? SetTime(RoutineWhen when, string text) =>
-        TimeOnly.TryParse(text, CultureInfo.InvariantCulture, out var time) ? when with { Time = new TimeOnly(time.Hour, time.Minute) } : null;
 
     #endregion
 
@@ -114,10 +139,10 @@ public static class RoutineWhenFields
     private static string? IanaId(TimeZoneInfo zone) =>
         zone.HasIanaId ? zone.Id : TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var id) ? id : null;
 
-    private static ChoiceOption TimeZoneOption(string id) => new(id, id.Replace('_', ' '));
+    private static string Two(int value) => value.ToString("00", CultureInfo.InvariantCulture);
 
-    private static int Whole(string text, int fallback) =>
-        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+    private static int? Chosen(string text, int least, int most) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value >= least && value <= most ? value : null;
 
     #endregion
 }

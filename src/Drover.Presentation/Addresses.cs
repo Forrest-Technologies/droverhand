@@ -46,6 +46,9 @@ public static class Addresses
     /// <summary>What the space adds to every bot's instructions, and the person's own style.</summary>
     public const string Instructions = "/instructions";
 
+    /// <summary>What every bot in the space will run on a schedule and when, or for a member the routines that run as them.</summary>
+    public const string Routines = "/routines";
+
     /// <summary>The rules every bot in the space follows, before its own.</summary>
     public const string Rules = "/rules";
 
@@ -118,6 +121,9 @@ public static class Addresses
 
     /// <summary>A bot's editor with its Rules section open.</summary>
     public static string BotRules(Guid botId) => $"/bots/{botId}?section=rules";
+
+    /// <summary>A bot's editor with its Routines section open.</summary>
+    public static string BotRoutines(Guid botId) => $"/bots/{botId}?section=routines";
 
     /// <summary>A bot's editor with its Memory section open.</summary>
     public static string BotMemory(Guid botId) => $"/bots/{botId}?section=memory";

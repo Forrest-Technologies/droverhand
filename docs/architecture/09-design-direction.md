@@ -364,6 +364,12 @@ Its job: write a rule once for every bot in the space, lock the ones no bot may 
 - A space with no such rule says so in one line and offers the starters. A member is told that owners and admins write these rules and that each bot's Rules section lists the ones it follows; the list itself is for owners and admins.
 - A suggested rule in a conversation can be added for this bot or for all bots ("Add it for": the bot's name or "All bots"). Added for all bots, the line after it links here.
 
+### 3c. Routines
+
+Its job: see what the bots in the space will do on their own and when, and get to the bot that does it. It opens from the account menu ("Routines", `/routines`), like Rules and Approvals. An owner or admin reads every routine, grouped by the day each runs next in the zone of the device, with the ones that are off in a closed section after them; a row opens the bot editor at its Routines section. A member reads only the routines that run as them, with a note saying so, and can turn one off there. Adding or changing a routine stays in the bot editor.
+
+In the routine form the time is two choices (hour and minute), and the time zone is a button showing the zone and its offset that opens a sheet with a search, the device's own zone first. A zone list that cannot be loaded gives a typed field and a sentence saying why.
+
 ### 4. Activity
 
 Every run in the space, newest first, filterable by bot, status, and "waiting for me". Each row expands to the same timeline as the thread rail. This is where a human audits what the crew did overnight and answers approvals in bulk.

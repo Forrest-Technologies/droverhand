@@ -69,6 +69,17 @@ public sealed class ScheduleService(
     }
 
     /// <summary>
+    /// Every schedule of every bot of the space that is not removed, each with how its last run is going, in the order
+    /// the repository gives. For owners and admins: a member lists their own with <see cref="ListMine"/>.
+    /// </summary>
+    public async Task<List<ScheduleView>> ListSpaceSchedules(CancellationToken cancellationToken)
+    {
+        var found = await schedules.ListSchedulesOfLiveBots(cancellationToken);
+        var glances = await runs.ListVisibleGlances([.. found.Select(schedule => schedule.LastRunId).OfType<Guid>()], cancellationToken);
+        return [.. found.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
+    }
+
+    /// <summary>
     /// The first time the schedule is due after <paramref name="after"/>, in UTC, or null when it is off. Counted from
     /// a moment, not from the last time it was due, so a schedule that missed several times while the server was down
     /// is due once, not once for each.

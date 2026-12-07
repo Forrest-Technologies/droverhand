@@ -39,6 +39,11 @@ public sealed class BotEditorViewModelTests : ViewModelTest
 
     private static readonly string bot = $"/api/spaces/{SpaceId}/bots/{botId}";
 
+    private static readonly TimeZoneChoice[] zonesOnOffer =
+    [
+        new("Europe/Berlin", 60), new("Europe/London", 0), new("America/New_York", -300), new("Asia/Kolkata", 330), new("UTC", 0),
+    ];
+
     #endregion
 
     #region Constructors
@@ -1456,6 +1461,7 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         var made = Routine(enabled: false) with { Cron = "30 9 * * 1-5", TimeZone = "Europe/Berlin" };
         Server.Answer("POST", $"{bot}/schedules", made, HttpStatusCode.Created);
         Server.Answer("POST", $"{bot}/schedules/check", new ScheduleCheckResponse(null, []));
+        Server.Answer("GET", "/api/time-zones", zonesOnOffer);
         var editor = await OpenEditor();
         editor.Toggle(Routines, true);
         var part = editor.RoutinesPart;
@@ -1465,7 +1471,7 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         part.TakeFocus().Should().Be(RoutineFocus.Form, "focus moves into the form that took the button's place");
         part.Prompt = "Sample prompt";
         await part.ChangeWhen(RoutineWhenFields.ChooseRhythm(part.When, "Weekdays"));
-        await part.ChangeWhen(RoutineWhenFields.SetTime(part.When, "09:30")!);
+        await part.ChangeWhen(At(part.When, "09:30"));
         await part.ChooseTimeZone("Europe/Berlin");
         await part.ChooseTimeZone("Freehand time zone");
         part.TimeZone.Should().Be("Europe/Berlin");
@@ -1503,7 +1509,7 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         part.When.Rhythm.Should().Be(RoutineRhythm.EveryDay);
         part.IsDailyReview.Should().BeTrue();
         part.Prompt.Should().Contain("recent conversation");
-        await part.ChangeWhen(RoutineWhenFields.SetTime(part.When, "18:45")!);
+        await part.ChangeWhen(At(part.When, "18:45"));
         await part.ChooseTimeZone("Europe/Berlin");
         await part.Save();
 
@@ -1549,15 +1555,15 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         var on = Routine(enabled: true);
 
         part.Add();
-        await part.ChangeWhen(RoutineWhenFields.SetTime(part.When, "10:15")!);
+        await part.ChangeWhen(At(part.When, "10:15"));
         var newOne = Server.Sent("POST", $"{bot}/schedules/check").Last();
         part.CancelForm();
         part.Edit(on);
-        await part.ChangeWhen(RoutineWhenFields.SetTime(part.When, "10:15")!);
+        await part.ChangeWhen(At(part.When, "10:15"));
         var edited = Server.Sent("POST", $"{bot}/schedules/check").Last();
         part.CancelForm();
         part.Edit(Routine(enabled: false));
-        await part.ChangeWhen(RoutineWhenFields.SetTime(part.When, "10:15")!);
+        await part.ChangeWhen(At(part.When, "10:15"));
         var editedOff = Server.Sent("POST", $"{bot}/schedules/check").Last();
 
         newOne.Should().Contain("\"scheduleId\":null").And.Contain("\"enabled\":false", "a new routine is saved off");
@@ -1727,6 +1733,94 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     private BotScheduleResponse Routine(bool enabled) =>
         new(Guid.Parse("0196f1a0-0000-7000-8000-000000000006"), botId, Person.UserId, "0 9 * * *", "UTC", "Sample prompt", "new_thread", enabled,
             enabled ? new DateTimeOffset(2026, 1, 6, 9, 0, 0, TimeSpan.Zero) : null);
+
+    [Fact]
+    public async Task A_failed_time_check_is_said()
+    {
+        Server.Refuse("POST", $"{bot}/schedules/check", HttpStatusCode.InternalServerError, "Sample failure.");
+        Server.Answer("GET", "/api/time-zones", zonesOnOffer);
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+
+        part.Add();
+        await part.ChangeWhen(At(part.When, "10:15"));
+
+        part.CheckFailure.Should().StartWith("DroverHand could not check this time.");
+        part.WhenProblem.Should().Be(part.CheckFailure);
+        part.Reads.Should().StartWith("Reads as:", "the sentence still says what the fields come to; the failure is shown beside it");
+    }
+
+    [Fact]
+    public async Task Routines_are_listed_by_next_run()
+    {
+        var later = Routine(enabled: true) with { Id = Guid.Parse("0196f1a0-0000-7000-8000-000000000a01"), NextRunAt = new DateTimeOffset(2026, 1, 8, 9, 0, 0, TimeSpan.Zero) };
+        var sooner = later with { Id = Guid.Parse("0196f1a0-0000-7000-8000-000000000a02"), NextRunAt = new DateTimeOffset(2026, 1, 7, 9, 0, 0, TimeSpan.Zero) };
+        var off = later with { Id = Guid.Parse("0196f1a0-0000-7000-8000-000000000a03"), Enabled = false, NextRunAt = null };
+        Server.Answer("GET", $"{bot}/schedules", (BotScheduleResponse[])[off, later, sooner]);
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+
+        editor.RoutinesPart.Schedules.Select(routine => routine.Id).Should().Equal(sooner.Id, later.Id, off.Id);
+    }
+
+    [Fact]
+    public async Task The_zone_picker_searches_the_servers_list_and_puts_this_device_first()
+    {
+        TimeZoneChoice[] zones = [.. zonesOnOffer, new(RoutineWhenFields.LocalTimeZone, 0)];
+        Server.Answer("GET", "/api/time-zones", zones);
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+
+        part.Add();
+        await Eventually(() => part.TimeZones is not null);
+        part.OpenZonePicker();
+
+        part.ZonePickerOpen.Should().BeTrue();
+        part.DeviceZone.Should().NotBeNull().And.Subject.As<TimeZoneChoice>().Id.Should().Be(RoutineWhenFields.LocalTimeZone);
+        part.OtherZones.Should().NotContain(zone => zone.Id == RoutineWhenFields.LocalTimeZone);
+
+        part.SearchZones("berl");
+        part.OtherZones.Select(zone => zone.Id).Should().Contain("Europe/Berlin");
+
+        await part.ChooseTimeZone("Europe/Berlin");
+        part.ZonePickerOpen.Should().BeFalse("choosing a zone closes the picker");
+        part.ZoneButton.Should().Be("Europe/Berlin, UTC+1");
+    }
+
+    [Fact]
+    public async Task The_zone_picker_falls_back_to_typing_when_the_list_fails()
+    {
+        Server.Refuse("GET", "/api/time-zones", HttpStatusCode.InternalServerError, "Sample failure.");
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+
+        part.Add();
+        await Eventually(() => part.TimeZonesFailed);
+        await part.ChooseTimeZone("Freehand time zone");
+
+        part.TimeZone.Should().Be("Freehand time zone", "with no list to check against, what is typed is kept and the server checks it on save");
+    }
+
+    [Fact]
+    public async Task A_time_is_built_from_the_hour_and_minute_chosen()
+    {
+        Server.Answer("GET", "/api/time-zones", zonesOnOffer);
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+        part.Add();
+
+        var when = RoutineWhenFields.SetMinuteOfHour(RoutineWhenFields.SetHour(part.When, "7"), "42");
+
+        RoutineWhenFields.Hour(when).Should().Be("7");
+        RoutineWhenFields.MinuteOfHour(when).Should().Be("42");
+        when.Time.Should().Be(new TimeOnly(7, 42));
+        RoutineWhenFields.SetHour(when, "25").Should().Be(when, "an hour that does not exist changes nothing");
+        RoutineWhenFields.SetMinuteOfHour(when, "xx").Should().Be(when);
+    }
 
     #endregion
 
@@ -2967,6 +3061,10 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         summaries.Should().Contain(loaded).And.NotContain("Routines, Loading");
         return editor;
     }
+
+    // The time of day as the editor builds it: the hour and the minute are chosen apart.
+    private static RoutineWhen At(RoutineWhen when, string time) =>
+        RoutineWhenFields.SetMinuteOfHour(RoutineWhenFields.SetHour(when, time[..2]), time[3..]);
 
     #endregion
 }

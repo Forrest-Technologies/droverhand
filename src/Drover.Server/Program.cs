@@ -114,6 +114,7 @@ api.MapNativeSessionEndpoints(app);
 api.MapRegistrationEndpoints();
 api.MapPolicyEndpoints();
 api.MapModelProviderKindEndpoints();
+api.MapTimeZones();
 api.MapSpaceEndpoints();
 api.MapPushEndpoints();
 api.MapAppearanceEndpoints();

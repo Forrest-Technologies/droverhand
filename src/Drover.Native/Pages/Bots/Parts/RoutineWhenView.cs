@@ -14,7 +14,7 @@ public sealed class RoutineWhenView : StackPanel
 
     private readonly StackPanel fields = new() { Spacing = Tokens.Number("DvSpace3") };
 
-    private readonly Select timeZone;
+    private readonly TimeZoneControl timeZone;
 
     private readonly TextBlock reads = BotParts.Hint();
 
@@ -33,9 +33,7 @@ public sealed class RoutineWhenView : StackPanel
         this.part = part;
         Spacing = Tokens.Number("DvSpace3");
         rhythm = new Select { Label = RoutineWhenFields.WhenLabel }.OnChanged(() => showing, value => When(when => RoutineWhenFields.ChooseRhythm(when, value)));
-        timeZone = new Select { Label = RoutineWhenFields.TimeZoneLabel };
-        timeZone.Show(RoutineWhenFields.TimeZones(part.TimeZone), part.TimeZone);
-        timeZone.OnChanged(() => showing, value => _ = part.ChooseTimeZone(value));
+        timeZone = new TimeZoneControl(part);
         AutomationProperties.SetLiveSetting(reads, AutomationLiveSetting.Polite);
         Children.Add(rhythm);
         Children.Add(fields);
@@ -53,7 +51,7 @@ public sealed class RoutineWhenView : StackPanel
         showing = true;
         var when = part.When;
         rhythm.Show(RoutineWhenFields.Rhythms, when.Rhythm.ToString());
-        timeZone.Value = part.TimeZone;
+        timeZone.Show();
 
         // A rhythm's fields are made for it when it is chosen; while it stays, what is typed in them stays as typed.
         if (builtFor != when.Rhythm)
@@ -64,7 +62,7 @@ public sealed class RoutineWhenView : StackPanel
 
         fields.Shown(fields.Children.Count > 0);
         reads.Show(part.Reads);
-        problem.Show(part.Refusal);
+        problem.Show(part.WhenProblem);
         showing = false;
     }
 
@@ -77,25 +75,49 @@ public sealed class RoutineWhenView : StackPanel
         List<UIElement> shown = when.Rhythm switch
         {
             RoutineRhythm.ChosenDays => [Days(when)],
-            RoutineRhythm.DayOfMonth =>
-            [
-                Text(RoutineWhenFields.DayOfMonthLabel, RoutineWhenFields.Number(when.DayOfMonth), RoutineWhenFields.DayOfMonthHint, RoutineWhenFields.SetDayOfMonth),
-            ],
-            RoutineRhythm.EveryHours =>
-            [
-                Hours(when),
-                Text(RoutineWhenFields.MinuteLabel, RoutineWhenFields.Number(when.Time.Minute), null, RoutineWhenFields.SetMinute),
-            ],
+            RoutineRhythm.DayOfMonth => [DayOfMonth(when)],
+            RoutineRhythm.EveryHours => [Hours(when), Minute(RoutineWhenFields.MinuteLabel, when)],
             RoutineRhythm.Custom => [Text(RoutineWhenFields.CronLabel, when.Cron, RoutineWhenFields.CronHint, RoutineWhenFields.SetCron)],
             _ => [],
         };
 
         if (RoutineWhenFields.AtShown(when))
         {
-            shown.Add(Text(RoutineWhenFields.AtLabel, RoutineWhenFields.At(when), null, (current, text) => RoutineWhenFields.SetTime(current, text) ?? current));
+            shown.Add(At(when));
         }
 
         return shown;
+    }
+
+    // The time of day is two choices under one name, so that a time cannot be mistyped or changed without being said.
+    private NamedGroup At(RoutineWhen when)
+    {
+        var hour = new Select { Label = RoutineWhenFields.HourLabel };
+        hour.Show(RoutineWhenFields.HourOptions, RoutineWhenFields.Hour(when));
+        hour.OnChanged(() => showing, value => When(current => RoutineWhenFields.SetHour(current, value)));
+        var time = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
+        time.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        time.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        var minute = Minute(RoutineWhenFields.MinuteOfHourLabel, when);
+        Grid.SetColumn(minute, 1);
+        time.Children.Add(hour);
+        time.Children.Add(minute);
+        return new NamedGroup(RoutineWhenFields.AtLabel, "DvSpace1", BotParts.ChoiceLabel(RoutineWhenFields.AtLabel), time);
+    }
+
+    private Select Minute(string label, RoutineWhen when)
+    {
+        var minute = new Select { Label = label };
+        minute.Show(RoutineWhenFields.MinuteOptions, RoutineWhenFields.MinuteOfHour(when));
+        return minute.OnChanged(() => showing, value => When(current => RoutineWhenFields.SetMinuteOfHour(current, value)));
+    }
+
+    private StackPanel DayOfMonth(RoutineWhen when)
+    {
+        var day = new Select { Label = RoutineWhenFields.DayOfMonthLabel };
+        day.Show(RoutineWhenFields.DayOfMonthOptions, RoutineWhenFields.Number(when.DayOfMonth));
+        day.OnChanged(() => showing, value => When(current => RoutineWhenFields.SetDayOfMonth(current, value)));
+        return BotParts.Column("DvSpace1", day, BotParts.Hint(RoutineWhenFields.DayOfMonthHint));
     }
 
     private NamedGroup Days(RoutineWhen when)

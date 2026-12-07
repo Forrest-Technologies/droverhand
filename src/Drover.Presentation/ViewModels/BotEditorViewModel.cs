@@ -1083,6 +1083,11 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
             open.Add(RulesSection);
             openedSection = RulesSection;
         }
+        else if (string.Equals(section, RoutinesSection, StringComparison.OrdinalIgnoreCase))
+        {
+            open.Add(RoutinesSection);
+            openedSection = RoutinesSection;
+        }
     }
 
     /// <summary>The sandbox's state for the Sandbox section. The editor works without it, so a failure only leaves it out.</summary>

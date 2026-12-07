@@ -245,6 +245,133 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
 
     #endregion
 
+    #region Space List
+
+    [Fact]
+    public async Task The_space_list_returns_every_live_bots_schedules_in_order()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("alice");
+        var alice = NewClient();
+        (await alice.SignIn(email, password)).EnsureSuccessStatusCode();
+        var (firstBotId, secondBotId) = (await CreateBot(alice, spaceId), await CreateBot(alice, spaceId));
+
+        // The one that is off is made first and the later times come first, so neither the order made nor the id gives the order asked for.
+        var off = await Routine(alice, spaceId, firstBotId, "0 6 * * *", enabled: false);
+        var late = await Routine(alice, spaceId, firstBotId, "0 21 * * *", enabled: true);
+        var early = await Routine(alice, spaceId, secondBotId, "30 4 * * *", enabled: true);
+        var middle = await Routine(alice, spaceId, secondBotId, "0 13 * * *", enabled: true);
+
+        var listed = await GetFor<List<BotScheduleResponse>>(alice, $"{Space(spaceId)}/schedules");
+
+        listed.Select(schedule => schedule.Id).Should().BeEquivalentTo([off.Id, late.Id, early.Id, middle.Id]);
+        listed.Select(schedule => schedule.Enabled).Should().Equal(true, true, true, false);
+        listed.Take(3).Select(schedule => schedule.NextRunAt!.Value).Should().BeInAscendingOrder();
+        listed[^1].Should().Match<BotScheduleResponse>(schedule => schedule.Id == off.Id && schedule.NextRunAt == null && schedule.BotId == firstBotId);
+        listed.Select(schedule => schedule.BotId).Distinct().Should().BeEquivalentTo([firstBotId, secondBotId]);
+    }
+
+    [Fact]
+    public async Task A_member_cannot_list_the_spaces_schedules()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("alice");
+        var alice = NewClient();
+        (await alice.SignIn(email, password)).EnsureSuccessStatusCode();
+        var (memberEmail, memberPassword, _) = await SeedMember(spaceId, "bob", MembershipRole.Member);
+        var member = NewClient();
+        (await member.SignIn(memberEmail, memberPassword)).EnsureSuccessStatusCode();
+        var (strangerEmail, strangerPassword, _, _) = await SeedPerson("stranger");
+        var stranger = NewClient();
+        (await stranger.SignIn(strangerEmail, strangerPassword)).EnsureSuccessStatusCode();
+        var route = $"{Space(spaceId)}/schedules";
+
+        var byMember = await member.Get(route);
+        var byStranger = await stranger.Get(route);
+        var signedOut = await NewClient().Get(route);
+        var noSuchSpace = await alice.Get($"{Space(Guid.CreateVersion7())}/schedules");
+
+        byMember.StatusCode.Should().Be(HttpStatusCode.Forbidden, "a member lists their own routines, not the space's");
+        byStranger.StatusCode.Should().Be(HttpStatusCode.NotFound, "a space the caller is not in does not show that it exists");
+        signedOut.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        noSuchSpace.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Another_spaces_schedules_are_not_listed()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("alice");
+        var alice = NewClient();
+        (await alice.SignIn(email, password)).EnsureSuccessStatusCode();
+        var (otherEmail, otherPassword, _, otherSpaceId) = await SeedPerson("stranger");
+        var other = NewClient();
+        (await other.SignIn(otherEmail, otherPassword)).EnsureSuccessStatusCode();
+        var mine = await Routine(alice, spaceId, await CreateBot(alice, spaceId), Cron, enabled: true);
+        var theirs = await Routine(other, otherSpaceId, await CreateBot(other, otherSpaceId), "0 10 * * *", enabled: true);
+
+        var aliceSees = await GetFor<List<BotScheduleResponse>>(alice, $"{Space(spaceId)}/schedules");
+        var otherSees = await GetFor<List<BotScheduleResponse>>(other, $"{Space(otherSpaceId)}/schedules");
+
+        aliceSees.Select(schedule => schedule.Id).Should().Equal(mine.Id);
+        otherSees.Select(schedule => schedule.Id).Should().Equal(theirs.Id);
+    }
+
+    [Fact]
+    public async Task A_removed_bots_schedules_are_not_listed()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("alice");
+        var alice = NewClient();
+        (await alice.SignIn(email, password)).EnsureSuccessStatusCode();
+        var (keptBotId, removedBotId) = (await CreateBot(alice, spaceId), await CreateBot(alice, spaceId));
+        var kept = await Routine(alice, spaceId, keptBotId, Cron, enabled: true);
+        await Routine(alice, spaceId, removedBotId, "0 10 * * *", enabled: true);
+        (await alice.Delete($"{Space(spaceId)}/bots/{removedBotId}")).EnsureSuccessStatusCode();
+
+        var listed = await GetFor<List<BotScheduleResponse>>(alice, $"{Space(spaceId)}/schedules");
+
+        listed.Select(schedule => schedule.Id).Should().Equal(kept.Id);
+    }
+
+    #endregion
+
+    #region Time Zones
+
+    [Fact]
+    public async Task Every_listed_time_zone_passes_the_schedule_check()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("alice");
+        var alice = NewClient();
+        (await alice.SignIn(email, password)).EnsureSuccessStatusCode();
+        var botId = await CreateBot(alice, spaceId);
+
+        var zones = await GetFor<List<TimeZoneChoice>>(alice, "/api/time-zones");
+
+        zones.Should().NotBeEmpty();
+        zones.Select(zone => zone.Id).Should().Contain("Europe/Berlin").And.BeInAscendingOrder(StringComparer.Ordinal).And.OnlyHaveUniqueItems();
+        zones.Single(zone => zone.Id == "Europe/Berlin").OffsetMinutes.Should().BeOneOf(60, 120);
+        var refused = new List<string>();
+
+        foreach (var zone in zones)
+        {
+            var check = await PostFor<ScheduleCheckResponse>(alice, $"{Space(spaceId)}/bots/{botId}/schedules/check", new ScheduleCheckBody(Cron, zone.Id), HttpStatusCode.OK);
+
+            if (check.Problem is not null)
+            {
+                refused.Add($"{zone.Id}: {check.Problem}");
+            }
+        }
+
+        refused.Should().BeEmpty("a zone the list offers must be one the server accepts");
+    }
+
+    [Fact]
+    public async Task Time_zones_need_a_signed_in_person()
+    {
+        var signedOut = await NewClient().Get("/api/time-zones");
+
+        signedOut.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    #endregion
+
     #region Private Methods
 
     /// <summary>
@@ -302,6 +429,9 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
         var bot = await PostFor<BotSummary>(client, $"{Space(spaceId)}/bots", new CreateBotRequest("Briefer", "Brief me.", connection.Id, null), HttpStatusCode.Created);
         return bot.Id;
     }
+
+    private static Task<BotScheduleResponse> Routine(ApiClient client, Guid spaceId, Guid botId, string cron, bool enabled) =>
+        PostFor<BotScheduleResponse>(client, $"{Space(spaceId)}/bots/{botId}/schedules", new BotScheduleBody(cron, "UTC", Prompt, "new_thread", enabled), HttpStatusCode.Created);
 
     private static async Task<BotScheduleResponse> LastOf(ApiClient client, string schedules) =>
         (await GetFor<List<BotScheduleResponse>>(client, schedules)).Single();
