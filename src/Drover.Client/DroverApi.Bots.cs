@@ -6,6 +6,20 @@ namespace Drover.Client;
 /// </summary>
 public sealed partial class DroverApi
 {
+    #region Private Fields
+
+    private static readonly TimeSpan sandboxCommandLimit = TimeSpan.FromSeconds(330);
+
+    private static readonly TimeSpan sandboxWakeLimit = TimeSpan.FromMinutes(4);
+
+    private static readonly TimeSpan sandboxInputLimit = TimeSpan.FromMinutes(3);
+
+    private static readonly TimeSpan sandboxRebuildLimit = TimeSpan.FromMinutes(4);
+
+    private static readonly TimeSpan sandboxPowerLimit = TimeSpan.FromMinutes(2);
+
+    #endregion
+
     #region Definition
 
     public Task<BotDetail> GetBotDefinition(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
@@ -152,10 +166,10 @@ public sealed partial class DroverApi
         Get<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox", cancellationToken);
 
     public Task<BotSandboxStatus> PauseBotSandbox(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
-        Post<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox/pause", null, cancellationToken);
+        Post<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox/pause", null, cancellationToken, sandboxPowerLimit);
 
     public Task<BotSandboxStatus> ResumeBotSandbox(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
-        Post<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox/resume", null, cancellationToken);
+        Post<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox/resume", null, cancellationToken, sandboxPowerLimit);
 
     /// <summary>Stops everything running in the sandbox. Its files are kept.</summary>
     public Task<BotSandboxStatus> RestartBotSandbox(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
@@ -163,11 +177,11 @@ public sealed partial class DroverApi
 
     /// <summary>Replaces the sandbox with a fresh one. Its files are gone.</summary>
     public Task<BotSandboxStatus> RebuildBotSandbox(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
-        Post<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox/rebuild", null, cancellationToken);
+        Post<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox/rebuild", null, cancellationToken, sandboxRebuildLimit);
 
     /// <summary>Destroys the sandbox now. Its files are gone; the next use makes a new one.</summary>
     public Task<BotSandboxStatus> TurnOffBotSandbox(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
-        Post<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox/turn-off", null, cancellationToken);
+        Post<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox/turn-off", null, cancellationToken, sandboxPowerLimit);
 
     /// <summary>The sandbox's screen as PNG bytes, starting or resuming the sandbox if needed.</summary>
     public Task<byte[]> GetBotSandboxScreen(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
@@ -177,7 +191,12 @@ public sealed partial class DroverApi
     public async Task<byte[]> GetBotSandboxScreen(Guid spaceId, Guid botId, bool wake, CancellationToken cancellationToken)
     {
         var options = wake ? string.Empty : "?wake=false";
-        using var response = await Send(HttpMethod.Post, $"{Space(spaceId)}/bots/{botId}/sandbox/screen{options}", null, cancellationToken);
+        using var response = await Send(
+            HttpMethod.Post,
+            $"{Space(spaceId)}/bots/{botId}/sandbox/screen{options}",
+            null,
+            cancellationToken,
+            wake ? sandboxWakeLimit : null);
 
         if (!response.IsSuccessStatusCode)
         {
@@ -189,7 +208,8 @@ public sealed partial class DroverApi
 
     /// <summary>One click, typed text, key press, scroll, or pointer action on the sandbox's screen.</summary>
     public Task SendBotSandboxInput(Guid spaceId, Guid botId, SandboxInputRequest input, CancellationToken cancellationToken = default) =>
-        SendForNothing(HttpMethod.Post, $"{Space(spaceId)}/bots/{botId}/sandbox/input", input, cancellationToken);
+        SendForNothing(
+            HttpMethod.Post, $"{Space(spaceId)}/bots/{botId}/sandbox/input", input, cancellationToken, sandboxInputLimit);
 
     public Task<SecretInputCard> GetBotSandboxSecretInput(
         Guid spaceId,
@@ -273,7 +293,11 @@ public sealed partial class DroverApi
             cancellationToken);
 
     public Task<SandboxCommandResponse> RunBotSandboxCommand(Guid spaceId, Guid botId, string command, CancellationToken cancellationToken = default) =>
-        Post<SandboxCommandResponse>($"{Space(spaceId)}/bots/{botId}/sandbox/commands", new SandboxCommandRequest(command), cancellationToken);
+        Post<SandboxCommandResponse>(
+            $"{Space(spaceId)}/bots/{botId}/sandbox/commands",
+            new SandboxCommandRequest(command),
+            cancellationToken,
+            sandboxCommandLimit);
 
     /// <summary>What a rule on this server may use.</summary>
     public Task<BotRuleOptions> GetBotRuleOptions(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>

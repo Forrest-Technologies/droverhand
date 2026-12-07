@@ -80,7 +80,12 @@ internal sealed class SampleServer : HttpMessageHandler
     {
         // The one client the gallery builds itself: it reaches no network, only the samples above.
 #pragma warning disable RS0030
-        var api = new DroverApi(new HttpClient(this, disposeHandler: false) { BaseAddress = origin });
+        var api = new DroverApi(new HttpClient(this, disposeHandler: false)
+        {
+            BaseAddress = origin,
+            // DroverApi applies the limit per request.
+            Timeout = Timeout.InfiniteTimeSpan,
+        });
 #pragma warning restore RS0030
         var session = new SessionState(api, new ShareInbox());
         session.Begin(new(

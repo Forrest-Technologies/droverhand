@@ -16,7 +16,8 @@ public sealed class SseConnection(
     string path,
     StreamPresence? presence = null,
     Action<Exception>? dropped = null,
-    Action? connected = null)
+    Action? connected = null,
+    TimeProvider? timeProvider = null)
 {
     #region Properties
 
@@ -92,7 +93,8 @@ public sealed class SseConnection(
 
         try
         {
-            var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            var response = await DroverApi.SendWithLimit(
+                http, request, HttpCompletionOption.ResponseHeadersRead, timeProvider, null, cancellationToken);
 
             if (response.IsSuccessStatusCode)
             {

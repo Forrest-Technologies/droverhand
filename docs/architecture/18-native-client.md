@@ -469,6 +469,22 @@ Unchanged from the clients this one replaces, because it compiles the same sourc
 - **On Android** a conversation file is saved by asking where it goes first (`DocumentDestination`, with a type taken from the file's name, since a stored type that disagrees with the name can make the picker add a second extension) and then streaming the download into the place chosen, so a person who cancels costs no download and nothing passes through the cache. The save can be cancelled. Only one save runs at a time, from the picker to the end of the clean-up (`SingleSave`), because the marker that recovers an interrupted save is one record: a second file card that asks meanwhile is told another file is being saved. The pressed button stays enabled while it works, so focus stays on it, and the card says why a save or share failed when the platform or the server gave a reason (`FileDeliveryException`: a fixed sentence, never a system error, which can name a path). If Android stops the app while its picker is open or while the file is being written, the document the picker made would stay empty or cut off, so the next start removes it and says so. A copy made for sharing is removed at sign-out and at every start of the app. A save shows no progress yet.
 - **On a desktop** a conversation or project file is saved through the system's save dialog (`DesktopFileDelivery`). Sharing puts a copy in a folder of the app's own and opens the folder: the file itself is never opened, because a bot can send a program.
 
+### Request time limits
+
+`DroverApi` gives requests 100 seconds by default. The app's HTTP clients have no separate time limit.
+Cancelling from a screen still cancels its request. For a stream or file download the limit ends when the response
+headers arrive, so the body can take longer. Sandbox requests use these limits.
+
+| Call | Limit |
+| --- | --- |
+| `RunBotSandboxCommand` | 5 minutes 30 seconds |
+| `GetBotSandboxScreen` with `wake: true` | 4 minutes |
+| `GetBotSandboxScreen` with `wake: false` | 100 seconds |
+| `SendBotSandboxInput` | 3 minutes |
+| `RebuildBotSandbox` | 4 minutes |
+| `ResumeBotSandbox`, `PauseBotSandbox`, `TurnOffBotSandbox` | 2 minutes |
+| `GetBotSandbox`, `GetBotSandboxOptions` | 100 seconds |
+
 ## How to add a screen
 
 Every screen of the retired web client has moved; the steps below were how, and are how a new screen is written. A screen is a view model, its tests, and a page.

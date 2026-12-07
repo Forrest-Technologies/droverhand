@@ -333,7 +333,12 @@ internal static class TimelineFocusCheck
         public (DroverApi Api, SessionState Session) Connect()
         {
 #pragma warning disable RS0030
-            var api = new DroverApi(new HttpClient(this, disposeHandler: false) { BaseAddress = new("https://sample.invalid/") });
+            var api = new DroverApi(new HttpClient(this, disposeHandler: false)
+            {
+                BaseAddress = new("https://sample.invalid/"),
+                // DroverApi applies the limit per request.
+                Timeout = Timeout.InfiniteTimeSpan,
+            });
 #pragma warning restore RS0030
             var session = new SessionState(api, new ShareInbox());
             session.Begin(new(
