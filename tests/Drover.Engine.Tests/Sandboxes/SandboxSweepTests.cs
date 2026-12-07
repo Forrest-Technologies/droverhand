@@ -158,37 +158,34 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
         var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Private);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
         var saveReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var creationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var finishCreation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        provider.BeforeCreate = async (_, cancellationToken) =>
-        {
+        provider.BeforeCreate = async (_, _) =>
             (await world.CountOpenTransactions()).Should().Be(1, "only the policy save has an open transaction");
-            creationStarted.SetResult();
-            await finishCreation.Task.WaitAsync(cancellationToken);
-            (await world.CountOpenTransactions()).Should().Be(0);
-        };
         provider.BeforePause = async (_, _) => (await world.CountOpenTransactions()).Should().Be(0);
 
-        var saving = SetPolicy(world, world.BotId, SandboxPolicy.Subtree, beforeCommit: async () =>
+        var saving = SetPolicy(world, world.BotId, SandboxPolicy.Subtree, beforeCommit: () =>
         {
             saveReady.SetResult();
-            await creationStarted.Task.WaitAsync(TimeSpan.FromSeconds(15), RunWorld.Token);
-            (await ReadSandbox(world, child)).State.Should().Be(SandboxState.Creating);
+            return allowCommit.Task.WaitAsync(TimeSpan.FromMinutes(1), RunWorld.Token);
         });
-        await saveReady.Task.WaitAsync(TimeSpan.FromSeconds(15), RunWorld.Token);
+        await saveReady.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
         var creating = broker.WriteFile(Call(world, child), null, "/w/own.txt", "made", RunWorld.Token);
 
         try
         {
-            (await saving).Problem.Should().BeNull();
+            await world.WaitForALockWait();
+            provider.Only().State.Should().Be(ProviderSandboxState.Running);
+            creating.IsCompleted.Should().BeFalse("finalizing creation must wait for the policy save");
+            (await ReadSandbox(world, child)).State.Should().Be(SandboxState.Creating);
         }
         finally
         {
-            finishCreation.SetResult();
-            await creating;
+            allowCommit.SetResult();
+            await Task.WhenAll(saving, creating);
         }
 
+        (await saving).Problem.Should().BeNull();
         (await Retired(world, "bot.updated", world.BotId)).Should().BeEmpty("the save missed the new row");
         var made = await ReadSandbox(world, child);
         var paused = await Sweep(world, provider, TimeSpan.Zero);
