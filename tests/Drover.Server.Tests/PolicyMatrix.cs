@@ -78,6 +78,8 @@ public static class PolicyMatrix
         new(nameof(DeploymentPolicy.MaxTokensPerRun), "No limit", "2000000"),
         new(nameof(DeploymentPolicy.AllowHostStdioMcp), "false", "false"),
         new(nameof(DeploymentPolicy.SubscriptionSignIn), "Available", "OnlyWithOperatorApproval"),
+        new(nameof(DeploymentPolicy.AgentRuntimes), "All", "OperatorList"),
+        new(nameof(DeploymentPolicy.AllowedAgentRuntimeKinds), "None", "None"),
         new(nameof(DeploymentPolicy.ModelProviders), "All", "OperatorList"),
         new(nameof(DeploymentPolicy.AllowedModelProviderKinds), "None", "None"),
         new(nameof(DeploymentPolicy.DecisionModelKinds), "All", "OperatorList"),
