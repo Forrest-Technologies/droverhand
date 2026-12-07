@@ -46,6 +46,15 @@ const server = http.createServer(async (request, response) => {
         response.on('close', () => streams.delete(response));
         return;
     }
+    if (pathname === `/api/spaces/${spaceId}/files/${sampleAudio.id}`) {
+        const download = new URL(request.url, 'http://localhost').searchParams.get('download') === 'true';
+        response.writeHead(200, {
+            'Content-Type': download ? 'application/octet-stream' : 'audio/mpeg',
+            'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${sampleAudio.name}"`,
+            'Content-Length': sampleAudioBytes.length,
+        }).end(sampleAudioBytes);
+        return;
+    }
     const relative = pathname.replace(/^\//, '');
     let file = path.resolve(webRoot, relative);
     response.setHeader('Content-Security-Policy', policy);
@@ -396,6 +405,19 @@ const panelFile = {
     id: '0196f1a0-0000-7000-8000-000000000008', name: 'sample-panel.png',
     contentType: 'image/png', kind: 'image', size: 80, width: 16, height: 16,
 };
+const sampleAudio = {
+    id: '0196f1a0-0000-7000-8000-0000000000a9', name: 'sample-tone.mp3',
+    contentType: 'audio/mpeg', kind: 'other', size: 432,
+};
+// A short, generated 440 Hz tone with no metadata, encoded as MP3.
+const sampleAudioBytes = Buffer.from([
+    '/+MYxAAK+I7FuUMAAqoFKLbQHd3d3P4iIifu7u//1wMDA3NQQOIg+D78EHXf4Y4DfpDHLv5zp93SJoc4WcQ3/GVEJRyhC3+D',
+    '/+MYxA8QmUKQAZRQAG8H6ge5ABlxEnAPiYDmR1gd6mHvgGgCQCorCKC6//IR6KpEPh8ab//5CgNCUJA1/4lOg1W0AAWyC2TV',
+    '/+MYxAcNwJ5yWdUAAvb//UZEWNiHBdIGzQGARIBhnpAY6EABwiDIw7ybIiXTnW/0f7f9///t+/1f//+v6QaAAAcIXfYf6vt/',
+    '/+MYxAsPAKJbGVYAAJcEJBsiFwuECABYGDEI4GFsWoGg1ZYGYgFgowN7hZsQjG2soen/fuof/T93/9P/++v/QTd/8wWeJu4I',
+    '/+MYxAoOcSKwAZNQANJJ0AOJCoYDjA1PGY/f4bCwRjUfmf/+XMJBYCf+SPgRB//8CIPgRDf/96L0X///oQWqD+Uv5jGoZ5Sl',
+    '/+MYxAsM8KKUUcUIAC6CQeFlAUARZQ6UYDQcLPKgrDUGj2VBXiI8qVBXiI9rBXlj3DXU/kupTEFNRTQuMFVVVVVVVVVVVVVV',
+].join(''), 'base64');
 const oldPanelFile = {
     id: '0196f1a0-0000-7000-8000-000000000018', name: 'sample-older-panel.png',
     contentType: 'image/png', kind: 'image', size: 80,
@@ -430,6 +452,7 @@ messages[0].parts.push({ kind: 'file', fileId: sampleFile.id, file: sampleFile }
 messages[0].parts.push(...concurrentPictures.map(file => ({ kind: 'file', fileId: file.id, file })));
 messages[0].parts.push({ kind: 'file', fileId: retryPicture.id, file: retryPicture });
 messages[0].parts.push({ kind: 'file', fileId: exhaustedPicture.id, file: exhaustedPicture });
+messages[0].parts.push({ kind: 'file', fileId: sampleAudio.id, file: sampleAudio });
 messages[0].parts.push({ kind: 'file', fileId: oldPanelFile.id, file: oldPanelFile });
 const searchTopMessageId = '0196f1a0-0000-7000-8000-000000000101';
 const searchBottomMessageId = '0196f1a0-0000-7000-8000-000000000125';
@@ -1441,6 +1464,10 @@ try {
                     } else {
                         body = { refusal: attempt === 4 ? 1 : attempt === 6 ? 2 : 0 };
                     }
+                }
+                else if (address === `/api/spaces/${spaceId}/files/${sampleAudio.id}`) {
+                    await route.fallback();
+                    return;
                 }
                 else if (address.endsWith(`/files/${panelFile.id}/native-preview`)) {
                     body = { image: samplePng };
@@ -2668,6 +2695,7 @@ try {
                     await checkApprovalKeepsPosition(page, width, theme);
                 }
                 if (name === 'conversation') {
+                    await checkMediaDialog(page, width, theme);
                     const preview = page.getByRole('button', { name: 'Preview sample-preview.md', exact: true });
                     const closePreview = page.getByRole('button', { name: 'Close preview of sample-preview.md' });
                     const download = page.getByRole('link', { name: 'Download sample-preview.md' });
@@ -2731,6 +2759,7 @@ try {
                     await openBeside(page, 'Files');
                     const panel = page.getByRole('region', { name: 'Files exchanged with Sample bot', exact: true });
                     await checkSingleInlinePicture(panel, panelFile);
+                    await checkPictureDialog(page, panel, panelFile);
                     const panelPicturePath = `/api/spaces/${spaceId}/files/${panelFile.id}/native-preview`;
                     assert.equal(previewRequestCount(panelPicturePath), 1, 'The Files panel reads its inline picture once.');
 
@@ -4221,6 +4250,45 @@ async function waitForShown(page, words) {
 
 async function waitForPreviewLoaded(page) {
     await shown(page, 'Loading preview.').waitFor({ state: 'detached', timeout: 10000 });
+}
+
+async function checkMediaDialog(page, width, theme) {
+    const address = page.url();
+    const play = page.getByRole('button', { name: `Play ${sampleAudio.name}`, exact: true });
+    await play.waitFor({ state: 'attached' });
+    await play.press('Enter');
+    const player = page.locator(`audio[aria-label="Player for ${sampleAudio.name}"]`);
+    await player.waitFor({ state: 'visible' });
+    await page.waitForFunction(name => {
+        const audio = document.querySelector(`audio[aria-label="Player for ${name}"]`);
+        return audio?.readyState >= HTMLMediaElement.HAVE_METADATA && audio.duration > 0;
+    }, sampleAudio.name);
+    assert.equal(await player.evaluate(audio => audio.paused), true, 'Playback waits for the person to press Play.');
+    await player.evaluate(audio => audio.play());
+    await page.waitForFunction(name =>
+        document.querySelector(`audio[aria-label="Player for ${name}"]`).currentTime > 0, sampleAudio.name);
+    assert.equal(page.url(), address);
+    const saved = page.waitForEvent('download');
+    await page.getByRole('button', { name: `Download ${sampleAudio.name}`, exact: true }).press('Enter');
+    const download = await saved;
+    assert.equal(download.suggestedFilename(), sampleAudio.name);
+    assert.deepEqual(await fs.readFile(await download.path()), sampleAudioBytes);
+    await page.screenshot({ path: path.join(pictures, `media-player-${width}-${theme}.png`) });
+    await page.keyboard.press('Escape');
+    await player.waitFor({ state: 'detached' });
+    assert.equal(page.url(), address);
+}
+
+async function checkPictureDialog(page, surface, file) {
+    const address = page.url();
+    const opener = surface.getByRole('button', { name: `View ${file.name}`, exact: true });
+    // Use the button coordinates. Uno's canvas receives the pointer event above its semantic button.
+    await opener.click({ force: true });
+    const download = page.getByRole('button', { name: `Download ${file.name}`, exact: true });
+    await download.waitFor({ state: 'attached' });
+    await page.keyboard.press('Escape');
+    await download.waitFor({ state: 'detached' });
+    assert.equal(page.url(), address);
 }
 
 async function checkSingleInlinePicture(surface, file) {

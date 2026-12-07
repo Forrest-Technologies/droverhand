@@ -50,6 +50,11 @@ internal static class PlatformShell
             throw new DeviceCallFailedException("The sign-in address must use HTTP or HTTPS.");
         }
 
+        if (Link.IsPlaceholder(uri))
+        {
+            throw new DeviceCallFailedException("The sign-in address could not be opened.");
+        }
+
         try
         {
             if (!await Launcher.LaunchUriAsync(uri))

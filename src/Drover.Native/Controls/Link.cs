@@ -63,6 +63,11 @@ public sealed partial class Link : PlainButton
 
     internal static Task OpenOutside(Uri address)
     {
+        if (IsPlaceholder(address))
+        {
+            return Task.CompletedTask;
+        }
+
         var taken = false;
         TakeForCheck(address, ref taken);
         if (taken)
@@ -86,6 +91,11 @@ public sealed partial class Link : PlainButton
     /// </summary>
     internal static Task OpenBeside(Uri address)
     {
+        if (IsPlaceholder(address))
+        {
+            return Task.CompletedTask;
+        }
+
 #if __WASM__
         if (OperatingSystem.IsBrowser())
         {
@@ -102,6 +112,11 @@ public sealed partial class Link : PlainButton
 
     internal static Task OpenWithoutLeaving(Uri address)
     {
+        if (IsPlaceholder(address))
+        {
+            return Task.CompletedTask;
+        }
+
 #if __WASM__
         if (OperatingSystem.IsBrowser())
         {
@@ -118,6 +133,25 @@ public sealed partial class Link : PlainButton
         }
 #endif
         return PlatformShell.OpenOutside(address.AbsoluteUri);
+    }
+
+    internal static Task Download(string address)
+    {
+#if __WASM__
+        if (OperatingSystem.IsBrowser() && Uri.TryCreate(address, UriKind.Absolute, out var uri)
+            && !IsPlaceholder(uri) && uri.GetLeftPart(UriPartial.Authority) == Browser.Origin)
+        {
+            PlatformFiles.DownloadAddress(uri.AbsoluteUri);
+        }
+#endif
+        return Task.CompletedTask;
+    }
+
+    internal static bool IsPlaceholder(Uri address)
+    {
+        var host = address.IdnHost.TrimEnd('.');
+        return host.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("invalid", StringComparison.OrdinalIgnoreCase);
     }
 
     #endregion

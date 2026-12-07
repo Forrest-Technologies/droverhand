@@ -233,6 +233,8 @@ public static class FileEndpoints
         {
             FileKind.Image => (found.File.ContentType, download is not true),
             FileKind.Text => ("text/plain; charset=utf-8", download is not true),
+            _ when download is not true && FilePlayback.Extension(found.File.ContentType) is not null
+                => (found.File.ContentType, true),
             _ => ("application/octet-stream", false),
         };
         var headers = context.Response.Headers;
@@ -248,7 +250,8 @@ public static class FileEndpoints
         {
             FileNameStar = found.File.Name,
         }.ToString();
-        return TypedResults.Stream(found.Content, contentType);
+        return TypedResults.Stream(found.Content, contentType,
+            enableRangeProcessing: inline && FilePlayback.Extension(contentType) is not null && found.Content.CanSeek);
     }
 
     #endregion

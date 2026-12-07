@@ -206,6 +206,29 @@ public sealed class FileApiTests(PostgresServer postgres) : ServerTestBase(postg
     }
 
     [Theory]
+    [InlineData("sample.mp3", "audio/mpeg")]
+    [InlineData("sample.mp4", "video/mp4")]
+    public async Task Media_can_be_played_inline_or_downloaded_as_the_original(string name, string mediaType)
+    {
+        var (client, spaceId, threadId, botId) = await Conversation("alice");
+        await GiveSandbox(client, spaceId, botId);
+        byte[] bytes = [0, 1, 2, 3];
+        var file = await Upload(client, spaceId, threadId, name, new ByteArrayContent(bytes));
+
+        var address = $"{Space(spaceId)}/files/{file.Id}";
+        var playback = await client.Get(address);
+        playback.Content.Headers.ContentType!.MediaType.Should().Be(mediaType);
+        playback.Content.Headers.ContentDisposition!.DispositionType.Should().Be("inline");
+        ShouldBeSafe(playback);
+        (await playback.Content.ReadAsByteArrayAsync(Token)).Should().Equal(bytes);
+
+        var download = await client.Get($"{address}?download=true");
+        download.Content.Headers.ContentType!.MediaType.Should().Be("application/octet-stream");
+        download.Content.Headers.ContentDisposition!.DispositionType.Should().Be("attachment");
+        (await download.Content.ReadAsByteArrayAsync(Token)).Should().Equal(bytes);
+    }
+
+    [Theory]
     [InlineData(PreviewPictureCase.CameraJpeg)]
     [InlineData(PreviewPictureCase.PhoneScreenshot)]
     [InlineData(PreviewPictureCase.ByteHeavyPng)]
