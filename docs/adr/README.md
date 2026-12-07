@@ -28,6 +28,7 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0011](0011-repositories-and-services.md) | Repositories store and retrieve; services hold business logic | Accepted |
 | [0012](0012-deployment-policy-presets.md) | Hosted-service behavior is a deployment policy preset, not a fork | Accepted |
 | [0013](0013-track-the-newest-generally-available-dotnet.md) | Track the newest generally available .NET once MAUI supports it | Accepted |
+| [0014](0014-android-preview-session.md) | Use the existing server session in the Android preview | Accepted for the initial preview |
 | [0015](0015-one-native-client.md) | One native client for web, Android, and desktop | Proposed in its pull request; supersedes 0008, and 0003 where they conflict, once merged |
 | [0016](0016-projects-group-conversations-and-share-context.md) | Projects group conversations and share instructions and files | Accepted |
 | [0017](0017-preview-untrusted-files-by-type.md) | Preview untrusted files by type | Accepted |
@@ -47,4 +48,7 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0031](0031-git-access-through-a-host-app-and-per-command-tokens.md) | Bots reach git through the operator's host app, with a narrowed token per command | Proposed in its pull request; a token is added as an option by 0032 |
 | [0032](0032-git-accounts-may-use-a-personal-access-token.md) | A git account may be reached with a personal access token | Proposed in its pull request; extends 0031; amended by 0033 |
 | [0033](0033-a-git-token-is-private-to-its-person-on-a-shared-server.md) | A git token is private to its person on a shared server | Proposed in its pull request; amends 0032 |
+| [0034](0034-front-office-control-corners.md) | Front Office uses smaller control corners | Superseded by 0036 |
+| [0035](0035-chat-interruptions-and-routine-destinations.md) | Chat waits for three kinds of human input | Proposed |
 | [0036](0036-surfaces-by-fill-and-a-derived-control-edge.md) | Surfaces are told apart by fill, and controls get a derived edge | Proposed in its pull request; supersedes the control radius of 0034 |
+| [0037](0037-external-agent-runtime-boundaries.md) | Govern external agent runtimes behind the run boundary | Accepted |
