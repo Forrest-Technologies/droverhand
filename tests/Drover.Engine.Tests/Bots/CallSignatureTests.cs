@@ -72,7 +72,7 @@ public sealed class CallSignatureTests
             ("webhook-id", id),
             ("webhook-timestamp", timestamp));
         var auth = new RoutineCallAuth(
-            Preset: "standard_webhooks",
+            PresetId: "standard_webhooks",
             Scheme: "hmac_sha256",
             SignatureHeader: "webhook-signature",
             Prefix: "v1,",

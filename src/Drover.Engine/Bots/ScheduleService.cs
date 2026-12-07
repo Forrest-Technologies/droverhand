@@ -427,7 +427,7 @@ public sealed class ScheduleService(
             var current = CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson);
             var auth = edit.CallAuth is { } supplied ? CallPresets.Resolve(supplied) : current;
             var needsSecret = schedule.CallKey is null || (current is null) != (auth is null)
-                || current?.Preset != auth?.Preset || edit.CallAuth?.Secret is not null;
+                || current?.PresetId != auth?.PresetId || edit.CallAuth?.Secret is not null;
 
             schedule.Trigger = ScheduleTrigger.Call;
             schedule.Cron = string.Empty;
@@ -466,7 +466,7 @@ public sealed class ScheduleService(
         BotSchedule schedule, RoutineCallAuth? auth, string? supplied, CancellationToken cancellationToken)
     {
         var bytes = RandomNumberGenerator.GetBytes(CallSecretBytes);
-        var secret = supplied ?? (auth?.Preset == CallPresets.Standard
+        var secret = supplied ?? (auth?.PresetId == CallPresets.Standard
             ? $"whsec_{Convert.ToBase64String(bytes)}"
             : Base64Url.EncodeToString(bytes));
 

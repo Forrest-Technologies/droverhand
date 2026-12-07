@@ -1,7 +1,7 @@
 namespace Drover.Contracts.Bots;
 
 public record RoutineCallAuth(
-    string? Preset = null,
+    [property: JsonPropertyName("preset")] string? PresetId = null,
     string? Scheme = null,
     string? SignatureHeader = null,
     string? Prefix = null,

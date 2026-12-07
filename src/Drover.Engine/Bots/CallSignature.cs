@@ -136,7 +136,7 @@ public static class CallSignature
 
     private static byte[]? ReadKey(RoutineCallAuth auth, string secret)
     {
-        if (auth.Preset is not StandardWebhooks)
+        if (auth.PresetId is not StandardWebhooks)
         {
             return Encoding.UTF8.GetBytes(secret);
         }

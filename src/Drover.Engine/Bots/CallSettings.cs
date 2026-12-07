@@ -28,7 +28,7 @@ internal static class CallSettings
         }
 
         if (secret is not null && (string.IsNullOrWhiteSpace(secret) || secret.Length > FieldLimits.AvatarApiKey
-            || (auth?.Preset == CallPresets.Standard && !ValidStandardSecret(secret))))
+            || (auth?.PresetId == CallPresets.Standard && !ValidStandardSecret(secret))))
         {
             return "Enter a signing secret in the format required by the preset.";
         }

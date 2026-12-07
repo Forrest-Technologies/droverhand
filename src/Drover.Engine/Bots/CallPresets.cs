@@ -24,7 +24,7 @@ public static class CallPresets
     #region Public Methods
 
     public static RoutineCallAuth? Resolve(RoutineCallAuthRequest input) =>
-        input.Preset switch
+        input.PresetId switch
         {
             null or Custom => new(
                 Custom, input.Scheme ?? "hmac_sha256", input.SignatureHeader, input.Prefix ?? string.Empty,

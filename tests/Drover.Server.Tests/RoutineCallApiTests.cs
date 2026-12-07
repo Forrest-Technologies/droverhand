@@ -67,7 +67,7 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         var member = await SignedIn(email, password);
         (await member.Get($"{path}/call-presets")).StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { Preset = "standard_webhooks" });
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { PresetId = "standard_webhooks" });
         routine.CallAuth!.SignatureHeader.Should().Be("webhook-signature");
         routine.CallSecret.Should().StartWith("whsec_");
         var body = "{ \"build\": \"1482\" }";
@@ -119,7 +119,7 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         var plain = await MakeCallRoutine(owner, spaceId, botId);
         using var legacy = await Call(plain.CallPath!, null, Body);
         var baseline = await Shape(legacy);
-        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { Preset = "standard_webhooks" });
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { PresetId = "standard_webhooks" });
         using var client = NewOutsideClient();
         using var missing = await Call(routine.CallPath!, routine.CallSecret, Body);
         (await Shape(missing)).Should().Equal(baseline);
@@ -204,7 +204,7 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         script.Then([new TextOutput("Second delivery.")]);
         var (owner, ownerId, spaceId, botId) = await SignedInOwner();
         var path = Schedules(spaceId, botId);
-        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { Preset = "standard_webhooks" });
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { PresetId = "standard_webhooks" });
         using var client = NewOutsideClient();
         for (var delivery = 0; delivery < MaxCallsPerHour; delivery++)
         {
@@ -566,7 +566,7 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
             Content = new StringContent(body, Encoding.UTF8, "application/json"),
         };
         var auth = routine.CallAuth!;
-        if (auth.Preset == "standard_webhooks")
+        if (auth.PresetId == "standard_webhooks")
         {
             var timestamp = at.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
             var secret = Convert.FromBase64String(routine.CallSecret!["whsec_".Length..]);
