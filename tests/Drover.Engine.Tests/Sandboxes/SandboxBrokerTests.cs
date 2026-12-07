@@ -1089,6 +1089,7 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
     public async Task A_pause_during_a_command_leaves_the_rules_unknown_and_they_are_set_again_on_the_next_use(
         bool longUse)
     {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
         var provider = new FakeSandboxProvider();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1096,7 +1097,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
             command.Arguments.Any(argument => argument.Contains("hold-me", StringComparison.Ordinal))
                 ? HoldIt(entered, release, cancellationToken)
                 : Printing(command);
-        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await using var world = await SandboxWorld(
+            provider, policy: LongCommands, alsoServices: services => services.AddSingleton<TimeProvider>(clock));
         await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Off);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
         await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
@@ -1131,6 +1133,42 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         // A person's pause holds until a person uses the sandbox, so the next use is the person's.
         await broker.Run(person, "true", TimeSpan.FromMinutes(1), RunWorld.Token);
         provider.NetworksSet.Should().ContainSingle().Which.Access.Should().Be(NetworkAccess.Off);
+
+        clock.Advance(TimeSpan.FromMinutes(16));
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+
+        provider.NetworksSet.Should().HaveCount(2, "the resumed sandbox's idle time passed");
+        after.ExpiresAt.Should().Be(pausedRow.ExpiresAt, "releasing the command preserves the pause deadline");
+    }
+
+    [Fact]
+    public async Task Pausing_an_already_paused_sandbox_replaces_a_racing_resumes_deadline()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(
+            provider, alsoServices: services => services.AddSingleton<TimeProvider>(clock));
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        var person = Person(world);
+        await broker.Run(person, "true", TimeSpan.FromMinutes(1), RunWorld.Token);
+        (await broker.Pause(person, RunWorld.Token)).Should().BeTrue();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var pausedAt = clock.GetUtcNow();
+        DateTimeOffset? deadlineAfterPause = null;
+        provider.BeforeResume = async (_, _) =>
+        {
+            var before = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+            before.State.Should().Be(SandboxState.Paused);
+            before.ExpiresAt.Should().BeAfter(pausedAt, "the resume already recorded its deadline");
+            (await broker.Pause(person, RunWorld.Token)).Should().BeTrue();
+            var after = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+            deadlineAfterPause = after.ExpiresAt;
+        };
+
+        (await broker.Resume(person, RunWorld.Token)).Should().BeTrue();
+
+        deadlineAfterPause.Should().Be(pausedAt);
     }
 
     [Fact]

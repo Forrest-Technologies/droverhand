@@ -1199,7 +1199,7 @@ public sealed class SandboxBroker(
 
                 row.AppliedNetwork = null;
 
-                if (row.State is SandboxState.Running)
+                if (row.State is SandboxState.Running or SandboxState.Paused)
                 {
                     row.State = SandboxState.Paused;
                     row.ExpiresAt = time.GetUtcNow();
@@ -2358,7 +2358,7 @@ public sealed class SandboxBroker(
     /// <summary>
     /// Records the use: the row is running and was used now, and a bot's tool call names the sandbox. A sandbox kept up
     /// longer for a long command or a desktop action goes back to its idle time, unless another use still needs it
-    /// (see <see cref="GiveBack"/>); the row's pause time then only ever moves later. It runs however the use ended,
+    /// (see <see cref="GiveBack"/>). A paused row keeps its recorded deadline. It runs however the use ended,
     /// often in a <c>finally</c> after the caller was cancelled, so it takes no cancellation token: its transaction uses
     /// <see cref="CancellationToken.None"/>, as <see cref="Create"/> does for the same reason, and its provider call has
     /// a short bound of its own. It never throws, because an exception from a <c>finally</c> would replace the one that
@@ -2392,7 +2392,10 @@ public sealed class SandboxBroker(
                         }
 
                         row.LastUsedAt = now;
-                        RecordDeadline(row, given, lease.ProviderDeadline);
+                        if (row.State is not SandboxState.Paused && row.PausedByPersonAt is null)
+                        {
+                            RecordDeadline(row, given, lease.ProviderDeadline);
+                        }
                     }
 
                     if (caller.Call is { } call)
