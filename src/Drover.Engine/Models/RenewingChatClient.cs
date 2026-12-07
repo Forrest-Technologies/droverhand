@@ -36,9 +36,15 @@ public sealed class RenewingChatClient(
         {
             return await client.GetResponse(request, cancellation);
         }
-        catch (ModelProviderException failure) when (failure is { Failure: ModelFailure.InvalidKey, HttpStatus: 401 } && current.ExpiresAt is null)
+        catch (ModelProviderException failure) when (IsAuthenticationRejection(failure))
         {
-            throw await Rejected(failure, cancellation);
+            if (await Recover(ready, cancellation) is not { } renewed)
+            {
+                throw;
+            }
+
+            using var retry = provider.CreateChatClient(renewed.For(endpoint), renewed.Value, model, settings);
+            return await retry.GetResponse(request, cancellation);
         }
     }
 
@@ -47,25 +53,39 @@ public sealed class RenewingChatClient(
         [EnumeratorCancellation] CancellationToken cancellation = default)
     {
         var ready = await Ready(cancellation);
-        using var client = provider.CreateChatClient(ready.For(endpoint), ready.Value, model, settings);
-
-        await using var updates = client.GetStreamingResponse(request, cancellation).GetAsyncEnumerator(cancellation);
+        var retried = false;
 
         while (true)
         {
-            try
-            {
-                if (!await updates.MoveNextAsync())
-                {
-                    yield break;
-                }
-            }
-            catch (ModelProviderException failure) when (failure is { Failure: ModelFailure.InvalidKey, HttpStatus: 401 } && current.ExpiresAt is null)
-            {
-                throw await Rejected(failure, cancellation);
-            }
+            using var client = provider.CreateChatClient(ready.For(endpoint), ready.Value, model, settings);
+            await using var updates = client.GetStreamingResponse(request, cancellation).GetAsyncEnumerator(cancellation);
+            var emitted = false;
 
-            yield return updates.Current;
+            while (true)
+            {
+                try
+                {
+                    if (!await updates.MoveNextAsync())
+                    {
+                        yield break;
+                    }
+                }
+                catch (ModelProviderException failure) when (IsAuthenticationRejection(failure)
+                    && (ready.ExpiresAt is null || (!emitted && !retried)))
+                {
+                    if (await Recover(ready, cancellation) is not { } renewed)
+                    {
+                        throw;
+                    }
+
+                    ready = renewed;
+                    retried = true;
+                    break;
+                }
+
+                emitted = true;
+                yield return updates.Current;
+            }
         }
     }
 
@@ -75,20 +95,51 @@ public sealed class RenewingChatClient(
 
     #region Private Methods
 
-    /// <summary>
-    /// The provider refused a key that has no end, with a 401. A 403 is not this: some providers answer it for a
-    /// blocked or moderated request, which says nothing about the key. For a sign-in that is the sign-in being over, so it is ended and the
-    /// call fails as such; for anything else the provider's own failure stands.
-    /// </summary>
-    private async Task<Exception> Rejected(ModelProviderException failure, CancellationToken cancellation)
-    {
-        if (await credentials.EndAfterRejection(current, cancellation) is not { } ended)
-        {
-            return failure;
-        }
+    private static bool IsAuthenticationRejection(ModelProviderException failure) =>
+        failure is { Failure: ModelFailure.InvalidKey, HttpStatus: 401 };
 
-        current = ended;
-        return new ModelCredentialException(ended);
+    /// <summary>A rejected access token can be renewed once before any reply reaches the engine.</summary>
+    private async Task<ModelCredential?> Recover(ModelCredential rejected, CancellationToken cancellation)
+    {
+        await gate.WaitAsync(cancellation);
+
+        try
+        {
+            if (rejected.ExpiresAt is null)
+            {
+                if (await credentials.EndAfterRejection(rejected, cancellation) is { } ended)
+                {
+                    current = ended;
+                    throw new ModelCredentialException(ended);
+                }
+
+                return null;
+            }
+
+            if (rejected.SignIn is not { } handle)
+            {
+                return null;
+            }
+
+            var renewed = await credentials.Renew(handle, (tokens, _) => tokens.AccessToken == rejected.Value, cancellation);
+            if (renewed.Problem is not null)
+            {
+                throw new ModelCredentialException(renewed);
+            }
+
+            if (renewed.Value == rejected.Value)
+            {
+                return null;
+            }
+
+            current = renewed;
+            revealed(renewed.Value);
+            return renewed;
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     /// <summary>The credential for this call, renewed first when it runs out soon. One caller at a time, so parallel calls share one renewal.</summary>
@@ -99,19 +150,18 @@ public sealed class RenewingChatClient(
         try
         {
             current = await credentials.Ready(current, cancellation);
+            if (current.Problem is not null)
+            {
+                throw new ModelCredentialException(current);
+            }
+
+            revealed(current.Value);
+            return current;
         }
         finally
         {
             gate.Release();
         }
-
-        if (current.Problem is not null)
-        {
-            throw new ModelCredentialException(current);
-        }
-
-        revealed(current.Value);
-        return current;
     }
 
     #endregion

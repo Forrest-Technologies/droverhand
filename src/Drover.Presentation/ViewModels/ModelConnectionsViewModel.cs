@@ -156,6 +156,7 @@ public sealed partial class ModelConnectionsViewModel(
         ? (BadgeKind.Neutral, "Off")
         : connection.Status switch
         {
+            "ready" when Named.Kinds.Any(kind => kind.Kind == connection.Kind && kind.ChecksCatalogOnly) => (BadgeKind.Neutral, "Catalog available"),
             "ready" => (BadgeKind.Ok, "Working"),
             "failed" => (BadgeKind.Danger, "Not working"),
             _ => (BadgeKind.Neutral, "Not tested"),

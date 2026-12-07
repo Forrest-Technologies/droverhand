@@ -25,7 +25,8 @@ public sealed record ModelProviderKindResponse(
     string? SignInName = null,
     string? UsagePage = null,
     bool PersonalPlan = false,
-    string? SignInReturn = null);
+    string? SignInReturn = null,
+    bool ChecksCatalogOnly = false);
 
 /// <summary>The words the server sends for whether a connection of a kind needs a key.</summary>
 public static class ModelKeyRules
