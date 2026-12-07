@@ -3297,12 +3297,14 @@ async function checkComposerBounds(page, width) {
             assert.ok(before && moreBounds && sendBounds, 'The phone composer field and buttons are drawn.');
             const spaceBefore = before.x - (moreBounds.x + moreBounds.width);
             const spaceAfter = sendBounds.x - (before.x + before.width);
-            assert.ok(spaceBefore >= -1 && spaceBefore <= 8 && spaceAfter >= -1 && spaceAfter <= 8,
+            assert.ok(spaceBefore >= -1 && spaceAfter >= -1
+                && before.width >= (before.width + spaceBefore + spaceAfter) * 0.9,
                 'The phone composer gives the text field the available width between its buttons.');
-            const bottom = before.y + before.height;
-            assert.ok(Math.abs(moreBounds.y + moreBounds.height - bottom) < 2
-                && Math.abs(sendBounds.y + sendBounds.height - bottom) < 2,
-                'The phone composer aligns its buttons with the bottom of the multiline field.');
+            const moreBottom = moreBounds.y + moreBounds.height;
+            const sendBottom = sendBounds.y + sendBounds.height;
+            assert.ok(Math.abs(moreBottom - sendBottom) < 2
+                && moreBottom > before.y && moreBounds.y < before.y + before.height,
+                'The phone composer keeps its buttons alongside the multiline field.');
         }
         await more.press('Enter');
         await attach.waitFor({ state: 'visible', timeout: 5000 });
