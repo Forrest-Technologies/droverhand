@@ -1268,7 +1268,7 @@ try {
                 }
                 else if (address.endsWith('/limits/options')) {
                     body = current === 'bot-editor-limits'
-                        ? { maxSteps: null, maxTokens: 5000000, maxDelegations: 2147483647, canRemoveUsageLimit: true }
+                        ? { maxSteps: null, maxTokens: 2147483647, maxDelegations: 2147483647 }
                         : { maxSteps: 20, maxTokens: 10000, maxDelegations: 3 };
                 }
                 else if (current === 'memory-action-toast' && address.endsWith(`/bots/${botId}/memory`)) {
