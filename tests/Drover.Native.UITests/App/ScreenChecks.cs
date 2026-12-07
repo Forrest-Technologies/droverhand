@@ -388,7 +388,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     /// </summary>
     private async Task ComposerBounds()
     {
-        await Shown("ComposerField");
+        var field = await Shown("ComposerField") as TextBox ?? throw new CheckFailedException("the composer field is missing");
+        Require(field.FontSize == Tokens.Number("DvText14"), "the composer should use the interface body size");
 
         foreach (var width in requiredWidths)
         {

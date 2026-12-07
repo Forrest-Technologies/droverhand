@@ -63,13 +63,14 @@ internal static class CardDisplays
         board.SizeChanged += (_, _) => Fit();
         if (card.States is { Count: > 0 })
         {
-            var states = new FlowPanel { Gap = Tokens.Number("DvSpace3") };
+            var states = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+            AutomationProperties.SetAutomationId(states, "CardBoardStates");
             foreach (var state in card.States)
             {
                 var (word, color) = BoardState(state.State);
-                var pair = new FlowPanel { Gap = Tokens.Number("DvSpace1") };
+                var pair = TwoColumns();
                 pair.Children.Add(Words(state.Label, "DvText13", "DvText2"));
-                pair.Children.Add(Words(word, "DvText13", color));
+                Place(pair, Words(word, "DvText13", color), 1);
                 states.Children.Add(pair);
             }
 

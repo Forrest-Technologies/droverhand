@@ -55,8 +55,12 @@ public static class MarkdownDocument
 
     public static IReadOnlyList<MarkdownNode> Parse(string text)
     {
-        var html = Markdig.Markdown.ToHtml(text, pipeline);
-        using var document = sanitizer.SanitizeDom(html);
+        using var html = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+        var renderer = new HtmlRenderer(html);
+        renderer.ObjectRenderers.Replace<LineBreakInlineRenderer>(new ProseBreakRenderer());
+        pipeline.Setup(renderer);
+        renderer.Render(Markdig.Markdown.Parse(text, pipeline));
+        using var document = sanitizer.SanitizeDom(html.ToString());
         return document.Body is { } body ? ConvertChildren(body) : [];
     }
 
@@ -134,6 +138,17 @@ public static class MarkdownDocument
 
     private static Uri? AbsoluteAddress(string? value, HashSet<string> schemes) =>
         Uri.TryCreate(value, UriKind.Absolute, out var address) && schemes.Contains(address.Scheme) ? address : null;
+
+    #endregion
+
+    #region Line Breaks
+
+    // A native text run draws HTML's formatting newline, so emit only the space or break the reader should see.
+    private sealed class ProseBreakRenderer : HtmlObjectRenderer<LineBreakInline>
+    {
+        protected override void Write(HtmlRenderer renderer, LineBreakInline lineBreak) =>
+            renderer.Write(lineBreak.IsHard && renderer.EnableHtmlForInline ? "<br />" : " ");
+    }
 
     #endregion
 }

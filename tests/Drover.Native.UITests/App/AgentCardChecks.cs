@@ -23,6 +23,7 @@ internal sealed partial class ScreenChecks
     {
         await TheBotShowsItsCards();
         await A_board_draws_two_figures_a_row_at_360();
+        await Board_states_keep_their_rows();
         await A_board_row_link_shows_its_host_and_opens_outside_the_app();
         await A_card_table_sorts_by_keyboard();
         await A_long_table_is_drawn_through_the_list_window();
@@ -33,6 +34,34 @@ internal sealed partial class ScreenChecks
         if (requiredWidths is not [0])
         {
             await AtWidth(PhoneWidth);
+        }
+    }
+
+    private async Task Board_states_keep_their_rows()
+    {
+        foreach (var width in requiredWidths)
+        {
+            await AtWidth(width);
+            var board = await Shown("CardBoard");
+            var states = await Shown("CardBoardStates") as Panel
+                ?? throw new CheckFailedException("the board state rows are missing");
+            var rows = states.Children.OfType<FrameworkElement>().ToArray();
+            Require(rows.Length == 3, $"the board shows {rows.Length} state rows");
+
+            var bottom = DrawnBounds(states).Top;
+            foreach (var row in rows)
+            {
+                var words = Descendants(row).OfType<TextBlock>().Select(DrawnBounds).ToArray();
+                Require(words.Length == 2, "a board state needs its label and status");
+                Require(Math.Abs(words[0].Top - words[1].Top) < 2, "the status needs to line up with its label");
+                Require(words.All(word => word.Top >= bottom - 1), "a board state overlaps the previous row");
+                bottom = words.Max(word => word.Bottom);
+            }
+
+            Require(bottom <= board.ActualHeight, "a board state extends below the board");
+
+            Windows.Foundation.Rect DrawnBounds(FrameworkElement element) =>
+                element.TransformToVisual(board).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
         }
     }
 

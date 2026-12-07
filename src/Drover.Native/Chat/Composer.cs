@@ -273,10 +273,11 @@ public sealed class Composer : Grid
 
     private void BuildField()
     {
-        var size = Tokens.Number(Targets.IsCoarse ? "DvText16" : "DvText14");
+        var size = Tokens.Number("DvText14");
         var line = size * Tokens.Number("DvLeadingText");
         var block = Tokens.Number("DvSpace2");
-        var inside = new Thickness(Tokens.Number("DvSpace3"), block, Tokens.Number("DvSpace3"), block);
+        var inline = Tokens.Number(Targets.IsCoarse ? "DvSpace2" : "DvSpace3");
+        var inside = new Thickness(inline, block, inline, block);
 
         field.Padding = inside;
         field.FontFamily = Tokens.FontUi;
