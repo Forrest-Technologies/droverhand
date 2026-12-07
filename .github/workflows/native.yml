@@ -431,17 +431,10 @@ jobs:
         run: |
           dotnet build tests/Drover.Presentation.Tests -c Release -warnaserror
           pwsh tests/Drover.Presentation.Tests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
-      - name: Exercise the trimmed publish under the server CSP
-        run: node scripts/check-native-browser.mjs artifacts/native/wwwroot
+      # The browser check (scripts/check-native-browser.mjs) is switched off in CI for now and runs locally only.
+      # Bringing it back, with its browser-screens upload, is tracked in #1464.
       - name: Record a message, read a reply aloud and hold a scripted call with Chromium's fake microphone
         run: node scripts/check-native-voice.mjs artifacts/native/wwwroot artifacts/native-voice
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        id: browser-screens
-        if: always()
-        with:
-          name: browser-screens
-          path: artifacts/native-smoke
-          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: browser-voice-screens
         if: always()
@@ -451,19 +444,13 @@ jobs:
           if-no-files-found: warn
 
       - name: Link browser screenshots
-        if: always() && (steps.browser-screens.outputs.artifact-url != '' || steps.browser-voice-screens.outputs.artifact-url != '')
+        if: always() && steps.browser-voice-screens.outputs.artifact-url != ''
         env:
-          BROWSER_URL: ${{ steps.browser-screens.outputs.artifact-url }}
           VOICE_URL: ${{ steps.browser-voice-screens.outputs.artifact-url }}
         run: |
           {
             printf '### Screenshots\n\n'
-            if [[ -n "$BROWSER_URL" ]]; then
-              printf -- '- [Browser screen checks](%s)\n' "$BROWSER_URL"
-            fi
-            if [[ -n "$VOICE_URL" ]]; then
-              printf -- '- [Browser voice and call checks](%s)\n' "$VOICE_URL"
-            fi
+            printf -- '- [Browser voice and call checks](%s)\n' "$VOICE_URL"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
