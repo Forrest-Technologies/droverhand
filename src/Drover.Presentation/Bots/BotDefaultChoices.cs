@@ -69,8 +69,7 @@ public static class BotDefaultChoices
             && (draft.SandboxPolicy == "none" || (draft.Network == defaults.SandboxNetwork && draft.Desktop == defaults.SandboxDesktop)),
         _ => draft.MaxSteps == Text(defaults.MaxSteps)
             && draft.MaxTokens == Text(defaults.MaxTokens)
-            && draft.MaxDelegations == Text(defaults.MaxDelegations)
-            && !draft.UnlimitedTokens,
+            && draft.MaxDelegations == Text(defaults.MaxDelegations),
     };
 
     /// <summary>Puts the space's default for <paramref name="setting"/> into the draft. The rest of the draft is kept.</summary>
@@ -100,8 +99,6 @@ public static class BotDefaultChoices
                 draft.MaxSteps = Text(defaults.MaxSteps);
                 draft.MaxTokens = Text(defaults.MaxTokens);
                 draft.MaxDelegations = Text(defaults.MaxDelegations);
-                draft.UnlimitedTokens = false;
-                draft.UncappedUsageAcknowledged = false;
                 break;
         }
     }

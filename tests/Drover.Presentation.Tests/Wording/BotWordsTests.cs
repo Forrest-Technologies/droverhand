@@ -47,17 +47,13 @@ public sealed class BotWordsTests
     }
 
     [Fact]
-    public void Removing_the_token_budget_requires_explicit_acknowledgment()
+    public void A_space_that_sets_no_limits_is_summarized_as_no_limit()
     {
-        var draft = new BotDraft { MaxTokens = "9000", UnlimitedTokens = true };
-        draft.FindProblem().Should().Contain("API spending risk");
-        draft.ToRequest().RunLimits!.UncappedUsageAcknowledged.Should().BeFalse();
+        var space = new BotRunLimitOptions(null, BotRunLimitOptions.NoLimit, BotRunLimitOptions.NoLimit);
 
-        draft.UncappedUsageAcknowledged = true;
-        draft.FindProblem().Should().BeNull();
-        draft.ToRequest().RunLimits.Should().Be(new RunLimitsBody(null, null, null, true));
-        draft.UnlimitedTokens = false;
-        draft.ToRequest().RunLimits.Should().Be(new RunLimitsBody(null, 9000, null));
+        BotSummaries.Limits(new BotDraft(), space).Should().Be("No limit");
+        new BotDraft().ToRequest().RunLimits.Should().Be(new RunLimitsBody(null, null, null), "an empty token field leaves the limit to the space, which sets none");
+        new BotDraft { MaxTokens = "9000" }.ToRequest().RunLimits.Should().Be(new RunLimitsBody(null, 9000, null));
     }
 
     [Fact]

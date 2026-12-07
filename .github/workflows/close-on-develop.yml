@@ -1,0 +1,71 @@
+# Closes the issues a merged pull request names. GitHub closes an issue from
+# "Closes #n" only when the pull request merges into the default branch, and work
+# here merges into develop first. This workflow reads the pull request body
+# through the API. It checks out nothing and runs no code from the pull request.
+name: close-on-develop
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [develop]
+
+permissions: {}
+
+concurrency:
+  group: close-on-develop-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  close:
+    name: Close delivered issues
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # close issues and comment on them
+      pull-requests: read # read the pull request body
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Close issues named by Closes, and report what is left for Part of
+        shell: bash
+        run: |
+          set -euo pipefail
+          body="$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.body // ""' | perl -0pe 's/<!--.*?-->//gs')"
+
+          issue_state() {
+            gh api "repos/${GH_REPO}/issues/$1" --jq 'if .pull_request then "pull_request" else .state end' 2>/dev/null || echo missing
+          }
+
+          # Closes #n: close the issue as completed, once.
+          for number in $(printf '%s\n' "$body" | grep -iEo '^[[:space:]]*closes[[:space:]]+#[0-9]+' | grep -Eo '[0-9]+' | sort -un); do
+            if [ "$(issue_state "$number")" != "open" ]; then
+              echo "#${number} is not an open issue; leaving it alone."
+              continue
+            fi
+            gh issue close "$number" --reason completed --comment "Delivered by #${PR_NUMBER} into \`develop\`."
+          done
+
+          # Part of #n: leave the issue open and copy the unmet criteria.
+          printf '%s\n' "$body" | awk '
+            function flush() { if (issue != "" && list != "") print issue "\t" list; issue = ""; list = ""; collecting = 0 }
+            match(tolower($0), /^[ \t]*part of[ \t]+#[0-9]+/) {
+              flush()
+              s = substr($0, RSTART, RLENGTH); sub(/^[^#]*#/, "", s); issue = s; collecting = 1; next
+            }
+            collecting && /^[ \t]*([-*]|[0-9]+\.)[ \t]+/ { list = list (list == "" ? "" : "\001") $0; next }
+            collecting && /^[ \t]*$/ && list == "" { next }
+            { flush() }
+            END { flush() }
+          ' | while IFS="$(printf '\t')" read -r number list; do
+            if [ "$(issue_state "$number")" != "open" ]; then
+              echo "#${number} is not an open issue; leaving it alone."
+              continue
+            fi
+            {
+              printf '%s\n\n' "What is left after #${PR_NUMBER}, which merged into \`develop\`:"
+              printf '%s\n' "$list" | tr '\001' '\n'
+            } | gh issue comment "$number" --body-file -
+          done
