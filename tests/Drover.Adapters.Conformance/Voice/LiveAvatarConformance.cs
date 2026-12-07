@@ -24,7 +24,7 @@ public abstract class LiveAvatarConformance
         var reading = frames.MoveNextAsync().AsTask();
         await Task.WhenAll(reading, subject.ProduceFrame(token));
         (await reading).Should().BeTrue();
-        frames.Current.Take(3).Should().Equal(255, 216, 255);
+        frames.Current.Jpeg.Take(3).Should().Equal(255, 216, 255);
     }
 
     #endregion

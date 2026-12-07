@@ -62,7 +62,13 @@ public static class VoiceCallEndpoint
         }
 
         var access = context.GetSpaceAccess();
-        var prepared = await voice.PrepareCall(access.SpaceId, access.UserId, threadId, context.RequestAborted);
+        var videoAtStart = context.Request.Query["avatar"] == "1";
+        var prepared = await voice.PrepareCall(
+            access.SpaceId,
+            access.UserId,
+            threadId,
+            videoAtStart,
+            context.RequestAborted);
 
         if (prepared.Value is not { } plan)
         {
@@ -97,7 +103,7 @@ public static class VoiceCallEndpoint
             var videoLimits = SelectAvatarVideoLimits(context.Request.Query["video"].ToString());
             call.UseAvatar(
                 () => avatars.ForCall(plan, avatarLog, videoLimits),
-                startOn: context.Request.Query["avatar"] == "1");
+                startOn: videoAtStart);
 
             await call.Run(lifetime.ApplicationStopping, ending.Token);
         }

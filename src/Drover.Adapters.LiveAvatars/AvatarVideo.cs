@@ -28,7 +28,7 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null)
 
     #region Public Methods
 
-    public async IAsyncEnumerable<byte[]> Read(
+    public async IAsyncEnumerable<LiveAvatarFrame> Read(
         PeerConnection peer, ILogger logger, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var waitingForKeyFrame = true;
@@ -37,11 +37,11 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null)
         long? lastRequest = null;
         await foreach (var frame in peer.ReceiveVideoAsync(cancellationToken))
         {
-            byte[]? jpeg = null;
+            LiveAvatarFrame? picture = null;
             try
             {
                 // Decode even before an IDR so the decoder can retain separately transmitted parameter sets.
-                jpeg = Decode(frame, out var damaged, show: !waitingForKeyFrame || frame.IsKeyFrame);
+                picture = DecodeFrame(frame, out var damaged, show: !waitingForKeyFrame || frame.IsKeyFrame);
                 waitingForKeyFrame = damaged || (waitingForKeyFrame && !frame.IsKeyFrame);
             }
             catch (Exception error) when (error is InvalidDataException or EndOfStreamException)
@@ -71,15 +71,20 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null)
                 }
             }
 
-            if (jpeg is not null)
+            if (picture is not null)
             {
                 loggedDecodeFailure = false;
-                yield return jpeg;
+                yield return picture;
             }
         }
     }
 
     internal byte[]? Decode(EncodedVideoFrame packet, out bool damaged, bool show = true)
+    {
+        return DecodeFrame(packet, out damaged, show)?.Jpeg;
+    }
+
+    internal LiveAvatarFrame? DecodeFrame(EncodedVideoFrame packet, out bool damaged, bool show = true)
     {
         if (packet.Codec is not VideoCodec.H264)
         {
@@ -87,7 +92,7 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null)
         }
 
         damaged = false;
-        byte[]? latest = null;
+        LiveAvatarFrame? latest = null;
         foreach (var frame in decoder.Decode(packet.Payload, packet.Timestamp))
         {
             using (frame)
@@ -102,7 +107,7 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null)
                 var minFrameTicks = (uint)(RtpTicksPerSecond / limits.FramesPerSecond);
                 if (show && (lastFrame is not { } last || unchecked(timestamp - last) >= minFrameTicks))
                 {
-                    latest = Encode(frame);
+                    latest = new(Encode(frame), timestamp);
                     lastFrame = timestamp;
                 }
             }

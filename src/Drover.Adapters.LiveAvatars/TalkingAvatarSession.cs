@@ -93,12 +93,12 @@ internal sealed class TalkingAvatarSession(
 
     public Task Interrupt(CancellationToken cancellationToken) => Send(new { type = "clear" }, cancellationToken);
 
-    public async IAsyncEnumerable<byte[]> Video([EnumeratorCancellation] CancellationToken cancellationToken)
+    public async IAsyncEnumerable<LiveAvatarFrame> Video([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var receiving = CancellationTokenSource.CreateLinkedTokenSource(ended.Token, cancellationToken);
-        await foreach (var jpeg in new AvatarVideo(videoLimits).Read(peer, logger, receiving.Token))
+        await foreach (var frame in new AvatarVideo(videoLimits).Read(peer, logger, receiving.Token))
         {
-            yield return jpeg;
+            yield return frame;
         }
     }
 

@@ -34,6 +34,22 @@ public sealed class AvatarVideoTests
     }
 
     [Fact]
+    public void An_avatar_picture_carries_its_decoded_90_kHz_presentation_timestamp()
+    {
+        var accessUnit = Convert.FromBase64String(
+            "AAAAAWdCwArZCWwEQAAAAwBAAAAHo8SJkgAAAAFoy4PLIAAAAWWIhAS8RigACovHAAEo2OAAL60nXXg=");
+        var avatar = new AvatarVideo();
+
+        var picture = avatar.DecodeFrame(
+            new EncodedVideoFrame(VideoCodec.H264, 1, 12_345, 1, 1, true, accessUnit), out var damaged);
+
+        damaged.Should().BeFalse();
+        picture.Should().NotBeNull();
+        picture!.RtpTimestamp.Should().Be(12_345);
+        picture.Jpeg.Take(3).Should().Equal(255, 216, 255);
+    }
+
+    [Fact]
     public void A_damaged_picture_is_hidden_and_the_next_clean_keyframe_can_be_shown()
     {
         var accessUnit = Convert.FromBase64String(

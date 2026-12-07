@@ -351,12 +351,13 @@ Each provider uses a separate encrypted space credential and only the bot's spee
 call receives JPEG frames through the existing call socket in the browser, on desktop, and on mobile. It fits the
 picture to the available width and keeps the source aspect ratio. Phones and narrow browser windows receive frames
 up to 360 pixels on the long edge and 15 frames per second. The usual limits are 720 pixels and 25 frames per
-second. The sender drops an aging or replaced picture, and skips pictures while call audio is waiting. The call stays connecting and
-leaves the microphone off until the first usable picture arrives or avatar setup falls back to voice and the
-bot's usual look. The server requests a keyframe when video starts without one or when decoding fails, keeping
-the last usable picture on screen during recovery. After four seconds without a picture, the call keeps its voice
-and shows the bot's usual look. When the stream is still open, the next picture restores live video. With reduced
-motion the client requests voice only.
+second. The sender drops aging or replaced pictures and prioritizes audio, allowing a fresh picture through
+during sustained backlog every two seconds. The avatar receives speech after the call socket has sent it. Frames
+with a speech position wait briefly for the device's audio playback to reach that position. The call stays
+connecting and leaves the microphone off until the first usable picture arrives or avatar setup falls back to
+voice and the bot's usual look. The server requests a keyframe when decoding needs one. After four seconds
+without a picture, the call keeps its voice and shows the bot's usual look. A source stall keeps the live stream
+open so the next picture restores video. With reduced motion the client requests voice only.
 
 Sprite-sheet rendering, animation jobs, and their editor controls are retired. Their implementation and stored
 sheets are retained. The legacy upload, start, view-job, and accept operations return HTTP 410. Explicit

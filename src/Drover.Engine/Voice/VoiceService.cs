@@ -562,7 +562,19 @@ public sealed class VoiceService(
     /// conversation can take a call now, the bot's instructions, the last messages as context, the live model, its
     /// key and the space's rule. Nothing is opened yet.
     /// </summary>
-    public Task<VoiceOutcome<CallPlan>> PrepareCall(Guid spaceId, Guid userId, Guid threadId, CancellationToken cancellationToken) =>
+    public Task<VoiceOutcome<CallPlan>> PrepareCall(
+        Guid spaceId,
+        Guid userId,
+        Guid threadId,
+        CancellationToken cancellationToken) =>
+        PrepareCall(spaceId, userId, threadId, liveAvatar: false, cancellationToken);
+
+    public Task<VoiceOutcome<CallPlan>> PrepareCall(
+        Guid spaceId,
+        Guid userId,
+        Guid threadId,
+        bool liveAvatar,
+        CancellationToken cancellationToken) =>
         scopes.For(spaceId, userId).Transact(
             async services =>
             {
@@ -639,7 +651,7 @@ public sealed class VoiceService(
                     : null;
                 var history = await services.GetRequiredService<MessageRepository>()
                     .ListLatestMessages(threadId, CallHistoryMessages, cancellationToken, conversationOnly: true);
-                var offersLiveFace = Rules.AllowLiveAvatars
+                var offersLiveFace = liveAvatar && Rules.AllowLiveAvatars
                     && bot.Avatar is { SimliFaceId: not null } or { TalkingAvatarId: not null };
                 return new VoiceOutcome<CallPlan>(
                     new CallPlan

@@ -35,6 +35,8 @@ public static class VoiceCallMessages
 
     public const string AvatarFrame = "avatar_frame";
 
+    public const string AvatarStalled = "avatar_stalled";
+
     public const string AvatarUnavailable = "avatar_unavailable";
 
     public const string Failed = "failed";
@@ -95,6 +97,13 @@ public sealed record VoiceCallFrame(string Type)
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public byte[]? Jpeg { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AvatarAudioMs { get; init; }
+
+    /// <summary>The socket's one-based binary audio frame number where this answer began.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? AvatarAnswer { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Message { get; init; }
