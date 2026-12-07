@@ -34,6 +34,30 @@ public sealed class RoutineRowViewModelTests
     }
 
     [Fact]
+    public void A_call_routine_reads_as_its_trigger_counts_todays_calls_and_says_why_one_was_refused()
+    {
+        var today = new DateOnly(2026, 1, 5);
+        var refused = new RoutineLastRun(start, RoutineOutcome.DidNotRun, "a call was refused because more calls came in one hour than this server takes", null);
+        var routine = new RoutineItem(Guid.NewGuid(), "Read it.", string.Empty, string.Empty, true, null, refused)
+        {
+            Calls = new RoutineCallCounts("/api/calls/key", today, 12, 2),
+        };
+        var row = new RoutineRowViewModel { Routine = routine, BotName = "Sample bot", Address = "https://drover.example/api/calls/key", Today = today };
+
+        row.Sentence.Should().Be("When called from another system");
+        row.Cron.Should().BeNull();
+        row.Next.Should().Be("Runs each time its address is called");
+        row.CallCounts.Should().Be("12 calls today, 2 refused");
+        row.Last.Should().StartWith("Did not run").And.Contain("more calls came in one hour");
+
+        row.Today = today.AddDays(1);
+        row.CallCounts.Should().BeNull("the counts are for one day");
+        row.Routine = routine with { Calls = new RoutineCallCounts("/api/calls/key", today, 1, 0) };
+        row.Today = today;
+        row.CallCounts.Should().Be("1 call today");
+    }
+
+    [Fact]
     public void Choosing_when_shows_only_that_choices_fields_and_reads_the_schedule_back()
     {
         var when = RoutineWhen.Start;

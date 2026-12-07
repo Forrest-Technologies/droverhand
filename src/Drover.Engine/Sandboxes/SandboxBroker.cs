@@ -1758,8 +1758,21 @@ public sealed class SandboxBroker(
 
                 fresh.Provider = provider.Kind;
                 fresh.ProviderSandboxId = created.ProviderSandboxId;
-                fresh.State = SandboxState.Running;
                 fresh.ExpiresAt = keptFrom + keepFor;
+
+                // A row taken out of use while the provider made the sandbox (its bot stopped owning it, was removed,
+                // or changed its screen) stays out of use: it keeps the provider's id and token so the sweep can pause
+                // and destroy what was made, and this use carries on in it as any use already under way does. One the
+                // sweep cleared as a creation left behind is retired again, due now, for the same reason.
+                if (fresh.State is SandboxState.Creating)
+                {
+                    fresh.State = SandboxState.Running;
+                }
+                else if (fresh.State is SandboxState.Destroyed)
+                {
+                    fresh.State = SandboxState.Retiring;
+                    fresh.RetireAfter = time.GetUtcNow();
+                }
 
                 // A row this call did not insert may be the remnant of a crashed attempt whose provider sandbox this
                 // call's idempotency key returned, with rules nobody here knows. The rules stay unknown and the next

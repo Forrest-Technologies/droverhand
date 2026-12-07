@@ -40,6 +40,7 @@ public static class BotEditorEndpoints
             .WithSummary("Checks a time as saving a schedule would: the sentence it would be refused with, or its next times.");
         bot.MapPut("/schedules/{scheduleId:guid}", UpdateSchedule).WithName("UpdateBotSchedule");
         bot.MapDelete("/schedules/{scheduleId:guid}", RemoveSchedule).WithName("RemoveBotSchedule");
+        bot.MapRoutineCallRoutes();
         bot.MapGet("/rules", ListRules).WithName("ListBotRules");
         bot.MapPost("/rules", CreateRule).WithName("CreateBotRule");
         bot.MapPut("/rules/{ruleId:guid}", UpdateRule).WithName("UpdateBotRule");
@@ -261,6 +262,7 @@ public static class BotEditorEndpoints
     {
         var access = context.GetSpaceAccess();
         var change = await schedules.Create(botId, body.ToEdit(), access.UserId, context.RequestAborted);
+        ScheduleEndpoints.NoStoreWhenSecret(context, change);
 
         if (change.Problem is { } problem)
         {
@@ -268,7 +270,7 @@ public static class BotEditorEndpoints
         }
 
         return change.Schedule is { } schedule
-            ? TypedResults.Created($"/api/spaces/{access.SpaceId}/bots/{botId}/schedules/{schedule.Id}", schedule.ToResponse())
+            ? TypedResults.Created($"/api/spaces/{access.SpaceId}/bots/{botId}/schedules/{schedule.Id}", change.ToResponse())
             : TypedResults.NotFound();
     }
 
@@ -280,6 +282,7 @@ public static class BotEditorEndpoints
         ScheduleService schedules)
     {
         var change = await schedules.Update(botId, scheduleId, body.ToEdit(), context.GetSpaceAccess().UserId, context.RequestAborted);
+        ScheduleEndpoints.NoStoreWhenSecret(context, change);
 
         if (change.Problem is { } problem)
         {

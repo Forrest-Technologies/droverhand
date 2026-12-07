@@ -28,6 +28,12 @@ public sealed class ContractsCarryNoSecretsTests
         // finishes nothing without the device code, which the server holds and never sends (#526 layer 5). This one
         // property only: every other "code" in a contract is still refused.
         (typeof(Drover.Contracts.Models.ModelSignInStarted), nameof(Drover.Contracts.Models.ModelSignInStarted.Code)),
+
+        // A routine started by a call has a secret the server makes, and the person who made it must copy it once to
+        // give it to the other system (#159). It is set only in the answer to the save or the replacement that made
+        // it, sent with Cache-Control: no-store, never listed again, and the server keeps only its hash. The record
+        // prints its name only. This one property only.
+        (typeof(Drover.Contracts.Bots.BotScheduleResponse), nameof(Drover.Contracts.Bots.BotScheduleResponse.CallSecret)),
     ];
 
     #endregion
@@ -119,6 +125,20 @@ public sealed class ContractsCarryNoSecretsTests
     }
 
     [Fact]
+    public void The_only_secret_a_response_may_carry_is_a_call_routines_new_secret_and_it_is_never_printed()
+    {
+        var made = new Drover.Contracts.Bots.BotScheduleResponse(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), string.Empty, string.Empty, "Read it.", "same_thread", false, null)
+        {
+            CallSecret = "a-call-secret-value",
+        };
+
+        ReachableProperties(typeof(Drover.Contracts.Bots.BotScheduleResponse)).Should().BeEmpty();
+        made.ToString().Should().NotContain("a-call-secret-value");
+        ReachableProperties(typeof(HoldsASecret)).Should().ContainSingle("the exception is for the routine's answer only").Which.Should().Be("HoldsASecret.CallSecret");
+    }
+
+    [Fact]
     public void The_only_code_a_contract_may_carry_is_the_user_code_a_sign_in_shows()
     {
         ReachableProperties(typeof(Drover.Contracts.Models.ModelSignInStarted)).Should().BeEmpty();
@@ -204,6 +224,8 @@ public sealed class ContractsCarryNoSecretsTests
     private sealed record HoldsAValue(string Value);
 
     private sealed record HoldsACode(string Code);
+
+    private sealed record HoldsASecret(string CallSecret);
 
     private sealed record WrapsALeak(List<LeakyResponse> Inner);
 

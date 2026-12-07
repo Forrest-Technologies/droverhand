@@ -1,8 +1,10 @@
 namespace Drover.Domain.Bots;
 
 /// <summary>
-/// A prompt a bot is sent on a cron schedule, for its owner. The scheduler sends it when <see cref="NextRunAt"/> has
-/// passed, as an ordinary message that starts an ordinary run, and records what happened in the <c>Last</c> members.
+/// A prompt a bot is sent for its owner: on a cron schedule, or when another system calls the routine's address
+/// (<see cref="Trigger"/>). The scheduler sends a time routine when <see cref="NextRunAt"/> has passed, as an ordinary
+/// message that starts an ordinary run, and records what happened in the <c>Last</c> members. A call routine has no
+/// cron and no time zone (both are empty) and is never due: a call with the right secret sends it.
 /// </summary>
 public sealed class BotSchedule : ISpaceOwned
 {
@@ -16,6 +18,9 @@ public sealed class BotSchedule : ISpaceOwned
 
     public Guid OwnerUserId { get; set; }
 
+    public ScheduleTrigger Trigger { get; set; } = ScheduleTrigger.Time;
+
+    /// <summary>Empty for a call routine, which has no time.</summary>
     public required string Cron { get; set; }
 
     public required string TimeZone { get; set; }
@@ -41,6 +46,33 @@ public sealed class BotSchedule : ISpaceOwned
 
     /// <summary>How many times sending the schedule's current due time has failed. Zero once a due time is handled.</summary>
     public int FailedAttempts { get; set; }
+
+    /// <summary>
+    /// The last part of a call routine's address, <c>/api/calls/{key}</c>. Random and unique across the server. It is
+    /// not the secret: knowing it alone starts nothing. Null on a time routine.
+    /// </summary>
+    public string? CallKey { get; set; }
+
+    /// <summary>
+    /// The SHA-256 of a call routine's secret. The secret itself is shown once when it is made and never stored. Never
+    /// read by a bot, put in a response, a log, or a run event.
+    /// </summary>
+    public byte[]? CallSecretHash { get; set; }
+
+    /// <summary>The day, in UTC, that <see cref="CallsToday"/> and <see cref="CallsRefusedToday"/> count.</summary>
+    public DateOnly? CallsDay { get; set; }
+
+    /// <summary>How many calls reached the routine's address on <see cref="CallsDay"/>, refused ones included.</summary>
+    public int CallsToday { get; set; }
+
+    /// <summary>How many of <see cref="CallsToday"/> were refused.</summary>
+    public int CallsRefusedToday { get; set; }
+
+    /// <summary>When the hour that <see cref="CallsThisHour"/> counts began.</summary>
+    public DateTimeOffset? CallHourStartedAt { get; set; }
+
+    /// <summary>How many calls started the routine in the hour that began at <see cref="CallHourStartedAt"/>.</summary>
+    public int CallsThisHour { get; set; }
 
     #endregion
 }

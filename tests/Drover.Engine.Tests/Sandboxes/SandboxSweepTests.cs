@@ -85,6 +85,260 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
 
     #endregion
 
+    #region Changing A Bot's Policy
+
+    [Fact]
+    public async Task A_bot_set_to_no_sandbox_has_its_sandbox_retired_paused_and_destroyed_after_its_retention()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, world.BotId), null, "/home/user/notes.txt", "keep me", RunWorld.Token);
+        var made = await ReadSandbox(world, world.BotId);
+
+        var saved = await SetPolicy(world, world.BotId, SandboxPolicy.None);
+        var retired = await ReadSandbox(world, world.BotId);
+        var now = await Sweep(world, provider, TimeSpan.Zero);
+        var paused = await ReadSandbox(world, world.BotId);
+        var whenDue = await Sweep(world, provider, retention + TimeSpan.FromMinutes(1));
+        var destroyed = await ReadSandbox(world, world.BotId);
+
+        saved.Problem.Should().BeNull();
+        retired.Id.Should().Be(made.Id);
+        retired.State.Should().Be(SandboxState.Retiring, "a bot with no sandbox no longer owns the one it had");
+        retired.RetireAfter.Should().BeCloseTo(DateTimeOffset.UtcNow + retention, TimeSpan.FromMinutes(1), "kept for the retention period");
+        now.Should().Be(1);
+        paused.State.Should().Be(SandboxState.Retiring, "a person can still recover its files");
+        provider.Pauses.Should().ContainSingle().Which.SharingGroupId.Should().Be(world.BotId);
+        whenDue.Should().Be(1);
+        provider.Only().State.Should().Be(ProviderSandboxState.Gone);
+        destroyed.State.Should().Be(SandboxState.Destroyed);
+        destroyed.AccessSecretId.Should().BeNull();
+        (await world.Read(db => db.Secrets.AnyAsync(secret => secret.Id == made.AccessSecretId, RunWorld.Token))).Should().BeFalse("its token is deleted");
+        (await Retired(world, "bot.updated", world.BotId)).Should().Equal(world.BotId);
+    }
+
+    [Fact]
+    public async Task A_parent_that_starts_sharing_with_its_subtree_retires_the_sandboxes_of_the_bots_beneath_it()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var first = await AddChild(world, "first", world.BotId, SandboxPolicy.Private);
+        var second = await AddChild(world, "second", world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        foreach (var bot in new[] { world.BotId, first, second })
+        {
+            await broker.WriteFile(Call(world, bot), null, "/w/own.txt", bot.ToString(), RunWorld.Token);
+        }
+
+        var parentsBefore = await ReadSandbox(world, world.BotId);
+        var saved = await SetPolicy(world, world.BotId, SandboxPolicy.Subtree);
+        await broker.WriteFile(Call(world, first), null, "/w/from-first.txt", "shared now", RunWorld.Token);
+        var fromTheParent = await broker.ReadFile(Call(world, world.BotId), null, "/w/from-first.txt", RunWorld.Token);
+
+        saved.Problem.Should().BeNull();
+        (await ReadSandbox(world, first)).State.Should().Be(SandboxState.Retiring);
+        (await ReadSandbox(world, second)).State.Should().Be(SandboxState.Retiring);
+        (await ReadSandbox(world, world.BotId)).Should().Match<Sandbox>(
+            sandbox => sandbox.Id == parentsBefore.Id && sandbox.State == SandboxState.Running, "the parent still owns its own");
+        fromTheParent.Content.Should().Be("shared now", "a child's next command runs in the parent's sandbox");
+        (await world.Read(db => db.Sandboxes.CountAsync(sandbox => sandbox.OwnerBotId == first, RunWorld.Token))).Should().Be(1, "the child made no new one");
+        (await Retired(world, "bot.updated", world.BotId)).Should().BeEquivalentTo([first, second]);
+    }
+
+    [Fact]
+    public async Task A_subtree_owner_set_to_private_keeps_its_sandbox()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Subtree);
+        var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, child), null, "/w/shared.txt", "ours", RunWorld.Token);
+        var before = await ReadSandbox(world, world.BotId);
+
+        var saved = await SetPolicy(world, world.BotId, SandboxPolicy.Private);
+
+        saved.Problem.Should().BeNull();
+        (await ReadSandbox(world, world.BotId)).Should().Match<Sandbox>(sandbox => sandbox.Id == before.Id && sandbox.State == SandboxState.Running);
+        (await world.Read(db => db.Sandboxes.CountAsync(sandbox => sandbox.State == SandboxState.Retiring, RunWorld.Token))).Should().Be(0, "nothing is retired");
+        (await Retired(world, "bot.updated", world.BotId)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_subtree_owner_set_to_no_sandbox_has_its_sandbox_retired()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Subtree);
+        var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, child), null, "/w/shared.txt", "ours", RunWorld.Token);
+
+        var saved = await SetPolicy(world, world.BotId, SandboxPolicy.None);
+
+        saved.Problem.Should().BeNull();
+        (await ReadSandbox(world, world.BotId)).State.Should().Be(SandboxState.Retiring);
+        (await world.Read(db => db.Sandboxes.AnyAsync(sandbox => sandbox.OwnerBotId == child, RunWorld.Token))).Should().BeFalse(
+            "the child gets a sandbox of its own only when it next uses one");
+        (await Retired(world, "bot.updated", world.BotId)).Should().Equal(world.BotId);
+    }
+
+    [Fact]
+    public async Task A_private_bot_set_to_share_by_name_keeps_its_sandbox()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, world.BotId), null, "/w/own.txt", "mine", RunWorld.Token);
+
+        var saved = await SetPolicy(world, world.BotId, SandboxPolicy.Named);
+
+        saved.Problem.Should().BeNull();
+        (await ReadSandbox(world, world.BotId)).State.Should().Be(SandboxState.Running);
+        (await Retired(world, "bot.updated", world.BotId)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_save_with_no_policy_change_retires_nothing_and_does_not_wait_for_the_tree()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, world.BotId), null, "/w/own.txt", "mine", RunWorld.Token);
+        var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = world.Transact(async services =>
+        {
+            await services.GetRequiredService<BotRepository>().LockTree(RunWorld.Token);
+            locked.TrySetResult();
+            await release.Task.WaitAsync(RunWorld.Token);
+            return true;
+        });
+        await locked.Task.WaitAsync(RunWorld.Token);
+
+        BotChange same;
+        Task<BotChange> changing;
+        bool changeWaited;
+
+        try
+        {
+            same = await SetPolicy(world, world.BotId, SandboxPolicy.Private).WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+            changing = SetPolicy(world, world.BotId, SandboxPolicy.None);
+            changeWaited = await Task.WhenAny(changing, Task.Delay(TimeSpan.FromMilliseconds(500), RunWorld.Token)) != changing;
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await holder;
+        var changed = await changing;
+
+        same.Problem.Should().BeNull();
+        changeWaited.Should().BeTrue("a policy change takes the tree lock, so the save with none did not");
+        changed.Problem.Should().BeNull();
+        (await Retired(world, "bot.updated", world.BotId)).Should().Equal(world.BotId);
+        (await world.Read(db => db.AuditLog.CountAsync(entry => entry.Action == "bot.updated", RunWorld.Token))).Should().Be(1,
+            "the save with no change wrote no audit row, and the one that changed the policy did");
+    }
+
+    [Fact]
+    public async Task A_sandbox_retired_while_the_provider_makes_it_stays_retiring_and_the_sweep_pauses_and_destroys_it()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        provider.BeforeCreate = async (_, _) =>
+        {
+            provider.BeforeCreate = null;
+            (await SetPolicy(world, world.BotId, SandboxPolicy.None)).Problem.Should().BeNull();
+        };
+
+        await broker.WriteFile(Call(world, world.BotId), null, "/w/own.txt", "made", RunWorld.Token);
+        var made = await ReadSandbox(world, world.BotId);
+        var now = await Sweep(world, provider, TimeSpan.Zero);
+        var whenDue = await Sweep(world, provider, retention + TimeSpan.FromMinutes(1));
+        var destroyed = await ReadSandbox(world, world.BotId);
+
+        made.State.Should().Be(SandboxState.Retiring, "the bot stopped owning it while it was being made");
+        made.ProviderSandboxId.Should().Be(provider.Only().Id, "the row keeps what the provider made, so the sweep can reach it");
+        made.AccessSecretId.Should().NotBeNull();
+        now.Should().Be(1);
+        provider.Pauses.Should().ContainSingle();
+        whenDue.Should().Be(1);
+        provider.Only().State.Should().Be(ProviderSandboxState.Gone);
+        destroyed.State.Should().Be(SandboxState.Destroyed);
+        (await Retired(world, "bot.updated", world.BotId)).Should().Equal(world.BotId);
+    }
+
+    [Fact]
+    public async Task A_save_that_changes_the_screen_and_the_policy_waits_for_the_tree_before_it_locks_the_sandbox()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, world.BotId), null, "/w/own.txt", "mine", RunWorld.Token);
+        var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // A change to the tree that takes the tree lock first and then retires the bot's sandbox, in the order Remove does.
+        var remover = world.Transact(async services =>
+        {
+            await services.GetRequiredService<BotRepository>().LockTree(RunWorld.Token);
+            locked.TrySetResult();
+            await go.Task.WaitAsync(RunWorld.Token);
+            return await services.GetRequiredService<SandboxRepository>().RetireLiveForOwner(world.BotId, DateTimeOffset.UtcNow, RunWorld.Token);
+        });
+        await locked.Task.WaitAsync(RunWorld.Token);
+        var saving = SetPolicy(world, world.BotId, SandboxPolicy.None, desktop: true);
+        await Task.Delay(TimeSpan.FromMilliseconds(500), RunWorld.Token);
+        go.TrySetResult();
+
+        var retiredByTheRemover = await remover.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        var saved = await saving.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        retiredByTheRemover.Should().BeTrue("the save held no lock on the sandbox while it waited for the tree");
+        saved.Problem.Should().BeNull();
+        (await ReadSandbox(world, world.BotId)).State.Should().Be(SandboxState.Retiring);
+    }
+
+    [Fact]
+    public async Task A_bot_moved_beneath_a_subtree_share_has_its_sandbox_and_its_branchs_retired()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Subtree);
+        var mover = await AddBot(world, "mover", null, SandboxPolicy.Private);
+        var beneath = await AddChild(world, "beneath", mover, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        foreach (var bot in new[] { world.BotId, mover, beneath })
+        {
+            await broker.WriteFile(Call(world, bot), null, "/w/own.txt", bot.ToString(), RunWorld.Token);
+        }
+
+        var moved = await world.Transact(services =>
+            services.GetRequiredService<BotService>().Move(mover, world.BotId, AuditActor.Person(world.UserId), RunWorld.Token));
+
+        moved.Problem.Should().BeNull();
+        (await ReadSandbox(world, mover)).State.Should().Be(SandboxState.Retiring);
+        (await ReadSandbox(world, beneath)).State.Should().Be(SandboxState.Retiring);
+        (await ReadSandbox(world, world.BotId)).State.Should().Be(SandboxState.Running);
+        (await broker.ReadFile(Call(world, beneath), null, "/w/own.txt", RunWorld.Token)).Content.Should().Be(world.BotId.ToString(),
+            "the moved branch now works in the share above it");
+        (await Retired(world, "bot.moved", mover)).Should().BeEquivalentTo([mover, beneath]);
+    }
+
+    #endregion
+
     #region Creations Left Behind
 
     [Fact]
@@ -281,6 +535,68 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
             (await services.GetRequiredService<BotService>().Remove(botId, null, AuditActor.Person(world.UserId), RunWorld.Token)).Bot.Should().NotBeNull();
             return true;
         });
+
+    /// <summary>A bot beneath another, with its closure rows and depth, as the tree keeps it.</summary>
+    private static Task<Guid> AddChild(RunWorld world, string handle, Guid parentId, SandboxPolicy policy) =>
+        world.Read(async db =>
+        {
+            var parent = await db.Bots.SingleAsync(bot => bot.Id == parentId, RunWorld.Token);
+            var above = await db.BotAncestors.Where(row => row.DescendantBotId == parentId).ToListAsync(RunWorld.Token);
+            var child = new Bot
+            {
+                Name = handle,
+                Handle = handle,
+                ModelConnectionId = world.ConnectionId,
+                Model = "scripted",
+                ParentBotId = parentId,
+                Depth = parent.Depth + 1,
+                SandboxPolicy = policy,
+                SandboxSettings = new SandboxSettings { Network = NetworkAccess.Off },
+            };
+            db.Bots.Add(child);
+            db.BotAncestors.Add(new BotAncestor { AncestorBotId = child.Id, DescendantBotId = child.Id, Distance = 0 });
+
+            foreach (var row in above)
+            {
+                db.BotAncestors.Add(new BotAncestor { AncestorBotId = row.AncestorBotId, DescendantBotId = child.Id, Distance = row.Distance + 1 });
+            }
+
+            return child.Id;
+        });
+
+    /// <summary>Saves the bot with a new sandbox policy, and the screen when given, through the engine's own service, as the editor does.</summary>
+    private static Task<BotChange> SetPolicy(RunWorld world, Guid botId, SandboxPolicy policy, bool? desktop = null) =>
+        world.Transact(async services =>
+        {
+            var bot = (await services.GetRequiredService<BotRepository>().FindBot(botId, RunWorld.Token))!;
+            var edit = new BotEdit(
+                bot.Name,
+                bot.Handle,
+                bot.Avatar,
+                bot.DescriptionForBots,
+                bot.Instructions,
+                bot.ModelConnectionId,
+                bot.Model,
+                bot.ModelSettings,
+                bot.MemorySettings,
+                policy,
+                bot.SandboxSettings with { Desktop = desktop ?? bot.SandboxSettings.Desktop },
+                [],
+                bot.BuildLimits,
+                bot.RunLimits);
+            return await services.GetRequiredService<BotService>().Update(botId, edit, AuditActor.Person(world.UserId), RunWorld.Token);
+        });
+
+    /// <summary>The bots an audit row of this action on this bot names as having had their sandbox retired.</summary>
+    private static async Task<List<Guid>> Retired(RunWorld world, string action, Guid botId)
+    {
+        var entries = await world.Read(db => db.AuditLog.AsNoTracking()
+            .Where(entry => entry.Action == action && entry.TargetId == botId)
+            .ToListAsync(RunWorld.Token));
+        return [.. entries.SelectMany(entry => entry.Data.TryGetProperty("retired_sandbox_owner_ids", out var ids)
+            ? ids.EnumerateArray().Select(id => id.GetGuid())
+            : [])];
+    }
 
     /// <summary>The bot's newest sandbox row.</summary>
     private static Task<Sandbox> ReadSandbox(RunWorld world, Guid botId) =>

@@ -105,7 +105,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
         {
             var row = await db.Sandboxes.SingleAsync(RunWorld.Token);
             row.State = SandboxState.Retiring;
-            row.RetireAfter = DateTimeOffset.UtcNow.AddDays(1);
+            row.RetireAfter = DateTimeOffset.UtcNow.AddMinutes(-1);
             return true;
         });
         var replacing = await control.GetStatus(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
@@ -114,6 +114,30 @@ public sealed class SandboxControlTests(PostgresServer postgres)
         running.Value.LastUsedAt.Should().NotBeNull();
         idle.Value!.State.Should().Be("paused", "the provider pauses a sandbox on its own when its idle time runs out");
         replacing.Value!.State.Should().Be("replacing");
+    }
+
+    [Fact]
+    public async Task A_sandbox_kept_for_its_retention_does_not_read_as_being_replaced()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await ControlWorld(provider);
+        var control = Control(world);
+        await control.Run(world.SpaceId, world.UserId, world.BotId, "true", RunWorld.Token);
+        var first = await SandboxId(world);
+
+        await SetPolicy(world, SandboxPolicy.None);
+        var off = await control.GetStatus(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
+        await SetPolicy(world, SandboxPolicy.Private);
+        var back = await control.GetStatus(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
+        await control.Run(world.SpaceId, world.UserId, world.BotId, "true", RunWorld.Token);
+        var rows = await world.Read(db => db.Sandboxes.AsNoTracking().OrderBy(sandbox => sandbox.Id).ToListAsync(RunWorld.Token));
+
+        off.Value!.HasSandbox.Should().BeFalse();
+        back.Value!.HasSandbox.Should().BeTrue();
+        back.Value.State.Should().Be("none", "the retired sandbox is kept for its retention, not being replaced");
+        rows.Should().HaveCount(2);
+        rows[0].Should().Match<Sandbox>(sandbox => sandbox.Id == first && sandbox.State == SandboxState.Retiring);
+        rows[1].State.Should().Be(SandboxState.Running, "the next use makes a new sandbox");
     }
 
     [Fact]
@@ -265,7 +289,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
         var row = await world.Read(db => db.Sandboxes.SingleAsync(RunWorld.Token));
 
         paused.Refusal.Should().Be(SandboxControlRefusal.None);
-        paused.Value!.State.Should().Be("replacing");
+        paused.Value!.State.Should().Be("none", "a sandbox kept for its retention is not being replaced");
         row.State.Should().Be(SandboxState.Retiring);
         row.RetireAfter.Should().Be(retirement);
         (await Actions(world)).Should().Equal("sandbox.command");
@@ -286,7 +310,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
 
         var row = await world.Read(db => db.Sandboxes.SingleAsync(RunWorld.Token));
 
-        paused.Value!.State.Should().Be("replacing");
+        paused.Value!.State.Should().Be("none", "a sandbox kept for its retention is not being replaced");
         row.State.Should().Be(SandboxState.Retiring);
         (await Actions(world)).Should().Equal("sandbox.command");
     }
@@ -2679,7 +2703,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             };
             queued = control.Run(world.SpaceId, world.UserId, world.BotId, "sleep 5", RunWorld.Token);
             await resumed.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
-            await Task.Delay(TimeSpan.FromMilliseconds(300), RunWorld.Token);
+            await WaitForCommandToQueue(world, RunWorld.Token);
         }
 
         var keepAlives = provider.KeepAlives;
@@ -2821,6 +2845,31 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             bot.SandboxPolicy = policy;
             bot.SandboxSettings = new SandboxSettings { Network = network, Desktop = desktop };
             return true;
+        });
+
+    /// <summary>Saves the bot with a new sandbox policy and nothing else changed, through the engine's own service, as the editor does.</summary>
+    private static Task<BotChange> SetPolicy(RunWorld world, SandboxPolicy policy) =>
+        world.Transact(async services =>
+        {
+            var bot = (await services.GetRequiredService<BotRepository>().FindBot(world.BotId, RunWorld.Token))!;
+            var edit = new BotEdit(
+                bot.Name,
+                bot.Handle,
+                bot.Avatar,
+                bot.DescriptionForBots,
+                bot.Instructions,
+                bot.ModelConnectionId,
+                bot.Model,
+                bot.ModelSettings,
+                bot.MemorySettings,
+                policy,
+                bot.SandboxSettings,
+                [],
+                bot.BuildLimits,
+                bot.RunLimits);
+            var change = await services.GetRequiredService<BotService>().Update(world.BotId, edit, AuditActor.Person(world.UserId), RunWorld.Token);
+            change.Problem.Should().BeNull();
+            return change;
         });
 
     private static SandboxControlService Control(RunWorld world) =>
@@ -2984,6 +3033,29 @@ public sealed class SandboxControlTests(PostgresServer postgres)
 
     private static Task<Guid> SandboxId(RunWorld world) =>
         world.Read(async db => (await db.Sandboxes.OrderBy(row => row.Id).LastAsync(RunWorld.Token)).Id);
+
+    /// <summary>
+    /// Waits until a command has taken its turn on the sandbox's command lock, so a screen action that finishes
+    /// now finds a command waiting and keeps the sandbox's time. A bounded wait that fails with a clear message,
+    /// so a loaded machine cannot make the give-back assertion pass or fail by timing.
+    /// </summary>
+    private static async Task WaitForCommandToQueue(RunWorld world, CancellationToken cancellationToken)
+    {
+        var locks = world.Hosts[^1].Services.GetRequiredService<SandboxCommandLocks>();
+        var sandboxId = await SandboxId(world);
+        var waited = Stopwatch.StartNew();
+
+        while (!locks.OthersWaitFor(sandboxId))
+        {
+            if (waited.Elapsed >= TimeSpan.FromSeconds(30))
+            {
+                throw new InvalidOperationException(
+                    "The queued command never reached the sandbox's command lock, so the test could not tell whether its time was kept.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(5), cancellationToken);
+        }
+    }
 
     /// <summary>A bot's tool call outside a run's conversation, as the broker is handed one.</summary>
     private static BuiltinToolCall BotCall(RunWorld world) =>

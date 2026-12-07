@@ -33,6 +33,9 @@ public sealed class CopyButton : Grid
 
     #region Properties
 
+    /// <summary>Raised each time the text was put on the clipboard. A refused copy raises nothing.</summary>
+    public event Action? CopySucceeded;
+
     /// <summary>What the button copies, read when it is pressed.</summary>
     public Func<string>? Text { get; set; }
 
@@ -71,6 +74,11 @@ public sealed class CopyButton : Grid
         var copied = Clipboards.Write<CopyButton>(read());
         button.Icon = copied ? IconName.Check : IconName.Copy;
         Say(copied ? Copied : CopyFailed);
+
+        if (copied)
+        {
+            CopySucceeded?.Invoke();
+        }
 
         await Task.Delay(confirmationTime);
         if (number == copies)

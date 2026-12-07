@@ -186,6 +186,9 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
 
     public IReadOnlyList<BotScheduleResponse>? Schedules { get; internal set; }
 
+    /// <summary>Whether this server takes routines started by a call, and the limits on each call.</summary>
+    public RoutineOptionsResponse? RoutineOptions { get; private set; }
+
     public IReadOnlyList<BotRuleResponse>? Rules { get; internal set; }
 
     /// <summary>The rules the space's extensions offer, each as a starter a person adds like any other.</summary>
@@ -637,6 +640,7 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
             ToolConnections = await api.ListToolConnections(SpaceId);
             Tools = await api.ListBotTools(SpaceId, BotId);
             Schedules = await api.ListBotSchedules(SpaceId, BotId);
+            RoutineOptions = await api.GetRoutineOptions(SpaceId, BotId);
             var ruleOptions = await api.GetBotRuleOptions(SpaceId, BotId);
             WrittenPatterns = ruleOptions.WrittenPatterns;
             SentenceRules = ruleOptions.SentenceRules;

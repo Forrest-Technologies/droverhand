@@ -7,6 +7,7 @@ global using System.Diagnostics;
 global using System.Globalization;
 global using System.IO;
 global using System.IO.Compression;
+global using System.IO.Pipelines;
 global using System.Linq;
 global using System.Net;
 global using System.Net.Http;

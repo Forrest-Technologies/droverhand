@@ -898,7 +898,9 @@ public sealed class SandboxControlService(
         var owner = ownerId == bot.Id ? bot : await bots.FindBot(ownerId, cancellationToken) ?? bot;
         var sandboxes = services.GetRequiredService<SandboxRepository>();
         var live = await sandboxes.FindLiveForOwner(ownerId, cancellationToken);
-        var replacing = await sandboxes.HasRetiringForOwner(ownerId, cancellationToken);
+        // Only a retired sandbox whose time has come is being replaced. One kept, paused, for its retention after its
+        // bot stopped owning it is not: the bot has no sandbox until its next use makes one.
+        var replacing = await sandboxes.HasDueRetiringForOwner(ownerId, time.GetUtcNow(), cancellationToken);
 
         // A row given up before the provider made it holds no provider id: a start that failed, cleared by the sweep.
         var startFailed = live is null

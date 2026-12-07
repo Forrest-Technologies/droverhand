@@ -12,6 +12,16 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
 
     private static readonly TimeSpan checkPause = TimeSpan.FromMilliseconds(300);
 
+    private const string TimeTrigger = "time";
+
+    private const string CallTrigger = "call";
+
+    private static readonly ChoiceOption[] starts =
+    [
+        new(TimeTrigger, "At set times"),
+        new(CallTrigger, "When called from another system"),
+    ];
+
     private static readonly ChoiceOption[] threadModes =
     [
         new("same_thread", "The main conversation"),
@@ -39,6 +49,40 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
     #region Properties
 
     public static string LoadingRoutines => "Loading the routines.";
+
+    public static string StartsLabel => "What starts it";
+
+    public static IReadOnlyList<ChoiceOption> Starts => starts;
+
+    public static string CalledHint => "Saving it gives you an address and a secret for the other system to call.";
+
+    public static string CallsOff => "Routines started by a call are turned off on this server.";
+
+    public static string SecretTitle => "Keep this secret";
+
+    public static string SecretWords => "The secret is shown once. DroverHand keeps only a fingerprint of it.";
+
+    public static string AddressLabel => "Address";
+
+    public static string SecretLabel => "Secret";
+
+    public static string CopyAddress => "Copy address";
+
+    public static string CopySecret => "Copy secret";
+
+    public static string SecretDone => "Done";
+
+    public static string LeaveSecretWords => "Close without copying the secret? It is not shown again. You can replace it later.";
+
+    public static string GoBack => "Go back";
+
+    public static string LeaveWithoutCopying => "Close without copying";
+
+    public static string ReplaceTitle => "Replace the secret?";
+
+    public static string ReplaceWords => "The current secret stops working at once.";
+
+    public static string ReplaceConfirm => "Replace";
 
     public static string ListName => "Routines";
 
@@ -92,6 +136,31 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
     public string TimeZone { get; private set; } = string.Empty;
 
     public string ThreadMode { get; set; } = "same_thread";
+
+    /// <summary>What starts the routine being written: "time" or "call".</summary>
+    public string Trigger { get; private set; } = TimeTrigger;
+
+    public bool IsCalled => Trigger == CallTrigger;
+
+    /// <summary>The choice of what starts it is offered for every routine but a daily review, which runs at a time.</summary>
+    public bool StartsShown => !IsDailyReview;
+
+    /// <summary>Said in the form when a call is chosen on a server that does not take them.</summary>
+    public string? CallsOffWords => IsCalled && editor.RoutineOptions is { AllowCalls: false } ? CallsOff : null;
+
+    /// <summary>The address and secret of a routine started by a call, shown once after it is saved or its secret replaced.</summary>
+    public RoutineSecret? Revealed { get; private set; }
+
+    /// <summary>True once the secret was copied, so the dialog closes without asking.</summary>
+    public bool SecretCopied { get; private set; }
+
+    /// <summary>True while the dialog asks whether to close without copying the secret.</summary>
+    public bool AskingToLeaveSecret { get; private set; }
+
+    public bool ConfirmingReplace { get; private set; }
+
+    /// <summary>The routine whose secret the person is asked about replacing.</summary>
+    public BotScheduleResponse? Replacing { get; private set; }
 
     public bool IsDailyReview => ThreadMode == DailyReviewMode;
 
@@ -176,10 +245,12 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
     public string Reads => RoutineWhenFields.Reads(When, TimeZone, Refusal, Next, CheckFailure);
 
     public string RunWords => Running is { } shown
-        ? $"{RoutineWords.Sentence(shown.Cron, shown.TimeZone)}. {BotName} is sent this, in a conversation of yours:"
+        ? $"{RoutineWords.Sentence(shown)}. {BotName} is sent this, in a conversation of yours:"
         : string.Empty;
 
-    public string RemovingWords => Removing is { } shown ? $"{RoutineWords.Sentence(shown.Cron, shown.TimeZone)}: {RoutineWords.FirstLine(shown.Prompt)}" : string.Empty;
+    public string RemovingWords => Removing is { } shown ? $"{RoutineWords.Sentence(shown)}: {RoutineWords.FirstLine(shown.Prompt)}" : string.Empty;
+
+    public string ReplacingWords => Replacing is { } shown ? $"{RoutineWords.Sentence(shown)}: {RoutineWords.FirstLine(shown.Prompt)}" : string.Empty;
 
     private string BotName => editor.Saved!.Name;
 
@@ -207,6 +278,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         row.Problem = rowProblems.GetValueOrDefault(schedule.Id);
         row.StartedHref = started.GetValueOrDefault(schedule.Id);
         row.FocusAfterRun = schedule.Id == focusRun.Id ? focusRun.Ticket : 0;
+        row.Address = schedule.CallPath is { Length: > 0 } path ? api.RoutineCallAddress(path) : null;
         return row;
     }
 
@@ -227,7 +299,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         return wanted;
     }
 
-    public void Add() => Open(null, false, string.Empty, RoutineWhen.Start, RoutineWhenFields.LocalTimeZone, "same_thread");
+    public void Add() => Open(null, false, string.Empty, RoutineWhen.Start, RoutineWhenFields.LocalTimeZone, "same_thread", TimeTrigger);
 
     public void AddReview() => Open(
         null,
@@ -235,12 +307,33 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         "Review our recent conversation and suggest one useful next step, if there is one.",
         RoutineWhen.Start with { Rhythm = RoutineRhythm.EveryDay },
         RoutineWhenFields.LocalTimeZone,
-        DailyReviewMode);
+        DailyReviewMode,
+        TimeTrigger);
 
     public void Edit(BotScheduleResponse schedule)
     {
         var mode = schedule.ThreadMode == "new_thread" ? "same_thread" : schedule.ThreadMode;
-        Open(schedule.Id, schedule.Enabled, schedule.Prompt, RoutineWords.Read(schedule.Cron), schedule.TimeZone, mode);
+        var called = RoutineWords.IsCalled(schedule);
+        Open(
+            schedule.Id,
+            schedule.Enabled,
+            schedule.Prompt,
+            called ? RoutineWhen.Start : RoutineWords.Read(schedule.Cron),
+            called ? RoutineWhenFields.LocalTimeZone : schedule.TimeZone,
+            mode,
+            called ? CallTrigger : TimeTrigger);
+    }
+
+    /// <summary>Chooses what starts the routine. Choosing a time checks the time the fields hold.</summary>
+    public Task ChooseTrigger(string value)
+    {
+        if (value == Trigger || starts.All(option => option.Value != value))
+        {
+            return Task.CompletedTask;
+        }
+
+        (Trigger, FormProblem) = (value, null);
+        return IsCalled ? Notified() : CheckTime();
     }
 
     public void CancelForm()
@@ -346,10 +439,11 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
     // A new routine is saved off: the person tries it once, then turns it on.
     public async Task Save()
     {
-        FormProblem = (string.IsNullOrWhiteSpace(Prompt), RoutineWords.Cron(When)) switch
+        FormProblem = (string.IsNullOrWhiteSpace(Prompt), IsCalled, RoutineWords.Cron(When)) switch
         {
-            (true, _) => $"Write what to ask {BotName}.",
-            (_, null) => "Finish choosing when it runs.",
+            (true, _, _) => $"Write what to ask {BotName}.",
+            (_, true, _) => CallsOffWords,
+            (_, _, null) => "Finish choosing when it runs.",
             _ => null,
         };
 
@@ -359,16 +453,23 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
             return;
         }
 
-        var body = new BotScheduleBody(RoutineWords.Cron(When), TimeZone.Trim(), Prompt, ThreadMode, SavesOn);
+        var body = IsCalled
+            ? new BotScheduleBody(null, null, Prompt, ThreadMode, SavesOn, CallTrigger)
+            : new BotScheduleBody(RoutineWords.Cron(When), TimeZone.Trim(), Prompt, ThreadMode, SavesOn, TimeTrigger);
         FormProblem = await Send(async () =>
         {
             var saved = EditedId is { } id
                 ? await api.UpdateBotSchedule(editor.SpaceId, editor.BotId, id, body)
                 : await api.CreateBotSchedule(editor.SpaceId, editor.BotId, body);
-            Announcement = EditedId is null
-                ? $"Routine added, turned off: {RoutineWords.Sentence(saved.Cron, saved.TimeZone)}. Run it once to try it, then turn it on."
-                : $"Routine saved: {RoutineWords.Sentence(saved.Cron, saved.TimeZone)}.";
+            Announcement = (EditedId is null, saved.CallSecret is not null) switch
+            {
+                (true, true) => $"Routine added, turned off: {RoutineWords.Sentence(saved)}. Copy its secret now: it is shown once.",
+                (true, false) => $"Routine added, turned off: {RoutineWords.Sentence(saved)}. Run it once to try it, then turn it on.",
+                (false, true) => $"Routine saved: {RoutineWords.Sentence(saved)}. Copy its new secret now: it is shown once.",
+                _ => $"Routine saved: {RoutineWords.Sentence(saved)}.",
+            };
             (Editing, focus) = (false, AddFocus);
+            Reveal(saved);
             return Replace(saved);
         });
         editor.Notify();
@@ -376,13 +477,15 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
 
     public async Task TurnOn(BotScheduleResponse schedule, bool on)
     {
-        var body = new BotScheduleBody(schedule.Cron, schedule.TimeZone, schedule.Prompt, schedule.ThreadMode, on);
+        var body = RoutineWords.IsCalled(schedule)
+            ? new BotScheduleBody(null, null, schedule.Prompt, schedule.ThreadMode, on, CallTrigger)
+            : new BotScheduleBody(schedule.Cron, schedule.TimeZone, schedule.Prompt, schedule.ThreadMode, on, TimeTrigger);
         rowProblems.Remove(schedule.Id);
 
         if (await Send(async () =>
             {
                 var saved = await api.UpdateBotSchedule(editor.SpaceId, editor.BotId, schedule.Id, body);
-                Announcement = $"{RoutineWords.Sentence(saved.Cron, saved.TimeZone)} is {(saved.Enabled ? "on" : "off")}.";
+                Announcement = $"{RoutineWords.Sentence(saved)} is {(saved.Enabled ? "on" : "off")}.";
                 return Replace(saved);
             }) is { } problem)
         {
@@ -456,7 +559,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         if (await Send(async () =>
             {
                 await api.RemoveBotSchedule(editor.SpaceId, editor.BotId, schedule.Id);
-                Announcement = $"Routine removed: {RoutineWords.Sentence(schedule.Cron, schedule.TimeZone)}.";
+                Announcement = $"Routine removed: {RoutineWords.Sentence(schedule)}.";
                 Editing = Editing && EditedId != schedule.Id;
                 focus = RoutineFocus.Add;
                 return [.. Schedules.Where(other => other.Id != schedule.Id)];
@@ -466,6 +569,87 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         }
 
         Removing = null;
+        editor.Notify();
+    }
+
+    public void AskToReplaceSecret(BotScheduleResponse schedule)
+    {
+        (Replacing, ConfirmingReplace) = (schedule, true);
+        editor.Notify();
+    }
+
+    public void SetConfirmingReplace(bool value)
+    {
+        ConfirmingReplace = value;
+        editor.Notify();
+    }
+
+    /// <summary>Makes a new secret for the routine. The old one stops working at once, and the new one is shown once.</summary>
+    public async Task ReplaceSecret()
+    {
+        if (Replacing is not { } schedule)
+        {
+            return;
+        }
+
+        ConfirmingReplace = false;
+        rowProblems.Remove(schedule.Id);
+
+        if (await Send(async () =>
+            {
+                var saved = await api.ReplaceRoutineCallSecret(editor.SpaceId, editor.BotId, schedule.Id);
+                Announcement = "Secret replaced. The old one no longer works. Copy the new one now: it is shown once.";
+                Reveal(saved);
+                return Replace(saved);
+            }) is { } problem)
+        {
+            rowProblems[schedule.Id] = problem;
+        }
+
+        Replacing = null;
+        editor.Notify();
+    }
+
+    /// <summary>The secret was put on the clipboard, so the dialog may close without asking.</summary>
+    public void SecretWasCopied()
+    {
+        SecretCopied = true;
+        editor.Notify();
+    }
+
+    /// <summary>
+    /// Asked before the secret's dialog closes. A secret that was copied lets it close; one that was not asks first,
+    /// once, since it is never shown again. Returns whether the dialog may close.
+    /// </summary>
+    public bool CloseSecret()
+    {
+        if (Revealed is null)
+        {
+            return true;
+        }
+
+        if (!SecretCopied && !AskingToLeaveSecret)
+        {
+            AskingToLeaveSecret = true;
+            editor.Notify();
+            return false;
+        }
+
+        LeaveSecret();
+        return true;
+    }
+
+    /// <summary>Closes the secret's dialog, copied or not.</summary>
+    public void LeaveSecret()
+    {
+        (Revealed, SecretCopied, AskingToLeaveSecret) = (null, false, false);
+        editor.Notify();
+    }
+
+    /// <summary>Back from the question to the secret, to copy it.</summary>
+    public void BackToSecret()
+    {
+        AskingToLeaveSecret = false;
         editor.Notify();
     }
 
@@ -479,15 +663,16 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         (Refusal, Next, CheckFailure, FormProblem, Announcement, ConfirmingRun, Confirming, Running, Removing) = (null, null, null, null, null, false, false, null, null);
         (ZonePickerOpen, ZoneQuery) = (false, string.Empty);
         (focusRun, focus) = ((null, 0), null);
+        (Trigger, Revealed, SecretCopied, AskingToLeaveSecret, ConfirmingReplace, Replacing) = (TimeTrigger, null, false, false, false, null);
     }
 
     #endregion
 
     #region Private Methods
 
-    private void Open(Guid? id, bool enabled, string text, RoutineWhen chosen, string zone, string mode)
+    private void Open(Guid? id, bool enabled, string text, RoutineWhen chosen, string zone, string mode, string trigger)
     {
-        (Editing, EditedId, editedEnabled, Prompt, When, TimeZone, ThreadMode) = (true, id, enabled, text, chosen, zone, mode);
+        (Editing, EditedId, editedEnabled, Prompt, When, TimeZone, ThreadMode, Trigger) = (true, id, enabled, text, chosen, zone, mode, trigger);
         (Refusal, Next, CheckFailure, FormProblem, focus) = (null, null, null, null, RoutineFocus.Form);
         (ZonePickerOpen, ZoneQuery) = (false, string.Empty);
         editor.Notify();
@@ -502,7 +687,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
             {
                 var run = await api.RunBotScheduleOnce(editor.SpaceId, editor.BotId, schedule.Id);
                 started[schedule.Id] = Addresses.Conversation(run.ThreadId);
-                Announcement = $"Started once now, as you: {RoutineWords.Sentence(schedule.Cron, schedule.TimeZone)}. Its row links to the conversation.";
+                Announcement = $"Started once now, as you: {RoutineWords.Sentence(schedule)}. Its row links to the conversation.";
                 return null;
             }) is { } problem)
         {
@@ -512,8 +697,23 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         editor.Notify();
     }
 
+    private Task Notified()
+    {
+        editor.Notify();
+        return Task.CompletedTask;
+    }
+
+    // The answer that holds a secret is the only time it is seen: it goes to the dialog and never into the list.
+    private void Reveal(BotScheduleResponse saved)
+    {
+        if (saved is { CallSecret: { } secret, CallPath: { } path })
+        {
+            (Revealed, SecretCopied, AskingToLeaveSecret) = (new RoutineSecret(api.RoutineCallAddress(path), secret), false, false);
+        }
+    }
+
     private IReadOnlyList<BotScheduleResponse> Replace(BotScheduleResponse saved) =>
-        Ordered(Schedules.Where(schedule => schedule.Id != saved.Id).Append(saved));
+        Ordered(Schedules.Where(schedule => schedule.Id != saved.Id).Append(saved with { CallSecret = null }));
 
     /// <summary>The order the server lists them in: on before off, then the soonest next run, one with no next run last, then by id.</summary>
     private static IReadOnlyList<BotScheduleResponse> Ordered(IEnumerable<BotScheduleResponse> routines) =>

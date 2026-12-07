@@ -97,6 +97,21 @@ public sealed class RoutinesPageViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task A_routine_started_by_a_call_has_no_time_and_says_so()
+    {
+        Answer(schedules, At(1, "0 9 * * *", now.AddDays(1)) with { Trigger = "call", NextRunAt = null, CallPath = "/api/calls/sample" });
+        var screen = Page("UTC");
+
+        await screen.Open();
+
+        var row = screen.Upcoming.Single();
+        row.Group.Should().Be(RoutinesPageViewModel.NoNextRun);
+        row.Time.Should().BeNull();
+        row.Sentence.Should().Be(RoutineWords.CalledSentence);
+        row.Cron.Should().BeNull("a call routine has no expression to show");
+    }
+
+    [Fact]
     public async Task A_member_lists_only_their_own_routines_and_can_turn_one_off()
     {
         Server.Answer("GET", "/api/session", Person with { Spaces = [Person.Spaces[0] with { Role = "member" }] });

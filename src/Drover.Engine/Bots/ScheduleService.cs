@@ -1,8 +1,17 @@
 namespace Drover.Engine.Bots;
 
-/// <summary>What a person sets on a schedule. A null thread mode is a word the request spelled wrongly.</summary>
+/// <summary>
+/// What a person sets on a schedule. A null thread mode or trigger is a word the request spelled wrongly. A call routine
+/// takes no time: its cron and time zone are not read.
+/// </summary>
 public sealed record ScheduleEdit(
-    string Cron, string TimeZone, string Prompt, ScheduleThreadMode? ThreadMode, bool Enabled, Guid? SourceThreadId = null);
+    string Cron,
+    string TimeZone,
+    string Prompt,
+    ScheduleThreadMode? ThreadMode,
+    bool Enabled,
+    Guid? SourceThreadId = null,
+    ScheduleTrigger? Trigger = ScheduleTrigger.Time);
 
 /// <summary>
 /// The result of a change to a schedule, with how its last run stands for the person who made the change. With
@@ -10,6 +19,12 @@ public sealed record ScheduleEdit(
 /// </summary>
 public sealed record ScheduleChange(BotSchedule? Schedule, string? Problem, RunGlance? LastRun = null)
 {
+    /// <summary>
+    /// A call routine's new secret, set only by the change that made it: the routine was added as a call routine, made
+    /// one, or had its secret replaced. It is never stored and never given again.
+    /// </summary>
+    public string? CallSecret { get; init; }
+
     public static ScheduleChange NotFound { get; } = new(null, null);
 }
 
@@ -45,11 +60,24 @@ public sealed class ScheduleService(
 
     private const int CheckedTimes = 3;
 
+    private const int CallKeyBytes = 24;
+
+    private const int CallSecretBytes = 32;
+
+    private const string NotACallRoutine = "Only a routine started by a call has a secret.";
+
     private const string NotTheOwners =
         "Only the person who made this schedule can change what it sends or when, or turn it back on, because it runs as them. You can turn it off or remove it.";
 
     /// <summary>How far ahead a schedule's times are compared to find the shortest gap between two of them.</summary>
     private static readonly TimeSpan gapSearch = TimeSpan.FromDays(366);
+
+    #endregion
+
+    #region Constants
+
+    /// <summary>Said when a call routine is asked for and the deployment's <c>AllowCallRoutines</c> is off.</summary>
+    public const string CallRoutinesOff = "Routines started by a call are turned off on this server.";
 
     #endregion
 
@@ -85,7 +113,7 @@ public sealed class ScheduleService(
     /// is due once, not once for each.
     /// </summary>
     public static DateTimeOffset? NextOccurrence(BotSchedule schedule, DateTimeOffset after) =>
-        schedule.Enabled
+        schedule.Enabled && schedule.Trigger is ScheduleTrigger.Time
             ? CronExpression.Parse(schedule.Cron, CronFormat.Standard)
                 .GetNextOccurrence(after, TimeZoneInfo.FindSystemTimeZoneById(schedule.TimeZone))?.ToUniversalTime()
             : null;
@@ -134,7 +162,7 @@ public sealed class ScheduleService(
         // second sees the first.
         await schedules.LockSpaceSchedules(cancellationToken);
 
-        if (await FindProblem(botId, null, edit, cancellationToken) is { } problem)
+        if (await FindProblem(botId, null, edit, actor, cancellationToken) is { } problem)
         {
             return new ScheduleChange(null, problem);
         }
@@ -157,19 +185,20 @@ public sealed class ScheduleService(
         {
             BotId = botId,
             OwnerUserId = actor.UserId,
-            Cron = edit.Cron.Trim(),
-            TimeZone = edit.TimeZone.Trim(),
+            Cron = string.Empty,
+            TimeZone = string.Empty,
             Prompt = edit.Prompt,
             ThreadMode = edit.ThreadMode!.Value,
             SourceThreadId = await FindSourceThread(botId, edit.SourceThreadId, actor, cancellationToken),
             Enabled = edit.Enabled,
         };
+        var secret = SetWhen(schedule, edit);
         schedule.NextRunAt = NextRun(schedule);
         schedules.Add(schedule);
         audit.Record(actor, "bot.schedule_added", AuditTargets.Bot, botId, null, Snapshot(schedule), About(schedule));
 
         logger.LogInformation("Schedule {ScheduleId} added to bot {BotId}", schedule.Id, botId);
-        return new ScheduleChange(schedule, null);
+        return new ScheduleChange(schedule, null) { CallSecret = secret };
     }
 
     public Task<ScheduleChange> Update(Guid botId, Guid scheduleId, ScheduleEdit edit, Guid actorUserId, CancellationToken cancellationToken) =>
@@ -179,6 +208,12 @@ public sealed class ScheduleService(
     {
         if (await FindBot(botId, cancellationToken) is null
             || await schedules.GetScheduleForUpdate(botId, scheduleId, cancellationToken) is not { } schedule)
+        {
+            return ScheduleChange.NotFound;
+        }
+
+        // A bot never reaches a call routine: its address and secret are for people who may edit the bot.
+        if (actor.BotId is not null && (schedule.Trigger is ScheduleTrigger.Call || edit.Trigger is ScheduleTrigger.Call))
         {
             return ScheduleChange.NotFound;
         }
@@ -200,14 +235,13 @@ public sealed class ScheduleService(
             await schedules.LockSpaceSchedules(cancellationToken);
         }
 
-        if (await FindProblem(botId, scheduleId, edit, cancellationToken) is { } problem)
+        if (await FindProblem(botId, scheduleId, edit, actor, cancellationToken) is { } problem)
         {
             return new ScheduleChange(null, problem);
         }
 
         var before = Snapshot(schedule);
-        schedule.Cron = edit.Cron.Trim();
-        schedule.TimeZone = edit.TimeZone.Trim();
+        var secret = SetWhen(schedule, edit);
         schedule.Prompt = edit.Prompt;
         schedule.ThreadMode = edit.ThreadMode!.Value;
         schedule.Enabled = edit.Enabled;
@@ -219,7 +253,7 @@ public sealed class ScheduleService(
             logger.LogInformation("Schedule {ScheduleId} of bot {BotId} changed", schedule.Id, botId);
         }
 
-        return await WithLastRun(schedule, cancellationToken);
+        return await WithLastRun(schedule, cancellationToken) with { CallSecret = secret };
     }
 
     /// <summary>
@@ -257,6 +291,38 @@ public sealed class ScheduleService(
 
         return await WithLastRun(schedule, cancellationToken);
     }
+
+    /// <summary>
+    /// Gives a call routine a new secret, which ends the old one at once, and returns it once. Any owner or admin of
+    /// the space may, not only the person who made the routine: replacing a secret that may have leaked is a way to
+    /// stop calls, not to change what the routine does. Not found when there is no such bot or routine.
+    /// </summary>
+    public async Task<ScheduleChange> ReplaceCallSecret(Guid botId, Guid scheduleId, Guid actorUserId, CancellationToken cancellationToken)
+    {
+        if (await FindBot(botId, cancellationToken) is null
+            || await schedules.GetScheduleForUpdate(botId, scheduleId, cancellationToken) is not { } schedule)
+        {
+            return ScheduleChange.NotFound;
+        }
+
+        if (schedule.Trigger is not ScheduleTrigger.Call)
+        {
+            return new ScheduleChange(null, NotACallRoutine);
+        }
+
+        if (!deployment.Value.Rules.AllowCallRoutines)
+        {
+            return new ScheduleChange(null, CallRoutinesOff);
+        }
+
+        var secret = NewCallSecret(schedule);
+        audit.Record(actorUserId, "bot.schedule_secret_replaced", AuditTargets.Bot, botId, null, null, About(schedule));
+        logger.LogInformation("The secret of call routine {ScheduleId} of bot {BotId} was replaced", schedule.Id, botId);
+        return await WithLastRun(schedule, cancellationToken) with { CallSecret = secret };
+    }
+
+    /// <summary>The SHA-256 of a call routine's secret, as it is stored and compared.</summary>
+    public static byte[] HashCallSecret(string secret) => SHA256.HashData(Encoding.UTF8.GetBytes(secret));
 
     /// <summary>Removes a schedule. False when there is no such bot or schedule.</summary>
     public Task<bool> Remove(Guid botId, Guid scheduleId, Guid actorUserId, CancellationToken cancellationToken) =>
@@ -305,8 +371,10 @@ public sealed class ScheduleService(
     /// </summary>
     private ScheduleChange TurnOffForOwner(BotSchedule schedule, ScheduleEdit edit, Guid actorUserId)
     {
-        var rewrites = edit.Cron.Trim() != schedule.Cron
-            || edit.TimeZone.Trim() != schedule.TimeZone
+        var call = schedule.Trigger is ScheduleTrigger.Call;
+        var rewrites = edit.Trigger != schedule.Trigger
+            || (!call && edit.Cron.Trim() != schedule.Cron)
+            || (!call && edit.TimeZone.Trim() != schedule.TimeZone)
             || edit.Prompt != schedule.Prompt
             || edit.ThreadMode != schedule.ThreadMode;
 
@@ -334,13 +402,69 @@ public sealed class ScheduleService(
     private async Task<ScheduleChange> WithLastRun(BotSchedule schedule, CancellationToken cancellationToken) =>
         new(schedule, null, Glance(schedule, await runs.ListVisibleGlances(schedule.LastRunId is { } runId ? [runId] : [], cancellationToken)));
 
+    // Never the address or the secret's hash: the audit log is read by people who need neither.
     private static JsonObject Snapshot(BotSchedule schedule) =>
-        AuditLog.Snapshot(new { schedule.Cron, schedule.TimeZone, schedule.Prompt, schedule.ThreadMode, schedule.Enabled });
+        AuditLog.Snapshot(new { schedule.Trigger, schedule.Cron, schedule.TimeZone, schedule.Prompt, schedule.ThreadMode, schedule.Enabled });
+
+    /// <summary>
+    /// Sets what starts the routine. A time routine takes the edit's time. A routine that becomes a call routine gets an
+    /// address and a secret, returned once; a call routine stays as it was; one that stops being a call routine loses its
+    /// address, its secret, and its counts.
+    /// </summary>
+    private static string? SetWhen(BotSchedule schedule, ScheduleEdit edit)
+    {
+        if (edit.Trigger is ScheduleTrigger.Call)
+        {
+            if (schedule.Trigger is ScheduleTrigger.Call && schedule.CallKey is not null)
+            {
+                return null;
+            }
+
+            schedule.Trigger = ScheduleTrigger.Call;
+            schedule.Cron = string.Empty;
+            schedule.TimeZone = string.Empty;
+            schedule.CallKey = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(CallKeyBytes));
+            return NewCallSecret(schedule);
+        }
+
+        schedule.Trigger = ScheduleTrigger.Time;
+        schedule.Cron = edit.Cron.Trim();
+        schedule.TimeZone = edit.TimeZone.Trim();
+        schedule.CallKey = null;
+        schedule.CallSecretHash = null;
+        schedule.CallsDay = null;
+        schedule.CallsToday = 0;
+        schedule.CallsRefusedToday = 0;
+        schedule.CallHourStartedAt = null;
+        schedule.CallsThisHour = 0;
+        return null;
+    }
+
+    private static string NewCallSecret(BotSchedule schedule)
+    {
+        var secret = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(CallSecretBytes));
+        schedule.CallSecretHash = HashCallSecret(secret);
+        return secret;
+    }
 
     private static JsonObject About(BotSchedule schedule) => new() { ["schedule_id"] = schedule.Id };
 
-    private async Task<string?> FindProblem(Guid botId, Guid? scheduleId, ScheduleEdit edit, CancellationToken cancellationToken) =>
-        FindWritingProblem(edit, time.GetUtcNow()) ?? await FindIntervalProblem(botId, scheduleId, edit, cancellationToken);
+    private async Task<string?> FindProblem(Guid botId, Guid? scheduleId, ScheduleEdit edit, AuditActor actor, CancellationToken cancellationToken)
+    {
+        switch (edit.Trigger)
+        {
+            case null:
+                return "Choose time or call for what starts the routine.";
+            case ScheduleTrigger.Call when actor.BotId is not null:
+                return "A bot cannot make a routine started by a call. Ask an owner or admin of the space.";
+            case ScheduleTrigger.Call when !deployment.Value.Rules.AllowCallRoutines:
+                return CallRoutinesOff;
+            case ScheduleTrigger.Call:
+                return FindPromptProblem(edit);
+            default:
+                return FindWritingProblem(edit, time.GetUtcNow()) ?? await FindIntervalProblem(botId, scheduleId, edit, cancellationToken);
+        }
+    }
 
     private static string? FindTimeProblem(ScheduleEdit edit, DateTimeOffset now)
     {
@@ -362,11 +486,11 @@ public sealed class ScheduleService(
 
     private static string? FindWritingProblem(ScheduleEdit edit, DateTimeOffset now)
     {
-        if (FindTimeProblem(edit, now) is { } problem)
-        {
-            return problem;
-        }
+        return FindTimeProblem(edit, now) ?? FindPromptProblem(edit);
+    }
 
+    private static string? FindPromptProblem(ScheduleEdit edit)
+    {
         if (string.IsNullOrWhiteSpace(edit.Prompt) || edit.Prompt.Length > MaxPromptLength)
         {
             return $"Write what to ask the bot, in up to {MaxPromptLength} characters.";
@@ -402,7 +526,7 @@ public sealed class ScheduleService(
         }
 
         var others = (await schedules.ListSchedules(botId, cancellationToken))
-            .Where(other => other.Enabled && other.Id != scheduleId)
+            .Where(other => other.Enabled && other.Id != scheduleId && other.Trigger is ScheduleTrigger.Time)
             .Select(other => TimesOf(other, from))
             .OfType<IEnumerable<DateTimeOffset>>()
             .ToList();

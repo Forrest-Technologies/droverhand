@@ -152,6 +152,12 @@ public sealed class ChatEntry : ContentControl
 
     private readonly TextBlock sentBy = Styles.Text(null, "DvTextCaption");
 
+    // What another system sent with a routine's call: outside material, so it stands apart from the words and is
+    // closed until a person opens it, and a long body is held in a bounded block.
+    private readonly Disclosure received = new() { Title = ChatRows.ReceivedWithCall, Inset = "DvSpace3" };
+
+    private readonly CodeBlock receivedBody = new() { Bounded = true, CopyLabel = ChatRows.CopyReceived };
+
     private readonly TextBlock pending = Styles.Text(null, "DvTextCaption");
 
     private readonly MessageTimeLine messageLine = new();
@@ -464,7 +470,7 @@ public sealed class ChatEntry : ContentControl
     private FrameworkElement Lay(ChatEntryShape wanted, bool bubbles, bool hasOutreach)
     {
         Detach(words, unusableReply, reasoning, ledger, ledgerAfter, sources, tools, files, reactions, footer, versions, editor, quoteAbove);
-        Detach(bubble, suggestion, outreach, reply, sentBy, pending, plate, head, name, run, timestamp, messageLine, said);
+        Detach(bubble, suggestion, outreach, reply, sentBy, received, pending, plate, head, name, run, timestamp, messageLine, said);
         fromRow = null;
         words.HorizontalAlignment = HorizontalAlignment.Stretch;
 
@@ -489,7 +495,7 @@ public sealed class ChatEntry : ContentControl
         var answer = Column(HorizontalAlignment.Right, quoteAbove, bubble, suggestion, editor);
         suggestion.HorizontalAlignment = HorizontalAlignment.Stretch;
         answer.Spacing = 0;
-        return Column(HorizontalAlignment.Right, answer, reactions, sentBy, files, pending, versions);
+        return Column(HorizontalAlignment.Right, answer, reactions, sentBy, received, files, pending, versions);
     }
 
     // Words further on in a turn hang under its head, in line with its words: the work done since the words before,
@@ -619,7 +625,7 @@ public sealed class ChatEntry : ContentControl
         var most = Math.Floor(ActualWidth * BubbleShare);
         if (bubble.MaxWidth != most)
         {
-            quoteAbove.MaxWidth = bubble.MaxWidth = sentBy.MaxWidth = reply.MaxWidth = most;
+            quoteAbove.MaxWidth = bubble.MaxWidth = sentBy.MaxWidth = received.MaxWidth = reply.MaxWidth = most;
         }
 
         if (reactions.MaxWidth != most)
@@ -678,6 +684,9 @@ public sealed class ChatEntry : ContentControl
         sendEdit.Content = editing is Editing.Text ? ChatRows.SaveTextLabel : ChatRows.SendEditLabel;
         sentBy.Text = message.SentBy ?? string.Empty;
         sentBy.Visibility = Shown(message.SentBy is not null);
+        received.Visibility = Shown(message.ReceivedWithCall is not null);
+        received.Body ??= receivedBody;
+        receivedBody.Code = message.ReceivedWithCall is { Length: > 0 } body ? body : ChatRows.NothingReceived;
         pending.Text = ChatRows.Pending(parameters.BotName);
         pending.Visibility = Shown(message.Pending);
 

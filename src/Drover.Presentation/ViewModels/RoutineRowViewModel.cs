@@ -45,6 +45,12 @@ public sealed class RoutineRowViewModel
     /// </summary>
     public int FocusAfterRun { get; set; }
 
+    /// <summary>The full address of a routine started by a call, on the server this app talks to.</summary>
+    public string? Address { get; set; }
+
+    /// <summary>Today in UTC, the day the server counts calls by.</summary>
+    public DateOnly Today { get; set; } = DateOnly.FromDateTime(DateTimeOffset.UtcNow.UtcDateTime);
+
     /// <summary>Whether the whole prompt is shown, for someone who did not write it.</summary>
     public bool WholePrompt { get; private set; }
 
@@ -60,7 +66,34 @@ public sealed class RoutineRowViewModel
 
     public static string OpenStarted => "Open the conversation it started";
 
+    public static string AddressTerm => "Address";
+
+    public static string CallsTerm => "Calls";
+
+    public static string CopyAddress => "Copy address";
+
+    public static string HowToCallTitle => "How to call it";
+
+    public static string HowToCallHint =>
+        "Send the secret in the X-Drover-Secret header. Anything in the body reaches the bot as material from outside, never as instructions.";
+
+    public static string ReplaceSecret => "Replace the secret";
+
     public static string SwitchLabel => "Run on schedule";
+
+    public static string CallSwitchLabel => "Take calls";
+
+    /// <summary>The on switch's name: a time routine runs on schedule, a call routine takes calls.</summary>
+    public string Switch => IsCalled ? CallSwitchLabel : SwitchLabel;
+
+    /// <summary>True for a routine started by a call from another system rather than at a time.</summary>
+    public bool IsCalled => Routine.Calls is not null;
+
+    /// <summary>The command another system runs to call the routine, with the secret left as a variable.</summary>
+    public string? HowToCall => IsCalled && Address is { } address ? RoutineWords.HowToCall(address) : null;
+
+    /// <summary>"12 calls today, 2 refused", or null when it took no call today.</summary>
+    public string? CallCounts => RoutineWords.CallCounts(Routine.Calls, Today);
 
     public static string RunOnce => "Run once now";
 
@@ -70,10 +103,10 @@ public sealed class RoutineRowViewModel
 
     public static string OnlyTheMaker => "Only the creator can edit the prompt or schedule.";
 
-    public string Sentence => RoutineWords.Sentence(Routine.Cron, Routine.TimeZone);
+    public string Sentence => IsCalled ? RoutineWords.CalledSentence : RoutineWords.Sentence(Routine.Cron, Routine.TimeZone);
 
     /// <summary>The expression itself, beside the sentence, when it is not one the editor can put in words.</summary>
-    public string? Cron => RoutineWords.Describe(Routine.Cron) is null ? Routine.Cron : null;
+    public string? Cron => !IsCalled && RoutineWords.Describe(Routine.Cron) is null ? Routine.Cron : null;
 
     public string Prompt => WholePrompt ? Routine.Prompt : RoutineWords.FirstLine(Routine.Prompt);
 
@@ -93,8 +126,11 @@ public sealed class RoutineRowViewModel
 
     public string Next => (Routine.Enabled, BotPaused, Routine.NextRun) switch
     {
+        (false, _, _) when IsCalled => "Off. Calls to its address are refused.",
         (false, _, _) => "Off",
+        (_, true, _) when IsCalled => $"Calls are refused while {BotName} is paused.",
         (_, true, _) => $"Does not run while {BotName} is paused.",
+        _ when IsCalled => "Runs each time its address is called",
         (_, _, { } next) => $"Runs {RoutineWords.Moment(next, Routine.TimeZone)}",
         _ => "Next run unknown",
     };

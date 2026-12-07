@@ -220,7 +220,7 @@ public sealed partial class RoutinesPageViewModel(
         {
             var saved = await api.TurnOffMySchedule(SpaceId, scheduleId);
             Routines = [.. (Routines ?? []).Select(schedule => schedule.Id == saved.Id ? saved : schedule)];
-            Announcement = $"Turned off: {RoutineWords.Sentence(saved.Cron, saved.TimeZone)}.";
+            Announcement = $"Turned off: {RoutineWords.Sentence(saved)}.";
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
@@ -278,8 +278,8 @@ public sealed partial class RoutinesPageViewModel(
             BotIdentity.Hue(schedule.BotId),
             bot?.Avatar?.FileId is { } fileId ? api.FileAddress(SpaceId, fileId) : null,
             time,
-            RoutineWords.Sentence(schedule.Cron, schedule.TimeZone),
-            RoutineWords.Describe(schedule.Cron) is null ? schedule.Cron : null,
+            RoutineWords.Sentence(schedule),
+            !RoutineWords.IsCalled(schedule) && RoutineWords.Describe(schedule.Cron) is null ? schedule.Cron : null,
             RoutineWords.FirstLine(schedule.Prompt),
             last,
             note,

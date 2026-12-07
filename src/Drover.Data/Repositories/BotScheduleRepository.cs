@@ -3,6 +3,9 @@ namespace Drover.Data.Repositories;
 /// <summary>A schedule that has come due, as <c>sys.claim_due_schedules</c> returns it: ids only.</summary>
 public sealed record DueSchedule(Guid SpaceId, Guid ScheduleId, Guid OwnerUserId);
 
+/// <summary>A call routine found by its address, as <c>sys.find_call_routine</c> returns it: ids only.</summary>
+public sealed record CalledRoutine(Guid SpaceId, Guid ScheduleId, Guid OwnerUserId);
+
 /// <summary>A bot's schedules, and the claim the scheduler makes on the ones that have come due.</summary>
 public sealed class BotScheduleRepository(DroverDbContext db)
 {
@@ -100,6 +103,46 @@ public sealed class BotScheduleRepository(DroverDbContext db)
                 FROM sys.claim_due_schedules({now}, {claimUntil}, {limit})
                 """)
             .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// The enabled call routine whose address ends in <paramref name="callKey"/>, in whatever space it is, or null. A
+    /// call carries no space, so this crosses spaces through <c>sys.find_call_routine</c>, which returns ids only and
+    /// never the secret's hash or the prompt: the caller checks the secret inside the routine's own tenant scope.
+    /// </summary>
+    public async Task<CalledRoutine?> FindCallRoutine(string callKey, CancellationToken cancellationToken) =>
+        (await db.Database
+            .SqlQuery<CalledRoutine>(
+                $"""
+                SELECT space_id, schedule_id, owner_user_id
+                FROM sys.find_call_routine({callKey})
+                """)
+            .ToListAsync(cancellationToken))
+        .SingleOrDefault();
+
+    /// <summary>
+    /// The secret's hash of the call routine <paramref name="id"/> when it is on and takes calls, or null. Read without
+    /// a lock or tracking, so a call with a wrong secret is compared without holding the row.
+    /// </summary>
+    public Task<byte[]?> FindCallSecretHash(Guid id, CancellationToken cancellationToken) =>
+        db.BotSchedules
+            .AsNoTracking()
+            .Where(schedule => schedule.Id == id && schedule.Trigger == ScheduleTrigger.Call && schedule.Enabled)
+            .Select(schedule => schedule.CallSecretHash)
+            .SingleOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// Counts one refused call on the routine <paramref name="id"/> in a single statement, with no row lock, starting
+    /// the day's counts again when <paramref name="today"/> is a new day.
+    /// </summary>
+    public Task CountRefusedCall(Guid id, DateOnly today, CancellationToken cancellationToken) =>
+        db.BotSchedules
+            .Where(schedule => schedule.Id == id)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(schedule => schedule.CallsToday, schedule => schedule.CallsDay == today ? schedule.CallsToday + 1 : 1)
+                    .SetProperty(schedule => schedule.CallsRefusedToday, schedule => schedule.CallsDay == today ? schedule.CallsRefusedToday + 1 : 1)
+                    .SetProperty(schedule => schedule.CallsDay, (DateOnly?)today),
+                cancellationToken);
 
     public void Add(BotSchedule schedule) => db.BotSchedules.Add(schedule);
 

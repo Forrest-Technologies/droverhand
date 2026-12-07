@@ -96,6 +96,14 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxSchedulesPerBot = 20;
 
+    public const int SelfHostedMaxCallBodyBytes = 1_048_576;
+
+    public const int HostedMaxCallBodyBytes = 262_144;
+
+    public const int SelfHostedMaxCallsPerRoutinePerHour = 60;
+
+    public const int HostedMaxCallsPerRoutinePerHour = 60;
+
     public const int SelfHostedMaxSandboxSecretsPerSpace = 100;
 
     public const int HostedMaxSandboxSecretsPerSpace = 50;
@@ -406,6 +414,24 @@ public sealed record DeploymentPolicy
     /// applies above it.
     /// </summary>
     public int MaxSchedulesPerBot { get; init; } = SelfHostedMaxSchedulesPerBot;
+
+    /// <summary>
+    /// A routine may be started by a call to its own address from another system, with its secret. Off in the hosted
+    /// preset until it has been reviewed: it is a way into a space from outside that nobody is watching.
+    /// </summary>
+    public bool AllowCallRoutines { get; init; } = true;
+
+    /// <summary>
+    /// The most bytes the body of one call to a routine may hold. A larger body is refused, not cut. A space's own
+    /// <c>MaxCallBodyBytes</c> may only lower it.
+    /// </summary>
+    public int MaxCallBodyBytes { get; init; } = SelfHostedMaxCallBodyBytes;
+
+    /// <summary>
+    /// The most calls that may start one routine in an hour. Each is a run nobody is watching, on the operator's server
+    /// and the space's model credit. A space's own <c>MaxCallsPerRoutinePerHour</c> may only lower it.
+    /// </summary>
+    public int MaxCallsPerRoutinePerHour { get; init; } = SelfHostedMaxCallsPerRoutinePerHour;
 
     /// <summary>The most sandbox secrets a space may hold. Each is a credential the operator's server keeps and hands out.</summary>
     public int MaxSandboxSecretsPerSpace { get; init; } = SelfHostedMaxSandboxSecretsPerSpace;
@@ -863,6 +889,20 @@ public sealed record DeploymentPolicy
             policy => policy.MaxSchedulesPerSpace,
             HostedMaxSchedulesPerSpace,
             Enforcement.Now("ScheduleService, when a schedule is added")),
+        PolicyRule.Permission(
+            nameof(AllowCallRoutines),
+            policy => policy.AllowCallRoutines,
+            Enforcement.Now("ScheduleService, when a call routine is added or its secret replaced; RoutineCalls, on every call; the bot editor's routine options")),
+        PolicyRule.Limit(
+            nameof(MaxCallBodyBytes),
+            policy => policy.MaxCallBodyBytes,
+            HostedMaxCallBodyBytes,
+            Enforcement.Now("RoutineCalls, on every call, after the space's own value")),
+        PolicyRule.Limit(
+            nameof(MaxCallsPerRoutinePerHour),
+            policy => policy.MaxCallsPerRoutinePerHour,
+            HostedMaxCallsPerRoutinePerHour,
+            Enforcement.Now("RoutineCalls, on every call, after the space's own value")),
         PolicyRule.Limit(
             nameof(MaxSchedulesPerBot),
             policy => policy.MaxSchedulesPerBot,

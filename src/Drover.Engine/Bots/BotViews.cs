@@ -195,14 +195,26 @@ public static class BotViews
             schedule.LastRunAt,
             lastRun is { Silent: true } ? "silent" : LastOutcome(schedule, lastRun?.Status),
             lastRun?.ThreadId,
-            lastRun?.Reason);
+            lastRun?.Reason,
+            Words.Of(schedule.Trigger),
+            schedule.CallKey is { } key ? $"{RoutineCallPaths.Prefix}{key}" : null,
+            schedule.CallsDay,
+            schedule.CallsToday,
+            schedule.CallsRefusedToday);
 
     public static BotScheduleResponse ToResponse(this ScheduleView view) => view.Schedule.ToResponse(view.LastRun);
 
-    public static BotScheduleResponse ToResponse(this ScheduleChange change) => change.Schedule!.ToResponse(change.LastRun);
+    public static BotScheduleResponse ToResponse(this ScheduleChange change) =>
+        change.Schedule!.ToResponse(change.LastRun) with { CallSecret = change.CallSecret };
 
     public static ScheduleEdit ToEdit(this BotScheduleBody body) =>
-        new(body.Cron ?? string.Empty, body.TimeZone ?? string.Empty, body.Prompt ?? string.Empty, Words.Read<ScheduleThreadMode>(body.ThreadMode), body.Enabled);
+        new(
+            body.Cron ?? string.Empty,
+            body.TimeZone ?? string.Empty,
+            body.Prompt ?? string.Empty,
+            Words.Read<ScheduleThreadMode>(body.ThreadMode),
+            body.Enabled,
+            Trigger: body.Trigger is null ? ScheduleTrigger.Time : Words.Read<ScheduleTrigger>(body.Trigger));
 
     #endregion
 

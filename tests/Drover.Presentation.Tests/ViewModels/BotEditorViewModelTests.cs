@@ -58,6 +58,7 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         Server.Answer("GET", $"{space}/tool-connections", Array.Empty<ToolConnectionSummary>());
         Server.Answer("GET", $"{bot}/tools", (BotToolEntry[])[TimeTool("allow", "allow", null)]);
         Server.Answer("GET", $"{bot}/schedules", Array.Empty<BotScheduleResponse>());
+        Server.Answer("GET", $"{bot}/schedules/options", new RoutineOptionsResponse(true, 1_048_576, 60));
         Server.Answer("GET", $"{bot}/rules", Array.Empty<BotRuleResponse>());
         Server.Answer("GET", $"{bot}/rules/options", new BotRuleOptions(true) { SentenceRules = SentenceRuleOffer.Available });
         Server.Answer("GET", $"{bot}/sandbox/options", new BotSandboxOptions(Available: true, OpenNetwork: true, MaxIdleMinutes: 60, Desktop: true));
@@ -1728,6 +1729,84 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         asMember.Sentence.Should().Be("Every day at 09:00, UTC");
         editor.Schedules = [];
         part.EmptyWords.Should().Be("Marshal has no routines. Owners and admins of this space add them.");
+    }
+
+    [Fact]
+    public async Task A_routine_started_by_a_call_shows_its_secret_once_and_asks_before_it_is_lost()
+    {
+        const string Path = "/api/calls/sample-key";
+        var made = Routine(enabled: false) with { Cron = string.Empty, TimeZone = string.Empty, Trigger = "call", CallPath = Path, NextRunAt = null };
+        Server.Answer("POST", $"{bot}/schedules", made with { CallSecret = "sample-secret" }, HttpStatusCode.Created);
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+
+        part.Add();
+        part.Prompt = "Read what the build server sent.";
+        await part.ChooseTrigger("call");
+        part.CallsOffWords.Should().BeNull("this server takes calls");
+        await part.Save();
+
+        Server.Sent("POST", $"{bot}/schedules").Should().ContainSingle().Which.Should()
+            .Contain("\"trigger\":\"call\"").And.Contain("\"cron\":null").And.Contain("\"enabled\":false");
+        part.Revealed.Should().NotBeNull();
+        part.Revealed!.Secret.Should().Be("sample-secret");
+        part.Revealed.Address.Should().EndWith(Path);
+        part.Schedules.Single().CallSecret.Should().BeNull("the list never holds the secret");
+        var row = part.Row(part.Schedules.Single());
+        row.Sentence.Should().Be("When called from another system");
+        row.Address.Should().EndWith(Path);
+        row.HowToCall.Should().Contain(row.Address!).And.Contain("X-Drover-Secret: $DROVER_ROUTINE_SECRET").And.NotContain("sample-secret");
+        row.Switch.Should().Be("Take calls");
+        row.Next.Should().Be("Off. Calls to its address are refused.");
+        part.Announcement.Should().Contain("shown once");
+
+        part.CloseSecret().Should().BeFalse("an uncopied secret is never shown again, so closing asks first");
+        part.AskingToLeaveSecret.Should().BeTrue();
+        part.BackToSecret();
+        part.SecretWasCopied();
+        part.CloseSecret().Should().BeTrue();
+        part.Revealed.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Replacing_a_secret_asks_first_and_shows_the_new_one_once()
+    {
+        var called = Routine(enabled: true) with { Cron = string.Empty, TimeZone = string.Empty, Trigger = "call", CallPath = "/api/calls/sample-key", NextRunAt = null };
+        Server.Answer("GET", $"{bot}/schedules", (BotScheduleResponse[])[called]);
+        Server.Answer("POST", $"{bot}/schedules/{called.Id}/call-secret", called with { CallSecret = "new-secret" });
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+
+        part.AskToReplaceSecret(called);
+        part.ConfirmingReplace.Should().BeTrue();
+        part.ReplacingWords.Should().Be("When called from another system: Sample prompt");
+        await part.ReplaceSecret();
+
+        part.Revealed!.Secret.Should().Be("new-secret");
+        part.Schedules.Single().CallSecret.Should().BeNull();
+        part.CloseSecret().Should().BeFalse();
+        part.LeaveSecret();
+        part.Revealed.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task On_a_server_that_takes_no_calls_a_call_routine_is_refused_before_it_is_sent()
+    {
+        Server.Answer("GET", $"{bot}/schedules/options", new RoutineOptionsResponse(false, 262_144, 60));
+        var editor = await OpenEditor();
+        editor.Toggle(Routines, true);
+        var part = editor.RoutinesPart;
+
+        part.Add();
+        part.Prompt = "Read what came in.";
+        await part.ChooseTrigger("call");
+        await part.Save();
+
+        part.CallsOffWords.Should().Be("Routines started by a call are turned off on this server.");
+        part.FormProblem.Should().Be(part.CallsOffWords);
+        Server.Sent("POST", $"{bot}/schedules").Should().BeEmpty();
     }
 
     private BotScheduleResponse Routine(bool enabled) =>

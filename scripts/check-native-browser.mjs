@@ -1190,6 +1190,7 @@ try {
                 else if (address.endsWith(`/bots/${botId}/sandbox`)) { body = { available: true, hasSandbox: true, desktop: current === 'conversation', state: 'running' }; }
                 else if (address.endsWith(`/bots/${botId}/git`)) { body = []; }
                 else if (address.endsWith('/sandbox/options')) { body = { available: true, maxIdleMinutes: 60 }; }
+                else if (address.endsWith('/schedules/options')) { body = { allowCalls: true, maxCallBodyBytes: 1048576, maxCallsPerHour: 60 }; }
                 else if (address.endsWith('/rules/options')) {
                     const sentenceRules = current === 'sentence-rule-no-model' ? 'no_decision_model'
                         : current === 'sentence-rule-off' ? 'turned_off'
