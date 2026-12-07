@@ -141,12 +141,6 @@ public sealed class SandboxBroker(
     internal Action? LeaseHeld { get; set; }
 
     /// <summary>
-    /// Runs when a use reaches the sandbox's network rules, before it reads them or waits for the network lock. A test
-    /// uses it to know the use has got that far while a pause holds the lock. Not used outside tests.
-    /// </summary>
-    internal Action? BeforeNetworkApply { get; set; }
-
-    /// <summary>
     /// Runs as a person's pause, rebuild or turn off begins to look for the sandbox it acts on, inside the screen's
     /// gate, so a test can end the request during that lookup. Not used outside tests.
     /// </summary>
@@ -667,8 +661,8 @@ public sealed class SandboxBroker(
 
     /// <summary>
     /// One action of a person on the bot's screen, never making a sandbox. Null when the bot has no sandbox yet. The
-    /// sandbox is made ready (resumed, its rules applied, its display started) before the command lock is taken, so
-    /// the network lock never stacks on the command lock's place in the space's bound. <paramref name="around"/> then
+    /// sandbox is made ready before the command lock is taken, so the network lock never stacks on the command lock's
+    /// place in the space's bound. Preparation that can resume first passes the power fence. <paramref name="around"/> then
     /// runs under that physical sandbox's gate: it is handed the lease of that row (never another sandbox), the action
     /// runs with the use recorded, and the buttons are let go of on the exact sandbox acquired. The admission checks
     /// inside <paramref name="around"/> still decide whether anything is sent; a refused action may already have woken
@@ -680,7 +674,8 @@ public sealed class SandboxBroker(
         string doing,
         Func<ScreenUse, Task> around,
         CancellationToken cancellationToken,
-        Func<IServiceProvider, Task>? authorizeRetry = null)
+        Func<IServiceProvider, Task>? authorizeRetry = null,
+        PowerSample? inputEpoch = null)
     {
         if (await Locate(caller, null, create: false, cancellationToken) is not { } target)
         {
@@ -690,7 +685,7 @@ public sealed class SandboxBroker(
         return await UseReady<bool?>(
             caller, null, desktopMargin, screen: true, create: false,
             lease => RunPersonInput(caller, lease, action, doing, around, cancellationToken),
-            absent: null, cancellationToken, only: target.Row.Id, authorizeRetry)
+            absent: null, cancellationToken, only: target.Row.Id, authorizeRetry, inputEpoch)
             ?? throw new BuiltinToolException(MovedSentence);
     }
 
@@ -1669,10 +1664,12 @@ public sealed class SandboxBroker(
         T absent,
         CancellationToken cancellationToken,
         Guid? only = null,
-        Func<IServiceProvider, Task>? authorizeRetry = null)
+        Func<IServiceProvider, Task>? authorizeRetry = null,
+        PowerSample? inputEpoch = null)
     {
         if (await Prepare(
-                caller, environment, keepAtLeast, screen, create, cancellationToken, only, reuseExtension: true)
+                caller, environment, keepAtLeast, screen, create, cancellationToken, only,
+                authorize: inputEpoch is null ? null : authorizeRetry, reuseExtension: true, inputEpoch: inputEpoch)
             is not { } lease)
         {
             return absent;
@@ -1688,7 +1685,8 @@ public sealed class SandboxBroker(
             var retry = await Prepare(
                 caller with { ClearsPause = false }, environment, keepAtLeast, screen, create: false,
                 cancellationToken, only: lease.SandboxId, authorize: authorizeRetry,
-                replaceMissing: create && only is null && refusal.Failure is SandboxFailure.NotFound)
+                replaceMissing: create && only is null && refusal.Failure is SandboxFailure.NotFound,
+                inputEpoch: inputEpoch)
                 ?? throw new BuiltinToolException(MovedSentence);
 
             return await Work(retry);
@@ -1720,9 +1718,12 @@ public sealed class SandboxBroker(
         Guid? only = null,
         Func<IServiceProvider, Task>? authorize = null,
         bool reuseExtension = false,
-        bool replaceMissing = false)
+        bool replaceMissing = false,
+        PowerSample? inputEpoch = null)
     {
-        if (await Locate(caller, environment, create, cancellationToken, authorize: authorize) is not { } target)
+        if (await Locate(
+                caller, environment, create, cancellationToken, authorize: inputEpoch is null ? authorize : null)
+            is not { } target)
         {
             return null;
         }
@@ -1736,7 +1737,9 @@ public sealed class SandboxBroker(
             bound: only is not null && !replaceMissing,
             cancellationToken,
             environment,
-            reuseExtension);
+            reuseExtension,
+            inputEpoch,
+            authorize);
     }
 
     /// <summary>
@@ -1751,24 +1754,24 @@ public sealed class SandboxBroker(
         bool bound,
         CancellationToken cancellationToken,
         string? environment = null,
-        bool reuseExtension = false)
+        bool reuseExtension = false,
+        PowerSample? inputEpoch = null,
+        Func<IServiceProvider, Task>? authorize = null)
     {
         if (screen && !DesktopFor(target.Owner))
         {
             throw NoScreen(target.Owner);
         }
 
-        await DestroyRetired(caller.Tenant, target, cancellationToken);
         var idle = IdleFor(target.Owner);
         var keepFor = KeepFor(keepAtLeast, idle);
         // A sandbox another provider made was replaced while it was located: its files are gone too.
         var newSandbox = target.Replaced;
-        var resumedAt = time.GetUtcNow();
-        var resumeStarted = time.GetTimestamp();
 
         if (reuseExtension && keepFor == idle
-            && ReuseExtension(target, keepFor, keepAtLeast, resumedAt) is { } extended)
+            && ReuseExtension(target, keepFor, keepAtLeast, time.GetUtcNow()) is { } extended)
         {
+            await DestroyRetired(caller.Tenant, target, cancellationToken);
             var appliedBefore = await ApplyNetwork(
                 caller, target.Row.Id, extended.Handle, resumedAt: null, keepFor: null, resumedPaused: false,
                 cancellationToken);
@@ -1777,6 +1780,19 @@ public sealed class SandboxBroker(
                 ReusedExtension: true);
         }
 
+        if (inputEpoch is { } epoch)
+        {
+            // A rejected input must not wake a sandbox that a power control just paused.
+            return await Holds.PrepareInput(
+                target.SpaceId, target.Row.Id, epoch,
+                () => Prepare(caller, environment, keepAtLeast, screen, create: false, cancellationToken,
+                    only: target.Row.Id, authorize: authorize),
+                cancellationToken) ?? throw new BuiltinToolException(MovedSentence);
+        }
+
+        await DestroyRetired(caller.Tenant, target, cancellationToken);
+        var resumedAt = time.GetUtcNow();
+        var resumeStarted = time.GetTimestamp();
         if (await ResumeKept(caller, target, keepFor, resumedAt, cancellationToken) is not { } handle)
         {
             await Retire(caller.Tenant, target.Row.Id, cancellationToken);
@@ -2379,7 +2395,6 @@ public sealed class SandboxBroker(
         bool resumedPaused,
         CancellationToken cancellationToken)
     {
-        BeforeNetworkApply?.Invoke();
         var (current, wanted) = await ReadNetworkState(caller, sandboxId, cancellationToken);
 
         if (!resumedPaused && wanted is not null && Covers(current, wanted, time.GetUtcNow())

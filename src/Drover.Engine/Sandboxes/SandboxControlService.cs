@@ -296,7 +296,7 @@ public sealed class SandboxControlService(
                         cancellationToken);
                     return await sandbox.Act(
                         person, action, doing, steps, cancellationToken,
-                        services => RequireRole(services, person, cancellationToken)) is not null
+                        services => RequireRole(services, person, cancellationToken), epoch) is not null
                         ? true
                         : throw new BuiltinToolException(NoSandboxYet);
                 },

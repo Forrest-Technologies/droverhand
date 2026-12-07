@@ -1440,11 +1440,10 @@ public sealed class SandboxControlTests(PostgresServer postgres)
     {
         var pausing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var applying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = DesktopProvider();
         await using var world = await ControlWorld(provider, desktop: true);
         var control = Control(world);
-        var broker = world.Hosts[^1].Services.GetRequiredService<SandboxBroker>();
         await StartDesktop(world, control, provider);
         await control.Input(world.SpaceId, world.UserId, world.BotId, new("down", X: 5, Y: 6), RunWorld.Token);
         provider.BeforePause = async (_, cancellationToken) =>
@@ -1452,7 +1451,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             pausing.TrySetResult();
             await finish.Task.WaitAsync(cancellationToken);
         };
-        broker.BeforeNetworkApply = () => applying.TrySetResult();
+        control.Holds.Waiting = () => waiting.TrySetResult();
 
         var pause = control.Pause(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
         await pausing.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
@@ -1462,14 +1461,17 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             world.BotId,
             new("down", X: 7, Y: 8, Button: "right"),
             RunWorld.Token);
-        // A press now applies the rules before it takes the command lock and the screen's gate, so it waits on the
-        // network lock the pause holds here, not at the gate. Once the pause finishes, starting the display finds
-        // that the provider paused it and refuses the input before the pointer command can run.
-        await applying.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
-        Pointer(provider).Select(arguments => arguments.Contains("mousedown")).Should().Equal(
-            [true, false],
-            "only the first press, and its release, reached the display while the pause was under way");
-        finish.SetResult();
+        try
+        {
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+            Pointer(provider).Select(arguments => arguments.Contains("mousedown")).Should().Equal(
+                [true, false],
+                "only the first press, and its release, reached the display while the pause was under way");
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
 
         var paused = await pause;
         var pressed = await press;
@@ -1477,7 +1479,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
         paused.Refusal.Should().Be(SandboxControlRefusal.None);
         provider.Pauses.Should().ContainSingle();
         pressed.Refusal.Should().Be(SandboxControlRefusal.Refused);
-        pressed.Problem.Should().Be("The sandbox paused before this could run. Try again.");
+        pressed.Problem.Should().Be("The sandbox was paused or replaced while this waited, so nothing was sent to it. Try again.");
         Pointer(provider).Select(arguments => arguments.Contains("mousedown")).Should().Equal(
             [true, false],
             "the press that waited sent nothing to the paused display");
@@ -1517,11 +1519,10 @@ public sealed class SandboxControlTests(PostgresServer postgres)
     {
         var pausing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var applying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = DesktopProvider();
         await using var world = await ControlWorld(provider, desktop: true);
         var control = Control(world);
-        var broker = world.Hosts[^1].Services.GetRequiredService<SandboxBroker>();
         await StartDesktop(world, control, provider);
         using var request = new CancellationTokenSource();
         provider.BeforePause = async (_, cancellationToken) =>
@@ -1530,7 +1531,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             await finish.Task.WaitAsync(cancellationToken);
             await request.CancelAsync();
         };
-        broker.BeforeNetworkApply = () => applying.TrySetResult();
+        control.Holds.Waiting = () => waiting.TrySetResult();
 
         var pause = control.Pause(world.SpaceId, world.UserId, world.BotId, request.Token);
         await pausing.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
@@ -1540,7 +1541,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             world.BotId,
             new("down", X: 7, Y: 8),
             RunWorld.Token);
-        await applying.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
         finish.SetResult();
         var paused = async () => await pause;
 
@@ -1548,7 +1549,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
         var pressed = await press;
 
         pressed.Refusal.Should().Be(SandboxControlRefusal.Refused);
-        pressed.Problem.Should().Be("The sandbox paused before this could run. Try again.");
+        pressed.Problem.Should().Be("The sandbox was paused or replaced while this waited, so nothing was sent to it. Try again.");
         Pointer(provider).Should().BeEmpty("nothing was sent to a display that may be paused");
     }
 
@@ -1743,11 +1744,10 @@ public sealed class SandboxControlTests(PostgresServer postgres)
     {
         var pausing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var applying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = DesktopProvider();
         await using var world = await ControlWorld(provider, desktop: true);
         var control = Control(world);
-        var broker = world.Hosts[^1].Services.GetRequiredService<SandboxBroker>();
         await StartDesktop(world, control, provider);
         await control.Input(world.SpaceId, world.UserId, world.BotId, new("down", X: 5, Y: 6), RunWorld.Token);
         provider.BeforePause = async (_, cancellationToken) =>
@@ -1755,28 +1755,46 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             pausing.TrySetResult();
             await finish.Task.WaitAsync(cancellationToken);
         };
-        broker.BeforeNetworkApply = () => applying.TrySetResult();
+        var waiters = 0;
+        control.Holds.Waiting = () =>
+        {
+            if (Interlocked.Increment(ref waiters) == 2)
+            {
+                waiting.TrySetResult();
+            }
+        };
+        var resumes = 0;
+        provider.BeforeResume = (_, _) =>
+        {
+            Interlocked.Increment(ref resumes);
+            return Task.CompletedTask;
+        };
 
         var pause = control.Pause(world.SpaceId, world.UserId, world.BotId, RunWorld.Token);
         await pausing.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
         var move = control.Input(world.SpaceId, world.UserId, world.BotId, new("move", X: 7, Y: 8), RunWorld.Token);
         var up = control.Input(world.SpaceId, world.UserId, world.BotId, new("up", X: 7, Y: 8), RunWorld.Token);
-        await applying.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
-        finish.SetResult();
+        try
+        {
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
 
         (await pause).Refusal.Should().Be(SandboxControlRefusal.None);
         var moved = await move;
         var lifted = await up;
-        moved.Problem.Should().BeOneOf(
-            "The sandbox paused before this could run. Try again.",
-            "The sandbox was paused or replaced while this waited, so nothing was sent to it. Try again.");
-        lifted.Problem.Should().BeOneOf(
-            "The sandbox paused before this could run. Try again.",
-            "The sandbox was paused or replaced while this waited, so nothing was sent to it. Try again.");
+        moved.Problem.Should().Be("The sandbox was paused or replaced while this waited, so nothing was sent to it. Try again.");
+        lifted.Problem.Should().Be(moved.Problem);
+        resumes.Should().Be(0);
+        provider.Only().State.Should().Be(ProviderSandboxState.Paused);
         Pointer(provider).Should().HaveCount(2, "only the press and the pause's release reached the display");
         Pointer(provider)[1].Should().Equal("mouseup", "1");
-        (await world.Read(db => db.Sandboxes.OrderBy(row => row.Id).LastAsync(RunWorld.Token))).State
-            .Should().Be(SandboxState.Paused, "no input that overlapped the pause recorded a use afterwards");
+        var row = await world.Read(db => db.Sandboxes.OrderBy(row => row.Id).LastAsync(RunWorld.Token));
+        row.State.Should().Be(SandboxState.Paused);
+        row.PausedByPersonAt.Should().NotBeNull("neither refused input cleared the person's pause");
     }
 
     [Fact]
