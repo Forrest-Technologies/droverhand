@@ -184,6 +184,35 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
         (await ReadSandbox(world, world.BotId)).State.Should().Be(SandboxState.Retiring, "the call that finished does not bring it back into use");
     }
 
+    [Fact]
+    public async Task A_retired_sandbox_kept_up_by_a_long_command_is_paused_by_the_next_pass()
+    {
+        var provider = new FakeSandboxProvider();
+        var started = new TaskCompletionSource();
+        var done = new TaskCompletionSource();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.SandboxSettings = bot.SandboxSettings with { IdleTimeoutMinutes = 1 };
+            return true;
+        });
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        provider.Behaviour = (_, _, cancellationToken) => RunUntil(started, done.Task, cancellationToken);
+
+        var running = broker.Run(Call(world, world.BotId), null, "sleep 600", null, TimeSpan.FromMinutes(10), RunWorld.Token);
+        await started.Task.WaitAsync(RunWorld.Token);
+        await Remove(world, world.BotId);
+        var paused = await Sweep(world, provider, TimeSpan.FromMinutes(5));
+        done.SetResult();
+        await FluentActions.Awaiting(() => running).Should().NotThrowAsync();
+
+        paused.Should().Be(1, "five minutes in, past the idle time, the long command still keeps the sandbox up");
+        provider.Pauses.Should().ContainSingle();
+    }
+
     #endregion
 
     #region A Previous Provider

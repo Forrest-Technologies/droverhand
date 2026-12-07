@@ -1674,7 +1674,176 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
     #endregion
 
+    #region While A Long Command Runs
+
+    [Fact]
+    public async Task A_new_sandbox_has_its_pause_time_recorded_before_its_first_command_ends()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FakeSandboxProvider { Behaviour = (_, _, cancellationToken) => HoldIt(entered, finish, cancellationToken) };
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        var started = DateTimeOffset.UtcNow;
+
+        var first = broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        finish.SetResult();
+        await first;
+
+        row.ExpiresAt.Should().NotBeNull().And.BeOnOrAfter(started + TimeSpan.FromMinutes(61), "the new sandbox is kept for the command and a minute");
+    }
+
+    [Fact]
+    public async Task A_use_that_ends_does_not_shorten_a_sandbox_a_longer_use_still_holds()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        provider.Behaviour = (command, _, cancellationToken) => command.Arguments[^1] == "sleep 3600"
+            ? HoldIt(entered, finish, cancellationToken)
+            : Printing(command);
+        var started = DateTimeOffset.UtcNow;
+        var holder = broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        var keepAlives = provider.KeepAlives;
+
+        await broker.ListFiles(Call(world, world.BotId), null, "/home/user", RunWorld.Token);
+
+        provider.KeepAlives.Should().Be(keepAlives, "the short use asked for nothing past the idle time, and gives nothing back");
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        row.ExpiresAt.Should().NotBeNull().And.BeOnOrAfter(started + TimeSpan.FromMinutes(61), "the longer use still holds the sandbox");
+        finish.SetResult();
+        await holder;
+    }
+
+    [Fact]
+    public async Task After_a_long_command_the_sandbox_goes_back_to_its_idle_time()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        await broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
+        var ended = DateTimeOffset.UtcNow;
+
+        provider.Only().KeptFor.Should().Be(TimeSpan.FromMinutes(15));
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        row.ExpiresAt.Should().NotBeNull()
+            .And.BeOnOrBefore(ended + TimeSpan.FromMinutes(15))
+            .And.BeOnOrAfter(ended + TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(30), "the idle time counts from the command's end");
+    }
+
+    [Fact]
+    public async Task A_long_use_records_its_time_on_the_row_before_the_provider_is_asked()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        DateTimeOffset? recorded = null;
+        provider.BeforeResume = async (_, _) => recorded = (await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token))).ExpiresAt;
+        var started = DateTimeOffset.UtcNow;
+
+        await broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
+
+        recorded.Should().NotBeNull().And.BeOnOrAfter(
+            started + TimeSpan.FromMinutes(61),
+            "a use that ends while this one is being resumed must already see that this one needs the sandbox longer");
+    }
+
+    [Fact]
+    public async Task A_resume_that_fails_puts_the_rows_time_back()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        var before = (await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token))).ExpiresAt;
+        provider.BeforeResume = (_, _) => throw new SandboxProviderException(SandboxFailure.Unavailable, "provider detail");
+
+        var run = async () => await broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
+
+        await run.Should().ThrowAsync<BuiltinToolException>();
+        (await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token))).ExpiresAt.Should().Be(
+            before, "the sandbox was not kept up for a command that never started");
+    }
+
+    [Fact]
+    public async Task A_short_use_that_sets_new_rules_does_not_shorten_a_longer_use()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        provider.Behaviour = (command, _, cancellationToken) => command.Arguments[^1] == "sleep 3600"
+            ? HoldIt(entered, finish, cancellationToken)
+            : Printing(command);
+        var started = DateTimeOffset.UtcNow;
+        var holder = broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Open);
+
+        await broker.ListFiles(Call(world, world.BotId), null, "/home/user", RunWorld.Token);
+
+        provider.NetworksSet.Should().ContainSingle("the short use set the changed rules").Which.Access.Should().Be(NetworkAccess.Open);
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        row.ExpiresAt.Should().NotBeNull().And.BeOnOrAfter(started + TimeSpan.FromMinutes(61), "the running command still holds the sandbox");
+        finish.SetResult();
+        await holder;
+    }
+
+    [Fact]
+    public async Task No_transaction_is_open_while_the_provider_is_called()
+    {
+        var open = new ConcurrentQueue<(string Call, long Open)>();
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider, policy: LongCommands);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Open);
+        provider.BeforeResume = async (_, _) => open.Enqueue(("resume", await world.CountOpenTransactions()));
+        provider.BeforeKeepAlive = async _ => open.Enqueue(("keep-alive", await world.CountOpenTransactions()));
+        provider.BeforeWrite = async (_, _) => open.Enqueue(("write", await world.CountOpenTransactions()));
+        provider.Behaviour = (command, _, _) => CountingThenPrinting(world, open, command);
+
+        await broker.Run(Call(world, world.BotId), null, "sleep 3600", null, TimeSpan.FromHours(1), RunWorld.Token);
+        await broker.WriteFile(Call(world, world.BotId), null, "/home/user/notes.txt", "kept", RunWorld.Token);
+
+        provider.NetworksSet.Should().NotBeEmpty("the changed rules were set at the provider too");
+        open.Select(entry => entry.Call).Should().Contain(["resume", "command", "keep-alive", "write"]);
+        open.Should().OnlyContain(entry => entry.Open == 0, "no tenant transaction is held while the provider works");
+    }
+
+    #endregion
+
     #region Sandbox Fixtures
+
+    private static async IAsyncEnumerable<CommandOutput> CountingThenPrinting(
+        RunWorld world,
+        ConcurrentQueue<(string Call, long Open)> open,
+        CommandRequest command)
+    {
+        open.Enqueue(("command", await world.CountOpenTransactions()));
+
+        await foreach (var piece in Printing(command))
+        {
+            yield return piece;
+        }
+    }
 
     private static async IAsyncEnumerable<CommandOutput> FailWith(SandboxProviderException failure)
     {

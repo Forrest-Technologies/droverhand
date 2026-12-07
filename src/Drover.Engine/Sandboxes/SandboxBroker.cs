@@ -942,13 +942,13 @@ public sealed class SandboxBroker(
         }
 
         var idle = IdleFor(target.Owner);
-        var now = time.GetUtcNow();
         var handle = new SandboxHandle(target.Row.ProviderSandboxId, target.SpaceId, target.Owner.Id, token);
         // A passive refresh applies the rules like any other use: a bot whose rules changed since its sandbox last
         // took them gets them set before anything runs on it, without waking or retiming a sandbox that is fine.
         var applied = await ApplyNetwork(
             caller, target.Row.Id, handle, resumedAt: null, keepFor: null, cancellationToken);
-        var lease = new SandboxLease(target.Row.Id, handle, applied, idle, idle, NewSandbox: false, now + idle);
+        // Nothing is resumed or retimed, so the lease's time is the one the row already records, and nothing is written.
+        var lease = new SandboxLease(target.Row.Id, handle, applied, idle, idle, NewSandbox: false, target.Row.ExpiresAt ?? time.GetUtcNow());
         await EnsureDisplay(lease, cancellationToken);
         return lease;
     }
@@ -1391,7 +1391,7 @@ public sealed class SandboxBroker(
         var newSandbox = target.Replaced;
         var resumedAt = time.GetUtcNow();
 
-        if (await Resume(caller.Tenant, target, keepFor, resumedAt, cancellationToken) is not { } handle)
+        if (await ResumeKept(caller, target, keepFor, resumedAt, cancellationToken) is not { } handle)
         {
             await Retire(caller.Tenant, target.Row.Id, cancellationToken);
 
@@ -1404,7 +1404,7 @@ public sealed class SandboxBroker(
             idle = IdleFor(target.Owner);
             keepFor = KeepFor(keepAtLeast, idle);
             resumedAt = time.GetUtcNow();
-            handle = await Resume(caller.Tenant, target, keepFor, resumedAt, cancellationToken)
+            handle = await ResumeKept(caller, target, keepFor, resumedAt, cancellationToken)
                 ?? throw new BuiltinToolException("The sandbox provider lost the sandbox again right after it was made. Try again later.");
             newSandbox = true;
         }
@@ -1423,13 +1423,34 @@ public sealed class SandboxBroker(
             throw;
         }
 
-        if (keepFor > idle)
-        {
-            // Recorded before the use begins, so a use that ends meanwhile sees that this one needs the sandbox longer.
-            await KeepRowUntil(caller, target.Row.Id, keptUntil, cancellationToken);
-        }
-
         return new SandboxLease(target.Row.Id, handle, applied, idle, keepFor, newSandbox, keptUntil);
+    }
+
+    /// <summary>
+    /// <see cref="Resume(RunTenant, SandboxTarget, TimeSpan, DateTimeOffset, CancellationToken)"/>, with the time it asks
+    /// for recorded on the row first (<see cref="KeepRowUntil"/>), so the row reads running while the use lasts and a
+    /// use that ends meanwhile sees that this one needs the sandbox longer. When the provider call fails or is
+    /// cancelled, the row's time goes back to what it was, unless another use moved it later meanwhile.
+    /// </summary>
+    private async Task<SandboxHandle?> ResumeKept(
+        SandboxCaller caller,
+        SandboxTarget target,
+        TimeSpan keepFor,
+        DateTimeOffset resumedAt,
+        CancellationToken cancellationToken)
+    {
+        var keptUntil = resumedAt + keepFor;
+        var before = await KeepRowUntil(caller, target.Row.Id, keptUntil, cancellationToken);
+
+        try
+        {
+            return await Resume(caller.Tenant, target, keepFor, resumedAt, cancellationToken);
+        }
+        catch (Exception)
+        {
+            await ForgetKeepQuietly(caller, target.Row.Id, before, keptUntil);
+            throw;
+        }
     }
 
     /// <summary>
@@ -1982,8 +2003,8 @@ public sealed class SandboxBroker(
             cancellationToken);
 
     /// <summary>
-    /// A row whose rules the provider was just given drops back to running, and its idle time is anchored to the
-    /// moment the provider was asked, never later. A row a pause or a stop took over while the rules were being set is
+    /// A row whose rules the provider was just given drops back to running, and its pause time is anchored to the
+    /// moment the provider was asked, never later, unless another use already recorded a later one. A row a pause or a stop took over while the rules were being set is
     /// left as it is: the provider's word is the truth, and the next use applies the rules again.
     /// </summary>
     private static void AdvanceAfterApply(Sandbox row, DateTimeOffset? resumedAt, TimeSpan? keepFor)
@@ -1995,7 +2016,8 @@ public sealed class SandboxBroker(
 
         row.State = SandboxState.Running;
 
-        if (resumedAt is { } anchor && keepFor is { } kept)
+        // Only ever later: another use may have asked for longer while this one waited for the network lock.
+        if (resumedAt is { } anchor && keepFor is { } kept && !(row.ExpiresAt >= anchor + kept))
         {
             row.ExpiresAt = anchor + kept;
         }
@@ -2127,20 +2149,66 @@ public sealed class SandboxBroker(
     }
 
     /// <summary>
-    /// Moves the row's pause time to <paramref name="keptUntil"/> when it says earlier, in one short transaction after
-    /// the provider was told, so a use that ends while this one runs leaves this one's time alone.
+    /// Moves the row's pause time to <paramref name="keptUntil"/> when it says earlier, in one short transaction before
+    /// the provider is asked for that time. A retiring row gets the time too, which is what lets the sweep pause a
+    /// sandbox a long command keeps up after it was taken out of use. A running row whose time had already run out was
+    /// paused by the provider, so its recorded rules are cleared, and they are applied again before the use, as after
+    /// any pause. State and last use are left to <see cref="Release(SandboxCaller, SandboxLease, bool)"/>. Returns the
+    /// pause time the row had, for <see cref="ForgetKeepQuietly"/>.
     /// </summary>
-    private async Task KeepRowUntil(SandboxCaller caller, Guid sandboxId, DateTimeOffset keptUntil, CancellationToken cancellationToken) =>
+    private async Task<DateTimeOffset?> KeepRowUntil(SandboxCaller caller, Guid sandboxId, DateTimeOffset keptUntil, CancellationToken cancellationToken) =>
         await caller.Tenant.Transact(
             async services =>
             {
-                if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(sandboxId, cancellationToken) is { State: SandboxState.Running } row
-                    && !(row.ExpiresAt >= keptUntil))
+                if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(sandboxId, cancellationToken) is not { } row
+                    || row.State is SandboxState.Destroyed)
+                {
+                    return null;
+                }
+
+                var before = row.ExpiresAt;
+
+                if (row.State is SandboxState.Running && !(before > time.GetUtcNow()))
+                {
+                    row.AppliedNetwork = null;
+                }
+
+                if (!(before >= keptUntil))
                 {
                     row.ExpiresAt = keptUntil;
                 }
+
+                return before;
             },
             cancellationToken);
+
+    /// <summary>
+    /// Puts the row's pause time back to <paramref name="before"/> after a resume that did not happen, when it still
+    /// says the time this use recorded (to the database's precision). It runs in a <c>catch</c> that rethrows, so a failure is logged, never thrown.
+    /// </summary>
+    private async Task ForgetKeepQuietly(SandboxCaller caller, Guid sandboxId, DateTimeOffset? before, DateTimeOffset keptUntil)
+    {
+        try
+        {
+            await caller.Tenant.Transact(
+                async services =>
+                {
+                    if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(sandboxId, CancellationToken.None) is { } row
+                        && row.ExpiresAt is { } recorded
+                        && recorded <= keptUntil
+                        && recorded > keptUntil - TimeSpan.FromMilliseconds(1)
+                        && !(before >= recorded))
+                    {
+                        row.ExpiresAt = before;
+                    }
+                },
+                CancellationToken.None);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning("The pause time of sandbox {SandboxId} was not put back: {Failure}", sandboxId, failure.GetType().Name);
+        }
+    }
 
     /// <summary>
     /// Asks the provider to keep the sandbox for its idle time only, giving back what a long command or a desktop
