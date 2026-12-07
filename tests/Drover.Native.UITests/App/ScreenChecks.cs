@@ -407,13 +407,15 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     }
 
     /// <summary>
-    /// While a run is in progress Stop stands where Send was. The check server's model holds its second run until it
-    /// is stopped, so this sends a message, looks at Stop and the options button at both required widths, and then
-    /// presses Stop, which ends the run and brings Send back.
+    /// While a run is in progress Stop stands where Send was. The check server's model says it started and then holds
+    /// its third run until it is stopped, so this sends a message, looks at Stop and the options button at both
+    /// required widths, waits for the run's first words, and then presses Stop, which ends the run and brings Send
+    /// back. Pressed before those words, Stop could end the run before it reached its model call, and the held turn
+    /// would go to the next step's run instead.
     /// </summary>
     private async Task StopWhileWorking()
     {
-        await Type("ComposerField", "hold this run");
+        await Type("ComposerField", HeldRun.Request);
         await Press("ComposerSend");
         await Shown("ComposerStop");
 
@@ -424,6 +426,10 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         }
 
         await AtWidth(PhoneWidth);
+        await Until($"the held run's words \"{HeldRun.Started}\" in MessageList", () =>
+            Find("MessageList") is { } list && Words(list).Any(words => words.Contains(HeldRun.Started, StringComparison.Ordinal))
+                ? list
+                : null);
         await Press("ComposerStop");
         await Until("Send to come back once the run is stopped", () => Find("ComposerStop") is null ? Find("ComposerSend") : null);
     }
@@ -1158,15 +1164,21 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         _ => false,
     };
 
-    /// <summary>The words drawn inside the element, one entry for each piece of text.</summary>
-    private static IEnumerable<string> Words(DependencyObject root) => Descendants(root).Select(element => element switch
+    /// <summary>The words inside the element, one entry for each piece of text, collapsed parts included.</summary>
+    private static IEnumerable<string> Words(DependencyObject root) => Descendants(root).Select(TextOf).Where(words => words.Length > 0);
+
+    /// <summary>The words drawn on screen under <paramref name="root"/>: a collapsed part says nothing.</summary>
+    private static IEnumerable<string> DrawnWords(DependencyObject root) =>
+        Descendants(root).OfType<FrameworkElement>().Where(IsShown).Select(TextOf).Where(words => words.Length > 0);
+
+    private static string TextOf(DependencyObject element) => element switch
     {
         TextBlock block => block.Text,
         RichTextBlock block => string.Concat(block.Blocks
             .OfType<Microsoft.UI.Xaml.Documents.Paragraph>()
             .SelectMany(paragraph => Runs(paragraph.Inlines))),
         _ => string.Empty,
-    }).Where(words => words.Length > 0);
+    };
 
     private static IEnumerable<string> Runs(IEnumerable<Microsoft.UI.Xaml.Documents.Inline> inlines)
     {
