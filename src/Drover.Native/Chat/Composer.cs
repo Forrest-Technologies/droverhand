@@ -31,11 +31,7 @@ public sealed class Composer : Grid
 
     private readonly Grid row = new();
 
-    private readonly StackPanel actions = new()
-    {
-        Orientation = Orientation.Horizontal,
-        VerticalAlignment = VerticalAlignment.Bottom,
-    };
+    private readonly FrameworkElement[] actions;
 
 
     private readonly IconButton more = new()
@@ -128,6 +124,7 @@ public sealed class Composer : Grid
         AutomationProperties.SetAutomationId(media, "ComposerMedia");
         AutomationProperties.SetAutomationId(more, "ComposerMore");
 
+        actions = [discard, voiceStatus, microphone, stop, send];
         BuildField();
         BuildRow();
 
@@ -311,18 +308,17 @@ public sealed class Composer : Grid
     {
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
 
+        // One line at every width: the plus, the field, then discard, the time recorded, the microphone, Stop, Send.
         SetColumn(fieldBox, 1);
-        SetColumn(actions, 2);
         row.Children.Add(more);
         row.Children.Add(fieldBox);
-        actions.Children.Add(discard);
-        actions.Children.Add(voiceStatus);
-        actions.Children.Add(microphone);
-        actions.Children.Add(stop);
-        actions.Children.Add(send);
-        row.Children.Add(actions);
+        for (var index = 0; index < actions.Length; index++)
+        {
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            SetColumn(actions[index], index + 2);
+            row.Children.Add(actions[index]);
+        }
 
         voiceStatus.VerticalAlignment = VerticalAlignment.Bottom;
         voiceStatus.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -419,7 +415,8 @@ public sealed class Composer : Grid
         voiceStatus.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         voiceStatus.Text = recording ? voice.Elapsed : VoiceWords.WritingItDown;
         voiceStatus.FontFamily = recording ? Tokens.FontMono : Tokens.FontUi;
-        voiceStatus.Margin = new(0, 0, 0, (Tokens.Number("DvTargetTouch") - voiceStatus.LineHeight) / 2);
+        var bottomMargin = (Tokens.Number("DvTargetTouch") - voiceStatus.LineHeight) / 2;
+        voiceStatus.Margin = new(voiceStatus.Margin.Left, 0, 0, bottomMargin);
         spoken.Say(listens ? voice.Announcement : null);
     }
 
@@ -448,7 +445,19 @@ public sealed class Composer : Grid
         var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
         var block = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
         column.Padding = new(inline, block, inline, block);
-        row.ColumnSpacing = actions.Spacing = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
+
+        // Grid column spacing stays even when an action is collapsed. A margin takes space only while its action shows.
+        var gap = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
+        if (gap == more.Margin.Right)
+        {
+            return;
+        }
+
+        more.Margin = new(0, 0, gap, 0);
+        foreach (var action in actions)
+        {
+            action.Margin = new(gap, 0, 0, action.Margin.Bottom);
+        }
     }
 
     private void Paint()
