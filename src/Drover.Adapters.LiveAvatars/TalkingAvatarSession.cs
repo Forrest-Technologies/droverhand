@@ -3,7 +3,8 @@ namespace Drover.Adapters.LiveAvatars;
 internal sealed class TalkingAvatarSession(
     WebSocket socket,
     PeerConnection peer,
-    ILogger logger) : ILiveAvatar
+    ILogger logger,
+    AvatarVideoLimits videoLimits) : ILiveAvatar
 {
     #region Private Fields
 
@@ -29,7 +30,8 @@ internal sealed class TalkingAvatarSession(
         Func<IPAddress, bool> allowCandidate,
         ILogger logger,
         CancellationToken cancellationToken,
-        IceServerUri? stun = null)
+        IceServerUri? stun = null,
+        AvatarVideoLimits? limits = null)
     {
         var peer = new PeerConnection(new PeerConnectionOptions
         {
@@ -60,7 +62,7 @@ internal sealed class TalkingAvatarSession(
                 new() { Codec = VideoCodec.H264, PayloadType = 105, H264ProfileLevelId = "42001f" },
             ],
         });
-        var avatar = new TalkingAvatarSession(socket, peer, logger);
+        var avatar = new TalkingAvatarSession(socket, peer, logger, limits ?? AvatarVideoLimits.Default);
         try
         {
             var gathering = stun is null ? Task.CompletedTask : avatar.Gather(stun, allowCandidate, cancellationToken);
@@ -94,7 +96,7 @@ internal sealed class TalkingAvatarSession(
     public async IAsyncEnumerable<byte[]> Video([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var receiving = CancellationTokenSource.CreateLinkedTokenSource(ended.Token, cancellationToken);
-        await foreach (var jpeg in new AvatarVideo().Read(peer, logger, receiving.Token))
+        await foreach (var jpeg in new AvatarVideo(videoLimits).Read(peer, logger, receiving.Token))
         {
             yield return jpeg;
         }

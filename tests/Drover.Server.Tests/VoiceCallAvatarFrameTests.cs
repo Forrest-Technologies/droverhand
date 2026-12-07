@@ -1,10 +1,5 @@
 namespace Drover.Server.Tests;
 
-/// <summary>
-/// The outgoing avatar picture queue of a live call. A fresher picture replaces one that is still waiting for the
-/// call socket, so the sender writes the newest picture it has rather than the oldest. The sender is held at the
-/// ready frame while two pictures are queued, so the replacement is decided before the sender can read either.
-/// </summary>
 public sealed class VoiceCallAvatarFrameTests
 {
     #region Private Fields
@@ -27,22 +22,7 @@ public sealed class VoiceCallAvatarFrameTests
         var avatar = new ScriptedAvatar(startup, first, second, third);
         var socket = new RecordingSocket();
         var call = new CallAvatar((stream, stopped) => stream(avatar, stopped), NullLogger.Instance);
-        var plan = new CallPlan
-        {
-            SpaceId = Guid.NewGuid(),
-            UserId = Guid.NewGuid(),
-            ThreadId = Guid.NewGuid(),
-            BotId = Guid.NewGuid(),
-            Model = "realtime-1",
-            Voice = "alloy",
-            MaxMinutes = null,
-            Adapter = null!,
-            Endpoint = null!,
-            Policy = null!,
-            Options = null!,
-        };
-        var session = new VoiceCallSession(plan, new SilentVoice(), socket, null!, new FakeTimeProvider(), NullLogger.Instance);
-        session.UseAvatar(() => call, startOn: true);
+        var session = CreateSession(new ScriptedVoice(), socket, new FakeTimeProvider(), call);
         var running = session.Run(CancellationToken.None, ending.Token);
 
         var initialFrame = await NextFrame(socket, ending.Token);
@@ -64,9 +44,136 @@ public sealed class VoiceCallAvatarFrameTests
         await running;
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_held_picture_yields_to_audio_or_expires_and_the_next_picture_recovers(bool withAudio)
+    {
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ending.CancelAfter(TimeSpan.FromSeconds(10));
+        var time = new FakeTimeProvider();
+        var avatar = new ScriptedAvatar([0], [1], [2], [3]);
+        var socket = new RecordingSocket();
+        var voice = new ScriptedVoice();
+        var call = new CallAvatar((stream, stopped) => stream(avatar, stopped), NullLogger.Instance, time);
+        var running = CreateSession(voice, socket, time, call).Run(CancellationToken.None, ending.Token);
+
+        try
+        {
+            (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.AvatarFrame);
+            await socket.ReadyEntered.WaitAsync(ending.Token);
+            avatar.ReleasePair();
+            await avatar.QueuedTwo.WaitAsync(ending.Token);
+
+            if (withAudio)
+            {
+                await voice.Queue(new RealtimeAudioOut(new byte[] { 4, 5 }), ending.Token);
+                await voice.Queue(new RealtimeAudioOut(new byte[] { 6, 7 }), ending.Token);
+            }
+            else
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+                await voice.Queue(new RealtimeBotSaying("Still talking"), ending.Token);
+            }
+
+            socket.ReleaseReady();
+            (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.Ready);
+            if (withAudio)
+            {
+                await ExpectAudio(socket, [4, 5], ending.Token);
+                await ExpectAudio(socket, [6, 7], ending.Token);
+            }
+            else
+            {
+                (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.BotSaying);
+            }
+
+            avatar.ReleaseThird();
+            (await NextFrame(socket, ending.Token)).Jpeg.Should().Equal(3);
+        }
+        finally
+        {
+            await ending.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
+    public async Task A_video_stall_falls_back_to_voice_without_ending_the_call()
+    {
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ending.CancelAfter(TimeSpan.FromSeconds(5));
+        var time = new FakeTimeProvider();
+        var avatar = new ScriptedAvatar([0], [1], [2], [3]);
+        var socket = new RecordingSocket();
+        var voice = new ScriptedVoice();
+        var call = new CallAvatar((stream, stopped) => stream(avatar, stopped), NullLogger.Instance, time);
+        var running = CreateSession(voice, socket, time, call).Run(CancellationToken.None, ending.Token);
+
+        try
+        {
+            socket.ReleaseReady();
+            (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.AvatarFrame);
+            (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.Ready);
+
+            time.Advance(TimeSpan.FromSeconds(3));
+            avatar.ReleasePair();
+            await avatar.QueuedTwo.WaitAsync(ending.Token);
+            var frame = await NextFrame(socket, ending.Token);
+            if (frame.Jpeg is [1])
+            {
+                frame = await NextFrame(socket, ending.Token);
+            }
+
+            frame.Jpeg.Should().Equal(2);
+            time.Advance(TimeSpan.FromSeconds(3));
+            await voice.Queue(new RealtimeAudioOut(new byte[] { 4, 5 }), ending.Token);
+            await ExpectAudio(socket, [4, 5], ending.Token);
+
+            time.Advance(TimeSpan.FromSeconds(1));
+            (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.AvatarUnavailable);
+            await voice.Queue(new RealtimeAudioOut(new byte[] { 6, 7 }), ending.Token);
+            await ExpectAudio(socket, [6, 7], ending.Token);
+        }
+        finally
+        {
+            await ending.CancelAsync();
+            await running;
+        }
+    }
+
     #endregion
 
     #region Private Methods
+
+    private static VoiceCallSession CreateSession(
+        ScriptedVoice voice, RecordingSocket socket, TimeProvider time, CallAvatar call)
+    {
+        var plan = new CallPlan
+        {
+            SpaceId = Guid.NewGuid(),
+            UserId = Guid.NewGuid(),
+            ThreadId = Guid.NewGuid(),
+            BotId = Guid.NewGuid(),
+            Model = "realtime-1",
+            Voice = "alloy",
+            MaxMinutes = null,
+            Adapter = null!,
+            Endpoint = null!,
+            Policy = null!,
+            Options = null!,
+        };
+        var session = new VoiceCallSession(plan, voice, socket, null!, time, NullLogger.Instance);
+        session.UseAvatar(() => call, startOn: true);
+        return session;
+    }
+
+    private static async Task ExpectAudio(RecordingSocket socket, byte[] expected, CancellationToken cancellationToken)
+    {
+        var (type, bytes) = await socket.Sent.Reader.ReadAsync(cancellationToken);
+        type.Should().Be(WebSocketMessageType.Binary);
+        bytes.Should().Equal(expected);
+    }
 
     private static async Task<VoiceCallFrame> NextFrame(RecordingSocket socket, CancellationToken cancellationToken)
     {
@@ -217,8 +324,26 @@ public sealed class VoiceCallAvatarFrameTests
         #endregion
     }
 
-    private sealed class SilentVoice : IRealtimeVoiceSession
+    private sealed class ScriptedVoice : IRealtimeVoiceSession
     {
+        #region Private Fields
+
+        private readonly Channel<(RealtimeVoiceEvent Event, TaskCompletionSource Queued)> events =
+            Channel.CreateUnbounded<(RealtimeVoiceEvent, TaskCompletionSource)>();
+
+        #endregion
+
+        #region Public Methods
+
+        public async Task Queue(RealtimeVoiceEvent happened, CancellationToken cancellationToken)
+        {
+            var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await events.Writer.WriteAsync((happened, queued), cancellationToken);
+            await queued.Task.WaitAsync(cancellationToken);
+        }
+
+        #endregion
+
         #region Interface Implementations
 
         public ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken) =>
@@ -233,8 +358,11 @@ public sealed class VoiceCallAvatarFrameTests
         public async IAsyncEnumerable<RealtimeVoiceEvent> Read(
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            yield break;
+            await foreach (var (happened, queued) in events.Reader.ReadAllAsync(cancellationToken))
+            {
+                yield return happened;
+                queued.TrySetResult();
+            }
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

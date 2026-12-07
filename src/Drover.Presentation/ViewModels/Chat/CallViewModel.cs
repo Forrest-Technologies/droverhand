@@ -33,6 +33,8 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private static readonly TimeSpan goodbyeWait = TimeSpan.FromSeconds(2);
 
+    private static readonly TimeSpan avatarStall = TimeSpan.FromSeconds(4);
+
     // About four seconds of microphone. A socket that falls further behind loses the oldest of it.
     private const int MostFramesWaiting = 200;
 
@@ -71,6 +73,8 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     private ITimer? clock;
 
     private long connectedAt;
+
+    private long lastAvatarFrameAt;
 
     private int? maxMinutes;
 
@@ -245,7 +249,13 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         try
         {
             // Each step's result is kept only if the person has not hung up while it was on its way.
-            var connected = await api.OpenCall(space, thread, connection.Connect, liveAvatar: askedVideo, leaving);
+            var connected = await api.OpenCall(
+                space,
+                thread,
+                connection.Connect,
+                liveAvatar: askedVideo,
+                narrowAvatar: connection.UseNarrowAvatarVideo?.Invoke() is true,
+                cancellationToken: leaving);
 
             if (leaving.IsCancellationRequested)
             {
@@ -439,8 +449,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
                 BotSaid(said.Text);
                 break;
             case VoiceCallAvatarFrame frame when VideoOn:
-                AvatarFrame = frame.Jpeg;
-                OnPropertyChanged(nameof(AvatarFrame));
+                ReceiveAvatarFrame(frame.Jpeg);
                 break;
             case VoiceCallAvatarUnavailable when VideoOn:
                 // The video is off now, so the camera button can ask for it again.
@@ -694,13 +703,36 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    private void ReceiveAvatarFrame(byte[] jpeg)
+    {
+        AvatarFrame = jpeg;
+        lastAvatarFrameAt = time.GetTimestamp();
+        if (AvatarNote is null)
+        {
+            OnPropertyChanged(nameof(AvatarFrame));
+            return;
+        }
+
+        AvatarNote = null;
+        Changed();
+    }
+
     private void Tick()
     {
-        if (clock is not null)
+        if (clock is null)
         {
-            elapsed = VoiceWords.Clock(time.GetElapsedTime(connectedAt));
-            OnPropertyChanged(nameof(Elapsed));
+            return;
         }
+
+        elapsed = VoiceWords.Clock(time.GetElapsedTime(connectedAt));
+        if (AvatarFrame is not null && time.GetElapsedTime(lastAvatarFrameAt) >= avatarStall)
+        {
+            (AvatarFrame, AvatarNote) = (null, VoiceWords.AvatarUnavailable);
+            Changed();
+            return;
+        }
+
+        OnPropertyChanged(nameof(Elapsed));
     }
 
     private void Show(CallState next)

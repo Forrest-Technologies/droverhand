@@ -117,11 +117,21 @@ public sealed partial class DroverApi
         OpenCall(spaceId, threadId, connect, liveAvatar: false, cancellationToken);
 
     /// <summary>Opens a live call, optionally requesting live avatar frames alongside its speech.</summary>
+    public Task<VoiceCall> OpenCall(
+        Guid spaceId,
+        Guid threadId,
+        Func<Uri, CancellationToken, Task<WebSocket>>? connect,
+        bool liveAvatar,
+        CancellationToken cancellationToken = default) =>
+        OpenCall(spaceId, threadId, connect, liveAvatar, narrowAvatar: false, cancellationToken);
+
+    /// <summary>Opens a live call with avatar video capped for a narrow client when requested.</summary>
     public async Task<VoiceCall> OpenCall(
         Guid spaceId,
         Guid threadId,
         Func<Uri, CancellationToken, Task<WebSocket>>? connect,
         bool liveAvatar,
+        bool narrowAvatar,
         CancellationToken cancellationToken = default)
     {
         var path = $"{Space(spaceId)}/threads/{threadId}/call";
@@ -138,7 +148,11 @@ public sealed partial class DroverApi
         address.Scheme = address.Scheme == Uri.UriSchemeHttp ? "ws" : "wss";
         if (liveAvatar)
         {
-            address.Query = "avatar=1";
+            address.Query = narrowAvatar ? "avatar=1&video=narrow" : "avatar=1";
+        }
+        else if (narrowAvatar)
+        {
+            address.Query = "video=narrow";
         }
 
         try

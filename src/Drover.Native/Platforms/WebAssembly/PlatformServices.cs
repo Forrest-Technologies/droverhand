@@ -16,7 +16,7 @@ internal static class PlatformServices
             .AddSingleton(new UiEnvironment(IsDevelopment: BuildKind.IsDevelopment))
             .AddSingleton<IPushRegistration, BrowserPushRegistration>()
             .AddSingleton(new AppSignInReturn(PlatformShell.ClientPath))
-            .AddSingleton(new CallConnection(null, () => !Motion.IsReduced))
+            .AddSingleton(new CallConnection(null, () => !Motion.IsReduced, UsesNarrowAvatarVideo))
             .AddSingleton<IModelSignInListener, NoModelSignInListener>()
             .AddSingleton<BrowserAudio>()
             .AddSingleton<IAudioCapture>(provider => provider.GetRequiredService<BrowserAudio>())
@@ -30,6 +30,12 @@ internal static class PlatformServices
     #endregion
 
     #region Private Methods
+
+    private static bool UsesNarrowAvatarVideo()
+    {
+        var breakpoint = (int)(double)Styles.Dictionary["DvBreakPhone"];
+        return Browser.Matches($"(max-width: {breakpoint - 1}px)");
+    }
 
     private static AntiforgeryHandler BrowserRequests() => new(PageCookies.Read) { InnerHandler = new HttpClientHandler() };
 

@@ -22,6 +22,10 @@ internal sealed class CallAvatar(
     /// <summary>How late an avatar may still be finishing speech before what it holds is treated as stale.</summary>
     private static readonly TimeSpan staleAfter = TimeSpan.FromMilliseconds(750);
 
+    private static readonly TimeSpan firstPictureTimeout = TimeSpan.FromSeconds(15);
+
+    private static readonly TimeSpan pictureStallTimeout = TimeSpan.FromSeconds(4);
+
     private readonly Channel<ReadOnlyMemory<byte>> sound = Channel.CreateBounded<ReadOnlyMemory<byte>>(
         new BoundedChannelOptions(400) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
 
@@ -97,29 +101,32 @@ internal sealed class CallAvatar(
 
     public async Task Run(Action<byte[]> show, Action unavailable, CancellationToken cancellationToken)
     {
-        using var starting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        starting.CancelAfter(TimeSpan.FromSeconds(15));
+        using var deadline = new CancellationTokenSource(firstPictureTimeout, time);
+        using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         var firstFrame = true;
         try
         {
             await open((avatar, stopped) => Stream(avatar, frame =>
             {
-                if (firstFrame)
-                {
-                    starting.CancelAfter(Timeout.InfiniteTimeSpan);
-                    firstFrame = false;
-                }
-
+                deadline.CancelAfter(pictureStallTimeout);
+                firstFrame = false;
                 show(frame);
-            }, stopped), starting.Token);
+            }, stopped), running.Token);
         }
         catch (OperationCanceledException stopped) when (cancellationToken.IsCancellationRequested)
         {
             logger.LogDebug("The call ended its avatar session ({Reason})", stopped.GetType().Name);
         }
-        catch (OperationCanceledException) when (starting.IsCancellationRequested)
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
-            logger.LogInformation("The live avatar did not produce a picture before the call's startup deadline");
+            if (firstFrame)
+            {
+                logger.LogInformation("The live avatar did not produce a picture before the call's startup deadline");
+            }
+            else
+            {
+                logger.LogInformation("The live avatar stopped producing pictures during the call");
+            }
         }
         catch (Exception problem)
         {

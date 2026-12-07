@@ -639,6 +639,8 @@ public sealed class VoiceService(
                     : null;
                 var history = await services.GetRequiredService<MessageRepository>()
                     .ListLatestMessages(threadId, CallHistoryMessages, cancellationToken, conversationOnly: true);
+                var offersLiveFace = Rules.AllowLiveAvatars
+                    && bot.Avatar is { SimliFaceId: not null } or { TalkingAvatarId: not null };
                 return new VoiceOutcome<CallPlan>(
                     new CallPlan
                     {
@@ -659,7 +661,8 @@ public sealed class VoiceService(
                         Policy = call.Policy,
                         HandsWorkOver = handsOver,
                         OffersCardTool = offersCard,
-                        Options = new RealtimeVoiceOptions(call.Candidate.Model, voice, CallInstructions(bot, handsOver, offersCard))
+                        Options = new RealtimeVoiceOptions(
+                            call.Candidate.Model, voice, CallInstructions(bot, handsOver, offersCard, offersLiveFace))
                         {
                             History = BuildCallHistory(history),
                             TranscriptionModel = transcriber,
@@ -1176,7 +1179,7 @@ public sealed class VoiceService(
         return text.Length == 0 ? null : new RealtimeTurn(message.Role is MessageRole.Assistant, text);
     }
 
-    private static string CallInstructions(Bot bot, bool handsOver, bool offersCard)
+    private static string CallInstructions(Bot bot, bool handsOver, bool offersCard, bool offersLiveFace)
     {
         var name = bot.Name.Trim();
         var identity = $"""
@@ -1193,7 +1196,11 @@ public sealed class VoiceService(
             ? $"\n\n{ConversationCards.RunGuidance}\n{ConversationCards.VoiceCallGuidance}"
             : string.Empty;
 
-        return $"{identity}{description}{instructions}{cards}\n\n{SpokenReplyInstruction}";
+        var liveFace = offersLiveFace
+            ? "\n\nThe person can see your live face when video is on in this call."
+            : string.Empty;
+
+        return $"{identity}{description}{instructions}{cards}{liveFace}\n\n{SpokenReplyInstruction}";
     }
 
     private static string FormatSpokenOutcome(string text, IReadOnlyList<JsonElement> cards)

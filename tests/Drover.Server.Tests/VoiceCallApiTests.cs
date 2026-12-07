@@ -34,6 +34,28 @@ public sealed class VoiceCallApiTests(PostgresServer postgres) : VoiceTestBase(p
 
     #region A Call
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Call_instructions_mention_a_live_face_only_when_the_bot_has_one(bool hasLiveFace)
+    {
+        var alice = await SeedPerson("avatar-instructions");
+        var client = await SignIn(alice.Email, alice.Password);
+        var seeded = await SeedBotWithSpeech(client, alice.SpaceId, alice.UserId);
+        if (hasLiveFace)
+        {
+            await SetFace(client, Space(alice.SpaceId), seeded.Bot.Id, Guid.NewGuid().ToString());
+        }
+
+        var prepared = await Services.GetRequiredService<VoiceService>()
+            .PrepareCall(alice.SpaceId, alice.UserId, seeded.Thread.Id, Token);
+
+        prepared.Problem.Should().BeNull();
+        prepared.Value!.Options.Instructions
+            .Contains("The person can see your live face when video is on in this call.", StringComparison.Ordinal)
+            .Should().Be(hasLiveFace);
+    }
+
     [Fact]
     public async Task A_provider_rejection_leaves_the_call_open_and_voice_plays()
     {

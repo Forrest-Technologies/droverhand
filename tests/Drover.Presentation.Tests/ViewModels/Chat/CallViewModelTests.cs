@@ -113,6 +113,15 @@ public sealed class CallViewModelTests : VoiceTest
     }
 
     [Fact]
+    public async Task Video_call_from_a_narrow_client_asks_for_narrow_frames()
+    {
+        var model = await Connected(facedBot, video: true, narrowVideo: true);
+
+        connectedTo!.Query.Should().Contain("avatar=1").And.Contain("video=narrow");
+        model.VideoOn.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task The_video_switches_on_and_off_during_the_call_without_hanging_up()
     {
         var model = await Ready(facedBot);
@@ -176,6 +185,30 @@ public sealed class CallViewModelTests : VoiceTest
         model.VideoOn.Should().BeFalse("the camera button can ask for the video again");
         model.InCall.Should().BeTrue();
         model.Problem.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_gap_in_delivered_pictures_uses_the_still_picture_until_video_recovers()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready) { Model = "sample-realtime", Voice = "sample-voice" });
+        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [1] });
+        await Until(() => model.AvatarFrame is [1]);
+
+        Time.Advance(TimeSpan.FromSeconds(3));
+        model.AvatarFrame.Should().Equal(1);
+        Time.Advance(TimeSpan.FromSeconds(1));
+        model.AvatarFrame.Should().BeNull();
+        model.AvatarNote.Should().Be(VoiceWords.AvatarUnavailable);
+        model.Problem.Should().BeNull();
+
+        line.Play(1, 2, 3, 4);
+        await Until(() => model.State is CallState.Speaking);
+        Playback.Output!.Queued.Should().ContainSingle();
+
+        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [2] });
+        await Until(() => model.AvatarFrame is [2]);
+        model.AvatarNote.Should().BeNull();
     }
 
     [Fact]
@@ -471,10 +504,11 @@ public sealed class CallViewModelTests : VoiceTest
 
     #region Private Methods
 
-    private async Task<CallViewModel> Opened(bool showsVideo = true)
+    private async Task<CallViewModel> Opened(bool showsVideo = true, bool narrowVideo = false)
     {
+        var connection = new CallConnection(Connect, () => showsVideo, () => narrowVideo);
         var model = new CallViewModel(
-            Voice, Api, Session, Capture, Playback, new CallConnection(Connect, () => showsVideo), Ui, Time, NullLogger<CallViewModel>.Instance);
+            Voice, Api, Session, Capture, Playback, connection, Ui, Time, NullLogger<CallViewModel>.Instance);
         var last = string.Empty;
         model.PropertyChanged += (_, _) =>
         {
@@ -492,11 +526,14 @@ public sealed class CallViewModelTests : VoiceTest
     }
 
     // The server would take the call, and the socket is the scripted one.
-    private async Task<CallViewModel> Connected(BotSummary? called = null, bool video = false)
+    private async Task<CallViewModel> Connected(
+        BotSummary? called = null,
+        bool video = false,
+        bool narrowVideo = false)
     {
         Offer(listen: Filled("sample-whisper"), speak: Filled("sample-tts"), live: Filled("sample-realtime"));
         Server.Answer("GET", callPath, HttpStatusCode.UpgradeRequired);
-        var model = await Opened();
+        var model = await Opened(narrowVideo: narrowVideo);
         await model.Start(called ?? bot, threadId, video);
         return model;
     }

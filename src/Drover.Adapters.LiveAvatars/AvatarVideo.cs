@@ -2,13 +2,15 @@ namespace Drover.Adapters.LiveAvatars;
 
 /// <summary>
 /// Decodes the provider's H.264 and sends JPEG frames every client can display. The provider's picture is kept at its
-/// own size up to <see cref="Edge"/> pixels, so the call shows the face as sharp as it was rendered.
+/// own size up to the selected edge limit, so the call shows the face as sharply as the client can receive it.
 /// </summary>
-internal sealed class AvatarVideo
+internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null)
 {
     #region Private Fields
 
     private readonly H264Decoder decoder = new([]) { ConcealErrors = true };
+
+    private readonly AvatarVideoLimits limits = selectedLimits ?? AvatarVideoLimits.Default;
 
     private uint? lastFrame;
 
@@ -16,11 +18,9 @@ internal sealed class AvatarVideo
 
     #region Constants
 
-    internal const int Edge = 720;
-
     private const int Quality = 85;
 
-    private const int MinFrameTicks = 3600; // At most 25 frames per second on a 90 kHz RTP clock, smooth enough for lips.
+    private const int RtpTicksPerSecond = 90_000;
 
     private static readonly SKSamplingOptions sampling = new(SKCubicResampler.Mitchell);
 
@@ -99,7 +99,8 @@ internal sealed class AvatarVideo
                 }
 
                 var timestamp = (uint)frame.Pts;
-                if (show && (lastFrame is not { } last || unchecked(timestamp - last) >= MinFrameTicks))
+                var minFrameTicks = (uint)(RtpTicksPerSecond / limits.FramesPerSecond);
+                if (show && (lastFrame is not { } last || unchecked(timestamp - last) >= minFrameTicks))
                 {
                     latest = Encode(frame);
                     lastFrame = timestamp;
@@ -114,7 +115,7 @@ internal sealed class AvatarVideo
 
     #region Private Methods
 
-    private static byte[] Encode(VideoFrame frame)
+    private byte[] Encode(VideoFrame frame)
     {
         if (frame.Format is not PixelFormat.Yuv420P)
         {
@@ -123,7 +124,7 @@ internal sealed class AvatarVideo
 
         using var full = new SKBitmap(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
         Convert(frame, full);
-        var scale = Math.Min(1.0, (double)Edge / Math.Max(frame.Width, frame.Height));
+        var scale = Math.Min(1.0, (double)limits.MaxEdge / Math.Max(frame.Width, frame.Height));
         if (scale >= 1.0)
         {
             return Jpeg(full);
