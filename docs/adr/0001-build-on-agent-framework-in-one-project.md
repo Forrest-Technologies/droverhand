@@ -10,7 +10,7 @@ DroverHand needs an agent loop, sessions, compaction, memory injection, skills, 
 
 ## Decision
 
-`DroverHand.Agents` is built on the framework and holds every framework type. DroverHand implements the framework's storage abstractions on PostgreSQL and governs through its middleware and agent wrappers. Conversation content is stored in DroverHand's own schema; framework sessions and checkpoints are opaque, versioned, disposable working state. The conformance suite gates every update and a weekly canary tests the newest prerelease.
+`Drover.Agents` is built on the framework and holds every framework type. DroverHand implements the framework's storage abstractions on PostgreSQL and governs through its middleware and agent wrappers. Conversation content is stored in DroverHand's own schema; framework sessions and checkpoints are opaque, versioned, disposable working state. The conformance suite gates every update and a weekly canary tests the newest prerelease.
 
 ## Alternatives considered
 

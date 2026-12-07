@@ -1,0 +1,26 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from the chat completions format Poe documents for an external app (https://creator.poe.com/docs/external-applications/sign-in-with-poe, read 2026-12-01). The model id is made up. No real server produced this.",
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/v1/models",
+      "status": 200,
+      "body": {
+        "object": "list",
+        "data": [
+          {
+            "id": "local-model",
+            "object": "model",
+            "owned_by": "local"
+          },
+          {
+            "id": "second-model",
+            "object": "model",
+            "owned_by": "local"
+          }
+        ]
+      }
+    }
+  ]
+}

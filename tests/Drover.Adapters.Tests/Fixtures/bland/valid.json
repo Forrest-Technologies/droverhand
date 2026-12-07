@@ -1,0 +1,80 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from Bland's documented API (POST /v1/calls answers {status, message, call_id}; GET /v1/calls/{call_id} answers the call record with status, call_length in minutes, completed, answered_by, summary and a transcripts list of {id, created_at, text, user}; GET /v1/voices lists the voices on the account; an unknown call id answers 404). No real Bland account produced this.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/calls",
+      "status": 200,
+      "body": {
+        "status": "success",
+        "message": "Call successfully queued.",
+        "call_id": "call-fixture-1",
+        "batch_id": null
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/calls/call-fixture-1",
+      "status": 200,
+      "body": {
+        "call_id": "call-fixture-1",
+        "call_length": 0.75,
+        "batch_id": null,
+        "to": "+14155552671",
+        "from": "+17165550100",
+        "completed": true,
+        "created_at": "2026-03-02T10:00:00.000000+00:00",
+        "queue_status": "complete",
+        "max_duration": 30,
+        "error_message": null,
+        "answered_by": "human",
+        "summary": "The person confirmed the appointment for Tuesday at ten.",
+        "status": "completed",
+        "transcripts": [
+          {
+            "id": 101,
+            "created_at": "2026-03-02T10:00:05.000000+00:00",
+            "text": "Hello, I am calling about the appointment on Tuesday.",
+            "user": "assistant"
+          },
+          {
+            "id": 102,
+            "created_at": "2026-03-02T10:00:47.000000+00:00",
+            "text": "Yes, Tuesday at ten works for me.",
+            "user": "user"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/calls/call-that-does-not-exist",
+      "status": 404,
+      "body": {
+        "message": "Call not found"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/voices",
+      "status": 200,
+      "body": {
+        "voices": [
+          {
+            "id": "d4610ec1-933d-44c9-a05f-53df2437808d",
+            "name": "Karen",
+            "description": "A mature female voice for customer support.",
+            "public": true,
+            "tags": ["English", "Bland Curated"],
+            "service": "BTTS_V3",
+            "finetuned": false,
+            "is_creator_voice": false,
+            "ratings": 10,
+            "average_rating": 4.5
+          }
+        ]
+      }
+    }
+  ]
+}

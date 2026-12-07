@@ -24,11 +24,11 @@ There are two ways to apply migrations. Choose one.
 
 **Simple: the serving app migrates itself.** Give the serving app the owner password
 (`Database__OwnerPassword`) once, and leave `AllowMigrationCredentialInServer` at its self-hosted default (`true`). At
-every start, before it serves a request, the app applies any pending migrations as `droverhand_owner`, then serves as
-`droverhand_app` as ever. Every later deploy migrates itself, and several instances starting together are safe. The first
+every start, before it serves a request, the app applies any pending migrations as `drover_owner`, then serves as
+`drover_app` as ever. Every later deploy migrates itself, and several instances starting together are safe. The first
 install also needs the superuser password (`Database__Password`) once, so the roles can be created; afterwards you
 may remove it, and the app migrates with the owner password alone. If the migration fails, the app logs one critical
-line (no password) and exits with a non-zero code, so the platform keeps the old build serving. The passwords stay
+line (no password) and exits with a non-zero code. A single-replica, stop-first deployment takes the site offline in that case. To keep serving during an upgrade, start the candidate alongside the current version and switch traffic only after the candidate returns HTTP 200 from `/health/ready`. Keep the previous image available for rollback. The passwords stay
 in the app's variables, so anyone who breaks into that process holds a way around the rules that keep one space's data
 from another. For a service shared with other people use the stricter path: the hosted preset refuses to start with
 them.
@@ -72,8 +72,8 @@ platform's secret settings. DroverHand reads each password either as a value or 
 | Password | Value | File |
 | --- | --- | --- |
 | PostgreSQL superuser | `Database__Password` | `Database__PasswordFile` |
-| Migration owner (`droverhand_owner`) | `Database__OwnerPassword` | `Database__OwnerPasswordFile` |
-| Application (`droverhand_app`) | `Database__AppPassword` | `Database__AppPasswordFile` |
+| Migration owner (`drover_owner`) | `Database__OwnerPassword` | `Database__OwnerPasswordFile` |
+| Application (`drover_app`) | `Database__AppPassword` | `Database__AppPasswordFile` |
 
 Give each password one way only: setting both forms stops the program, as do a missing file and an empty value.
 Surrounding spaces and line breaks are removed from both forms. No log line, status row, health answer or error
@@ -106,38 +106,38 @@ Run the image with no command and only these variables. This table is the strict
 | `Database__Port` | Only if it is not 5432 |
 | `Database__AppPassword` | The application password, and no other |
 | `Database__SslMode` | Only to require TLS, the same value as the initialization |
-| `DroverHand__Policy__Rules__AllowMigrationCredentialInServer` | `false` |
-| `DataProtection__KeyPath` | `/var/lib/droverhand/keys` |
-| `Files__Path` | `/var/lib/droverhand/files` |
-| `DROVERHAND_PUBLIC_URL` | The HTTPS address people open DroverHand at, such as `https://droverhand.example.org` |
-| `DroverHand__Proxy__TrustedAddresses__0` | The platform proxy's network, see below |
+| `Drover__Policy__Rules__AllowMigrationCredentialInServer` | `false` |
+| `DataProtection__KeyPath` | `/var/lib/drover/keys` |
+| `Files__Path` | `/var/lib/drover/files` |
+| `DROVER_PUBLIC_URL` | The HTTPS address people open DroverHand at, such as `https://drover.example.org` |
+| `Drover__Proxy__TrustedAddresses__0` | The platform proxy's network, see below |
 
 Do not give it `Database__Password`, `Database__OwnerPassword` or their file forms. These step around the rules that
 keep one space's data from another, and the serving app is the process facing the internet. If it is given any of
 them, it logs an error at start naming each one. With `AllowMigrationCredentialInServer` set to `false`, as above, it
 refuses to start instead, so a password that leaks into the app's variables (for example from a "run once" command
 that shares them) cannot go unnoticed. That setting also makes the server check at start that it connects as
-`droverhand_app` and nothing more powerful. Do not set `ASPNETCORE_FORWARDEDHEADERS_ENABLED`: the server refuses to start
+`drover_app` and nothing more powerful. Do not set `ASPNETCORE_FORWARDEDHEADERS_ENABLED`: the server refuses to start
 with it on.
 
 Volumes, both writable by the image's user:
 
 | Path | Holds |
 | --- | --- |
-| `/var/lib/droverhand/keys` | The key ring used by web cookies, native sessions, and stored secrets. Reuse the same mounted volume on every deploy. Back it up along with the database. |
-| `/var/lib/droverhand/files` | Files people attach to messages. The image defaults `Files__Path` to this directory. Mount persistent storage here, or set `Files__Path` to the existing writable file volume. Back it up with the database: a message's file is read from here. Nothing scans these files for viruses. |
+| `/var/lib/drover/keys` | The key ring used by web cookies, native sessions, and stored secrets. Reuse the same mounted volume on every deploy. Back it up along with the database. |
+| `/var/lib/drover/files` | Files people attach to messages. The image defaults `Files__Path` to this directory. Mount persistent storage here, or set `Files__Path` to the existing writable file volume. Back it up with the database: a message's file is read from here. Nothing scans these files for viruses. |
 
 The image runs as a non-root user (uid 1654) and owns these paths. Leave the user as it is. If the platform lets you,
 also make the root file system read-only (with `/tmp` writable), drop every Linux capability, and set
 `no-new-privileges`, as `compose.yaml` does.
 
-Readiness is `GET /health/ready` and liveness is `GET /health/live`. Ready means the database answers as `droverhand_app`
+Readiness is `GET /health/ready` and liveness is `GET /health/live`. Ready means the database answers as `drover_app`
 and has every migration this build carries.
 
 ### When the initialization was skipped
 
 On the stricter path, a new build deployed before `--initialize-database` has run starts, but it is not ready:
-`/health/ready` answers 503, so the platform keeps traffic on the old build (or off the new one). The log shows, once at
+`/health/ready` answers 503, so a readiness-aware platform can keep traffic on the old build. The log shows, once at
 start, an error beginning "The database's migrations are behind this build. Run the --initialize-database step", with
 the migration the database is at and the one this build carries, and the platform's health checker logs the same
 sentence on each probe. The server does not stop, so the platform does not restart it in a loop. Run the
@@ -158,7 +158,7 @@ nobody else can claim to be someone they are not. Without it, every person share
 limit, and the server thinks every request came over plain HTTP.
 
 A platform's proxy usually reaches the app over an internal network from an address that changes between restarts.
-Name that network in CIDR form instead of one address, for example `DroverHand__Proxy__TrustedAddresses__0=10.0.1.0/24`.
+Name that network in CIDR form instead of one address, for example `Drover__Proxy__TrustedAddresses__0=10.0.1.0/24`.
 More entries go in `__1`, `__2`, and so on, and exact addresses still work. To find the network, look at the
 platform's network settings, or at the address a request arrives from in the app's own network.
 
@@ -185,7 +185,7 @@ This is not supported yet. Until it is, let people reach the platform's proxy di
 ## Checking it
 
 1. The serving app becomes ready, and its log shows no error about the database role.
-2. The status page shows the database connected as `droverhand_app`, migrations up to date, the key ring writable, and
+2. The status page shows the database connected as `drover_app`, migrations up to date, the key ring writable, and
    the public address on HTTPS.
 3. Sign-in works over the public address, and failed sign-ins by two different people count against separate limits.
 4. An Android session opened before replacing the serving container can still open the app afterward. Keep the

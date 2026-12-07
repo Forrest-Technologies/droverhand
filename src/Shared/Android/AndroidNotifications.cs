@@ -1,28 +1,28 @@
-namespace DroverHand.App.Platforms.Android;
+namespace Drover.App.Platforms.Android;
 
 internal static class AndroidNotifications
 {
     #region Private Fields
 
-    private const string Channel = "droverhand-runs";
+    private const string Channel = "drover-runs";
 
-    private const string ContentKey = "droverhand.conversation.content";
+    private const string ContentKey = "drover.conversation.content";
 
     private const int NoticeId = 1;
 
     private const int SummaryId = 2;
 
-    private const string LockScreenPreview = "droverhand.push.lock-screen-preview";
+    private const string LockScreenPreview = "drover.push.lock-screen-preview";
 
     private static readonly object gate = new();
 
-    internal const string ReplyText = "droverhand.reply.text";
+    internal const string ReplyText = "drover.reply.text";
 
-    internal const string OpenAction = "com.forresttechnologies.droverhand.OPEN_CONVERSATION";
+    internal const string OpenAction = "com.forresttechnologies.drover.OPEN_CONVERSATION";
 
-    internal const string ReplyAction = "com.forresttechnologies.droverhand.REPLY";
+    internal const string ReplyAction = "com.forresttechnologies.drover.REPLY";
 
-    internal const string DismissAction = "com.forresttechnologies.droverhand.DISMISS_CONVERSATION";
+    internal const string DismissAction = "com.forresttechnologies.drover.DISMISS_CONVERSATION";
 
     #endregion
 
@@ -205,7 +205,7 @@ internal static class AndroidNotifications
         using var open = PendingIntent.GetActivity(
             Context, 0, openIntent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
         using var dismissIntent = new Intent(Context, typeof(NotificationReplyReceiver)).SetAction(DismissAction)!
-            .SetData(AndroidUri.Parse($"droverhand://dismiss/{target.Key}"))!
+            .SetData(AndroidUri.Parse($"drover://dismiss/{target.Key}"))!
             .PutExtra("group", target.Group)!.PutExtra("key", target.Key);
         using var dismiss = PendingIntent.GetBroadcast(
             Context, 0, dismissIntent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
@@ -419,7 +419,7 @@ internal static class AndroidNotifications
         using var builder = Build().SetContentTitle("DroverHand")!.SetContentText(body)!
             .SetVisibility(NotificationVisibility.Private)!.SetContentIntent(open)!.SetAutoCancel(true)!;
         using var notification = builder.Build();
-        Manager.Notify("droverhand-device", NoticeId, notification);
+        Manager.Notify("drover-device", NoticeId, notification);
     }
 
     private static Notification.Builder Build()
@@ -438,10 +438,10 @@ internal static class AndroidNotifications
     }
 
     private static Notification.Builder NewNotice(Notification.Builder builder) =>
-        builder.SetSmallIcon(Resource.Drawable.droverhand_notification)!.SetCategory(Notification.CategoryMessage)!;
+        builder.SetSmallIcon(Resource.Drawable.drover_notification)!.SetCategory(Notification.CategoryMessage)!;
 
     private static Intent PutTarget(Intent intent, string action, string host, ConversationTarget target) =>
-        intent.SetAction(action)!.SetData(AndroidUri.Parse($"droverhand://{host}/{target.Key}"))!
+        intent.SetAction(action)!.SetData(AndroidUri.Parse($"drover://{host}/{target.Key}"))!
             .PutExtra("bot", target.Bot.ToString())!.PutExtra("thread", target.Thread.ToString())!
             .PutExtra("space", target.Space?.ToString())!.PutExtra("user", target.User.ToString())!
             .PutExtra("registration", target.Registration)!.PutExtra("main", target.Main)!;

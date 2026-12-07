@@ -19,9 +19,9 @@ if (@($versionParts | Where-Object { $_ -gt 65535 }).Count -gt 0 -or ($previewVe
 }
 $identityVersion = "$baseVersion.$revision"
 
-$executable = Join-Path $PublishDirectory "DroverHand.Native.exe"
+$executable = Join-Path $PublishDirectory "Drover.Native.exe"
 if (-not (Test-Path $executable -PathType Leaf)) {
-    throw "The publish directory does not contain DroverHand.Native.exe."
+    throw "The publish directory does not contain Drover.Native.exe."
 }
 
 $kitRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
@@ -33,7 +33,7 @@ if ($null -eq $makeAppx) {
     throw "The Windows SDK makeappx tool was not found."
 }
 
-$temporary = Join-Path ([System.IO.Path]::GetTempPath()) "droverhand-msix-$([guid]::NewGuid())"
+$temporary = Join-Path ([System.IO.Path]::GetTempPath()) "drover-msix-$([guid]::NewGuid())"
 $stage = Join-Path $temporary "stage"
 New-Item $stage -ItemType Directory | Out-Null
 try {
@@ -74,7 +74,7 @@ try {
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap rescap">
-  <Identity Name="ForrestTechnologies.DroverHand" Publisher="CN=Forrest Technologies" Version="$identityVersion" ProcessorArchitecture="x64" />
+  <Identity Name="ForrestTechnologies.Drover" Publisher="CN=Forrest Technologies" Version="$identityVersion" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>DroverHand</DisplayName>
     <PublisherDisplayName>Forrest Technologies</PublisherDisplayName>
@@ -85,7 +85,7 @@ try {
   </Dependencies>
   <Resources><Resource Language="en-us" /></Resources>
   <Applications>
-    <Application Id="DroverHand" Executable="DroverHand.Native.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="Drover" Executable="Drover.Native.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="DroverHand" Description="Connect to a self-hosted DroverHand server"
           BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
     </Application>
@@ -96,7 +96,7 @@ try {
     Set-Content (Join-Path $stage "AppxManifest.xml") $manifest -Encoding utf8NoBOM
 
     New-Item $OutputDirectory -ItemType Directory -Force | Out-Null
-    $package = Join-Path $OutputDirectory "droverhand-windows-x64-$Version-$Status.msix"
+    $package = Join-Path $OutputDirectory "drover-windows-x64-$Version-$Status.msix"
     & $makeAppx.FullName pack /d $stage /p $package /o
     if ($LASTEXITCODE -ne 0) {
         throw "makeappx failed with exit code $LASTEXITCODE."

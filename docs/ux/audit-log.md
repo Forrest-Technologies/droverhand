@@ -92,7 +92,7 @@ This spec adds no optional element. The filters are kept in the address, not as 
 
 - [ ] A member who opens `/audit` sees the not-permitted state and the client makes no request for entries after the first refusal.
 - [ ] The three empty states show their own words.
-- [ ] A row's sentence equals the sentence the bot's history shows for the same change (`tests/DroverHand.Presentation.Tests`, one case per action family in the `What` filter).
+- [ ] A row's sentence equals the sentence the bot's history shows for the same change (`tests/Drover.Presentation.Tests`, one case per action family in the `What` filter).
 - [ ] A changed value that holds markup is drawn as plain text.
 - [ ] `Show earlier entries` keeps what is shown, keeps focus, and announces the count.
 - [ ] The saved file holds what the current filters match, newest first.

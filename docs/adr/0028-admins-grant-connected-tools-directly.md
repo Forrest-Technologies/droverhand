@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-27
-- Source: [Issue #1094](https://github.com/Forrest-Technologies/drover/issues/1094)
+- Source: [Issue #1094](https://github.com/Forrest-Technologies/droverhand/issues/1094)
 - Amends: [ADR 0005](0005-grants-narrow-down-the-tree.md)
 
 ## Context

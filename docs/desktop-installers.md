@@ -15,20 +15,20 @@ Download the DMG for the architecture named in its filename. Open it, then open 
 Download the x64 deb and its checksum. The attestation is the trust anchor. An armored signature in the same directory is optional and does not identify the publisher, because no public key fingerprint is published yet.
 
 ```bash
-sha256sum --check droverhand-linux-x64-1.2.3-signed.deb.sha256
-sudo apt install ./droverhand-linux-x64-1.2.3-signed.deb
+sha256sum --check drover-linux-x64-1.2.3-signed.deb.sha256
+sudo apt install ./drover-linux-x64-1.2.3-signed.deb
 ```
 
-The application is available as `droverhand` and in the desktop application menu. An unsigned package is clearly named and can still be inspected and installed.
+The application is available as `drover` and in the desktop application menu. An unsigned package is clearly named and can still be inspected and installed.
 
 ## Verify provenance
 
 Each package has a GitHub artifact attestation from the release workflow on the version tag. Verify the repository, the signer workflow, and the tag.
 
 ```bash
-gh attestation verify droverhand-windows-x64-1.2.3-signed.msix \
-  --repo Forrest-Technologies/drover \
-  --signer-workflow Forrest-Technologies/drover/.github/workflows/release.yml \
+gh attestation verify drover-windows-x64-1.2.3-signed.msix \
+  --repo Forrest-Technologies/droverhand \
+  --signer-workflow Forrest-Technologies/droverhand/.github/workflows/release.yml \
   --source-ref refs/tags/v1.2.3
 ```
 
@@ -57,7 +57,7 @@ The Windows certificate subject must be `CN=Forrest Technologies`, which matches
 
 The `release` environment allows deployment only from version tags, and a required reviewer must approve access. Pull request jobs and manual dry runs do not enter it. If a platform's complete secret set is missing on a protected tag, that platform publishes an artifact whose filename says `unsigned`. A partial secret set fails the job.
 
-Recorded from `GET /repos/Forrest-Technologies/drover/environments/release` and its deployment branch policies on 2026-11-19. The required reviewer is unchanged. `can_admins_bypass` remains true.
+Recorded from `GET /repos/Forrest-Technologies/droverhand/environments/release` and its deployment branch policies on 2026-11-19. The required reviewer is unchanged. `can_admins_bypass` remains true.
 
 ```json
 {

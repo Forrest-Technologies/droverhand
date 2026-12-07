@@ -1,7 +1,9 @@
 version: 2
 updates:
+  # Updates are ordinary work, so they target develop like every other pull request (AGENTS.md section 14).
   - package-ecosystem: nuget
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
     cooldown:
@@ -26,12 +28,18 @@ updates:
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      # CodeQL's init and analyze steps must run the same version, so they are bumped together.
+      codeql:
+        patterns: ["github/codeql-action*"]
   - package-ecosystem: docker
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
     cooldown:

@@ -1,4 +1,4 @@
-namespace DroverHand.Tests.Common;
+namespace Drover.Tests.Common;
 
 /// <summary>
 /// The sign-in side of a test tool server: the documents a client discovers it by, an approval page that always

@@ -1,6 +1,6 @@
 // Runs on the browser's audio thread, loaded from the app's own origin. It hands the microphone's samples to the
 // page in pieces of about forty milliseconds, as they are: the page turns them into the sound a call carries.
-class DroverHandCapture extends AudioWorkletProcessor {
+class DroverCapture extends AudioWorkletProcessor {
     constructor() {
         super();
         this.held = new Float32Array(2048);
@@ -29,4 +29,4 @@ class DroverHandCapture extends AudioWorkletProcessor {
     }
 }
 
-registerProcessor('droverhand-capture', DroverHandCapture);
+registerProcessor('drover-capture', DroverCapture);

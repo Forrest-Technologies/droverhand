@@ -1,31 +1,31 @@
-# HTTPS in front of DroverHand, so other devices can reach it. Use it together with compose.yaml:
+# HTTPS in front of Drover, so other devices can reach it. Use it together with compose.yaml:
 #
-#   DROVERHAND_DOMAIN=droverhand.example.org docker compose -f compose.yaml -f compose.proxy.yaml up --build
+#   DROVER_DOMAIN=drover.example.org docker compose -f compose.yaml -f compose.proxy.yaml up --build
 #
 # The name must point at this machine, and ports 80 and 443 must reach it, for the proxy to obtain a certificate.
-# Put DROVERHAND_DOMAIN in a file named .env beside this one to keep it between runs.
+# Put DROVER_DOMAIN in a file named .env beside this one to keep it between runs.
 #
-# This is an override file rather than a profile because it changes the droverhand service as well: DroverHand believes the
-# forwarded client address and scheme only from the proxy it names, so the proxy gets a fixed address and DroverHand is
-# told that address. Without it, every person would share the proxy's address for the sign-in limit, and DroverHand would
+# This is an override file rather than a profile because it changes the drover service as well: Drover believes the
+# forwarded client address and scheme only from the proxy it names, so the proxy gets a fixed address and Drover is
+# told that address. Without it, every person would share the proxy's address for the sign-in limit, and Drover would
 # think every request arrived over plain HTTP.
 
 networks:
   default:
     ipam:
       config:
-        - subnet: ${DROVERHAND_PROXY_SUBNET:-172.30.80.0/24}
+        - subnet: ${DROVER_PROXY_SUBNET:-172.30.80.0/24}
 
 services:
-  droverhand:
+  drover:
     environment:
-      DROVERHAND_PUBLIC_URL: https://${DROVERHAND_DOMAIN:?Set DROVERHAND_DOMAIN to the name people open DroverHand at}
-      DroverHand__Proxy__TrustedAddresses__0: ${DROVERHAND_PROXY_ADDRESS:-172.30.80.250}
+      DROVER_PUBLIC_URL: https://${DROVER_DOMAIN:?Set DROVER_DOMAIN to the name people open Drover at}
+      Drover__Proxy__TrustedAddresses__0: ${DROVER_PROXY_ADDRESS:-172.30.80.250}
 
   proxy:
     image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     # Obtains and renews the certificate, redirects HTTP to HTTPS, and sends X-Forwarded-For and X-Forwarded-Proto.
-    command: ["caddy", "reverse-proxy", "--from", "${DROVERHAND_DOMAIN}", "--to", "droverhand:8080"]
+    command: ["caddy", "reverse-proxy", "--from", "${DROVER_DOMAIN}", "--to", "drover:8080"]
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
@@ -39,14 +39,14 @@ services:
       - "443:443/udp"
     networks:
       default:
-        ipv4_address: ${DROVERHAND_PROXY_ADDRESS:-172.30.80.250}
+        ipv4_address: ${DROVER_PROXY_ADDRESS:-172.30.80.250}
     volumes:
-      - droverhand-proxy-data:/data
-      - droverhand-proxy-config:/config
+      - drover-proxy-data:/data
+      - drover-proxy-config:/config
     depends_on:
-      droverhand:
+      drover:
         condition: service_healthy
 
 volumes:
-  droverhand-proxy-data:
-  droverhand-proxy-config:
+  drover-proxy-data:
+  drover-proxy-config:

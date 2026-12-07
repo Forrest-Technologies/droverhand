@@ -22,7 +22,7 @@ Password sign-in does not change. With no provider configured and no second step
 |                                      |
 |  Use a reset code                    |
 |  This app is connected to            |
-|  droverhand.example.org.                 |
+|  drover.example.org.                 |
 |  Use another server                  |
 +--------------------------------------+
 ```
@@ -117,7 +117,7 @@ Step 1                               Step 2                                Step 
 
 The QR code is drawn at 200 px on a white plate with a 16 px quiet zone in both themes, because a scanner needs dark on light. Its accessible name is `QR code for your authenticator app. The key below holds the same information.`
 
-The recovery file is named `droverhand-recovery-codes.txt` and holds the server's host, the account's email, the date and the ten codes.
+The recovery file is named `drover-recovery-codes.txt` and holds the server's host, the account's email, the date and the ten codes.
 
 ### Managing it
 

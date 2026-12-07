@@ -16,18 +16,18 @@ RELEASES = [
     dict(tag_name="android-v0.1.900-preview.900", prerelease=True, draft=True, created_at="2026-11-25T17:00:00Z"),
 ]
 GENERATED = """## What's Changed
-* Rich Android notifications by @someone in https://github.com/Forrest-Technologies/drover/pull/954
-* Release notes for APKs by @someone in https://github.com/Forrest-Technologies/drover/pull/956
+* Rich Android notifications by @someone in https://github.com/Forrest-Technologies/droverhand/pull/954
+* Release notes for APKs by @someone in https://github.com/Forrest-Technologies/droverhand/pull/956
 
-**Full Changelog**: https://github.com/Forrest-Technologies/drover/compare/a...b"""
+**Full Changelog**: https://github.com/Forrest-Technologies/droverhand/compare/a...b"""
 GENERATED_WITH_CONTRIBUTORS = """## What's Changed
-* Rich Android notifications by @someone in https://github.com/Forrest-Technologies/drover/pull/954
-* Release notes for APKs by @firsttimer in https://github.com/Forrest-Technologies/drover/pull/956
+* Rich Android notifications by @someone in https://github.com/Forrest-Technologies/droverhand/pull/954
+* Release notes for APKs by @firsttimer in https://github.com/Forrest-Technologies/droverhand/pull/956
 
-**Full Changelog**: https://github.com/Forrest-Technologies/drover/compare/a...b
+**Full Changelog**: https://github.com/Forrest-Technologies/droverhand/compare/a...b
 
 ## New Contributors
-* @firsttimer made their first contribution in https://github.com/Forrest-Technologies/drover/pull/956"""
+* @firsttimer made their first contribution in https://github.com/Forrest-Technologies/droverhand/pull/956"""
 
 
 class ReleaseNotesTests(unittest.TestCase):
@@ -76,7 +76,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("## New Contributors", text)
 
     def test_body_uses_singular_wording_for_one_pull_request(self):
-        generated = "* One change by @someone in https://github.com/Forrest-Technologies/drover/pull/1"
+        generated = "* One change by @someone in https://github.com/Forrest-Technologies/droverhand/pull/1"
         text = module.body(generated, "stable", "android-v0.1.813")
         self.assertTrue(text.startswith("1 merged pull request since android-v0.1.813,"))
         self.assertNotIn("1 merged pull requests", text)

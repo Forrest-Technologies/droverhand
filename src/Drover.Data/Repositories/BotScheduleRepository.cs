@@ -1,0 +1,160 @@
+namespace Drover.Data.Repositories;
+
+/// <summary>A schedule that has come due, as <c>sys.claim_due_schedules</c> returns it: ids only.</summary>
+public sealed record DueSchedule(Guid SpaceId, Guid ScheduleId, Guid OwnerUserId);
+
+/// <summary>A call routine found by its address, as <c>sys.find_call_routine</c> returns it: ids only.</summary>
+public sealed record CalledRoutine(Guid SpaceId, Guid ScheduleId, Guid OwnerUserId);
+
+/// <summary>A bot's schedules, and the claim the scheduler makes on the ones that have come due.</summary>
+public sealed class BotScheduleRepository(DroverDbContext db)
+{
+    #region Private Fields
+
+    // Mixed into the advisory lock key so it cannot collide with another lock taken on the same space.
+    private const long ScheduleLockSeed = 0x44524F56_45520006;
+
+    #endregion
+
+    #region Public Methods
+
+    /// <summary>
+    /// Makes saves of schedules in one space take turns until the transaction ends, so two saves count the space's
+    /// schedules, and compare with the bot's others, one after the other. Spaces never wait on each other.
+    /// </summary>
+    public Task LockSpaceSchedules(CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended(sys.current_space()::text, {ScheduleLockSeed}))",
+            cancellationToken);
+
+    public Task<List<BotSchedule>> ListSchedules(Guid botId, CancellationToken cancellationToken) =>
+        db.BotSchedules.AsNoTracking()
+            .Where(schedule => schedule.BotId == botId)
+            .OrderBy(schedule => schedule.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>How many schedules the space holds, across all of its bots. The space is the transaction's own.</summary>
+    public Task<int> CountSchedules(CancellationToken cancellationToken) =>
+        db.BotSchedules.CountAsync(cancellationToken);
+
+    /// <summary>The cron expressions of the schedules with these ids that still exist, by id.</summary>
+    public Task<Dictionary<Guid, string>> ListCrons(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
+        db.BotSchedules.AsNoTracking()
+            .Where(schedule => ids.Contains(schedule.Id))
+            .ToDictionaryAsync(schedule => schedule.Id, schedule => schedule.Cron, cancellationToken);
+
+    /// <summary>The bot's schedule, read only.</summary>
+    public Task<BotSchedule?> FindSchedule(Guid botId, Guid id, CancellationToken cancellationToken) =>
+        db.BotSchedules.AsNoTracking().SingleOrDefaultAsync(schedule => schedule.Id == id && schedule.BotId == botId, cancellationToken);
+
+    /// <summary>The schedule, tracked, so that a change to it is saved when the scope commits.</summary>
+    public Task<BotSchedule?> GetScheduleForUpdate(Guid botId, Guid id, CancellationToken cancellationToken) =>
+        db.BotSchedules.SingleOrDefaultAsync(schedule => schedule.Id == id && schedule.BotId == botId, cancellationToken);
+
+    /// <summary>
+    /// The schedules in the transaction's space that run as <paramref name="ownerUserId"/>, across its bots, leaving out
+    /// those of removed bots. Row-level security only keeps spaces apart, so the owner filter is the access check.
+    /// </summary>
+    public Task<List<BotSchedule>> ListSchedulesOwnedBy(Guid ownerUserId, CancellationToken cancellationToken) =>
+        OwnedBy(db.BotSchedules.AsNoTracking(), ownerUserId)
+            .OrderBy(schedule => schedule.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// Every schedule in the transaction's space, leaving out those of removed bots: the ones that are on first, then by
+    /// the next time each is due, soonest first, with those that have no next time last, then by id. PostgreSQL puts
+    /// an unknown time after every known one when sorting up.
+    /// </summary>
+    public Task<List<BotSchedule>> ListSchedulesOfLiveBots(CancellationToken cancellationToken) =>
+        db.BotSchedules.AsNoTracking()
+            .Where(schedule => db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed))
+            .OrderByDescending(schedule => schedule.Enabled)
+            .ThenBy(schedule => schedule.NextRunAt)
+            .ThenBy(schedule => schedule.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>The schedule, tracked, when it runs as <paramref name="ownerUserId"/> and its bot is not removed.</summary>
+    public Task<BotSchedule?> GetOwnedScheduleForUpdate(Guid ownerUserId, Guid id, CancellationToken cancellationToken) =>
+        OwnedBy(db.BotSchedules, ownerUserId).SingleOrDefaultAsync(schedule => schedule.Id == id, cancellationToken);
+
+    /// <summary>
+    /// The database's own clock. The claim compares the caller's moment with it, so the scheduler reads it to say when
+    /// the two differ. It reads no table, so it needs no tenant.
+    /// </summary>
+    public Task<DateTimeOffset> ReadDatabaseClock(CancellationToken cancellationToken) =>
+        db.Database.SqlQuery<DateTimeOffset>($"SELECT now() AS \"Value\"").SingleAsync(cancellationToken);
+
+    /// <summary>The schedule, tracked and locked until the transaction ends, so two firings of it take turns.</summary>
+    public async Task<BotSchedule?> LockSchedule(Guid id, CancellationToken cancellationToken) =>
+        (await db.BotSchedules.FromSql($"SELECT * FROM bot_schedules WHERE id = {id} FOR UPDATE").ToListAsync(cancellationToken))
+            .SingleOrDefault();
+
+    /// <summary>
+    /// Claims the enabled schedules, in every space, that were due at <paramref name="now"/>, and moves each one's
+    /// <c>next_run_at</c> to <paramref name="claimUntil"/> in the same statement, so no other caller claims it again
+    /// before then. This crosses spaces, so it goes through <c>sys.claim_due_schedules</c>, which returns ids only:
+    /// the caller then reads each schedule inside its own space's tenant scope, where it writes the real next time.
+    /// </summary>
+    public Task<List<DueSchedule>> ClaimDue(DateTimeOffset now, DateTimeOffset claimUntil, int limit, CancellationToken cancellationToken) =>
+        db.Database
+            .SqlQuery<DueSchedule>(
+                $"""
+                SELECT space_id, schedule_id, owner_user_id
+                FROM sys.claim_due_schedules({now}, {claimUntil}, {limit})
+                """)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// The enabled call routine whose address ends in <paramref name="callKey"/>, in whatever space it is, or null. A
+    /// call carries no space, so this crosses spaces through <c>sys.find_call_routine</c>, which returns ids only and
+    /// never the secret's hash or the prompt: the caller checks the secret inside the routine's own tenant scope.
+    /// </summary>
+    public async Task<CalledRoutine?> FindCallRoutine(string callKey, CancellationToken cancellationToken) =>
+        (await db.Database
+            .SqlQuery<CalledRoutine>(
+                $"""
+                SELECT space_id, schedule_id, owner_user_id
+                FROM sys.find_call_routine({callKey})
+                """)
+            .ToListAsync(cancellationToken))
+        .SingleOrDefault();
+
+    /// <summary>
+    /// The secret's hash of the call routine <paramref name="id"/> when it is on and takes calls, or null. Read without
+    /// a lock or tracking, so a call with a wrong secret is compared without holding the row.
+    /// </summary>
+    public Task<byte[]?> FindCallSecretHash(Guid id, CancellationToken cancellationToken) =>
+        db.BotSchedules
+            .AsNoTracking()
+            .Where(schedule => schedule.Id == id && schedule.Trigger == ScheduleTrigger.Call && schedule.Enabled)
+            .Select(schedule => schedule.CallSecretHash)
+            .SingleOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// Counts one refused call on the routine <paramref name="id"/> in a single statement, with no row lock, starting
+    /// the day's counts again when <paramref name="today"/> is a new day.
+    /// </summary>
+    public Task CountRefusedCall(Guid id, DateOnly today, CancellationToken cancellationToken) =>
+        db.BotSchedules
+            .Where(schedule => schedule.Id == id)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(schedule => schedule.CallsToday, schedule => schedule.CallsDay == today ? schedule.CallsToday + 1 : 1)
+                    .SetProperty(schedule => schedule.CallsRefusedToday, schedule => schedule.CallsDay == today ? schedule.CallsRefusedToday + 1 : 1)
+                    .SetProperty(schedule => schedule.CallsDay, (DateOnly?)today),
+                cancellationToken);
+
+    public void Add(BotSchedule schedule) => db.BotSchedules.Add(schedule);
+
+    public void Remove(BotSchedule schedule) => db.BotSchedules.Remove(schedule);
+
+    #endregion
+
+    #region Private Methods
+
+    private IQueryable<BotSchedule> OwnedBy(IQueryable<BotSchedule> schedules, Guid ownerUserId) =>
+        schedules.Where(schedule => schedule.OwnerUserId == ownerUserId
+            && db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed));
+
+    #endregion
+}

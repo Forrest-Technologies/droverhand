@@ -4,7 +4,7 @@ import sys
 
 INSTALL = ("Install the APK and sign in with the HTTPS address of your DroverHand server. If the older DroverHand "
            "Preview app is still installed, uninstall it: it no longer updates. See the "
-           "[Android guide](https://github.com/Forrest-Technologies/drover/blob/main/docs/android-preview.md) "
+           "[Android guide](https://github.com/Forrest-Technologies/droverhand/blob/main/docs/android-preview.md) "
            "for server requirements and notification setup.")
 PULL = re.compile(r"^\* .+ in (https://github\.com/[^/\s]+/[^/\s]+/pull/\d+)\s*$")
 LEGACY_PREVIEW = re.compile(r"v\d+\.\d+\.\d+-android-preview\.[1-9]\d*")

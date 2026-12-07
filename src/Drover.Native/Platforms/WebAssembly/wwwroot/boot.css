@@ -1,0 +1,33 @@
+/* The page and the loader in the mode a person chose, from the first frame. boot.js sets data-theme before
+   anything is drawn; for a person who follows the device it sets none, and the device's preference decides.
+   The colors are the first surface of the default theme (front-office.json): dark, light and black. */
+html,
+.uno-loader {
+    background-color: #16181C;
+}
+
+html[data-theme="black"],
+html[data-theme="black"] .uno-loader {
+    background-color: #000000;
+}
+
+html[data-theme="light"],
+html[data-theme="light"] .uno-loader {
+    background-color: #F6F6F7;
+}
+
+/* The mark is drawn light, for a dark surface. */
+html[data-theme="light"] .uno-loader .logo {
+    filter: invert(1);
+}
+
+@media (prefers-color-scheme: light) {
+    html:not([data-theme]),
+    html:not([data-theme]) .uno-loader {
+        background-color: #F6F6F7;
+    }
+
+    html:not([data-theme]) .uno-loader .logo {
+        filter: invert(1);
+    }
+}

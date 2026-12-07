@@ -4,8 +4,8 @@
 // answer with sample words and a sample tone, and the call's socket is scripted. Every state is saved as a picture:
 // <state>-<width>-<theme>.png under the folder in argv[3].
 //
-// Build DroverHand.Presentation.Tests first for its Playwright runtime, or name another copy of the same Playwright
-// version in DROVERHAND_PLAYWRIGHT.
+// Build Drover.Presentation.Tests first for its Playwright runtime, or name another copy of the same Playwright
+// version in DROVER_PLAYWRIGHT.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url';
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const webRoot = path.resolve(process.argv[2] ?? 'artifacts/native/wwwroot');
 const pictures = path.resolve(process.argv[3] ?? 'artifacts/native-voice');
-const { chromium } = await import(process.env.DROVERHAND_PLAYWRIGHT ?? path.join(repository, 'tests/DroverHand.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs'));
-const headersSource = await fs.readFile(path.join(repository, 'src/DroverHand.Server/Security/SecurityHeaders.cs'), 'utf8');
+const { chromium } = await import(process.env.DROVER_PLAYWRIGHT ?? path.join(repository, 'tests/Drover.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs'));
+const headersSource = await fs.readFile(path.join(repository, 'src/Drover.Server/Security/SecurityHeaders.cs'), 'utf8');
 const policyDefinition = headersSource.match(/private const string ContentSecurityPolicy =([\s\S]*?);\r?\n/)[1];
 const policy = `${[...policyDefinition.matchAll(/"([^"\n]*)"/g)].map(match => match[1]).join('')}; frame-src 'none'`;
 assert(policy.includes("script-src 'self' 'wasm-unsafe-eval'"));
@@ -73,6 +73,7 @@ const botId = '0196f1a0-0000-7000-8000-000000000004';
 const connectionId = '0196f1a0-0000-7000-8000-000000000003';
 const speechId = '0196f1a0-0000-7000-8000-0000000000c1';
 const threadId = '0196f1a0-0000-7000-8000-000000000005';
+const sideThreadId = '0196f1a0-0000-7000-8000-000000000007';
 const replyId = '0196f1a0-0000-7000-8000-000000000006';
 const runId = '0196f1a0-0000-7000-8000-000000000009';
 const space = `/api/spaces/${spaceId}`;
@@ -80,6 +81,7 @@ const person = role => ({ userId: '00000000-0000-7000-8000-0000000000a1', email:
 const connection = { id: connectionId, name: 'Sample connection', kind: 'venice', baseUrl: null, hasKey: true, status: 'ready', defaultModel: 'sample-model', balances: [], balanceReadAt: null, lastCheckedAt: null };
 const bot = { id: botId, name: 'Sample bot', handle: 'sample-bot', instructions: 'Sample instructions', modelConnectionId: connectionId, model: 'sample-model', status: 'active' };
 const thread = { id: threadId, botId, lastActivityAt: '2026-11-18T00:00:00Z', isMain: true };
+const sideThread = { ...thread, id: sideThreadId, isMain: false, title: 'Sample side call' };
 const reply = {
     id: replyId, threadId, position: 1, role: 'assistant', runId,
     parts: [{ kind: 'text', text: 'Sample reply: the harbor office opens at nine.' }], createdAt: thread.lastActivityAt,
@@ -133,7 +135,9 @@ try {
     await fs.mkdir(pictures, { recursive: true });
     for (const [theme, width] of combinations) {
         await checkVoice(theme, width);
+        await checkVoice(theme, width, true);
     }
+    await checkVoice('light', 360, true);
     assert.equal(errors.length, 0, errors.join('\n'));
     progress('voice check passed');
 } finally {
@@ -142,16 +146,21 @@ try {
     clearTimeout(stallTimer);
 }
 
-async function checkVoice(theme, width) {
+async function checkVoice(theme, width, avatarOnly = false) {
+    // Only a bot with a live face offers a video call.
+    const shownBot = avatarOnly ? { ...bot, avatar: { liveFace: true } } : bot;
     const scene = { options: 'all', role: 'owner', transcribe: 'ok', callRefusal: null };
     const requests = { transcribe: [], speak: [], sent: 0 };
+    let simliConnected = false;
     let releaseTranscript = null;
     const call = { line: null, frames: [], audioBytes: 0, loudest: 0, odd: 0 };
 
-    const context = await browser.newContext({ viewport: { width, height: 800 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
+    const context = await browser.newContext({
+        viewport: { width, height: 800 }, reducedMotion: avatarOnly ? 'no-preference' : 'reduce', serviceWorkers: 'block',
+    });
     await context.addInitScript(theme => {
         if (window === window.top) {
-            localStorage.setItem('droverhand.theme', theme);
+            localStorage.setItem('drover.theme', theme);
         }
     }, theme);
     const page = await context.newPage();
@@ -164,7 +173,7 @@ async function checkVoice(theme, width) {
         if (message.type() === 'error' && /Content Security Policy|Refused to/.test(message.text())) {
             errors.push(`${theme} ${width}: ${message.text()}`);
         }
-        if (process.env.DROVERHAND_VOICE_LOG) {
+        if (process.env.DROVER_VOICE_LOG) {
             process.stdout.write(`  console ${message.type()}: ${message.text()}\n`);
         }
     });
@@ -199,6 +208,21 @@ async function checkVoice(theme, width) {
             await route.fulfill({ status: 204, headers: { 'Set-Cookie': 'XSRF-TOKEN=sample; Path=/; SameSite=Strict' } });
             return;
         }
+        if (address === `${space}/voice/simli`) {
+            await route.fulfill({ json: { available: true, connected: simliConnected } });
+            return;
+        }
+        if (address === `${space}/voice/simli/key` && method === 'PUT') {
+            assert.deepEqual(request.postDataJSON(), { apiKey: 'sample-local-test-value' });
+            simliConnected = true;
+            await route.fulfill({ json: { available: true, connected: true } });
+            return;
+        }
+        if (address === `${space}/voice/simli/key` && method === 'DELETE') {
+            simliConnected = false;
+            await route.fulfill({ json: { available: true, connected: false } });
+            return;
+        }
         if (address === `${space}/voice/options`) { await route.fulfill({ json: options[scene.options] }); return; }
         if (address === `${space}/voice/voices`) { await route.fulfill({ json: voices }); return; }
         if (address === `${space}/voice/settings` && method === 'PUT') { await route.fulfill({ json: options.chosen }); return; }
@@ -219,7 +243,7 @@ async function checkVoice(theme, width) {
             await route.fulfill({ contentType: 'audio/wav', body: wav(tone(1.5)) });
             return;
         }
-        if (address === `${space}/threads/${threadId}/call`) {
+        if ([threadId, sideThreadId].some(id => address === `${space}/threads/${id}/call`)) {
             if (scene.callRefusal) {
                 await problem(409, scene.callRefusal);
                 return;
@@ -237,18 +261,25 @@ async function checkVoice(theme, width) {
         }
         else if (address.endsWith('/model-connections')) { body = [connection]; }
         else if (address.endsWith(`/model-connections/${connectionId}/models`)) { body = []; }
-        else if (address.endsWith('/bots')) { body = [bot]; }
-        else if (address.endsWith(`/bots/${botId}`)) { body = bot; }
+        else if (address.endsWith('/bots')) { body = [shownBot]; }
+        else if (address.endsWith(`/bots/${botId}`)) { body = shownBot; }
         else if (address.endsWith(`/bots/${botId}/notify`)) { body = { notifies: false }; }
         else if (address.endsWith(`/bots/${botId}/sandbox`)) { body = { available: false, hasSandbox: false, desktop: false, state: 'none' }; }
+        else if (address.endsWith(`/bots/${botId}/threads`) && method === 'POST') {
+            await route.fulfill({ status: 201, json: sideThread });
+            return;
+        }
         else if (address.endsWith(`/bots/${botId}/threads`)) { body = [thread]; }
+        else if (address.endsWith(`/bots/${botId}/side-chats`)) { body = { chats: [sideThread], older: null }; }
+        else if (address.endsWith(`/threads/${sideThreadId}`)) { body = sideThread; }
         else if (address.endsWith('/main-thread') || address.endsWith(`/threads/${threadId}`)) { body = thread; }
         else if (address === `${space}/threads/${threadId}/models`) { body = { botModel: bot.model, botModelName: bot.model, chosen: null, models: [{ model: bot.model, name: bot.model }] }; }
         else if (address.endsWith('/summary')) { body = { text: null }; }
         else if (address.endsWith('/seen')) { await route.fulfill({ status: 204 }); return; }
         else if (address.endsWith('/stream')) { await route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' }); return; }
         else if (address.endsWith('/attachment-rules')) { body = { maxFileBytes: 26214400, maxFilesPerMessage: 10, modelReadsImages: true, hasSandbox: false }; }
-        else if (address.endsWith('/messages')) { body = [reply]; }
+        else if (address.endsWith('/messages')) { body = address.includes(sideThreadId) ? [] : [reply]; }
+        else if (address.endsWith('/messages/page')) { body = { messages: address.includes(sideThreadId) ? [] : [reply], hasEarlier: false }; }
         else if (address.endsWith('/tool-events')) { body = []; }
         else { await route.fulfill({ status: 404, body: '' }); return; }
         await route.fulfill({ json: body });
@@ -257,8 +288,7 @@ async function checkVoice(theme, width) {
     const button = name => page.getByRole('button', { name, exact: true });
     // The app is drawn on a canvas under its accessible elements, so a press is a real pointer press where the
     // button's accessible box stands: the browser counts it as the person's own, which sound needs.
-    const press = async name => {
-        const target = button(name);
+    const press = async (name, target = button(name)) => {
         await target.waitFor({ state: 'attached', timeout: 15000 });
         // The box is read once it has stopped moving: a part just laid out again is placed a moment later.
         let box = await target.boundingBox();
@@ -272,7 +302,7 @@ async function checkVoice(theme, width) {
             }
         }
         assert(box, `${theme} ${width}: "${name}" has no place on the page`);
-        if (process.env.DROVERHAND_VOICE_LOG) {
+        if (process.env.DROVER_VOICE_LOG) {
             process.stdout.write(`  press "${name}" at ${Math.round(box.x + (box.width / 2))}, ${Math.round(box.y + (box.height / 2))}\n`);
         }
         await page.mouse.click(box.x + (box.width / 2), box.y + (box.height / 2));
@@ -287,15 +317,10 @@ async function checkVoice(theme, width) {
         await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
     };
     const said = words => shown(page, words).first().waitFor({ state: 'attached', timeout: 15000 });
-    // A toast is one element that reads its kind and then its sentence. It is dismissed before the check goes on,
-    // as a person would, since it stands over the corner the composer's buttons are in.
-    const toast = words => page.getByText(words, { exact: false }).first();
+    // Recording errors appear above the conversation and clear on their own.
+    const toast = words => page.getByLabel(`Error ${words}`, { exact: false });
     const told = async words => {
         await toast(words).waitFor({ state: 'attached', timeout: 15000 });
-    };
-    const dismiss = async words => {
-        await button('Dismiss').first().dispatchEvent('click');
-        await toast(words).waitFor({ state: 'detached', timeout: 5000 });
     };
     const until = async (condition, what) => {
         const deadline = Date.now() + 15000;
@@ -306,7 +331,11 @@ async function checkVoice(theme, width) {
     };
 
     try {
-        await steps();
+        if (avatarOnly) {
+            await checkAvatar();
+        } else {
+            await steps();
+        }
     } catch (failure) {
         // What the screen showed where the check stopped, beside the pictures of the states it reached.
         await page.screenshot({ path: path.join(pictures, `stopped-${width}-${theme}.png`) }).catch(() => { });
@@ -315,6 +344,51 @@ async function checkVoice(theme, width) {
 
     progress(`closing the ${width} ${theme} context`);
     await context.close();
+
+    async function checkAvatar() {
+        progress(`live avatar ${width} ${theme}`);
+        await open(`/talk/${botId}`);
+        await button('Call').waitFor({ state: 'attached', timeout: 60000 });
+        await press('Video call');
+        await until(() => call.line !== null, 'the call socket that requests an avatar');
+        assert.equal(new URL(call.line.url()).searchParams.get('avatar'), '1');
+        await snap('avatar-connecting');
+        // A solid-color JPEG sample checks that an actual frame survives the call socket and image path.
+        const jpeg = '/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABNAAEBAAAAAAAAAAAAAAAAAAAABgEBAQEAAAAAAAAAAAAAAAAAAAUHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAWgCgAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AmQFZn4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/9k=';
+        call.line.send(JSON.stringify({ type: 'avatar_frame', jpeg }));
+        const face = page.locator('[xamlautomationid="CallLiveAvatar"]');
+        await face.waitFor({ state: 'visible' });
+        await page.getByRole('heading', { name: 'Connecting', exact: true }).waitFor({ state: 'attached' });
+        assert.equal(call.audioBytes, 0, 'The microphone waits while the call is connecting.');
+        call.line.send(JSON.stringify({ type: 'ready', model: 'sample-realtime', voice: 'sample-voice' }));
+        await page.getByRole('heading', { name: 'Listening', exact: true }).waitFor({ state: 'attached' });
+        await snap('avatar-live');
+        const picture = await face.boundingBox();
+        const surface = await page.locator('[xamlautomationid="CallSurface"]').boundingBox();
+        const shrink = await page.getByRole('button', { name: 'Shrink the call' }).boundingBox();
+        assert(picture.width >= Math.min(surface.width - 40, 479), 'The face uses the available call width.');
+        assert(Math.abs(picture.width / picture.height - 16 / 9) < 0.02, 'The face keeps its aspect ratio.');
+        assert(shrink.y >= picture.y + picture.height, 'The shrink button stays outside the video.');
+        await press('Shrink the call');
+        await face.waitFor({ state: 'hidden' });
+        await press('Expand the call');
+        await face.waitFor({ state: 'visible' });
+        // Video switches off and back on without hanging up, and the server hears each switch.
+        await press('Turn video off');
+        await face.waitFor({ state: 'hidden' });
+        await until(() => call.frames.some(frame => frame.type === 'video_off'), 'the call to ask for no video');
+        await page.getByRole('heading', { name: 'Listening', exact: true }).waitFor({ state: 'attached' });
+        await press('Turn video on');
+        await until(() => call.frames.some(frame => frame.type === 'video_on'), 'the call to ask for video again');
+        call.line.send(JSON.stringify({ type: 'avatar_frame', jpeg }));
+        await face.waitFor({ state: 'visible' });
+        call.line.send(JSON.stringify({ type: 'avatar_unavailable' }));
+        await face.waitFor({ state: 'hidden' });
+        await said('The live avatar is unavailable. You can keep talking.');
+        await snap('avatar-unavailable');
+        await press('Hang up');
+        await said('Call ended');
+    }
 
     async function steps() {
     // Recording a message.
@@ -370,7 +444,6 @@ async function checkVoice(theme, width) {
     await told('Sample: the speech provider did not answer. Try again.');
     assert.equal(await field.inputValue(), `${transcript} Edited.`);
     await snap('composer-failure');
-    await dismiss('Sample: the speech provider did not answer. Try again.');
     scene.transcribe = 'ok';
 
     // Reading a reply aloud.
@@ -404,13 +477,15 @@ async function checkVoice(theme, width) {
     await press('Call');
     await state('Connecting');
     await until(() => call.line !== null, 'the call socket');
+    assert.equal(new URL(call.line.url()).searchParams.get('avatar'), null, 'Reduced motion requests voice only.');
     await both('connecting');
     tell({ type: 'ready', model: 'sample-realtime', voice: 'sample-voice' });
     await state('Listening');
     for (const name of ['Mute', 'Show words', 'Hang up', 'Shrink the call']) {
         await button(name).waitFor({ state: 'attached' });
     }
-    await until(() => call.audioBytes > 24000, 'half a second of the microphone to reach the call');
+    // Chromium's fake input can begin with silence before its first tone.
+    await until(() => call.audioBytes > 24000 && call.loudest > 500, 'the fake microphone tone to reach the call');
     assert.equal(call.odd, 0, 'Every piece of the microphone is whole 16-bit samples.');
     assert(call.loudest > 500, `The fake microphone's beep is in what was sent (loudest sample ${call.loudest}).`);
     await both('listening');
@@ -459,6 +534,23 @@ async function checkVoice(theme, width) {
     await press('Close');
     await until(async () => await page.getByRole('heading', { name: 'Call ended', exact: true }).count() === 0, 'the call surface to close');
 
+    progress(`call in a new side chat ${width} ${theme}`);
+    call.line = null;
+    await open(`/talk/${botId}/side/new`);
+    await press('Call in a new side chat', page.locator('[xamlautomationid="SideChatCall"]'));
+    await page.waitForURL(url => url.pathname === `/talk/${botId}/side/${sideThreadId}`);
+    await state('Connecting');
+    await until(() => call.line !== null, 'the side chat call socket');
+    assert.equal(new URL(call.line.url()).pathname, `${space}/threads/${sideThreadId}/call`);
+    tell({ type: 'ready', model: 'sample-realtime', voice: 'sample-voice' });
+    await state('Listening');
+    await snap('side-chat-call');
+    const sideFrames = call.frames.length;
+    await page.getByRole('link', { name: 'All side chats with Sample bot', exact: true }).press('Enter');
+    await page.waitForURL(url => url.pathname === `/talk/${botId}/side`);
+    await until(() => call.frames.slice(sideFrames).some(frame => frame.type === 'hangup'), 'the side chat call to end');
+    await button('Hang up').waitFor({ state: 'detached' });
+
     // Without a model that can hold a call, the press says what is missing and opens nothing.
     progress(`call without a model ${width} ${theme}`);
     scene.options = 'noLive';
@@ -503,6 +595,20 @@ async function checkVoice(theme, width) {
     await open('/voice');
     await said('sample-tts, Sample speech');
     await snap('voice-page-chosen');
+
+    const simli = page.getByRole('button', { name: /^Simli live avatars/ });
+    await simli.dispatchEvent('click');
+    const simliKey = page.getByLabel('Simli API key', { exact: true });
+    await simliKey.waitFor({ state: 'visible' });
+    await simliKey.fill('sample-local-test-value');
+    await until(() => button('Connect Simli').isEnabled(), 'the Simli key to be ready to save');
+    await button('Connect Simli').press('Enter');
+    await button('Replace key').waitFor({ state: 'visible' });
+    assert.equal(await simliKey.inputValue(), '', 'The connected API key field is cleared.');
+    await snap('voice-simli-connected');
+    await button('Disconnect Simli').scrollIntoViewIfNeeded();
+    await press('Disconnect Simli');
+    await button('Connect Simli').waitFor({ state: 'visible' });
 
     scene.role = 'member';
     await open('/voice');

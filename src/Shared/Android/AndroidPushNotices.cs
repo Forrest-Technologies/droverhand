@@ -1,4 +1,4 @@
-namespace DroverHand.App.Platforms.Android;
+namespace Drover.App.Platforms.Android;
 
 /// <summary>Posts only while the receiving registration still owns the device.</summary>
 internal sealed class AndroidPushNotices(AndroidPushRegistration registration, AndroidPushSubscription saved)

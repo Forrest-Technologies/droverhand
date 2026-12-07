@@ -51,7 +51,7 @@
     // the same value the same way (ThemeChoice.Parse), so the first paint is the mode the app then draws.
     function storedMode() {
         try {
-            const stored = (localStorage.getItem("droverhand.theme") ?? "").trim();
+            const stored = (localStorage.getItem("drover.theme") ?? "").trim();
             const mode = stored.startsWith("{") ? modeOf(JSON.parse(stored)) : stored;
             const word = typeof mode === "string" ? mode.toLowerCase() : "";
             return ["light", "dark", "black", "system"].includes(word) ? word : "dark";

@@ -1,4 +1,4 @@
-namespace DroverHand.App.Platforms.Android;
+namespace Drover.App.Platforms.Android;
 
 /// <summary>
 /// A write to the server for one person on one server, made only while that person is still signed in on that server.
@@ -40,7 +40,7 @@ public static class OwnerBoundWrite
         {
             await undo();
         }
-        catch (Exception exception) when (exception is HttpRequestException or DroverHandApiException or OperationCanceledException)
+        catch (Exception exception) when (exception is HttpRequestException or DroverApiException or OperationCanceledException)
         {
             // The write is the old person's; the server keeps it until it finds the address unused. It is not
             // recorded as made, so it is not mistaken for the new person's.

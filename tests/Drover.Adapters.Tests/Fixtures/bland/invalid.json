@@ -1,0 +1,39 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: Bland answers 401 Unauthorized with an AUTH_FAILURE error body when the key is missing or wrong. No real Bland account produced this.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/calls",
+      "status": 401,
+      "body": {
+        "status": "error",
+        "message": "Unauthorized",
+        "errors": [
+          {
+            "error": "AUTH_FAILURE",
+            "message": "Unauthorized"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/calls/call-fixture-1",
+      "status": 401,
+      "body": {
+        "status": "error",
+        "message": "Unauthorized"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/voices",
+      "status": 401,
+      "body": {
+        "status": "error",
+        "message": "Unauthorized"
+      }
+    }
+  ]
+}

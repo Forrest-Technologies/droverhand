@@ -17,16 +17,16 @@ Where a section below covers an untested part, it says so.
 
 ## What runs
 
-`docker compose up --build` starts `db` (PostgreSQL), two one-shot services that prepare secrets and the database, and `droverhand`. It listens on `127.0.0.1:8080` only. The first start prints a setup address and a one-time setup code in the `droverhand` log:
+`docker compose up --build` starts `db` (PostgreSQL), two one-shot services that prepare secrets and the database, and `drover`. It listens on `127.0.0.1:8080` only. The first start prints a setup address and a one-time setup code in the `drover` log:
 
 ```sh
-docker compose logs droverhand
+docker compose logs drover
 ```
 
 The image serves the browser client at `/`. Until 2026-11-20 it was served at `/native/`; that address now sends the
 browser to the same address at `/`. An app installed from `/native/` is moved to `/` the next time it is opened and
 keeps its own window. Notifications a browser had on at `/native/` are turned on again at `/` the next time the
-person signs in, when the browser still allows them; otherwise DroverHand says to turn them on again. `DROVERHAND_BUILD_NATIVE` no
+person signs in, when the browser still allows them; otherwise DroverHand says to turn them on again. `DROVER_BUILD_NATIVE` no
 longer exists: the image always includes the browser client.
 
 ## Reaching DroverHand from other devices
@@ -38,13 +38,13 @@ longer exists: the image always includes the browser client.
 3. Start both files together:
 
 ```sh
-DROVERHAND_DOMAIN=droverhand.example.org docker compose -f compose.yaml -f compose.proxy.yaml up --build
+DROVER_DOMAIN=drover.example.org docker compose -f compose.yaml -f compose.proxy.yaml up --build
 ```
 
 To enable HTML previews, point a second DNS name at the same proxy and add the preview override:
 
 ```sh
-DROVERHAND_DOMAIN=droverhand.example.org DROVERHAND_PREVIEW_DOMAIN=droverhand-preview.example.net \
+DROVER_DOMAIN=drover.example.org DROVER_PREVIEW_DOMAIN=drover-preview.example.net \
   docker compose -f compose.yaml -f compose.proxy.yaml -f compose.preview.yaml up --build
 ```
 
@@ -53,22 +53,22 @@ the application is on `example.org`. This boundary keeps bot-written HTML away f
 values in a file named `.env` beside `compose.yaml` to keep them between runs. The server conservatively compares
 the final two DNS labels. Choose names with different final two labels if a multi-label public suffix causes rejection.
 
-The overlay adds a `proxy` service that gets and renews the certificate, redirects HTTP to HTTPS, and forwards to DroverHand. It gives the compose network a fixed subnet (`DROVERHAND_PROXY_SUBNET`, default `172.30.80.0/24`) and the proxy a fixed address in it (`DROVERHAND_PROXY_ADDRESS`, default `172.30.80.250`). DroverHand trusts the forwarded client address and scheme from that address only. If the default subnet clashes with another network on the machine, set both variables.
+The overlay adds a `proxy` service that gets and renews the certificate, redirects HTTP to HTTPS, and forwards to DroverHand. It gives the compose network a fixed subnet (`DROVER_PROXY_SUBNET`, default `172.30.80.0/24`) and the proxy a fixed address in it (`DROVER_PROXY_ADDRESS`, default `172.30.80.250`). DroverHand trusts the forwarded client address and scheme from that address only. If the default subnet clashes with another network on the machine, set both variables.
 
 The overlay was not tested on a real domain for this guide. If the certificate is not issued, read the proxy log with `docker compose -f compose.yaml -f compose.proxy.yaml logs proxy`.
 
 ### A proxy of your own
 
-Skip the overlay and set two things on the `droverhand` service:
+Skip the overlay and set two things on the `drover` service:
 
 | Setting | Value |
 | --- | --- |
-| `DROVERHAND_PUBLIC_URL` | The address people open, such as `https://droverhand.example.org` |
-| `DROVERHAND_PREVIEW_URL` | A separate HTTPS site used only for untrusted HTML previews, such as `https://droverhand-preview.example.net` |
-| `DroverHand__Proxy__TrustedAddresses__0` | The proxy's address or network, as DroverHand sees it |
+| `DROVER_PUBLIC_URL` | The address people open, such as `https://drover.example.org` |
+| `DROVER_PREVIEW_URL` | A separate HTTPS site used only for untrusted HTML previews, such as `https://drover-preview.example.net` |
+| `Drover__Proxy__TrustedAddresses__0` | The proxy's address or network, as DroverHand sees it |
 
 Route both HTTPS names to the DroverHand server. Preview routes are refused on the application name. Application and API
-routes are refused on the preview name. If `DROVERHAND_PREVIEW_URL` is absent, file downloads continue to work and HTML
+routes are refused on the preview name. If `DROVER_PREVIEW_URL` is absent, file downloads continue to work and HTML
 preview explains what the operator must configure. Do not record preview query strings in proxy access logs. The
 provided overlay discards access logs for the preview name because its query carries the one-use grant.
 
@@ -81,7 +81,7 @@ A sandbox is an isolated computer in which a bot can run code, keep files and dr
 
 ### Docker
 
-Docker sandboxes need no account and no steps. Their setup is written by [#657](https://github.com/Forrest-Technologies/drover/issues/657), with the hardening and provider settings from [#658](https://github.com/Forrest-Technologies/drover/issues/658) and [#659](https://github.com/Forrest-Technologies/drover/issues/659).
+Docker sandboxes need no account and no steps. Their setup is written by [#657](https://github.com/Forrest-Technologies/droverhand/issues/657), with the hardening and provider settings from [#658](https://github.com/Forrest-Technologies/droverhand/issues/658) and [#659](https://github.com/Forrest-Technologies/droverhand/issues/659).
 
 ### E2B
 
@@ -90,47 +90,106 @@ E2B runs each sandbox as a remote machine at the provider. You need an account t
 1. Create an API key at the provider.
 2. Put `E2B_API_KEY=e2b_...` in `.env` beside `compose.yaml` and run `docker compose up -d`. The key is held in memory only; `.env` is not tracked by git.
 
-If you need more than that one line, these settings go beside it on the `droverhand` service:
+If you need more than that one line, these settings go beside it on the `drover` service:
 
 | Setting | What it does |
 | --- | --- |
-| `DroverHand__Sandbox__E2B__ApiKeyFile` | Use a file holding the key instead of the value above. Never set both; the server stops at start if you do. |
-| `DroverHand__Sandbox__E2B__Domain` | The provider's domain. Default `e2b.app`. |
-| `DroverHand__Sandbox__E2B__Template` | The machine a sandbox starts from. Default `base`. |
-| `DroverHand__Sandbox__E2B__DesktopTemplate` | The machine a sandbox with a screen starts from. Default `desktop`. |
+| `Drover__Sandbox__E2B__ApiKeyFile` | Use a file holding the key instead of the value above. Never set both; the server stops at start if you do. |
+| `Drover__Sandbox__E2B__Domain` | The provider's domain. Default `e2b.app`. |
+| `Drover__Sandbox__E2B__Template` | The machine a sandbox starts from. Default `base`. |
+| `Drover__Sandbox__E2B__DesktopTemplate` | The machine a sandbox with a screen starts from. Default `desktop`. |
 
 The server stops at start, naming the setting, when a key does not start with `e2b_`, when both key settings are set, or when the key file is not readable. No key means no sandboxes, which is not an error.
 
+One setting tunes how long a person's command may run in a bot's sandbox:
+
+| Setting | What it does |
+| --- | --- |
+| `Drover__Sandbox__PersonCommandSeconds` | How long one command a person runs in a bot's sandbox may take, in seconds. Default `300`, no fixed ceiling; the deployment rule `MaxSandboxCommandSeconds` still stops it first, and you can raise that one too |
+
 ### Other providers
 
-Daytona ([#660](https://github.com/Forrest-Technologies/drover/issues/660)) and Novita ([#141](https://github.com/Forrest-Technologies/drover/issues/141)) each add their own subsection when they land.
+Daytona ([#660](https://github.com/Forrest-Technologies/droverhand/issues/660)) and Novita ([#141](https://github.com/Forrest-Technologies/droverhand/issues/141)) each add their own subsection when they land.
 
 ### After it is on
 
-Turn Sandbox on in the bot's editor, then grant the sandbox tools the bot may use. The bot's sandbox page is at `/bots/{botId}/sandbox`. Self-hosted limits are `MaxSandboxCommandSeconds` (3600), `MaxSandboxFileBytes` (50 MB) and `MaxSandboxIdleMinutes` (60); what they bound is in [deployment policies](architecture/16-deployment-policies.md). To turn sandboxes off again, remove `E2B_API_KEY` from `.env` and run `docker compose up -d`; an empty value means no provider is registered. Nothing then clears sandboxes that already exist: with no key the server registers no sandbox provider, no sandbox tools and no sweep, so the rows stay in DroverHand and the sandboxes stay at the provider with their files until someone removes them in the provider's own console; check the provider's pricing for paused sandboxes. Leave the key in until they have been cleared if you want the server's sweep to handle them. [Issue 649](https://github.com/Forrest-Technologies/drover/issues/649) covers sandboxes left at a previous provider.
+Turn Sandbox on in the bot's editor, then grant the sandbox tools the bot may use. The bot's sandbox page is at `/bots/{botId}/sandbox`. Self-hosted limits are `MaxSandboxCommandSeconds` (3600), `MaxSandboxFileBytes` (50 MB) and `MaxSandboxIdleMinutes` (60); what they bound is in [deployment policies](architecture/16-deployment-policies.md). To turn sandboxes off again, remove `E2B_API_KEY` from `.env` and run `docker compose up -d`; an empty value means no provider is registered. Nothing then clears sandboxes that already exist: with no key the server registers no sandbox provider, no sandbox tools and no sweep, so the rows stay in DroverHand and the sandboxes stay at the provider with their files until someone removes them in the provider's own console; check the provider's pricing for paused sandboxes. Leave the key in until they have been cleared if you want the server's sweep to handle them. [Issue 649](https://github.com/Forrest-Technologies/droverhand/issues/649) covers sandboxes left at a previous provider.
+
+## Uploads
+
+A file someone uploads and never attaches to a message is kept for seven days and then removed by the server's sweeper. Set `Files__UnsentUploadDays` on the `drover` service to change that: a number of days, or `0` to keep unsent uploads forever. A value above 100,000, or below 0, stops the server at start and says why; the setting never reaches the sweeper as a smaller cutoff than a day, whatever it is set to.
+
+## Git hosts
+
+Bots can clone, push and open pull requests from their sandboxes once you register a GitHub App for this server and a space admin connects an account on the Git screen. The app is yours: it decides what any bot on this server could ever reach, and each bot gets a token narrowed below that, per command, valid at most an hour ([git hosts](architecture/20-git-hosts.md)).
+
+1. On GitHub, open Settings, Developer settings, GitHub Apps, New GitHub App. Give it a name and any homepage address.
+2. Tick **Enable Device Flow**. No callback address is needed. Untick **Active** under Webhook.
+3. Under Repository permissions, set **Contents** to Read and write and **Pull requests** to Read and write. Metadata stays Read-only. Give it nothing else.
+4. Choose who can install it: only your account, or any account if people outside it will connect theirs.
+5. Create it. On its page, note the **Client ID** and the app's name in its public address (`github.com/apps/<name>`), and generate a **private key** (a `.pem` file).
+6. Optional: generate a **client secret**. With it, a person's sign-in token is revoked the moment it has listed their accounts instead of expiring on its own.
+7. Install the app on the accounts and repositories bots may use. Protect the default branch of each repository you want only people to change.
+
+Then set these on the `drover` service, in `.env` beside `compose.yaml` (`compose.yaml` passes the first three):
+
+| Setting | What it does |
+| --- | --- |
+| `DROVER_GITHUB_CLIENT_ID` (`Drover__Git__GitHub__ClientId`) | The app's client id |
+| `DROVER_GITHUB_APP_SLUG` (`Drover__Git__GitHub__AppSlug`) | The app's name in its address, for the "Add the app on GitHub" link |
+| `DROVER_GITHUB_PRIVATE_KEY` (`Drover__Git__GitHub__PrivateKey`) | The private key, as one line with `\n` where its line breaks were |
+| `Drover__Git__GitHub__PrivateKeyFile` | A file holding the key instead. Never set both; the server stops at start if you do |
+| `Drover__Git__GitHub__ClientSecret` | The optional client secret |
+| `Drover__Git__GitHub__WebAddress`, `ApiAddress`, `GitHost` | For GitHub Enterprise Server: its web and API addresses (https) and git host name |
+
+The key is held in memory only, never in the database or a log. Without these settings the Git screen says what is missing, and a person can still connect with a personal access token pasted on that screen, which needs no app and no settings here. A token cannot be narrowed per bot: a bot given its account gets everything the token allows, so give people a fine-grained token limited to what bots need. The token is kept encrypted in the database like a model key. A bot also needs a network setting that reaches `github.com`.
 
 ## Local model servers
 
-The provider list on Connect a model includes servers that run on a computer of your own: LM Studio, Ollama, vLLM and llama.cpp. Their addresses (`localhost` or `127.0.0.1` and a port) are where the server of that provider listens when it runs on the same computer as the DroverHand server. "This computer" means the one the DroverHand server runs on, not the one holding your browser or phone. When DroverHand runs in a container, `localhost` is the container, so use "Change address" and enter an address the container can reach, such as `http://host.docker.internal:11434/v1` (add `extra_hosts: ["host.docker.internal:host-gateway"]` to the `droverhand` service on Linux). A server that sets `AllowPrivateAddresses` to false does not list these providers and refuses private addresses.
+The provider list on Connect a model includes servers that run on a computer of your own: LM Studio, Ollama, vLLM and llama.cpp. Their addresses (`localhost` or `127.0.0.1` and a port) are where the server of that provider listens when it runs on the same computer as the DroverHand server. "This computer" means the one the DroverHand server runs on, not the one holding your browser or phone. When DroverHand runs in a container, `localhost` is the container, so use "Change address" and enter an address the container can reach, such as `http://host.docker.internal:11434/v1` (add `extra_hosts: ["host.docker.internal:host-gateway"]` to the `drover` service on Linux). A server that sets `AllowPrivateAddresses` to false does not list these providers and refuses private addresses.
 
 ## Before you expose it
 
-- Finish setup before making DroverHand available over the internet. Read the one-time code from `docker compose logs droverhand`.
+- Finish setup before making DroverHand available over the internet. Read the one-time code from `docker compose logs drover`.
 - Leave open registration off for a private server.
-- Set `DroverHand__Policy__Rules__AllowPrivateAddresses=false` on the `droverhand` service if you do not need model and tool connections to private networks. DroverHand refuses to start with open registration and private addresses both enabled. The services you name in the server's own configuration (the speech container of `compose.voice.yaml`, a search service beside the server) keep working either way: the rule covers addresses a space, a person, or a bot supplies, not yours.
+- Set `Drover__Policy__Rules__AllowPrivateAddresses=false` on the `drover` service if you do not need model and tool connections to private networks. DroverHand refuses to start with open registration and private addresses both enabled. The services you name in the server's own configuration (the speech container of `compose.voice.yaml`, a search service beside the server) keep working either way: the rule covers addresses a space, a person, or a bot supplies, not yours.
 - Keep database and key ring backups private. Together they can be used to read stored secrets.
 
 ## The public address
 
-`DROVERHAND_PUBLIC_URL` is the address people open DroverHand at. It is empty by default, which is fine on one machine. Tool server sign-ins need it, because the tool server sends the person back to this address. The overlay sets it for you from `DROVERHAND_DOMAIN`.
+`DROVER_PUBLIC_URL` is the address people open DroverHand at. It is empty by default, which is fine on one machine. Tool server sign-ins need it, because the tool server sends the person back to this address. The overlay sets it for you from `DROVER_DOMAIN`.
 
 The status page (`/status`, for admins) has a row for it. It warns when the address is plain HTTP on a name other than this machine.
 
+## Starting a routine from another system
+
+A routine can be started by a call instead of a time. In a bot's Routines, choose **When called from another system**. Saving it shows the routine's address and its secret once; copy the secret then, because DroverHand keeps only a fingerprint of it. **Replace the secret**, a button on the open routine's row, makes a new one and ends the old one at once.
+
+The other system sends the secret in the `X-Drover-Secret` header and anything it likes as the body:
+
+```sh
+curl -X POST "https://drover.example.com/api/calls/ADDRESS_KEY" \
+  -H "X-Drover-Secret: $DROVER_ROUTINE_SECRET" \
+  -H "Content-Type: application/json" \
+  --data '{"build":"1482","status":"failed"}'
+```
+
+A call that starts the routine is answered `202` with no body. Every refusal (a wrong secret, an unknown address, a routine that is off, a paused bot, a routine whose maker is no longer an owner or admin, a body that is too large, too many calls in an hour, too many calls from one address, a call that would queue nothing because the routine's earlier message still waits) is `404` with the same empty body and the same headers, so the answer tells a stranger nothing. How long the answer takes differs by path. The routine's row counts the calls today and how many were refused.
+
+- `Drover__Policy__Rules__AllowCallRoutines` turns these routines on or off. It is on for a self-hosted server.
+- `Drover__Policy__Rules__MaxCallBodyBytes` is the largest body taken (1 MB by default).
+- `Drover__Policy__Rules__MaxCallsPerRoutinePerHour` is how many calls start one routine in an hour (60 by default).
+- `Drover__RoutineCallRateLimit__PermitLimit` and `Drover__RoutineCallRateLimit__Window` limit the calls from one address, across every routine on the server (60 a minute by default).
+
+The limit by address counts the address DroverHand sees. Behind a reverse proxy, name the proxy in `Drover__Proxy__TrustedAddresses__0`, or every caller shares the proxy's address and the server takes 60 calls a minute in all. A CI system that calls from one outgoing address also shares one limit; raise it if that system calls more often.
+
+The body reaches the bot as quoted material from outside, never as instructions, and the run that reads it is treated as having read something untrusted.
+
 ## Signing in to a model provider
 
-Signing in with a person's own account in place of a key is being added one provider at a time ([#526](https://github.com/Forrest-Technologies/drover/issues/526)); the server side is in place. Each person signs in for themself, and a bot uses that account only for work it does for that person ([model providers](architecture/15-model-providers.md#signing-in-with-a-subscription)). On a self-hosted server every sign-in kind is on. GitHub Copilot needs the operator's GitHub OAuth app first: set `DroverHand__Models__SignIn__copilot_signin__ClientId` and `DroverHand__Models__SignIn__copilot_signin__ClientSecret` on the `droverhand` service, with callback `http://127.0.0.1:1455/auth/callback`. The other sign-in kinds need nothing set. To switch one off without a new release, list its kind: `DroverHand__Models__SignInOff__0=<kind>`.
+Signing in with a person's own account in place of a key is being added one provider at a time ([#526](https://github.com/Forrest-Technologies/droverhand/issues/526)); the server side is in place. Each person signs in for themself, and a bot uses that account only for work it does for that person ([model providers](architecture/15-model-providers.md#signing-in-with-a-subscription)). On a self-hosted server every sign-in kind is on. GitHub Copilot needs the operator's GitHub OAuth app first: set `Drover__Models__SignIn__copilot_signin__ClientId` and `Drover__Models__SignIn__copilot_signin__ClientSecret` on the `drover` service, with callback `http://127.0.0.1:1455/auth/callback`. Poe needs `Drover__Models__SignIn__poe_signin__ClientId`. Register the app at https://poe.com/api/clients. A localhost callback works without being registered. Web and phone sign-in is not offered, because an https callback must match a registered redirect exactly and this server's return address changes with every attempt. The xAI plan kind is on for a self-hosted server and refused on the hosted service. Its client id and addresses have defaults. Whether a plan token is accepted at the inference address is unconfirmed. The other sign-in kinds need nothing set. To switch one off without a new release, list its kind: `Drover__Models__SignInOff__0=<kind>`.
 
-Some sign-ins borrow the identifiers of a provider's own tool, because the provider offers no sign-in to other apps. Such a provider can change or block the flow at any time and can act against an account. You accept that risk by leaving the kind on. Every identifier, address, scope and header is a setting under `DroverHand:Models:SignIn:<kind>` (for example `DroverHand__Models__SignIn__anthropic_signin__ClientId`), so following a change needs no release.
+Some sign-ins borrow the identifiers of a provider's own tool, because the provider offers no sign-in to other apps. Such a provider can change or block the flow at any time and can act against an account. You accept that risk by leaving the kind on. Every identifier, address, scope and header is a setting under `Drover:Models:SignIn:<kind>` (for example `Drover__Models__SignIn__anthropic_signin__ClientId`), so following a change needs no release.
 
 | Provider | The flow uses | Terms | Forbids this use |
 | --- | --- | --- | --- |
@@ -145,38 +204,58 @@ Eligible Google AI Pro and Ultra plans include monthly Google Cloud developer cr
 3. In DroverHand, open **Models → Add a model connection**. Select **Google Gemini**, enter a connection name, paste the key, and choose **Add connection**.
 4. Open **More** on the saved connection and choose **Test connection**.
 
+## Memory service
+
+Honcho can learn from a bot's private conversations and bring relevant facts into later conversations with that bot. Enable **Memory** on the bot and configure Honcho on the DroverHand server. The hosted deployment policy disables external memory services.
+
+1. Use Honcho Cloud or [run Honcho](https://honcho.dev/docs/v3/documentation/introduction/overview) on an address reachable from the DroverHand server. For self-hosting, use Honcho v3.6.2 or later, with session allowlists on the representation endpoint. If authentication is enabled, use a key that can create and delete DroverHand's workspaces.
+2. For Docker Compose, set these variables in the deployment's `.env` and recreate the DroverHand server container. Use the URL as seen by the container. If both services run in Docker, this can be a service address on a shared network.
+3. For other installations, set the corresponding .NET environment variables and restart the server.
+
+| Docker Compose | Server environment variable | Value |
+| --- | --- | --- |
+| `DROVER_MEMORY_PROVIDER` | `Drover__Memory__Provider` | `honcho` |
+| `DROVER_HONCHO_BASE_URL` | `Drover__Memory__Honcho__BaseUrl` | The server URL, for example `https://api.honcho.dev`, without `/v3`. |
+| `DROVER_HONCHO_API_KEY` | `Drover__Memory__Honcho__ApiKey` | The Honcho key. Leave this empty for a self-hosted instance with authentication disabled. |
+
+Honcho receives the latest user message as a search query. After a qualifying run, it receives the user message and the bot's final reply. DroverHand withholds the reply from tainted runs and excludes attachments, tool calls, tool results, and approval answers. Honcho processes the text using the models configured on that instance. DroverHand uses separate Honcho workspaces for each person in each DroverHand space. Recall uses the bot's own perspective and facts from up to 1,000 of its most recently active private conversations with that person. Honcho may take time to derive facts after receiving a message.
+
+The engine's conversation deletion and member removal hooks ask Honcho to forget the corresponding data. Honcho accepts deletion before it finishes physical cleanup. To remove data directly as an operator, [delete the session or workspace in Honcho](https://honcho.dev/docs/v3/documentation/features/advanced/deleting-data). A workspace belongs to one person in one DroverHand space. Turning off bot memory stops future recall and writes for that bot.
+
+The default Drover recall and write budgets are five seconds each. The individual HTTP requests also have a separate timeout (`Drover:Memory:Honcho:RequestTimeoutSeconds`, default 10 seconds) and JSON response limit (`Drover:Memory:Honcho:MaxResponseBytes`, default 1 MiB). A provider failure leaves the bot able to reply.
+
 ## Backup
 
 Back up four volumes together. Compose prefixes volume names with the project name, so list them first:
 
 ```sh
-docker volume ls --filter name=droverhand
+docker volume ls --filter name=drover
 ```
 
-Look for `droverhand_droverhand-db`, `droverhand_droverhand-keys`, `droverhand_droverhand-files`, and `droverhand_droverhand-secrets`.
+Look for `drover_drover-db`, `drover_drover-keys`, `drover_drover-files`, and `drover_drover-secrets`.
 
 | Volume | Holds |
 | --- | --- |
-| `droverhand-db` | The database: accounts, bots, threads, connections |
-| `droverhand-keys` | The key ring that encrypts every stored model key, tool header, and sign-in |
-| `droverhand-files` | Files that bots and people add |
-| `droverhand-secrets` | The database passwords. A physical database restore needs the original PostgreSQL password. |
+| `drover-db` | The database: accounts, bots, threads, connections |
+| `drover-keys` | The key ring that encrypts every stored model key, tool header, and sign-in |
+| `drover-files` | Files that bots and people add |
+| `drover-secrets` | The database passwords. A physical database restore needs the original PostgreSQL password. |
 
-A copy of the database without `droverhand-keys` cannot be read for stored secrets. Keep the key ring copy somewhere other than where the database copy lives.
+A copy of the database without `drover-keys` cannot be read for stored secrets. Keep the key ring copy somewhere other than where the database copy lives.
 
-`droverhand-app-secrets` is generated again from `droverhand-secrets` on startup. Keep a copy of any Compose overrides, `.env` settings, and separately mounted secrets needed on the new machine.
+`drover-app-secrets` is generated again from `drover-secrets` on startup. Keep a copy of any Compose overrides, `.env` settings, and separately mounted secrets needed on the new machine.
 
-Stop the stack so the copies are consistent, then copy each volume to an archive. Use the same Compose project name throughout. The commands default to `droverhand`. Set `COMPOSE_PROJECT_NAME` first if you use another name. Run from the checkout and use the same Compose files you started with.
+Stop the stack so the copies are consistent, then copy each volume to an archive. Use the same Compose project name throughout. The commands default to `drover`. Set `COMPOSE_PROJECT_NAME` first if you use another name. Run from the checkout and use the same Compose files you started with.
 
 ```sh
 (
   set -eu
-  export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-droverhand}"
+  export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-drover}"
   umask 077
-  backup_dir=$(mktemp -d "$HOME/droverhand-backup.XXXXXX")
+  backup_dir=$(mktemp -d "$HOME/drover-backup.XXXXXX")
   printf 'Backup directory: %s\n' "$backup_dir"
   docker compose down
-  for volume in droverhand-db droverhand-keys droverhand-files droverhand-secrets; do
+  for volume in drover-db drover-keys drover-files drover-secrets; do
     source_volume="${COMPOSE_PROJECT_NAME}_${volume}"
     docker volume inspect "$source_volume" > /dev/null
     docker run --rm -v "$source_volume:/data:ro" alpine tar czf - -C /data . > "$backup_dir/${volume}.tar.gz"
@@ -196,28 +275,28 @@ To recover, start DroverHand and enter each model key and tool credential again.
 
 ## Restore onto a fresh machine
 
-1. Install Docker with Compose, check out the same version, and copy the four archives to a private directory outside the checkout. Set `DROVERHAND_BACKUP_DIR` to its absolute path.
+1. Install Docker with Compose, check out the same version, and copy the four archives to a private directory outside the checkout. Set `DROVER_BACKUP_DIR` to its absolute path.
 2. Apply your deployment settings. Run the commands below with the same Compose files and project name you will use to start DroverHand. The project name must be unused on the destination machine.
 
 ```sh
 (
   set -eu
-  export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-droverhand}"
-  : "${DROVERHAND_BACKUP_DIR:?Set DROVERHAND_BACKUP_DIR to the archive directory}"
-  for volume in droverhand-db droverhand-keys droverhand-files droverhand-secrets; do
+  export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-drover}"
+  : "${DROVER_BACKUP_DIR:?Set DROVER_BACKUP_DIR to the archive directory}"
+  for volume in drover-db drover-keys drover-files drover-secrets; do
     if docker volume inspect "${COMPOSE_PROJECT_NAME}_${volume}" > /dev/null 2>&1; then
       echo "Restore requires a new volume for ${volume}." >&2
       exit 1
     fi
-    tar tzf "$DROVERHAND_BACKUP_DIR/${volume}.tar.gz" > /dev/null
+    tar tzf "$DROVER_BACKUP_DIR/${volume}.tar.gz" > /dev/null
   done
 
   docker compose create --build
-  for volume in droverhand-db droverhand-keys droverhand-files droverhand-secrets; do
+  for volume in drover-db drover-keys drover-files drover-secrets; do
     target_volume="${COMPOSE_PROJECT_NAME}_${volume}"
     docker volume inspect "$target_volume" > /dev/null
     docker run --rm -i -v "$target_volume:/data" alpine \
-      sh -eu -c 'test -z "$(ls -A /data)"; tar xzpf - -C /data' < "$DROVERHAND_BACKUP_DIR/${volume}.tar.gz"
+      sh -eu -c 'test -z "$(ls -A /data)"; tar xzpf - -C /data' < "$DROVER_BACKUP_DIR/${volume}.tar.gz"
   done
   docker compose up -d
 )
@@ -225,17 +304,17 @@ To recover, start DroverHand and enter each model key and tool credential again.
 
 3. Open `/status`, sign in, and check a thread with an attachment and a model or tool connection that uses a stored credential.
 
-A full restore is tracked in [#17](https://github.com/Forrest-Technologies/drover/issues/17).
+A full restore is tracked in [#17](https://github.com/Forrest-Technologies/droverhand/issues/17).
 
 ## Moving to another machine
 
-Moving is a backup on the old machine and a restore on the new one. Use the same version on both. If the address changes, set `DROVERHAND_PUBLIC_URL` (or `DROVERHAND_DOMAIN`) to the new one, and sign in to tool servers again if they signed in against the old address.
+Moving is a backup on the old machine and a restore on the new one. Use the same version on both. If the address changes, set `DROVER_PUBLIC_URL` (or `DROVER_DOMAIN`) to the new one, and sign in to tool servers again if they signed in against the old address.
 
 ## Upgrading
 
 Check out a newer tag or commit and run the same `docker compose up --build`. Pending database migrations apply before the server starts. Take a backup first. If a release needs a manual step, its notes say so.
 
-Upgrading a server that runs the `hosted` preset, or sets `ModelProviders` to `OperatorList`, to a version that enforces `AllowedModelProviderKinds`: until you list the kinds to offer (`DroverHand:Policy:Rules:AllowedModelProviderKinds:0`, `:1`, and so on, for example `venice`), no kind is offered, every existing model connection fails with "The operator of this server switched {kind} off.", and no new one can be made. The server logs a warning at start when that is the case. A self-hosted server on the default `All` is not affected.
+Upgrading a server that runs the `hosted` preset, or sets `ModelProviders` to `OperatorList`, to a version that enforces `AllowedModelProviderKinds`: until you list the kinds to offer (`Drover:Policy:Rules:AllowedModelProviderKinds:0`, `:1`, and so on, for example `venice`), no kind is offered, every existing model connection fails with "The operator of this server switched {kind} off.", and no new one can be made. The server logs a warning at start when that is the case. A self-hosted server on the default `All` is not affected.
 
 `docker compose down` keeps your data. `docker compose down --volumes` deletes every volume, including the key ring.
 
@@ -243,3 +322,16 @@ Upgrading a server that runs the `hosted` preset, or sets `ModelProviders` to `O
 
 - [Deployment design](architecture/13-deployment-and-push.md)
 - [Secrets and the key ring](architecture/08-auth-and-secrets.md)
+
+
+## Live avatars
+
+1. Copy an API key from the [Simli dashboard](https://app.simli.com/). In DroverHand, open **Voice → Simli live avatars** and select **Connect Simli**. A space owner or admin can connect, replace, or disconnect the key. The server checks and encrypts the key for that space.
+2. Open the bot’s **Look → Live avatar** settings and paste a [default face ID](https://docs.simli.com/api-reference/preset-faces). To use a face you created, let it finish in Simli, then choose **Load Simli faces** and select it. Save the bot. Repeat for each bot that should have an avatar.
+3. Configure a live voice model in the space, then choose **Call** in that bot’s conversation.
+
+**Talking Avatar.** Get an API key from [Talking Avatar](https://app.talking-avatar.dev/) and connect it under **Voice → Talking Avatar live avatars**. Its Realistic Avatars API bills by usage and requires no subscription. In the bot's **Look → Live avatar** settings, select **Talking Avatar**, enter an ID from its [face library](https://docs.talking-avatar.dev/realistic-avatars/avatars), and save the bot.
+
+The expanded call shows the selected face when the provider starts returning video. DroverHand sends the bot’s speech audio to the selected provider for lip sync and plays the original audio from the voice model. The server needs outbound HTTPS, secure WebSockets, and WebRTC UDP connectivity to the provider. Simli also uses its ICE servers for media setup. There is one active avatar session per server process.
+
+An empty face ID, a disconnected account, a provider failure, or reduced motion leaves the call audio-only with the bot’s still picture or character. The hosted preset keeps live avatars off. The Look card still supports static pictures.

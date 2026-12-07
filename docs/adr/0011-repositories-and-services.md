@@ -10,7 +10,7 @@ The first draft had services use the database context directly, on the principle
 
 ## Decision
 
-It does, for a DroverHand-specific reason: every query runs under row-level security, and keeping every query in one project makes that set small and reviewable. Repositories live in `DroverHand.Data`, one concrete class per aggregate. Services live in `DroverHand.Engine` and call them. The database context, `DbSet`, and `IQueryable` never leave `DroverHand.Data`; an analyzer enforces it. The service opens the tenant scope; repositories share it.
+It does, for a DroverHand-specific reason: every query runs under row-level security, and keeping every query in one project makes that set small and reviewable. Repositories live in `Drover.Data`, one concrete class per aggregate. Services live in `Drover.Engine` and call them. The database context, `DbSet`, and `IQueryable` never leave `Drover.Data`; an analyzer enforces it. The service opens the tenant scope; repositories share it.
 
 ## Alternatives considered
 

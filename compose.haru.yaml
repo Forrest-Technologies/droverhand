@@ -3,7 +3,7 @@
 services:
   droverhand:
     environment:
-      DroverHand__Voice__Haru__BaseUrl: http://haru:8000/v1
+      Drover__Voice__Haru__BaseUrl: http://haru:8000/v1
 
   haru:
     image: vllm/vllm-omni:v0.34.0@sha256:9ebe23bf849e2cc2c0d474db6fbb964ca81ba0cee912b8c21b4bd38b5d1c0791

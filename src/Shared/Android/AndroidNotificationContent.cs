@@ -1,4 +1,4 @@
-namespace DroverHand.App.Platforms.Android;
+namespace Drover.App.Platforms.Android;
 
 internal sealed record AndroidNoticeMessage(string Text, long SentAt, bool FromOwner, Guid? Id = null);
 
@@ -50,7 +50,7 @@ internal sealed record ConversationTarget(Guid Bot, Guid Thread, bool Main, Guid
         get
         {
             var scope = System.Text.Encoding.UTF8.GetBytes($"{User:N}/{Registration}");
-            return $"droverhand-conversations:{Convert.ToHexString(SHA256.HashData(scope))}";
+            return $"drover-conversations:{Convert.ToHexString(SHA256.HashData(scope))}";
         }
     }
 

@@ -2,7 +2,7 @@
 
 - Status: Proposed in its pull request
 - Date: 2026-11-26
-- Source: the owner's ask of 2026-11-26: "extensions was supposed to be an extensibility layer, not a glorified bot and connection import tool, a way to customize and add tools, settings, themes, options. Bot import export belongs in bot, not extensions." Replaces the definition in [issue 241](https://github.com/Forrest-Technologies/drover/issues/241)
+- Source: the owner's ask of 2026-11-26: "extensions was supposed to be an extensibility layer, not a glorified bot and connection import tool, a way to customize and add tools, settings, themes, options. Bot import export belongs in bot, not extensions." Replaces the definition in [issue 241](https://github.com/Forrest-Technologies/droverhand/issues/241)
 - Owner decisions, the same day: an extension may hold tool servers, themes, its own settings, and skills and rules, with more kinds to come; it holds data and never code that DroverHand runs
 
 ## Context
@@ -28,8 +28,8 @@ something a person does to a bot, lived on another screen from the bot.
 - **A bot is shared as a bot file**, written from the bot's own menu and imported on the Bots screen, with the
   review the extension import had: every character of its instructions, and paused until a person turns it on. A bot
   is no longer a kind of extension part, and a file that holds one is refused with where a bot goes.
-- The theme checker moves to `DroverHand.Contracts` so the server and the device run the same one, which
-  [issue 778](https://github.com/Forrest-Technologies/drover/issues/778) asked for.
+- The theme checker moves to `Drover.Contracts` so the server and the device run the same one, which
+  [issue 778](https://github.com/Forrest-Technologies/droverhand/issues/778) asked for.
 
 ## Alternatives considered
 
@@ -37,19 +37,19 @@ something a person does to a bot, lived on another screen from the bot.
   file belongs with the bot.
 - Let an extension carry code, run in a bot's sandbox. Lost for now on the owner's decision. It would need a trust
   model for code and a deployment rule for a shared server, and it is what skills
-  ([issue 153](https://github.com/Forrest-Technologies/drover/issues/153)) will decide.
+  ([issue 153](https://github.com/Forrest-Technologies/droverhand/issues/153)) will decide.
 - Apply what a file holds on import: grant its suggested tools, add its rules to every bot, make its theme the
   space's look. Lost: a stranger's file would then decide what a bot may do or what a person sees.
 - A form editor for the new format. Lost: the old editor's job was to write a bot down, which a bot file now does in
   one step, and a form for a theme's two hundred values is the theme editor of
-  [issue 781](https://github.com/Forrest-Technologies/drover/issues/781), not a part of this.
+  [issue 781](https://github.com/Forrest-Technologies/droverhand/issues/781), not a part of this.
 
 ## Consequences
 
 - The extensions screen has one job: bring in a file after reading what it holds, set up its tool server, and take
   it out again. The editor at `/extensions/edit` is gone, with its routes `read` and `from-bot`.
 - Themes a space offers come from its extensions, so the space list of
-  [issue 782](https://github.com/Forrest-Technologies/drover/issues/782) has a first source. A space default theme
+  [issue 782](https://github.com/Forrest-Technologies/droverhand/issues/782) has a first source. A space default theme
   is still that issue's.
 - A file written for version 1 is refused. A file a space imported under version 1 is read as what is left of it
   without its bot, which became an ordinary bot of the space when it was imported.

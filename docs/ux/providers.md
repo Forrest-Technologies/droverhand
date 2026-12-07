@@ -104,6 +104,7 @@ A kind each person signs in to (the server marks it `SignIn`) is one more entry 
 | Waiting | "Finish signing in in your browser." | "Cancel" (`Quiet`) |
 | Done | "Signed in as {account}. Your bots can use your {Name} plan." (the person's own account) | none; "Continue" on the setup step |
 | Cancelled or refused | "Sign-in was cancelled." | "Continue with {Name}" |
+| Cancel pressed after approval started saving or the attempt ended | "This sign-in already ended or is finishing. Check Models for the result." | "Continue with {Name}" |
 | Plan use not allowed | the server's "ChatGPT signed you in but did not allow plan use. Try again and allow it." | "Continue with {Name}" |
 | Took over 10 minutes | "Sign-in took too long." | "Continue with {Name}" |
 | Listener could not start | "DroverHand could not listen for the sign-in on this device. Close other apps that are signing in and try again." | "Try again" |
@@ -225,6 +226,14 @@ The tools in the Tools section and their Off, Ask, Allow settings do not change 
 
 In a conversation, the status line above the message field reads `{model} on {runtime}` when the runtime is not the default (`conversation-display.md`). Nothing is added under a reply.
 
+## 5. Rule checks (#1023)
+
+An owner or admin connects the one model that checks rules, and sees whether it works. **Rule checks** sits below the model connections. Members can see the provider, model, key status, and last test. When deployment policy disables rule checks, the section says so.
+
+**Connect a decision model** asks for the provider first. The server supplies the choices and says whether the provider needs an account, an address, or a key. TypeSafe starts with `jev-latest`. Cloudflare Workers AI starts with `clef-flash` and offers `clef`. Changing providers clears the previous provider's fields. The form says what a rule check sends and names the receiving provider.
+
+**Test** saves the connection and checks it with the server's fixed question. The result uses the server's measured time or its reason for failure. A failed test keeps the form open so the admin can correct it. **Replace key** opens a blank key field and leaves the connection pending until the next test. **Disconnect** reads the number of affected rules from the server before asking for confirmation.
+
 ## Layout at each width
 
 - The provider choice is a `SegmentedControl` for up to four choices and a `Select` for five or more. A segmented control never breaks a word, so each column is as wide as its widest word; when the choices need more width than the form's own column has (the setup form and the sheet are 400 px wide with padding, so four choices with long names often do not fit), the same choices are drawn as the `Select`. The rule measures the control's own available width, not the window.
@@ -246,7 +255,7 @@ Tokens only. Badges use their kinds. The `Ok` note uses `ok`, the `Danger` notes
 
 ## Settings and defaults
 
-This spec adds one extra: the runtime's name in the status line above the message field, shown as `{model} on {runtime}` when the runtime is not the default. It is part of the `Model` part of the status line and follows its switch: `droverhand.conversation.status-line.model`, in Settings, Conversation, labeled `Model`, on by default (`conversation-display.md`). It is never drawn under a reply.
+This spec adds one extra: the runtime's name in the status line above the message field, shown as `{model} on {runtime}` when the runtime is not the default. It is part of the `Model` part of the status line and follows its switch: `drover.conversation.status-line.model`, in Settings, Conversation, labeled `Model`, on by default (`conversation-display.md`). It is never drawn under a reply.
 
 Nothing else here is optional.
 
@@ -259,3 +268,16 @@ Nothing else here is optional.
 - [ ] A member sees no menu, no `Edit what this model can do`, and a disabled `Runs on`.
 - [ ] On a server with one runtime, the bot editor's Model section is pixel-for-pixel what it is today.
 - [ ] All forms pass the screen checks at 360 px, dark and light.
+
+## Generating a bot picture
+
+The Look section's job is to choose how this bot looks. Generate chooses an available image model automatically.
+A single quiet line says `Made with {model}`. When several image models are available, pressing the line opens
+`Choose an image model`, with a field labeled `Model` that lists only image-capable choices and their connection
+names. Choosing one closes the dialog. The line is disabled while generation is running. A long model name is
+cut to the available width and keeps its full accessible name.
+
+Only when no connection can make pictures, the section says `Generating a picture needs a model that makes images.`
+and shows short provider links. Each opens Add connection with that provider selected. The links come from the
+server's offered image adapters, so a plan sign-in that cannot generate images is never suggested. When generation
+is disabled by policy, the existing sentence remains and there are no setup links or description field.

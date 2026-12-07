@@ -1,4 +1,4 @@
-namespace DroverHand.App.Platforms.Android;
+namespace Drover.App.Platforms.Android;
 
 /// <summary>What the device can show for a wake-up. The Android implementation posts system notifications.</summary>
 internal interface IPushNotices
@@ -25,7 +25,7 @@ internal interface IPushNotices
 /// losing it silently would look like notifications had stopped. Nothing is shown when the session answers with
 /// another person or the registration is no longer this one.
 /// </summary>
-internal sealed class PushWakeFlow(DroverHandApi api, ILogger logger)
+internal sealed class PushWakeFlow(DroverApi api, ILogger logger)
 {
     #region Public Methods
 
@@ -91,11 +91,11 @@ internal sealed class PushWakeFlow(DroverHandApi api, ILogger logger)
     #region Private Methods
 
     private static bool IsReportable(Exception exception) =>
-        exception is HttpRequestException or DroverHandApiException or OperationCanceledException;
+        exception is HttpRequestException or DroverApiException or OperationCanceledException;
 
     private static bool WasRefused(Exception exception) => exception switch
     {
-        DroverHandApiException apiError => IsIdentityRefusal(apiError.StatusCode),
+        DroverApiException apiError => IsIdentityRefusal(apiError.StatusCode),
         HttpRequestException requestError => IsIdentityRefusal(requestError.StatusCode),
         _ => false,
     };
@@ -109,7 +109,7 @@ internal sealed class PushWakeFlow(DroverHandApi api, ILogger logger)
         var root = document.RootElement;
         if (root.ValueKind == JsonValueKind.Object
             && root.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String
-            && kind.GetString() is ("device.test" or "run.finished" or "run.failed" or "approval.waiting") and var name
+            && kind.GetString() is ("device.test" or "run.finished" or "run.failed" or "approval.waiting" or "outreach.message") and var name
             && root.TryGetProperty("thread", out var thread) && thread.ValueKind == JsonValueKind.String
             && thread.TryGetGuid(out var id) && (id != Guid.Empty || name == "device.test")
             && (!root.TryGetProperty("user", out var intended)

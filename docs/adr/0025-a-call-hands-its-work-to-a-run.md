@@ -2,7 +2,7 @@
 
 - Status: Proposed in its pull request
 - Date: 2026-11-27
-- Source: [issue 1063](https://github.com/Forrest-Technologies/drover/issues/1063), [03-run-lifecycle.md](../architecture/03-run-lifecycle.md#live-calls)
+- Source: [issue 1063](https://github.com/Forrest-Technologies/droverhand/issues/1063), [03-run-lifecycle.md](../architecture/03-run-lifecycle.md#live-calls)
 
 ## Context
 

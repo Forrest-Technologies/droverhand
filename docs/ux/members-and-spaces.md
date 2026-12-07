@@ -191,7 +191,7 @@ Tokens only. Roles are text, not colored badges: a role is not a state. `Danger`
 | --- | --- | --- | --- | --- |
 | The space name beside the wordmark in the bar, at 900 px and wider | Shown when the person belongs to more than one space | None. It follows the number of spaces | | |
 
-This spec adds no extra that needs a switch. The chosen space is remembered on the device as `droverhand.space`.
+This spec adds no extra that needs a switch. The chosen space is remembered on the device as `drover.space`.
 
 ## Acceptance checks
 

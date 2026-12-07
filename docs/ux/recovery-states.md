@@ -56,7 +56,7 @@ What had arrived stays on screen, drawn at rest. Under it, in place of the old d
 | Check failed | the Lost line with the new failure sentence | `Check again` |
 | Recovered | the line is removed. The reply continues or shows as it ended | |
 
-- While lost: the travel line stops, the bot's head is not lit, Send is enabled.
+- While lost: the live strip goes, the bot's head is not lit, Send is enabled.
 - Approval cards that were waiting are unlocked and can be answered again. A second answer to a call that was already answered shows `This request was answered already.`
 - At 360 px the button sits under the line, left aligned.
 - The line is an assertive live region when it first appears, polite for Checking.
@@ -139,12 +139,11 @@ After a removal, focus goes to `Add a rule`.
 
 ## 7. Toasts that stay out of the way (#563)
 
-- A toast that changes keeps its card and its focus. A new toast never moves focus.
-- The same message twice shows one card, moved to the newest place and announced again.
-- An error or warning with no action leaves after 30 seconds unless the pointer is over it or focus is inside it. Info and success leave after 6 seconds. A toast with an action stays until used or dismissed.
-- At most three errors show. A fourth removes the oldest one that is not held.
-- Below 900 px the toasts sit at the top of the window under the bar, full width less 16 px each side, inside the safe area. At 900 px and wider they sit at the bottom right. They never cover the message field, Send, Stop or the dock.
-- Each card has `Dismiss` (`Dismiss: {first words of the message}` as its accessible name).
+- A compact toast appears at the top of the safe area beneath the header. It leaves the composer, Stop, Send and the phone dock within reach.
+- The latest ordinary feedback is shown for six seconds. Repeating a message refreshes the same toast. Its surface passes pointer input through to the screen.
+- Success, warning and error have a status word and take the green, yellow or red status color. Errors are announced assertively.
+- Actions such as Undo are offered one at a time in their own row above the screen. The action with the earliest deadline appears first unless another action has focus. Actions stay available until used, dismissed with the close icon, or withdrawn at their deadline.
+- New feedback leaves keyboard focus where it is. If an action toast closes while focused, focus returns to the previous control or advances to the next toast action.
 
 ## 8. Sending (#558, #752)
 
@@ -199,7 +198,7 @@ The `Draft` badge in the crew (#554) is always shown while a draft exists.
 
 ## Acceptance checks
 
-- [ ] No screen shows an empty-state sentence while it is loading or after it failed to load (`tests/DroverHand.Presentation.Tests`, one case per view model in #569's table).
+- [ ] No screen shows an empty-state sentence while it is loading or after it failed to load (`tests/Drover.Presentation.Tests`, one case per view model in #569's table).
 - [ ] Every sentence in this file appears in the client exactly as written. A test compares the strings for sections 2, 3, 5, 6 and 10.
 - [ ] With the server stopped, every route in `Screens.Table` opens to a failed state with a working `Try again` (the check build of #569).
 - [ ] A lost reply keeps its text on screen and `Check again` keeps focus through a failed check.

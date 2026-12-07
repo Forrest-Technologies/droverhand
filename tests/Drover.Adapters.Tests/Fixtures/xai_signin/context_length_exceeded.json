@@ -1,0 +1,19 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from the provider's Responses API reference (https://docs.x.ai/docs/api-reference, read 2026-12-01). The model id is made up. No real server produced this.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/responses",
+      "status": 400,
+      "body": {
+        "error": {
+          "message": "Your input exceeds the context window of this model. Please adjust your input and try again.",
+          "type": "invalid_request_error",
+          "param": "input",
+          "code": "context_length_exceeded"
+        }
+      }
+    }
+  ]
+}

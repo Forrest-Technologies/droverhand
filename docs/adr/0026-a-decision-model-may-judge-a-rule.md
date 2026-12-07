@@ -2,7 +2,7 @@
 
 - Status: Proposed in its pull request
 - Date: 2026-11-26
-- Source: the owner's direction of 2026-11-26 in [issue 1018](https://github.com/Forrest-Technologies/drover/issues/1018), and [issue 80](https://github.com/Forrest-Technologies/drover/issues/80), slice 1 of it. Reverses the earlier plan in issue 80 to judge with an ordinary chat model and no new interface
+- Source: the owner's direction of 2026-11-26 in [issue 1018](https://github.com/Forrest-Technologies/droverhand/issues/1018), and [issue 80](https://github.com/Forrest-Technologies/droverhand/issues/80), slice 1 of it. Reverses the earlier plan in issue 80 to judge with an ordinary chat model and no new interface
 
 ## Context
 
@@ -19,7 +19,7 @@ in every form a tool can take.
   inheritance down the bot tree, audit entries, `rule.fired`, "Try it". Only `before_tool` and `before_reply`, never
   `redact`.
 - A **decision model** judges it: a model that answers typed questions with probabilities and writes no text. It sits
-  behind `IDecisionModel` in `DroverHand.Domain.Decisions`, a new interface DroverHand owns, because its shape (a state and
+  behind `IDecisionModel` in `Drover.Domain.Decisions`, a new interface DroverHand owns, because its shape (a state and
   questions in, probabilities out) is not a chat. It is never the bot's model and is never given a tool.
 - **Code decides.** The evaluator stays pure and synchronous and gains two steps around the network call: which judged
   rules still need a verdict, then the outcome from the verdicts handed in. The model's probability is compared with

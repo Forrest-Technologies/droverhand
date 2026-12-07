@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-27
-- Source: [issue 1075](https://github.com/Forrest-Technologies/drover/issues/1075)
+- Source: [issue 1075](https://github.com/Forrest-Technologies/droverhand/issues/1075)
 
 Bots need to ask peers for advice and get a reply in the calling conversation. The direct-child delegation rule in [ADR 0005](0005-grants-narrow-down-the-tree.md) still applies to work that uses the receiving bot's tools.
 

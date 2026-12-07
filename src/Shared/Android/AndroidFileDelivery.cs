@@ -1,10 +1,10 @@
-namespace DroverHand.App.Platforms.Android;
+namespace Drover.App.Platforms.Android;
 
-public sealed class AndroidFileDelivery(DroverHandApi api, DocumentDestination documents, ILogger<AndroidFileDelivery> logger) : IFileDelivery
+public sealed class AndroidFileDelivery(DroverApi api, DocumentDestination documents, ILogger<AndroidFileDelivery> logger) : IFileDelivery
 {
     #region Private Fields
 
-    private const string PendingSave = "droverhand.save.pending";
+    private const string PendingSave = "drover.save.pending";
 
     private const string SharedFolder = "sharing-root";
 

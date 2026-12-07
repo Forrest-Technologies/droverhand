@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const adapter = await fs.readFile(
-    path.join(repository, 'src/DroverHand.Native/Platforms/WebAssembly/WasmScripts/Accessibility.js'),
+    path.join(repository, 'src/Drover.Native/Platforms/WebAssembly/WasmScripts/Accessibility.js'),
     'utf8');
 
 function makeEnvironment(bridgeReady = true, semanticReady = true) {

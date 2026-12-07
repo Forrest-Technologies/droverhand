@@ -1,4 +1,4 @@
-namespace DroverHand.ModelTransport;
+namespace Drover.ModelTransport;
 
 internal static class ModelChatMapping
 {

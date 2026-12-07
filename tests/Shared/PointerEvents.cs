@@ -1,4 +1,4 @@
-namespace DroverHand.Tests.Common;
+namespace Drover.Tests.Common;
 
 /// <summary>What a sandbox's pointer was told to do, in the order a person's input reached it.</summary>
 public enum PointerKind

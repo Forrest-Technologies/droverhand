@@ -46,7 +46,7 @@ The browser build has no Connect screen: it talks to the server that served it.
 |                                      |
 |  Server address                      |
 |  |______________________________|    |
-|  It looks like droverhand.example.org    |
+|  It looks like drover.example.org    |
 |                                      |
 |  (!) {problem sentence}              |
 |                                      |
@@ -54,7 +54,7 @@ The browser build has no Connect screen: it talks to the server that served it.
 +--------------------------------------+
 ```
 
-Components: `DroverHandMark`, heading (20 px, weight 600), one line of `text-2`, an optional `Facet` card (10 px cut, `bg-2`) holding a sentence and a `Button`, one `Field` (`Type` url, label `Server address`, hint `It looks like droverhand.example.org`, autocorrect and capitals off), a `StatusNote` (`Danger`, `AutomationId` `ConnectProblem`), one `Button`.
+Components: `DroverMark`, heading (20 px, weight 600), one line of `text-2`, an optional `Facet` card (10 px cut, `bg-2`) holding a sentence and a `Button`, one `Field` (`Type` url, label `Server address`, hint `It looks like drover.example.org`, autocorrect and capitals off), a `StatusNote` (`Danger`, `AutomationId` `ConnectProblem`), one `Button`.
 
 When the card shows, `Use it` is the primary button and `Connect` is `Quiet`. Otherwise `Connect` is primary.
 
@@ -64,10 +64,10 @@ The app fixes what was typed. It does not refuse it.
 
 | Typed | Tried |
 | --- | --- |
-| `droverhand.example.org` | `https://droverhand.example.org` |
-| `https://droverhand.example.org/bots?x=1` | `https://droverhand.example.org` |
-| `http://droverhand.example.org` | `https://droverhand.example.org` |
-| `user:pass@droverhand.example.org` | `https://droverhand.example.org`. The name and password are dropped and never stored or logged |
+| `drover.example.org` | `https://drover.example.org` |
+| `https://drover.example.org/bots?x=1` | `https://drover.example.org` |
+| `http://drover.example.org` | `https://drover.example.org` |
+| `user:pass@drover.example.org` | `https://drover.example.org`. The name and password are dropped and never stored or logged |
 | `localhost:8080` on a desktop | `https://localhost:8080`, then `http://localhost:8080` |
 | `http://localhost:8080` on a desktop | as typed |
 
@@ -81,7 +81,7 @@ Once connecting starts, the field shows the address in use.
 | Returning after "Use another server" | the address that was left, selected | #576 |
 | A server on this computer answered | card: `DroverHand is running on this computer.` and `Use it` | Asked once, 1 second limit. No answer shows nothing |
 | Empty and Connect pressed | `Enter the address of your DroverHand server.` | |
-| Not an address | `That is not a server address. It looks like droverhand.example.org.` | |
+| Not an address | `That is not a server address. It looks like drover.example.org.` | |
 | Connecting | button reads `Connecting to {host}`, field and button disabled | polite live region |
 | Typed `http://` to another machine, and HTTPS did not answer | `{host} did not answer over HTTPS. This app connects to another machine only over HTTPS, so your password is not readable on the network. Put the server behind HTTPS and use that address.` and the link `How to serve DroverHand over HTTPS` | The link opens the self-hosting guide outside the app |
 | Certificate not trusted | `This device does not trust the certificate of {host}. Add the certificate, or the authority that issued it, to this device, then try again.` | |
@@ -102,7 +102,7 @@ After a failure, focus returns to the field with its text selected. Offline is t
 +--------------------------------------+
 |  Create an account                   |
 |  You are making an account on        |
-|  droverhand.example.org.                 |
+|  drover.example.org.                 |
 |                                      |
 |  Your name  |____________________|   |
 |  Email      |____________________|   |
@@ -117,7 +117,7 @@ After a failure, focus returns to the field with its text selected. Offline is t
 |                                      |
 |  I already have an account           |
 |  This app is connected to            |
-|  droverhand.example.org.                 |
+|  drover.example.org.                 |
 |  Use another server                  |
 +--------------------------------------+
 ```

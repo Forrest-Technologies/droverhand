@@ -8,12 +8,12 @@ on:
       - 'scripts/test-android-release-metadata.py'
       - 'scripts/android-release-notes.py'
       - 'scripts/test-android-release-notes.py'
-      - 'src/DroverHand.Native/**'
-      - 'src/DroverHand.Presentation/**'
+      - 'src/Drover.Native/**'
+      - 'src/Drover.Presentation/**'
       - 'src/Shared/**'
-      - 'src/DroverHand.Client/**'
-      - 'src/DroverHand.Contracts/**'
-      - 'DroverHand.Native.slnx'
+      - 'src/Drover.Client/**'
+      - 'src/Drover.Contracts/**'
+      - 'Drover.Native.slnx'
       - 'Directory.*.props'
       - 'global.json'
   push:
@@ -47,7 +47,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Keep the key and paths exactly as in native.yml so both Android builds share one cache. The dependency
-      # declaration is in src/DroverHand.Native/DroverHand.Native.csproj, matched by **/*.csproj in the key below.
+      # declaration is in src/Drover.Native/Drover.Native.csproj, matched by **/*.csproj in the key below.
       # The cache is only for pull request checks, never for a release build.
       - name: Cache Android dependency downloads # zizmor: ignore[cache-poisoning] caches are ref-scoped and release jobs never restore this one
         if: github.event_name == 'pull_request'
@@ -92,8 +92,8 @@ jobs:
           DISPLAY_VERSION: ${{ steps.version.outputs.display }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
-          dotnet publish src/DroverHand.Native -f net11.0-android -c Release -warnaserror \
-            -p:DroverHandNativeTargetFrameworks=net11.0-android -p:AndroidPackageFormats=apk \
+          dotnet publish src/Drover.Native -f net11.0-android -c Release -warnaserror \
+            -p:DroverNativeTargetFrameworks=net11.0-android -p:AndroidPackageFormats=apk \
             "-p:ApplicationDisplayVersion=$DISPLAY_VERSION" "-p:ApplicationVersion=$VERSION_CODE" \
             -o artifacts/android
       - name: Check the packaged Android app
@@ -101,24 +101,24 @@ jobs:
           DISPLAY_VERSION: ${{ steps.version.outputs.display }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
-          apk=artifacts/android/com.forresttechnologies.droverhand.client.apk
+          apk=artifacts/android/com.forresttechnologies.drover.client.apk
           aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
           badging=$("$aapt" dump badging "$apk")
-          grep -Fq "package: name='com.forresttechnologies.droverhand.client' versionCode='$VERSION_CODE' versionName='$DISPLAY_VERSION'" <<< "$badging"
+          grep -Fq "package: name='com.forresttechnologies.drover.client' versionCode='$VERSION_CODE' versionName='$DISPLAY_VERSION'" <<< "$badging"
           grep -q '^launchable-activity:' <<< "$badging"
           manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
           grep -q 'A: android:icon(' <<< "$manifest"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-android-apk
-          path: artifacts/android/com.forresttechnologies.droverhand.client.apk
+          path: artifacts/android/com.forresttechnologies.drover.client.apk
           if-no-files-found: error
           retention-days: 1
       - name: Check formatting and dependency licenses
         run: |
-          dotnet format whitespace --folder --verify-no-changes --include src/DroverHand.Native src/Shared
+          dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared
           dotnet tool restore
-          dotnet tool run nuget-license -- -i DroverHand.Native.slnx -t -a licenses/allowed.json -mapping licenses/url-mappings.json -override licenses/allowed-exceptions.json -err
+          dotnet tool run nuget-license -- -i Drover.Native.slnx -t -a licenses/allowed.json -mapping licenses/url-mappings.json -override licenses/allowed-exceptions.json -err
 
   sign:
     name: Sign and verify APK
@@ -151,7 +151,7 @@ jobs:
         shell: bash
         run: |
           umask 077
-          temp=$(mktemp -d "$RUNNER_TEMP/droverhand-signing.XXXXXX")
+          temp=$(mktemp -d "$RUNNER_TEMP/drover-signing.XXXXXX")
           trap 'rm -r "$temp"' EXIT
           if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" ]]; then
             echo "::error::The Android signing environment is incomplete."
@@ -166,12 +166,12 @@ jobs:
           key="$temp/preview.p12"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
           tools="$ANDROID_HOME/build-tools/37.0.0"
-          input=unsigned/com.forresttechnologies.droverhand.client.apk
+          input=unsigned/com.forresttechnologies.drover.client.apk
           "$tools/zipalign" -P 16 -f 4 "$input" "$temp/aligned.apk"
           echo "Aligned the unsigned APK."
 
           mkdir release
-          apk="droverhand-$RELEASE_TAG.apk"
+          apk="drover-$RELEASE_TAG.apk"
           java -jar "$tools/lib/apksigner.jar" sign \
             --ks "$key" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
@@ -225,7 +225,7 @@ jobs:
           RELEASE_TAG: ${{ needs.build.outputs.tag }}
           CHANNEL: ${{ needs.build.outputs.channel }}
         run: |
-          apk="droverhand-$RELEASE_TAG.apk"
+          apk="drover-$RELEASE_TAG.apk"
           flags=(--latest=false)
           if [[ "$CHANNEL" == preview ]]; then
             flags+=(--prerelease)

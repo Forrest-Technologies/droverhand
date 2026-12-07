@@ -10,7 +10,7 @@ Screens are shared between the web app and the MAUI shell. The shell cannot use 
 
 ## Decision
 
-The web UI is Blazor WebAssembly with global interactivity. Every screen talks to the server through `DroverHand.Client`. Run events stream over Server-Sent Events with resume from a sequence number.
+The web UI is Blazor WebAssembly with global interactivity. Every screen talks to the server through `Drover.Client`. Run events stream over Server-Sent Events with resume from a sequence number.
 
 ## Alternatives considered
 

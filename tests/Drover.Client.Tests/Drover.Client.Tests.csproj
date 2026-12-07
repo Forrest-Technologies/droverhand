@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AwesomeAssertions" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Drover.Client\Drover.Client.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/Shared/Transport/AppRequests.cs" Link="Transport/AppRequests.cs" />
+    <Compile Include="../../src/Shared/Transport/NativeSession.cs" Link="Transport/NativeSession.cs" />
+    <Compile Include="../../src/Shared/Transport/NativeSessionTokens.cs" Link="Transport/NativeSessionTokens.cs" />
+    <Compile Include="../../src/Shared/Transport/ServerAddress.cs" Link="Transport/ServerAddress.cs" />
+    <Compile Include="../../src/Drover.Native/Platforms/Desktop/DesktopSecrets.cs" Link="Desktop/DesktopSecrets.cs" />
+    <Compile Include="../../src/Shared/Android/AndroidNotificationContent.cs"
+             Link="Android/AndroidNotificationContent.cs" />
+    <Compile Include="../../src/Shared/Android/AndroidPushSubscription.cs" Link="Android/AndroidPushSubscription.cs" />
+    <Compile Include="../../src/Shared/Android/OwnerBoundWrite.cs" Link="Android/OwnerBoundWrite.cs" />
+    <Compile Include="../../src/Shared/Android/PushWakeFlow.cs" Link="Android/PushWakeFlow.cs" />
+    <Compile Include="../../src/Shared/Android/SingleSave.cs" Link="Android/SingleSave.cs" />
+  </ItemGroup>
+
+  <!-- Event logs recorded from the run engine's own tests (step 9), so the reducer is held to what the engine writes. -->
+  <ItemGroup>
+    <None Include="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

@@ -14,8 +14,8 @@ model connection. Every name, message, note, and file in the pictures is marked 
 at 1280 and 360 px, dark and light: 57 scenes, 456 pictures. `captures.json` lists each picture's address, title,
 and the console errors seen (the expected 401 and 404 of a signed-out start are among them).
 
-They were taken with `scripts/check-native-browser.mjs` in its live mode (`DROVERHAND_LIVE_ORIGIN`,
-`DROVERHAND_LIVE_SCENES`, see the top of the script). A loading state is an API path held unanswered (`hold`), a failed
+They were taken with `scripts/check-native-browser.mjs` in its live mode (`DROVER_LIVE_ORIGIN`,
+`DROVER_LIVE_SCENES`, see the top of the script). A loading state is an API path held unanswered (`hold`), a failed
 state one answered 503 (`fail`). The native build was given 4.5 s after its loader went away before acting, the
 web client 0.8 s; the native build reads its data several seconds later than the web client (see the manual's
 limits table).

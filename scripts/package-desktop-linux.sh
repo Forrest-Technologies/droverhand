@@ -14,22 +14,22 @@ package_version=${BASH_REMATCH[1]}
 if [[ -n "${BASH_REMATCH[3]:-}" ]]; then
   package_version="${package_version}~preview.${BASH_REMATCH[3]}"
 fi
-if [[ ! -x "$publish_dir/DroverHand.Native" ]]; then
-  echo "the publish directory does not contain the DroverHand.Native executable" >&2
+if [[ ! -x "$publish_dir/Drover.Native" ]]; then
+  echo "the publish directory does not contain the Drover.Native executable" >&2
   exit 1
 fi
 
-temp=$(mktemp -d "${TMPDIR:-/tmp}/droverhand-linux-package.XXXXXX")
+temp=$(mktemp -d "${TMPDIR:-/tmp}/drover-linux-package.XXXXXX")
 trap 'rm -r "$temp"' EXIT
 root="$temp/root"
-install -d "$root/DEBIAN" "$root/opt/droverhand" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/512x512/apps"
-cp -R "$publish_dir"/. "$root/opt/droverhand/"
-chmod 0755 "$root/opt/droverhand/DroverHand.Native"
-ln -s /opt/droverhand/DroverHand.Native "$root/usr/bin/droverhand"
-install -m 0644 src/Shared/Web/icon-512.png "$root/usr/share/icons/hicolor/512x512/apps/droverhand.png"
+install -d "$root/DEBIAN" "$root/opt/drover" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/512x512/apps"
+cp -R "$publish_dir"/. "$root/opt/drover/"
+chmod 0755 "$root/opt/drover/Drover.Native"
+ln -s /opt/drover/Drover.Native "$root/usr/bin/drover"
+install -m 0644 src/Shared/Web/icon-512.png "$root/usr/share/icons/hicolor/512x512/apps/drover.png"
 
 cat > "$root/DEBIAN/control" <<EOF
-Package: droverhand
+Package: drover
 Version: $package_version
 Section: utils
 Priority: optional
@@ -39,19 +39,19 @@ Depends: libfontconfig1, libgl1, libx11-6, libxcursor1, libxi6, libxinerama1, li
 Description: Native client for a self-hosted DroverHand server
 EOF
 
-cat > "$root/usr/share/applications/droverhand.desktop" <<'EOF'
+cat > "$root/usr/share/applications/drover.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=DroverHand
 Comment=Connect to a self-hosted DroverHand server
-Exec=droverhand
-Icon=droverhand
+Exec=drover
+Icon=drover
 Terminal=false
 Categories=Network;
 EOF
 
 mkdir -p "$output_dir"
-package="$output_dir/droverhand-linux-x64-$version-$status.deb"
+package="$output_dir/drover-linux-x64-$version-$status.deb"
 dpkg-deb --root-owner-group --build "$root" "$package"
 dpkg-deb --info "$package" >/dev/null
 printf '%s\n' "$package"

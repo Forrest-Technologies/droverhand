@@ -1,4 +1,4 @@
-namespace DroverHand.Tests.Common;
+namespace Drover.Tests.Common;
 
 /// <summary>
 /// One attempt to find PostgreSQL, shared by every caller that is handed the same instance. The task is created

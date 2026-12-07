@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-19
-- Source: [Issue 297](https://github.com/Forrest-Technologies/drover/issues/297)
+- Source: [Issue 297](https://github.com/Forrest-Technologies/droverhand/issues/297)
 
 ## Context
 

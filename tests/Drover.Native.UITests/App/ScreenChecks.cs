@@ -1,0 +1,1267 @@
+namespace Drover.Native.Checks;
+
+/// <summary>
+/// The screen checks every target runs: the app starts on the connect screen, connects to the test server, signs
+/// in, opens the conversation with the test bot, sends a message and reads the reply, and goes back to the crew.
+/// Every control is found by its automation id and used through its automation peer, as assistive technology
+/// would, so a missing or renamed id fails the check that needs it. Each step reports a line; the last line says
+/// whether all of them passed.
+/// </summary>
+internal sealed partial class ScreenChecks(Window window, CheckSettings settings)
+{
+    #region Private Fields
+
+    public const string Tag = "DroverUiCheck";
+
+    public const string Passed = "ui-check result: passed";
+
+    public const string Failed = "ui-check result: failed";
+
+    private const string Message = "Hello from the screen checks.";
+
+    // How long a step waits for the screen it expects. The test server shares a small hosted runner with the
+    // simulator, and signing in hashes a password on a thread pool that the same machine's load can starve, so a step
+    // that talks to the server has taken 17 s in a passing run. A passing step returns the moment its screen is
+    // there; this is only how long a real failure is given before it is reported.
+    private static readonly TimeSpan patience = TimeSpan.FromSeconds(60);
+
+    private static readonly TimeSpan startPatience = TimeSpan.FromSeconds(120);
+
+    // The connect screen gives the server 30 s to answer, retrying a refusal. The check waits longer, so a server that
+    // does not answer is reported with the screen's own problem text and not as a screen that never changed.
+    private static readonly TimeSpan connectPatience = TimeSpan.FromSeconds(45);
+
+    // The widths a desktop window is made in turn, in pixels: the two the app is required to work at. A phone has the
+    // one width it has, which is taken as it is (0).
+    private static readonly int[] requiredWidths = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? [0] : [360, 1280];
+
+    /// <summary>The width the checks run at when a check has made the window another.</summary>
+    private const int PhoneWidth = 420;
+
+    private static readonly TimeSpan poll = TimeSpan.FromMilliseconds(100);
+
+    private readonly ILogger<ScreenChecks> logger = Log.For<ScreenChecks>();
+
+    #endregion
+
+    #region Public Methods
+
+    public async Task Run()
+    {
+        var passed = false;
+
+        try
+        {
+            if (settings.ChecksRestart)
+            {
+                await Step("restore sign-in", RestoreSignIn);
+            }
+            else if (settings.IsProof)
+            {
+                await Step("launch", Launch);
+                await Step("connect", Connect);
+                await Step("sign in", SignIn);
+                await Step("open a conversation", OpenConversation);
+                await Step("proof 1 chat: send a message and read the reply", SendMessage);
+                await Step("proof 2 upload: attach a picture and send it", AttachPicture);
+                await Step("proof 3 sandbox: open the screen and read its mode line", OpenSandboxScreen);
+                await Step("proof 4 drag: turn on control and wait for the touch drag", ReadyForDrag);
+            }
+            else
+            {
+                await Step("launch", Launch);
+                await Step("connect", Connect);
+                await Step("sign in", SignIn);
+                await Step("open a conversation", OpenConversation);
+                await Step("sentence rule", SentenceRule);
+                await Step("composer bounds", ComposerBounds);
+                await Step("model picker", ModelPicker);
+                await Step("send a message", SendMessage);
+                await Step("suggested rule card", SuggestedRuleCard);
+                await Step("stop while working", StopWhileWorking);
+                await Step("cards a bot shows", AgentCards);
+                await Step("picker and quick replies", PickerCards);
+                await Step("back", Back);
+                await Step("projects list", ProjectsList);
+                await Step("project back", ProjectBack);
+                await Step("target sizes", TargetSizes);
+                await Step("voice page", VoicePage);
+#if !__IOS__
+                await Step("tool server sheet", ToolServerSheet);
+#endif
+#if __ANDROID__
+                await Step("model connection sheet above the keyboard", ModelConnectionSheet);
+#endif
+                await Step("project create", ProjectCreate);
+                await Step("project edit", ProjectEdit);
+                await Step("switch the theme", SwitchTheme);
+            }
+
+            passed = true;
+        }
+        catch (CheckFailedException failure)
+        {
+            logger.LogError("The screen checks failed: {Reason}", failure.Message);
+        }
+        finally
+        {
+            Report(passed ? Passed : Failed);
+            Finish();
+        }
+    }
+
+    #endregion
+
+    #region Steps
+
+    private async Task Launch()
+    {
+        await Shown("ConnectAddress", startPatience);
+#if !__ANDROID__ && !__IOS__
+        // The native window can attach after the connect control is on screen. A resize before that is ignored,
+        // and the host then stays at its first width, so ask again at a measured pace until the content is at
+        // phone width without thrashing the macOS window surface.
+        var resizedAt = TimeSpan.MinValue;
+        var resizeTries = 0;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await Until("a window at phone width", () =>
+        {
+            if (Width() is > 0 and < 560)
+            {
+                return window.Content;
+            }
+
+            if (resizedAt == TimeSpan.MinValue || watch.Elapsed - resizedAt >= TimeSpan.FromSeconds(1))
+            {
+                // Asking for the size the window was last asked for changes nothing, so each ask differs by a few pixels.
+                window.AppWindow.Resize(Physical(420 + (resizeTries++ % 2 * 4), 860));
+                resizedAt = watch.Elapsed;
+            }
+
+            return null;
+        }, startPatience);
+#endif
+    }
+
+    private async Task RestoreSignIn()
+    {
+        await Shown("CrewRow", startPatience);
+        if (Find("SignInEmail") is not null)
+        {
+            throw new CheckFailedException("the saved sign-in was not restored");
+        }
+
+        var services = ((App)Application.Current).Services;
+        await services.GetRequiredService<NativeSession>().Clear(settings.Server, signedOutAccess: null);
+        services.GetRequiredService<ServerAddress>().Forget();
+    }
+
+    private async Task Connect()
+    {
+        await Type("ConnectAddress", settings.Server.AbsoluteUri);
+        await Press("ConnectSubmit");
+        try
+        {
+            await Shown("SignInEmail", connectPatience);
+        }
+        catch (CheckFailedException failure)
+            when (Find("ConnectProblem") is StatusNote { Text: { Length: > 0 } problem })
+        {
+            throw new CheckFailedException(problem, failure);
+        }
+    }
+
+    private async Task SignIn()
+    {
+        await Type("SignInEmail", settings.Email);
+        await Type("SignInPassword", settings.Password);
+        await Press("SignInSubmit");
+        await Shown("CrewRow");
+    }
+
+    /// <summary>
+    /// Another theme reaches the open screen without a restart, in every group that changes at run time: a color
+    /// repaints in place, and the numbers (type, density, shape, bloom, motion) are what the screen is made again
+    /// from. The sample has a value in each group that the default theme does not, and switching back must give
+    /// exactly what was there before.
+    /// </summary>
+    private async Task SwitchTheme()
+    {
+        var theme = ((App)Application.Current).Services.GetRequiredService<ThemeModel>();
+        BuiltInThemes.AddSample(SampleTheme.Value);
+        var before = await Observed(Row(), "the crew before the switch");
+        if (!before.TextSizes.Contains(BuiltInThemes.Default.Type.Scale[2]))
+        {
+            throw new CheckFailedException("the default theme's base size is not on the open screen before the switch");
+        }
+
+        theme.Choose(new ThemeChoice(SampleTheme.Id, ThemeMode.Dark));
+        var sample = await UntilSeen(
+            "the open screen made again from the sample theme",
+            seen => seen.RowMinimum == Row(sample: true) && seen.Corners == CornerLanguage.Ticked);
+
+        // A text with no style of its own keeps the platform's default size, so the default theme's base size is not
+        // required to be gone.
+        Expect(sample.TextSizes.Contains(SampleTheme.BaseSize), "type: the base step of the scale");
+        Expect(sample.Space == SampleTheme.SpaceFour, "density: the spacing multiplier");
+        Expect(sample.FrameCut == SampleTheme.FrameCut, "shape: the size of a frame's corner");
+        Expect(sample.Corners == CornerLanguage.Ticked, "shape: the corner language of the frames");
+        Expect(
+            sample.Bloom == SampleTheme.Bloom && sample.Duration == SampleTheme.Duration,
+            "motion: bloom and the duration scale");
+        Expect(Motion.Fades || Motion.IsReduced, "motion: a live state fades instead of looping");
+
+        // The yard is drawn only where the screen is wide enough to show the working area, so it is read when it was
+        // drawn.
+        Expect(
+            sample.Yard.Step == 0 || sample.Yard == (YardTexture.Grid, SampleTheme.YardStep),
+            "surfaces: the yard texture and step");
+        Expect(sample.CharacterLine == SampleTheme.CharacterLine, "characters: the part line weight");
+        Expect(sample.Ember != before.Ember, "color: the accent repaints");
+
+        theme.Choose(ThemeChoice.Default with { Mode = ThemeMode.Dark });
+        var back = await UntilSeen(
+            "the open screen made again from the default theme",
+            seen => seen.RowMinimum == before.RowMinimum
+                && seen.Corners == before.Corners
+                && !seen.TextSizes.Contains(SampleTheme.BaseSize));
+        Expect(back == before, "the default theme is exactly what it was before");
+    }
+
+    // Waits for the open screen to show what is asked, and says what it showed last when it never does.
+    private async Task<Seen> UntilSeen(string what, Func<Seen, bool> holds)
+    {
+        try
+        {
+            return await Until(what, () => Observe() is { } seen && holds(seen) ? seen : null);
+        }
+        catch (CheckFailedException failure)
+        {
+            var last = Observe();
+            var sizes = last is null ? string.Empty : string.Join(", ", last.TextSizes.Order());
+            var shape = last is null ? string.Empty : $"corners {last.Corners}, frame {last.FrameCut}";
+            var seen = last is null
+                ? "no crew row"
+                : $"row {last.RowMinimum}, {shape}, space {last.Space}, text sizes {sizes}";
+            throw new CheckFailedException($"{failure.Message}; last seen: {seen}", failure);
+        }
+    }
+
+    private async Task<Seen> Observed(double row, string what) =>
+        await Until(what, () => Observe() is { } seen && seen.RowMinimum == row ? seen : null);
+
+    private static double Row(bool sample = false) =>
+        sample ? (Targets.IsCoarse ? SampleTheme.RowTouch : SampleTheme.RowPointer) : Targets.Row;
+
+    private Seen? Observe()
+    {
+        var roots = Roots().SelectMany(root => Descendants(root).Prepend(root)).ToList();
+        if (Find("CrewRow") is not { } row)
+        {
+            return null;
+        }
+
+        var sizes = roots.OfType<TextBlock>().Select(block => block.FontSize).ToHashSet();
+        // A frame that has not been drawn yet, because it is not on screen, says nothing about the theme.
+        var frames = roots.OfType<Facet>().Where(frame => frame.DrawnSize > 0).ToList();
+        var yard = roots.OfType<Yard>().FirstOrDefault()?.Drawn ?? default;
+
+        return new(
+            row.MinHeight,
+            sizes,
+            Tokens.Number("DvSpace4"),
+            frames.Count == 0 ? 0 : frames.Max(frame => frame.DrawnSize),
+            frames.Count == 0 ? CornerLanguage.Faceted : frames[0].DrawnCorners,
+            Tokens.Number("DvBloomIon"),
+            Tokens.Number("DvDur2"),
+            yard,
+            Tokens.Number("DvCharacterLine"),
+            Tokens.Color(row, "DvEmber"));
+    }
+
+    private void Expect(bool holds, string what)
+    {
+        if (!holds)
+        {
+            throw new CheckFailedException($"the theme did not change {what}");
+        }
+    }
+
+    private async Task OpenConversation()
+    {
+        await Press("CrewRow");
+        // The composer is visible while its conversation loads, but a person cannot type until it is enabled.
+        await Until("ComposerField to be enabled", () =>
+            Find("ComposerField") is TextBox { IsEnabled: true } field ? field : null);
+    }
+
+    /// <summary>
+    /// A sentence rule is written from the keyboard: Enter adds it, every control has a name, and 360 px does not
+    /// scroll sideways. The conversation is put back so the later steps still have it.
+    /// </summary>
+    private async Task SentenceRule()
+    {
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        if (navigator.Current.Split('/', StringSplitOptions.RemoveEmptyEntries) is not ["talk", var id] || !Guid.TryParse(id, out var botId))
+        {
+            throw new CheckFailedException($"the conversation is not a talk address: {navigator.Current}");
+        }
+
+        var talk = navigator.Current;
+        navigator.NavigateTo(Addresses.BotRules(botId));
+        await Shown("SentenceRuleField");
+        Require(Named(RulesSectionViewModel.SentenceLabel), "the sentence field has no accessible name");
+        Require(Named(RulesSectionViewModel.AddSentenceLabel), "Add has no accessible name");
+        await Fits(360, "SentenceRuleField", "the sentence field scrolls sideways");
+
+        await Type("SentenceRuleField", "Always ask me before sending an email.");
+        await PressEnter("SentenceRuleField");
+        await Shown("SentenceRulePreview");
+        string[] names =
+        [
+            RulesSectionViewModel.WhenLabel,
+            RulesSectionViewModel.ThenLabel,
+            RulesSectionViewModel.AppliesLabel,
+            RulesSectionViewModel.MoreLabel,
+            RulesSectionViewModel.SaveSentence,
+            RulesSectionViewModel.Cancel,
+        ];
+        foreach (var name in names)
+        {
+            Require(Named(name), $"{name} has no accessible name");
+        }
+
+        await Fits(360, "SentenceRulePreview", "the sentence preview scrolls sideways");
+
+        if (requiredWidths is not [0])
+        {
+            await AtWidth(PhoneWidth);
+        }
+
+        navigator.NavigateTo(talk);
+        await Until("the composer", () => Find("ComposerField") is TextBox { IsEnabled: true } field ? field : null);
+    }
+
+    private async Task Fits(int width, string id, string problem)
+    {
+        foreach (var asked in requiredWidths)
+        {
+            await AtWidth(asked);
+
+            if (asked == width || requiredWidths is [0])
+            {
+                Require(!ScrollsSideways(await Shown(id)), problem);
+            }
+        }
+    }
+
+    private bool Named(string name) => Roots()
+        .SelectMany(root => Descendants(root).Prepend(root))
+        .Any(element => AutomationProperties.GetName(element) == name);
+
+    private static bool ScrollsSideways(DependencyObject element)
+    {
+        for (var at = VisualTreeHelper.GetParent(element); at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at is ScrollViewer viewer && viewer.ScrollableWidth > 1)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void Require(bool holds, string problem)
+    {
+        if (!holds)
+        {
+            throw new CheckFailedException(problem);
+        }
+    }
+
+    /// <summary>
+    /// The automation box of each composer button is where the button is drawn, within 2 px, at both widths the app
+    /// is required to work at, with the options row open and again once the field is three lines tall, which moves
+    /// everything above it. The browser build keeps its accessible boxes apart from the drawn controls, so
+    /// <c>check-native-browser.mjs</c> asks the canvas; here the peer's rectangle is compared with the control's own.
+    /// </summary>
+    private async Task ComposerBounds()
+    {
+        var field = await Shown("ComposerField") as TextBox ?? throw new CheckFailedException("the composer field is missing");
+        Require(field.FontSize == Tokens.Number("DvText14"), "the composer should use the interface body size");
+
+        foreach (var width in requiredWidths)
+        {
+            await AtWidth(width);
+            await Press("ComposerMore");
+            await AreWhereDrawn($"at {Width():0} px with the options open", "ComposerMore", "ComposerAttach", "ComposerSend");
+            var oneLine = field.ActualHeight;
+            if (Targets.IsCoarse && Width() >= 360)
+            {
+                await Type("ComposerField", Message);
+                field.UpdateLayout();
+                Require(field.ActualHeight <= oneLine + 1, "a short draft should fit on one line with unused actions hidden");
+            }
+
+            await Type("ComposerField", "one\ntwo\nthree");
+            await Until("the field to grow", () => Find("ComposerField") is { } grown && grown.ActualHeight > oneLine + 20 ? grown : null);
+            await AreWhereDrawn($"at {Width():0} px with the field three lines tall", "ComposerMore", "ComposerAttach", "ComposerSend");
+            await Type("ComposerField", string.Empty);
+            await Press("ComposerMore");
+        }
+
+        await AtWidth(PhoneWidth);
+    }
+
+    /// <summary>
+    /// While a run is in progress Stop stands where Send was. The check server's model says it started and then holds
+    /// its third run until it is stopped, so this sends a message, looks at Stop and the options button at both
+    /// required widths, waits for the run's first words, and then presses Stop, which ends the run and brings Send
+    /// back. Pressed before those words, Stop could end the run before it reached its model call, and the held turn
+    /// would go to the next step's run instead.
+    /// </summary>
+    private async Task StopWhileWorking()
+    {
+        await Type("ComposerField", HeldRun.Request);
+        await Press("ComposerSend");
+        await Shown("ComposerStop");
+
+        foreach (var width in requiredWidths)
+        {
+            await AtWidth(width);
+            await AreWhereDrawn($"at {Width():0} px with a run in progress", "ComposerMore", "ComposerStop");
+        }
+
+        await AtWidth(PhoneWidth);
+        await Until($"the held run's words \"{HeldRun.Started}\" in MessageList", () =>
+            Find("MessageList") is { } list && Words(list).Any(words => words.Contains(HeldRun.Started, StringComparison.Ordinal))
+                ? list
+                : null);
+        await Press("ComposerStop");
+        await Until("Send to come back once the run is stopped", () => Find("ComposerStop") is null ? Find("ComposerSend") : null);
+    }
+
+    /// <summary>
+    /// Makes the window <paramref name="width"/> wide. A resize asked for before the window is ready can be undone by
+    /// the host's own first size, and asking for the same size again changes nothing, so each ask differs from the
+    /// last by a few pixels. A window can refuse a width (a smallest size a system keeps a window above, a screen
+    /// smaller than the width), so after a few seconds the width it gave is taken if it is in the same layout, phone
+    /// or wide, as the width asked for: what the check is about is that layout.
+    /// </summary>
+    private async Task AtWidth(int width)
+    {
+        if (width == 0)
+        {
+            return;
+        }
+
+#if !__ANDROID__ && !__IOS__
+        var asked = 0;
+        var resizedAt = TimeSpan.MinValue;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await Until($"a window {width} px wide", () =>
+        {
+            var phone = (double)Styles.Dictionary["DvBreakPhone"];
+            if (Math.Abs(Width() - width) <= 8
+                || (watch.Elapsed > TimeSpan.FromSeconds(6) && Width() > 0 && (Width() < phone) == (width < phone)))
+            {
+                return window.Content;
+            }
+
+            if (resizedAt == TimeSpan.MinValue || watch.Elapsed - resizedAt >= TimeSpan.FromSeconds(1))
+            {
+                window.AppWindow.Resize(Physical(width + (asked++ % 2 * 4), 860));
+                resizedAt = watch.Elapsed;
+            }
+
+            return null;
+        });
+
+        // The content takes its new layout on the frames after the window reaches its width: look until it is the
+        // same twice running.
+        var lastWidth = -1d;
+        await Until("the layout to settle", () =>
+        {
+            var now = (window.Content as FrameworkElement)?.ActualWidth ?? 0;
+            var settled = Math.Abs(now - lastWidth) < 0.5;
+            lastWidth = now;
+            return settled ? window.Content : null;
+        });
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
+    private async Task AreWhereDrawn(string state, params string[] ids)
+    {
+        var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
+
+        foreach (var id in ids)
+        {
+            var element = await Shown(id);
+            var drawn = element.TransformToVisual(root).TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(element)
+                ?? throw new CheckFailedException($"{id} has no automation peer");
+            var box = peer.GetBoundingRectangle();
+
+            if (Math.Abs(box.X - drawn.X) > 2 || Math.Abs(box.Y - drawn.Y) > 2
+                || Math.Abs(box.Width - drawn.Width) > 2 || Math.Abs(box.Height - drawn.Height) > 2)
+            {
+                var said = $"its automation box is {box.X:0.#},{box.Y:0.#} {box.Width:0.#}x{box.Height:0.#}";
+                throw new CheckFailedException(
+                    $"{id} {state}: {said} but it is drawn at {drawn.X:0.#},{drawn.Y:0.#} {drawn.Width:0.#}x{drawn.Height:0.#}");
+            }
+        }
+    }
+
+    private async Task SendMessage()
+    {
+        await Type("ComposerField", Message);
+        if (settings.IsProof)
+        {
+            Report("ui-check wait: touch Send with the keyboard open");
+        }
+        else
+        {
+            await Press("ComposerSend");
+        }
+
+        await Until($"the reply \"{settings.Reply}\" in MessageList", () =>
+            Find("MessageList") is { } list && Words(list).Any(words => words.Contains(settings.Reply, StringComparison.Ordinal))
+                ? list
+                : null);
+
+        // The reply's text arrives before the event that ends its run, and until that event Stop still stands for this
+        // run. A step after this one that looked for Stop would find this run's and stop a run that has already ended,
+        // so the step ends only once the run has.
+        await Until("the reply's run to end", () => Find("ComposerStop") is null ? Find("ComposerSend") : null);
+    }
+
+    // The system's own file picker is another app: the harness chooses the picture there while this step waits, so
+    // the file reaches the conversation the way a person's attached screenshot does.
+    private async Task AttachPicture()
+    {
+        var name = settings.ProofPicture ?? throw new CheckFailedException("no picture was named for the proof");
+        await Type("ComposerField", "Here is the picture.");
+        await Press("ComposerMore");
+        await Press("ComposerAttach");
+        Report($"ui-check wait: choose {name} in the system picker");
+        var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
+
+        // The tray says each file's state in words, and announces it once it is up: "1 file ready to send." A file that
+        // did not go says "Not uploaded", or one of the server's refusals in words.
+        await Until($"{name} to be uploaded", () =>
+        {
+            var said = Words(root).ToList();
+
+            if (said.FirstOrDefault(IsFailure) is { } failure)
+            {
+                throw new CheckFailedException($"the attachment said \"{failure}\"");
+            }
+
+            return said.Any(words => words.Contains("ready to send", StringComparison.Ordinal)) ? root : null;
+        }, TimeSpan.FromSeconds(90));
+
+        await Press("ComposerSend");
+        await Until($"{name} in MessageList", () =>
+            Find("MessageList") is { } list && Words(list).Any(words => words.Contains(name, StringComparison.Ordinal))
+                ? list
+                : null);
+    }
+
+    private async Task OpenSandboxScreen()
+    {
+        var bot = settings.ProofBot ?? throw new CheckFailedException("no bot was named for the proof");
+        ((App)Application.Current).Services.GetRequiredService<Navigator>().NavigateTo($"/bots/{bot}/sandbox");
+        await Shown("SandboxPicture", startPatience);
+        await Until("the view-only mode line", () => WindowSays("View only.") ? window.Content : null);
+    }
+
+    private async Task ReadyForDrag()
+    {
+        if (await Shown("SandboxControl") is not Switch control)
+        {
+            throw new CheckFailedException("SandboxControl is not a switch");
+        }
+
+        control.Value = true;
+        await Until(
+            "the control mode line",
+            () => WindowSays("Clicks and keys go to the sandbox.") ? window.Content : null);
+        Report("ui-check wait: drag the sandbox picture");
+    }
+
+    private bool WindowSays(string words) =>
+        Words(window.Content ?? throw new CheckFailedException("the window has no content"))
+            .Any(said => said.Contains(words, StringComparison.Ordinal));
+
+    private static bool IsFailure(string words) =>
+        words.StartsWith("Not uploaded", StringComparison.Ordinal) || IsRefusal(words);
+
+    private static bool IsRefusal(string words) =>
+        Enum.GetValues<FileRefusal>().Where(refusal => refusal is not FileRefusal.None)
+            .Any(refusal => words == FileWords.Refused(refusal, "Check bot"));
+
+    private async Task Back()
+    {
+        await Press("TalkBack");
+        await Until("the crew without the conversation", () =>
+            Find("CrewRow") is { } row && Find("ComposerField") is null ? row : null);
+    }
+
+    /// <summary>
+    /// Every pressable control on Bots and Status is at least a pointer's height with a pointer, or a finger's
+    /// height on a device. The card's row carries the height of the link inside its name, so the link itself is not
+    /// measured.
+    /// </summary>
+    private async Task TargetSizes()
+    {
+        var minimum = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? 44d : 32d;
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+
+        navigator.NavigateTo(Addresses.Bots);
+        await Shown("NewBot");
+        CheckHeights("Bots", minimum);
+
+        navigator.NavigateTo(Addresses.Status);
+        await Until("the status report", () => WindowSays("This server") ? window.Content : null);
+        CheckHeights("Status", minimum);
+
+        navigator.NavigateTo(Addresses.Home);
+        await Shown("CrewRow");
+        await AtWidth(PhoneWidth);
+    }
+
+    private void CheckHeights(string screen, double minimum)
+    {
+        if (window.Content is not FrameworkElement root)
+        {
+            throw new CheckFailedException($"{screen} has no content to measure");
+        }
+
+        var pressables = Descendants(root).Prepend(root)
+            .OfType<FrameworkElement>()
+            .Where(IsShown)
+            .Where(element => element is Pressable or ToggleButton)
+            .Where(element => element is not RowLink)
+            .ToList();
+
+        if (pressables.Count == 0)
+        {
+            throw new CheckFailedException($"{screen} has no pressable controls to measure");
+        }
+
+        var small = pressables
+            .Where(element => element.ActualHeight < minimum - 0.5)
+            .Select(element =>
+                $"{element.GetType().Name} {AutomationProperties.GetName(element)}: {element.ActualHeight:0.#}px")
+            .ToList();
+
+        if (small.Count > 0)
+        {
+            throw new CheckFailedException(
+                $"{screen} has pressable controls below {minimum:0}px: {string.Join("; ", small)}");
+        }
+    }
+
+    /// <summary>
+    /// The projects screen draws each project as a card whose name opens it, at both widths the app must work at.
+    /// The check server makes one project and passes its address to the app.
+    /// </summary>
+    private async Task ProjectsList()
+    {
+        var project = settings.ProjectId
+            ?? throw new CheckFailedException("no project was named for the screen checks");
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        foreach (var width in requiredWidths)
+        {
+            await AtWidth(width);
+            navigator.NavigateTo(Addresses.Projects);
+            await Press("ProjectCard");
+            await Until("the project screen", () =>
+                navigator.Current == Addresses.Project(project) ? window.Content : null);
+        }
+
+        navigator.NavigateTo(Addresses.Home);
+        await Shown("CrewRow");
+        await AtWidth(PhoneWidth);
+    }
+
+    /// <summary>
+    /// The check server has no speech model. So the Voice page says what voice needs and its link goes to Models, at
+    /// both widths the app must work at, and the conversation shows no control of voice: no microphone and no Call.
+    /// </summary>
+    private async Task VoicePage()
+    {
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        foreach (var width in requiredWidths)
+        {
+            await AtWidth(width);
+            navigator.NavigateTo(Addresses.Voice);
+            await Shown("VoiceNeedsModel");
+            await Press("VoiceConnectOne");
+            await Until("the models screen", () => navigator.Current == Addresses.Models ? window.Content : null);
+        }
+
+        navigator.NavigateTo(Addresses.Home);
+        await Shown("CrewRow");
+        await AtWidth(PhoneWidth);
+        await OpenConversation();
+
+        if (Find("ComposerMicrophone") is not null || Find("TalkCall") is not null)
+        {
+            throw new CheckFailedException("a control of voice is shown although nothing can listen or hold a call");
+        }
+
+        await Back();
+    }
+
+    /// <summary>
+    /// The header's back button on a project takes a person to the projects screen, at both widths the app must work
+    /// at. The screen checks make one project through the API and pass its address to the app.
+    /// </summary>
+    private async Task ProjectBack()
+    {
+        var project = settings.ProjectId
+            ?? throw new CheckFailedException("no project was named for the screen checks");
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        foreach (var width in requiredWidths)
+        {
+            await AtWidth(width);
+            navigator.NavigateTo(Addresses.Project(project));
+            await Shown("ScreenBack");
+            await Press("ScreenBack");
+            await Until("the projects screen", () =>
+                navigator.Current == Addresses.Projects && Find("ScreenBack") is null ? window.Content : null);
+        }
+
+        navigator.NavigateTo(Addresses.Home);
+        await Shown("CrewRow");
+        await AtWidth(PhoneWidth);
+    }
+
+    /// <summary>
+    /// The add form opens as a sheet from the header action and takes the focus into its Name field. The check then
+    /// takes the keyboard close path Escape uses and requires the focus to go back to the action that opened it.
+    /// </summary>
+    /// <summary>
+    /// The model chip opens the picker as a sheet at phone width. Its search box and its first row have accessible
+    /// names, and the sheet closes from the keyboard.
+    /// </summary>
+    private async Task ModelPicker()
+    {
+        await Press("ConversationModel");
+        await Shown("ModelPickerSearch");
+        Require(Named("Search models"), "the picker's search box has no accessible name");
+        Require(
+            Roots()
+                .SelectMany(root => Descendants(root).Prepend(root))
+                .Any(element => AutomationProperties.GetName(element).StartsWith("Use the bot's default", StringComparison.Ordinal)),
+            "the bot's default row has no accessible name");
+
+        var sheet = Roots()
+            .SelectMany(root => Descendants(root).Prepend(root))
+            .OfType<Sheet>()
+            .FirstOrDefault(element => element.Open)
+            ?? throw new CheckFailedException("the picker's sheet is not open");
+        sheet.CloseFromKeyboardForCheck();
+
+        await Until("the picker to close", () => Find("ModelPickerSearch") is null ? window.Content : null);
+    }
+
+    private async Task ToolServerSheet()
+    {
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        navigator.NavigateTo(Addresses.Tools);
+        var add = await Shown("AddToolServer");
+        await Until("AddToolServer to take focus", () =>
+        {
+            add.Focus(FocusState.Keyboard);
+            return IsFocused(add) ? add : null;
+        });
+
+        await Press("AddToolServer");
+        var name = await Shown("ToolServerName");
+        await Until("the Name field to take focus", () => IsFocused(name) ? name : null);
+
+        var sheet = Roots()
+            .SelectMany(root => Descendants(root).Prepend(root))
+            .OfType<Sheet>()
+            .FirstOrDefault(element => element.Open)
+            ?? throw new CheckFailedException("the add sheet is not open");
+        sheet.CloseFromKeyboardForCheck();
+
+        await Until("the sheet to close", () => Find("ToolServerName") is null ? window.Content : null);
+        await Until("the focus to return to AddToolServer", () => IsFocused(add) ? add : null);
+    }
+
+#if __ANDROID__
+    private async Task ModelConnectionSheet()
+    {
+        var services = ((App)Application.Current).Services;
+        var theme = services.GetRequiredService<ThemeModel>();
+        var choice = theme.Choice;
+        try
+        {
+            await ModelConnectionSheetIn(ThemeMode.Dark, ElementTheme.Dark);
+            await ModelConnectionSheetIn(ThemeMode.Light, ElementTheme.Light);
+        }
+        finally
+        {
+            theme.Choose(choice);
+        }
+    }
+
+    private async Task ModelConnectionSheetIn(ThemeMode mode, ElementTheme expectedTheme)
+    {
+        var services = ((App)Application.Current).Services;
+        var theme = services.GetRequiredService<ThemeModel>();
+        var navigator = services.GetRequiredService<Navigator>();
+        theme.Choose(theme.Choice with { Mode = mode });
+        var root = await Until("the chosen theme", () =>
+            window.Content is FrameworkElement content && content.ActualTheme == expectedTheme ? content : null);
+        navigator.NavigateTo(Addresses.Models);
+        await Press("AddModelConnection");
+        var name = await Shown("ModelConnectionName");
+        await Until("the connection name to take focus", () => IsFocused(name) ? name : null);
+
+        var scroll = Ancestors(name).OfType<ScrollViewer>().FirstOrDefault()
+            ?? throw new CheckFailedException("the connection form is not scrollable");
+        var panel = VisualTreeHelper.GetParent(scroll) as FrameworkElement
+            ?? throw new CheckFailedException("the connection form has no panel");
+        var xamlRoot = root.XamlRoot ?? throw new CheckFailedException("the window has no XAML root");
+        var editor = FocusManager.GetFocusedElement(xamlRoot) as FrameworkElement
+            ?? throw new CheckFailedException("the connection name has no focused editor");
+        var pane = Windows.UI.ViewManagement.InputPane.GetForCurrentView();
+        pane.TryShow();
+        await Until("the keyboard to open", () => pane.Visible ? editor : null);
+
+        await Until("the sheet and its focused editor above the keyboard", () =>
+        {
+            var keyboardTop = xamlRoot.Size.Height - pane.OccludedRect.Height;
+            var viewport = BoundsInWindow(scroll);
+            var field = BoundsInWindow(editor);
+            return Math.Abs(BoundsInWindow(panel).Bottom - keyboardTop) <= 1
+                && field.Top >= viewport.Top - 1 && field.Bottom <= viewport.Bottom + 1 ? editor : null;
+        });
+
+        var bottomWithKeyboard = BoundsInWindow(panel).Bottom;
+        // The harness takes a device screenshot, then dismisses the keyboard with Android Back.
+        Report($"ui-check capture: model-connection-keyboard-{mode.ToString().ToLowerInvariant()}");
+        await Until("the sheet to return to the bottom after the keyboard closes", () =>
+            !pane.Visible && BoundsInWindow(panel).Bottom > bottomWithKeyboard + 1 ? panel : null);
+        navigator.StepBack();
+        await Until("the model connection sheet to close", () => Find("ModelConnectionName") is null ? root : null);
+    }
+
+    private static IEnumerable<DependencyObject> Ancestors(DependencyObject element)
+    {
+        for (var at = VisualTreeHelper.GetParent(element); at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            yield return at;
+        }
+    }
+
+    private static Windows.Foundation.Rect BoundsInWindow(FrameworkElement element) =>
+        element.TransformToVisual(null).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
+
+#endif
+
+    /// <summary>
+    /// A new project is made from the header's plus button, at both widths the app must work at. The name is typed
+    /// into the dialog's field and Enter makes the project and opens its page.
+    /// </summary>
+    private async Task ProjectCreate()
+    {
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        const string Name = "Project from the dialog";
+        foreach (var width in requiredWidths)
+        {
+            await AtWidth(width);
+            navigator.NavigateTo(Addresses.Projects);
+            await Press("NewProject");
+            await Type("NewProjectName", Name);
+            await PressEnter("NewProjectName");
+            await Until($"the project named {Name}", () =>
+            {
+                var address = navigator.Current.ToString();
+                return WindowSays(Name) && address.StartsWith($"{Addresses.Projects}/", StringComparison.Ordinal)
+                    ? window.Content
+                    : null;
+            });
+        }
+
+        navigator.NavigateTo(Addresses.Home);
+        await Shown("CrewRow");
+        await AtWidth(PhoneWidth);
+    }
+
+    /// <summary>
+    /// A project reads before it edits: no text field is on the page until the header's Edit button opens the sheet,
+    /// and Escape closes it again, at both widths the app must work at.
+    /// </summary>
+    private async Task ProjectEdit()
+    {
+        var project = settings.ProjectId ?? throw new CheckFailedException("no project was named for the screen checks");
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        foreach (var width in requiredWidths)
+        {
+            await AtWidth(width);
+            navigator.NavigateTo(Addresses.Project(project));
+            await Shown("ScreenBack");
+            var edit = await Shown("EditProject");
+            await Until("EditProject to take focus", () =>
+            {
+                edit.Focus(FocusState.Keyboard);
+                return IsFocused(edit) ? edit : null;
+            });
+            if (VisibleEditor() is { } shown)
+            {
+                throw new CheckFailedException($"the project showed a text field before Edit: {shown.GetType().Name}");
+            }
+
+            await Press("EditProject");
+            await Shown("ProjectNameField");
+            var sheet = Roots()
+                .SelectMany(root => Descendants(root).Prepend(root))
+                .OfType<Sheet>()
+                .FirstOrDefault(element => element.Open)
+                ?? throw new CheckFailedException("the edit sheet is not open");
+            sheet.CloseFromKeyboardForCheck();
+
+            await Until("the edit sheet to close", () => Find("ProjectNameField") is null ? window.Content : null);
+            await Until("the focus to return to EditProject", () => IsFocused(edit) ? edit : null);
+        }
+
+        navigator.NavigateTo(Addresses.Home);
+        await Shown("CrewRow");
+        await AtWidth(PhoneWidth);
+    }
+
+    #endregion
+
+    #region Actions
+
+    /// <summary>
+    /// A size in device independent pixels as the window's physical size. <c>AppWindow.Resize</c> takes physical
+    /// pixels, so on a screen drawn at a scale above 1 (a Retina Mac) a size asked for as 360 would be 180 wide.
+    /// </summary>
+    private Windows.Graphics.SizeInt32 Physical(int width, int height)
+    {
+        var scale = window.Content?.XamlRoot?.RasterizationScale ?? 1;
+        return new((int)Math.Round(width * scale), (int)Math.Round(height * scale));
+    }
+
+    private double Width() => (window.Content as FrameworkElement)?.ActualWidth ?? 0;
+
+    private async Task Step(string name, Func<Task> step)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        try
+        {
+            await step();
+        }
+        catch (CheckFailedException failure)
+        {
+            Report($"ui-check fail: {name}: {failure.Message}");
+            throw;
+        }
+        catch (Exception exception)
+        {
+            Report($"ui-check fail: {name}: {exception}");
+            throw new CheckFailedException($"{name} threw {exception.GetType().Name}", exception);
+        }
+
+        Report($"ui-check pass: {name} ({watch.ElapsedMilliseconds} ms)");
+    }
+
+    private Task<FrameworkElement> Shown(string id, TimeSpan? wait = null) => Until(id, () => Find(id), wait);
+
+    /// <summary>Puts the text in the editor with the id, or the editor inside it, as a person typing would leave it.</summary>
+    private async Task Type(string id, string text)
+    {
+        var target = await Shown(id);
+
+        switch (Descendants(target).Prepend(target).FirstOrDefault(IsEditor))
+        {
+            case TextBox box:
+                box.Text = text;
+                break;
+            case PasswordBox box:
+                box.Password = text;
+                break;
+#if __ANDROID__
+            case Droid.AndroidTextEditor box:
+                box.Text = text;
+                break;
+#endif
+            default:
+                throw new CheckFailedException($"{id} holds no text editor");
+        }
+
+        // A field passes what was typed on to its form when the editor says it changed.
+        if (target is Field field)
+        {
+            await Until($"{id} to hold what was typed", () => field.Value == text ? field : null);
+        }
+    }
+
+    /// <summary>Presses the control with the id through its automation peer, once it can be pressed.</summary>
+    private async Task Press(string id)
+    {
+        var target = await Until($"{id} to be enabled", () =>
+            Find(id) is Microsoft.UI.Xaml.Controls.Button { IsEnabled: true } button ? button : null);
+
+        if (FrameworkElementAutomationPeer.CreatePeerForElement(target)?.GetPattern(PatternInterface.Invoke)
+            is not Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider invoker)
+        {
+            throw new CheckFailedException($"{id} cannot be pressed through its automation peer");
+        }
+
+        invoker.Invoke();
+    }
+
+    /// <summary>Submits the field the way Enter does, which is the path the key takes.</summary>
+    private async Task PressEnter(string id)
+    {
+        if (await Shown(id) is not Field field)
+        {
+            throw new CheckFailedException($"{id} is not a field that Enter can submit");
+        }
+
+        field.SubmitFromKeyboard();
+    }
+
+    /// <summary>The first text editor actually drawn on the screen, including an open dialog or sheet.</summary>
+    private FrameworkElement? VisibleEditor() => Roots()
+        .SelectMany(root => Descendants(root).Prepend(root))
+        .OfType<FrameworkElement>()
+        .FirstOrDefault(element => IsShown(element) && IsEditor(element));
+
+    private bool IsFocused(FrameworkElement element)
+    {
+        if (window.Content?.XamlRoot is not { } root)
+        {
+            return false;
+        }
+
+        for (var at = FocusManager.GetFocusedElement(root) as DependencyObject; at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (ReferenceEquals(at, element))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    // The next look is a timer tick rather than a delay so the check keeps running on the window's dispatcher.
+    private Task<T> Until<T>(string what, Func<T?> probe, TimeSpan? wait = null)
+        where T : class
+    {
+        if (probe() is { } already)
+        {
+            return Task.FromResult(already);
+        }
+
+        var found = new TaskCompletionSource<T>();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var limit = wait ?? patience;
+        var queue = window.DispatcherQueue.CreateTimer();
+        queue.Interval = poll;
+        queue.IsRepeating = true;
+        queue.Tick += (_, _) => Look(found, watch, limit, what, probe, queue.Stop);
+        queue.Start();
+        return found.Task;
+    }
+
+    private void Look<T>(
+        TaskCompletionSource<T> found,
+        System.Diagnostics.Stopwatch watch,
+        TimeSpan limit,
+        string what,
+        Func<T?> probe,
+        Action stop)
+        where T : class
+    {
+        try
+        {
+            if (probe() is { } hit)
+            {
+                stop();
+                found.TrySetResult(hit);
+                return;
+            }
+
+            if (watch.Elapsed > limit)
+            {
+                stop();
+                found.TrySetException(new CheckFailedException($"waited {limit.TotalSeconds:0} s for {what}"));
+            }
+        }
+        catch (Exception exception)
+        {
+            stop();
+            logger.LogError(exception, "The screen checks could not look at the page.");
+            found.TrySetException(exception);
+        }
+    }
+
+    #endregion
+
+    #region The Tree
+
+    /// <summary>The element on screen with the automation id, in the window or in an open popup.</summary>
+    private FrameworkElement? Find(string id) => Roots()
+        .SelectMany(root => Descendants(root).Prepend(root))
+        .OfType<FrameworkElement>()
+        .FirstOrDefault(element => AutomationIds.Matches(AutomationProperties.GetAutomationId(element), IsShown(element), id));
+
+    private IEnumerable<DependencyObject> Roots()
+    {
+        if (window.Content is not { } content)
+        {
+            return [];
+        }
+
+        var popups = content.XamlRoot is { } root ? VisualTreeHelper.GetOpenPopupsForXamlRoot(root) : [];
+        return popups.Select(popup => popup.Child).OfType<DependencyObject>().Prepend(content);
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        var waiting = new Stack<DependencyObject>([root]);
+
+        while (waiting.TryPop(out var next))
+        {
+            for (var index = VisualTreeHelper.GetChildrenCount(next) - 1; index >= 0; index--)
+            {
+                var child = VisualTreeHelper.GetChild(next, index);
+                waiting.Push(child);
+                yield return child;
+            }
+        }
+    }
+
+    private static bool IsShown(FrameworkElement element)
+    {
+        if (!element.IsLoaded || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+        {
+            return false;
+        }
+
+        for (DependencyObject? at = element; at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at is UIElement { Visibility: Visibility.Collapsed })
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsEditor(DependencyObject element) => element switch
+    {
+        TextBox or PasswordBox => true,
+#if __ANDROID__
+        Droid.AndroidTextEditor => true,
+#endif
+        _ => false,
+    };
+
+    /// <summary>The words inside the element, one entry for each piece of text, collapsed parts included.</summary>
+    private static IEnumerable<string> Words(DependencyObject root) => Descendants(root).Select(TextOf).Where(words => words.Length > 0);
+
+    /// <summary>The words drawn on screen under <paramref name="root"/>: a collapsed part says nothing.</summary>
+    private static IEnumerable<string> DrawnWords(DependencyObject root) =>
+        Descendants(root).OfType<FrameworkElement>().Where(IsShown).Select(TextOf).Where(words => words.Length > 0);
+
+    private static string TextOf(DependencyObject element) => element switch
+    {
+        TextBlock block => block.Text,
+        RichTextBlock block => string.Concat(block.Blocks
+            .OfType<Microsoft.UI.Xaml.Documents.Paragraph>()
+            .SelectMany(paragraph => Runs(paragraph.Inlines))),
+        _ => string.Empty,
+    };
+
+    private static IEnumerable<string> Runs(IEnumerable<Microsoft.UI.Xaml.Documents.Inline> inlines)
+    {
+        foreach (var inline in inlines)
+        {
+            if (inline is Microsoft.UI.Xaml.Documents.Run run)
+            {
+                yield return run.Text;
+            }
+            else if (inline is Microsoft.UI.Xaml.Documents.Span span)
+            {
+                foreach (var words in Runs(span.Inlines))
+                {
+                    yield return words;
+                }
+            }
+        }
+    }
+
+    #endregion
+
+    #region Reporting
+
+    private void Report(string line)
+    {
+#if __ANDROID__
+        var entry = string.IsNullOrEmpty(settings.RunId) ? line : $"{settings.RunId} {line}";
+        Android.Util.Log.Info(Tag, entry);
+#else
+        if (settings.ReportPath is { } path)
+        {
+            File.AppendAllText(path, $"{line}\n");
+        }
+#endif
+        logger.LogWarning("{Line}", line);
+    }
+
+    // A desktop app closes, which tells the harness the report is complete. Android and iOS stay open: the harness
+    // reads the result and stops the app itself.
+    private static void Finish()
+    {
+#if !__ANDROID__ && !__IOS__
+        Application.Current.Exit();
+#endif
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed class CheckFailedException(string message, Exception? inner = null) : Exception(message, inner);
+
+    /// <summary>
+    /// What a check read off the open screen: one value from each group the theme changes at run time. The set of text
+    /// sizes is not part of equality, because which texts are on screen depends on what has loaded.
+    /// </summary>
+    private sealed record Seen(
+        double RowMinimum,
+        HashSet<double> TextSizes,
+        double Space,
+        double FrameCut,
+        CornerLanguage Corners,
+        double Bloom,
+        double Duration,
+        (YardTexture Texture, double Step) Yard,
+        double CharacterLine,
+        Color Ember)
+    {
+        public bool Equals(Seen? other) =>
+            other is not null && RowMinimum == other.RowMinimum && Space == other.Space
+            && FrameCut == other.FrameCut && Corners == other.Corners && Bloom == other.Bloom
+            && Duration == other.Duration && CharacterLine == other.CharacterLine && Ember == other.Ember;
+
+        public override int GetHashCode() => HashCode.Combine(RowMinimum, Space, FrameCut, Bloom, Duration, Ember);
+    }
+
+    #endregion
+}

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="ManagedCodecs.H264" />
+    <PackageReference Include="Microsoft.Extensions.Http" />
+    <PackageReference Include="Simli" Aliases="SimliSdk" PrivateAssets="compile" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="tryAGI.WebRTC" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Drover.Domain\Drover.Domain.csproj" />
+    <InternalsVisibleTo Include="Drover.Adapters.Tests" />
+  </ItemGroup>
+</Project>

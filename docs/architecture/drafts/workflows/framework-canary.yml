@@ -28,11 +28,11 @@ jobs:
       - name: Move framework packages to latest, prerelease included
         run: |
           dotnet tool restore
-          dotnet tool run dotnet-outdated DroverHand.slnx --include "Microsoft.Agents." --include "Microsoft.Extensions.AI" --include "ModelContextProtocol" --pre-release Always --upgrade
+          dotnet tool run dotnet-outdated Drover.slnx --include "Microsoft.Agents." --include "Microsoft.Extensions.AI" --include "ModelContextProtocol" --pre-release Always --upgrade
       - name: Build
-        run: dotnet build DroverHand.slnx -c Release -warnaserror
+        run: dotnet build Drover.slnx -c Release -warnaserror
       - name: Conformance and engine tests
-        run: dotnet test --solution DroverHand.slnx --no-build -c Release --filter-trait "Category=Conformance"
+        run: dotnet test --solution Drover.slnx --no-build -c Release --filter-trait "Category=Conformance"
       - name: Open an issue on failure
         if: failure()
         run: |

@@ -1,10 +1,10 @@
-"""Reads the theme files in src/DroverHand.Presentation/Theme/Themes."""
+"""Reads the theme files in src/Drover.Presentation/Theme/Themes."""
 
 import json
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-FOLDER = ROOT / "src/DroverHand.Presentation/Theme/Themes"
+FOLDER = ROOT / "src/Drover.Presentation/Theme/Themes"
 ORDER = ["front-office", "night-yard", "signal-room", "paper-ledger", "workbench", "blueprint", "quiet-hours", "foundry"]
 # The themes of issue 421, which its sample sheet draws.
 FIRST_BATCH = ORDER[1:]

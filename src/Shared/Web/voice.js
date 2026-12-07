@@ -196,7 +196,7 @@ export async function startListening(heard) {
         let node;
         if (context.audioWorklet) {
             await context.audioWorklet.addModule(new URL('voice-worklet.js', import.meta.url));
-            node = new AudioWorkletNode(context, 'droverhand-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+            node = new AudioWorkletNode(context, 'drover-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
             node.port.onmessage = event => take(event.data);
         } else {
             node = context.createScriptProcessor(2048, 1, 1);

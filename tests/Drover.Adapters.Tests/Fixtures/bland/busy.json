@@ -1,0 +1,24 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: Bland answers 429 Too Many Requests when the account is over its rate limit. No real Bland account produced this.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/calls",
+      "status": 429,
+      "body": {
+        "status": "error",
+        "message": "Rate limit exceeded"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/voices",
+      "status": 429,
+      "body": {
+        "status": "error",
+        "message": "Rate limit exceeded"
+      }
+    }
+  ]
+}

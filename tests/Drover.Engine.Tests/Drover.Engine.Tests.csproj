@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AwesomeAssertions" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Drover.Engine\Drover.Engine.csproj" />
+    <!-- The run engine is tested with the real agent runtime and the real vault, as the server composes them. -->
+    <ProjectReference Include="..\..\src\Drover.Agents\Drover.Agents.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.Anthropic\Drover.Adapters.Anthropic.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.DataProtection\Drover.Adapters.DataProtection.csproj" />
+    <!-- The explicit live test drives a real run against E2B. -->
+    <ProjectReference Include="..\..\src\Drover.Adapters.E2B\Drover.Adapters.E2B.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.Honcho\Drover.Adapters.Honcho.csproj" />
+    <ProjectReference Include="..\Drover.Adapters.Conformance\Drover.Adapters.Conformance.csproj" />
+    <!-- The explicit live test drives the screening against a real decision model. -->
+    <ProjectReference Include="..\..\src\Drover.Adapters.SystemOne\Drover.Adapters.SystemOne.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\PostgresServer.cs" Link="Shared\PostgresServer.cs" />
+    <Compile Include="..\Shared\TestRolePasswords.cs" Link="Shared\TestRolePasswords.cs" />
+    <Compile Include="..\Shared\PostgresAttempt.cs" Link="Shared\PostgresAttempt.cs" />
+    <Compile Include="..\Shared\PostgresLocator.cs" Link="Shared\PostgresLocator.cs" />
+    <Compile Include="..\Shared\TestEnvironmentException.cs" Link="Shared\TestEnvironmentException.cs" />
+    <Compile Include="..\Shared\TestWebServer.cs" Link="Shared\TestWebServer.cs" />
+    <Compile Include="..\Shared\ScriptedModelProvider.cs" Link="Shared\ScriptedModelProvider.cs" />
+    <Compile Include="..\Shared\ScriptedDecisionModel.cs" Link="Shared\ScriptedDecisionModel.cs" />
+    <Compile Include="..\Shared\FakeModelSignIn.cs" Link="Shared\FakeModelSignIn.cs" />
+    <Compile Include="..\Shared\FakeMemoryProvider.cs" Link="Shared\FakeMemoryProvider.cs" />
+    <Compile Include="..\Shared\FakePhoneCaller.cs" Link="Shared\FakePhoneCaller.cs" />
+    <Compile Include="..\Shared\SampleThemes.cs" Link="Shared\SampleThemes.cs" />
+  </ItemGroup>
+
+</Project>

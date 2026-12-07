@@ -1,0 +1,187 @@
+namespace Drover.Data.Repositories;
+
+/// <summary>A tool call that waits for a person to approve it, as a message may describe it: its tool, never its arguments.</summary>
+public sealed record WaitingCall(Guid ToolCallId, string ToolName, string? Title);
+
+
+/// <summary>A call that waits for a person, and since when.</summary>
+public sealed record WaitingApproval(string ToolName, string? Title, DateTimeOffset? Since);
+
+
+/// <summary>Stores tool calls as rows, for the activity view, the approval inbox, and restart recovery.</summary>
+public sealed class ToolCallRepository(DroverDbContext db)
+{
+    #region Public Methods
+
+    public async Task<ToolCall?> GetToolCall(Guid id, CancellationToken cancellationToken) =>
+        await db.ToolCalls.SingleOrDefaultAsync(call => call.Id == id, cancellationToken);
+
+    /// <summary>The tracked row, locked until the transaction ends, so two answers to one approval take turns.</summary>
+    public async Task<ToolCall?> GetToolCallForUpdate(Guid id, CancellationToken cancellationToken) =>
+        (await db.ToolCalls.FromSql($"SELECT * FROM tool_calls WHERE id = {id} FOR UPDATE").ToListAsync(cancellationToken)).SingleOrDefault();
+
+    /// <summary>Fences recovery against a live secret submission, without waiting while run rows are locked.</summary>
+    public async Task<bool> TryRecoverSecret(Guid runId, CancellationToken cancellationToken) =>
+        await db.Database.SqlQuery<bool>(
+            $"""
+            SELECT pg_try_advisory_xact_lock(
+                hashtextextended({runId.ToString()}, {SecretInputLocks.SubmitLockSeed})) AS "Value"
+            """)
+            .SingleAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<ToolCall>> ListToolCalls(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken) =>
+        await db.ToolCalls.AsNoTracking().Where(call => ids.Contains(call.Id)).ToListAsync(cancellationToken);
+
+    /// <summary>The thread's calls still waiting for a human, tracked so the caller can settle them.</summary>
+    public async Task<IReadOnlyList<ToolCall>> ListPendingApprovals(Guid threadId, CancellationToken cancellationToken) =>
+        await db.ToolCalls
+            .Where(call => call.ThreadId == threadId && call.Status == ToolCallStatus.PendingApproval)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// The calls of one conversation that wait for a person, each with its tool's title when it has one. Never the
+    /// arguments: a title is all a message about the call may say.
+    /// </summary>
+    public async Task<IReadOnlyList<WaitingCall>> ListWaitingCalls(Guid threadId, CancellationToken cancellationToken) =>
+        await (
+            from call in db.ToolCalls.AsNoTracking()
+            join tool in db.Tools.AsNoTracking() on call.ToolId equals tool.Id
+            where call.ThreadId == threadId && call.Status == ToolCallStatus.PendingApproval
+            orderby call.Id
+            select new WaitingCall(call.Id, call.ToolName, tool.Title))
+        .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// The person's calls with this bot that wait for them, in any conversation, each with its tool's title and the
+    /// moment its run began to wait. Never the arguments.
+    /// </summary>
+    public async Task<IReadOnlyList<WaitingApproval>> ListWaitingFor(Guid botId, Guid userId, CancellationToken cancellationToken) =>
+        await (
+            from call in db.ToolCalls.AsNoTracking()
+            join run in db.Runs.AsNoTracking() on call.RunId equals run.Id
+            join tool in db.Tools.AsNoTracking() on call.ToolId equals tool.Id
+            where call.Status == ToolCallStatus.PendingApproval && run.BotId == botId && run.PrincipalUserId == userId
+            orderby run.WaitingSince
+            select new WaitingApproval(call.ToolName, tool.Title, run.WaitingSince))
+        .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<ToolCall>> ListUnfinishedHumanCalls(
+        Guid threadId,
+        CancellationToken cancellationToken) =>
+        await db.ToolCalls
+            .Where(call => call.ThreadId == threadId
+                && (call.Status == ToolCallStatus.PendingApproval || call.Status == ToolCallStatus.Claimed))
+            .ToListAsync(cancellationToken);
+
+    public Task<bool> HasOtherPendingSecret(
+        Guid runId,
+        Guid toolCallId,
+        CancellationToken cancellationToken) =>
+        db.ToolCalls.AnyAsync(
+            call => call.RunId == runId
+                && call.Id != toolCallId
+                && call.Status == ToolCallStatus.PendingApproval
+                && (call.ToolName == "computer.ask_secret" || call.ToolName == "computer_ask_secret"),
+            cancellationToken);
+
+    /// <summary>The run's calls that started and have no outcome: after a restart, the ones a kill cut off.</summary>
+    public async Task<IReadOnlyList<ToolCall>> ListRunningCalls(Guid runId, CancellationToken cancellationToken) =>
+        await db.ToolCalls.AsNoTracking()
+            .Where(call => call.RunId == runId && call.Status == ToolCallStatus.Running && call.StartedAt != null)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// The run's calls held for approval that no person decided and that have not started: those a rule check cleared,
+    /// and those a restart cut off before they were checked. Their answer is handed over again, and the gate decides.
+    /// </summary>
+    public async Task<IReadOnlyList<ToolCall>> ListHeldWithoutAPerson(Guid runId, CancellationToken cancellationToken) =>
+        await db.ToolCalls.AsNoTracking()
+            .Where(call => call.RunId == runId
+                && call.ApprovalRequestId != null
+                && call.DecidedByUserId == null
+                && call.DecidedByWindowId == null
+                && call.StartedAt == null
+                && (call.Status == ToolCallStatus.PendingApproval || call.Status == ToolCallStatus.Approved))
+            .ToListAsync(cancellationToken);
+
+    /// <summary>The run's latest calls that have a result, oldest first: what a rule check reads as evidence.</summary>
+    public async Task<IReadOnlyList<ToolCall>> ListLatestFinishedCalls(Guid runId, int count, CancellationToken cancellationToken)
+    {
+        var latest = await db.ToolCalls.AsNoTracking()
+            .Where(call => call.RunId == runId && call.FinishedAt != null)
+            .OrderByDescending(call => call.FinishedAt)
+            .Take(count)
+            .ToListAsync(cancellationToken);
+        latest.Reverse();
+        return latest;
+    }
+
+    public void AddToolCall(ToolCall call) => db.ToolCalls.Add(call);
+
+    /// <summary>Records which sandbox a call worked in. A call whose row is not there yet is left as it is.</summary>
+    public async Task SetSandbox(Guid toolCallId, Guid sandboxId, CancellationToken cancellationToken)
+    {
+        if (await db.ToolCalls.SingleOrDefaultAsync(call => call.Id == toolCallId, cancellationToken) is { } row)
+        {
+            row.SandboxId = sandboxId;
+        }
+    }
+
+    public async Task SetSecretWindow(
+        Guid toolCallId,
+        Guid sandboxId,
+        string windowId,
+        string windowTitle,
+        string? origin,
+        CancellationToken cancellationToken)
+    {
+        if (await db.ToolCalls.SingleOrDefaultAsync(call => call.Id == toolCallId, cancellationToken) is { } row)
+        {
+            row.SandboxId = sandboxId;
+            row.SecretWindowId = windowId;
+            row.SecretWindowTitle = windowTitle;
+            row.SecretOrigin = origin;
+        }
+    }
+
+    public async Task<IReadOnlyList<ExportToolCallRow>> ListExportToolCalls(
+        IReadOnlyCollection<Guid> ids,
+        string cardName,
+        string modelCardName,
+        CancellationToken cancellationToken) =>
+        ids.Count == 0
+            ? []
+            : await db.ToolCalls.AsNoTracking()
+                .Where(call => ids.Contains(call.Id))
+                .Select(call => new ExportToolCallRow(
+                    call.Id, call.ToolName, call.Status, call.IsError,
+                    call.ToolName == cardName || call.ToolName == modelCardName ? call.Result : null))
+                .ToListAsync(cancellationToken);
+
+    /// <summary>Completed, non-error inline card results produced during <paramref name="runId"/>, oldest first.</summary>
+    public async Task<IReadOnlyList<JsonElement>> ListCompletedCards(
+        Guid runId,
+        string cardName,
+        string modelCardName,
+        CancellationToken cancellationToken)
+    {
+        var results = await db.ToolCalls.AsNoTracking()
+            .Where(call => call.RunId == runId
+                && call.Status == ToolCallStatus.Completed
+                && !call.IsError
+                && (call.ToolName == cardName || call.ToolName == modelCardName))
+            .OrderBy(call => call.FinishedAt)
+            .ThenBy(call => call.Id)
+            .Select(call => call.Result)
+            .ToListAsync(cancellationToken);
+        return [.. results.OfType<JsonElement>()];
+    }
+
+    #endregion
+}
+
+
+/// <summary>The fields an export shows about a tool call. Only a validated card brings its result.</summary>
+public sealed record ExportToolCallRow(Guid Id, string ToolName, ToolCallStatus Status, bool IsError, JsonElement? Card = null);

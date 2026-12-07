@@ -25,7 +25,7 @@ This supersedes the statements that DroverHand targets `net10.0` and stays on th
 
 ## Consequences
 
-The build needs SDK 11. Dependabot ignores major bumps of `Microsoft.EntityFrameworkCore*` and `Npgsql*` and takes the rest. `DroverHand.Analyzers` references Roslyn 5.9.0 and so needs a compiler of 5.9 or newer.
+The build needs SDK 11. Dependabot ignores major bumps of `Microsoft.EntityFrameworkCore*` and `Npgsql*` and takes the rest. `Drover.Analyzers` references Roslyn 5.9.0 and so needs a compiler of 5.9 or newer.
 
 ## Reopen when
 

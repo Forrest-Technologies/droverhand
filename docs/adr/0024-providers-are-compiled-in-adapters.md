@@ -2,7 +2,7 @@
 
 - Status: Proposed in its pull request
 - Date: 2026-11-26
-- Source: [issue 849](https://github.com/Forrest-Technologies/drover/issues/849), [15-model-providers.md](../architecture/15-model-providers.md)
+- Source: [issue 849](https://github.com/Forrest-Technologies/droverhand/issues/849), [15-model-providers.md](../architecture/15-model-providers.md)
 
 ## Context
 
@@ -12,8 +12,8 @@ built into it, or as an assembly the server loads when it starts.
 
 ## Decision
 
-- A provider is a `DroverHand.Adapters.*` project, compiled into the server and added by one registration call,
-  `AddModelProvider<TProvider>`, in `AddDroverHandModels`. The call also puts the provider's named HTTP clients behind the
+- A provider is a `Drover.Adapters.*` project, compiled into the server and added by one registration call,
+  `AddModelProvider<TProvider>`, in `AddDroverModels`. The call also puts the provider's named HTTP clients behind the
   checked outbound handler, so no provider is registered without it.
 - **DroverHand does not load provider assemblies at run time.** A loaded assembly runs in the server's process, with the
   server's database role and the key ring in reach: it could read every tenant's data and every stored key, and

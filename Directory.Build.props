@@ -14,7 +14,7 @@
     <NuGetAuditLevel>low</NuGetAuditLevel>
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- The one switch for Apple targets. Off until a paid developer account exists. -->
-    <DroverHandEnableApple Condition="'$(DroverHandEnableApple)' == ''">false</DroverHandEnableApple>
+    <DroverEnableApple Condition="'$(DroverEnableApple)' == ''">false</DroverEnableApple>
     <IsTestProject Condition="$(MSBuildProjectName.EndsWith('.Tests'))">true</IsTestProject>
   </PropertyGroup>
 
@@ -23,17 +23,17 @@
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
   </ItemGroup>
 
-  <!-- Every project is checked by DroverHand's own analyzers, except the analyzer project itself. The code fixes
+  <!-- Every project is checked by Drover's own analyzers, except the analyzer project itself. The code fixes
        are a separate assembly because the compiler hosts analyzers and must not load Workspaces (RS1038). -->
-  <ItemGroup Condition="'$(MSBuildProjectName)' != 'DroverHand.Analyzers'">
-    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/DroverHand.Analyzers/DroverHand.Analyzers.csproj"
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Drover.Analyzers'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/Drover.Analyzers/Drover.Analyzers.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(MSBuildProjectName)' != 'DroverHand.Analyzers' And '$(MSBuildProjectName)' != 'DroverHand.Analyzers.CodeFixes'">
-    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/DroverHand.Analyzers.CodeFixes/DroverHand.Analyzers.CodeFixes.csproj"
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Drover.Analyzers' And '$(MSBuildProjectName)' != 'Drover.Analyzers.CodeFixes'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/Drover.Analyzers.CodeFixes/Drover.Analyzers.CodeFixes.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all" />

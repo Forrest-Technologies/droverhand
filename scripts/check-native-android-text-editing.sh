@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
-fixture=tests/DroverHand.Native.Android.Tests
+fixture=tests/Drover.Native.Android.Tests
 build_tools="$ANDROID_HOME/build-tools/37.0.0"
 platform="$ANDROID_HOME/platforms/android-37.0/android.jar"
 scratch=$(mktemp -d)
 installed=false
 cleanup() {
   if [[ "$installed" == true ]]; then
-    adb uninstall org.droverhand.tests.keyboard >/dev/null || true
+    adb uninstall org.drover.tests.keyboard >/dev/null || true
   fi
   rm -rf -- "$scratch"
 }
 trap cleanup EXIT
 mkdir "$scratch/classes"
 "$JAVA_HOME/bin/javac" --release 17 -cp "$platform" -d "$scratch/classes" "$fixture/TestKeyboard.java"
-"$build_tools/d8" --min-api 33 --lib "$platform" --output "$scratch" "$scratch"/classes/org/droverhand/tests/keyboard/*.class
+"$build_tools/d8" --min-api 33 --lib "$platform" --output "$scratch" "$scratch"/classes/org/drover/tests/keyboard/*.class
 "$build_tools/aapt2" compile --dir "$fixture/res" -o "$scratch/resources.zip"
 "$build_tools/aapt2" link -I "$platform" --manifest "$fixture/AndroidManifest.xml" \
   -o "$scratch/unsigned.apk" "$scratch/resources.zip"

@@ -68,7 +68,9 @@ was disposed, does nothing more: it does not replace the updater, clean the upda
 what is shown. Once disposed, no new check starts. Turning update checks off or on, or failing to save that setting,
 leaves a download or install in progress running and shown, and the account menu keeps showing its progress.
 
-The package file is created only where nothing exists yet, shared with no one. Every file the update library checks (a
+The package file is written only directly inside the download's own attempt directory: a path the update library names
+anywhere else, such as one built from a file name in the feed that climbs out of it, is refused before anything is
+created. The package file is created only where nothing exists yet, shared with no one. Every file the update library checks (a
 fresh download, and the file again before the installer starts) is refused if its path is a link or reparse point, then
 opened once; the length comes from that open file, and at most 512 MiB is read from it before the strict Ed25519 check
 runs. The package is then read again through a bounded buffer in the same way, and one that fails any of these checks is

@@ -1,10 +1,10 @@
 # 19. Chat channels
 
-Status: decided on 2026-11-21, not built. Nothing described here exists in code yet; the layers that will build it are tracked in [issue 156](https://github.com/Forrest-Technologies/drover/issues/156). This section records the design so implementation layers do not re-litigate it. [ADR 0018](../adr/0018-chat-channel-trust-boundaries.md) records the trust decisions.
+Status: decided on 2026-11-21, not built. Nothing described here exists in code yet; the layers that will build it are tracked in [issue 156](https://github.com/Forrest-Technologies/droverhand/issues/156). This section records the design so implementation layers do not re-litigate it. [ADR 0018](../adr/0018-chat-channel-trust-boundaries.md) records the trust decisions.
 
 ## What a channel will be
 
-A channel will belong to one bot. DroverHand will add one interface in `DroverHand.Domain` and one adapter project per app, each checked by a conformance suite. An adapter is a third party: it will see every message that passes through it, so the trust rules below decide what it may see and do.
+A channel will belong to one bot. DroverHand will add one interface in `Drover.Domain` and one adapter project per app, each checked by a conformance suite. An adapter is a third party: it will see every message that passes through it, so the trust rules below decide what it may see and do.
 
 A person will link their account in the app to their DroverHand user with a short code that expires in minutes. The code will be a one-time bridge, not a way to sign in to DroverHand. An unlinked sender will get one fixed reply and nothing else; their text will never reach a model.
 
@@ -19,8 +19,8 @@ A person will link their account in the app to their DroverHand user with a shor
 
 ## Operator control
 
-A named deployment policy rule will decide whether channels are allowed on a server and which adapters may run; the hosted preset will decide separately. The rule and its hosted value arrive with [the deployment layer](https://github.com/Forrest-Technologies/drover/issues/726) of this decision. An adapter that is switched off will not be registered, so no channel can reach it. Nothing will be removed when a rule is tightened, so turning it on again will restore what was there.
+A named deployment policy rule will decide whether channels are allowed on a server and which adapters may run; the hosted preset will decide separately. The rule and its hosted value arrive with [the deployment layer](https://github.com/Forrest-Technologies/droverhand/issues/726) of this decision. An adapter that is switched off will not be registered, so no channel can reach it. Nothing will be removed when a rule is tightened, so turning it on again will restore what was there.
 
 ## What is not built yet
 
-None of this section is built. [Issue 156](https://github.com/Forrest-Technologies/drover/issues/156) splits the work into the Domain interface and conformance suite (#722), records and link codes with the fixed reply to unlinked senders (#723), linked messages into the main conversation (#724), the first adapter (#725), the deployment policy rule and hosted preset row (#726), and the link flow screen (#727). Scheduled messages to a channel, approvals or tool cards in an app, a channel that belongs to more than one bot, and any app beyond the first adapter are out of this decision.
+None of this section is built. [Issue 156](https://github.com/Forrest-Technologies/droverhand/issues/156) splits the work into the Domain interface and conformance suite (#722), records and link codes with the fixed reply to unlinked senders (#723), linked messages into the main conversation (#724), the first adapter (#725), the deployment policy rule and hosted preset row (#726), and the link flow screen (#727). Scheduled messages to a channel, approvals or tool cards in an app, a channel that belongs to more than one bot, and any app beyond the first adapter are out of this decision.

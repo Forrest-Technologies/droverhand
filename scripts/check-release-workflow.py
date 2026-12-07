@@ -108,12 +108,12 @@ if re.search(r"(?m)(^|[\s])/p([\s]|$)", windows):
     raise SystemExit("signtool must not take the certificate password on the command line.")
 
 macos = parsed["macos-finalize"]
-if "trap cleanup EXIT" not in macos or "droverhand-signing.p12" not in macos or "AuthKey.p8" not in macos:
+if "trap cleanup EXIT" not in macos or "drover-signing.p12" not in macos or "AuthKey.p8" not in macos:
     raise SystemExit("macOS signing must delete the certificate, the notary key, and the keychain on exit.")
 
 for needle in (
     "--source-ref refs/tags/v1.2.3",
-    "--signer-workflow Forrest-Technologies/drover/.github/workflows/release.yml",
+    "--signer-workflow Forrest-Technologies/droverhand/.github/workflows/release.yml",
     "The attestation is the trust anchor.",
     '"custom_branch_policies": true',
     '"name": "v*"',
@@ -134,7 +134,7 @@ if "SecurityMode.Strict" in workflow:
 for platform in ("linux", "windows", "macos"):
     if f'--output-file-name "$prefix-{platform}"' not in feed:
         raise SystemExit(f"The signed update feed must include {platform}.")
-if workflow.count("DroverHandReleaseVersion") != 3:
+if workflow.count("DroverReleaseVersion") != 3:
     raise SystemExit("Every packaged desktop build must carry the release channel version.")
 
 

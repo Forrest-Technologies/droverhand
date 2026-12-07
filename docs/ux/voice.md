@@ -2,7 +2,7 @@
 
 Issues: #413 (a spoken message, read aloud, the Voice page), #500 slice 2 (the call surface).
 
-Wording follows the [copy guide](copy-guide.md). Every string is in `VoiceWords` (`src/DroverHand.Presentation/Chat/VoiceWords.cs`), which the controls, the view models and their tests all read.
+Wording follows the [copy guide](copy-guide.md). Every string is in `VoiceWords` (`src/Drover.Presentation/Chat/VoiceWords.cs`), which the controls, the view models and their tests all read.
 
 **The screen's jobs:** "Say a message instead of typing it, and listen to a reply." and "Talk with a bot out loud, as on a phone call."
 
@@ -78,7 +78,11 @@ A call that does not start shows the reason where the word would be: the server'
 
 Talking over the bot: when the server says the person started speaking, the bot's voice stops in the same turn and the server is told how many milliseconds of the answer had been played. On a device that cancels no echo (a desktop), the microphone is ignored for 600 ms after the bot's voice starts. On Android the call is played as a conversation, not as media: the system then takes the bot's voice out of what the microphone hears, so the bot does not hear and answer itself. The voice goes to a headset where one is connected and to the loudspeaker otherwise, and the volume keys set the call volume while the call lasts.
 
-With a live model that hands its work over, the call surface is the same and the bot's work shows where it always does: the person's request and the bot's reply appear in the conversation behind the call as a run, with its tool cards and any approval. The voice says when the bot is waiting for an approval. There is no talking over such a model from the client: it stops by itself, and what was already sent plays out.
+With a live model that hands its work over, the call surface is the same and the bot's work shows where it always does: the person's request and the bot's reply appear in the conversation behind the call as a run, with its tool cards and any approval. The voice says when the bot is waiting for an approval, and summarizes completed inline cards when the run posts a card in the conversation. Direct live calls granted `conversation.show` can also post validated inline cards into the conversation alongside the spoken reply. There is no talking over a model that hands work over from the client: it stops by itself, and what was already sent plays out.
+
+A non-fatal failure from the speech provider during a call is shown on the call surface with a plain sentence (and the safe provider error code when unrecognized) and clears once the call carries on.
+
+When a live call starts, the server gives the speech model the newest visible messages from the conversation that fit within an 8,000-character budget (up to 20 messages, whole turns only, clipping a single newest message that alone fills the budget so it stays in context). If a live call still runs past the speech model's context limit, the call surface shows `The call ran past the speech model's context limit. Start a new call to go on.`
 
 ## The Voice page
 

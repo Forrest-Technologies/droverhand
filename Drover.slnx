@@ -1,0 +1,43 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Drover.Adapters.Anthropic/Drover.Adapters.Anthropic.csproj" />
+    <Project Path="src/Drover.Adapters.Bland/Drover.Adapters.Bland.csproj" />
+    <Project Path="src/Drover.Adapters.LiveAvatars/Drover.Adapters.LiveAvatars.csproj" />
+    <Project Path="src/Drover.Adapters.DataProtection/Drover.Adapters.DataProtection.csproj" />
+    <Project Path="src/Drover.Adapters.E2B/Drover.Adapters.E2B.csproj" />
+    <Project Path="src/Drover.Adapters.LocalFiles/Drover.Adapters.LocalFiles.csproj" />
+    <Project Path="src/Drover.Adapters.Mcp/Drover.Adapters.Mcp.csproj" />
+    <Project Path="src/Drover.Adapters.OpenAICompatible/Drover.Adapters.OpenAICompatible.csproj" />
+    <Project Path="src/Drover.Adapters.Honcho/Drover.Adapters.Honcho.csproj" />
+    <Project Path="src/Drover.Adapters.GitHub/Drover.Adapters.GitHub.csproj" />
+    <Project Path="src/Drover.Adapters.SearXng/Drover.Adapters.SearXng.csproj" />
+    <Project Path="src/Drover.Adapters.Gemini/Drover.Adapters.Gemini.csproj" />
+    <Project Path="src/Drover.Adapters.SystemOne/Drover.Adapters.SystemOne.csproj" />
+    <Project Path="src/Drover.Adapters.Venice/Drover.Adapters.Venice.csproj" />
+    <Project Path="src/Drover.Adapters.WebPush/Drover.Adapters.WebPush.csproj" />
+    <Project Path="src/Drover.Agents/Drover.Agents.csproj" />
+    <Project Path="src/Drover.Client/Drover.Client.csproj" />
+    <Project Path="src/Drover.Contracts/Drover.Contracts.csproj" />
+    <Project Path="src/Drover.Data/Drover.Data.csproj" />
+    <Project Path="src/Drover.Domain/Drover.Domain.csproj" />
+    <Project Path="src/Drover.Engine/Drover.Engine.csproj" />
+    <Project Path="src/Drover.Presentation/Drover.Presentation.csproj" />
+    <Project Path="src/Drover.Server/Drover.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Drover.Adapters.Conformance/Drover.Adapters.Conformance.csproj" />
+    <Project Path="tests/Drover.Adapters.Tests/Drover.Adapters.Tests.csproj" />
+    <Project Path="tests/Drover.Analyzers.Tests/Drover.Analyzers.Tests.csproj" />
+    <Project Path="tests/Drover.Client.Tests/Drover.Client.Tests.csproj" />
+    <Project Path="tests/Drover.Data.Tests/Drover.Data.Tests.csproj" />
+    <Project Path="tests/Drover.Domain.Tests/Drover.Domain.Tests.csproj" />
+    <Project Path="tests/Drover.Engine.Tests/Drover.Engine.Tests.csproj" />
+    <Project Path="tests/Drover.Native.UITests/Drover.Native.UITests.csproj" />
+    <Project Path="tests/Drover.Presentation.Tests/Drover.Presentation.Tests.csproj" />
+    <Project Path="tests/Drover.Server.Tests/Drover.Server.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Drover.Analyzers.CodeFixes/Drover.Analyzers.CodeFixes.csproj" />
+    <Project Path="tools/Drover.Analyzers/Drover.Analyzers.csproj" />
+  </Folder>
+</Solution>

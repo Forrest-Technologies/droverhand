@@ -23,7 +23,7 @@ from parts import look  # noqa: E402
 from themes import FIRST_BATCH, ROOT, load, modes  # noqa: E402
 
 TARGET = ROOT / "docs/design/themes/sample-sheet.html"
-FONTS = ROOT / "src/DroverHand.Native/Assets/Fonts"
+FONTS = ROOT / "src/Drover.Native/Assets/Fonts"
 FAMILY = {"inter": "Inter", "jetbrains-mono": "JetBrains Mono", "literata": "Literata",
           "atkinson-hyperlegible-next": "Atkinson Hyperlegible Next"}
 FACES = {
@@ -275,7 +275,7 @@ def page(fonts, target):
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>DroverHand themes: sample sheet</title>',
         f'<style>{"".join(faces)}{CSS}</style></head><body>',
         '<div class="sheet-head"><h1>DroverHand themes: sample sheet <span class="sample-label">Samples</span></h1>',
-        '<p>Every theme in both modes, drawn from its file in <code>src/DroverHand.Presentation/Theme/Themes</code>. '
+        '<p>Every theme in both modes, drawn from its file in <code>src/Drover.Presentation/Theme/Themes</code>. '
         'All names, messages and commands here are samples. This page is a drawing for approval, not the app; the '
         'app draws the same pieces natively once issue 422 applies the files. Live states are shown as one still frame.</p></div>',
     ]

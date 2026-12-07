@@ -1,4 +1,4 @@
-namespace DroverHand.Transport;
+namespace Drover.Transport;
 
 public sealed class NativeSession(ISecureStorage storage, TimeProvider time, ILogger<NativeSession> logger) : IDisposable
 {
@@ -177,7 +177,7 @@ public sealed class NativeSession(ISecureStorage storage, TimeProvider time, ILo
         }
     }
 
-    private static string Key(Uri origin) => $"droverhand.native.refresh:{origin.AbsoluteUri}";
+    private static string Key(Uri origin) => $"drover.native.refresh:{origin.AbsoluteUri}";
 
     private sealed record Access(string Token, DateTimeOffset ExpiresAt)
     {

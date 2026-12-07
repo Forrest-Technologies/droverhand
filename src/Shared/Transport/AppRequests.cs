@@ -1,4 +1,4 @@
-namespace DroverHand.Transport;
+namespace Drover.Transport;
 
 public sealed class AppRequests : DelegatingHandler
 {
@@ -6,7 +6,7 @@ public sealed class AppRequests : DelegatingHandler
 
     private const string AntiforgeryCookie = "XSRF-TOKEN";
 
-    private const string SessionCookie = "__Host-DroverHand.Session";
+    private const string SessionCookie = "__Host-Drover.Session";
 
     internal const string AntiforgeryHeader = "X-XSRF-TOKEN";
 
@@ -47,31 +47,31 @@ public sealed class AppRequests : DelegatingHandler
 
     #region Properties
 
-    internal static Uri Placeholder { get; } = new("https://droverhand.invalid/");
+    internal static Uri Placeholder { get; } = new("https://drover.invalid/");
 
     #endregion
 
     #region Public Methods
 
-    public async Task<bool> IsDroverHandServer(Uri origin, CancellationToken cancellationToken)
+    public async Task<bool> IsDroverServer(Uri origin, CancellationToken cancellationToken)
     {
         await IssueToken(origin, cancellationToken);
         return ReadCookie(origin) is { Length: > 0 };
     }
 
     /// <summary>
-    /// Asks whether a DroverHand server answers at <paramref name="origin"/>. A connection that could not be made, because
+    /// Asks whether a Drover server answers at <paramref name="origin"/>. A connection that could not be made, because
     /// it was refused or dropped, is tried again after each wait in the backoff, and every retry is logged. An answer
-    /// that is not from a DroverHand server is never retried. The caller's token bounds the whole wait, so a server that
+    /// that is not from a Drover server is never retried. The caller's token bounds the whole wait, so a server that
     /// never answers still fails, with the last refusal thrown.
     /// </summary>
-    public async Task<bool> IsDroverHandServer(Uri origin, ILogger logger, CancellationToken cancellationToken)
+    public async Task<bool> IsDroverServer(Uri origin, ILogger logger, CancellationToken cancellationToken)
     {
         for (var attempt = 0; ; attempt++)
         {
             try
             {
-                return await IsDroverHandServer(origin, cancellationToken);
+                return await IsDroverServer(origin, cancellationToken);
             }
             catch (HttpRequestException exception) when (attempt < backoff.Count && IsConnectionFailure(exception)
                 && !cancellationToken.IsCancellationRequested)

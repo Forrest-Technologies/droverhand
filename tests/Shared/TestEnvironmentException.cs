@@ -1,4 +1,4 @@
-namespace DroverHand.Tests.Common;
+namespace Drover.Tests.Common;
 
 /// <summary>
 /// A test cannot start because the machine has no browser or PostgreSQL for it. The message says what was tried and

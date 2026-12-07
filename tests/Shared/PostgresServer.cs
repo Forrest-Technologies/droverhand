@@ -1,7 +1,7 @@
-namespace DroverHand.Tests.Common;
+namespace Drover.Tests.Common;
 
 /// <summary>
-/// One real PostgreSQL for a test assembly. It uses the server named by <c>DROVERHAND_TEST_POSTGRES</c> (a superuser
+/// One real PostgreSQL for a test assembly. It uses the server named by <c>DROVER_TEST_POSTGRES</c> (a superuser
 /// connection string, see scripts/dev-postgres.sh) and starts a container when that is not set. It migrates one
 /// template database, and each test class copies that template into a database of its own. Role passwords are
 /// derived from the server (see <see cref="TestRolePasswords"/>), so assemblies launched together against one
@@ -18,9 +18,9 @@ public sealed class PostgresServer : IAsyncLifetime
 
     private readonly string privilegedPassword = NewPassword();
 
-    private readonly string privilegedRole = $"droverhand_test_superuser_{Guid.NewGuid():N}";
+    private readonly string privilegedRole = $"drover_test_superuser_{Guid.NewGuid():N}";
 
-    private readonly string templateName = $"droverhand_template_{Guid.NewGuid():N}";
+    private readonly string templateName = $"drover_template_{Guid.NewGuid():N}";
 
     // Roles belong to the server, so two bootstraps at once race on them. Databases are made one at a time.
     private readonly SemaphoreSlim creating = new(1, 1);
@@ -52,7 +52,7 @@ public sealed class PostgresServer : IAsyncLifetime
     #region Properties
 
     /// <summary>
-    /// The owner password this run gave <c>droverhand_owner</c>, for a test that runs the real one-off initialization
+    /// The owner password this run gave <c>drover_owner</c>, for a test that runs the real one-off initialization
     /// against these roles. Giving it the same value changes nothing.
     /// </summary>
     public string OwnerPassword => ownerPassword;
@@ -64,13 +64,13 @@ public sealed class PostgresServer : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         server = [with(await locator.Find(TestContext.Current.CancellationToken))];
-        ownerPassword = TestRolePasswords.For(server, "droverhand_owner");
-        appPassword = TestRolePasswords.For(server, "droverhand_app");
+        ownerPassword = TestRolePasswords.For(server, "drover_owner");
+        appPassword = TestRolePasswords.For(server, "drover_app");
 
         await CreateTemplateDatabase();
         await CreatePrivilegedRole();
         await DatabaseBootstrap.Run(ForDatabase(templateName).ConnectionString, ownerPassword, appPassword);
-        await DatabaseMigrator.Run(ForRole("droverhand_owner", ownerPassword, templateName).ConnectionString);
+        await DatabaseMigrator.Run(ForRole("drover_owner", ownerPassword, templateName).ConnectionString);
         NpgsqlConnection.ClearAllPools();
     }
 
@@ -93,7 +93,7 @@ public sealed class PostgresServer : IAsyncLifetime
     /// <summary>A migrated database of its own, with the roles granted. Disposing it drops it.</summary>
     public async Task<TestDatabase> CreateDatabase()
     {
-        var name = $"droverhand_test_{Guid.NewGuid():N}";
+        var name = $"drover_test_{Guid.NewGuid():N}";
         await creating.WaitAsync();
 
         try
@@ -108,7 +108,7 @@ public sealed class PostgresServer : IAsyncLifetime
             creating.Release();
         }
 
-        var app = ForRole("droverhand_app", appPassword, name);
+        var app = ForRole("drover_app", appPassword, name);
         app.Timeout = 10;
         var privileged = ForRole(privilegedRole, privilegedPassword, name);
         privileged.Timeout = 10;
@@ -231,7 +231,7 @@ public sealed class TestDatabase(
 
     public string AdminConnectionString { get; } = adminConnectionString;
 
-    /// <summary>The connection string of <c>droverhand_app</c>, the role every request and job uses.</summary>
+    /// <summary>The connection string of <c>drover_app</c>, the role every request and job uses.</summary>
     public string AppConnectionString { get; } = appConnectionString;
 
     /// <summary>A generated, password-authenticated superuser used only by role-policy tests.</summary>

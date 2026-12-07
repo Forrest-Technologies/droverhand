@@ -1,4 +1,4 @@
-namespace DroverHand.Transport;
+namespace Drover.Transport;
 
 /// <summary>
 /// Sends the antiforgery token the server expects on every request that changes something. The server keeps

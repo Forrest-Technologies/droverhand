@@ -22,7 +22,7 @@ It replaces every other screen until the app restarts or the person switches ser
 +--------------------------------------+
 ```
 
-An `EmptyState`-shaped screen on `EntryLayout`: `DroverHandMark`, heading, one sentence, one `Button` (`Primary`), one `Link`.
+An `EmptyState`-shaped screen on `EntryLayout`: `DroverMark`, heading, one sentence, one `Button` (`Primary`), one `Link`.
 
 | Platform | Primary button | It does |
 | --- | --- | --- |
@@ -143,7 +143,7 @@ Tokens only. The update screen and About use `text`, `text-2`, `bg-1`. The prima
 
 | Element | Default | Setting (stored name) | Location | Label |
 | --- | --- | --- | --- | --- |
-| The daily check for a newer version, and the notice it leads to | On | `droverhand-update-checks` (absent means on, `off` means off) | About DroverHand, under Version. The Settings screen (#600) keeps this switch in About | `Check for new versions` |
+| The daily check for a newer version, and the notice it leads to | On | `drover-update-checks` (absent means on, `off` means off) | About DroverHand, under Version. The Settings screen (#600) keeps this switch in About | `Check for new versions` |
 
 The update screen of section 1 is not optional: the server refuses the app.
 

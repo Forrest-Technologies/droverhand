@@ -106,7 +106,7 @@ At 360 px
 
 ### 2.3 Wrap
 
-- One choice per device for every block, kept as `droverhand.code.wrap` in `IDeviceSettings` (#595). Today's choice lasts only for the session.
+- One choice per device for every block, kept as `drover.code.wrap` in `IDeviceSettings` (#595). Today's choice lasts only for the session.
 - With nothing stored: lines wrap below 560 px, and from 560 px they follow the theme's `blocks.wrapByDefault` (#783).
 - A table and the hex view never wrap. A box always wraps.
 
@@ -206,7 +206,7 @@ One table drawing for a markdown table, a table a program printed, and a bot's t
 
 ### 2.13 Long values and long text
 
-- **One-line values a machine reads** (an id, a path, an address, a model's name, a handle, a hash) are cut in the middle with an ellipsis, keeping the start and the end: `src/DroverHand.Nat…/CodeBlock.cs`. Everything else that must stay on one line is cut at the end. The whole value is the tooltip and the accessible name. Where the value is one a person may paste elsewhere (an id, an address, a path), a long press or the context menu offers `Copy`.
+- **One-line values a machine reads** (an id, a path, an address, a model's name, a handle, a hash) are cut in the middle with an ellipsis, keeping the start and the end: `src/Drover.Nat…/CodeBlock.cs`. Everything else that must stay on one line is cut at the end. The whole value is the tooltip and the accessible name. Where the value is one a person may paste elsewhere (an id, an address, a path), a long press or the context menu offers `Copy`.
 - **Longer text in a panel or a card** (a routine's prompt, a delegated task, a memory note, a fact of an approval) shows its first 6 lines, then `Show all`. Open, it reads `Show less`. This replaces `Read the whole prompt`, which never closes today.
 - **Selectable.** Text a bot or a machine wrote can be selected and copied wherever it shows: a delegated task, memory notes, facts, a tool's reviewed words, bot text on a card.
 
@@ -243,7 +243,7 @@ Every block reads the `blocks` group of #783 and nothing else: surface, line, pa
 
 | Setting (stored name) | Location | Control and label | Default |
 | --- | --- | --- | --- |
-| `droverhand.code.wrap` | Not in Settings: the block's own `Wrap lines` button sets it | `Wrap lines` | Not stored: wrap below 560 px, the theme's `blocks.wrapByDefault` from 560 px |
+| `drover.code.wrap` | Not in Settings: the block's own `Wrap lines` button sets it | `Wrap lines` | Not stored: wrap below 560 px, the theme's `blocks.wrapByDefault` from 560 px |
 
 Nothing else is added. Collapse, folding and cutting are not extras: they are how content fits.
 
@@ -273,8 +273,8 @@ Nothing else is added. Collapse, folding and cutting are not extras: they are ho
 
 ## Acceptance checks
 
-- [ ] Every surface in the table of section 1 that shows machine text draws a `CodeBlock` once the content has ended (`tests/DroverHand.Presentation.Tests`, `NativeInterfaceRuleTests.Finished_machine_text_is_drawn_in_a_code_block`).
-- [ ] A finished block longer than the theme's visible lines collapses and never scrolls up and down inside the page (`tests/DroverHand.Native.UITests`, `PrettyDisplayChecks.A_long_block_collapses_and_opens_at_360`).
+- [ ] Every surface in the table of section 1 that shows machine text draws a `CodeBlock` once the content has ended (`tests/Drover.Presentation.Tests`, `NativeInterfaceRuleTests.Finished_machine_text_is_drawn_in_a_code_block`).
+- [ ] A finished block longer than the theme's visible lines collapses and never scrolls up and down inside the page (`tests/Drover.Native.UITests`, `PrettyDisplayChecks.A_long_block_collapses_and_opens_at_360`).
 - [ ] A saved file's name never holds text from the content (`CodeSaveNameTests.Uses_safe_language_extension_and_never_includes_reply_text`).
 - [ ] Terminal escapes never reach the screen or the clipboard (`TerminalTextTests.Escapes_are_removed_and_a_carriage_return_keeps_the_last_state`).
 - [ ] A command is drawn whole, every line, in every place it shows (`CommandTextTests.A_multi_line_command_is_kept_whole`).

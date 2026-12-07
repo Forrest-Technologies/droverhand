@@ -1,5 +1,5 @@
-// Caches the app shell so DroverHand's files load without waiting on the network and it still opens offline.
-// The worker answers only GET requests for DroverHand's own files and pages. Everything else goes to the network as if
+// Caches the app shell so Drover's files load without waiting on the network and it still opens offline.
+// The worker answers only GET requests for Drover's own files and pages. Everything else goes to the network as if
 // there were no worker: the server's API and sign-in callbacks, anything that is not a GET, and every request to
 // another host. A request
 // the worker answered itself would be held to the worker's own content security policy, so the worker never answers
@@ -8,7 +8,7 @@ self.importScripts("./service-worker-assets.js", "./push-worker.js");
 
 // Every shell this origin stored before is this worker's to remove once its own is stored: an older build's, and the
 // one the client stored while it was served under /native/ (until 2026-11-20).
-const cacheNamePrefix = "droverhand-shell-";
+const cacheNamePrefix = "drover-shell-";
 const cacheName = `${cacheNamePrefix}${self.assetsManifest.version}`;
 const shellFiles = [/\.dll$/, /\.pdb$/, /\.wasm$/, /\.html$/, /\.js$/, /\.json$/, /\.css$/, /\.woff2$/, /\.ttf$/, /\.manifest$/, /\.png$/, /\.svg$/, /\.webmanifest$/, /\.dat$/, /\.blat$/];
 // The color emoji font is large and nothing draws it yet. It ships with the build but is fetched only when a glyph
@@ -19,7 +19,7 @@ const neverCached = [/^service-worker\.js$/, /NotoColorEmoji-Regular\.ttf$/];
 const serverPaths = ["/api/", "/health/", "/openapi/", "/oauth/", "/native/"];
 
 // A new build takes over as soon as its shell is stored, without waiting for every open tab to close: a person
-// who leaves DroverHand open would otherwise keep running the old build for as long as any tab lives. The page
+// who leaves Drover open would otherwise keep running the old build for as long as any tab lives. The page
 // reloads itself when the worker changes (boot.js), so it never runs old code against the new shell.
 self.addEventListener("install", event => event.waitUntil(cacheShell().then(() => self.skipWaiting())));
 self.addEventListener("activate", event => event.waitUntil(dropOldShells().then(() => self.clients.claim())));
@@ -45,7 +45,7 @@ async function dropOldShells() {
         .map(name => caches.delete(name)));
 }
 
-// Only DroverHand's own files and pages. Not answering leaves the request to the browser, exactly as without a worker.
+// Only Drover's own files and pages. Not answering leaves the request to the browser, exactly as without a worker.
 function answersFor(request) {
     const url = new URL(request.url);
     return request.method === "GET"
@@ -64,7 +64,7 @@ async function answer(request) {
     }
 }
 
-// A page load: a navigation, or a GET for HTML at an address with no extension. DroverHand's own files all have an
+// A page load: a navigation, or a GET for HTML at an address with no extension. Drover's own files all have an
 // extension; a page address has none. The second kind was seen on a live server: a GET for a page address that was
 // not a navigation failed in the worker with a cache miss, where the stored shell should have answered.
 function isPage(request) {

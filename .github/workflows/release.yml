@@ -82,20 +82,20 @@ jobs:
           global-json-file: global.json
       - name: Restore, build, format and test
         run: |
-          dotnet restore DroverHand.slnx
-          dotnet build DroverHand.slnx --no-restore -c Release -warnaserror
-          dotnet format DroverHand.slnx --no-restore --verify-no-changes
-          dotnet test --solution DroverHand.slnx --no-build -c Release
+          dotnet restore Drover.slnx
+          dotnet build Drover.slnx --no-restore -c Release -warnaserror
+          dotnet format Drover.slnx --no-restore --verify-no-changes
+          dotnet test --solution Drover.slnx --no-build -c Release
       - name: Build source artifacts
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
         run: |
           mkdir -p artifacts/source artifacts/sbom
           dotnet tool restore
-          dotnet tool run dotnet-CycloneDX DroverHand.slnx --output artifacts/sbom --filename "droverhand-v$VERSION.cdx.json" --json
-          git archive --format=tar.gz --prefix="droverhand-v$VERSION/" -o "artifacts/source/droverhand-v$VERSION.tar.gz" "$GITHUB_SHA"
+          dotnet tool run dotnet-CycloneDX Drover.slnx --output artifacts/sbom --filename "drover-v$VERSION.cdx.json" --json
+          git archive --format=tar.gz --prefix="drover-v$VERSION/" -o "artifacts/source/drover-v$VERSION.tar.gz" "$GITHUB_SHA"
           cd artifacts/source
-          sha256sum "droverhand-v$VERSION.tar.gz" > "droverhand-v$VERSION.tar.gz.sha256"
+          sha256sum "drover-v$VERSION.tar.gz" > "drover-v$VERSION.tar.gz.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-source
@@ -122,7 +122,7 @@ jobs:
       - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-path: artifacts/source/*.tar.gz
-          sbom-path: artifacts/sbom/droverhand-v${{ needs.metadata.outputs.version }}.cdx.json
+          sbom-path: artifacts/sbom/drover-v${{ needs.metadata.outputs.version }}.cdx.json
 
   linux-build:
     name: Build unsigned Linux package
@@ -143,15 +143,15 @@ jobs:
           VERSION: ${{ needs.metadata.outputs.version }}
           UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}
         run: |
-          dotnet publish src/DroverHand.Native -f net11.0-desktop -c Release -warnaserror \
-            -p:DroverHandNativeTargetFrameworks=net11.0-desktop -r linux-x64 --self-contained true \
-            "-p:DroverHandReleaseVersion=$VERSION" "-p:DroverHandUpdatePublicKey=$UPDATE_PUBLIC_KEY" -o artifacts/publish
+          dotnet publish src/Drover.Native -f net11.0-desktop -c Release -warnaserror \
+            -p:DroverNativeTargetFrameworks=net11.0-desktop -r linux-x64 --self-contained true \
+            "-p:DroverReleaseVersion=$VERSION" "-p:DroverUpdatePublicKey=$UPDATE_PUBLIC_KEY" -o artifacts/publish
       - name: Build and inspect deb
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
         run: |
           scripts/package-desktop-linux.sh artifacts/publish artifacts/package "$VERSION"
-          dpkg-deb --contents artifacts/package/*.deb | grep -F './opt/droverhand/DroverHand.Native'
+          dpkg-deb --contents artifacts/package/*.deb | grep -F './opt/drover/Drover.Native'
           dpkg-deb --field artifacts/package/*.deb Package Version Architecture
           cd artifacts/package
           sha256sum ./*.deb > "$(basename ./*.deb).sha256"
@@ -199,9 +199,9 @@ jobs:
           VERSION: ${{ needs.metadata.outputs.version }}
           UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}
         run: >-
-          dotnet publish src/DroverHand.Native -f net11.0-desktop -c Release -warnaserror
-          -p:DroverHandNativeTargetFrameworks=net11.0-desktop -r win-x64 --self-contained true
-          "-p:DroverHandReleaseVersion=$env:VERSION" "-p:DroverHandUpdatePublicKey=$env:UPDATE_PUBLIC_KEY"
+          dotnet publish src/Drover.Native -f net11.0-desktop -c Release -warnaserror
+          -p:DroverNativeTargetFrameworks=net11.0-desktop -r win-x64 --self-contained true
+          "-p:DroverReleaseVersion=$env:VERSION" "-p:DroverUpdatePublicKey=$env:UPDATE_PUBLIC_KEY"
           -o artifacts/publish
       - name: Build and inspect MSIX
         env:
@@ -258,9 +258,9 @@ jobs:
           UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}
         run: |
           [[ "$(uname -m)" == arm64 ]] && rid=osx-arm64 || rid=osx-x64
-          dotnet publish src/DroverHand.Native -f net11.0-desktop -c Release -warnaserror \
-            -p:DroverHandNativeTargetFrameworks=net11.0-desktop -r "$rid" --self-contained true \
-            "-p:DroverHandReleaseVersion=$VERSION" "-p:DroverHandUpdatePublicKey=$UPDATE_PUBLIC_KEY" -o artifacts/publish
+          dotnet publish src/Drover.Native -f net11.0-desktop -c Release -warnaserror \
+            -p:DroverNativeTargetFrameworks=net11.0-desktop -r "$rid" --self-contained true \
+            "-p:DroverReleaseVersion=$VERSION" "-p:DroverUpdatePublicKey=$UPDATE_PUBLIC_KEY" -o artifacts/publish
       - name: Build and inspect DMG
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
@@ -333,7 +333,7 @@ jobs:
             exit 1
           else
             umask 077
-            home="$RUNNER_TEMP/droverhand-gnupg"
+            home="$RUNNER_TEMP/drover-gnupg"
             mkdir -m 700 "$home"
             cleanup() { rm -rf "$home"; }
             trap cleanup EXIT
@@ -390,7 +390,7 @@ jobs:
               exit 0
           }
           if ($set -ne 2) { throw "Windows signing secrets are incomplete." }
-          $certificate = Join-Path $env:RUNNER_TEMP "droverhand-signing.pfx"
+          $certificate = Join-Path $env:RUNNER_TEMP "drover-signing.pfx"
           $thumbprint = $null
           $store = $null
           try {
@@ -487,8 +487,8 @@ jobs:
             exit 1
           fi
           umask 077
-          keychain="$RUNNER_TEMP/droverhand-signing.keychain-db"
-          certificate="$RUNNER_TEMP/droverhand-signing.p12"
+          keychain="$RUNNER_TEMP/drover-signing.keychain-db"
+          certificate="$RUNNER_TEMP/drover-signing.p12"
           notary_key="$RUNNER_TEMP/AuthKey.p8"
           cleanup() {
             security delete-keychain "$keychain" >/dev/null 2>&1 || true

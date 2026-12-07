@@ -2,7 +2,7 @@
 
 - Status: Proposed in its pull request
 - Date: 2026-11-27
-- Source: [#526](https://github.com/Forrest-Technologies/drover/issues/526), [#1065](https://github.com/Forrest-Technologies/drover/pull/1065), [GitHub OAuth setup](https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup/github-oauth)
+- Source: [#526](https://github.com/Forrest-Technologies/droverhand/issues/526), [#1065](https://github.com/Forrest-Technologies/droverhand/pull/1065), [GitHub OAuth setup](https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup/github-oauth)
 
 ## Context
 

@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!--
+      The agent framework proofs use the same experimental framework APIs as Drover.Agents, allowed by the owner's
+      decision to use the framework fully (docs/architecture/14-agent-framework.md, 05-dependencies.md).
+    -->
+    <NoWarn>$(NoWarn);MAAI001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="AwesomeAssertions" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Drover.Adapters.Anthropic\Drover.Adapters.Anthropic.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.OpenAICompatible\Drover.Adapters.OpenAICompatible.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.Gemini\Drover.Adapters.Gemini.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.Venice\Drover.Adapters.Venice.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.Mcp\Drover.Adapters.Mcp.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.DataProtection\Drover.Adapters.DataProtection.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.E2B\Drover.Adapters.E2B.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.LocalFiles\Drover.Adapters.LocalFiles.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.WebPush\Drover.Adapters.WebPush.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.Honcho\Drover.Adapters.Honcho.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.GitHub\Drover.Adapters.GitHub.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.SearXng\Drover.Adapters.SearXng.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.Bland\Drover.Adapters.Bland.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.SystemOne\Drover.Adapters.SystemOne.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Adapters.LiveAvatars\Drover.Adapters.LiveAvatars.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Data\Drover.Data.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Agents\Drover.Agents.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Domain\Drover.Domain.csproj" />
+    <ProjectReference Include="..\Drover.Adapters.Conformance\Drover.Adapters.Conformance.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Fixtures\**\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\Shared\PostgresServer.cs" Link="Shared\PostgresServer.cs" />
+    <Compile Include="..\Shared\TestRolePasswords.cs" Link="Shared\TestRolePasswords.cs" />
+    <Compile Include="..\Shared\PostgresAttempt.cs" Link="Shared\PostgresAttempt.cs" />
+    <Compile Include="..\Shared\PostgresLocator.cs" Link="Shared\PostgresLocator.cs" />
+    <Compile Include="..\Shared\TestEnvironmentException.cs" Link="Shared\TestEnvironmentException.cs" />
+    <Compile Include="..\Shared\SdkToolServer.cs" Link="Shared\SdkToolServer.cs" />
+    <Compile Include="..\Shared\SignInDesk.cs" Link="Shared\SignInDesk.cs" />
+    <Compile Include="..\Shared\FakeModelSignIn.cs" Link="Shared\FakeModelSignIn.cs" />
+    <Compile Include="..\Shared\FakeMemoryProvider.cs" Link="Shared\FakeMemoryProvider.cs" />
+  </ItemGroup>
+
+</Project>

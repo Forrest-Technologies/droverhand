@@ -1,0 +1,16 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from the chat completions format Poe documents for an external app (https://creator.poe.com/docs/external-applications/sign-in-with-poe, read 2026-12-01). The model id is made up. No real server produced this.",
+  "exchanges": [
+    {
+      "method": "*",
+      "path": "*",
+      "status": 500,
+      "body": {
+        "error": {
+          "message": "The server had an error"
+        }
+      }
+    }
+  ]
+}

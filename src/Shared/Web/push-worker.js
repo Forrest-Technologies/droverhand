@@ -28,7 +28,7 @@ const refused = Symbol("refused");
 
 // A wake that is for someone else, or a browser subscription that is not the signed-in person's, shows nothing: no
 // notification is made, so nothing of the last person's activity appears for the next. Every other push that cannot
-// be described shows only that DroverHand has something, so the browser does not show a notice of its own. A browser may
+// be described shows only that Drover has something, so the browser does not show a notice of its own. A browser may
 // still make a notice of its own when a page shows none; it names no bot and no thread.
 async function showWakeUp(wakeUp) {
     const text = wakeUp === null ? null : await fetchText(wakeUp);
@@ -113,7 +113,7 @@ function conversationAddress(text) {
     return text.isMain ? `${pushHome}talk/${text.botId}` : `${pushHome}talk/${text.botId}/side/${text.threadId}`;
 }
 
-// An open DroverHand window goes to the conversation; with none open, a new one opens there.
+// An open Drover window goes to the conversation; with none open, a new one opens there.
 async function openConversation(data) {
     const url = new URL(data?.url ?? pushHome, self.location.origin);
 

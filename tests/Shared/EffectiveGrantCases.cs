@@ -1,4 +1,4 @@
-namespace DroverHand.Tests.Common;
+namespace Drover.Tests.Common;
 
 /// <summary>One line of <c>effective-grants.cases</c>. See that file for the format.</summary>
 public sealed record GrantCase(string Name, IReadOnlyList<string> Path, string Expected, bool OwnClosureRow = true)
@@ -6,18 +6,18 @@ public sealed record GrantCase(string Name, IReadOnlyList<string> Path, string E
     #region Public Methods
 
     /// <summary>The grants along the path as the rule takes them, the bot first. A missing grant is null.</summary>
-    public IReadOnlyList<DroverHand.Domain.Permissions.GrantEntry?> Entries() => [.. Path.Select(ParseEntry)];
+    public IReadOnlyList<Drover.Domain.Permissions.GrantEntry?> Entries() => [.. Path.Select(ParseEntry)];
 
-    public DroverHand.Contracts.Permissions.GrantEffect? ExpectedEffect() => ParseEffect(Expected);
+    public Drover.Contracts.Permissions.GrantEffect? ExpectedEffect() => ParseEffect(Expected);
 
-    public static DroverHand.Contracts.Permissions.GrantEffect? ParseEffect(string text) =>
-        text == "none" ? null : Enum.Parse<DroverHand.Contracts.Permissions.GrantEffect>(text, ignoreCase: true);
+    public static Drover.Contracts.Permissions.GrantEffect? ParseEffect(string text) =>
+        text == "none" ? null : Enum.Parse<Drover.Contracts.Permissions.GrantEffect>(text, ignoreCase: true);
 
     #endregion
 
     #region Private Methods
 
-    private static DroverHand.Domain.Permissions.GrantEntry? ParseEntry(string token)
+    private static Drover.Domain.Permissions.GrantEntry? ParseEntry(string token)
     {
         if (token == "none")
         {
@@ -26,9 +26,9 @@ public sealed record GrantCase(string Name, IReadOnlyList<string> Path, string E
 
         var parts = token.Split(':');
         var review = parts.Length > 1 && parts[1] == "review"
-            ? DroverHand.Contracts.Permissions.ReviewState.NeedsReview
-            : DroverHand.Contracts.Permissions.ReviewState.Current;
-        return new DroverHand.Domain.Permissions.GrantEntry(ParseEffect(parts[0])!.Value, review);
+            ? Drover.Contracts.Permissions.ReviewState.NeedsReview
+            : Drover.Contracts.Permissions.ReviewState.Current;
+        return new Drover.Domain.Permissions.GrantEntry(ParseEffect(parts[0])!.Value, review);
     }
 
     #endregion

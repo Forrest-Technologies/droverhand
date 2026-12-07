@@ -1,4 +1,4 @@
-namespace DroverHand.App.Platforms.Android;
+namespace Drover.App.Platforms.Android;
 
 public sealed class AndroidPushRegistration(
     ServerAddress server,
@@ -8,7 +8,7 @@ public sealed class AndroidPushRegistration(
 {
     #region Private Fields
 
-    private const string PermissionAsked = "droverhand.push.permission-asked";
+    private const string PermissionAsked = "drover.push.permission-asked";
 
     // A receiver can start before the activity creates its own services.
     private static readonly SemaphoreSlim gate = new(1);
@@ -175,7 +175,7 @@ public sealed class AndroidPushRegistration(
         }
 
         await using var scope = scopes.CreateAsyncScope();
-        var api = scope.ServiceProvider.GetRequiredService<DroverHandApi>();
+        var api = scope.ServiceProvider.GetRequiredService<DroverApi>();
         if (await api.GetSession(cancellationToken) is not { } user)
         {
             return null;
@@ -326,7 +326,7 @@ public sealed class AndroidPushRegistration(
         try
         {
             await using var scope = scopes.CreateAsyncScope();
-            var api = scope.ServiceProvider.GetRequiredService<DroverHandApi>();
+            var api = scope.ServiceProvider.GetRequiredService<DroverApi>();
             var made = await OwnerBoundWrite.Run(
                 () => server.Current,
                 origin,
@@ -357,7 +357,7 @@ public sealed class AndroidPushRegistration(
 
             return reported;
         }
-        catch (Exception exception) when (exception is HttpRequestException or DroverHandApiException or OperationCanceledException)
+        catch (Exception exception) when (exception is HttpRequestException or DroverApiException or OperationCanceledException)
         {
             logger.LogWarning("DroverHand could not tell the server the notification address changed; it will try again");
             return saved;
@@ -372,7 +372,7 @@ public sealed class AndroidPushRegistration(
         try
         {
             await using var scope = scopes.CreateAsyncScope();
-            var api = scope.ServiceProvider.GetRequiredService<DroverHandApi>();
+            var api = scope.ServiceProvider.GetRequiredService<DroverApi>();
             foreach (var address in addresses.OfType<string>().Distinct())
             {
                 // Each removal is checked on its own, so one made after the person signed out is not made at all.
@@ -385,7 +385,7 @@ public sealed class AndroidPushRegistration(
                     () => Task.CompletedTask);
             }
         }
-        catch (Exception exception) when (exception is HttpRequestException or DroverHandApiException or OperationCanceledException)
+        catch (Exception exception) when (exception is HttpRequestException or DroverApiException or OperationCanceledException)
         {
             logger.LogWarning("DroverHand could not tell the server that this device stopped receiving notifications");
         }
@@ -404,7 +404,7 @@ public sealed class AndroidPushRegistration(
         }
     }
 
-    private static string Key(Uri origin) => $"droverhand.push.subscription:{origin.AbsoluteUri}";
+    private static string Key(Uri origin) => $"drover.push.subscription:{origin.AbsoluteUri}";
 
     private static async Task<bool> AllowNotifications()
     {

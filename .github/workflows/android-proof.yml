@@ -65,10 +65,10 @@ jobs:
       # same app with the check hooks in it, which trust the one certificate of the run (see "Screen checks").
       - name: Build the app made for the checks
         run: |
-          dotnet build src/DroverHand.Native -f net11.0-android -p:DroverHandNativeTargetFrameworks=net11.0-android -c Release \
-            -p:DroverHandUiChecks=true -p:ApplicationDisplayVersion=checks -warnaserror -o "$RUNNER_TEMP/proof-app"
+          dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -c Release \
+            -p:DroverUiChecks=true -p:ApplicationDisplayVersion=checks -warnaserror -o "$RUNNER_TEMP/proof-app"
       - name: Build the harness
-        run: dotnet build tests/DroverHand.Native.UITests -c Release -warnaserror
+        run: dotnet build tests/Drover.Native.UITests -c Release -warnaserror
       - name: Start an emulator and run the proof
         timeout-minutes: 30
         run: |
@@ -77,8 +77,8 @@ jobs:
           mkdir -p "$artifacts"
           sudo chmod a+rw /dev/kvm
           sdkmanager 'emulator' 'system-images;android-35;default;x86_64'
-          printf 'no\n' | avdmanager create avd -n droverhand-proof -d pixel_5 -k 'system-images;android-35;default;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd droverhand-proof -no-window -no-audio \
+          printf 'no\n' | avdmanager create avd -n drover-proof -d pixel_5 -k 'system-images;android-35;default;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd drover-proof -no-window -no-audio \
             -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$artifacts/emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT
 
@@ -110,7 +110,7 @@ jobs:
             exit 1
           fi
           set +e
-          DROVERHAND_ANDROID_SERIAL="$serial" dotnet run --project tests/DroverHand.Native.UITests -c Release --no-build -- \
+          DROVER_ANDROID_SERIAL="$serial" dotnet run --project tests/Drover.Native.UITests -c Release --no-build -- \
             android-proof "$artifacts" 2>&1 | tee "$artifacts/harness-and-server.log"
           proof=${PIPESTATUS[0]}
           set -e

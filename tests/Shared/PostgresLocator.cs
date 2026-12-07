@@ -1,4 +1,4 @@
-namespace DroverHand.Tests.Common;
+namespace Drover.Tests.Common;
 
 /// <summary>
 /// Finds one PostgreSQL for a test assembly, and says in one sentence what went wrong when it cannot. Environment
@@ -37,7 +37,7 @@ public sealed class PostgresLocator(
 
     /// <summary>The locator the assembly fixtures use: the same attempt for the whole process.</summary>
     public static PostgresLocator Shared(Func<CancellationToken, Task<string>> start) =>
-        new(() => Environment.GetEnvironmentVariable("DROVERHAND_TEST_POSTGRES"), start, SharedAttempt);
+        new(() => Environment.GetEnvironmentVariable("DROVER_TEST_POSTGRES"), start, SharedAttempt);
 
     public Task<string> Find(CancellationToken cancellationToken) =>
         attempt is not null
@@ -74,7 +74,7 @@ public sealed class PostgresLocator(
         {
             throw new TestEnvironmentException(
                 $"""
-                No PostgreSQL for the tests. DROVERHAND_TEST_POSTGRES is not set, so a container of postgres:16-alpine was tried through Docker and did not start ({failed.GetType().Name}). Fix one of: start Docker and run again; or run `eval "$(scripts/dev-postgres.sh start)"` and run again.
+                No PostgreSQL for the tests. DROVER_TEST_POSTGRES is not set, so a container of postgres:16-alpine was tried through Docker and did not start ({failed.GetType().Name}). Fix one of: start Docker and run again; or run `eval "$(scripts/dev-postgres.sh start)"` and run again.
                 """,
                 failed);
         }
@@ -91,7 +91,7 @@ public sealed class PostgresLocator(
         catch (Exception failed)
         {
             throw new TestEnvironmentException(
-                $"DROVERHAND_TEST_POSTGRES could not be read: {failed.GetType().Name}. Correct the variable.",
+                $"DROVER_TEST_POSTGRES could not be read: {failed.GetType().Name}. Correct the variable.",
                 failed);
         }
 
@@ -149,7 +149,7 @@ public sealed class PostgresLocator(
         var attempts = attemptNumber == 1 ? "1 attempt" : $"{attemptNumber} attempts";
         return new TestEnvironmentException(
             $"""
-            DROVERHAND_TEST_POSTGRES names {parsed.Host}:{parsed.Port} as {parsed.Username}, and the connection check failed after {attempts}: {failed.GetType().Name}. Start it with `eval "$(scripts/dev-postgres.sh start)"` or correct the variable. The value is not shown here because it may hold a password.
+            DROVER_TEST_POSTGRES names {parsed.Host}:{parsed.Port} as {parsed.Username}, and the connection check failed after {attempts}: {failed.GetType().Name}. Start it with `eval "$(scripts/dev-postgres.sh start)"` or correct the variable. The value is not shown here because it may hold a password.
             """,
             failed);
     }

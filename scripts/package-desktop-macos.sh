@@ -22,8 +22,8 @@ if [[ -n "$preview_revision" ]] && (( revision > 99998 )); then
 fi
 short_version="$major.$minor.$patch"
 bundle_version="$major.$minor.$((patch * 100000 + revision))"
-if [[ ! -x "$publish_dir/DroverHand.Native" ]]; then
-  echo "the publish directory does not contain the DroverHand.Native executable" >&2
+if [[ ! -x "$publish_dir/Drover.Native" ]]; then
+  echo "the publish directory does not contain the Drover.Native executable" >&2
   exit 1
 fi
 
@@ -33,13 +33,13 @@ case "$(uname -m)" in
   *) echo "unsupported macOS architecture" >&2; exit 1 ;;
 esac
 
-temp=$(mktemp -d "${TMPDIR:-/tmp}/droverhand-macos-package.XXXXXX")
+temp=$(mktemp -d "${TMPDIR:-/tmp}/drover-macos-package.XXXXXX")
 trap 'rm -r "$temp"' EXIT
-app="$temp/DroverHand.app"
+app="$temp/Drover.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -R "$publish_dir"/. "$app/Contents/MacOS/"
-chmod 0755 "$app/Contents/MacOS/DroverHand.Native"
-install -m 0644 src/Shared/Web/icon-512.png "$app/Contents/Resources/droverhand.png"
+chmod 0755 "$app/Contents/MacOS/Drover.Native"
+install -m 0644 src/Shared/Web/icon-512.png "$app/Contents/Resources/drover.png"
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -47,9 +47,9 @@ cat > "$app/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>CFBundleDisplayName</key><string>DroverHand</string>
-  <key>CFBundleExecutable</key><string>DroverHand.Native</string>
-  <key>CFBundleIconFile</key><string>droverhand.png</string>
-  <key>CFBundleIdentifier</key><string>com.forresttechnologies.droverhand.client</string>
+  <key>CFBundleExecutable</key><string>Drover.Native</string>
+  <key>CFBundleIconFile</key><string>drover.png</string>
+  <key>CFBundleIdentifier</key><string>com.forresttechnologies.drover.client</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>DroverHand</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -76,7 +76,7 @@ if [[ -n "$signing_identity" ]]; then
 EOF
 
   while IFS= read -r -d '' file; do
-    if [[ "$file" != "$app/Contents/MacOS/DroverHand.Native" ]] && file -b "$file" | grep -q 'Mach-O'; then
+    if [[ "$file" != "$app/Contents/MacOS/Drover.Native" ]] && file -b "$file" | grep -q 'Mach-O'; then
       codesign --force --options runtime --timestamp --sign "$signing_identity" "$file"
     fi
   done < <(find "$app/Contents/MacOS" -type f -print0)
@@ -87,6 +87,6 @@ EOF
 fi
 
 mkdir -p "$output_dir"
-dmg="$output_dir/droverhand-macos-$architecture-$version-$status.dmg"
+dmg="$output_dir/drover-macos-$architecture-$version-$status.dmg"
 hdiutil create -quiet -volname DroverHand -srcfolder "$app" -ov -format UDZO "$dmg"
 printf '%s\n' "$dmg"

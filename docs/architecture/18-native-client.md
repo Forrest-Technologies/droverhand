@@ -2,30 +2,34 @@
 
 One codebase that draws DroverHand's interface natively on the web, on Android, and on desktop. It replaced the Razor component library and its two hosts. The decision is [ADR 0015](../adr/0015-one-native-client.md). This section is the working manual: a person or an agent changing a screen should need nothing else.
 
-The Blazor web client (`DroverHand.Ui`, `DroverHand.Web`) and the MAUI Android shell (`DroverHand.App`) were retired on 2026-11-20 by the owner's decision, ahead of the verification the retirement gate below asked for. That verification stays open against this client. The server serves this client's browser build at `/`. What the retired projects still had that this client, the server, or the shared folders needed was moved, not deleted: the tests of shared and framework-free code and the recorded event logs to `tests/DroverHand.Presentation.Tests`, the design tokens' specification to `Theme/tokens.css`, and the shared browser, transport, and Android files stay in `src/Shared`.
+The Blazor web client (`Drover.Ui`, `Drover.Web`) and the MAUI Android shell (`Drover.App`) were retired on 2026-11-20 by the owner's decision, ahead of the verification the retirement gate below asked for. That verification stays open against this client. The server serves this client's browser build at `/`. What the retired projects still had that this client, the server, or the shared folders needed was moved, not deleted: the tests of shared and framework-free code and the recorded event logs to `tests/Drover.Presentation.Tests`, the design tokens' specification to `Theme/tokens.css`, and the shared browser, transport, and Android files stay in `src/Shared`.
 
 ## What it is
 
-- `src/DroverHand.Native` is one Uno Platform project (Uno.Sdk 7.0.22, Apache-2.0). Only the open source platform is used. The design tools and the app inspection server that the SDK offers in development builds are switched off in the project file (`UnoDisableHotDesign`, `UnoDisableMCPSupport`).
+- `src/Drover.Native` is one Uno Platform project (Uno.Sdk 7.0.22, Apache-2.0). Only the open source platform is used. The design tools and the app inspection server that the SDK offers in development builds are switched off in the project file (`UnoDisableHotDesign`, `UnoDisableMCPSupport`).
 - Every target is drawn by the Skia renderer, so one set of controls looks the same everywhere. Nothing is an HTML element: in a browser the app is a canvas, with a hidden tree of elements beside it for assistive technology.
-- The interface logic that does not depend on a UI framework lives in `src/DroverHand.Presentation`, a plain class library. Words, drafts, tool cards, timelines, bot looks, icon shapes, the markdown node model, session state, and the toast service moved there unchanged from the web client, under the `DroverHand.Ui.*` namespaces they always had. View models and the router are new code there, under `DroverHand.Presentation.*`.
+- The interface logic that does not depend on a UI framework lives in `src/Drover.Presentation`, a plain class library. Words, drafts, tool cards, timelines, bot looks, icon shapes, the markdown node model, session state, and the toast service moved there unchanged from the web client, under the `Drover.Ui.*` namespaces they always had. View models and the router are new code there, under `Drover.Presentation.*`.
 
 ## Projects
 
 | Project | Kind | Holds |
 | --- | --- | --- |
-| `src/DroverHand.Presentation` | `net11.0` library, in `DroverHand.slnx` | The moved framework-free code (`DroverHand.Ui.*`), view models (`DroverHand.Presentation.ViewModels`), the router (`DroverHand.Presentation.Routing`), the readers for drawings kept as data (`DroverHand.Presentation.Drawing`), `IDeviceSettings` |
-| `src/DroverHand.Native` | Uno single project, in `DroverHand.Native.slnx` | The app: tokens, controls, layouts, shell, pages, platform code |
+| `src/Drover.Presentation` | `net11.0` library, in `Drover.slnx` | The moved framework-free code (`Drover.Ui.*`), view models (`Drover.Presentation.ViewModels`), the router (`Drover.Presentation.Routing`), the readers for drawings kept as data (`Drover.Presentation.Drawing`), `IDeviceSettings` |
+| `src/Drover.Native` | Uno single project, in `Drover.Native.slnx` | The app: tokens, controls, layouts, shell, pages, platform code |
 | `src/Shared/Transport` | Source files, linked | `AntiforgeryHandler` (compiled into the browser build); `AppRequests`, `NativeSession`, `NativeSessionTokens`, `ServerAddress` (compiled into the device builds) |
 | `src/Shared/Web` | Browser files, linked | `boot.js`, `cookies.js`, `push.js`, `push-worker.js`, `voice.js`, `voice-worklet.js`, `service-worker.published.js`, the icons: copied into the browser build, which the server serves at the root |
 | `src/Shared/Android` | Source files, linked | UnifiedPush registration, transport, receivers and delivery service, notifications, shares in (`AndroidShares`), files out (`AndroidFileDelivery`, `DocumentDestination`), and `IncomingIntents`, written for the retired Android shell; compiled into the Android build |
-| `tests/DroverHand.Presentation.Tests` | xunit, in `DroverHand.slnx` | Router, view models, wording, token parity and contrast, the interface rules for native source, and the shared web files (service worker, the retiring `/native/` worker, the HTML preview) in a real Chromium |
+| `tests/Drover.Presentation.Tests` | xunit, in `Drover.slnx` | Router, view models, wording, token parity and contrast, the interface rules for native source, and the shared web files (service worker, the retiring `/native/` worker, the HTML preview) in a real Chromium |
 
-`DroverHand.Native` has its own solution file because it needs workloads the main solution's build does not have (`wasm-tools`, Android). The [Android preview workflow](../android-preview.md) builds and signs the Uno Android head on protected preview tags.
+`Drover.Native` has its own solution file because it needs workloads the main solution's build does not have (`wasm-tools`, Android). The [Android preview workflow](../android-preview.md) builds and signs the Uno Android head on protected preview tags.
+
+The Android host selects OpenGL ES while the Vulkan rotation bug is outstanding. On model `CPH2749`, it selects
+software rasterization. OpenGL ES left the app surface black after scrolling a long conversation and rotating that
+device. The software path kept the conversation and draft visible through the same sequence.
 
 ```
-src/DroverHand.Native/
-  DroverHand.Native.csproj     targets, switches, linked transport
+src/Drover.Native/
+  Drover.Native.csproj     targets, switches, linked transport
   App.xaml(.cs)            resources, start, restart
   Theme/                   Tokens.xaml, Styles.xaml, and their readers (Tokens, Styles, Motion, Targets, Pill, Themed)
   Controls/                one class per component
@@ -56,24 +60,24 @@ Uno 7 removed Mac Catalyst. macOS uses the desktop head. This is confirmed by th
 
 ```bash
 # Build one target (-warnaserror holds the same rules as the rest of DroverHand)
-dotnet build src/DroverHand.Native -f net11.0-desktop -p:DroverHandNativeTargetFrameworks=net11.0-desktop -warnaserror
-dotnet build src/DroverHand.Native -f net11.0-browserwasm -p:DroverHandNativeTargetFrameworks=net11.0-browserwasm -warnaserror     # needs: dotnet workload install wasm-tools
-dotnet build src/DroverHand.Native -f net11.0-android -p:DroverHandNativeTargetFrameworks=net11.0-android -warnaserror         # needs the Android SDK
-dotnet build src/DroverHand.Native -f net11.0-ios -p:DroverHandNativeTargetFrameworks=net11.0-ios -p:DroverHandEnableApple=true -p:RuntimeIdentifier=iossimulator-arm64 -p:CodesignKey=- -warnaserror
+dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -warnaserror
+dotnet build src/Drover.Native -f net11.0-browserwasm -p:DroverNativeTargetFrameworks=net11.0-browserwasm -warnaserror     # needs: dotnet workload install wasm-tools
+dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -warnaserror         # needs the Android SDK
+dotnet build src/Drover.Native -f net11.0-ios -p:DroverNativeTargetFrameworks=net11.0-ios -p:DroverEnableApple=true -p:RuntimeIdentifier=iossimulator-arm64 -p:CodesignKey=- -warnaserror
 
 # Run on desktop
-dotnet run --project src/DroverHand.Native -f net11.0-desktop -p:DroverHandNativeTargetFrameworks=net11.0-desktop
+dotnet run --project src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop
 
 # Run in a browser, development build, at http://127.0.0.1:5199/ (the gallery is at /dev/gallery)
-ASPNETCORE_URLS=http://127.0.0.1:5199 dotnet run --project src/DroverHand.Native -f net11.0-browserwasm -p:DroverHandNativeTargetFrameworks=net11.0-browserwasm
+ASPNETCORE_URLS=http://127.0.0.1:5199 dotnet run --project src/Drover.Native -f net11.0-browserwasm -p:DroverNativeTargetFrameworks=net11.0-browserwasm
 
 # Publish the browser build. DroverHand's server serves it at the root (NativeClient:Path, or the server's web root).
-dotnet publish src/DroverHand.Native -f net11.0-browserwasm -p:DroverHandNativeTargetFrameworks=net11.0-browserwasm -c Release -o <folder>
+dotnet publish src/Drover.Native -f net11.0-browserwasm -p:DroverNativeTargetFrameworks=net11.0-browserwasm -c Release -o <folder>
 # The same, with the gallery in it, for the parity bench
-dotnet publish src/DroverHand.Native -f net11.0-browserwasm -p:DroverHandNativeTargetFrameworks=net11.0-browserwasm -c Release -p:DroverHandShowGallery=true -o <folder>
+dotnet publish src/Drover.Native -f net11.0-browserwasm -p:DroverNativeTargetFrameworks=net11.0-browserwasm -c Release -p:DroverShowGallery=true -o <folder>
 
 # Tests for everything that is not drawing
-dotnet test --project tests/DroverHand.Presentation.Tests
+dotnet test --project tests/Drover.Presentation.Tests
 ```
 
 Android URL fields host an Android `EditText` in the shared field frame. The editor keeps the selection and composing
@@ -84,6 +88,8 @@ with a test keyboard that composes, commits, and deletes text and with hardware 
 that the hosted `EditText` views carry those hints and `ImportantForAutofill.Yes` (filling with a real Android password
 manager was not tried). Run the same check with
 `bash scripts/check-native-android-text-editing.sh` on a fresh emulator with the DroverHand development APK installed.
+Number fields do not host an editor: they use the app's own text box with the `CurrencyAmount` input scope, which opens
+a number keypad with a decimal point on Android and in a phone's browser. The gated field check asserts both.
 
 On Android, the edge-to-edge window draws its background behind the system bars. The shell and custom popup
 panels use Uno's visible bounds to keep controls clear of the bars and display cutouts. The emulator check
@@ -92,9 +98,9 @@ and captures the screen in both themes.
 
 Taking a screenshot of the browser build: serve the published `wwwroot` at the root with any static host that falls back to `index.html`, open it in Playwright, wait until the element with class `uno-loader` is gone, then capture. The app is one canvas, so Playwright's full-page capture gives one viewport: use a tall viewport, or send wheel events of about 1300 pixels and capture again. A development build takes about fifteen seconds to start in headless Chromium; a published build about three.
 
-Taking a screenshot of the desktop build on a machine with no display: `xvfb-run -a --server-args="-screen 0 1280x800x24"` around a script that starts `bin/Debug/net11.0-desktop/DroverHand.Native.dll`, waits, and runs `import -window root out.png`. A Debug build started with `DROVERHAND_DEV_GALLERY` set shows the gallery's conversation samples with no server (`Pages/Dev/DevGallery.cs`): some words of a section's title show the sections that hold them, and `pane` shows one sample conversation over its composer and status line, as wide as `DROVERHAND_DEV_WIDTH` says, light or black with `DROVERHAND_DEV_MODE=light` or `black`, thinking or with a turn of two messages with `DROVERHAND_DEV_STATE=thinking` or `turn`. `DROVERHAND_DEV_THEME` names the theme (`front-office`, `night-yard`). None of it is in a Release build.
+Taking a screenshot of the desktop build on a machine with no display: `xvfb-run -a --server-args="-screen 0 1280x800x24"` around a script that starts `bin/Debug/net11.0-desktop/Drover.Native.dll`, waits, and runs `import -window root out.png`. A Debug build started with `DROVER_DEV_GALLERY` set shows the gallery's conversation samples with no server (`Pages/Dev/DevGallery.cs`): some words of a section's title show the sections that hold them, and `pane` shows one sample conversation over its composer and status line, as wide as `DROVER_DEV_WIDTH` says, light or black with `DROVER_DEV_MODE=light` or `black`, thinking or with a turn of two messages with `DROVER_DEV_STATE=thinking` or `turn`. `DROVER_DEV_THEME` names the theme (`front-office`, `night-yard`). `git` shows the Git screen ([20-git-hosts.md](20-git-hosts.md)) with labeled samples, in the state `DROVER_DEV_STATE` names (`not-set-up`, `waiting`, `accounts`, `choose`) (`Pages/Dev/GitSamples.cs`). None of it is in a Release build.
 
-The appearance choices (theme, mode, accent) are a dialog the shell owns, not the account menu: a choice of theme, accent or the black mode makes the open screen again, and the dialog stays open over it. Whether it is open is `ThemeModel.AppearanceOpen`, which the account menu's "Appearance" item sets; the options are `AppearanceViewModel`. After such a choice `ShellView` makes the dialog again from the new values, opens it over the old one with no fade before the old one goes, and hands the option that had the focus to the new body (`AppearanceChoices.FocusHeld`); when it closes, the focus goes to the account menu's button on the screen now showing, or to the screen, with the ring only when the keyboard closed it (`Dialog.ClosedWith`). A signed-in person's choice is also saved through `/api/account/appearance`. Signing in loads it silently. A missing record leaves the device choice in place. An offline or failed save keeps the local choice, queues the latest value for reconnect and shows one quiet retry sentence in the dialog. Signed-out choices use only `droverhand.theme`. A development build started with `DROVERHAND_DEV_APPEARANCE` set opens the dialog over the first screen and presses the buttons named in it, separated by commas, two seconds apart, in a window as wide as `DROVERHAND_DEV_WIDTH` says (`Shell/AppearanceRehearsal.cs`, not in a product build), for a picture with no pointer. `DROVERHAND_DEV_GALLERY=splash` shows the splash alone.
+The appearance choices (theme, mode, accent, and how a working bot shows it works) are a dialog the shell owns, not the account menu: a choice of theme, accent or the black mode makes the open screen again (a choice of liveness does not: the live strip reads it as it changes), and the dialog stays open over it. Whether it is open is `ThemeModel.AppearanceOpen`, which the account menu's "Appearance" item sets; the options are `AppearanceViewModel`. After such a choice `ShellView` makes the dialog again from the new values, opens it over the old one with no fade before the old one goes, and hands the option that had the focus to the new body (`AppearanceChoices.FocusHeld`); when it closes, the focus goes to the account menu's button on the screen now showing, or to the screen, with the ring only when the keyboard closed it (`Dialog.ClosedWith`). A signed-in person's choice is also saved through `/api/account/appearance`. Signing in loads it silently. A missing record leaves the device choice in place. An offline or failed save keeps the local choice, queues the latest value for reconnect and shows one quiet retry sentence in the dialog. Signed-out choices use only `drover.theme`. A development build started with `DROVER_DEV_APPEARANCE` set opens the dialog over the first screen and presses the buttons named in it, separated by commas, two seconds apart, in a window as wide as `DROVER_DEV_WIDTH` says (`Shell/AppearanceRehearsal.cs`, not in a product build), for a picture with no pointer. `DROVER_DEV_GALLERY=splash` shows the splash alone.
 
 The pictures taken for this work are in `docs/screenshots/native-foundation/`, native beside web, at 1280 and 360 pixels, dark and light.
 
@@ -105,15 +111,24 @@ the app opens on the connect screen, connects to a test server, signs in, opens 
 bot, sends a message and reads the bot's reply, and goes back to the crew. Every target runs them at phone width,
 so each shows the same controls.
 
-- **In the app.** The checks are in `tests/DroverHand.Native.UITests/App/`. They are compiled only into a build made
-  for them (`-p:DroverHandUiChecks=true`, desktop and Android), never into a product build: `App.StartChecks` and
+- **In the app.** The checks are in `tests/Drover.Native.UITests/App/`. They are compiled only into a build made
+  for them (`-p:DroverUiChecks=true`, desktop and Android), never into a product build: `App.StartChecks` and
   `AppServices.AddChecks` are partial methods with no body anywhere else. A check finds each control by its
   automation id (`AutomationProperties.AutomationId`) and presses it through its automation peer, so renaming or
   dropping an id fails the step that needs it. The ids in use are `ConnectAddress`, `ConnectSubmit`,
   `SignInEmail`, `SignInPassword`, `SignInSubmit`, `CrewRow`, `ComposerField`, `ComposerSend`, `MessageList`
   and `TalkBack`. Each step reports one line, and the last line says whether all of them passed.
-- **The harness.** `tests/DroverHand.Native.UITests` runs the real server in process on a loopback HTTPS port, with a
-  certificate made for the run, a scripted model, and PostgreSQL from `DROVERHAND_TEST_POSTGRES` or a container. The
+- **The card step.** After the stop check, one turn of the check bot shows a checklist of 200 items, a table of
+  1,000 rows and a board, and the app checks them (`AgentCardChecks.cs`): the board's figures per row at 360 px
+  and 1280 px, its row link that shows its host and opens outside the app (a check-only seam in `Link`,
+  `TakeForCheck`, records the address instead of starting a browser), the table's sort headers by keyboard, the
+  checklist and the table drawn a page at a time with every row reached, each card inside the window at 360 px
+  with its accessible name, and a card of an unknown kind hosted in a popup to show its fallback and no buttons.
+  The check server raises its card ceilings so that the samples are above the defaults. The extra ids are
+  `CardBoard`, `CardBoardLink{n}`, `CardTable`, `CardTableSort{n}`, `CardTableRows`, `CardChecklist` and
+  `CardChecklistRows`, with `…Earlier` and `…Later` on the two row lists.
+- **The harness.** `tests/Drover.Native.UITests` runs the real server in process on a loopback HTTPS port, with a
+  certificate made for the run, a scripted model, and PostgreSQL from `DROVER_TEST_POSTGRES` or a container. The
   named value is checked with at most three connection attempts 150 ms apart, so a timeout on a loaded runner is
   retried while a credential, host or cancellation error fails at once; the error never shows the value. It
   waits until `/health/ready` answers over the same HTTPS connection the app will use (a bounded wait that fails with
@@ -124,25 +139,30 @@ so each shows the same controls.
   iOS run prints the app's log. A step waits up to 60 s for its screen and returns as soon as it is there, because a hosted runner shared with the simulator has taken 17 s to sign in. The app trusts
   that one certificate by its hash and nothing else that a product build would refuse. On Android the server's
   port is reversed onto the device and the settings travel in the start intent's extras; the report comes back
-  through the device log under the tag `DroverHandUiCheck`.
-- **Shipping build guard.** After building the shipping Android, iOS, and desktop targets without `-p:DroverHandUiChecks=true`,
-  `.github/workflows/native.yml` scans the compiled `DroverHand.Native.dll` for UTF-8 metadata names that only exist in
+  through the device log under the tag `DroverUiCheck`. An emulator that goes away mid-run is waited for: when adb
+  reports the device itself as not found or offline, the harness gives `adb wait-for-device` and `sys.boot_completed`
+  up to two minutes and then runs that one command again. A device that does not come back fails with "The Android
+  emulator dropped mid-run", so the run reads as infrastructure and not a broken check. A command that fails on a
+  device that is still there is never retried.
+- **Shipping build guard.** After building the shipping Android, iOS, and desktop targets without `-p:DroverUiChecks=true`,
+  `.github/workflows/native.yml` scans the compiled `Drover.Native.dll` for UTF-8 metadata names that only exist in
   the checks build (`ScreenChecks`, `CheckSettings`, `TryGetIsolatedText`) and fails if any match.
 - **iOS restart.** The simulator runs the same screen flow, closes the app, and opens the installed app again.
   The second run passes only when the server choice and sign-in from the first run restore and the crew appears.
 - **Switching the theme.** The last step applies a sample theme made for the checks (`SampleTheme`, Night Yard with a different value in each group, never offered to a person) and reads one value from each group off the open screen: the type scale's base size, the spacing step, the size and language of a frame's corner, the list row, bloom, the duration scale, that live states fade, the yard texture where it is drawn, the character line weight and an accent color. It then switches back and requires exactly what was there before.
+- **Quick replies and the picker.** The step "picker and quick replies" (`App/CardPickerChecks.cs`) draws the app's own `CardCall` in a popup as wide as the window, at 360 and 1280 px, with a send that records what the card posts, and finds each control by its accessible name, so a wrong name fails the step. It reads the names of agent-cards.md, section 9, that the rows are radio or check box peers, that the list is one tab stop, that arrow keys move the choice, that `Your answer` is absent until `Something else` is chosen, that Escape in it hides it and returns the focus to `Something else`, that a card has at most one `Primary` button, and that a picker of 100 choices and a row of 100 quick replies make at most a page of elements. Keys reach the controls through a key event the check builds, because the platform has no public way to make one.
 - **Adding a check.** Add a step to `ScreenChecks`, give each control it uses an automation id in the app, and
   keep the step working at phone width on every target.
 
 ```bash
 # Desktop: build the app with the checks, then run them (Linux needs a display: xvfb-run -a in front)
-dotnet build src/DroverHand.Native -f net11.0-desktop -p:DroverHandNativeTargetFrameworks=net11.0-desktop -p:DroverHandUiChecks=true -o <folder>
-dotnet run --project tests/DroverHand.Native.UITests -- desktop <folder>/DroverHand.Native.dll
+dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -p:DroverUiChecks=true -o <folder>
+dotnet run --project tests/Drover.Native.UITests -- desktop <folder>/Drover.Native.dll
 
 # Android: install a build with the checks on the one device adb sees, then run them
-dotnet build src/DroverHand.Native -f net11.0-android -p:DroverHandNativeTargetFrameworks=net11.0-android -p:DroverHandUiChecks=true -o <folder>
+dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -p:DroverUiChecks=true -o <folder>
 adb install -r <folder>/*-Signed.apk
-dotnet run --project tests/DroverHand.Native.UITests -- android
+dotnet run --project tests/Drover.Native.UITests -- android
 ```
 
 ## Android proof
@@ -152,7 +172,7 @@ preview build or to the checks every pull request runs.
 
 **Fast tests, in the normal test jobs.** They need no device and take seconds.
 
-- `tests/DroverHand.Server.Tests/AndroidPickedFileUploadTests.cs` sends a picture the way the app sends one picked on
+- `tests/Drover.Server.Tests/AndroidPickedFileUploadTests.cs` sends a picture the way the app sends one picked on
   Android: the picker reports no size, the stream has no length and cannot seek, the app measures it by buffering
   (`UploadFileWithUnverifiedSize`) and sends it with the antiforgery token, to the real upload route. It reads the
   picture back from the server and compares its hash, and it covers a small file, a file at the limit, a file past
@@ -183,12 +203,12 @@ has neither it is expected to fail while the other three pass.
 The run builds the app made for the screen checks (the preview app refuses a test server's certificate, as it must),
 starts an emulator (`system-images;android-35;default;x86_64`) and waits for `sys.boot_completed`, starts the real
 server of the screen checks in the harness with a sandbox provider that records its input, waits for
-`/health/ready`, and runs `dotnet run --project tests/DroverHand.Native.UITests -- android-proof <folder>`. Every wait has
-a bound and says what it saw when the bound passes. Four things print one `PROOF PASS` or `PROOF FAIL` line each:
+`/health/ready`, and runs `dotnet run --project tests/Drover.Native.UITests -- android-proof <folder>`. Every wait has
+a bound and says what it saw when the bound passes. Five things print one `PROOF PASS` or `PROOF FAIL` line each:
 
 1. **Chat.** The harness opens the on-screen keyboard and touches Send once, holding for 170 ms before lifting.
    The message goes through and the bot's reply arrives.
-2. **Upload.** The app presses attach. The harness chooses `droverhand-proof.png` in the system's file picker, so the
+2. **Upload.** The app presses attach. The harness chooses `drover-proof.png` in the system's file picker, so the
    file comes through the same path as a person's screenshot. The app waits for its chip to say it is uploaded, sends
    it, and sees it in the conversation. The harness then reads the stored file from the server and compares its hash
    with the file it sent.
@@ -197,13 +217,16 @@ a bound and says what it saw when the bound passes. Four things print one `PROOF
 4. **Touch drag.** The app turns on "Send desktop input". The harness finds the picture in the device's accessibility
    tree and runs `adb shell input draganddrop` over it (a hold, then moves, then a lift: real touch events). The
    recording sandbox must have been told a button down, one or more moves and a button up, with nothing left held.
+5. **Rotation.** Before touching Send, Android rotates the open conversation to landscape and back twice. The harness
+   checks the actual screen pixels in each orientation and verifies that the message list and unsent draft are still
+   visible. The screenshots are kept as `rotation-*.png`.
 
-The artifact `android-proof` holds `proof-summary.md` (the four lines), `harness-and-server.log` (the harness and the
+The artifact `android-proof` holds `proof-summary.md`, `harness-and-server.log` (the harness and the
 test server), `app-report.txt` (the app's own steps), `logcat-tail.txt`, `final-screen.png`, `the-last-screen.xml`
-(what the harness last read from the device), `proof.mp4` (a recording of the run), `droverhand-proof.png` (the file it
+(what the harness last read from the device), `proof.mp4` (a recording of the run), `drover-proof.png` (the file it
 sent) and `emulator.log`.
 
-To add a step, add the app's part to the proof steps in `ScreenChecks` (`tests/DroverHand.Native.UITests/App/`), named
+To add a step, add the app's part to the proof steps in `ScreenChecks` (`tests/Drover.Native.UITests/App/`), named
 `proof <number> <what>`, add the harness's part to `AndroidProof` (what only the device or the server can say), and give
 every control the step uses an automation id. The fast tests and the proof are written to fail on a build that has the
 bug, so a step is added only with a test that failed before its fix.
@@ -228,7 +251,6 @@ The emulator is never started on the Mac mini or by hand on a developer machine:
 | `--dv-tracking` (0.01em) | `DvTracking` | `x:Int32` 10, the unit `CharacterSpacing` takes |
 | `--dv-bloom-ion`, `--dv-bloom-violet` | `DvBloomIon`, `DvBloomViolet` | `x:Double` 8, the blur; the color is the accent |
 | `--dv-composer-lines`, `--dv-output-lines` | the same names | `x:Double`, a count of lines |
-| `--dv-travel-width` (25%) | `DvTravelWidth` | `x:Double` 0.25 |
 | `--dv-layer-menu`, `--dv-layer-toast` | the same names | `x:Int32` |
 
 The rule for a name: drop `--`, capitalize each part, join. `--dv-radius-control` is `DvRadiusControl`. One value exists only natively: `DvYardDot`, the line color at 70 percent, which the web computes in a style rule.
@@ -260,30 +282,30 @@ A control that sets colors in code repaints when the theme changes: call `this.W
 
 ## Theme
 
-`ThemeModel` (in `DroverHand.Presentation`) holds the choice: a `ThemeChoice`, which is a theme id, a mode (`system`, `dark`, `light` or `black`) and an accent ([ADR 0021](../adr/0021-front-office-black-and-accents.md)). The app is Front Office, dark, in the theme's own color, until a person picks otherwise or asks it to follow the device. The choice is kept through `IDeviceSettings` under the name `droverhand.theme` as one small JSON object, `{"themeId":"front-office","mode":"dark","accent":"theme","version":2}`. In a browser that is the local storage entry the retired web client wrote, so a person's mode carried over; elsewhere it is the platform's settings store. A value written before a person could choose a theme, the one word `dark`, `light` or `system` or the object without a version, keeps its mode and takes the default theme: the theme it named was the only one there was. A value that is none of these reads as a device that has not chosen. A local theme id the app does not have draws as the default and remains in the device cache. A server choice whose theme or accent this app does not have is cached with the default theme or theme accent. `ShellView` applies the mode by setting `RequestedTheme` on the root; a window has no black mode, so black is the dark mode with the theme's black colors written into the dark dictionaries (`ThemeTokens.Apply(theme, black)`).
+`ThemeModel` (in `Drover.Presentation`) holds the choice: a `ThemeChoice`, which is a theme id, a mode (`system`, `dark`, `light` or `black`) and an accent ([ADR 0021](../adr/0021-front-office-black-and-accents.md)). The app is Front Office, dark, in the theme's own color, until a person picks otherwise or asks it to follow the device. The choice is kept through `IDeviceSettings` under the name `drover.theme` as one small JSON object, `{"themeId":"front-office","mode":"dark","accent":"theme","version":2}`. In a browser that is the local storage entry the retired web client wrote, so a person's mode carried over; elsewhere it is the platform's settings store. A value written before a person could choose a theme, the one word `dark`, `light` or `system` or the object without a version, keeps its mode and takes the default theme: the theme it named was the only one there was. A value that is none of these reads as a device that has not chosen. A local theme id the app does not have draws as the default and remains in the device cache. A server choice whose theme or accent this app does not have is cached with the default theme or theme accent. `ShellView` applies the mode by setting `RequestedTheme` on the root; a window has no black mode, so black is the dark mode with the theme's black colors written into the dark dictionaries (`ThemeTokens.Apply(theme, black)`).
 
 The black mode and the accents are worked out, never stored in a theme file. `ThemeFile.In(ColorMode.Black)` is the dark mode with a black first surface and each surface above it taking the color of the one below. `Accents.For(theme)` lists the accents a theme offers, its own color first, and `theme.WithAccent(id)` is the theme with `ember` turned to that hue at the theme's own chroma, as close to its lightness as still reads on every surface, with `on-accent` kept where it still reads. An accent is offered only when the theme then passes every gate, so one whose hue lies within 45 degrees of the theme's `ion` or `violet` is not on the list, and neither is one within 20 degrees of the theme's own color. The same theme and accent always give the same object, which is how `ShellView` tells that the look in use changed.
 
-A theme is data ([ADR 0020](../adr/0020-a-family-of-themes.md)): one JSON file per theme in `src/DroverHand.Presentation/Theme/Themes`, in the closed format of [09-design-direction.md](09-design-direction.md#theme-files). `ThemeFileReader` reads a file and refuses it with every problem listed when a key is missing or unknown, a type or bound is wrong, or a color is not `#RRGGBB`. These checks are small and local; the shared checker of issue 778 replaces them, and the accessibility gates (`ThemeGates`, listed in [09-design-direction.md](09-design-direction.md#the-gates)) add the contrast, touch target and invariant rules, and run over every theme file in the build. `ThemeResolution.Resolve(mode)` turns a file into a `ThemeTokenSet`: the colors and numbers named as the token file names them, with everything derived already worked out (the scrim, the yard color, the spacing steps, the durations, the measure). `BuiltInThemes` holds the themes that ship in the app, each embedded from its file: Front Office, the default, and Night Yard, whose values are the ones `Tokens.xaml` holds. The app applies the default before its first frame, so the token file's values are never what a person sees unless they chose Night Yard. `TokenParityTests` holds `tokens.css` and `Tokens.xaml` to each other, and `ThemeResolutionTests` holds Night Yard's file to both, so Night Yard cannot drift.
+A theme is data ([ADR 0020](../adr/0020-a-family-of-themes.md)): one JSON file per theme in `src/Drover.Presentation/Theme/Themes`, in the closed format of [09-design-direction.md](09-design-direction.md#theme-files). `ThemeFileReader` reads a file and refuses it with every problem listed when a key is missing or unknown, a type or bound is wrong, or a color is not `#RRGGBB`. These checks are small and local; the shared checker of issue 778 replaces them, and the accessibility gates (`ThemeGates`, listed in [09-design-direction.md](09-design-direction.md#the-gates)) add the contrast, touch target and invariant rules, and run over every theme file in the build. `ThemeResolution.Resolve(mode)` turns a file into a `ThemeTokenSet`: the colors and numbers named as the token file names them, with everything derived already worked out (the scrim, the yard color, the spacing steps, the durations, the measure). `BuiltInThemes` holds the themes that ship in the app, each embedded from its file: Front Office, the default, and Night Yard, whose values are the ones `Tokens.xaml` holds. The app applies the default before its first frame, so the token file's values are never what a person sees unless they chose Night Yard. `TokenParityTests` holds `tokens.css` and `Tokens.xaml` to each other, and `ThemeResolutionTests` holds Night Yard's file to both, so Night Yard cannot drift.
 
-`ThemeTokens.Apply` (native) puts a theme in the resources, in its dark (or black) and its light mode. Colors change in place in the `Default`, `Dark` and `Light` dictionaries and in the brushes beside them, so everything that holds a brush repaints at once, in `ThemeResource` markup and in code. Numbers, faces, weights and the derived line heights are written under their token names, and `Styles.Reload` makes the styles again from them. A control that reads a number when it is built (`Tokens.Number`) keeps what it read, so `ShellView` makes the open screen again when a theme or an accent other than the one in use is chosen, or the black mode is entered or left: every group changes without a restart. A change between dark, light and following the device is only the window's requested theme and rebuilds nothing. The shape class is `Facet`: faceted cuts two corners (control and frame cut), square and rounded round all four (control and card radius, a rounded control becoming a pill at its smallest height), ticked keeps the rectangle and marks the same two corners with ticks of the cut's length, crossing out past the corner as registration marks where the theme says so. `Yard` draws the texture, strength and step of the surfaces group. The characters group reaches `AvatarCanvas` as the head and visor colors, the facet highlight (`DvCharacterFacet`), the part line weight (`DvCharacterLine`) and the visor style: an outlined visor draws its edge, lit while the bot works, so it reads in a theme without bloom. A theme that fades its live states (`Motion.Fades`) shows thinking and a running tool as one fade up to a still state and never loops them; `Motion.Loops` is the loop, and reduced motion is neither. The state is said in words in every case. Icons draw at the theme's icon stroke (`DvIconStroke`), the travel line at `DvTravelLine`, conversation text in `DvFontReading` and headings in `DvFontHeading`.
+`ThemeTokens.Apply` (native) puts a theme in the resources, in its dark (or black) and its light mode. Colors change in place in the `Default`, `Dark` and `Light` dictionaries and in the brushes beside them, so everything that holds a brush repaints at once, in `ThemeResource` markup and in code. Numbers, faces, weights and the derived line heights are written under their token names, and `Styles.Reload` makes the styles again from them. A control that reads a number when it is built (`Tokens.Number`) keeps what it read, so `ShellView` makes the open screen again when a theme or an accent other than the one in use is chosen, or the black mode is entered or left: every group changes without a restart. A change between dark, light and following the device is only the window's requested theme and rebuilds nothing. The shape class is `Facet`: faceted cuts two corners (control and frame cut), square and rounded round all four (control and card radius, a rounded control becoming a pill at its smallest height), ticked keeps the rectangle and marks the same two corners with ticks of the cut's length, crossing out past the corner as registration marks where the theme says so. `Yard` draws the texture, strength and step of the surfaces group. The characters group reaches `AvatarCanvas` as the head and visor colors, the facet highlight (`DvCharacterFacet`), the part line weight (`DvCharacterLine`) and the visor style: an outlined visor draws its edge, lit while the bot works, so it reads in a theme without bloom. A theme that fades its live states (`Motion.Fades`) shows thinking and a running tool as one fade up to a still state and never loops them; `Motion.Loops` is the loop, and reduced motion is neither. The state is said in words in every case. Icons draw at the theme's icon stroke (`DvIconStroke`), a trail tick at `DvTravelLine`, conversation text in `DvFontReading` and headings in `DvFontHeading`.
 
 A screen made again starts from its address, so it would drop what a person typed and had not saved or sent. A theme is chosen in the Appearance dialog, which opens over any screen, so `ShellView` does not make a screen again while it holds such work: a field a person can write in that has text in it, a composer with words or files not sent, or a screen that set `Navigator.HoldsWork` and answers true (`AppearanceViewModel.MakesScreenAgain`). The colors still change at once, because they change in place. The shapes, sizes and type of that screen wait until it is left, the next screen is made from the new values as every screen is, and the dialog says so in one sentence while that is the case. A field that shows a saved value counts as typed, which only makes that screen wait. Nothing is asked: the leave prompt is for leaving.
 
 ## Controls
 
-Every component of the retired web client has a control of the same name in `src/DroverHand.Native/Controls`, with the same parameters as dependency properties. Where a name could not be kept, the table says why.
+Every component of the retired web client has a control of the same name in `src/Drover.Native/Controls`, with the same parameters as dependency properties. Where a name could not be kept, the table says why.
 
 | Control | Notes |
 | --- | --- |
 | `ArrowKeyZone` | Mark an item with `ArrowKeyZone.IsItem="True"`. Arrow keys, Home, End move among items |
-| `Avatar` | `BotName` (the web's `Name`; every element already has a `Name`), `Hue`, `Seed`, `Size`, `ImageUrl`, `State`. Drawn from `BotLook` |
+| `Avatar` | `BotName` (the web's `Name`; every element already has a `Name`), `Hue`, `Seed`, `Size`, `ImageUrl`, `SheetUrl`, `Sheet`, `State`. Drawn from `BotLook` or a picture. The sheet properties are retained for the legacy implementation. |
 | `Badge` | `Text`, `Kind`, `Wraps` |
 | `Button` | `Kind`, and everything a platform button has: `Content`, `Command`, `Click`, `IsEnabled` (the web's `Disabled`) |
 | `CodeBlock` | `Code`, `CodeLanguage` (the web's `Language`; every element already has a `Language`) |
 | `Dialog` | `Open` (two-way), `Title`, `Body`, `Actions` |
-| `Disclosure` | `Title`, `Summary`, `Status`, `Open` (two-way), `Body`, `Edge` (a color token, in place of the web's `Class`), `Running` |
-| `DroverHandMark` | `Foreground` |
+| `Disclosure` | `Title`, `Summary`, `SummaryLines`, `Status`, `Open` (two-way), `Body`, `Edge` (a color token, in place of the web's `Class`), `Running` |
+| `DroverMark` | `Foreground` |
 | `EmptyState` | `Title`, `Cause`, `ActionLabel`, `ActionHref`, `ActionCommand` or the `Action` event |
 | `Field` | `Label`, `Value` (two-way), `Type`, `Placeholder`, `Hint`, `Error`, `Disabled`, `MaxLength` (the web's `maxlength`), `Autofill` (the web's `autocomplete`), the `Submitted` event |
 | `Icon` | `NameOfIcon` (the web's `Name`), `Size`, `Foreground`, `ColorToken`. Drawn from `IconShapes` |
@@ -296,7 +318,7 @@ Every component of the retired web client has a control of the same name in `src
 | `SegmentedControl` | `Label`, `Options`, `Value` (two-way), `Disabled`, `Fills`. Values are text: XAML has no generic controls |
 | `Select` | `Label`, `Options` (a list of `SelectOption`, in place of option elements), `Value` (two-way), `Disabled` |
 | `SetupSteps` | `Current` |
-| `Sheet` | The dialog at an edge: the trailing edge, or the bottom below 640 |
+| `Sheet` | The dialog at an edge: the trailing edge, or the bottom below 640. On Android the shared modal surface fits above the keyboard and scrolls its body to keep the focused editor in view |
 | `StatusNote` | `Text`, `Kind` |
 | `Switch` | `Label`, `About`, `Value` (two-way) |
 | `Tabs` | `Label`, `Items`, `Active` (two-way), `Panel` or `PanelFor` |
@@ -312,28 +334,56 @@ Native only, because the web does these in CSS:
 | `Facet` | The frame, and the only place corners are drawn: `Role` (a control or a larger frame), `Fill`, `Edge`, `Ring`, and `Cut` where a faceted frame needs a size of its own. The theme's corner language decides what it draws: cut corners, rounded corners, or ticks. A panel; what is put in it sits on the surface |
 | `Yard` | The texture behind the working area: dots, lines, a grid, or nothing, as the theme says |
 | `Link` | An anchor: `Text`, `Address`. An in-app address goes through the navigator. External links and markdown links share `OpenOutside`: the browser navigates the current tab directly, since popup blockers can report a successful new window without opening one. Native devices use the platform launcher |
+| `SearchBox` | One line to search a list in: the search icon inside a framed pill and `Label` as its placeholder and accessible name, with no visible label above. `Value`, `ValueChanged` (every change, at once, with no wait and no submit), `HasFocus`, `TakeFocus()` and `Append(text)` for a key pressed while a list had the focus. The input is the platform's own `TextBox` |
 | `PlainButton` | The base of every pressable control on a plain surface. Colors are token names |
 | `FlowPanel` | A row that wraps: `Gap`, and `FlowPanel.FullRow` on a child |
-| `TravelLine` | Live state: a tool is running |
-| `LiveLight` | Live states: thinking (breathes), work passing between bots (one pulse), with bloom |
-| `Motion` | `Breathe`, `Arrive`, `Pulse`, `FadeIn`, `Rest`, `Duration`. With reduced motion each leaves its element still |
+| `LiveTrail` | The trail at the live edge: one tick per step of the run, a new tick laid once over 220 ms. At most `LiveWork.MostMarks` ticks |
+| `LiveLight` | Live states: thinking (breathes), writing (lit, still), work passing between bots (one pulse), with bloom |
+| `LiveStrip` (chat) | The live edge of a conversation: the trail, the ticker and the live edge mark the person chose (`LivenessStyle`), from `MessageListViewModel.Live` ([ADR 0030](../adr/0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)). One element to assistive technology, named with the state and the steps so far |
+| `Motion` | `Breathe`, `Arrive`, `Pulse`, `FadeIn`, `Type`, `Settle`, `Rest`, `Duration`. With reduced motion each leaves its element still |
+
+### Bot looks and live avatars
+
+The Look card offers `Character` and `Picture`. A picture can be uploaded or generated from a description.
+Its **Live avatar** settings hold the bot's provider and face ID. Space admins connect Simli or Talking Avatar in
+Voice settings. Simli can list the account's faces, and the editor links to its default faces for direct entry by ID. Talking Avatar accepts an ID from its published face library.
+Each provider uses a separate encrypted space credential and only the bot's speech audio for lip sync. The expanded
+call receives JPEG frames through the existing call socket in the browser, on desktop, and on mobile. It fits the
+picture to the available width and keeps the source aspect ratio. Phones and narrow browser windows receive frames
+up to 360 pixels on the long edge and 15 frames per second. The usual limits are 720 pixels and 25 frames per
+second. The sender drops aging or replaced pictures and prioritizes audio, allowing a fresh picture through
+during sustained backlog every two seconds. The avatar receives speech after the call socket has sent it. Frames
+with a speech position wait briefly for the device's audio playback to reach that position. If playback stops
+advancing or video stays more than a second ahead, the newest picture shows while timing recovers. The call stays
+connecting and leaves the microphone off until the first usable picture arrives or avatar setup falls back to
+voice and the bot's usual look. The server requests a keyframe when decoding needs one. After four seconds
+without a picture, the call keeps its voice and shows the bot's usual look. A source stall keeps the live stream
+open so the next picture restores video. With reduced motion the client requests voice only.
+
+Sprite-sheet rendering, animation jobs, and their editor controls are retired. Their implementation and stored
+sheets are retained. The legacy upload, start, view-job, and accept operations return HTTP 410. Explicit
+legacy delete requests can still clean up saved sheets or unfinished jobs.
+
+Still pictures are loaded through the authenticated client, decoded once, and kept in a bounded
+`PictureShelf` shared by the badge, header, and call surface. A cut-out is drawn with nothing behind it.
+A picture with a background is a disc.
 
 ### Rules a control follows
 
 - **State is painted, not styled.** `Pressable` tracks hover, press, and keyboard focus and calls `Paint()`. A control sets its frame's colors there from tokens.
 - **Focus.** The ember ring, two wide, is drawn only when the keyboard moved the focus. On a `PlainButton` it is outside the control with a gap of two; set `RingInside` where something would clip it. On a `Facet` it is inside the edge (`Facet.Ring`), because a cut frame cannot show a ring outside itself.
 - **Targets.** `Targets.Minimum` is 44 where the pointer is coarse and 32 otherwise. Every pressable control uses it for its smallest height.
-- **Motion.** Only `Motion`, `TravelLine`, `LiveLight`, and the avatar's canvas may repeat or run a clock. A rule test holds this.
+- **Motion.** Only `Motion`, `LiveTrail`, `LiveLight`, and the avatar's canvas may repeat or run a clock. A rule test holds this.
 - **Names.** A control that shows no words gets `AutomationProperties.Name`. A control that is decoration sets `AccessibilityView.Raw`. Use `RolePeer` or `RoleButtonPeer` to say what a drawn control is: a picture, a tab, a link.
 - **Dependency properties.** Register with `Dp.Register<TOwner, TValue>(nameof(Property), default, owner => ...)`. Keep the registration field and its property together in `#region Properties`.
 
 ### The conversation's pieces
 
-What a conversation shows and what opens beside one is in `src/DroverHand.Native/Chat`, one control for each component of the retired web client's conversation, with the same name and the same parameters. Their logic is in `DroverHand.Presentation/ViewModels/Chat`, moved from the components as it was, and tested in `tests/DroverHand.Presentation.Tests/ViewModels/Chat` with the web client's cases and its recorded event logs (`tests/DroverHand.Presentation.Tests/Fixtures`).
+What a conversation shows and what opens beside one is in `src/Drover.Native/Chat`, one control for each component of the retired web client's conversation, with the same name and the same parameters. Their logic is in `Drover.Presentation/ViewModels/Chat`, moved from the components as it was, and tested in `tests/Drover.Presentation.Tests/ViewModels/Chat` with the web client's cases and its recorded event logs (`tests/Drover.Presentation.Tests/Fixtures`).
 
-The turn ledger uses [`ToolIcons`](../../src/DroverHand.Presentation/Icons/ToolIcons.cs) for the icon beside each
+The turn ledger uses [`ToolIcons`](../../src/Drover.Presentation/Icons/ToolIcons.cs) for the icon beside each
 tool name. To add one, add a switch arm for the tool's qualified ID and its stored spelling if that differs.
-Choose an existing [`IconName`](../../src/DroverHand.Presentation/Icons/IconName.cs) and, if useful, a `DvHue0` through
+Choose an existing [`IconName`](../../src/Drover.Presentation/Icons/IconName.cs) and, if useful, a `DvHue0` through
 `DvHue11` theme token. A new shape goes in `IconName` and `IconShapes`. Unmapped tools use the neutral tool icon.
 The ledger still names the tool and its outcome in words. Check the new icon in dark and light at 360 px.
 
@@ -342,18 +392,24 @@ The ledger still names the tool and its outcome in words. Check the new icon in 
 | `CardFrame` | Plain-text title and body, a waiting badge, an action row and status note. Bare quick replies use the action row without a frame | |
 | `ChoiceList` | Full-width choice rows with accessible radio or checkbox roles. A `ListWindow` keeps large sets navigable | |
 | `ToolCallCard` | `Card`, `BotName`, `Decide`, `Forget`, `Forgotten`, `MemoryHref` | |
-| `DelegationCard` | `Item`, `ChildContent` (the child's activity, as an element); an unusable answer uses the same card and words as an unusable reply, with its original behind a closed disclosure | |
+| `DelegationCard` | `Item`, `ChildContent` (the child's activity, as an element); the same compact frame draws a terminal handoff note in the target bot's main conversation, with a two-line task summary, expandable task and answer, outcome, full-handoff link, and, on the asking card, a direct link to the target chat at the note. A note's payload also carries its plain text, so a client that does not know the part shows the note's words instead of an empty row, and this app draws only the card. An unusable answer uses the same card and words as an unusable reply, with its original behind a closed disclosure | |
 | `TakeoverCard` | `BotName`, `Reason`, `Phase`, `Sending`, `Problem`, `Access`, `SetupHref`, `AnswerBesideScreen`, `TakeFocus` | `OpenScreen`, `Done`, `CouldNot` |
+| `RuleSuggestionCard` | The suggestion on the person's own message: the sentence as plain text, Yes and No while it waits, then one line, "Rule added" or "Rule not added" | |
 | `TakeoverCall` | `Takeover`, `BotName`, `Takeovers` | |
 | `FileCard` | `File`, `ReadWhole` | |
+| `QuoteAbove` | `QuoteView` and the bot's name; a reachable quote opens its card or message source | `Pressed` |
 | `ActivityPanel` | `Bot`, `Bots`, `RunId`, `Version` | |
 | `RunMomentDetail` | `Tree`, `Moment`, `BotName`, `ChildName`, `Decide`, `Results` | |
 | `FilesPanel` | `State`, `BotName`, `Files`, `Problem`, `ReadWhole` | `Retry` |
+| Message actions (native only, inside `ChatEntry`) | `ChatRows.MessageActions` lists what a message's menu holds: Copy, Edit text only, Edit and resend, Write another reply, Delete. The same menu opens from the More button at the end of the reply footer or of the person's last message, a right-click, a long press (`Holding`), and Shift+F10 or the Menu key. An action that is not allowed now is left out, never disabled. Delete answers with a toast whose Undo puts the message back for ten minutes. Rewriting a reply in place is an inline editor with "Save text", and the reply then says it was edited. `ConversationViewModel` owns the calls and the toasts; nothing here has a swipe, which has no keyboard equivalent and collides with back navigation and sideways scrolling | |
+| `ReactionBar` (native only, inside `ChatEntry`'s menu) | `Show(message, react)`; the menu's `Header` holds it above the items with a `DvLine` divider. Six `IconButton`s in `ChatRows.ReactionOrder`: Love, Good, Bad, Laugh, Emphasize, Question, each named and tooltipped, on `DvTargetPointer` or `DvTargetTouch`. It is an `ArrowKeyZone`: Left and Right move, Home and End jump, and Down leaves for the menu's first item. A chosen reaction is `DvBg3` with a `DvEmber` icon and its toggle state exposed. Choosing one closes the menu, returns the focus where it opened, and calls `ConversationViewModel.React` | |
+| `ReactionChips` (native only, inside `ChatEntry`) | `Show(message, react)`; one chip per reaction the message has, in `ChatRows.ReactionOrder`, with the key's icon and count in `DvText12`, surface `DvBg2`, a 1 px `DvLine`, corner `DvRadiusFull`, and `DvBg3` with a `DvEmber` icon when it is the person's own. The accessible name is `ChatRows.ChipName`: "Love, you", "Good, 3 people including you". It wraps, is an `ArrowKeyZone`, and sits under the bubble on its side, or under the words in the document layout, before the reply footer. No motion | |
 | `MessageVersions` (native only, inside `ChatEntry`) | `ShowVersion`, `OnAct`; `Show(message)` draws the message's `Versions` switch ("2 of 3" between previous and next) and Edit or Write another reply when the message offers it | |
 | `UnusableToolRequestCard` (native only, inside `ChatEntry` and an unusable handoff answer) | `MessageKey`, `BotName`, `OriginalResponse`, `CanRetry`; shown when a completed bot reply holds a raw DSML tool-call protocol request, whole or cut off before its closing tags (`UnusableToolRequests.IsUnusableRequest`), with a plain-word explanation, the existing retry action where the message list offers it, and a collapsed disclosure of the original response | `Retry` |
 | `ExchangedFiles` | `Bot`, `Version` | |
 | `MemoryPanel` | `State`, `BotName`, `Notes`, `NearlyFull`, `Problem`, `EditorHref`, `OnAdd`, `OnChange`; `FocusNote(id)` | `Remove`, `Retry` |
 | `MemoryRail` | `Bot`, `Version` | |
+| `InitiativeRail` | `Bot`, `Version`; compact settings and a game plan, opened by disclosure, that scrolls through a `ListWindow` with no earlier or later buttons. A switch pauses planning passes for today and shows when the pause ends. While tool reads are on, a switch for each read tool the bot may use marks it as a change feed. At the act level a choice says whether the pass asks first or goes ahead after it has read text from other people or the web. It lives on `BotInitiativePage` at `/bots/{BotId}/initiative` | `Add`, `Change`, `Remove`, `Retry`, `Pause` |
 | `SummaryPanel` | `Bot`, `Version` | |
 | `ScreenPanel` | `Bot`, `Takeover` | `HandedBack` |
 
@@ -361,13 +417,15 @@ The ledger still names the tool and its outcome in words. Check the new icon in 
 - **A card is drawn before it is first measured.** `ToolCallCard` and `DelegationCard` run their waiting draw in `MeasureOverride` (`Batch.DrawIfWaiting`), and show nothing of their frame until then, so a card appears with its title and state in the frame it first appears in. A question offers Approve and Deny only once it says who asks and what for (`ToolCallCardViewModel.SaysWhatIsAsked`).
 - **What a person is using is kept.** A piece keeps the elements a person may be in the middle of using (a button with the focus, a box they scrolled, a field they type in) and changes them in place. `Pieces.Detached` moves a kept element into a new drawing.
 - **An answered question hands over the focus.** The approval button keeps focus while the decision is sent. When the run records the decision, focus moves to the call's row or the closed ledger that contains it. A call outside the ledger moves focus to its own disclosure. The message list keeps the reader's scroll position as the answer and later events redraw the turn.
+- **A suggested rule collapses where it stands.** While it waits, the card offers "Add it for" with the bot's name or "All bots", and its question follows the choice. Yes or No replaces the card with one disclosure line, "Rule added" (or "Rule added for all bots", which opens the Rules screen; the suggestion keeps whom it went to, so a reload reads the same) or "Rule not added". The press holds the scroll position before disabling the buttons, redraws the answer even if reparenting removed its subscription, and hands focus to the line after layout without native focus scrolling. A cached waiting message cannot reverse the decision. The list stays at the held position rather than following its foot, and the new state is announced once.
 - **A panel makes its own view model** with `Pieces.Make<T>()`, as a screen does with `Make<T>()`.
 - **`ScreenPanel` hosts the sandbox screen.** It makes one `Bots.SandboxScreen` when the bot has a screen to show, keeps it while the sandbox's state is read again, and reads the state again when the screen says the sandbox changed. The gallery puts a labeled box in its place, because the screen's own view model would ask a real server.
 - **A line that takes the place of a button** is a `FocusLine`: it can be given the focus and is not a stop on the way through the page, as an element with a tab index of minus one is on the web.
 - **A status** is a text block with a live setting whose automation peer raises `LiveRegionChanged` when its words change (`Pieces.SayWhenShown`, `StatusNote`). That is the native form of a region marked as a status or an alert.
+- **A card answer keeps its question.** `CardQuotes` snapshots cards before `CardStates` removes an answered quick-replies row, then adds one `QuoteView` to the stored answer. `QuoteAbove` draws the title above the person's bubble in a `Facet`, trims its text to two lines, and uses a `PlainButton` only while the card remains on the page. Pressing the quote opens the matching ledger row or focuses the card drawn directly in the turn.
 - **The message field's accessible description** comes from `ComposerViewModel.FieldDescription`: while the conversation could not be read, the disabled field says it will be available once the conversation has loaded; the description clears once it has.
 - **The gallery reads from a sample server.** The panels that load from the server are shown with their real view models, which ask `Pages/Dev/SampleServer.cs` inside the app. Nothing leaves the app.
-- **Native file previews stay inside native controls.** `FileCard` hosts `NativeFilePreviewControl` (`NativeFilePreviewViewModel`) for files other than bot HTML. The server's `/api/spaces/{spaceId}/files/{fileId}/native-preview` endpoint inspects the stored bytes within tight size, page, and pixel caps and returns bounded Markdown text, a static PNG picture copy, extracted PDF pages, a parsed flowchart node-and-edge model, or a refusal code. Markdown is parsed by `FileMarkdown` with raw HTML disabled, node count and depth capped, and remote images converted into external links whose target address is visible; fenced `flowchart` and `graph` blocks draw as native node-and-edge cards. For PNG, JPEG, GIF and WebP originals up to 25 MiB and 50 million source pixels, the server returns the first frame as a PNG with a longest edge of at most 480 pixels, subject to the decode limits below. The client checks the returned copy against its 1 MiB and 4,000,000-pixel limits before decoding it. PDFs extract up to 10 pages and 16 KiB of text or bounded page images and step through pages with keyboard-focusable Previous page and Next page buttons. Closing a preview or replacing the file clears all decoded bitmaps, pages, and diagram controls and keeps Download available.
+- **Native file previews stay inside native controls.** `FileCard` shows dimensioned images inline, in messages and in the Files panel. It uses `NativeFilePreviewControl` (`NativeFilePreviewViewModel`) for PDFs, rendered Markdown and diagrams, images without stored dimensions, and files whose format still needs inspection. A plain-text snippet uses its own Show all action. Known archive and Office formats keep their file actions. Clicking a dimensioned picture opens its bounded copy in a dialog. MP3 and MP4 files offer Play, which opens a player with access to the original file. The browser uses a same-origin media element. Device players read through the authenticated client into temporary storage and release the player and copy when the dialog closes. A device without a working decoder shows a playback error and keeps the file action available. The server's `/api/spaces/{spaceId}/files/{fileId}/native-preview` endpoint inspects the stored bytes within tight size, page, and pixel caps and returns bounded Markdown text, a static PNG picture copy, extracted PDF pages, a parsed flowchart node-and-edge model, or a refusal code. Markdown is parsed by `FileMarkdown` with raw HTML disabled, node count and depth capped, and remote images converted into external links whose target address is visible; fenced `flowchart` and `graph` blocks draw as native node-and-edge cards. For PNG, JPEG, GIF and WebP originals up to 25 MiB and 50 million source pixels, the server returns the first frame as a PNG with a longest edge of at most 480 pixels, subject to the decode limits below. The client checks the returned copy against its 1 MiB and 4,000,000-pixel limits before decoding it. PDFs extract up to 10 pages and 16 KiB of text or bounded page images and step through pages with keyboard-focusable Previous page and Next page buttons. Closing a preview or replacing the file clears all decoded bitmaps, pages, and diagram controls and keeps Download available.
 - **Conversation picture copies.** The native preview route opens the original through the caller's normal file authorization before checking a server-side cache keyed by space, file and content hash. A cache miss accepts originals up to 25 MiB. The decoder checks input dimensions before allocating pixels (50 million source pixels, 16 million decoded pixels), strips compressed PNG metadata, and schedules one decode at a time. JPEG input is limited to 64 scans. Progressive and multi-scan sequential JPEGs are limited to 16 million source pixels. The decoder checks a two-second deadline between scanlines and after native calls. At the deadline the caller receives a busy refusal and the scheduling slot opens. A native call already in progress retains a worker until it returns. At most two workers can be live, including overdue calls. The server fits the first picture to a 480-pixel longest edge and returns a static PNG. At most three requests hold original read buffers at once. Each client sends at most two picture reads at once. A member can run two misses concurrently, with up to twelve requests including waiters and up to 200 starts per minute, enough for one full Files panel. A space can run eight concurrently with up to twenty requests including waiters. The server admits up to 32 requests across spaces. A request can wait up to eight seconds for member and space capacity. Hits bypass these budgets. A completed copy stays available even if its requester leaves. Copies expire after ten minutes and share a 16 MiB cache. Download still serves the original bytes. When the ten-second server deadline expires, the preview route returns a busy refusal. The card retries that refusal or its own twelve-second timeout once after the 420 ms retry delay. A permanent refusal or an unsuccessful second attempt shows a message and keeps Download available.
 
 Differences from the web client in these pieces, each seen in the pictures in `docs/screenshots/native-chat-pieces`:
@@ -375,38 +433,38 @@ Differences from the web client in these pieces, each seen in the pictures in `d
 | Piece | Difference |
 | --- | --- |
 | Output of a tool | Error output is tagged `stderr: ` in the error color. The web draws the tag in an outlined box, which text here cannot hold |
-| `FileCard` on a device | "Save" and "Share" show when the app registers an `IFileDelivery`. None is registered yet, so a device shows "Download", which opens the file's address outside the app, where the person is not signed in. In a browser "Download" asks the server for the file as one to keep. For a bot-shared HTML file, the browser target opens the server's single-use preview grant in a sandboxed, credentialless iframe (`HtmlPreview`), whereas desktop and Android targets refuse in-app HTML preview before requesting a grant and leave Download or Save as the fallback (ADR 0017) |
+| `FileCard` on a device | "Save" and "Share" use the device's registered `IFileDelivery` on Android and desktop. Devices without file delivery say saving is unavailable if asked. The browser downloads the original from the same origin. For a bot-shared HTML file, the browser target opens the server's single-use preview grant in a sandboxed, credentialless iframe (`HtmlPreview`), whereas desktop and Android targets offer the original file actions for HTML (ADR 0017) |
 | State badge in a card's title | Regular weight. On the web it takes the title's weight |
-| A conversation's model | Only this client offers it. When the bot may answer with more than one model, the row behind the composer's plus button has a `Select` named "Model for this conversation" beside Attach: the bot's own model first, then the others the server allows. A choice the server refuses is said in a toast and the choice goes back. A finished reply's usage line starts with "Written by" and the model that wrote it, when the server kept it |
+| A conversation's model | The model button below the composer opens the model picker (#1278): on a wide window a flyout with a rail of connections, one list and the options of the highlighted model, on a phone a sheet with a search box, an options strip and a row of section chips. `Use the bot's default` is the first row. Models load as the person scrolls toward either end of the list; there is no cap on how many are offered and no page buttons. Search matches name, id, vendor, connection and kind. A choice the server refuses is said in a toast and the choice goes back. A finished reply's usage line starts with "Written by" and the model that wrote it, when the server kept it |
 | A reply's reasoning and sources | Only this client shows them. A reply's reasoning is a closed `ReplyReasoning` section above its words, with the live edge while it arrives; a reply whose reasoning arrives before any words speaks from the bot's head and says "Thinking", in place of the list's own thinking line (`MessageListViewModel.ShowsThinking`). Its sources are a `ReplySources` list under the words: each the source's title as a link that opens outside the app, and the site beside it. The web client keeps its thinking line and shows neither |
 
 ## The shell
 
-- **Start.** `App` builds the services (`AppServices.Build()`), starts the platform's side (`PlatformShell.Start`), and shows `ShellView`: a `Frame` for the screen and the `ToastHost` over it.
+- **Start.** `App` builds the services (`AppServices.Build()`), starts the platform's side (`PlatformShell.Start`), and shows `ShellView`: a `Frame` for the screen and the `ToastHost` at the top of the safe area. The host shows the newest six-second feedback and one pending action, giving priority to the earliest deadline unless focus is already on an action. Feedback passes pointer input through. A pending action has its own row above the page, so its buttons never cover the screen beneath it.
 - **Services.** `Shell/AppServices.cs` is the one place services are registered. `AddPlatform()` is defined once in `Device/PlatformServices.cs` and once in `Platforms/WebAssembly/PlatformServices.cs`, and adds what differs. A view model is not registered: a screen makes its own with `Make<T>()`, which fills the constructor from the services.
 - **Addresses.** `Shell/Screens.cs` is the one place a screen is given its address patterns. They include every page address the retired web client had, so a link someone kept still opens; `NativeScreensTests` fails when one is missing. `RouteTable` matches literal segments before ids and ids before free text, and hands the screen a `RouteMatch` with the path parameters, the query, and the fragment.
 - **Going somewhere.** Ask the `Navigator`: `navigator.NavigateTo(Addresses.Bots)`, or with `replace: true` to leave no step behind. In XAML use `<dv:Link Address="/bots" Text="..." />`. Never navigate the frame directly.
 - **Back on a device.** Android's Back asks the navigator for one step back (`Navigator.StepBack`). An open dialog or sheet closes first, then an open rail (into its conversation, leaving no step behind), then the app goes to the address before, through `Leaving`, so the bot editor still asks before it drops changes. With nothing open and no address before, Android leaves the app. Something new that opens over a screen and should close on Back registers with `Navigator.AddCloser` while it is open. `Platforms/Android/BackButton.cs` listens to the system only while `CanStepBack` is true, because from Android 16 listening alone decides whether the app takes Back. `scripts/check-native-android-back.py` checks Back on the first screen in the emulator; the other steps are covered by the navigator's tests, because the emulator has no server.
 - **In a browser** the address bar and the browser's history follow the navigator, and the browser's back and forward buttons move the app, so every address is a link that can be opened, reloaded, and shared. The browser's Back arrives through `Navigator.Arrive`, which takes the same step as a device's Back (`StepBack`): an open dialog closes first, and a screen holding work asks first through `Leaving`. When the app stays, `Platforms/WebAssembly/PlatformShell.cs` puts the address bar back. A step the app takes through its own history, such as leaving the bot editor by going back, moves the browser's history the same way. Closing or reloading the tab asks the browser to confirm while `Navigator.HoldsWork` answers true; the bot editor sets it while changes are not saved. `scripts/check-native-browser.mjs` checks both on the bot editor, and checks that leaving a new bot, which opens as an unsaved draft, creates no bot.
 - **Layouts.** A screen's root element is its layout: `EntryLayout` for sign-in and setup, `WorkLayout` for a screen of the workspace. `WorkLayout` holds the `SessionGate`, the bar, and below 560 pixels the dock. Children are stacked in the layout's column, and the first child of a work screen is its `ScreenHeader`. Until the gate knows who is signed in it shows `Splash`: the mark alone on the first surface, `DvMarkSplash` across, still, with no words; its name, "DroverHand is starting", is what assistive technology reads. `ShellView` also gives the window the first surface as its background, so a desktop window clears to it before its first frame.
-- **Diagnostic log.** The app keeps a log of its warnings and failures on the device, so a person can attach it to a bug report. Nothing sends it anywhere. It is written through the app's logging (`DiagnosticLogProvider`, added in `Shell/AppDiagnostics.cs`), and `DiagnosticEntry` keeps only an allow-list: time, level, logger name, event number, the message template of DroverHand's own code, values that cannot hold text (numbers, flags, durations, times, named choices), and for an exception its type, result code and frames read from the runtime, with source files named without their folders. Formatted messages, text values, ids, exception messages and other libraries' messages are never written. The log is two parts of at most 64 K characters each (`DiagnosticLog`); the last failure nothing handled is kept apart. On a desktop or a phone it is text files under the app's local data folder (`DroverHand/diagnostics`); in a browser, local storage entries named `droverhand.diagnostics*`. A failure nothing handled is one the app's or the runtime's unhandled-exception events report, or an error the platform's dispatcher logs after catching it (`Uno.UI.Dispatching.NativeDispatcher`, which on desktop and in a browser catches what an interface callback throws). The next start shows a toast that offers "Save diagnostics", once per failure. "About DroverHand" in the account menu shows the version and platform and saves the log at any time, through the same save paths as an extension (`PlatformFiles.SaveLog`: the system's save dialog on a device, a download in a browser).
+- **Diagnostic log.** The app keeps a log of its warnings and failures on the device, so a person can attach it to a bug report. Nothing sends it anywhere. It is written through the app's logging (`DiagnosticLogProvider`, added in `Shell/AppDiagnostics.cs`), and `DiagnosticEntry` keeps only an allow-list: time, level, logger name, event number, the message template of DroverHand's own code, values that cannot hold text (numbers, flags, durations, times, named choices), and for an exception its type, result code and frames read from the runtime, with source files named without their folders. Formatted messages, text values, ids, exception messages and other libraries' messages are never written. The log is two parts of at most 64 K characters each (`DiagnosticLog`); the last failure nothing handled is kept apart. On a desktop or a phone it is text files under the app's local data folder (`Drover/diagnostics`); in a browser, local storage entries named `drover.diagnostics*`. A failure nothing handled is one the app's or the runtime's unhandled-exception events report, or an error the platform's dispatcher logs after catching it (`Uno.UI.Dispatching.NativeDispatcher`, which on desktop and in a browser catches what an interface callback throws). The next start shows a toast that offers "Save diagnostics", once per failure. "About DroverHand" in the account menu shows the version and platform and saves the log at any time, through the same save paths as an extension (`PlatformFiles.SaveLog`: the system's save dialog on a device, a download in a browser).
 
 ## Transport and security
 
 Unchanged from the clients this one replaces, because it compiles the same source.
 
 - **In a browser:** the app talks to its own origin. The browser holds the session cookie, which script cannot read. `AntiforgeryHandler` adds the token to every request that changes something. No token is in storage. Local storage holds the theme choice and the diagnostic log (below), which keeps nothing secret. A tool server's sign-in started here names the path the build is served under (`AppSignInReturn`), `/`, so the browser comes back to this client on the connection.
-- **On a device:** `AppRequests` sends requests only to the HTTPS origin the person chose, follows no redirects, and keeps cookies in memory. `ServerAddress` keeps the address in plain settings. `NativeSession` keeps the sign-in that outlives the app through `ISecureStorage`: on a phone, the platform's credential store (`DeviceSecrets`); on a desktop, the operating system's (`DesktopSecrets` over `SystemSecrets`): the login Keychain on macOS, the Secret Service on Linux, and on Windows a file under local application data that only the person's Windows account can decrypt (DPAPI). Each key is its own entry, and signing out removes it. When the computer has no store the app can use (a Linux machine with no Secret Service), or the store fails, the app logs one warning and keeps the sign-in only until it closes. No secret is written to a plain file or the log. `tests/DroverHand.Native.Desktop.Tests` runs the store against the real one of the computer it is on; the desktop workflow runs it on each system, on Linux under a test Secret Service. A tool server's sign-in comes back into the desktop app through `DesktopSignInReturn`, a listener on `127.0.0.1` at a port the system gives it, started the first time a sign-in asks for it. It holds at most a few incomplete connections and refuses any more at once. It reads one request, hands a well-formed ticket to the tools screen through `IncomingNavigation`, and answers with a page that loads nothing ([06-mcp.md](06-mcp.md), "Coming back into a native app"). The same test project covers it.
+- **On a device:** `AppRequests` sends requests only to the HTTPS origin the person chose, follows no redirects, and keeps cookies in memory. `ServerAddress` keeps the address in plain settings. `NativeSession` keeps the sign-in that outlives the app through `ISecureStorage`: on a phone, the platform's credential store (`DeviceSecrets`); on a desktop, the operating system's (`DesktopSecrets` over `SystemSecrets`): the login Keychain on macOS, the Secret Service on Linux, and on Windows a file under local application data that only the person's Windows account can decrypt (DPAPI). Each key is its own entry, and signing out removes it. When the computer has no store the app can use (a Linux machine with no Secret Service), or the store fails, the app logs one warning and keeps the sign-in only until it closes. No secret is written to a plain file or the log. `tests/Drover.Native.Desktop.Tests` runs the store against the real one of the computer it is on; the desktop workflow runs it on each system, on Linux under a test Secret Service. A tool server's sign-in comes back into the desktop app through `DesktopSignInReturn`, a listener on `127.0.0.1` at a port the system gives it, started the first time a sign-in asks for it. It holds at most a few incomplete connections and refuses any more at once. It reads one request, hands a well-formed ticket to the tools screen through `IncomingNavigation`, and answers with a page that loads nothing ([06-mcp.md](06-mcp.md), "Coming back into a native app"). The same test project covers it.
 - **Content security policy.** The published browser build runs under the policy `SecurityHeaders` sends, with nothing added. The platform's font fallback, which would fetch Noto fonts from another site for a character Inter lacks, is switched off in `Platforms/WebAssembly/Program.cs` (`SkiaBackend.CreateFontProvider(enableFallback: false)`): the policy refused every such fetch anyway, with an error in the console for each. The platform's runtime evaluates five small expressions as script at startup, which the policy forbids. `Platforms/WebAssembly/WasmScripts/NoEval.js` answers exactly those five with functions and passes anything else to the browser's own `eval`, which the policy refuses. So a new expression fails loudly instead of being allowed. After any SDK upgrade, and after first using a platform feature (clipboard, launcher, file picker, share), run the published build under the policy and read the console.
 - **Calling the browser.** Use `[JSImport]` on a browser function, as `Platforms/WebAssembly/Browser.cs` does. Never `WebAssemblyRuntime.InvokeJS`: it is `eval`. A shared script module is imported with `JSHost.ImportAsync` relative to `_framework`, as `PageCookies` (`cookies.js`) and `BrowserPushRegistration` (`push.js`) do.
-- **The page and its worker.** The browser build's page is `Platforms/WebAssembly/index.html`; `DroverHandIndexHtml` in the project file writes its `<base>` (`/`) and gives it to the platform as its page template. It loads the shared `boot.js` before anything is drawn: the mode of the stored theme choice (the JSON `ThemeChoice` writes, or the one word an older build wrote; anything else is dark) is on the page from the first frame as `data-theme`, `light`, `dark` or `black`, and not set at all for a person who follows the device (`boot.css` colors the loader in it, with the first surface of the default theme, and `BootThemeTests` runs both files in a real Chromium), and the service worker is registered so that a new build takes over at once, and the page reloads unless the person is writing, then when they look away. The worker is the shared `service-worker.published.js`: `DroverHandServiceWorker` in the project file puts it in place of the platform's own worker after publish (the platform's PWA switch stays off, so its worker is never registered) and writes `service-worker-assets.js`, the build's files with a SHA-256 of each that the worker stores at install. It removes every other stored shell of the origin once its own is stored, the retired web client's and the one stored under `/native/` included, and leaves `/native/` to the server (`ServiceWorkerTests`). The retired web client's worker had the same address, `/service-worker.js`, so a browser that ran the web client gets this worker as its update, keeps its push subscription, and reloads into this client. `manifest.webmanifest` makes the client installable at `/`, with the id the web client's manifest had. The loader's picture comes from the app's own package; the platform's default asks another site for one, which the policy refuses.
+- **The page and its worker.** The browser build's page is `Platforms/WebAssembly/index.html`; `DroverIndexHtml` in the project file writes its `<base>` (`/`) and gives it to the platform as its page template. It loads the shared `boot.js` before anything is drawn: the mode of the stored theme choice (the JSON `ThemeChoice` writes, or the one word an older build wrote; anything else is dark) is on the page from the first frame as `data-theme`, `light`, `dark` or `black`, and not set at all for a person who follows the device (`boot.css` colors the loader in it, with the first surface of the default theme, and `BootThemeTests` runs both files in a real Chromium), and the service worker is registered so that a new build takes over at once, and the page reloads unless the person is writing, then when they look away. The worker is the shared `service-worker.published.js`: `DroverServiceWorker` in the project file puts it in place of the platform's own worker after publish (the platform's PWA switch stays off, so its worker is never registered) and writes `service-worker-assets.js`, the build's files with a SHA-256 of each that the worker stores at install. It removes every other stored shell of the origin once its own is stored, the retired web client's and the one stored under `/native/` included, and leaves `/native/` to the server (`ServiceWorkerTests`). The retired web client's worker had the same address, `/service-worker.js`, so a browser that ran the web client gets this worker as its update, keeps its push subscription, and reloads into this client. `manifest.webmanifest` makes the client installable at `/`, with the id the web client's manifest had. The loader's picture comes from the app's own package; the platform's default asks another site for one, which the policy refuses.
 - **The address it was served under before.** Until 2026-11-20 the build was served at `/native/`, beside the web client. `RetiredNativeAddress` in the server sends `/native` and every address under it to the same address at `/`, query included, when the path is plain segments (letters, digits, `-._~`, as every address the client writes is); any other path goes to `/` alone. The target is built from `/` and those segments only, and sent as a local redirect, so it can never name another host. Three addresses under it are answered with fixed files instead, for a GET only:
-  - `/native/service-worker.js`: a browser that installed the client there still has a worker registered for `/native/`, and when it next asks for this script the server answers with `retired-native-worker.js`. That worker removes the old worker's stored shell, unregisters it, and moves the pages it controlled to the root. If the old worker held a push subscription, it first leaves a note (the cache `droverhand-push-moved`, which no worker of the client removes), then ends the subscription.
-    The note is read by `push.js` (`moved`, `forgetMove`) and acted on by `MovedNotifications` in `DroverHand.Presentation`, which the session gate runs once a person is signed in. The note holds the ended subscription's push service address. When the browser still allows notifications, the client at the root subscribes without asking and sends `POST /api/push/device/move` with the old address and the new subscription; a toast says notifications moved. The server checks that the old subscription was the signed-in person's and writes the new one in the same request and transaction, under that one identity, so an account that changed in another tab in between is refused and given nothing. A subscription another account held is never taken up for this one. A subscription the client at the root already holds for another account is never ended: the person is told to turn notifications on in the account menu if they want them instead, which is their choice. The new subscription's address is kept with the note before the server is asked. One the server refused is ended, and only while it is still the browser's subscription, so one another account made in another tab meanwhile is never touched. When the server's answer is lost, nothing is ended: the next start asks the server about that subscription, keeps it when the move was taken (the previous one is gone by then), and ends it and tries again when it was not. The new subscription is kept with the account it was made for, and only that account settles it: while another account is signed in, the note and the subscription are left as they are, because the server's no for that account says nothing about the first one. The device-state answer names the account it is for (`PushDeviceState.AccountId`), so an account switched in another tab between the steps is caught the same way. In every other case (not this person's, permission gone, no server key, no subscription made) a warning toast says notifications are off and where to turn them on, and the note is forgotten; permission is never asked at start. A server that cannot be reached, or a browser call that fails, leaves the note for the next start (`MovedNotificationsTests`, `RetiredNativeWorkerTests`).
+  - `/native/service-worker.js`: a browser that installed the client there still has a worker registered for `/native/`, and when it next asks for this script the server answers with `retired-native-worker.js`. That worker removes the old worker's stored shell, unregisters it, and moves the pages it controlled to the root. If the old worker held a push subscription, it first leaves a note (the cache `drover-push-moved`, which no worker of the client removes), then ends the subscription.
+    The note is read by `push.js` (`moved`, `forgetMove`) and acted on by `MovedNotifications` in `Drover.Presentation`, which the session gate runs once a person is signed in. The note holds the ended subscription's push service address. When the browser still allows notifications, the client at the root subscribes without asking and sends `POST /api/push/device/move` with the old address and the new subscription; a toast says notifications moved. The server checks that the old subscription was the signed-in person's and writes the new one in the same request and transaction, under that one identity, so an account that changed in another tab in between is refused and given nothing. A subscription another account held is never taken up for this one. A subscription the client at the root already holds for another account is never ended: the person is told to turn notifications on in the account menu if they want them instead, which is their choice. The new subscription's address is kept with the note before the server is asked. One the server refused is ended, and only while it is still the browser's subscription, so one another account made in another tab meanwhile is never touched. When the server's answer is lost, nothing is ended: the next start asks the server about that subscription, keeps it when the move was taken (the previous one is gone by then), and ends it and tries again when it was not. The new subscription is kept with the account it was made for, and only that account settles it: while another account is signed in, the note and the subscription are left as they are, because the server's no for that account says nothing about the first one. The device-state answer names the account it is for (`PushDeviceState.AccountId`), so an account switched in another tab between the steps is caught the same way. In every other case (not this person's, permission gone, no server key, no subscription made) a warning toast says notifications are off and where to turn them on, and the note is forgotten; permission is never asked at start. A server that cannot be reached, or a browser call that fails, leaves the note for the next start (`MovedNotificationsTests`, `RetiredNativeWorkerTests`).
   - `/native/` with no query, the start page of an app installed from there: `retired-native-page.html`, which links `/native/manifest.webmanifest`, says DroverHand has a new address, and moves itself to `/` after two seconds. The retiring worker leaves this page alone.
   - `/native/manifest.webmanifest`: `retired-native-manifest.webmanifest`, the installed app's manifest under its old id `/native/`, with its start address and scope moved to `/`. The browser reads it while the start page is open and updates the installed app in place: the same app, now opening `/` in its own window. `InstalledAppMigrationTests` installs an app with the manifest the client shipped under `/native/` in a real Chromium, through the browser's own install, and checks that it opens the client at the root and that its scope moves to the root. Installing again from `/` is not needed. `ToolSignInOptions.WebPaths` still accepts `/native/`, so a tool sign-in started there before an upgrade comes back through the redirect.
 - **Notifications in a browser** go through the shared `push.js` and `push-worker.js`, behind `IPushRegistration` (`BrowserPushRegistration`). A browser failure is reported as `DeviceCallFailedException`. The development build has no service worker (the platform's own module worker is what a development build serves), so notifications need a published build.
-- **On Android** the native build uses the code written for the retired Android shell (`src/Shared/Android`): UnifiedPush registration and delivery, notifications with replies, the sign-in return scheme, shares in, and saving and sharing files. The few things that code asks of its host by the shell's framework's names (main thread, current activity, the notification permission, the cache folder, services) are in `Platforms/Android/AndroidShims.cs`; the one share call is behind `ShareSheet`, which each app defines. The application id is `com.forresttechnologies.droverhand.client`, so it installs beside the preview (`.preview`, ADR 0014), and the server's `ToolSignInOptions.AppSchemes` accepts both. A notification that arrives with no interface running is handled with services made for that work (`IPlatformApplication` in the shims). A share that arrives the same way waits in the process-wide `ShareInbox.Process`, so the services the interface builds when it starts read the same share. A share is placed only if the person and the server are the ones it arrived for: the inbox notes when it starts copying the files, and signing in, signing out or choosing another server (`ShareInbox.Reset`) ends every copy still running, drops a waiting share, and removes its staged files. The activity hides `StreamPresence` when it stops and shows it when it starts, so no live stream stays open in the background and the server wakes the phone by push instead; the native Android build also carries the embedded distributor (`13-deployment-and-push.md`, path 2).
+- **On Android** the native build uses the code written for the retired Android shell (`src/Shared/Android`): UnifiedPush registration and delivery, notifications with replies, the sign-in return scheme, shares in, and saving and sharing files. The few things that code asks of its host by the shell's framework's names (main thread, current activity, the notification permission, the cache folder, services) are in `Platforms/Android/AndroidShims.cs`; the one share call is behind `ShareSheet`, which each app defines. The application id is `com.forresttechnologies.drover.client`, so it installs beside the preview (`.preview`, ADR 0014), and the server's `ToolSignInOptions.AppSchemes` accepts both. A notification that arrives with no interface running is handled with services made for that work (`IPlatformApplication` in the shims). A share that arrives the same way waits in the process-wide `ShareInbox.Process`, so the services the interface builds when it starts read the same share. A share is placed only if the person and the server are the ones it arrived for: the inbox notes when it starts copying the files, and signing in, signing out or choosing another server (`ShareInbox.Reset`) ends every copy still running, drops a waiting share, and removes its staged files. A share keeps every item it can read: the share screen says how many were left out (`ShareWords.LeftOut`), and when nothing could be read and it held no words, a toast says so and no screen opens. There is no fixed count of items: every item of the share is staged, and a file past the server's per-file limit is copied only as far as its chip needs to refuse it. The activity hides `StreamPresence` when it stops and shows it when it starts, so no live stream stays open in the background and the server wakes the phone by push instead; the native Android build also carries the embedded distributor (`13-deployment-and-push.md`, path 2).
 - **On a desktop** `DesktopNotifications` follows the signed-in person's live signal stream while the app runs. It asks the server for the same safe wake text and per-bot choice as push before showing anything. The foreground conversation stays quiet. A selected conversation in an inactive or minimized window still notifies. `DesktopNotificationSink` uses each system's notification facility. Selecting one opens its main conversation or side chat through `IncomingNavigation`. Session changes cancel pending work and remove old notifications before they can navigate. A missing system facility disables this delivery path without stopping the app. The Notifications dialog describes this live-only delivery and says that system settings can still silence it. It does not offer the background push switch.
 - **On Android** a conversation file is saved by asking where it goes first (`DocumentDestination`, with a type taken from the file's name, since a stored type that disagrees with the name can make the picker add a second extension) and then streaming the download into the place chosen, so a person who cancels costs no download and nothing passes through the cache. The save can be cancelled. Only one save runs at a time, from the picker to the end of the clean-up (`SingleSave`), because the marker that recovers an interrupted save is one record: a second file card that asks meanwhile is told another file is being saved. The pressed button stays enabled while it works, so focus stays on it, and the card says why a save or share failed when the platform or the server gave a reason (`FileDeliveryException`: a fixed sentence, never a system error, which can name a path). If Android stops the app while its picker is open or while the file is being written, the document the picker made would stay empty or cut off, so the next start removes it and says so. A copy made for sharing is removed at sign-out and at every start of the app. A save shows no progress yet.
 - **On a desktop** a conversation or project file is saved through the system's save dialog (`DesktopFileDelivery`). Sharing puts a copy in a folder of the app's own and opens the folder: the file itself is never opened, because a bot can send a program.
@@ -416,17 +474,17 @@ Unchanged from the clients this one replaces, because it compiles the same sourc
 Every screen of the retired web client has moved; the steps below were how, and are how a new screen is written. A screen is a view model, its tests, and a page.
 
 1. **Name the screen's job** in one sentence. List its states: loading, empty, failed, each kind of content.
-2. **Write the view model** in `src/DroverHand.Presentation/ViewModels/<Screen>ViewModel.cs`. `[ObservableProperty]` for what the screen shows, `[RelayCommand]` for what it does. It takes `DroverHandApi`, `SessionState`, `Navigator`, `ToastService`, a logger, in its constructor. It never touches a UI type. A route parameter is a method the screen calls (`Open(Guid botId)`).
-3. **Write its tests** in `tests/DroverHand.Presentation.Tests/ViewModels/`. Use `FakeServer` to say what each address answers: the tests are the specification of the screen's behavior.
-4. **Write the page**, `src/DroverHand.Native/Pages/<Folder>/<Screen>Page.xaml` and `<Screen>Page.xaml.cs`, and give it its address in `Shell/Screens.cs`. A screen registered before its page is written derives from `PendingScreen`.
+2. **Write the view model** in `src/Drover.Presentation/ViewModels/<Screen>ViewModel.cs`. `[ObservableProperty]` for what the screen shows, `[RelayCommand]` for what it does. It takes `DroverApi`, `SessionState`, `Navigator`, `ToastService`, a logger, in its constructor. It never touches a UI type. A route parameter is a method the screen calls (`Open(Guid botId)`).
+3. **Write its tests** in `tests/Drover.Presentation.Tests/ViewModels/`. Use `FakeServer` to say what each address answers: the tests are the specification of the screen's behavior.
+4. **Write the page**, `src/Drover.Native/Pages/<Folder>/<Screen>Page.xaml` and `<Screen>Page.xaml.cs`, and give it its address in `Shell/Screens.cs`. A screen registered before its page is written derives from `PendingScreen`.
 
    ```xml
-   <shell:Screen x:Class="DroverHand.Native.Pages.BotListPage"
+   <shell:Screen x:Class="Drover.Native.Pages.BotListPage"
                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                 xmlns:dv="using:DroverHand.Native.Controls"
-                 xmlns:layouts="using:DroverHand.Native.Layouts"
-                 xmlns:shell="using:DroverHand.Native.Shell">
+                 xmlns:dv="using:Drover.Native.Controls"
+                 xmlns:layouts="using:Drover.Native.Layouts"
+                 xmlns:shell="using:Drover.Native.Shell">
      <layouts:WorkLayout>
        <dv:ScreenHeader Title="Bots" />
        <dv:StatusNote Kind="Danger" Text="{x:Bind Model.Problem, Mode=OneWay}" />
@@ -448,10 +506,14 @@ Every screen of the retired web client has moved; the steps below were how, and 
    }
    ```
 
-   `Pages/SignInPage.xaml` is the worked example. Read parameters from `route` in `Opened`: `route.GuidParameter("BotId")`, `route.QueryValue("section")`. `Opened` returns its task to `Screen`, which awaits it through `SessionState.OpenScreen`: a request that fails because the server cannot be reached is caught there and the screen's `SessionGate` shows "The server did not answer", whose Try again opens the screen again. Never make `Opened` or anything it starts `async void`. The native CI workflow builds a separate check binary with `-p:DroverHandUnreachableCheck=true` (excluded from shipping builds) and runs it with `DROVERHAND_UNREACHABLE_OPEN_CHECK=1` on desktop and the `droverhand.unreachable_open` extra on Android (`UnreachableOpenCheck`), verifying that offline deep links catch each screen-open failure without unhandled dispatcher errors.
+   `Pages/SignInPage.xaml` is the worked example. Read parameters from `route` in `Opened`: `route.GuidParameter("BotId")`, `route.QueryValue("section")`. `Opened` returns its task to `Screen`, which awaits it through `SessionState.OpenScreen`: a request that fails because the server cannot be reached is caught there and the screen's `SessionGate` shows "The server did not answer", whose Try again opens the screen again. Never make `Opened` or anything it starts `async void`. The native CI workflow builds a separate check binary with `-p:DroverUnreachableCheck=true` (excluded from shipping builds) and runs it with `DROVER_UNREACHABLE_OPEN_CHECK=1` on desktop and the `drover.unreachable_open` extra on Android (`UnreachableOpenCheck`), verifying that offline deep links catch each screen-open failure without unhandled dispatcher errors.
 5. **Lay it out from tokens.** A column is a `StackPanel` with `Spacing`, a row that wraps a `FlowPanel`, a faceted frame a `Facet`. A narrow layout is a `SizeChanged` handler that reads a breakpoint from `Styles.xaml`.
 6. **Add its samples to the gallery** if it brings a control the gallery does not show.
 7. **Screenshot it** at 1280 and 360, dark and light, and each state. Put the pictures in the pull request.
+
+### Rule checks on Models
+
+`RuleChecksSection` uses a separate `RuleChecksViewModel` to keep the space's decision model independent of its bot model connections. The view model reads the kinds, policy and affected-rule count from `DroverApi`. Owners and admins can save and test a connection, replace its key, or disconnect it. The server still authorizes each change. The provider test returns the status and outcome shown by the section. Its gallery samples reach only the in-process sample server.
 
 ## Pitfalls found
 
@@ -510,7 +572,10 @@ Verified in Chromium against the build of this work. Each was to be decided befo
 | Accessibility in a browser | The app now sets `FeatureConfiguration.AutomationPeer.AutoEnableAccessibility` before creating its UI, so the semantic tree does not require a hidden opt-in. The resolved 7.0.65 runtime activates too early and can leave an empty semantic root, so the shell rebuilds it through the runtime’s own managed accessibility exports after loading. The published smoke check requires actual headings on every tested route and invokes the download through its accessible button. This deliberately accepts the runtime cost. Screen-reader testing across supported platforms is still required. Historical foundation observation: the interface is a canvas. The platform builds a parallel tree of real elements (headings with levels, buttons, inputs with their labels, tabs, images with names, landmarks), but only after the person activates a hidden "Enable accessibility" element that the first press of Tab reveals. Keeping the tree on for everyone is possible (`FeatureConfiguration.AutomationPeer.AutoEnableAccessibility`) and the platform's documentation warns of its cost |
 | Links in the browser accessibility tree | Uno 7.0.65 creates semantic anchors without `href` and makes every semantic element pointer transparent, so a pointer click cannot reach an anchor's invoke handler while a keypress can. The browser adapter gives those anchors a link role and lets them take pointer input, keeping Uno's activation handlers and the app's own check on which addresses may open. A primary press that starts on a semantic link uses its DOM click handler once. Enter and Space likewise use the anchor's key handler, so they cannot also activate the canvas control. `scripts/check-native-browser.mjs` opens source links in the main conversation and a side chat with a real pointer, opens a source link with Enter, and checks that an unsafe source address does not become a link. It runs at both widths in both modes. No new script evaluation is added: the adapter writes a style rule under the policy's inline style allowance |
 | A part shown again in the browser accessibility tree | Uno 7.0.65 can leave a node `hidden` for good. Setting `AutomationProperties.AccessibilityView` on an element that is not in the tree, as every `Icon` does when it is made, rebuilds the whole semantic tree. A rebuild that passes a collapsed element marks it as left out; when that element is shown again where it stood before, the runtime adds its node hidden, takes the mark as an order to build it, finds the node there, and does not take `hidden` off it, and with unchanged bounds nothing later does. On a phone this hid the conversation from assistive technology after a panel was opened and closed, and on a wide window the right divider after its panel was opened again. The runtime builds an element's nodes anew, without the mark, when its `AccessibilityView` changes, so `SemanticTree.PutBack` changes it and changes it back, and `TalkWorkspace` calls it for the conversation, the rail and the dividers when it shows them again. The published smoke check opens and closes the activity at 360 px and requires the composer afterwards, and at 1280 px requires the right divider back where it was. Other controls that are collapsed and shown in place are not covered |
-| Where a node stands in the browser accessibility tree | Uno 7.0.65 places an element's semantic node when the element itself is arranged, from the visuals as they are then, and a parent's visual is placed after its children's. A node under an element that has no node of its own is therefore placed as if that element had not moved, and is not placed again when only that element moves; a later rebuild of the whole tree puts it right. In the phone's dock no rebuild followed: the landmark stood at the top of the window and the account button in the first cell. `PhoneNav` calls `SemanticTree.PutBack` for its bar once a layout has moved its parts; the smoke check requires the five cells side by side at 360 px. Other screens still lean on a rebuild that happens to follow |
+| Scrolling after a browser accessibility tree rebuild | Uno 7.0.65 mirrors a scroll port with a DOM node. When the tree rebuilds, the node it replaced can finish a queued scroll event with zero offsets while still reporting the live port’s handle. `WasmScripts/Accessibility.js` forwards a report only when its offsets match the current DOM node for that handle. The published browser check scrolls a bot editor with long instructions, opens Tools and Routines with a pointer and checks that each header stays in place. |
+| Where a node stands in the browser accessibility tree | Uno 7.0.65 places an element's semantic node when the element itself is arranged, from the visuals as they are then, and a parent's visual is placed after its children's. A node under an element that has no node of its own is therefore placed as if that element had not moved, and is not placed again when only that element moves; a later rebuild of the whole tree puts it right. In the phone's dock no rebuild followed: the landmark stood at the top of the window and the account button in the first cell. `PhoneNav` calls `SemanticTree.PutBack` for its bar once a layout has moved its parts; the smoke check requires the five cells side by side at 360 px. Other screens still lean on a rebuild that happens to follow. The conversation's column stands at the foot of its view and moves whenever the composer grows or shrinks, as when a reply quote is added or removed or its words wrap onto another line, while its messages stay put inside it; `ConversationPane` calls `SemanticTree.PutBack` for the message list whenever the composer's height changes, so their boxes follow. The reply check opens and closes that menu from the keyboard before it aims a pointer at a message. |
+| A context menu over selectable text | Uno 7.0.65 raises `ContextRequested` after every right-tap, even one a handler marked handled, and its class handler runs on the pressed element before that element's own handlers. Selectable text answers by opening its menu of text commands, which can stand over a menu the right-tap already opened and take the keys meant for it. `ChatEntry` opens its message menu on `RightTapped` and, for that press only, handles the pressed `TextBlock`'s `ContextMenuOpening`, so the text's menu stays shut. A right-click on selected text still opens the text's menu. The reply check right-clicks each message and presses Reply from the keyboard |
+| A focused button that goes disabled | Uno 7.0.65, like WinUI, moves focus from a control that goes disabled to the next one it can reach, unless the control sets `AllowFocusWhenDisabled`. In a conversation that next control can be another message or the composer, so the list scrolls and a phone raises its keyboard. The suggested rule card disables No and Yes while an answer is sent and sets `AllowFocusWhenDisabled` on both, so focus stays on the card until the settled line takes it. The native check fails if focus leaves the card after No |
 | Password managers | The platform keeps one real `input` per field in the accessibility tree (type `text` or `password`, named by the field's label), and focus and typing go to it, by keyboard and by pointer. A field with an `Autofill` name has it written to that input's `autocomplete` while the field is on screen (`Platforms/WebAssembly/WasmScripts/Fields.js`): on `/native/sign-in` the inputs carry `username` and `current-password`, on `/native/setup` `username` and `new-password`, which the browser check asserts. The page still has no `form`, so a manager that offers to save only on a form submission does not offer it; a value a manager fills reaches the field through the input's `input` event. The email input is `type="text"`: the platform sets it. Not yet tried with a real password manager |
 | Text entry and input methods | Typing goes to the field's `input` in the accessibility tree, focused by keyboard or by pointer (measured in headless Chromium). That input carries no `inputmode`, so a phone's keyboard does not follow the field's type. The platform's hidden `input`, whose `inputmode` does, was not seen in use while that tree is on. Composition for languages that need it was not tested |
 | Find in page, reader mode, translation, selection across the page | None works. Measured: `window.find("Use the account you made")` is false on `/native/sign-in` and true on `/sign-in`; the words exist only as labels of the semantic tree, which is not drawn. Selection works inside one text block that enables it |
@@ -540,12 +605,12 @@ No screen class derives from `PendingScreen` any more; the class stays for a scr
 written. The last two to move were the bot editor and the share screen.
 
 Projects have a native list and a native project screen (`ProjectListPage`, `ProjectPage`) with view models in
-`DroverHand.Presentation` and screenshots from the browser check in the CI artifact. An owner or admin creates a project
+`Drover.Presentation` and screenshots from the browser check, which runs locally only for now (#1464). An owner or admin creates a project
 from a dialog and changes its name and instructions in a sheet. Removal and file removal ask first and are reached from
 icon buttons. A member sees no edit or more action and can still open a project, start a conversation with a bot, and
 move a conversation they own. The server still decides each request. The sheet and dialogs are bound both ways to the
 view model, so a refusal keeps them open with the reason; the named view model tests cover drafts after a failed save.
-Project file downloads use `DroverHandApi` through `IFileDelivery` on desktop and Android and fall back to `Launcher` only
+Project file downloads use `DroverApi` through `IFileDelivery` on desktop and Android and fall back to `Launcher` only
 in the browser target. Devices without file delivery do not offer a download action.
 Upload size checks read the server's limit from `/files/rules`, and
 movable conversations are fetched in one request for the signed-in owner. The list keeps the existing limit of
@@ -562,12 +627,12 @@ technology (`Tokens in: 100 on its own`), and the drawn column names and phone l
 
 ### The conversation workspace
 
-`TalkPage` is native. Its logic is in `src/DroverHand.Presentation/ViewModels/Chat/`, moved from the web client's
+`TalkPage` is native. Its logic is in `src/Drover.Presentation/ViewModels/Chat/`, moved from the web client's
 `Talk` page and `ConversationPane` with the same calls, messages, and failure handling (the order of independent reads differs, below):
 
 | View model | Holds |
 | --- | --- |
-| `TalkViewModel` | Everything read from the address (`TalkAddress`): what is beside the conversation, which of crew, main, and side a narrow window shows, the held takeover, the moment, the title with the waiting count. The space, the threads, the signal stream, the screen probe. It makes and ends the conversations on screen |
+| `TalkViewModel` | Everything read from the address (`TalkAddress`): what is beside the conversation, which of crew, main, and side a narrow window shows, the held takeover, the moment, the title with the waiting count. The space, the threads, the signal stream (a `thread.changed` reads the thread again; a `message.changed` reads that one message's reactions), the screen probe. It makes and ends the conversations on screen |
 | `ConversationViewModel` | One conversation: load, resume and watch a run, send, stop, retry, edit the last message, ask for another reply, show another version, decide, forget and restore, attach, take what was shared, mark seen, and what it tells the screen around it |
 | `ComposerViewModel`, `MessageListViewModel` | The field and its actions; the messages, what is read out, the moment to land on |
 | `ReplyUsageViewModel`, `BotNotifyMenuViewModel` | What a reply used; the menu about a bot |
@@ -576,8 +641,8 @@ technology (`Tokens in: 100 on its own`), and the drawn column names and phone l
 
 Opening reads what does not depend on something else at the same time: the model connections and the bots, then
 every bot's threads; the conversation starts loading as soon as the bots are known, beside the question of whether the
-bot has a screen; a conversation's messages and its tool calls are read together; and the conversation is shown before
-the server is told it was seen. Until the conversation has been read the screen says it is loading, never that nothing
+bot has a screen; a conversation's newest page is read beside the models it may answer with, then the tool calls of
+that page's runs; and the conversation is shown before the server is told it was seen. Until the conversation has been read the screen says it is loading, never that nothing
 was said. If the read fails, the screen says so in place of the messages and offers "Try again"; it says nothing into
 which a person can write until the read succeeds.
 
@@ -592,25 +657,38 @@ framework:
   its first message gives it a thread and an address), handed work for its thread. These are the web client's
   `@key` rules, and `TalkViewModelTests` hold them.
 - **Files.** `IPickedFile` is a file a person picked, pasted, dropped, or shared: a name, a size, and a way to read
-  it. `ShareInbox` moved to `DroverHand.Presentation` and holds picked files; the browser's files and Android's staged
+  it. `ShareInbox` moved to `Drover.Presentation` and holds picked files; the browser's files and Android's staged
   files implement the interface. Android document providers
   can report no size or a stale size. The Android composer reads the bytes within the server's file limit before the
-  HTTP handler sends the request, so the request's length matches the bytes it carries.
+  HTTP handler sends the request, so the request's length matches the bytes it carries. `ShareStaging` copies the items
+  of a share one at a time into a folder of each item's own: an item the provider cannot open is counted and
+  skipped, so the rest of the share and its words still arrive, and a read stops at the server's per-file limit plus
+  one byte, so no file larger than the server takes is written whole and an oversized item leaves nothing in the
+  cache. The limit is the one the app last read in a
+  conversation (`SessionState.MaxFileBytes`); with no rules read yet there is no bound and the server refuses the file
+  from the chip, as it did before.
 
 The conversation pane gives the status bar its own row below the composer. The model button opens the picker
 for the current conversation's allowed catalog. The latest completed reply's input, output, and cost share a
-separate usage action. The composer plus opens an anchored flyout without changing the height of the composer.
+separate usage action. The last assistant message of a finished run is eligible even when it holds only a card or
+tool call, and a usage read that finishes after the line was empty still fills its figures. The composer plus opens
+an anchored flyout without changing the height of the composer.
 A device preference in Appearance hides the bar, skips its usage read, and moves the model action into that flyout.
 
 The conversation's "More" menu ends with "Save conversation as Markdown" and "Save conversation as JSON". The server
-writes the file (`ConversationSaver` asks for it through `DroverHandApi.ExportConversation`), and the platform saves it
+writes the file (`ConversationSaver` asks for it through `DroverApi.ExportConversation`), and the platform saves it
 the way a bot's file is saved (`PlatformFiles.SaveText`): the system's save dialog on desktop and
 Android, a download in a browser. A toast says it was saved or why not; a cancelled dialog says nothing.
 
 When panels sit side by side, drag either divider to change the crew or right panel width. With a divider focused,
 Left and Right move it in 16-pixel steps. The workspace keeps those widths while you switch conversations and
 panels, and limits them to leave room for the conversation. The header holds one menu, at every width, for everything
-that opens beside the conversation; the item of what is open says so (its item status is "Open").
+that opens beside the conversation; the item of what is open says so (its item status is "Open"). The side chats
+also have an icon button beside the menu where the width has the room; below the phone breakpoint it stands down
+and the menu is the way. On a phone the Paused badge sits below the name, which has a minimum width beside the picture.
+
+A side chat opened directly from the bot's main conversation closes back to that address. A side chat opened from
+the list goes back to the list.
 
 Escape anywhere inside an open rail closes it, as its close control does, and the focus goes back to the way that
 opened it: the bot menu in the conversation's header, which holds every way in (handed work opens from its card,
@@ -625,7 +703,7 @@ goes through the shell's `StaysOpenWhenQueryChanges`. A change of path makes a n
 new page takes the workspace from the old one, with its conversations, what was written, and where the reader had
 scrolled to. Leaving for another screen ends it: the streams stop and unsent files are removed.
 
-The controls are in `src/DroverHand.Native/Chat/`: `TalkWorkspace`, `ConversationPane`, `MessageList`, `ChatEntry`,
+The controls are in `src/Drover.Native/Chat/`: `TalkWorkspace`, `ConversationPane`, `MessageList`, `ChatEntry`,
 `Composer`, `AttachmentTray`, `CrewList`, `SideChatList`, `FailureLine`, `AttentionNote`, `ReplyUsage`,
 `BotNotifyMenu`, `ConversationSearch`, `CallSurface`.
 
@@ -647,6 +725,43 @@ details by event the same way, so a node or a control in its details keeps the f
 **The message list shows a page of the conversation, not all of it.** The newest messages are on the page and the
 rest are shown as the reader comes to them; nothing is cut from the conversation. See [Long lists](#long-lists).
 
+**The conversation is read a page at a time, too.** A bot's main conversation is one thread that grows for as long as
+the bot is used, so `ConversationViewModel` never reads all of it ([03-run-lifecycle.md](03-run-lifecycle.md#reading-a-conversation-a-page-at-a-time)).
+What it transfers and works out stays bounded however old the thread is:
+
+| When | What is read |
+| --- | --- |
+| The conversation opens | The newest page (`messages/page?limit=50`), and the tool events of the runs its messages name (`tool-events?runs=`) |
+| A signal says the thread changed, a run being watched ends, a version is shown, a message is edited, asked for again, deleted, put back, or changed, a card's answer is checked, or a reply offers a rule | What was read, again: `messages/page?from=` the id of the first message read. Tool events only for runs the page names that have not been read, and for the run that just ended. A run still working is never named: its calls come from its own view until it ends |
+| "Show earlier messages" with every message read already on the page, or the reader scrolling there | The page before the first message read (`before=` its id), put in front of it, and its runs' tool events. The action stands while the server says more comes before (`MessageListViewModel.MoreBefore`) |
+| A link to a message that has not been read | `messages/page?around=` its id, once per link: the conversation from that message's turn to its end, joined to what was read so the range read has no gap. A message the conversation does not show answers 404 and is not asked for again |
+
+The cursor is always a message id, because a deletion renumbers every message after it (see
+[03-run-lifecycle.md](03-run-lifecycle.md#reading-a-conversation-a-page-at-a-time)). When the first message read has
+left the conversation (deleted, edited, or in a version moved away from), the server answers 404 and the read is tried
+from the next message read, up to three, so the reader keeps their place; only then is the newest page read instead. A
+link whose read fails for any other reason than 404 is tried again when it is followed again. What is read again replaces what had
+been read, from the first message on; a page put in front keeps a message once even if two reads hold it. Tool calls
+read are added to those already known (`ConversationViewModel.historyRuns` names the runs read).
+
+Scrolling near the top reads the page before by itself (`MessageListViewModel.ReachEarlier`). When that read fails, the
+person is told once and scrolling stops reading earlier messages (`CanReachEarlier` turns false); the "Show earlier
+messages" action stays and tries again when pressed, so a server that keeps failing is never asked in a loop. The conversation is worked out once for each change of
+what it is made from (`ConversationViewModel.Build` keeps the last one), so telling the screen around it about a waiting
+takeover costs nothing more. A bot's side of handed work is one task and is still read whole. The activity panel reads
+the main conversation whole to find a run's tool results; search lands on any message through the same moment link.
+
+Message timestamps default to a 12-hour local clock for today's messages and calendar age for older messages.
+Appearance offers 24-hour clock and relative time as alternatives. The timestamp sits alongside short text or at
+the trailing edge of a wrapped message. A step of a bot's turn that has no words of its own is a row of the turn's
+work ledger and shows no timestamp. When the reader scrolls away from the latest messages, a date pill in
+its own row shows the date of the first visible timed message.
+Hover over the timestamp, or press it, to see the full local date and time with its UTC offset.
+The conversation's live strip has its own row below the message list while a run works and counts elapsed time from the
+run event log. When the run ends the row goes, so it takes no room above the composer, and the final duration stands in
+the conversation bar under the composer, beside the usage: the time alone for a completed run, the state and the time
+otherwise. Reopening a conversation reads its most recent finished run's timing from the server.
+
 A streaming reply is parsed and laid out again for each stretch of text that arrives, as the web client does. The
 list draws at most once in a quarter of the shortest duration, and after what the person is doing, so a reply
 picked up again, whose events arrive all at once, does not hold the screen. New characters of the last paragraph
@@ -665,21 +780,20 @@ Known differences of this screen from the web client:
 | File chooser | The platform's own. The first 100 files chosen are read; the rest are counted, not read. A chooser that fails shows a toast. Not verified here: the chooser on a desktop or a phone, which the virtual display does not run |
 | Enter while composing with an input method | The web client leaves Enter to the input method. The platform does not say that a composition is under way |
 | A bot's name in the header | In a wide header a long name is not cut short with an ellipsis; it is in a wrapped or phone header |
-| The line along the composer | Under the virtual display it was drawn with gaps. It is the shared `TravelLine` |
 | Failure heading | Wraps greedily, as every heading here does |
 
 #### Long lists
 
 **A list that can grow without end shows a page of itself, and keeps all of itself.** Every child of a list is an
 element that is made, measured and drawn, about 60 of them for one message, so what a screen costs follows how
-many are on the page. `ListWindow` (`DroverHand.Presentation/Components`) is the one way to keep that number small. It
+many are on the page. `ListWindow` (`Drover.Presentation/Components`) is the one way to keep that number small. It
 holds no elements and cuts nothing from the list: it says which run of neighbouring items is on the page, by the
 keys of its two ends, and the view model hands that run to the control (`MessageListViewModel.Shown`, beside
 `Messages`, which stays whole). It is unit tested without a screen (`ListWindowTests`).
 
 | What happens | What the window does |
 | --- | --- |
-| The list is opened | The newest `Page` items (30) are on the page |
+| The list is opened | The last `Page` items (30) are on the page by default. Upcoming routines start at the beginning so the soonest runs show first. |
 | Items arrive at the end | They are shown while the page ends with the newest; a page that left the end stays where it is |
 | The reader comes within one view of an end | `Step` more items (10) are shown on that side, before the reader gets there |
 | A link lands on an item | Near the page, the page grows to it. Far from it, the page moves to stand around it, so a landing costs the same anywhere in the list |
@@ -699,6 +813,38 @@ The rules for a control that draws such a page, all of them in `MessageList`:
 - Do not recycle elements. A child is kept by its key for as long as it is on the page (`Keyed.Sync`), so an open
   card, the focus and a selection outlive every change around them. A child that left the page is made again when
   the reader comes back, closed.
+
+The initiative game plan window is the one list with no earlier or later actions: it is one list that scrolls, as
+the owner asked (#1284). Its `InitiativeRail` reveals the next window at either end of the scroll.
+
+The model picker is the second list that grows in both directions (#1277). `ModelPickerViewModel`
+(`Drover.Presentation/ViewModels/ModelPicker`) holds the whole list of headers, models and unavailable connections and
+hands the control one `ListWindow` page of it: `Page` and `Step` of 40, `Most` of 200, fed in list order and opened on
+the highlighted row with `Reach`, since a fresh window stands at the end of its input. The view calls `ReachedStart()`
+and `ReachedEnd()` as the reader nears either edge, `JumpTo(sectionKey)` lands a section far down the list at once, and
+`ShowingFrom(rowKey)` says which section is in view. There is no "show more" row and no button for one. The keyboard
+moves (`MoveNext`, `NextSection`, `PageDown` and the others) extend the page at its edge, so the highlight never stops
+at a page boundary. It has no Uno or WinUI type, and is unit tested without a screen (`ModelPickerViewModelTests`).
+Its behavior and strings are in [the model picker spec](../ux/model-picker.md).
+
+The views that draw it are part of #1278 and add no rule of their own. `ModelPicker` is the host in the conversation
+pane and in the bot editor's Model section: it opens a `Flyout` from the opener on a window of 640 px and wider (the
+tokens `DvPickerWidth` and `DvPickerHeight` bound it) and a `Sheet` under that, and builds a fresh `ModelPickerView` for
+each opening. The view composes `SearchBox` (the search icon in a framed pill, one line, no visible label), the
+`ModelPickerRail` (tiles on a wide window, chips on a phone), the `ModelPickerList` and the `ModelPickerOptions`.
+`ModelPickerList` draws `ModelPickerViewModel.Shown` through `Keyed.Sync`, keeps the row the reader was looking at where
+it is when rows arrive above it, calls `ReachedStart` and `ReachedEnd` within a viewport of either end, and carries the
+keyboard. A model row is two sibling buttons, the line and its star, because a button holds no other button, and only the
+highlighted row is a tab stop. The view model's changes are drawn once for however many arrive, and a key that moves the
+highlight draws them first so the row it focuses exists. A row is a group named for its model, so that in a browser
+the buttons inside it are placed with the row and not as if it had not moved (see `SemanticTree`). The view derives two things the view
+model does not state: the chip's name and effort, split at the last separator of `ChipLabel`, and the count a search
+announces, which is the entries of the list less its headers and unavailable connections. The bot editor's
+`ModelTrigger` replaces the Connection, Model, Reasoning effort and Web search controls and calls
+`ModelSectionViewModel.ChooseFromPicker`. `ModelPickerViewTests` keeps the page rule, the missing show more control, the
+single trigger and the cut-style stars; `scripts/check-native-browser.mjs` draws it at 1280 and 360 px in both themes
+(`conversation-model-picker` and its `-scroll`, `-jump`, `-search`, `-effort` and `-unavailable` scenes, and
+`bot-editor-model-picker`).
 
 Every other list kept by `Keyed.Sync` is named in `NativeInterfaceRuleTests.keyedLists` with what keeps it short: a
 message's cards, a turn's steps, a run's moments. A new keyed list fails that test until it is listed with its
@@ -765,7 +911,7 @@ and [03-run-lifecycle.md](03-run-lifecycle.md#live-calls). The server does the w
 makes the speech, and holds the call with the speech model. The client carries sound between the device and the
 server and shows where things stand.
 
-**Two platform services**, in `src/DroverHand.Presentation/Platform`, one implementation per head:
+**Two platform services**, in `src/Drover.Presentation/Platform`, one implementation per head:
 
 - `IAudioCapture` is the microphone. `Record` starts a message and hands back an `IAudioRecording`, whose `Finish`
   gives the clip (bytes in memory and their media type) and whose disposal throws it away. `Listen` hands over what
@@ -824,7 +970,7 @@ suspended until the person has pressed something on the page; they have, to get 
 does not wait for the browser's answer, so a browser that still says no leaves silence and never a control that
 hangs.
 
-**The view models** (`DroverHand.Presentation/ViewModels`, tests beside them with a stand-in microphone and
+**The view models** (`Drover.Presentation/ViewModels`, tests beside them with a stand-in microphone and
 loudspeaker, a clock the test moves, and for the call a scripted socket through the real `VoiceCall`):
 
 - `SpaceVoice` (one for the app) reads `GET /voice/options` once for the space and is told to forget it when the
@@ -835,11 +981,15 @@ loudspeaker, a clock the test moves, and for the call a scripted socket through 
 - `ReadAloudViewModel` (one for the app, so one thing plays at a time) is asked by every `ReplyFooter` and by the
   Voice page's sample.
 - `CallViewModel` is made by `TalkWorkspace` and lasts as long as the workspace: leaving the conversations for
-  another screen hangs up. It asks the server first (`DroverHandApi.OpenCall` asks plainly before it opens a socket, so
+  another screen hangs up. It asks the server first (`DroverApi.OpenCall` asks plainly before it opens a socket, so
   a refusal arrives as a sentence), then opens the loudspeaker, then asks for the microphone. On `person_started`
   it flushes the loudspeaker and sends `interrupt` with the milliseconds played since that answer began, and plays
   nothing more of that answer.
 - `VoiceSettingsViewModel` is the Voice page (`Pages/Voice`).
+- `VoiceSectionViewModel` is the Voice section of the bot editor (`Pages/Bots/Parts/VoiceSectionView`): the
+  space's voice first, then the models the space's connections offer for reading aloud and for live calls, and the
+  voices of a model the bot chose, each with a sample through `ReadAloudViewModel`. The choice is part of the draft
+  and is saved with the bot.
 
 **Checks.** `scripts/check-native-voice.mjs` runs the published browser build under the server's policy in
 Chromium with its fake microphone (`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`): it records
@@ -852,7 +1002,7 @@ button's accessible box stands, because sound needs the browser to count the pre
 main browser check (`check-native-browser.mjs`) shows the Voice page with nothing connected and with its three
 rows, and the shared screen checks (`ScreenChecks.VoicePage`) open it on every target against the check server,
 which has no speech model: the page must say what voice needs, its link must go to Models, and the conversation
-must show no microphone and no Call. The desktop's sound is run against a real sound service by `DesktopAudioTests` in `tests/DroverHand.Native.Desktop.Tests`,
+must show no microphone and no Call. The desktop's sound is run against a real sound service by `DesktopAudioTests` in `tests/Drover.Native.Desktop.Tests`,
 explicit and marked Live because a build machine has no sound device; on Linux a sound server with a null output
 stands in for one.
 
@@ -862,15 +1012,15 @@ surface.
 
 ### The sandbox screen
 
-`BotSandboxPage` and the control `SandboxScreen` (`src/DroverHand.Native/Bots/`) are native. What they say and do is in
-`BotSandboxViewModel` and `SandboxScreenViewModel` (`src/DroverHand.Presentation/ViewModels/Bots/`), moved from the web
+`BotSandboxPage` and the control `SandboxScreen` (`src/Drover.Native/Bots/`) are native. What they say and do is in
+`BotSandboxViewModel` and `SandboxScreenViewModel` (`src/Drover.Presentation/ViewModels/Bots/`), moved from the web
 client's `BotSandbox.razor.cs` and `SandboxScreen.razor.cs` with the same calls, order, and sentences.
 
 - **What the screen speaks.** Nothing but the API every screen uses. The picture is one PNG per request,
   `POST .../sandbox/screen?wake=false`, asked for every two seconds while the screen shows, the sandbox runs, and the
   window is visible, later after each failure, and 300 ms after anything a person sends. Input is one JSON
   `SandboxInputRequest` per action to `POST .../sandbox/input`. There is no stream and no socket, in the web client
-  or here, so there is nothing to connect or reconnect but the next request. Both go through `DroverHandApi`, so the
+  or here, so there is nothing to connect or reconnect but the next request. Both go through `DroverApi`, so the
   antiforgery token, the session, and the HTTPS-only rule of a device apply as they do everywhere. The server decides
   who may see or drive a screen; the client draws what came and sends what the person did.
 - **The picture** is drawn with Skia (`PictureLayer`, an `SKCanvasElement`) from the PNG bytes, decoded once per
@@ -915,7 +1065,7 @@ buttons of a wrapped zoom row start at the left; a focused button that is switch
 the focus back when it is on again, where a browser never takes it away.
 
 The browser build is served at `/` from the server's web root (or the folder `NativeClient:Path` names) by
-`src/DroverHand.Server/Clients/NativeClientFiles.cs`, with every non-file address falling back to its `index.html`.
+`src/Drover.Server/Clients/NativeClientFiles.cs`, with every non-file address falling back to its `index.html`.
 A missing file is a 404, never the page; the API is never answered with the page. `/native/` is the retired address
 (see "The address it was served under before"). Manifest files are JSON; the build's Brotli and gzip copies are served to a browser that accepts them, with the
 file's own type and `Vary: Accept-Encoding`; content-named framework files and content-named native package
@@ -924,7 +1074,7 @@ while the build was served under `/native/`, against a real server and PostgreSQ
 error but the expected `401` for the session and `404` for closed setup; signing in through the drawn form sent the
 antiforgery header, set only `HttpOnly` session cookies (plus the readable `XSRF-TOKEN`), left local storage empty,
 and showed the workspace. The image always includes the browser client, in Docker Compose and CapRover; the
-`DROVERHAND_BUILD_NATIVE` switch is gone.
+`DROVER_BUILD_NATIVE` switch is gone.
 The build installs `python3` in the build stage for the WebAssembly linker (`emcc`). The Compose workflow
 builds the image, checks the BuildKit container's effective 2 GiB memory limit and disabled swap, and starts it.
 The Docker publish caps the managed heap, skips the optional XAML resource-trimming pass, uses one Emscripten
@@ -1068,3 +1218,9 @@ served as its Brotli copy.
 | XAML resource trimming (`UnoXamlResourcesTrimming`) | Files 50.5 to 46.2 MB, Brotli 15.3 to 14.5 MB, first load 12.1 to 11.2 MB (Uno.UI 2.12 to 1.58 MB, Uno.UI.FluentTheme 0.52 to 0.34 MB). Kept, for a Release build. Checked: sign-in, the workspace, bots, extensions, models, tools, usage and status drew with no console error and no policy violation |
 | Lazy assets | Fonts are fetched only when drawn: the 12 MB of Open Sans the platform ships are never fetched by DroverHand, whose text is Inter; the platform's symbol font (0.23 MB) is |
 | Bundled color emoji font | The modified Noto Color Emoji file is 5,044,436 bytes after its unused 20 MB OpenType SVG table was removed. It ships in every target's assets but is kept out of the worker's shell list, so a first visit does not fetch or store it; it will be fetched when drawing lands in a later layer. No Release publish measurement was made for this layer, because the font is not in the first-load path |
+
+### Reply from a message
+
+The conversation's job is to read messages and answer them. Reply is the first message-menu item for a placed message that is not streaming, pending or withheld. It uses the existing long press, right-click and Shift+F10 paths. Handed work has no menu, and editing hides Reply. Choosing it sets `ComposerViewModel.Quote` and focuses the field. The draft reuses `QuoteAbove` without the sent-bubble hook, with an author, two lines of excerpt and one Remove quote icon. Escape removes it from an empty field. A successful send clears it, a failed send retains it, and opening another conversation clears it.
+
+The sent quote uses the same surface and hook as card answers. Its button is named `Show {author}'s message: {excerpt}` and lands on the source through `MessageList.ShowMoment`. A missing source leaves the snapshot as plain text with `From an earlier version` or `Not in this conversation any more`. The reader's own quoted messages say `You` even after the source disappears. The message's accessible name begins `Replying to {author}: {excerpt}.` and includes its state note.

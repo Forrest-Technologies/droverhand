@@ -1,4 +1,4 @@
-namespace DroverHand.App.Platforms.Android;
+namespace Drover.App.Platforms.Android;
 
 [BroadcastReceiver(Exported = true)]
 [IntentFilter([UnifiedPushTransport.NewEndpoint, UnifiedPushTransport.Unregistered, UnifiedPushTransport.Message, UnifiedPushTransport.RegistrationFailed, UnifiedPushTransport.TemporarilyUnavailable])]

@@ -1,4 +1,4 @@
-namespace DroverHand.Tests.Common;
+namespace Drover.Tests.Common;
 
 /// <summary>
 /// A decision model that answers from a script, records every request, and notes whether a tenant scope was open
@@ -12,6 +12,8 @@ public sealed class ScriptedDecisionModel : IDecisionModel
 
     private readonly ConcurrentQueue<bool> scopes = new();
 
+    private readonly ConcurrentQueue<EffectivePolicy?> policies = new();
+
     #endregion
 
     #region Properties
@@ -20,6 +22,9 @@ public sealed class ScriptedDecisionModel : IDecisionModel
 
     /// <summary>For each request, whether a tenant scope was open in the flow that asked.</summary>
     public IReadOnlyList<bool> ScopeOpen => [.. scopes];
+
+    /// <summary>For each request, the outbound policy active while it was asked, if any.</summary>
+    public IReadOnlyList<EffectivePolicy?> Policies => [.. policies];
 
     /// <summary>What every rule's "applies" question is answered.</summary>
     public double Applies { get; set; } = 0.95;
@@ -40,6 +45,7 @@ public sealed class ScriptedDecisionModel : IDecisionModel
     {
         requests.Enqueue(request);
         scopes.Enqueue(TenantScope.IsOpenInCurrentFlow);
+        policies.Enqueue(OutboundAttempt.Current?.Policy);
         return Answer?.Invoke(request, cancellationToken) ?? Task.FromResult(Uniform(request));
     }
 
@@ -57,10 +63,26 @@ public sealed class ScriptedDecisionModel : IDecisionModel
 
     private DecisionAnswer Uniform(DecisionRequest request) =>
         new(
-            request.Questions.ToDictionary(
-                question => question.Name,
-                question => new DecisionResult { Yes = question.Name.EndsWith(JudgedChecks.AppliesQuestion, StringComparison.Ordinal) ? Applies : Met }),
+            request.Questions.ToDictionary(question => question.Name, ResultFor),
             InputTokens);
+
+    // A yes or no question keeps the scripted probabilities. A pick-one question takes its first choice.
+    private DecisionResult ResultFor(DecisionQuestion question) =>
+        question.Choices.Count == 0
+            ? new DecisionResult { Yes = question.Name.EndsWith(JudgedChecks.AppliesQuestion, StringComparison.Ordinal) ? Applies : Met }
+            : new DecisionResult { Choices = Probabilities(question.Choices) };
+
+    private static Dictionary<string, double> Probabilities(IReadOnlyList<string> choices)
+    {
+        var answered = new Dictionary<string, double>(StringComparer.Ordinal);
+
+        for (var index = 0; index < choices.Count; index++)
+        {
+            answered[choices[index]] = index == 0 ? 0.9 : 0.05;
+        }
+
+        return answered;
+    }
 
     #endregion
 }

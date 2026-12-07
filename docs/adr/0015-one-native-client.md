@@ -10,12 +10,12 @@ The interface is a Razor component library with two hosts: Blazor WebAssembly in
 
 ## Decision
 
-The interface is drawn by one Uno Platform app, `DroverHand.Native`, with the Skia renderer on every target. Only the open source platform is used: no design tools, no paid features, no package that is not under an allowed license.
+The interface is drawn by one Uno Platform app, `Drover.Native`, with the Skia renderer on every target. Only the open source platform is used: no design tools, no paid features, no package that is not under an allowed license.
 
-- Everything about the interface that does not draw lives in `DroverHand.Presentation`, a plain library both clients reference: the words, drafts, and models that moved there unchanged, the view models, and the router.
+- Everything about the interface that does not draw lives in `Drover.Presentation`, a plain library both clients reference: the words, drafts, and models that moved there unchanged, the view models, and the router.
 - The design tokens stay specified in `tokens.css`. `Tokens.xaml` restates every one, and a test fails when they differ.
-- Every component of `DroverHand.Ui` has a native control of the same name. They are DroverHand's own, drawn from tokens, as 0008 decided; only what they are built on changes.
-- What 0003 decided stands: every screen talks to the server through `DroverHand.Client`, and run events stream over Server-Sent Events. What changes is the first line: the web interface is no longer Blazor WebAssembly once its screens have moved.
+- Every component of `Drover.Ui` has a native control of the same name. They are DroverHand's own, drawn from tokens, as 0008 decided; only what they are built on changes.
+- What 0003 decided stands: every screen talks to the server through `Drover.Client`, and run events stream over Server-Sent Events. What changes is the first line: the web interface is no longer Blazor WebAssembly once its screens have moved.
 - Transport is the same source as before, compiled into both clients: the same-origin cookie session with the antiforgery header in a browser, the chosen HTTPS origin with the session kept by the platform on a device.
 - The content security policy is not widened for the native browser build.
 - The web client and the Android shell keep building and shipping until every screen has moved. The native browser build is served beside the web client under `/native/` during that time.
@@ -34,7 +34,7 @@ The interface is drawn by one Uno Platform app, `DroverHand.Native`, with the Sk
 - The browser download is far larger than the web client's.
 - The platform's runtime evaluates script strings. The ones known are answered without `eval`; an upgrade can add one, and the published build must be run under the policy after each.
 - About eighty screens move one at a time. Until the last has moved there are two clients to keep working.
-- Five packages the platform brings carry no license in their metadata, so the license check for `DroverHand.Native.slnx` needs reviewed exceptions before it can pass.
+- Five packages the platform brings carry no license in their metadata, so the license check for `Drover.Native.slnx` needs reviewed exceptions before it can pass.
 
 ## Reopen when
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every connection is HTTPS and trusts only the system's certificate authorities. A certificate a person or a device
+     manager installs on the phone is not trusted, so it cannot be used to read the app's traffic. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>

@@ -1,43 +1,58 @@
-// Smoke-test the trimmed publish under the server's exact CSP, served at the root as DroverHand's server serves it. Build
-// DroverHand.Presentation.Tests first for its Playwright runtime, or name another copy of the same Playwright version in
-// DROVERHAND_PLAYWRIGHT.
+// Smoke-test the trimmed publish under the server's exact CSP, served at the root as Drover's server serves it. Build
+// Drover.Presentation.Tests first for its Playwright runtime, or name another copy of the same Playwright version in
+// DROVER_PLAYWRIGHT.
 //
-// With DROVERHAND_LIVE_ORIGIN set to a running DroverHand server, it instead captures each scene of the JSON file
-// DROVERHAND_LIVE_SCENES against that server's real data, signed in as DROVERHAND_LIVE_EMAIL / DROVERHAND_LIVE_PASSWORD when given:
+// With DROVER_LIVE_ORIGIN set to a running Drover server, it instead captures each scene of the JSON file
+// DROVER_LIVE_SCENES against that server's real data, signed in as DROVER_LIVE_EMAIL / DROVER_LIVE_PASSWORD when given:
 // <scene>-<width>-<theme>.png under the folder in argv[2]. See captureLive at the end of this file.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const published = path.resolve(process.argv[2] ?? 'artifacts/native/wwwroot');
 const pictures = path.resolve(process.argv[3] ?? 'artifacts/native-smoke');
 const webRoot = published;
-const { chromium } = await import(process.env.DROVERHAND_PLAYWRIGHT ?? path.join(repository, 'tests/DroverHand.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs'));
-if (process.env.DROVERHAND_LIVE_ORIGIN) {
-    await captureLive(process.env.DROVERHAND_LIVE_ORIGIN, published);
+const { chromium } = await import(process.env.DROVER_PLAYWRIGHT ?? path.join(repository, 'tests/Drover.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs'));
+if (process.env.DROVER_LIVE_ORIGIN) {
+    await captureLive(process.env.DROVER_LIVE_ORIGIN, published);
     process.exit(0);
 }
 const previewOrigin = 'https://preview.other.test';
-const headersSource = await fs.readFile(path.join(repository, 'src/DroverHand.Server/Security/SecurityHeaders.cs'), 'utf8');
+const headersSource = await fs.readFile(path.join(repository, 'src/Drover.Server/Security/SecurityHeaders.cs'), 'utf8');
 const policyDefinition = headersSource.match(/private const string ContentSecurityPolicy =([\s\S]*?);\r?\n/)[1];
 const policy = `${[...policyDefinition.matchAll(/"([^"\n]*)"/g)].map(match => match[1]).join('')}; frame-src ${previewOrigin}`;
 assert(policy.includes("script-src 'self' 'wasm-unsafe-eval'"));
-const previewEndpointsSource = await fs.readFile(path.join(repository, 'src/DroverHand.Server/Files/PreviewFileEndpoints.cs'), 'utf8');
+const previewEndpointsSource = await fs.readFile(path.join(repository, 'src/Drover.Server/Files/PreviewFileEndpoints.cs'), 'utf8');
 const previewPolicyBlock = previewEndpointsSource.match(/private static readonly string previewPolicy = string\.Join\(' ',([\s\S]*?)\);/)[1];
 const previewBasePolicy = [...previewPolicyBlock.matchAll(/"([^"\n]*)"/g)].map(match => match[1]).join(' ');
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.manifest': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf' };
 const server = http.createServer(async (request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
-    if (pathname === `/api/spaces/${spaceId}/runs/${approvalRunId}/events`) {
+    const outreachApproval = pathname === `/api/spaces/${spaceId}/runs/${outreachRunId}/events`;
+    if (outreachApproval || pathname === `/api/spaces/${spaceId}/runs/${approvalRunId}/events`) {
         response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
         response.flushHeaders();
         const after = Number(request.headers['last-event-id'] ?? 0);
-        sendApprovalEvents(response, [...approvalInitialEvents, ...approvalAnswerEvents].filter(event => event.seq > after));
-        approvalStreams.add(response);
-        response.on('close', () => approvalStreams.delete(response));
+        const events = outreachApproval ? [...outreachApprovalEvents, ...outreachAnswerEvents]
+            : [...approvalInitialEvents, ...approvalAnswerEvents];
+        sendApprovalEvents(response, events.filter(event => event.seq > after));
+        const streams = outreachApproval ? outreachStreams : approvalStreams;
+        streams.add(response);
+        response.on('close', () => streams.delete(response));
+        return;
+    }
+    if (pathname === `/api/spaces/${spaceId}/files/${sampleAudio.id}`) {
+        const download = new URL(request.url, 'http://localhost').searchParams.get('download') === 'true';
+        response.writeHead(200, {
+            'Content-Type': download ? 'application/octet-stream' : 'audio/mpeg',
+            'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${sampleAudio.name}"`,
+            'Content-Length': sampleAudioBytes.length,
+        }).end(sampleAudioBytes);
         return;
     }
     const relative = pathname.replace(/^\//, '');
@@ -82,9 +97,56 @@ const spaceId = '00000000-0000-7000-8000-0000000000b1';
 const previewApiRequests = [];
 const unsettledRequests = new Set();
 const botId = '0196f1a0-0000-7000-8000-000000000004';
+const sheetFileId = '0196f1a0-0000-7000-8000-0000000000c1';
+// How many times the client has read a bot's picture or sheet through its own requests.
+let legacySheetReads = 0;
+const lookPictureFileId = '0196f1a0-0000-7000-8000-0000000000c2';
+// The sample look: four poses in one sheet, two across, each one flat colour, so the colour a head is drawn in says
+// which pose it shows. Every state holds one pose but Talking, which goes from one pose to another and back.
+const lookStates = [
+    'Rest', 'Thinking', 'Writing', 'Tool', 'Waiting', 'Idle', 'Failed',
+    'Talking', 'Yes', 'No', 'Excited', 'Curious', 'Sorry',
+];
+const sheetColours = [[200, 40, 40], [40, 160, 60], [40, 80, 200], [220, 180, 40]];
+const sampleSheet = {
+    frameWidth: 16,
+    frameHeight: 16,
+    states: Object.fromEntries(lookStates.map((state, index) => [state, state === 'Talking'
+        ? [{ frame: 3, milliseconds: 400 }, { frame: 0, milliseconds: 400 }]
+        : [{ frame: index % 4, milliseconds: 500 }]])),
+};
+const sampleSheetPng = flatSheetPng(sheetColours, 16);
 const connectionId = '0196f1a0-0000-7000-8000-000000000003';
+const modelSignInAttemptId = '0196f1a0-0000-7000-8000-000000000073';
+const fastConnectionId = '0196f1a0-0000-7000-8000-000000000013';
+const largeConnectionId = '0196f1a0-0000-7000-8000-000000000023';
 const htmlFileId = '0196f1a0-0000-7000-8000-0000000000f1';
 const person = { userId: '00000000-0000-7000-8000-0000000000a1', email: 'sample@example.test', displayName: 'Sample person', spaces: [{ id: spaceId, kind: 'personal', name: 'Sample space', handle: 'sample', role: 'owner' }] };
+// Routines relative to now, so the screen groups them under Today and Tomorrow whenever the check runs.
+const hoursFromNow = hours => new Date(Date.now() + hours * 3600000).toISOString();
+const atNoon = daysAhead => {
+    const day = new Date();
+    day.setDate(day.getDate() + daysAhead);
+    day.setHours(12, 0, 0, 0);
+    return day.toISOString();
+};
+const sampleRoutine = (number, cron, prompt, enabled, nextRunAt, lastOutcome = null) => ({
+    id: `0196f1a0-0000-7000-8000-00000000030${number}`, botId, ownerUserId: person.userId,
+    cron, timeZone: 'UTC', prompt, threadMode: 'new_thread', enabled, nextRunAt,
+    lastRunAt: lastOutcome ? hoursFromNow(-20) : null, lastOutcome,
+});
+const routinesSample = [
+    sampleRoutine(1, '0 9 * * *', 'Sample check for overdue invoices.', true, hoursFromNow(0.1), 'silent'),
+    sampleRoutine(2, '30 17 * * 1-5', 'Sample summary of the day, in three lines.', true, atNoon(1)),
+    sampleRoutine(3, '*/45 * * * 1', 'Sample custom expression for a weekly sweep.', true, atNoon(3)),
+    sampleRoutine(4, '0 6 * * *', 'Sample morning briefing, switched off.', false, null),
+];
+const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const timeZoneSample = [
+    ['Africa/Abidjan', 0], ['America/New_York', -300], ['Asia/Kolkata', 330], ['Asia/Tokyo', 540], ['Europe/Berlin', 60],
+    ['Europe/London', 0], ['UTC', 0], [deviceZone, -new Date().getTimezoneOffset()],
+].filter(([id], index, all) => all.findIndex(([other]) => other === id) === index).map(([id, offsetMinutes]) => ({ id, offsetMinutes }));
+
 const connection = { id: connectionId, name: 'Sample connection', kind: 'venice', baseUrl: null, hasKey: true, status: 'ready', defaultModel: 'sample-model', balances: [], balanceReadAt: null, lastCheckedAt: null };
 // The kinds the server offers, in the contract's shape. The compatible kind carries two named providers made up for the
 // check and marked as samples: one hosted with a key page, one on the person's own machine with no key.
@@ -100,6 +162,11 @@ const providerKinds = [
         signIn: false,
     },
 ];
+const signInKind = {
+    kind: 'sample_plan_signin', displayName: 'Sample plan', keyRule: 'required', addressRule: 'fixed',
+    addressHint: null, keyHint: null, reportsCapabilities: false, namedProviders: [], signIn: true,
+    signInName: 'Sample', usagePage: 'https://auth.example.test/usage', personalPlan: true, signInReturn: null,
+};
 // A server with three kinds and nothing named, so the choice is a segmented control. The third kind is a sample: a
 // required address and an optional key, a kind the client has never heard of.
 const fewProviderKinds = [
@@ -124,19 +191,206 @@ const botDetail = {
     memorySettings: { compaction: 'off' }, sandboxPolicy: 'own',
     sandboxSettings: { network: 'off', allowedHosts: [] }, sandboxSharedWith: [], buildLimits: {}, runLimits: {},
 };
+// What the space adds to every bot, one block of it off, and the person's own style. All of it is sample text.
+const spaceInstructions = {
+    blocks: [
+        { id: '0196f1a0-0000-7000-8000-0000000001a1', name: 'Sample tone', text: 'Sample: answer in a friendly, plain tone.', enabled: true },
+        { id: '0196f1a0-0000-7000-8000-0000000001a2', name: 'Sample sources', text: 'Sample: name the file or page each fact comes from.', enabled: true },
+        { id: '0196f1a0-0000-7000-8000-0000000001a3', name: 'Sample closed day', text: 'Sample: the office is closed on Friday.', enabled: false },
+    ],
+    defaultStyle: 'Sample default style: keep answers short.',
+};
+const outputStyle = { text: 'Sample style: lead with the answer, then the steps.' };
+// What a new bot starts with, read by the Bot defaults page and by the bot editor in its own scenes. Memory is on, so
+// the sample bot, which has none, has its own; bots may not choose a wider sandbox than the default.
+const spaceBotDefaults = {
+    defaults: {
+        modelConnectionId: connectionId, model: 'sample-model', memoryEnabled: true, memoryChangeable: true, voice: null,
+        sandboxPolicy: 'private', sandboxNetwork: 'off', sandboxDesktop: false, sandboxChangeable: false,
+        maxSteps: 25, maxTokens: 200000, maxDelegations: null, limitsChangeable: true,
+    },
+    openNetworkAllowed: true,
+    desktopAllowed: true,
+};
+const firstBotDefaults = {
+    defaults: {
+        modelConnectionId: null, model: null, memoryEnabled: false, memoryChangeable: true, voice: null,
+        sandboxPolicy: 'none', sandboxNetwork: 'off', sandboxDesktop: false, sandboxChangeable: true,
+        maxSteps: null, maxTokens: null, maxDelegations: null, limitsChangeable: true,
+    },
+    openNetworkAllowed: true,
+    desktopAllowed: true,
+};
+// The bots a save that locks a default would bring down to it.
+const botDefaultsLockList = {
+    setting: 'lock',
+    changes: [
+        { botId, botName: 'Sample bot', now: 'Remembers people; Own sandbox, open internet', after: 'Remembers nothing; Own sandbox, no network' },
+    ],
+    fingerprint: 'sample-lock',
+};
+const botDefaultsMemoryList = {
+    setting: 'memory',
+    changes: [
+        { botId, botName: 'Sample bot', now: 'Remembers nothing', after: 'Remembers people' },
+        { botId: '0196f1a0-0000-7000-8000-0000000001b2', botName: 'Sample helper', now: 'Remembers nothing', after: 'Remembers people' },
+    ],
+    fingerprint: 'sample',
+};
+// The space's approval level, read by the Approvals page and by the bot editor's Tools section.
+const spaceApprovals = { level: 'risky', locked: false, available: ['writes', 'risky', 'never'], inForce: 'risky' };
+const initiativePlan = Array.from({ length: 45 }, (_, index) => ({
+    id: `0196f1a0-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
+    list: 'goals',
+    text: `Sample goal ${index + 1}`,
+    due: null,
+    source: 'person',
+    sourceRef: null,
+    updatedAt: `2026-11-18T00:${String(index % 60).padStart(2, '0')}:00Z`,
+}));
+const initiative = {
+    botAllowed: true,
+    deploymentAllowed: true,
+    level: 'draft',
+    sources: ['conversations', 'notes', 'tool_reads'],
+    quietHours: { start: '21:00', end: '07:00', timeZone: 'UTC' },
+    briefTime: '08:00',
+    dailyBudget: { cost: null, tokens: null },
+    budgetSpent: false,
+    spend: { cost: 0, currency: 'USD', inputTokens: 120, outputTokens: 30, hasUnpricedCalls: false },
+    actAfterUntrusted: 'ask',
+    mutedTopics: [],
+    kinds: { morningBrief: true, headsUp: true, readyDraft: true },
+    dreamApply: 'review',
+    plan: initiativePlan,
+    // Today's brief found nothing worth saying, so the card says so.
+    lastBriefAt: new Date().toISOString(),
+    lastBriefSent: false,
+};
+const longBotInstructions = Array.from({ length: 45 }, (_, index) => `Sample instruction ${index + 1}.`).join('\n');
+// The picker fixture: three connections the person can use (the second with 120 models, to prove the one list needs no
+// cap), one that needs signing in, two favorites, and efforts and web search on some models. All of it is sample data.
+const signInConnectionId = '0196f1a0-0000-7000-8000-000000000033';
+const pickerEfforts = ['low', 'medium', 'high'];
+const secondConnectionName = 'Sample second connection';
+const thirdConnectionName = 'Sample third connection';
+const longModelName = 'Sample model whose display name runs on far past what a footer chip can hold';
+const pickerBatchSize = 120;
+const batchName = index => `Sample batch ${String(index + 1).padStart(3, '0')}`;
 const conversationModels = [
-    { model: bot.model, name: 'Sample default' },
-    { model: 'sample-provider/fast', name: 'Sample fast model' },
-    { model: 'another-provider/large', name: 'Sample large model' },
+    {
+        model: bot.model, name: 'Sample default', connectionId, provider: 'Sample connection', kindName: 'Sample kind',
+        reasoningEfforts: pickerEfforts, webSearch: true, favorite: true,
+    },
+    { model: 'sample-vendor/sample-quick', name: 'Sample quick', connectionId, provider: 'Sample connection', kindName: 'Sample kind' },
+    ...Array.from({ length: pickerBatchSize }, (_, index) => ({
+        model: `sample-vendor/sample-batch-${String(index + 1).padStart(3, '0')}`, name: batchName(index),
+        connectionId: fastConnectionId, provider: secondConnectionName, kindName: 'Sample kind',
+        reasoningEfforts: index % 3 === 0 ? pickerEfforts : null, favorite: index === 4,
+    })),
+    {
+        model: 'shared-model', name: 'Sample large model', connectionId: largeConnectionId, provider: thirdConnectionName,
+        kindName: 'Sample other kind', reasoningEfforts: pickerEfforts,
+    },
+    { model: 'sample-other/sample-long', name: longModelName, connectionId: largeConnectionId, provider: thirdConnectionName, kindName: 'Sample other kind' },
 ];
-const thread = { id: '0196f1a0-0000-7000-8000-000000000005', botId, lastActivityAt: '2026-11-18T00:00:00Z', isMain: true };
+const unavailableConnections = [{
+    connectionId: signInConnectionId, name: 'Sample sign in connection', kindName: 'Sample kind',
+    problem: 'Sign in to use this connection.', action: 'sign-in',
+}];
+// What a connection's own model list says, for the bot editor: the same models, in the catalog's shape.
+const catalogOf = id => conversationModels.filter(model => model.connectionId === id).map(model => ({
+    model: model.model, displayName: model.name,
+    capabilities: {
+        contextSize: 128000, maxOutputSize: 8192, toolCalling: true, streaming: true, vision: false,
+        reasoning: Boolean(model.reasoningEfforts), reasoningEfforts: model.reasoningEfforts ?? [],
+        structuredOutput: true, webSearch: Boolean(model.webSearch),
+    },
+    price: { inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: null, currency: 'USD' },
+    privacyMode: null, traits: [], state: 'available', lastSeenAt: '2026-11-18T00:00:00Z',
+}));
+// The sample conversation's last run finished in nine seconds, so its time stands in the bar under the composer.
+const thread = {
+    id: '0196f1a0-0000-7000-8000-000000000005', botId, lastActivityAt: '2026-11-18T00:00:00Z', isMain: true,
+    lastRunTiming: {
+        runId: '0196f1a0-0000-7000-8000-0000000000a9', status: 'completed',
+        startedAt: '2026-11-17T23:59:51Z', finishedAt: '2026-11-18T00:00:00Z',
+    },
+};
 const sideLinkThread = {
-    ...thread, id: '0196f1a0-0000-7000-8000-000000000098', isMain: false, title: 'Sample side chat',
+    ...thread, id: '0196f1a0-0000-7000-8000-000000000098', isMain: false, title: 'Sample side chat', lastRunTiming: null,
+};
+const olderSideChat = {
+    ...sideLinkThread, id: '0196f1a0-0000-7000-8000-000000000097',
+    title: 'Sample older side chat', lastActivityAt: '2026-11-17T00:00:00Z',
 };
 const messages = [{
     id: '0196f1a0-0000-7000-8000-000000000006', threadId: thread.id, position: 1, role: 'assistant',
     parts: [{ kind: 'text', text: 'Sample reply from the conversation history.' }], createdAt: thread.lastActivityAt,
 }];
+const reactionReplyId = '0196f1a0-0000-7000-8000-0000000000e1';
+const reactionPersonId = '0196f1a0-0000-7000-8000-0000000000e2';
+const reactionMessages = [
+    {
+        id: reactionReplyId, threadId: thread.id, position: 1, role: 'assistant',
+        parts: [{ kind: 'text', text: 'Here is the sample plan.' }], createdAt: thread.lastActivityAt,
+        runPrincipalUserId: person.userId, reactions: [],
+    },
+    {
+        id: reactionPersonId, threadId: thread.id, position: 2, role: 'user',
+        parts: [{ kind: 'text', text: 'Show me the plan.' }], createdAt: thread.lastActivityAt,
+        authorUserId: person.userId, reactions: [],
+    },
+];
+// Messages a bot wrote on its own, as the server lists them: each carries what the person has said about it.
+const outreachDraftThreadId = '0196f1a0-0000-7000-8000-0000000000f9';
+const outreachRunId = '0196f1a0-0000-7000-8000-0000000000fa';
+const outreachCallId = '0196f1a0-0000-7000-8000-0000000000fb';
+const outreachArguments = JSON.stringify({ command: 'sample check 1' });
+let outreachAnswerEvents = [];
+const outreachStreams = new Set();
+const outreachDraft = {
+    ...sideLinkThread, id: outreachDraftThreadId, title: 'Sample approval side chat', activeRunId: outreachRunId,
+};
+const conversationThreadIds = [thread.id, sideLinkThread.id, outreachDraftThreadId];
+const outreachMessages = [
+    {
+        id: '0196f1a0-0000-7000-8000-0000000000f1', threadId: thread.id, position: 1, role: 'assistant',
+        parts: [{ kind: 'text', text: 'Sample heads-up: the sample review moves to 3 pm.' }], createdAt: thread.lastActivityAt,
+        runPrincipalUserId: person.userId, reactions: [],
+        outreach: { kind: 'heads_up', state: 'sent', feedback: 'useful', draftThreadId: null },
+    },
+    {
+        id: '0196f1a0-0000-7000-8000-0000000000f2', threadId: thread.id, position: 2, role: 'assistant',
+        parts: [{ kind: 'text', text: 'Sample open loop: the sample report is still waiting on a reply.' }], createdAt: thread.lastActivityAt,
+        runPrincipalUserId: person.userId, reactions: [],
+        outreach: { kind: 'open_loop', state: 'sent', feedback: null, draftThreadId: null },
+    },
+    {
+        id: '0196f1a0-0000-7000-8000-0000000000f3', threadId: thread.id, position: 3, role: 'assistant',
+        parts: [{ kind: 'text', text: 'Sample draft: a reply to the sample report is ready for you to look at.' }], createdAt: thread.lastActivityAt,
+        runPrincipalUserId: person.userId, reactions: [],
+        outreach: {
+            kind: 'draft_ready', state: 'sent', feedback: null, draftThreadId: outreachDraftThreadId,
+            approval: { toolCallId: outreachCallId, state: 'pending', arguments: outreachArguments },
+        },
+    },
+];
+const reactionOrder = ['love', 'good', 'bad', 'laugh', 'emphasis', 'question'];
+const withReaction = (reactions, key) => {
+    const opposite = key === 'good' ? 'bad' : key === 'bad' ? 'good' : null;
+    const next = reactions.filter(reaction => reaction.key !== opposite && reaction.key !== key)
+        .map(reaction => ({ ...reaction }));
+    next.push({ key, count: 1, mine: true });
+    return next.sort((left, right) => reactionOrder.indexOf(left.key) - reactionOrder.indexOf(right.key));
+};
+const withoutReaction = (reactions, key) => {
+    const found = reactions.find(reaction => reaction.key === key);
+    if (!found || !found.mine) { return reactions; }
+    return found.count > 1
+        ? reactions.map(reaction => reaction.key === key ? { ...reaction, count: reaction.count - 1, mine: false } : reaction)
+        : reactions.filter(reaction => reaction.key !== key);
+};
 // A run the sample bot holds in progress once a message is sent, so the composer shows Stop. Its events never end.
 const heldRun = {
     id: '0196f1a0-0000-7000-8000-000000000009', threadId: thread.id, botId, rootRunId: '0196f1a0-0000-7000-8000-000000000009',
@@ -149,6 +403,23 @@ const sampleFile = {
 };
 const panelFile = {
     id: '0196f1a0-0000-7000-8000-000000000008', name: 'sample-panel.png',
+    contentType: 'image/png', kind: 'image', size: 80, width: 16, height: 16,
+};
+const sampleAudio = {
+    id: '0196f1a0-0000-7000-8000-0000000000a9', name: 'sample-tone.mp3',
+    contentType: 'audio/mpeg', kind: 'other', size: 432,
+};
+// A short, generated 440 Hz tone with no metadata, encoded as MP3.
+const sampleAudioBytes = Buffer.from([
+    '/+MYxAAK+I7FuUMAAqoFKLbQHd3d3P4iIifu7u//1wMDA3NQQOIg+D78EHXf4Y4DfpDHLv5zp93SJoc4WcQ3/GVEJRyhC3+D',
+    '/+MYxA8QmUKQAZRQAG8H6ge5ABlxEnAPiYDmR1gd6mHvgGgCQCorCKC6//IR6KpEPh8ab//5CgNCUJA1/4lOg1W0AAWyC2TV',
+    '/+MYxAcNwJ5yWdUAAvb//UZEWNiHBdIGzQGARIBhnpAY6EABwiDIw7ybIiXTnW/0f7f9///t+/1f//+v6QaAAAcIXfYf6vt/',
+    '/+MYxAsPAKJbGVYAAJcEJBsiFwuECABYGDEI4GFsWoGg1ZYGYgFgowN7hZsQjG2soen/fuof/T93/9P/++v/QTd/8wWeJu4I',
+    '/+MYxAoOcSKwAZNQANJJ0AOJCoYDjA1PGY/f4bCwRjUfmf/+XMJBYCf+SPgRB//8CIPgRDf/96L0X///oQWqD+Uv5jGoZ5Sl',
+    '/+MYxAsM8KKUUcUIAC6CQeFlAUARZQ6UYDQcLPKgrDUGj2VBXiI8qVBXiI9rBXlj3DXU/kupTEFNRTQuMFVVVVVVVVVVVVVV',
+].join(''), 'base64');
+const oldPanelFile = {
+    id: '0196f1a0-0000-7000-8000-000000000018', name: 'sample-older-panel.png',
     contentType: 'image/png', kind: 'image', size: 80,
 };
 const retryPicture = {
@@ -165,10 +436,10 @@ const concurrentPictures = Array.from({ length: 4 }, (_, index) => ({
     contentType: 'image/png', kind: 'image', size: 80, width: 16, height: 16,
 }));
 const exchangedFiles = [
-    {
-        file: panelFile, threadId: thread.id, messageId: messages[0].id,
+    ...[panelFile, oldPanelFile].map(file => ({
+        file, threadId: thread.id, messageId: messages[0].id,
         inMainConversation: true, fromBot: true, sharedAt: thread.lastActivityAt,
-    },
+    })),
     {
         file: { id: htmlFileId, name: 'report.html', contentType: 'text/html', kind: 'other', size: 128 },
         threadId: thread.id, messageId: messages[0].id,
@@ -181,6 +452,8 @@ messages[0].parts.push({ kind: 'file', fileId: sampleFile.id, file: sampleFile }
 messages[0].parts.push(...concurrentPictures.map(file => ({ kind: 'file', fileId: file.id, file })));
 messages[0].parts.push({ kind: 'file', fileId: retryPicture.id, file: retryPicture });
 messages[0].parts.push({ kind: 'file', fileId: exhaustedPicture.id, file: exhaustedPicture });
+messages[0].parts.push({ kind: 'file', fileId: sampleAudio.id, file: sampleAudio });
+messages[0].parts.push({ kind: 'file', fileId: oldPanelFile.id, file: oldPanelFile });
 const searchTopMessageId = '0196f1a0-0000-7000-8000-000000000101';
 const searchBottomMessageId = '0196f1a0-0000-7000-8000-000000000125';
 const unusableReplyId = '0196f1a0-0000-7000-8000-000000000204';
@@ -188,6 +461,16 @@ const rawDsmlEnvelope = '<\uFF5CDSML\uFF5Ccalls>\n<\uFF5CDSML\uFF5Cinvoke name="
 const quotedDsmlSample = 'Here is a DSML example:\n\n```xml\n<\uFF5CDSML\uFF5Ccalls>\n<\uFF5CDSML\uFF5Cinvoke name="sandbox.run">\n<\uFF5CDSML\uFF5Cparameter name="command">ls</\uFF5CDSML\uFF5Cparameter>\n</\uFF5CDSML\uFF5Cinvoke>\n</\uFF5CDSML\uFF5Ccalls>\n```';
 const cutOffDsmlRequest = '<\uFF5CDSML\uFF5Ccalls>\n<\uFF5CDSML\uFF5Cinvoke name="sandbox.run">\n<\uFF5CDSML\uFF5Cparameter name="command" string="true">ls -la /handoff-sample';
 const helperBotId = '0196f1a0-0000-7000-8000-000000000205';
+const spaceRule = (id, name, extra) => ({
+    id, botId: null, botName: '', inherited: true, name, enabled: true, position: 0, checkpoint: 'before_tool', effect: 'ask',
+    conditions: [{ kind: 'tool_kind', toolKinds: ['write', 'critical'] }], notes: [], allBots: true, locked: false, offFor: [], ...extra,
+});
+const spaceRules = [
+    spaceRule('0196f1a0-0000-7000-8000-0000000000b1', 'Sample: ask before anything that writes', { locked: true }),
+    spaceRule('0196f1a0-0000-7000-8000-0000000000b2', 'Sample: ask before a critical tool', {
+        position: 1, conditions: [{ kind: 'tool_kind', toolKinds: ['critical'] }], offFor: [helperBotId],
+    }),
+];
 const helperBot = { id: helperBotId, name: 'Sample helper', handle: 'sample-helper', instructions: 'Sample instructions', modelConnectionId: connectionId, model: 'sample-model', status: 'active' };
 const handoffParentRunId = '0196f1a0-0000-7000-8000-000000000206';
 const handoffCallId = '0196f1a0-0000-7000-8000-000000000207';
@@ -225,11 +508,11 @@ const unusableMessages = [
         parts: [{ kind: 'text', text: 'List the workspace files.' }], createdAt: thread.lastActivityAt,
     },
     {
-        id: unusableReplyId, threadId: thread.id, position: 4, role: 'assistant',
+        id: unusableReplyId, threadId: thread.id, position: 4, role: 'assistant', runId: handoffParentRunId,
         parts: [{ kind: 'text', text: rawDsmlEnvelope }], createdAt: thread.lastActivityAt,
     },
     {
-        id: '0196f1a0-0000-7000-8000-00000000020c', threadId: thread.id, position: 5, role: 'assistant',
+        id: '0196f1a0-0000-7000-8000-00000000020c', threadId: thread.id, position: 5, role: 'assistant', runId: handoffParentRunId,
         parts: [{ kind: 'tool_call', toolCallId: handoffCallId, toolName: 'delegate', arguments: handoffArguments }],
         createdAt: thread.lastActivityAt,
     },
@@ -307,6 +590,21 @@ const approvalInitialEvents = [
         }),
     ]),
 ];
+const outreachApprovalEvents = [
+    ...approvalInitialEvents.slice(0, 3),
+    approvalEvent(4, 'run.waiting', { status: 'waiting', reason: 'awaiting_approval', error: null, attempt: 1, usage: null }),
+].map(event => ({
+    ...event, runId: outreachRunId,
+    data: event.seq === 2 || event.seq === 3
+        ? JSON.stringify({ ...JSON.parse(event.data), toolCallId: outreachCallId }) : event.data,
+}));
+const outreachApprovalMessage = {
+    ...approvalMessages.at(-1), threadId: outreachDraftThreadId, position: 1, runId: outreachRunId,
+    parts: [
+        { kind: 'text', text: 'Sample command awaiting approval.' },
+        { ...approvalMessages.at(-1).parts[1], toolCallId: outreachCallId },
+    ],
+};
 let approvalDecisions = [];
 let approvalAnswerEvents = [];
 const approvalStreams = new Set();
@@ -347,7 +645,21 @@ const editorTools = [
     editorTool('03', 'sample_lookup', 'Sample lookup', 'write', 'ask', true),
     editorTool('04', 'sample_update', 'Sample update', 'write', 'off', true),
 ];
-const cardFixture = JSON.parse(await fs.readFile(path.join(repository, 'tests/DroverHand.Presentation.Tests/Fixtures/agent-cards.messages.json'), 'utf8'));
+const cardFixture = JSON.parse(await fs.readFile(path.join(repository, 'tests/Drover.Presentation.Tests/Fixtures/agent-cards.messages.json'), 'utf8'));
+// Reopened answers keep their original choices; the interaction scenes expand their own card fixtures below.
+const quoteFixture = JSON.parse(await fs.readFile(path.join(repository,
+    'tests/Drover.Presentation.Tests/Fixtures/card-answer-quotes.messages.json'), 'utf8')).map(message => ({
+    ...message,
+    threadId: thread.id,
+    runPrincipalUserId: message.runPrincipalUserId ? person.userId : null,
+}));
+const replySources = [
+    { id: '0196f1a0-0000-7000-8000-000000000801', threadId: thread.id, position: 1, role: 'user',
+        authorUserId: person.userId, parts: [{ kind: 'text', text: 'Sample earlier question' }], createdAt: thread.lastActivityAt },
+    { id: '0196f1a0-0000-7000-8000-000000000802', threadId: thread.id, position: 2, role: 'assistant',
+        parts: [{ kind: 'text', text: 'Sample earlier answer' }], createdAt: thread.lastActivityAt },
+];
+let replyMessages = structuredClone(replySources);
 const pickerCall = cardFixture[0].parts[2].toolCallId;
 const quickReplyCall = cardFixture[0].parts[1].toolCallId;
 const formCall = cardFixture[0].parts[3].toolCallId;
@@ -392,7 +704,11 @@ board.figures = [
     { value: '1,240', label: 'Orders', state: 'ok' }, { value: 'USD 18,300', label: 'Takings' },
     { value: '37', label: 'Returns' }, { value: '4', label: 'Late parcels', state: 'attention' },
 ];
-board.states = [{ label: 'Payments', state: 'ok' }];
+board.states = [
+    { label: 'Payments', state: 'ok' },
+    { label: 'Sample international shipping backlog', state: 'attention' },
+    { label: 'Sample warehouse inventory count', state: 'failed' },
+];
 board.rows = [{ label: 'Top product', value: 'Blue mug', link: 'https://shop.example/' }];
 boardResult.result = JSON.stringify(board);
 const unknownCard = JSON.stringify({ kind: 'future', title: 'Sample newer card', fallback: 'Read this fallback.' });
@@ -403,6 +719,10 @@ const cardConversation = (id, result) => cardFixture.slice(0, 2).map(message => 
     parts: message.parts.filter(part => part.kind === 'text' || part.toolCallId === id)
         .map(part => result && part.kind === 'tool_result' ? { ...part, result } : part),
 }));
+const headerNames = {
+    'conversation-header-short': 'Hammer',
+    'conversation-header-long': 'Hammerhallsamplebots',
+};
 const screens = [
     ['sign-in', '/sign-in', 'Sign in to DroverHand', 'Sign in'],
     ['account', '/setup', 'Set up DroverHand', 'Create your account'],
@@ -410,28 +730,78 @@ const screens = [
     ['connect-model-few-kinds', '/setup/model', 'Connect a model'],
     ['connect-model-many-kinds', '/setup/model', 'Connect a model'],
     ['connect-model-kinds-failed', '/setup/model', 'Connect a model'],
+    ...['waiting', 'code', 'cancelled', 'already-finishing', 'expired', 'paste', 'paste-refused'].map(state => [
+        `model-sign-in-${state}`, '/setup/model', 'Connect a model',
+    ]),
     ['meet-bot-empty', '/setup/bot', 'Create your first bot'],
     ['bots', '/bots', 'Bots'],
     ['bot-editor', `/bots/${botId}`, 'Sample bot'],
+    ['bot-look-saved-picture', `/bots/${botId}?section=look`, 'Sample bot'],
     ['bot-editor-limits', `/bots/${botId}?section=limits`, 'Sample bot'],
+    ['bot-editor-model-picker', `/bots/${botId}`, 'Sample bot'],
+    ['bot-initiative', `/bots/${botId}/initiative`, 'Initiative for Sample bot'],
+    ['sentence-rule', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ['sentence-rule-preview', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ['sentence-rule-unread', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ['sentence-rule-saved', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ['sentence-rule-applies', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ['sentence-rule-passes', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ['sentence-rule-unsure', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ['sentence-rule-no-model', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ['sentence-rule-off', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ['sentence-rule-reply', `/bots/${botId}?section=rules`, 'Sample bot'],
+    ...['ready', 'chooser', 'missing', 'blocked'].map(state => [
+        `bot-look-${state}`, `/bots/${botId}?section=look`, 'Sample bot',
+    ]),
     ['bot-editor-tools', `/bots/${botId}`, 'Sample bot'],
+    ['bot-editor-approvals', `/bots/${botId}`, 'Sample bot'],
+    ['bot-editor-space-adds', `/bots/${botId}`, 'Sample bot'],
+    // The member's view first: the owner's view starts the app afresh, so the scenes after it are an owner's again.
+    ['instructions-member', '/instructions', 'Instructions'],
+    ['instructions', '/instructions', 'Instructions'],
+    ['rules-member', '/rules', 'Rules'],
+    ['rules', '/rules', 'Rules'],
+    // The new-bot scene below steps back to the scene before it, so these come before the approvals scenes.
+    ['bot-defaults-member', '/bot-defaults', 'Bot defaults'],
+    ['bot-defaults', '/bot-defaults', 'Bot defaults'],
+    ['bot-defaults-apply', '/bot-defaults', 'Bot defaults'],
+    ['bot-defaults-lock', '/bot-defaults', 'Bot defaults'],
+    ['bot-editor-defaults', `/bots/${botId}?section=memory`, 'Sample bot'],
+    ['bot-new-defaults', '/bots/new', 'New bot'],
+    ['approvals-member', '/approvals', 'Approvals'],
+    ['approvals', '/approvals', 'Approvals'],
+    ['routines-member', '/routines', 'Routines'],
+    ['routines-empty', '/routines', 'Routines'],
+    ['routines-failed', '/routines', 'Routines'],
+    ['routines', '/routines', 'Routines'],
     ['bot-new', '/bots/new', 'New bot'],
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
     ['conversation', `/talk/${botId}`, 'Sample bot'],
+    ...Object.entries(headerNames).map(([scene, name]) => [scene, `/talk/${botId}`, name]),
     ['conversation-approval', `/talk/${botId}`, 'Sample bot'],
     ['conversation-picker', `/talk/${botId}`, 'Sample bot'],
     ['conversation-form', `/talk/${botId}`, 'Sample bot'],
     ...Object.keys(displayCalls).map(name => [name, `/talk/${botId}`, 'Sample bot']),
     ['conversation-picker-answered-elsewhere', `/talk/${botId}`, 'Sample bot'],
     ['conversation-quick-replies', `/talk/${botId}`, 'Sample bot'],
+    ['conversation-reactions', `/talk/${botId}`, 'Sample bot'],
+    ['conversation-outreach', `/talk/${botId}`, 'Sample bot'],
+    ['conversation-reply', `/talk/${botId}`, 'Sample bot'],
+    ['conversation-card-answer-quote', `/talk/${botId}`, 'Sample bot'],
     ['conversation-load-failed', `/talk/${botId}`, 'Sample bot'],
     ['share-empty', '/share', 'Share to DroverHand'],
     ['models', '/models', 'Model connections'],
+    ['rule-checks-loading', '/models?sample=loading', 'Model connections'],
+    ['rule-checks-member', '/models?sample=member', 'Model connections'],
+    ['rule-checks-off', '/models?sample=off', 'Model connections'],
     ['status', '/status', 'Status'],
     ['tools-empty', '/tools', 'Tool connections'],
     ['tools', '/tools', 'Tool connections'],
     ['tools-add', '/tools', 'Tool connections'],
     ['tools-review', '/tools', 'Tool connections'],
+    ['phone', '/tools/phone', 'Phone'],
+    ['phone-connected', '/tools/phone', 'Phone'],
+    ['phone-off', '/tools/phone', 'Phone'],
     ['usage-empty', '/usage', 'Usage'],
     ['usage', '/usage?period=30d', 'Usage'],
     ['extensions-empty', '/extensions', 'Extensions'],
@@ -468,9 +838,8 @@ const nativeProjectScreens = [
     ['project-failed', `/projects/${projectId}`, 'Project', 'DroverHand could not load the project'],
     ['project-missing', `/projects/${projectId}`, 'Project', 'Project not found'],
     ['project', `/projects/${projectId}`, 'Project', 'Weekly'],
-    // The Voice page, with nothing connected and with a model for each of its three rows. They stand before the
-    // scene that starts the app afresh, so what they taught the app about voice goes with the runtime: no other
-    // scene has a microphone or a speaker button. scripts/check-native-voice.mjs exercises voice itself.
+    // The Voice page, with nothing connected and with a model for each of its three rows. The next fresh runtime
+    // discards these options. scripts/check-native-voice.mjs exercises voice itself.
     ['voice-nothing', '/voice', 'Voice', 'Voice'],
     ['voice', '/voice?rows=shown', 'Voice', 'Voice'],
     ['project-member', `/projects/${projectId}`, 'Project', 'Weekly'],
@@ -481,12 +850,20 @@ try {
     for (const theme of ['dark', 'light']) {
         for (const width of [1280, 360]) {
             const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
+            await context.route('https://auth.example.test/**', route => route.fulfill({
+                contentType: 'text/html',
+                body: '<!DOCTYPE html><title>Sample sign-in</title>',
+            }));
             await context.addInitScript(theme => {
                 if (window === window.top) {
-                    localStorage.setItem('droverhand.theme', theme);
+                    localStorage.setItem('drover.theme', theme);
                 }
             }, theme);
             const page = await context.newPage();
+            let talkingAvatarConnected = false;
+            let releaseAvatarSettings;
+            const avatarSettingsReady = new Promise(resolve => { releaseAvatarSettings = resolve; });
+
             page.on('pageerror', error => {
                 if (String(error).includes("Failed to read the 'serviceWorker' property from 'Navigator'")
                     || String(error).includes("Failed to read the 'localStorage' property from 'Window'")) {
@@ -494,6 +871,18 @@ try {
                 }
                 errors.push(String(error));
             });
+            const decisionPath = `/api/spaces/${spaceId}/decision-model`;
+            const decisionKinds = [
+                { kind: 'typesafe', displayName: 'TypeSafe', keyRule: 'required', addressRule: 'fixed', defaultModel: 'jev-latest' },
+                { kind: 'cloudflare_workers_ai', displayName: 'Cloudflare Workers AI', keyRule: 'required', addressRule: 'account',
+                    defaultModel: 'clef-flash', modelChoices: ['clef-flash', 'clef'], keyLabel: 'API token' },
+            ];
+            const readyDecision = { kind: 'typesafe', displayName: 'TypeSafe', model: 'jev-latest', hasKey: true,
+                status: 'ready', testedAt: '2026-11-28T14:05:00Z' };
+            let decisionConnection = null;
+            let decisionTests = 0;
+            let finishDecisionTest;
+            const decisionTestGate = new Promise(resolve => { finishDecisionTest = resolve; });
             let externalPreviewRequests = 0;
             previewApiRequests.length = 0;
             unsettledRequests.clear();
@@ -544,23 +933,55 @@ try {
                         || message.location().url === `${origin}/api/spaces/${spaceId}/projects/${projectId}`)
                     && message.text().includes('503 (Service Unavailable)')) {
                     return;
+                } else if (current === 'side-chat-actions'
+                    && message.location().url === `${origin}/api/spaces/${spaceId}/bots/${botId}/side-chats`
+                    && message.text().includes('503 (Service Unavailable)')) {
+                    return;
                 } else if (current === 'connect-model-kinds-failed'
                     && message.location().url === `${origin}/api/model-provider-kinds`
                     && message.text().includes('503 (Service Unavailable)')) {
                     // The read of the kinds fails on purpose, so the failed state can be checked.
+                    return;
+                } else if (current === 'model-sign-in-already-finishing'
+                    && message.location().url.endsWith(`/model-connections/sign-in/${modelSignInAttemptId}`)
+                    && message.text().includes('409 (Conflict)')) {
+                    return;
+                } else if (current === 'model-sign-in-paste-refused'
+                    && message.location().url.endsWith(`/model-connections/sign-in/${modelSignInAttemptId}/finish`)
+                    && message.text().includes('400 (Bad Request)')) {
+                    return;
+                } else if (current === 'voice'
+                    && message.location().url === `${origin}/api/spaces/${spaceId}/voice/talking-avatar/key`
+                    && message.text().includes('400 (Bad Request)')) {
+                    // This scene uses a rejected sample key before connecting.
                     return;
                 } else if (current === 'project-missing'
                     && message.location().url === `${origin}/api/spaces/${spaceId}/projects/${projectId}`
                     && message.text().includes('404 (Not Found)')) {
                     return;
                 } else if (current === 'conversation-load-failed'
-                    && message.location().url === `${origin}/api/spaces/${spaceId}/threads/${thread.id}/messages`
+                    && message.location().url.startsWith(`${origin}/api/spaces/${spaceId}/threads/${thread.id}/messages/page?`)
                     && message.text().includes('500 (Internal Server Error)')) {
                     // The first read of this scene fails on purpose, so the retry state can be checked.
+                    return;
+                } else if (current === 'conversation-status' && pickerMode === 'failed'
+                    && message.location().url.endsWith(`/threads/${thread.id}/models?allConnections=true`)
+                    && message.text().includes('500 (Internal Server Error)')) {
+                    // The models of this scene fail on purpose, so the failed state and its retry can be checked.
+                    return;
+                } else if (current === 'conversation-reactions'
+                    && /\/threads\/[^/]+\/messages\/[^/]+\/reactions\/question$/.test(message.location().url)
+                    && message.text().includes('500 (Internal Server Error)')) {
+                    // The reaction save fails on purpose, so the rollback and its toast can be checked.
                     return;
                 } else if (current === 'conversation-picker-answered-elsewhere'
                     && message.location().url === `${origin}/api/spaces/${spaceId}/threads/${thread.id}/messages`
                     && message.text().includes('409 (Conflict)')) {
+                    return;
+                } else if ((current === 'routine-zones-failed' || current === 'routines-failed')
+                    && message.text().includes('500 (Internal Server Error)')
+                    && /\/(time-zones|schedules(\/check|\/mine)?)$/.test(new URL(message.location().url).pathname)) {
+                    // The zone list, the time check and the list of routines fail on purpose, so their failed states can be checked.
                     return;
                 } else { errors.push(`${message.location().url}: ${message.text()}`); }
             });
@@ -568,13 +989,43 @@ try {
             let accountAppearance = { themeId: 'front-office', mode: theme, accent: 'theme' };
             let current;
             let cardAnsweredElsewhere = false;
+            let reactionState = new Map();
+            let reactionFailed = false;
+            let outreachAnswers = [];
+            let outreachStored = new Map();
             let heldRoute;
             let botCreates = 0;
             let acceptsBotRequests;
             let chosenConversationModel = null;
+            let chosenConversationConnection = null;
+            let chosenConversationEffort = null;
+            let chosenConversationWebSearch = null;
+            let pickerMode = 'normal';
+            let modelChoiceRequests = [];
+            let modelFavoriteRequests = [];
+            let definitionSaves = [];
+            let savedModel = {};
+            const pickerFixture = {
+                choices: () => modelChoiceRequests,
+                favorites: () => modelFavoriteRequests,
+                saves: () => definitionSaves,
+                mode: value => { pickerMode = value; },
+            };
+            // What the conversation says about its model: every model on every connection and the ones to sign in to.
+            const conversationChoice = () => ({
+                botModel: bot.model, botModelName: 'Sample default', chosen: chosenConversationModel,
+                models: pickerMode === 'empty' ? [] : conversationModels, botModelConnectionId: connectionId,
+                chosenConnectionId: chosenConversationConnection, reasoningEffort: chosenConversationEffort,
+                webSearch: chosenConversationWebSearch, botReasoningEffort: 'medium', botWebSearch: 'off',
+                unavailable: pickerMode === 'normal' ? unavailableConnections : [],
+            });
+            let modelSignInCancels = 0;
+            let modelSignInFinishes = 0;
             // The files the conversation uploaded, in order, by name and bytes: each pasted or dropped file adds one.
             const uploadedFiles = [];
             let projectMoved = false;
+            // Rule requests seen while a scene is saving one, so a missed note can say whether the save was sent.
+            const rulesSeen = [];
             let previewFrameRequests = [];
             let revokedPreviewGrants = [];
             let externalBeaconRequests = 0;
@@ -602,13 +1053,38 @@ try {
                     body: '<!DOCTYPE html><html><body><h1 id="preview-heading">Quarterly report</h1><script>window.__ran = true; parent.document.title = "pwned"; fetch("https://evil.example.test/script");</script><img src="https://evil.example.test/beacon.png" onerror="window.__ran = true"></body></html>',
                 });
             });
+            const sampleNote = {
+                id: '0196f1a0-0000-7000-8000-0000000000ac',
+                text: 'Sample review starts on Monday.',
+                writtenBy: 'person',
+                changedAt: thread.lastActivityAt,
+            };
+            let memoryNotePresent = true;
+            let sideChatDeleted = false;
+            let sideChatReads = 0;
+            let finishSideChatRead;
+            const sideChatReadGate = new Promise(resolve => { finishSideChatRead = resolve; });
+            let finishOlderSideChatRead;
+            const olderSideChatReadGate = new Promise(resolve => { finishOlderSideChatRead = resolve; });
             await page.route('**/api/**', async route => {
-                const address = new URL(route.request().url()).pathname;
-                let body;
                 const method = route.request().method();
+                // A page of a conversation is the conversation's messages, all on one page.
+                const requested = new URL(route.request().url()).pathname;
+                const pagedMessages = method === 'GET' && requested.endsWith('/messages/page');
+                const address = pagedMessages ? requested.slice(0, -'/page'.length) : requested;
+                // The header scenes show the talk screen for the one sample bot under a short or a long name.
+                const headerBot = Object.hasOwn(headerNames, current)
+                    ? { ...bot, name: headerNames[current], avatar: { liveFace: true } }
+                    : null;
+                let body;
+                if (address.includes('/rules')) {
+                    rulesSeen.push(`${method} ${address}`);
+                }
                 if (address === '/api/session' && current === 'sign-in') { await route.fulfill({ status: 401 }); return; }
                 if (address === '/api/session') {
-                    body = current === 'project-member'
+                    body = (current === 'project-member' || current === 'rule-checks-member' || current === 'instructions-member'
+                        || current === 'rules-member' || current === 'approvals-member'
+                        || current === 'routines-member' || current === 'bot-defaults-member')
                         ? { ...person, spaces: [{ ...person.spaces[0], role: 'member' }] }
                         : person;
                 }
@@ -624,18 +1100,34 @@ try {
                     await route.fulfill({ status: 204 });
                     return;
                 }
-                // Nothing can listen or speak in any scene but the Voice page's own, so no other scene has a microphone,
-                // a speaker or a Call button.
+                // The instructions every bot reads: the space's blocks, read by the bot editor too, and the person's style.
+                else if (address === `/api/spaces/${spaceId}/instructions`) { body = spaceInstructions; }
+                else if (address === `/api/spaces/${spaceId}/approvals` && method === 'GET') { body = spaceApprovals; }
+                // Every space has defaults. Outside their own scenes they are the server's first ones, which the sample bot has.
+                else if (address === `/api/spaces/${spaceId}/bot-defaults` && method === 'GET') {
+                    body = current.startsWith('bot-defaults') || current === 'bot-editor-defaults' || current === 'bot-new-defaults'
+                        ? spaceBotDefaults
+                        : firstBotDefaults;
+                }
+                else if (address === `/api/spaces/${spaceId}/bot-defaults/apply/memory` && method === 'GET') { body = botDefaultsMemoryList; }
+                else if (address === `/api/spaces/${spaceId}/bot-defaults/preview` && method === 'POST') { body = botDefaultsLockList; }
+                else if (address === '/api/account/style' && method === 'GET') { body = outputStyle; }
+                else if (address === '/api/account/style' && method === 'PUT') {
+                    await route.fulfill({ status: 204 });
+                    return;
+                }
+                // Only the Voice and chat header scenes offer voice so other layouts keep their usual controls.
                 else if (address.endsWith('/voice/options')) {
+                    const offersVoice = current === 'voice' || headerBot !== null;
                     const none = { sources: [], selected: null };
                     const filled = (model, voice = null) => ({
                         sources: [{ connectionId, connectionName: 'Sample connection', model, isServer: false, isPrivateAddress: false }],
                         selected: { connectionId, connectionName: 'Sample connection', model, voice, isServer: false, isPrivateAddress: false, automatic: true },
                     });
                     body = {
-                        listen: current === 'voice' ? filled('sample-whisper') : none,
-                        speak: current === 'voice' ? filled('sample-tts', 'sample-voice') : none,
-                        live: current === 'voice' ? filled('sample-realtime', 'sample-voice') : none,
+                        listen: offersVoice ? filled('sample-whisper') : none,
+                        speak: offersVoice ? filled('sample-tts', 'sample-voice') : none,
+                        live: offersVoice ? filled('sample-realtime', 'sample-voice') : none,
                         limits: { maxRecordingBytes: 26214400, maxReadAloudCharacters: 4000, maxCallMinutes: null },
                     };
                 }
@@ -644,21 +1136,148 @@ try {
                     await route.fulfill({ status: 503, json: { title: 'Sample: the server is unavailable.', status: 503 } });
                     return;
                 }
-                else if (address === '/api/model-provider-kinds') { body = current === 'connect-model-few-kinds' ? fewProviderKinds : current === 'connect-model-many-kinds' ? manyProviderKinds : providerKinds; }
-                else if (address.endsWith('/model-connections')) { body = current === 'meet-bot-empty' ? [] : [connection]; }
-                else if (address.endsWith(`/model-connections/${connectionId}/models`)) { body = []; }
+                else if (address === '/api/model-provider-kinds') {
+                    body = current.startsWith('model-sign-in-') ? [signInKind]
+                        : current === 'connect-model-few-kinds' ? fewProviderKinds
+                            : current === 'connect-model-many-kinds' ? manyProviderKinds : providerKinds;
+                }
+                else if (address.endsWith('/model-connections/sign-in') && method === 'POST') {
+                    const wait = current === 'model-sign-in-waiting' ? 'return'
+                        : current.includes('paste') ? 'paste' : 'poll';
+                    body = {
+                        attemptId: modelSignInAttemptId,
+                        address: wait === 'poll' ? 'https://auth.example.test/device'
+                            : 'https://auth.example.test/authorize?state=sample',
+                        wait,
+                        code: wait === 'poll' ? 'WXYZ-1234' : null,
+                    };
+                }
+                else if (address.endsWith(`/model-connections/sign-in/${modelSignInAttemptId}/finish`)) {
+                    modelSignInFinishes++;
+                    await route.fulfill({
+                        status: 400,
+                        json: { title: 'The pasted code was refused.', status: 400 },
+                    });
+                    return;
+                }
+                else if (address.endsWith(`/model-connections/sign-in/${modelSignInAttemptId}`)
+                    && method === 'DELETE') {
+                    modelSignInCancels++;
+                    if (current === 'model-sign-in-already-finishing') {
+                        await route.fulfill({
+                            status: 409,
+                            json: {
+                                title: 'This sign-in already ended or is finishing. Check Models for the result.',
+                                status: 409,
+                            },
+                        });
+                    } else {
+                        await route.fulfill({ status: 204 });
+                    }
+                    return;
+                }
+                else if (address.endsWith(`/model-connections/sign-in/${modelSignInAttemptId}`)) {
+                    body = current === 'model-sign-in-expired'
+                        ? { status: 'expired', connection: null, problem: null }
+                        : { status: 'waiting', connection: null, problem: null };
+                }
+                else if (address === decisionPath) {
+                    if (current === 'rule-checks-loading') { heldRoute = route; return; }
+                    if (method === 'DELETE') {
+                        decisionConnection = null;
+                        await route.fulfill({ status: 204 });
+                        return;
+                    }
+                    if (method === 'PUT') {
+                        decisionConnection = { ...readyDecision, status: 'pending', testedAt: null };
+                        body = decisionConnection;
+                    } else {
+                        body = { connection: current === 'rule-checks-member' ? readyDecision : decisionConnection,
+                            judgedRules: 2, kinds: decisionKinds, judgedRulesAllowed: current !== 'rule-checks-off' };
+                    }
+                }
+                else if (address === `${decisionPath}/test`) {
+                    if (++decisionTests === 1) {
+                        await decisionTestGate;
+                        const message = 'The sample provider refused the key. Check the key and try again.';
+                        decisionConnection = { ...readyDecision, status: 'failed', lastError: message };
+                        body = { succeeded: false, failure: 'invalid_key', message, connection: decisionConnection };
+                    } else {
+                        decisionConnection = readyDecision;
+                        body = { succeeded: true, message: 'Connected. Answered in 37 ms.', connection: decisionConnection };
+                    }
+                }
+                else if (address === `${decisionPath}/key`) {
+                    decisionConnection = { ...readyDecision, status: 'pending', testedAt: null };
+                    body = decisionConnection;
+                }
+                else if (address.endsWith('/model-connections')) {
+                    body = current === 'meet-bot-empty' ? []
+                        : current === 'bot-editor-model-picker'
+                            ? [connection, { ...connection, id: fastConnectionId, name: secondConnectionName },
+                                { ...connection, id: largeConnectionId, name: thirdConnectionName }]
+                            : [connection];
+                }
+                else if ([connectionId, fastConnectionId, largeConnectionId].some(id => address.endsWith(`/model-connections/${id}/models`))) {
+                    const id = [connectionId, fastConnectionId, largeConnectionId].find(known => address.endsWith(`/model-connections/${known}/models`));
+                    body = current === 'bot-editor-model-picker' ? catalogOf(id) : [];
+                }
                 else if (address.endsWith('/bots') && route.request().method() === 'POST') {
                     botCreates++;
                     await route.fulfill({ status: 201, json: bot });
                     return;
                 }
-                else if (address.endsWith('/bots')) { body = current === 'meet-bot-empty' ? [] : current === 'conversation-unusable-tool-request' ? [bot, helperBot] : [bot]; }
-                else if (address.endsWith(`/bots/${botId}`)) { body = bot; }
+                else if (address.endsWith('/bots')) { body = current === 'meet-bot-empty' ? [] : current === 'conversation-unusable-tool-request' ? [bot, helperBot] : headerBot ? [headerBot] : [bot]; }
+                else if (address.endsWith(`/bots/${botId}`)) { body = headerBot ?? bot; }
+                else if (address.endsWith(`/bots/${botId}/initiative`)) { body = initiative; }
+                else if (address.endsWith('/voice/talking-avatar') && method === 'GET') {
+                    await avatarSettingsReady;
+                    body = { available: true, connected: talkingAvatarConnected };
+                }
+                else if (address.endsWith('/voice/talking-avatar/key')) {
+                    if (method === 'PUT' && route.request().postDataJSON().apiKey !== 'sample-accepted-avatar-key') {
+                        await route.fulfill({ status: 400, json: { title: 'Talking Avatar rejected the API key. Check it in your Talking Avatar account.' } });
+                        return;
+                    }
+                    talkingAvatarConnected = method === 'PUT';
+                    body = { available: true, connected: talkingAvatarConnected };
+                }
+                else if (address.endsWith('/voice/simli/faces')) {
+                    body = [{ id: '0196f1a0-0000-7000-8000-0000000000c5', name: 'Sample face' }];
+                }
+                else if (address.endsWith('/look/options')) {
+                    const hasImageModel = current !== 'bot-look-missing' && current !== 'bot-look-blocked';
+                    body = {
+                        generationAllowed: current !== 'bot-look-blocked', hasImageModel,
+                        maxOptions: 4, maxFileBytes: 25 * 1024 * 1024,
+                        imageModels: hasImageModel ? [
+                            { connectionId, model: 'sample-picture-one', displayName: 'Sample picture one', connectionName: 'Sample connection' },
+                            { connectionId, model: 'sample-picture-two', displayName: 'Sample picture two', connectionName: 'Sample connection' },
+                        ] : [],
+                        providers: [{ kind: 'venice', displayName: 'Venice' }],
+                    };
+                }
                 else if (address.endsWith(`/bots/${botId}/definition`)) {
                     if (method === 'PUT') {
-                        acceptsBotRequests = route.request().postDataJSON().acceptsBotRequests;
+                        const saved = route.request().postDataJSON();
+                        definitionSaves.push(saved);
+                        acceptsBotRequests = saved.acceptsBotRequests;
+                        if (current === 'bot-editor-model-picker') {
+                            savedModel = { modelConnectionId: saved.modelConnectionId, model: saved.model, modelSettings: saved.modelSettings };
+                        }
                     }
-                    body = { ...botDetail, acceptsBotRequests };
+                    // The editor reads the model it saved back, so it is clean once saved and leaving it asks nothing.
+                    body = { ...botDetail, acceptsBotRequests, ...(current === 'bot-editor-model-picker' ? savedModel : {}) };
+                    if (headerBot) {
+                        body.name = headerBot.name;
+                        body.avatar = headerBot.avatar;
+                    }
+                    if (current === 'bot-look-saved-picture') {
+                        body.avatar = { fileId: lookPictureFileId, sheetFileId, sheet: sampleSheet };
+                    }
+                    if (current === 'bot-editor-scroll-tools' || current === 'bot-editor-scroll-routines') {
+                        body.instructions = longBotInstructions;
+                    }
                 }
                 else if (address.endsWith(`/bots/${botId}/notify`)) { body = { notifies: false }; }
                 else if (address.endsWith(`/bots/${helperBotId}`)) { body = helperBot; }
@@ -667,29 +1286,94 @@ try {
                 else if (address.endsWith(`/bots/${helperBotId}/sandbox`)) { body = { available: false, hasSandbox: false, desktop: false, state: 'stopped' }; }
                 else if (address.includes(`/bots/${helperBotId}/`)) { body = []; }
                 else if (address.endsWith(`/bots/${botId}/sandbox`)) { body = { available: true, hasSandbox: true, desktop: current === 'conversation', state: 'running' }; }
+                else if (address.endsWith(`/bots/${botId}/git`)) { body = []; }
                 else if (address.endsWith('/sandbox/options')) { body = { available: true, maxIdleMinutes: 60 }; }
-                else if (address.endsWith('/rules/options')) { body = { writtenPatterns: true }; }
+                else if (address.endsWith('/schedules/options')) { body = { allowCalls: true, maxCallBodyBytes: 1048576, maxCallsPerHour: 60 }; }
+                else if (address.endsWith('/rules/options')) {
+                    const sentenceRules = current === 'sentence-rule-no-model' ? 'no_decision_model'
+                        : current === 'sentence-rule-off' ? 'turned_off'
+                            : 'available';
+                    // A later scene asks this again. The browser must not reuse the previous answer.
+                    await route.fulfill({
+                        json: { writtenPatterns: true, sentenceRules },
+                        headers: { 'cache-control': 'no-store' },
+                    });
+                    return;
+                }
                 else if (address.endsWith('/limits/options')) {
                     body = current === 'bot-editor-limits'
-                        ? { maxSteps: null, maxTokens: 5000000, maxDelegations: 2147483647, canRemoveUsageLimit: true }
+                        ? { maxSteps: null, maxTokens: 2147483647, maxDelegations: 2147483647 }
                         : { maxSteps: 20, maxTokens: 10000, maxDelegations: 3 };
+                }
+                else if (current === 'memory-action-toast' && address.endsWith(`/bots/${botId}/memory`)) {
+                    body = { enabled: true, nearlyFull: false, notes: memoryNotePresent ? [sampleNote] : [] };
+                }
+                else if (current === 'memory-action-toast' && address.endsWith(`/memory/notes/${sampleNote.id}`) && method === 'DELETE') {
+                    memoryNotePresent = false;
+                    body = { id: sampleNote.id, undo: 'sample undo receipt', undoUntil: new Date(Date.now() + 60000).toISOString() };
+                }
+                else if (current === 'memory-action-toast' && address.endsWith('/memory/notes/restore') && method === 'POST') {
+                    memoryNotePresent = true;
+                    body = sampleNote;
+                }
+                else if (address.endsWith(`/bots/${botId}/side-chats`)) {
+                    if (current === 'side-chat-actions' && ++sideChatReads === 1) {
+                        await sideChatReadGate;
+                        await route.fulfill({ status: 503, json: { title: 'The sample side chats could not load.' } });
+                        return;
+                    }
+                    if (current === 'side-chat-pages') {
+                        const cursor = new URL(route.request().url()).searchParams.get('beforeId');
+                        if (cursor === sideLinkThread.id) {
+                            await olderSideChatReadGate;
+                            body = { chats: [olderSideChat], older: null };
+                        } else {
+                            body = { chats: [sideLinkThread], older: { id: sideLinkThread.id, lastActivityAt: sideLinkThread.lastActivityAt } };
+                        }
+                    } else {
+                        body = { chats: current === 'side-chat-actions' && !sideChatDeleted ? [sideLinkThread] : [], older: null };
+                    }
+                }
+                else if (address.endsWith(`/threads/${sideLinkThread.id}`) && method === 'DELETE') {
+                    sideChatDeleted = true;
+                    await route.fulfill({ status: 204 });
+                    return;
                 }
                 else if (address.endsWith(`/bots/${botId}/threads`)) {
                     body = current === 'conversation-links' ? [thread, sideLinkThread] : [thread];
                 }
                 else if (address.endsWith(`/threads/${sideLinkThread.id}`)) { body = sideLinkThread; }
+                else if (address.endsWith(`/threads/${outreachDraftThreadId}`)) { body = outreachDraft; }
                 else if (address.endsWith('/main-thread') || address.endsWith(`/threads/${thread.id}`)) {
                     body = current === 'conversation-approval' ? { ...thread, activeRunId: approvalRunId } : thread;
                 }
-                else if ([thread.id, sideLinkThread.id].some(id => address === `/api/spaces/${spaceId}/threads/${id}/models`)
+                else if (conversationThreadIds.some(id => address === `/api/spaces/${spaceId}/threads/${id}/models`)
                     && method === 'GET') {
+                    if (current === 'conversation-status' && pickerMode === 'failed') {
+                        await route.fulfill({ status: 500, json: { title: 'The sample models could not load.', status: 500 } });
+                        return;
+                    }
+
                     body = current === 'conversation-status'
-                        ? { botModel: bot.model, botModelName: 'Sample default', chosen: chosenConversationModel, models: conversationModels }
+                        ? conversationChoice()
                         : { botModel: bot.model, botModelName: bot.model, chosen: null, models: [{ model: bot.model, name: bot.model }] };
                 }
                 else if (current === 'conversation-status' && address.endsWith(`/threads/${thread.id}/model`) && method === 'PUT') {
-                    chosenConversationModel = route.request().postDataJSON().model ?? null;
-                    body = { botModel: bot.model, botModelName: 'Sample default', chosen: chosenConversationModel, models: conversationModels };
+                    const choice = route.request().postDataJSON();
+                    modelChoiceRequests.push(choice);
+                    chosenConversationModel = choice.model ?? null;
+                    chosenConversationConnection = choice.connectionId ?? null;
+                    chosenConversationEffort = choice.reasoningEffort ?? null;
+                    chosenConversationWebSearch = choice.webSearch ?? null;
+                    body = conversationChoice();
+                }
+                else if (address === `/api/spaces/${spaceId}/model-favorites` && method === 'PUT') {
+                    modelFavoriteRequests.push(route.request().postDataJSON());
+                    await route.fulfill({ status: 204 });
+                    return;
+                }
+                else if (address === `/api/spaces/${spaceId}/models` && method === 'GET') {
+                    body = pickerMode === 'empty' ? { models: [], unavailable: [] } : { models: conversationModels, unavailable: unavailableConnections };
                 }
                 else if (current === 'conversation-status' && address.endsWith(`/runs/${heldRun.id}/usage`)) {
                     body = { runId: heldRun.id, currency: 'USD', own: { inputTokens: 148180, outputTokens: 33921, cost: 0.03 } };
@@ -734,13 +1418,20 @@ try {
                 else if (address.endsWith('/seen')) { await route.fulfill({ status: 204 }); return; }
                 else if (address.endsWith('/stream')) {
                     if (current === 'conversation-load-failed' || current === 'conversation-unusable-tool-request'
-                        || current === 'conversation-status') {
+                        || current === 'conversation-status' || current === 'side-chat-actions'
+                        || current === 'side-chat-pages') {
                         // A stream that ends triggers a reconnect and redraw. Keep these scenes on the same frame
                         // as they exercise retry, regenerated replies, and the composer and model popups.
                         return;
                     }
 
                     await route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' });
+                    return;
+                }
+                else if (address.endsWith(`/files/${sheetFileId}`) || address.endsWith(`/files/${lookPictureFileId}`)) {
+                    if (address.endsWith(`/files/${sheetFileId}`)) { legacySheetReads++; }
+                    const picture = address.endsWith(`/files/${sheetFileId}`) ? sampleSheetPng : Buffer.from(samplePng, 'base64');
+                    await route.fulfill({ status: 200, contentType: 'image/png', body: picture });
                     return;
                 }
                 else if (address.endsWith(`/files/${sampleFile.id}/native-preview`)) {
@@ -778,7 +1469,14 @@ try {
                         body = { refusal: attempt === 4 ? 1 : attempt === 6 ? 2 : 0 };
                     }
                 }
+                else if (address === `/api/spaces/${spaceId}/files/${sampleAudio.id}`) {
+                    await route.fallback();
+                    return;
+                }
                 else if (address.endsWith(`/files/${panelFile.id}/native-preview`)) {
+                    body = { image: samplePng };
+                }
+                else if (address.endsWith(`/files/${oldPanelFile.id}/native-preview`)) {
                     body = { image: panelPreviewBroken ? 'iVBORw0KGgo=' : samplePng };
                 }
                 else if (address.endsWith(`/files/${retryPicture.id}/native-preview`)) {
@@ -791,15 +1489,18 @@ try {
                 }
                 else if (concurrentPictures.some(file => address.endsWith(`/files/${file.id}/native-preview`))) {
                     concurrentPictureRequests++;
-                    activeConcurrentPictureRequests++;
-                    maxConcurrentPictureRequests = Math.max(
-                        maxConcurrentPictureRequests,
-                        activeConcurrentPictureRequests);
-                    await new Promise(resolve => heldConcurrentPictures.push(resolve));
-                    activeConcurrentPictureRequests--;
+                    // Hold the first batch to check the limit. Remounts of the conversation can load it again.
+                    if (concurrentPictureRequests <= concurrentPictures.length) {
+                        activeConcurrentPictureRequests++;
+                        maxConcurrentPictureRequests = Math.max(
+                            maxConcurrentPictureRequests,
+                            activeConcurrentPictureRequests);
+                        await new Promise(resolve => heldConcurrentPictures.push(resolve));
+                        activeConcurrentPictureRequests--;
+                    }
                     body = { image: samplePng };
                 }
-                else if ([thread.id, sideLinkThread.id].some(id => address.endsWith(`/threads/${id}/attachment-rules`))) {
+                else if (conversationThreadIds.some(id => address.endsWith(`/threads/${id}/attachment-rules`))) {
                     body = { maxFileBytes: 26214400, maxFilesPerMessage: 10, modelReadsImages: true, hasSandbox: true };
                 }
                 else if (address.endsWith(`/threads/${thread.id}/files`) && route.request().method() === 'POST') {
@@ -822,11 +1523,27 @@ try {
                 }
                 else if (address.endsWith(`/threads/${thread.id}/messages`) && route.request().method() === 'POST') {
                     const sent = JSON.parse(route.request().postData() ?? '{}');
+                    if (current === 'conversation-reply') {
+                        const source = replyMessages.find(message => message.id === sent.quote?.messageId);
+                        assert(source && sent.quote.threadId === thread.id, 'A reply names its source in this conversation.');
+                        const author = source.role === 'user' ? person.displayName : bot.name;
+                        const message = {
+                            id: `0196f1a0-0000-7000-8000-${String(810 + replyMessages.length).padStart(12, '0')}`,
+                            threadId: thread.id, position: replyMessages.length + 1, role: 'user', authorUserId: person.userId,
+                            parts: [{ kind: 'quote', quotedMessageId: source.id, author,
+                                quotedAuthorUserId: source.authorUserId ?? null, text: source.parts[0].text },
+                            { kind: 'text', text: sent.text }], createdAt: thread.lastActivityAt,
+                        };
+                        replyMessages.push(message);
+                        await route.fulfill({ json: { message, run: heldRun } });
+                        return;
+                    }
+
                     if (current === 'conversation-picker-answered-elsewhere' && sent.answer) {
                         cardAnsweredElsewhere = true;
                         await route.fulfill({
                             status: 409,
-                            json: { title: 'This card was already answered or the conversation went on.', status: 409 },
+                            json: { title: 'This card has already been answered, or the conversation has moved on.', status: 409 },
                         });
                         return;
                     }
@@ -859,13 +1576,41 @@ try {
                     await route.continue();
                     return;
                 }
+                else if (address.endsWith(`/runs/${outreachRunId}`)) {
+                    body = { ...approvalRun, id: outreachRunId, rootRunId: outreachRunId,
+                        threadId: outreachDraftThreadId, lastEventSeq: outreachApprovalEvents.length + outreachAnswerEvents.length };
+                }
+                else if (address.endsWith(`/runs/${outreachRunId}/events`)) {
+                    await route.continue();
+                    return;
+                }
                 else if (/^\/api\/spaces\/[^/]+\/tool-calls\/[^/]+\/decision$/.test(address) && route.request().method() === 'POST') {
                     approvalDecisions.push({
                         toolCallId: address.split('/')[5],
                         approved: route.request().postDataJSON()?.approved,
                     });
-                    await route.fulfill({ json: approvalRun });
                     const decision = approvalDecisions.at(-1);
+                    if (decision.toolCallId === outreachCallId) {
+                        const draft = outreachMessages.at(-1);
+                        const stored = outreachStored.get(draft.id) ?? draft.outreach;
+                        const state = decision.approved ? 'approved' : 'denied';
+                        outreachStored.set(draft.id, { ...stored, approval: { ...stored.approval, state } });
+                        outreachAnswerEvents = [{
+                            ...approvalEvent(5, `tool.${state}`, { toolCallId: outreachCallId, decidedByUserId: person.userId }),
+                            runId: outreachRunId,
+                        }];
+                        if (decision.approved) {
+                            outreachAnswerEvents.push({
+                                ...approvalEvent(6, 'tool.started', { toolCallId: outreachCallId }), runId: outreachRunId,
+                            });
+                        }
+                        await route.fulfill({ json: { ...approvalRun, id: outreachRunId, threadId: outreachDraftThreadId } });
+                        for (const stream of outreachStreams) {
+                            sendApprovalEvents(stream, outreachAnswerEvents);
+                        }
+                        return;
+                    }
+                    await route.fulfill({ json: approvalRun });
                     const seq = approvalInitialEvents.length + approvalAnswerEvents.length;
                     const answered = [
                         approvalEvent(seq + 1, 'tool.approved', { toolCallId: decision.toolCallId, decidedByUserId: person.userId }),
@@ -885,6 +1630,38 @@ try {
                     });
                     return;
                 }
+                else if (current === 'conversation-outreach' && /\/messages\/[0-9a-f-]+\/outreach\/(?:feedback|dismiss)$/.test(address)) {
+                    const sent = JSON.parse(route.request().postData() ?? '{}');
+                    outreachAnswers.push({ address, sent });
+                    const answered = outreachMessages.find(message => address.includes(`/messages/${message.id}/`));
+                    const stored = {
+                        ...answered.outreach,
+                        ...(outreachStored.get(answered.id) ?? {}),
+                        ...(address.endsWith('/dismiss') ? { state: 'dismissed' } : { feedback: sent.feedback ?? null }),
+                    };
+                    outreachStored.set(answered.id, stored);
+                    body = stored;
+                }
+                else if (current === 'conversation-reactions' && /\/messages\/[0-9a-f-]+\/reactions(?:\/[a-z]+)?$/.test(address)) {
+                    const match = address.match(/\/messages\/([0-9a-f-]+)\/reactions(?:\/([a-z]+))?$/);
+                    const messageId = match[1];
+                    const key = match[2];
+                    if (method === 'GET') {
+                        body = reactionState.get(messageId) ?? [];
+                    } else if (method === 'PUT') {
+                        if (key === 'question' && !reactionFailed) {
+                            reactionFailed = true;
+                            await route.fulfill({ status: 500, json: { title: 'Sample: the server is unavailable.', status: 500 } });
+                            return;
+                        }
+
+                        reactionState.set(messageId, withReaction(reactionState.get(messageId) ?? [], key));
+                        body = reactionState.get(messageId);
+                    } else {
+                        reactionState.set(messageId, withoutReaction(reactionState.get(messageId) ?? [], key));
+                        body = reactionState.get(messageId);
+                    }
+                }
                 else if (address.endsWith('/messages') && route.request().method() === 'GET') {
                     if (current === 'conversation-load-failed' && ++conversationLoadRequests === 1) {
                         await route.fulfill({ status: 500, json: { title: 'Sample: the server is unavailable.', status: 500 } });
@@ -892,7 +1669,9 @@ try {
                     }
 
                     const sideChat = address.endsWith(`/threads/${sideLinkThread.id}/messages`);
-                    body = current === 'conversation-picker' ? cardConversation(pickerCall)
+                    body = current === 'conversation-reply' ? replyMessages
+                        : current === 'conversation-card-answer-quote' ? quoteFixture
+                        : current === 'conversation-picker' ? cardConversation(pickerCall)
                         : current === 'conversation-form' ? cardConversation(formCall)
                         : Object.hasOwn(displayCalls, current)
                             ? cardConversation(displayCalls[current], current === 'conversation-unknown-card' ? unknownCard : null)
@@ -927,7 +1706,13 @@ try {
                         : current === 'conversation-unusable-tool-request'
                             ? (unusableRegenerateRequests > 0 ? unusableMessages.slice(0, 3) : unusableMessages)
                             : current === 'conversation-search' ? searchMessages
-                                : current === 'conversation-approval' ? approvalMessages : messages;
+                                : current === 'conversation-approval' ? approvalMessages
+                                : address.endsWith(`/threads/${outreachDraftThreadId}/messages`) ? [outreachApprovalMessage]
+                                    : current === 'conversation-outreach'
+                                        ? outreachMessages.map(message => ({ ...message, outreach: outreachStored.get(message.id) ?? message.outreach }))
+                                : current === 'conversation-reactions'
+                                    ? reactionMessages.map(message => ({ ...message, reactions: reactionState.get(message.id) ?? [] }))
+                                    : messages;
                 }
                 else if (address.endsWith('/messages')) { body = current === 'conversation-search' ? searchMessages : messages; }
                 else if (address.endsWith(`/bots/${botId}/files`)) { body = exchangedFiles; }
@@ -941,6 +1726,27 @@ try {
                 }
                 else if (address.endsWith('/files/rules')) { body = { maxFileBytes: 26214400 }; }
                 else if (address.endsWith('/tool-events')) { body = current === 'conversation-unusable-tool-request' ? handoffToolEvents : []; }
+                // The zones the server knows, as the routine form offers them; the browser's own zone is one of them.
+                else if (address === '/api/time-zones') {
+                    if (current === 'routine-zones-failed') {
+                        await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
+                        return;
+                    }
+                    body = timeZoneSample;
+                }
+                // Every routine of the space for an owner, the person's own for a member; each relative to now, so the days read true.
+                else if ((address === `/api/spaces/${spaceId}/schedules` || address === `/api/spaces/${spaceId}/schedules/mine`)
+                    && method === 'GET' && current?.startsWith('routines')) {
+                    if (current === 'routines-failed') {
+                        await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
+                        return;
+                    }
+                    body = current === 'routines-empty' ? [] : routinesSample;
+                }
+                else if (address.endsWith('/schedules/check') && current === 'routine-zones-failed') {
+                    await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
+                    return;
+                }
                 else if (address.endsWith('/schedules/check')) { body = { problem: null, next: [] }; }
                 else if (address.endsWith('/schedules/0196f1a0-0000-7000-8000-000000000007') && method === 'PUT') {
                     const sent = route.request().postDataJSON();
@@ -950,7 +1756,7 @@ try {
                     const sent = route.request().postDataJSON();
                     body = { ...sent, id: '0196f1a0-0000-7000-8000-000000000008', botId, ownerUserId: person.userId };
                 }
-                else if (address.endsWith('/schedules') && current === 'quiet-routine') {
+                else if (address.endsWith('/schedules') && (current === 'quiet-routine' || current === 'bot-editor-scroll-routines')) {
                     body = [{
                         id: '0196f1a0-0000-7000-8000-000000000007', botId, ownerUserId: person.userId,
                         cron: '0 9 * * *', timeZone: 'UTC', prompt: 'Sample check for overdue invoices.',
@@ -958,16 +1764,119 @@ try {
                         lastRunAt: '2026-11-28T09:00:00Z', lastOutcome: 'silent',
                     }];
                 }
-                else if (address.endsWith(`/bots/${botId}/tools`) && current === 'bot-editor-tools') { body = editorTools; }
+                else if (address.endsWith('/rules/read-sentence') && method === 'POST') {
+                    const sent = route.request().postDataJSON() ?? {};
+                    const sentence = typeof sent.sentence === 'string' ? sent.sentence : '';
+                    const reply = current === 'sentence-rule-reply';
+                    body = {
+                        draft: {
+                            name: sentence.slice(0, 100),
+                            enabled: true,
+                            checkpoint: reply ? 'before_reply' : 'before_tool',
+                            effect: reply ? 'block' : 'ask',
+                            conditions: reply
+                                ? [{ kind: 'judged', statement: sentence }]
+                                : [
+                                    { kind: 'tool_kind', toolKinds: ['write', 'critical'] },
+                                    { kind: 'judged', statement: sentence },
+                                ],
+                        },
+                        note: current === 'sentence-rule-unread' ? 'The reading could not be made.' : null,
+                    };
+                }
+                else if (address.endsWith('/rules') && method === 'POST' && current === 'sentence-rule-reply') {
+                    // The same shape as a rule the list returns. Copying the request back can add properties the
+                    // page cannot read, and then the saved rule, including the whole-reply note, never appears.
+                    // 201 is what creating a rule answers with.
+                    await route.fulfill({
+                        status: 201,
+                        json: {
+                            id: '0196f1a0-0000-7000-8000-0000000000a8',
+                            botId,
+                            botName: 'Sample bot',
+                            inherited: false,
+                            name: 'Always ask me before sending an email.',
+                            enabled: true,
+                            position: 0,
+                            checkpoint: 'before_reply',
+                            effect: 'block',
+                            conditions: [{ kind: 'judged', statement: 'Always ask me before sending an email.' }],
+                            notes: [],
+                        },
+                    });
+                    rulesSeen.push('fulfilled create');
+                    return;
+                }
+                else if (address.endsWith('/rules/try') && method === 'POST') {
+                    const outcome = current === 'sentence-rule-passes'
+                        ? { effect: null, judgment: 'passes', probability: 0.05 }
+                        : current === 'sentence-rule-unsure'
+                            ? { effect: 'ask', judgment: 'unsure', probability: 0.61 }
+                            : { effect: 'ask', judgment: 'applies', probability: 0.92 };
+                    body = {
+                        effect: outcome.effect,
+                        ruleId: '0196f1a0-0000-7000-8000-0000000000a7',
+                        ruleName: 'Always ask me before sending an email.',
+                        why: 'the sentence',
+                        redactedText: null,
+                        redactedJson: null,
+                        applied: ['Always ask me before sending an email.'],
+                        catchesCommonForms: false,
+                        judgment: outcome.judgment,
+                        probability: outcome.probability,
+                    };
+                }
+                else if (address.endsWith('/rules') && method === 'GET' && ['sentence-rule-saved', 'sentence-rule-applies', 'sentence-rule-passes', 'sentence-rule-unsure'].includes(current)) {
+                    body = [{
+                        id: '0196f1a0-0000-7000-8000-0000000000a7',
+                        botId,
+                        botName: 'Sample bot',
+                        inherited: false,
+                        name: 'Always ask me before sending an email.',
+                        enabled: true,
+                        position: 0,
+                        checkpoint: 'before_tool',
+                        effect: 'ask',
+                        conditions: [
+                            { kind: 'tool_kind', toolKinds: ['write', 'critical'] },
+                            { kind: 'judged', statement: 'Always ask me before sending an email.' },
+                        ],
+                        notes: [],
+                    }];
+                }
+                // The rules for all bots: one locked, one switched off for one bot.
+                else if (address === `/api/spaces/${spaceId}/rules` && method === 'GET' && current === 'rules') { body = spaceRules; }
+                else if (address.endsWith(`/bots/${botId}/tools`)
+                    && (current === 'bot-editor-tools' || current === 'bot-editor-approvals' || current === 'bot-editor-scroll-tools')) { body = editorTools; }
                 else if (address.endsWith(`/bots/${botId}/tools`)
                     || ['/rules', '/schedules'].some(suffix => address.endsWith(suffix))) { body = []; }
                 else if (address.endsWith('/status')) { body = { serverRowsShown: true, rows: [{ area: 'server', name: 'Sample database', state: 'ok', summary: 'Sample: working.', checkedAt: null }, { area: 'space', name: 'Sample model', state: 'problem', summary: 'Sample: not answering.', checkedAt: null }] }; }
+                // A run's own usage, for a reply that names its run.
+                else if (/\/runs\/[0-9a-f-]+\/usage$/.test(address)) {
+                    body = { runId: address.split('/').at(-2), currency: 'usd', own: { inputTokens: 0, outputTokens: 0 }, tree: null };
+                }
                 else if (address.endsWith('/usage')) {
                     body = { period: current === 'usage' ? '30d' : '7d', since: thread.lastActivityAt, currency: 'usd', crew: current === 'usage' ? [usage] : [] };
                 }
                 else if (address.endsWith(`/usage/bots/${botId}/runs`)) { body = { botId, currency: 'usd', runs: [] }; }
                 else if (address.endsWith('/tool-connections')) { body = current === 'tools-empty' || current === 'tools-add' ? [] : [{ id: connectionId, name: 'Sample tools', slug: 'sample-tools', url: 'https://tools.example.test/mcp', authKind: 'header', trust: 'untrusted', protocolMode: 'automatic', status: 'ready', negotiatedProtocol: null, lastListedAt: null, lastError: null, signInScope: 'space', signIn: null }]; }
                 else if (address.endsWith(`/tool-connections/${connectionId}/tools`)) { body = current === 'tools-review' ? [{ id: botId, connectionId, name: 'sample', modelName: 'sample__sample', title: 'Sample tool', description: 'Sample changed description', sensitivity: 'read', state: 'available', lastSeenAt: '2026-11-18T00:00:00Z', needsReview: true, definitionHash: 'sample-current', reviewed: { title: 'Sample tool', description: 'Sample original description', inputSchema: '{}' } }] : []; }
+                // The phone app on the tool connections page reads this beside the tool servers, and its own screen
+                // reads it again. The tools a ready provider adds are the plain words the server would offer bots.
+                else if (address.endsWith('/phone-connections')) {
+                    const bland = {
+                        kind: 'bland', displayName: 'Bland', keyHint: 'Made in your Bland account, under API keys.',
+                        capabilities: ['calls'],
+                        tools: ['Place a phone call', 'Check a phone call', 'Read a call transcript'],
+                    };
+                    body = {
+                        connections: current === 'phone-connected'
+                            ? [{ ...bland, hasKey: true, status: 'ready', testedAt: '2026-11-28T14:05:00Z', lastError: null }]
+                            : [],
+                        kinds: [bland],
+                        phoneCallsAllowed: current !== 'phone-off',
+                    };
+                }
                 else if (address === `/api/spaces/${spaceId}/threads` && method === 'GET') {
                     body = projectMoved ? [{ ...projectOutsideThread, projectId }] : [projectOutsideThread];
                 }
@@ -1005,18 +1914,44 @@ try {
                 // The themes a space's extensions offer, read when a person signs in and when the appearance choices open.
                 else if (address.endsWith('/themes')) { body = []; }
                 else { await route.fulfill({ status: 404, body: '' }); return; }
-                await route.fulfill({ json: body });
+                await route.fulfill({ json: pagedMessages ? { messages: body, hasEarlier: false } : body });
             });
+            current = 'bot-editor-scroll-tools';
+            const visibleTools = page.getByRole('group', { name: 'Every tool in Built in for Sample bot', exact: true });
+            await checkBotSectionKeepsPosition(page, 'Tools', 'Tools, 1 allowed · 1 ask first', visibleTools);
+            await page.screenshot({ path: path.join(pictures, `bot-editor-tools-first-open-${width}-${theme}.png`) });
+            current = 'bot-editor-scroll-routines';
+            const routineResult = page.getByText('and finished quietly', { exact: false });
+            await checkBotSectionKeepsPosition(page, 'Routines', 'Routines, 1 routine', routineResult);
+            await page.screenshot({ path: path.join(pictures, `bot-editor-routines-first-open-${width}-${theme}.png`) });
+            progress(`bot editor disclosure position ${width} ${theme}`);
             current = 'quiet-routine';
             await checkQuietRoutine(page, width, theme);
             await checkDailyReview(page, width, theme);
+            await checkRoutineFallback(page, width, theme, name => { current = name; });
             progress(`quiet routine ${width} ${theme}`);
             const activeScreens = [...screens, ...nativeProjectScreens];
             for (const [name, address, title, heading = title] of activeScreens) {
                 current = name;
+                savedModel = {};
+                const rulesBefore = rulesSeen.length;
                 const titleBefore = await page.title();
+                if (name.startsWith('model-sign-in-')) {
+                    modelSignInCancels = 0;
+                    modelSignInFinishes = 0;
+                }
                 if (name === 'project' || name === 'project-member') { projectMoved = false; }
                 if (name === 'conversation-load-failed') { conversationLoadRequests = 0; }
+                if (name === 'conversation-outreach') {
+                    outreachAnswers = [];
+                    outreachStored = new Map();
+                    outreachAnswerEvents = [];
+                }
+                if (name === 'conversation-reactions') {
+                    reactionState = new Map();
+                    reactionFailed = false;
+                }
+                if (name === 'conversation-reply') { replyMessages = structuredClone(replySources); }
                 if (name === 'conversation-approval') {
                     approvalDecisions = [];
                     approvalAnswerEvents = [];
@@ -1028,8 +1963,21 @@ try {
                         && new URL(response.url()).pathname === `/api/spaces/${spaceId}/bots/${botId}/sandbox`)
                     : null;
                 const target = address;
-                if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'conversation-load-failed'
+                if (Object.hasOwn(headerNames, name)) {
+                    await page.emulateMedia({ reducedMotion: 'no-preference' });
+                }
+                if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
+                    || name === 'instructions' || name === 'instructions-member' || name === 'rules' || name === 'rules-member'
+                    || name === 'approvals' || name === 'approvals-member' || name.startsWith('routines')
+                    || name === 'bot-defaults-member' || name === 'bot-defaults'
+                    || name === 'bot-editor-defaults' || name === 'bot-new-defaults'
+                    || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
+                    || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
+                    || name.startsWith('model-sign-in-') || name === 'bot-editor-model-picker'
+                    || name === 'conversation-load-failed'
+                    || Object.hasOwn(headerNames, name)
                     || name === 'conversation-picker' || name === 'conversation-quick-replies'
+                    || name === 'conversation-reactions' || name === 'conversation-outreach' || name === 'conversation-card-answer-quote' || name === 'conversation-reply'
                     || name === 'conversation-picker-answered-elsewhere' || name === 'conversation-approval' || name === 'conversation-form'
                     || Object.hasOwn(displayCalls, name)) {
                     // A fresh runtime, so the conversation reads from the start and meets the failed answer.
@@ -1044,7 +1992,12 @@ try {
                 });
                 await page.waitForTimeout(600);
                 const pageHeading = page.getByRole('heading', { name: heading, exact: true });
-                await (name === 'conversation' ? pageHeading.first() : pageHeading).waitFor({ state: 'attached', timeout: 5000 });
+                // The Look route scrolls directly to the picture. Its editor heading can be outside
+                // the browser's accessibility tree by the time the fixture is ready.
+                const screenReady = name === 'bot-look-saved-picture'
+                    ? page.getByRole('button', { name: 'Remove picture', exact: true })
+                    : (name === 'conversation' ? pageHeading.first() : pageHeading);
+                await screenReady.waitFor({ state: 'attached', timeout: 10000 });
                 if (name === 'bot-editor') {
                     await editorLoaded;
                     await page.getByRole('textbox', { name: 'Instructions', exact: true }).waitFor({ state: 'attached' });
@@ -1065,6 +2018,86 @@ try {
                     assert(await serverTools.getByRole('radio', { name: 'Ask', exact: true }).isEnabled());
                     assert(await serverTools.getByRole('radio', { name: 'Allow', exact: true }).isEnabled());
                     await serverTools.scrollIntoViewIfNeeded();
+                }
+                if (name === 'bot-editor-approvals') {
+                    await page.getByRole('button', { name: 'Tools, 1 allowed · 1 ask first', exact: true }).dispatchEvent('click');
+                    const level = page.getByRole('combobox', { name: 'Approvals', exact: true });
+                    await level.waitFor({ state: 'attached', timeout: 10000 });
+                    await page.getByRole('link', { name: 'Change approvals for all bots', exact: true }).waitFor({ state: 'attached' });
+                    await page.getByRole('group', { name: 'Every tool in Built in for Sample bot', exact: true }).scrollIntoViewIfNeeded();
+                    await level.focus();
+                    await page.mouse.move(width / 2, 500);
+                    await page.mouse.wheel(0, 360);
+                    await page.waitForTimeout(400);
+                }
+                if (name === 'bot-look-saved-picture') {
+                    assert.equal(await page.getByRole('radio', { name: 'Animated', exact: true }).count(), 0);
+                    assert.equal(legacySheetReads, 0, 'the editor never requests a saved animation sheet');
+                    await page.getByRole('button', { name: /^Live avatar/ }).dispatchEvent('click');
+                    await page.getByRole('link', { name: 'Browse default Simli faces', exact: true }).waitFor({ state: 'attached' });
+                    await page.getByRole('link', { name: 'Create an avatar in Simli', exact: true }).waitFor({ state: 'attached' });
+                    await page.getByRole('button', { name: 'Load Simli faces', exact: true }).dispatchEvent('click');
+                    const faces = page.getByRole('combobox', { name: 'Faces in your Simli account', exact: true });
+                    await faces.press('Enter');
+                    await page.getByRole('option', { name: 'Sample face', exact: true }).waitFor({ state: 'attached' });
+                    await page.keyboard.press('Escape');
+                    const faceId = page.getByRole('textbox', { name: 'Simli face ID', exact: true });
+                    const assigned = '0196f1a0-0000-7000-8000-0000000000c5';
+                    await faceId.fill(assigned);
+                    assert.equal(await faceId.inputValue(), assigned);
+                    const provider = page.getByRole('combobox', { name: 'Live avatar provider', exact: true });
+                    await focusWhenSettled(page, provider, 'Live avatar provider');
+                    await page.keyboard.press('Enter');
+                    const talkingAvatar = page.getByRole('option', { name: 'Talking Avatar', exact: true });
+                    await talkingAvatar.waitFor({ state: 'attached', timeout: 10000 });
+                    await focusSettled(page);
+                    await page.keyboard.press('End');
+                    await talkingAvatar.press('Enter');
+                    const avatarId = page.getByRole('textbox', { name: 'Talking Avatar ID', exact: true });
+                    await avatarId.fill('ava4');
+                    assert.equal(await avatarId.inputValue(), 'ava4');
+                    await avatarId.scrollIntoViewIfNeeded();
+                    await page.screenshot({ path: path.join(pictures, `talking-avatar-bot-${width}-${theme}.png`) });
+
+                }
+                if (['bot-look-ready', 'bot-look-chooser', 'bot-look-missing', 'bot-look-blocked'].includes(name)) {
+                    try {
+                        await focusSettled(page);
+                        // Segmented controls have one tab stop, on the chosen option, and move with arrow keys.
+                        await page.getByRole('radio', { name: 'Character', exact: true }).press('ArrowRight');
+                        await page.getByRole('button', { name: 'Choose a picture', exact: true }).waitFor({ state: 'attached' });
+                        if (name === 'bot-look-ready') {
+                            const background = page.getByRole('combobox', { name: 'Background', exact: true });
+                            await background.waitFor({ state: 'attached' });
+                            const box = await background.boundingBox();
+                            assert(box && box.x >= 0 && box.x + box.width <= width + 0.5, `Background fits at ${width} px`);
+                            await page.screenshot({ path: path.join(pictures, `bot-picture-background-${width}-${theme}.png`) });
+                        }
+                        if (name === 'bot-look-missing') {
+                            await page.getByRole('link', { name: 'Venice', exact: true }).waitFor({ state: 'attached' });
+                        } else if (name === 'bot-look-blocked') {
+                            await page.getByText('This server does not allow generating pictures.', { exact: true }).waitFor({ state: 'attached' });
+                        } else {
+                            await page.getByRole('textbox', { name: 'Description', exact: true }).waitFor({ state: 'attached' });
+                            await page.getByRole('button', { name: 'Draw options', exact: true }).waitFor({ state: 'attached' });
+                            for (const choice of ['Character', 'Picture']) {
+                                const radio = page.getByRole('radio', { name: choice, exact: true });
+                                const box = await radio.boundingBox();
+                                assert(box && box.x >= 0 && box.x + box.width <= width + 0.5, `${choice} is on the screen at ${width} px`);
+                            }
+                            const madeWith = page.getByRole('button', { name: 'Made with Sample picture one', exact: true });
+                            await madeWith.waitFor({ state: 'attached' });
+                            if (name === 'bot-look-chooser') {
+                                await madeWith.press('Enter');
+                                await page.getByRole('combobox', { name: 'Model', exact: true }).waitFor({ state: 'attached' });
+                            }
+                        }
+                    } catch (cause) {
+                        await page.screenshot({ path: path.join(pictures, `${name}-failed-${width}-${theme}.png`) });
+                        await fs.writeFile(path.join(pictures, `${name}-failed-${width}-${theme}.txt`),
+                            await page.locator('body').ariaSnapshot());
+                        throw new Error(`${name}: ${errors.join('\n')}`, { cause });
+                    }
                 }
                 if (name === 'sandbox-terminal') {
                     await page.getByRole('textbox', { name: 'Shell command', exact: true }).waitFor({ state: 'attached' });
@@ -1093,8 +2126,7 @@ try {
                         'The picture request limit should hold while the backlog drains.');
                     heldConcurrentPictures.splice(0).forEach(release => release());
                     for (const file of concurrentPictures) {
-                        await page.locator(`[role="img"][aria-label="${file.name}"]`)
-                            .waitFor({ state: 'attached', timeout: 10000 });
+                        await checkSingleInlinePicture(page, file);
                     }
                     const retryDeadline = Date.now() + 10000;
                     while (retryPictureRequests < 2 && Date.now() < retryDeadline) {
@@ -1111,8 +2143,60 @@ try {
                     await shown(page, 'This picture could not be shown.')
                         .waitFor({ state: 'attached', timeout: 10000 });
                 }
+                if (Object.hasOwn(headerNames, name)) {
+                    await checkConversationHeader(page, headerNames[name], width);
+                    await page.emulateMedia({ reducedMotion: 'reduce' });
+                }
                 if (name === 'conversation-approval') {
                     await page.getByRole('button', { name: 'Approve', exact: true }).first().waitFor({ state: 'attached', timeout: 20000 });
+                }
+                if (name.startsWith('model-sign-in-')) {
+                    await page.evaluate(() => { window.open = () => null; });
+                    await page.getByRole('button', { name: 'Continue with Sample', exact: true })
+                        .dispatchEvent('click');
+                    if (name === 'model-sign-in-waiting') {
+                        await waitForShown(page, 'Finish signing in in your browser.');
+                        await page.getByRole('link', { name: 'auth.example.test/authorize', exact: true })
+                            .waitFor({ state: 'visible', timeout: 10000 });
+                    } else if (name === 'model-sign-in-code') {
+                        await waitForShown(page, 'Enter this code at auth.example.test/device:');
+                        await page.getByRole('button', { name: 'Copy code', exact: true })
+                            .waitFor({ state: 'visible', timeout: 10000 });
+                    } else if (name === 'model-sign-in-cancelled' || name === 'model-sign-in-already-finishing') {
+                        await waitForShown(page, 'Enter this code at auth.example.test/device:');
+                        await page.getByRole('button', { name: 'Cancel', exact: true }).dispatchEvent('click');
+                        await waitForShown(page, name === 'model-sign-in-cancelled'
+                            ? 'Sign-in was cancelled.'
+                            : 'This sign-in already ended or is finishing. Check Models for the result.');
+                        assert.equal(modelSignInCancels, 1, 'Cancelling a code must send one DELETE request.');
+                    } else if (name === 'model-sign-in-expired') {
+                        await waitForShown(page, 'The code ran out.');
+                        await page.getByRole('button', { name: 'Get a new code', exact: true })
+                            .waitFor({ state: 'visible', timeout: 10000 });
+                    } else {
+                        await waitForShown(page, 'Sign in in your browser, then paste the code it shows.');
+                        await page.getByRole('link', { name: 'auth.example.test/authorize', exact: true })
+                            .waitFor({ state: 'visible', timeout: 10000 });
+                        if (name === 'model-sign-in-paste-refused') {
+                            const code = page.getByRole('textbox', { name: 'Code', exact: true });
+                            const sampleCode = 'sample-refused-code';
+                            const finishPath = `/api/spaces/${spaceId}/model-connections/sign-in/${modelSignInAttemptId}/finish`;
+                            const [finished] = await Promise.all([
+                                page.waitForResponse(response => response.request().method() === 'POST'
+                                    && new URL(response.url()).pathname === finishPath, { timeout: 10000 }),
+                                (async () => {
+                                    await code.focus();
+                                    await page.keyboard.type(sampleCode);
+                                    await page.keyboard.press('Enter');
+                                })(),
+                            ]);
+                            assert.equal(finished.request().postDataJSON()?.query, sampleCode);
+                            assert.equal(finished.status(), 400, 'The provider fixture must refuse the pasted code.');
+                            await waitForShown(page, 'That code did not work. Copy it again from the browser page.');
+                            assert.equal(modelSignInFinishes, 1,
+                                'Submitting a pasted code must send one finish request.');
+                        }
+                    }
                 }
                 if (name === 'share-empty') {
                     await page.getByText('Nothing is waiting to be shared. Share text or a file to DroverHand from another app.', { exact: true })
@@ -1134,6 +2218,18 @@ try {
                 if (name === 'tools-add') {
                     await page.getByRole('button', { name: 'Add a tool server', exact: true }).dispatchEvent('click');
                     await page.getByRole('heading', { name: 'Add a tool server', exact: true }).waitFor({ state: 'attached' });
+                }
+                if (name === 'phone') {
+                    await page.getByRole('heading', { name: 'No phone provider yet', exact: true }).waitFor({ state: 'attached' });
+                    await page.getByRole('button', { name: 'Connect a phone provider', exact: true }).waitFor({ state: 'attached' });
+                }
+                if (name === 'phone-connected') {
+                    await page.getByText('Bland', { exact: true }).waitFor({ state: 'attached' });
+                    await page.getByText('Place a phone call', { exact: true }).waitFor({ state: 'attached' });
+                    await page.getByRole('button', { name: 'More for Bland', exact: true }).waitFor({ state: 'attached' });
+                }
+                if (name === 'phone-off') {
+                    await page.getByText('Phone calls are turned off on this server.', { exact: true }).waitFor({ state: 'attached' });
                 }
                 if (name === 'extensions') {
                     await page.getByRole('heading', { name: 'Tool server: Sample helpdesk', exact: true })
@@ -1186,6 +2282,203 @@ try {
                     });
                     await waitingField.waitFor({ state: 'attached', timeout: 5000 });
                 }
+                if (name === 'models') {
+                    await checkRuleChecks(page, width, theme, finishDecisionTest);
+                }
+                if (name === 'bot-initiative') {
+                    await page.getByRole('heading', { name: 'Initiative for Sample bot', exact: true })
+                        .waitFor({ state: 'attached', timeout: 10000 });
+                    await page.getByRole('button', { name: 'See the game plan', exact: true }).dispatchEvent('click');
+                    await page.getByText('Sample goal 45', { exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                    assert.equal(await page.getByRole('button', { name: 'Show earlier entries', exact: true }).count(), 0);
+                    assert.equal(await page.getByRole('button', { name: 'Show later entries', exact: true }).count(), 0);
+                    await page.getByText('Nothing needed you today', { exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                }
+                if (name === 'conversation-outreach') {
+                    const labels = page.locator('[aria-label="On its own"]');
+                    await labels.first().waitFor({ state: 'attached', timeout: 20000 });
+                    assert.equal(await labels.count(), 3, 'Each message the bot wrote on its own carries the small label.');
+                    assert.equal(await page.getByRole('button', { name: 'Stop reminding me about this topic', exact: true }).count(), 1,
+                        'Only the open loop offers to stop reminding.');
+                    const reviewApproval = page.getByRole('button', { name: 'Open side chat', exact: true });
+                    await reviewApproval.waitFor({ state: 'visible', timeout: 10000 });
+                    const draftText = page.locator('[data-uno-standalone-text="true"]')
+                        .filter({ hasText: outreachMessages.at(-1).parts[0].text });
+                    await draftText.waitFor({ state: 'visible', timeout: 10000 });
+                    await page.getByText(outreachArguments, { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+                    await page.getByRole('button', { name: 'Approve', exact: true }).waitFor({ state: 'visible' });
+                    await page.getByRole('button', { name: 'Deny', exact: true }).waitFor({ state: 'visible' });
+                    const [textBounds, actionBounds] = await Promise.all([draftText.boundingBox(), reviewApproval.boundingBox()]);
+                    assert.ok(textBounds && actionBounds && Math.abs(actionBounds.x - textBounds.x) < 2,
+                        'The approval action shares the message bubble’s left inset.');
+                    await page.screenshot({ path: path.join(pictures, `conversation-outreach-open-${width}-${theme}.png`) });
+                    await page.getByRole('button', { name: 'Ask for fewer messages like this', exact: true }).first().dispatchEvent('click');
+                    await page.getByRole('button', { name: 'Less of this, chosen. Press to take it back', exact: true })
+                        .waitFor({ state: 'attached', timeout: 10000 });
+                    await page.getByRole('button', { name: 'Not now: do not raise this again unless it changes', exact: true }).dispatchEvent('click');
+                    await page.getByText('Not raised again unless it changes', { exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                    assert.deepEqual(outreachAnswers.map(answer => answer.address.split('/outreach/')[1]), ['feedback', 'dismiss'],
+                        'Each press records one answer.');
+                    assert.equal(outreachAnswers[0].sent.feedback, 'less_of_this');
+                    assert.equal(outreachAnswers[1].sent.stopReminding, false);
+                    await page.screenshot({ path: path.join(pictures, `conversation-outreach-answered-${width}-${theme}.png`) });
+                    const decisionsBeforeReview = approvalDecisions.length;
+                    // Invoke the accessibility action. The canvas may still be laying out after the feedback cards change.
+                    await reviewApproval.dispatchEvent('click');
+                    await page.waitForURL(`${origin}/talk/${botId}/side/${outreachDraftThreadId}`, { timeout: 10000 });
+                    const side = page.getByRole('region', { name: 'Side chats with Sample bot', exact: true });
+                    await side.getByRole('button', { name: 'Approve', exact: true })
+                        .waitFor({ state: 'visible', timeout: 15000 });
+                    await page.getByRole('link', { name: 'Close side chat', exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+                    assert.equal(approvalDecisions.length, decisionsBeforeReview, 'Opening a side chat does not approve the tool call.');
+                    await page.screenshot({ path: path.join(pictures, `conversation-outreach-review-${width}-${theme}.png`) });
+                    await page.goto(`${origin}/talk/${botId}`);
+                    await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
+                    const approved = theme === 'dark';
+                    const main = page.getByRole('main');
+                    const answer = main.getByRole('button', { name: approved ? 'Approve' : 'Deny', exact: true });
+                    await answer.waitFor({ state: 'visible' });
+                    await focusSettled(page);
+                    const [decision] = await Promise.all([
+                        page.waitForResponse(response => response.request().method() === 'POST'
+                            && new URL(response.url()).pathname === `/api/spaces/${spaceId}/tool-calls/${outreachCallId}/decision`),
+                        answer.dispatchEvent('click'),
+                    ]);
+                    assert(decision.ok());
+                    await page.getByText(approved ? 'Approved' : 'Denied', { exact: true }).waitFor({ state: 'visible' });
+                    assert.deepEqual(approvalDecisions.slice(decisionsBeforeReview), [{ toolCallId: outreachCallId, approved }]);
+                    await page.screenshot({ path: path.join(pictures, `conversation-outreach-decision-${width}-${theme}.png`) });
+                    await page.goto(`${origin}/talk/${botId}/side/${outreachDraftThreadId}`);
+                    await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
+                    const outcome = side.getByRole('button', { name: approved ? /Approved · Running/ : /You declined/ });
+                    await outcome.waitFor({ state: 'visible' });
+                    await side.getByRole('button', { name: 'Approve', exact: true }).waitFor({ state: 'hidden' });
+                }
+                if (name === 'rule-checks-loading') {
+                    await waitForShown(page, 'Loading rule checks.');
+                }
+                if (name === 'instructions' || name === 'instructions-member') {
+                    const style = page.getByRole('textbox', { name: 'How bots write to you', exact: true });
+                    await style.waitFor({ state: 'attached', timeout: 10000 });
+                    assert.equal(await style.inputValue(), outputStyle.text);
+                    await page.getByRole('button', { name: 'Save changes', exact: true }).waitFor({ state: 'attached' });
+                    if (name === 'instructions') {
+                        await page.getByRole('button', { name: 'Move Sample tone down', exact: true }).waitFor({ state: 'attached' });
+                        await page.getByRole('button', { name: 'Remove Sample closed day', exact: true }).waitFor({ state: 'attached' });
+                        await page.getByRole('button', { name: 'Add a block', exact: true }).waitFor({ state: 'attached' });
+                    } else {
+                        await waitForShown(page, 'Owners and admins change the space\'s instructions. You can read them.');
+                        await waitForShown(page, 'Sample tone');
+                        assert.equal(await page.getByRole('button', { name: 'Add a block', exact: true }).count(), 0);
+                        assert.equal(await page.getByRole('button', { name: 'Remove Sample tone', exact: true }).count(), 0);
+                    }
+                }
+                if (name === 'rules' || name === 'rules-member') {
+                    if (name === 'rules') {
+                        await waitForShown(page, 'Rules for all bots');
+                        await waitForShown(page, 'Off for 1 bot');
+                        await page.getByRole('button', { name: 'Remove the rule Sample: ask before anything that writes', exact: true })
+                            .waitFor({ state: 'attached', timeout: 10000 });
+                        const asked = rulesSeen.slice(rulesBefore);
+                        assert.ok(asked.length > 0 && !asked.some(line => line.includes('/bots/')), `rules: ${asked.join(' | ')}`);
+                    } else {
+                        await waitForShown(page, 'Owners and admins write the rules for all bots. Each bot\'s Rules section lists the ones it follows.');
+                        assert.equal(await page.getByRole('button', { name: 'Remove the rule Sample: ask before anything that writes', exact: true }).count(), 0);
+                        const asked = rulesSeen.slice(rulesBefore);
+                        assert.ok(!asked.some(line => line.endsWith(`/spaces/${spaceId}/rules`)), `rules: ${asked.join(' | ')}`);
+                    }
+                }
+                if (name.startsWith('bot-defaults')) {
+                    await page.getByRole('combobox', { name: 'Model', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                    await waitForShown(page, 'Choose what a new bot in this space starts with, whoever makes it. Bots already here keep their settings unless you apply a default to them or lock one below what they have.');
+                    if (name === 'bot-defaults-member') {
+                        await waitForShown(page, 'Owners and admins change the bot defaults. You can read them.');
+                        assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0);
+                    } else {
+                        await page.getByRole('button', { name: 'Save changes', exact: true }).waitFor({ state: 'attached' });
+                    }
+                    if (name === 'bot-defaults-apply') {
+                        await page.getByRole('button', { name: 'Apply to all bots: Memory', exact: true }).dispatchEvent('click');
+                        await page.getByRole('button', { name: 'Change 2 bots', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, 'Sample helper');
+                        assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0, 'one primary action while the list is open');
+                    }
+                    if (name === 'bot-defaults-lock') {
+                        // A save that locks a default below what a bot has lists that bot first, and saves only on the confirm.
+                        const steps = page.getByLabel('Model calls per run', { exact: true });
+                        await steps.waitFor({ state: 'visible' });
+                        await steps.fill('');
+                        await steps.fill('20');
+                        const save = page.getByRole('button', { name: 'Save changes', exact: true });
+                        await save.and(page.getByRole('button', { disabled: false })).waitFor({ state: 'visible' });
+                        await save.dispatchEvent('click');
+                        await page.getByRole('button', { name: 'Save and change 1 bot', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, 'Becomes: Remembers nothing; Own sandbox, no network');
+                        await waitForShown(page, 'A default a bot may not loosen is a ceiling. Saving brings these bots down to it, and a bot whose sandbox changes gets a new one.');
+                        assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0, 'one primary action while the list is open');
+                        // The list sits where Save was, at the foot of the page, so the picture is taken there.
+                        const viewport = page.viewportSize();
+                        await page.mouse.move(viewport.width / 2, viewport.height / 2);
+                        for (let step = 0; step < 8; step++) {
+                            await page.mouse.wheel(0, 1200);
+                            await page.waitForTimeout(150);
+                        }
+                    }
+                }
+                if (name === 'bot-new-defaults') {
+                    // A new bot starts from the space's defaults: memory is on, and every section says it is the default.
+                    await page.getByRole('button', { name: /^Memory, /, exact: false }).first().dispatchEvent('click');
+                    await waitForShown(page, 'Space default');
+                    assert.equal(await page.getByRole('button', { name: 'Use the space default: memory', exact: true }).count(), 0);
+                }
+                if (name === 'bot-editor-defaults') {
+                    await page.getByRole('button', { name: 'Use the space default: memory', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                    await waitForShown(page, "This bot's own");
+                }
+                if (name === 'approvals' || name === 'approvals-member') {
+                    await page.getByRole('combobox', { name: 'Approvals for all bots', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                    await waitForShown(page, 'A tool set to Ask runs without asking, unless it sends or posts outside the space, costs money, deletes, uses the bot\'s computer, or sets up routines or rules. Routines and delegated work run the rest with nobody present.');
+                    if (name === 'approvals') {
+                        await page.getByRole('button', { name: 'Save changes', exact: true }).waitFor({ state: 'attached' });
+                    } else {
+                        await waitForShown(page, 'Owners and admins change the approval level. You can read it.');
+                        assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0);
+                    }
+                }
+                if (name.startsWith('routines')) {
+                    if (name === 'routines') {
+                        await page.getByRole('heading', { name: 'Today', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await page.getByRole('heading', { name: 'Tomorrow', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, 'Sample check for overdue invoices.');
+                        await waitForShown(page, 'Turned off');
+                        assert.equal(await page.getByRole('button', { name: 'Turn off', exact: true }).count(), 0, 'an owner changes routines in the bot editor');
+                    } else if (name === 'routines-member') {
+                        await waitForShown(page, 'These routines run as you. You can turn one off.');
+                        assert.ok(await page.getByRole('button', { name: /^Turn off/ }).count() > 0);
+                    } else if (name === 'routines-empty') {
+                        await waitForShown(page, 'A routine sends a bot a message on a schedule. Add one in a bot\'s settings, under Routines.');
+                    } else {
+                        await page.getByRole('button', { name: 'Try again', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                    }
+                }
+                if (name === 'bot-editor-space-adds') {
+                    await waitForShown(page, 'What the space adds');
+                    await waitForShown(page, 'Sample tone');
+                    // A switch is named by its label and the sentence under it.
+                    const ignore = page.getByLabel(
+                        'Ignore the space\'s instructions, This bot will not read the blocks above. Each person\'s style still applies.',
+                        { exact: true });
+                    await ignore.waitFor({ state: 'attached', timeout: 10000 });
+                    await ignore.scrollIntoViewIfNeeded();
+                }
+                if (name === 'rule-checks-member' || name === 'rule-checks-off') {
+                    await waitForShown(page, name === 'rule-checks-member'
+                        ? 'TypeSafe · jev-latest · key stored · Connected'
+                        : 'Rule checks are turned off on this server.');
+                    for (const action of ['Connect a decision model', 'Test', 'Replace key', 'Disconnect']) {
+                        assert.equal(await page.getByRole('button', { name: action, exact: true }).count(), 0);
+                    }
+                }
                 if (name === 'voice-nothing') {
                     await waitForShown(page, 'Voice needs a speech model.');
                     await page.getByRole('link', { name: 'Connect one', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
@@ -1194,13 +2487,135 @@ try {
                     for (const row of ['Listens with', 'Speaks with', 'Live calls with']) {
                         await page.getByRole('combobox', { name: row, exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                     }
-                    await page.getByRole('button', { name: 'Play a sample', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
+                    for (const name of ['Play a sample', 'Play a live voice sample']) {
+                        await page.getByRole('button', { name, exact: true }).waitFor({ state: 'attached', timeout: 5000 });
+                    }
+                    const disclosure = page.getByRole('button', { name: /^Talking Avatar live avatars/ });
+                    await disclosure.press('Enter');
+                    await waitForShown(page, 'Loading Talking Avatar connection.');
+                    await showOnCanvas(page, disclosure);
+                    await page.screenshot({ path: path.join(pictures, `talking-avatar-loading-${width}-${theme}.png`) });
+                    releaseAvatarSettings();
+
+                    const key = page.getByLabel('Talking Avatar API key', { exact: true });
+                    const connect = page.getByRole('button', { name: 'Connect Talking Avatar', exact: true });
+                    await key.waitFor({ state: 'visible' });
+                    await key.scrollIntoViewIfNeeded();
+                    await page.screenshot({ path: path.join(pictures, `talking-avatar-disconnected-${width}-${theme}.png`) });
+                    await key.fill('sample-rejected-key');
+                    await connect.and(page.getByRole('button', { disabled: false })).waitFor({ state: 'visible' });
+                    await focusSettled(page);
+                    await connect.press('Enter');
+                    await waitForShown(page, 'Talking Avatar rejected the API key. Check it in your Talking Avatar account.');
+                    await page.screenshot({ path: path.join(pictures, `talking-avatar-error-${width}-${theme}.png`) });
+
+                    await disclosure.press('Enter');
+                    await key.waitFor({ state: 'hidden' });
+                    await disclosure.press('Enter');
+                    await key.waitFor({ state: 'visible' });
+                    assert.equal(await key.inputValue(), '');
+                    await key.fill('sample-accepted-avatar-key');
+                    await connect.and(page.getByRole('button', { disabled: false })).waitFor({ state: 'visible' });
+                    await focusSettled(page);
+                    const saving = page.waitForRequest(request => request.method() === 'PUT'
+                        && new URL(request.url()).pathname.endsWith('/voice/talking-avatar/key'));
+                    await connect.press('Enter');
+                    assert.equal((await saving).postDataJSON().apiKey, 'sample-accepted-avatar-key');
+                    const disconnect = page.getByRole('button', { name: 'Disconnect Talking Avatar', exact: true });
+                    await disconnect.waitFor({ state: 'visible' });
+                    assert.equal(await key.inputValue(), '');
+                    await disconnect.scrollIntoViewIfNeeded();
+                    await page.screenshot({ path: path.join(pictures, `talking-avatar-connected-${width}-${theme}.png`) });
+                    const disconnecting = page.waitForResponse(response => response.request().method() === 'DELETE'
+                        && new URL(response.url()).pathname.endsWith('/voice/talking-avatar/key'));
+                    await clickOnCanvas(page, disconnect);
+                    assert((await disconnecting).ok());
+                    await connect.waitFor({ state: 'visible' });
+                }
+                if (name.startsWith('sentence-rule')) {
+                    const sentence = 'Always ask me before sending an email.';
+                    const read = `Before a tool that changes something: "${sentence}" Asks you. (judged, not guaranteed)`;
+                    if (name === 'sentence-rule-no-model') {
+                        await page.getByRole('link', { name: 'To write rules as sentences, connect a decision model.', exact: true })
+                            .waitFor({ state: 'visible', timeout: 15000 });
+                        assert.equal(await page.getByRole('textbox', { name: 'Write a rule', exact: true }).count(), 0);
+                    } else if (name === 'sentence-rule-off') {
+                        await waitForShown(page, 'Rules written as a sentence are turned off on this server.');
+                        assert.equal(await page.getByRole('textbox', { name: 'Write a rule', exact: true }).count(), 0);
+                    } else if (name === 'sentence-rule' || name === 'sentence-rule-preview' || name === 'sentence-rule-unread') {
+                        const field = page.getByRole('textbox', { name: 'Write a rule', exact: true });
+                        await field.waitFor({ state: 'visible', timeout: 15000 });
+                        if (name !== 'sentence-rule') {
+                            await field.fill(sentence);
+                            // Add reads the field itself. The check clicks Add and does not press Enter.
+                            await page.getByRole('button', { name: 'Add', exact: true }).dispatchEvent('click');
+                            await page.getByRole('button', { name: 'Save rule', exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+                            await page.getByText(read, { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+                            if (name === 'sentence-rule-unread') {
+                                await page.getByText('The reading could not be made.', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+                            }
+                        }
+                    } else if (name === 'sentence-rule-reply') {
+                        const field = page.getByRole('textbox', { name: 'Write a rule', exact: true });
+                        await field.waitFor({ state: 'visible', timeout: 15000 });
+                        await field.fill(sentence);
+                        rulesSeen.length = 0;
+                        await page.getByRole('button', { name: 'Add', exact: true }).dispatchEvent('click');
+                        const replyRead = `Before the bot replies: "${sentence}" Holds the bot to it. (judged, not guaranteed)`;
+                        const save = page.getByRole('button', { name: 'Save rule', exact: true });
+                        await save.waitFor({ state: 'visible', timeout: 15000 });
+                        await page.getByText(replyRead, { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+                        // Enter presses Save. A canvas click runs only when Enter does not send the save.
+                        // Only one of the two may run: a second save is no longer the first reply rule, and the
+                        // note would be cleared.
+                        try {
+                            await save.press('Enter', { timeout: 8000 });
+                        } catch {
+                            if (!rulesSeen.some(line => line.startsWith('POST ') && line.endsWith('/rules'))) {
+                                await clickOnCanvas(page, save);
+                            }
+                        }
+                        const whole = "Sample bot's replies will appear whole, not word by word, while this rule is on.";
+                        try {
+                            await page.getByText(whole, { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+                        } catch (error) {
+                            const tree = await page.locator('#uno-semantics-root').innerText().catch(() => '');
+                            const interesting = /repl|sure|could not|server|saved|save rule|before the bot|refused|did not answer|percent|whole|rule/i;
+                            const lines = tree.split('\n').map(line => line.trim()).filter(line => interesting.test(line));
+                            const labels = await page.locator('[aria-label]').evaluateAll(nodes => nodes
+                                .map(node => (node.getAttribute('aria-label') || '').trim())
+                                .filter(label => /repl|sure|could not|server|saved|save rule|before the bot|refused|did not answer|percent|whole|rule/i.test(label)))
+                                .catch(() => []);
+                            const pending = [...unsettledRequests]
+                                .map(request => `${request.method()} ${new URL(request.url()).pathname}`)
+                                .filter(item => item.includes('/rules'));
+                            throw new Error([
+                                `${name}: ${error.message}`,
+                                `rules: ${rulesSeen.join(' | ') || 'none'}`,
+                                `pending: ${pending.join(' | ') || 'none'}`,
+                                `names: ${labels.join(' | ') || 'none'}`,
+                                ...lines.slice(0, 30),
+                                ...errors,
+                            ].join('\n'), { cause: error });
+                        }
+                    } else {
+                        await page.getByText(read, { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+                        if (name !== 'sentence-rule-saved') {
+                            await page.getByRole('button', { name: 'Try the rules', exact: true }).dispatchEvent('click');
+                            const result = name === 'sentence-rule-passes'
+                                ? 'The rule does not apply (95%).'
+                                : name === 'sentence-rule-unsure'
+                                    ? 'The check was uncertain (61%), so it would ask a person.'
+                                    : 'The rule applies (92%).';
+                            await page.getByText(result, { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+                        }
+                    }
                 }
                 assert.equal(errors.length, 0, errors.join('\n'));
                 await page.screenshot({ path: path.join(pictures, `${name}-${width}-${theme}.png`) });
                 if (name === 'conversation-load-failed') {
                     const reread = page.waitForResponse(reply => reply.request().method() === 'GET'
-                        && new URL(reply.url()).pathname === `/api/spaces/${spaceId}/threads/${thread.id}/messages`
+                        && new URL(reply.url()).pathname === `/api/spaces/${spaceId}/threads/${thread.id}/messages/page`
                         && reply.status() === 200);
                     // Enter on a wide window, Space on a phone: both keys take the one action.
                     await page.getByRole('button', { name: 'Try again', exact: true }).press(width === 360 ? 'Space' : 'Enter');
@@ -1247,6 +2662,12 @@ try {
                 if (name === 'conversation-picker' || name === 'conversation-quick-replies') {
                     await checkCardResponse(page, width, theme, name === 'conversation-picker');
                 }
+                if (name === 'conversation-reply') {
+                    await checkMessageReply(page, width, theme);
+                }
+                if (name === 'conversation-card-answer-quote') {
+                    await checkCardAnswerQuote(page, width);
+                }
                 if (name === 'conversation-form') {
                     await checkCardForm(page, width, theme);
                 }
@@ -1254,17 +2675,23 @@ try {
                     await checkCardDisplay(page, name, width, theme);
                 }
                 if (name === 'conversation-picker-answered-elsewhere') {
-                    const messagesPath = `/api/spaces/${spaceId}/threads/${thread.id}/messages`;
-                    const refreshed = page.waitForResponse(response => response.ok()
-                        && response.request().method() === 'GET' && new URL(response.url()).pathname === messagesPath);
-                    await page.getByRole('radio', { name: firstPickerChoice, exact: true }).press('Enter');
-                    await page.getByRole('button', { name: 'Send answer', exact: true }).press('Enter');
-                    await refreshed;
+                    const choice = page.getByRole('radio', { name: firstPickerChoice, exact: true });
+                    await focusWhenSettled(page, choice, firstPickerChoice);
+                    await page.keyboard.press('Enter');
+                    const send = page.getByRole('button', { name: 'Send answer', exact: true });
+                    await focusWhenSettled(page, send, 'Send answer');
+                    const posted = page.waitForRequest(request => request.method() === 'POST'
+                        && new URL(request.url()).pathname === `/api/spaces/${spaceId}/threads/${thread.id}/messages`);
+                    await page.keyboard.press('Enter');
+                    assert.deepEqual((await posted).postDataJSON().answer.choices, [0],
+                        'The answer names the first choice.');
                     await waitForShown(page, 'Answered on another device.');
                     await waitForShown(page, `You chose ${pickerCard.choices[1]}.`);
                 }
                 if (name === 'conversation') {
-                    await checkComposerBounds(page);
+                    await page.screenshot({ path: path.join(pictures, `finished-run-time-${width}-${theme}.png`) });
+                    await checkFinishedRunTime(page);
+                    await checkComposerBounds(page, width);
                     await checkPastedAndDroppedFiles(page, uploadedFiles, width, theme);
                     await checkStopBounds(page, width);
                 }
@@ -1272,6 +2699,7 @@ try {
                     await checkApprovalKeepsPosition(page, width, theme);
                 }
                 if (name === 'conversation') {
+                    await checkMediaDialog(page, width, theme);
                     const preview = page.getByRole('button', { name: 'Preview sample-preview.md', exact: true });
                     const closePreview = page.getByRole('button', { name: 'Close preview of sample-preview.md' });
                     const download = page.getByRole('link', { name: 'Download sample-preview.md' });
@@ -1333,16 +2761,18 @@ try {
                         await checkHtmlPreviewContainment(page, previewFrameRequests, revokedPreviewGrants, () => externalBeaconRequests);
                     }
                     await openBeside(page, 'Files');
-                    const panelPreview = page.getByRole('button', { name: 'Preview sample-panel.png', exact: true });
-                    const closePanel = page.getByRole('button', { name: 'Close preview of sample-panel.png' });
-                    const requestPath = `/api/spaces/${spaceId}/files/${panelFile.id}/native-preview`;
-                    // A file card can read the same preview path to draw its own picture. Let any such read settle
-                    // first, so the only preview request counted below is the one the toggle sends.
+                    const panel = page.getByRole('region', { name: 'Files exchanged with Sample bot', exact: true });
+                    await checkSingleInlinePicture(panel, panelFile);
+                    await checkPictureDialog(page, panel, panelFile);
+                    const panelPicturePath = `/api/spaces/${spaceId}/files/${panelFile.id}/native-preview`;
+                    assert.equal(previewRequestCount(panelPicturePath), 1, 'The Files panel reads its inline picture once.');
+
+                    const panelPreview = panel.getByRole('button', { name: `Preview ${oldPanelFile.name}`, exact: true });
+                    const closePanel = panel.getByRole('button', { name: `Close preview of ${oldPanelFile.name}`, exact: true });
+                    const requestPath = `/api/spaces/${spaceId}/files/${oldPanelFile.id}/native-preview`;
                     await panelPreview.waitFor({ state: 'attached', timeout: 10000 });
-                    await waitUntilSettled(requestPath);
                     for (const state of ['picture', 'picture-error']) {
                         panelPreviewBroken = state === 'picture-error';
-                        const shownBefore = await page.locator('[role="img"][aria-label="sample-panel.png"]').count();
                         const before = previewRequestCount(requestPath);
                         const answer = page.waitForResponse(reply => reply.request().method() === 'GET'
                             && new URL(reply.url()).pathname === requestPath);
@@ -1351,9 +2781,8 @@ try {
                         await answer;
                         // The preview shows its picture, or its decode failure, only once the answer is drawn.
                         if (state === 'picture') {
-                            await page.waitForFunction(
-                                ({ name, count }) => document.querySelectorAll(`[role="img"][aria-label="${name}"]`).length > count,
-                                { name: 'sample-panel.png', count: shownBefore }, { timeout: 10000 });
+                            await panel.getByRole('img', { name: oldPanelFile.name, exact: true })
+                                .waitFor({ state: 'attached', timeout: 10000 });
                         } else {
                             await waitForShown(page, 'Could not decode this picture. Download the file to keep it.');
                         }
@@ -1367,10 +2796,25 @@ try {
                     panelPreviewBroken = false;
                 }
                 if (name === 'bot-editor') {
+                    const more = page.getByRole('button', { name: 'More', exact: true });
+                    await more.dispatchEvent('click');
+                    const selectParent = page.getByRole('menuitem', { name: 'Select parent', exact: true });
+                    await selectParent.waitFor({ state: 'attached', timeout: 10000 });
+                    await selectParent.dispatchEvent('click');
+                    const parentDialog = page.getByRole('heading', { name: 'Select parent', exact: true });
+                    await parentDialog.waitFor({ state: 'attached', timeout: 10000 });
+                    const close = page.getByRole('button', { name: 'Close', exact: true });
+                    assert.equal(await close.count(), 1, 'The parent picker has one Close button.');
+                    await close.press('Enter');
+                    await parentDialog.waitFor({ state: 'detached', timeout: 10000 });
+                    await checkBotSectionState(page);
                     await checkLeavingWithEdits(page, address);
                 }
                 if (name === 'bot-editor-limits') {
                     await checkBotRequests(page, width, theme);
+                }
+                if (name === 'bot-editor-model-picker') {
+                    await checkBotEditorModelPicker(page, width, theme, pickerFixture);
                 }
                 if (name === 'bot-new') {
                     await checkLeavingNewBot(page, titleBefore, () => botCreates);
@@ -1387,7 +2831,13 @@ try {
                 process.stdout.write(`${name} ${width} ${theme}: passed\n`);
                 progress(`${name} ${width} ${theme}`);
                 if (heldRoute) {
-                    await heldRoute.fulfill({ status: 503, json: { title: 'Sample server is unavailable.', status: 503 } });
+                    if (name === 'rule-checks-loading') {
+                        await heldRoute.fulfill({
+                            json: { connection: null, judgedRules: 0, kinds: decisionKinds, judgedRulesAllowed: true },
+                        });
+                    } else {
+                        await heldRoute.fulfill({ status: 503, json: { title: 'Sample server is unavailable.', status: 503 } });
+                    }
                     heldRoute = null;
                 }
             }
@@ -1494,10 +2944,106 @@ try {
             const sideSource = page.getByRole('link', { name: /Sample side source,/ });
             await openByPointer(sideSource, 'side-chat-source');
             progress(`side chat source link by pointer ${width} ${theme}`);
-            current = 'conversation-status';
+            current = 'side-chat-actions';
+            const tap = async (target, offset) => {
+                await target.waitFor({ state: 'visible' });
+                let bounds = await target.boundingBox();
+                for (let tries = 0; tries < 20; tries++) {
+                    await page.waitForTimeout(120);
+                    const next = await target.boundingBox();
+                    const settled = bounds && next && bounds.x === next.x && bounds.y === next.y;
+                    bounds = next;
+                    if (settled) {
+                        break;
+                    }
+                }
+                assert(bounds, 'The control has pointer bounds.');
+                await page.mouse.click(bounds.x + (offset ?? bounds.width / 2), bounds.y + bounds.height / 2);
+            };
+            const botSettings = page.getByRole('button', { name: 'Open Sample bot settings', exact: true });
             await loadLinks();
-            await checkConversationStatus(page, width, theme);
-            progress(`conversation status and popups ${width} ${theme}`);
+            await tap(botSettings, 24);
+            await page.waitForURL(`${origin}/bots/${botId}`);
+            await page.getByRole('textbox', { name: 'Instructions', exact: true }).waitFor({ state: 'attached' });
+            await loadLinks();
+            await tap(botSettings, 68);
+            await page.waitForURL(`${origin}/bots/${botId}`);
+            await loadLinks('/side');
+            const captureSideChats = name => page.screenshot({ path: path.join(pictures, `${name}-${width}-${theme}.png`) });
+            await page.getByRole('button', { name: 'Loading side chats', exact: true }).waitFor({ state: 'visible' });
+            await captureSideChats('side-chats-loading');
+            finishSideChatRead();
+            const trySideChats = page.getByRole('button', { name: 'Try again', exact: true });
+            await trySideChats.waitFor({ state: 'visible' });
+            await captureSideChats('side-chats-error');
+            await tap(trySideChats);
+            const deleteRow = page.getByRole('button', { name: 'Delete Sample side chat', exact: true });
+            await tap(deleteRow);
+            const keepSideChat = page.getByRole('button', { name: 'Keep it', exact: true });
+            await keepSideChat.waitFor({ state: 'visible' });
+            await focusSettled(page);
+            // Use Uno's accessibility activation for popups, as in the main conversation menu checks.
+            await keepSideChat.dispatchEvent('click');
+            await keepSideChat.waitFor({ state: 'hidden' });
+            assert.equal(sideChatDeleted, false, 'Keeping the chat preserves it.');
+            await page.getByRole('link', { name: /Sample side chat/ }).click();
+            await page.waitForURL(`${origin}/talk/${botId}/side/${sideLinkThread.id}`);
+            const sideChat = page.getByRole('region', { name: 'Side chats with Sample bot', exact: true });
+            await sideChat.getByRole('textbox', { name: 'Message to Sample bot', exact: true }).waitFor({ state: 'visible' });
+            await focusSettled(page);
+            try {
+                await page.getByRole('button', { name: 'More side chat actions', exact: true }).dispatchEvent('click');
+                await page.getByRole('menuitem', { name: 'Save conversation as Markdown', exact: true }).waitFor({ state: 'visible' });
+                const deleteMenuItem = page.getByRole('menuitem', { name: 'Delete side chat', exact: true });
+                await deleteMenuItem.waitFor({ state: 'visible' });
+                await deleteMenuItem.dispatchEvent('click');
+                await keepSideChat.waitFor({ state: 'visible' });
+            } catch (error) {
+                await captureSideChats('side-chat-actions-failure');
+                throw error;
+            }
+            const deleteSideChat = page.getByRole('button', { name: 'Delete side chat', exact: true });
+            await deleteSideChat.waitFor({ state: 'visible' });
+            await captureSideChats('side-chat-delete');
+            await deleteSideChat.dispatchEvent('click');
+            await page.waitForURL(`${origin}/talk/${botId}/side`);
+            assert.equal(sideChatDeleted, true, 'Confirming the deletion removes the side chat.');
+            await deleteRow.waitFor({ state: 'hidden' });
+            const deletedNotice = page.getByLabel('Success Deleted Sample side chat.', { exact: true });
+            await deletedNotice.waitFor({ state: 'visible' });
+            await captureSideChats('side-chats-empty');
+            progress(`side chat actions ${width} ${theme}`);
+
+            current = 'side-chat-pages';
+            await loadLinks('/side');
+            const olderChats = page.getByRole('button', { name: 'Older side chats', exact: true });
+            await olderChats.waitFor({ state: 'visible' });
+            await captureSideChats('side-chats-compact');
+            await tap(olderChats);
+            await page.getByRole('button', { name: 'Loading older side chats', exact: true }).waitFor({ state: 'visible' });
+            finishOlderSideChatRead();
+            await page.getByRole('link', { name: /Sample older side chat/ }).waitFor({ state: 'visible' });
+            progress(`side chat pages ${width} ${theme}`);
+
+            current = 'memory-action-toast';
+            await loadLinks('/memory');
+            const removeNote = page.getByRole('button', { name: `Remove the note: ${sampleNote.text}`, exact: true });
+            await removeNote.waitFor({ state: 'visible' });
+            await removeNote.dispatchEvent('click');
+            const undoNote = page.getByRole('button', { name: `Undo removing the note: ${sampleNote.text}`, exact: true });
+            await undoNote.waitFor({ state: 'visible' });
+            const memoryHeading = page.getByRole('heading', { name: 'Memory', exact: true });
+            await memoryHeading.waitFor({ state: 'visible' });
+            await focusSettled(page);
+            const [undoBounds, memoryBounds] = await Promise.all([undoNote.boundingBox(), memoryHeading.boundingBox()]);
+            assert.ok(undoBounds && memoryBounds && undoBounds.y + undoBounds.height <= memoryBounds.y,
+                `Undo has its own space above the screen at ${width}px in ${theme}. Undo ${JSON.stringify(undoBounds)}, heading ${JSON.stringify(memoryBounds)}.`);
+            await captureSideChats('toast-undo');
+            await undoNote.dispatchEvent('click');
+            await removeNote.waitFor({ state: 'visible' });
+            await undoNote.waitFor({ state: 'detached' });
+            progress(`toast action ${width} ${theme}`);
+
             progress(`closing the ${width} ${theme} context`);
             await context.close();
         }
@@ -1511,6 +3057,119 @@ try {
 }
 
 // Browser Back and closing the tab both ask before unsaved edits are dropped, and neither asks once there are none.
+// A PNG of flat squares, two across, one for each colour: the sample animation sheet.
+function flatSheetPng(colours, cell) {
+    const across = 2;
+    const [width, height] = [across * cell, Math.ceil(colours.length / across) * cell];
+    const rows = Buffer.alloc(height * (1 + (width * 4)));
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const colour = colours[(Math.floor(y / cell) * across) + Math.floor(x / cell)];
+            rows.set([...colour, 255], (y * (1 + (width * 4))) + 1 + (x * 4));
+        }
+    }
+    const crcTable = Array.from({ length: 256 }, (_, n) => {
+        let c = n;
+        for (let k = 0; k < 8; k++) { c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; }
+        return c >>> 0;
+    });
+    const chunk = (type, data) => {
+        const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+        let crc = 0xffffffff;
+        for (const byte of body) { crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8); }
+        const [length, check] = [Buffer.alloc(4), Buffer.alloc(4)];
+        length.writeUInt32BE(data.length);
+        check.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+        return Buffer.concat([length, body, check]);
+    };
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(width, 0);
+    header.writeUInt32BE(height, 4);
+    header.set([8, 6, 0, 0, 0], 8);
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0)),
+    ]);
+}
+
+// The heads of the Look card's preview as the canvas draws them, in reading order: each is a disc of one of the sample
+// sheet's flat colours, and nothing else on the screen is. The boxes of the tree beside the canvas are not used, because
+// a box whose ancestor moved can be stale.
+async function lookHeads(page) {
+    const shot = (await page.screenshot()).toString('base64');
+    const reader = await page.context().newPage();
+    try {
+        await reader.setContent('<canvas id="c"></canvas>');
+        return await reader.evaluate(async ([base64, colours]) => {
+            const image = new Image();
+            await new Promise((resolve, reject) => {
+                image.onload = resolve;
+                image.onerror = () => reject(new Error('A screenshot could not be decoded.'));
+                image.src = `data:image/png;base64,${base64}`;
+            });
+            const canvas = document.getElementById('c');
+            [canvas.width, canvas.height] = [image.width, image.height];
+            const context = canvas.getContext('2d');
+            context.drawImage(image, 0, 0);
+            const pixels = context.getImageData(0, 0, image.width, image.height).data;
+            // Every eighth pixel is enough to find a disc 96 across. Points of one colour that touch are one head.
+            const step = 8;
+            const [across, down] = [Math.floor(image.width / step), Math.floor(image.height / step)];
+            const poseAt = (column, row) => {
+                const at = (((row * step) * image.width) + (column * step)) * 4;
+                return colours.findIndex(colour => colour.every((channel, index) => Math.abs(pixels[at + index] - channel) <= 12));
+            };
+            const seen = new Uint8Array(across * down);
+            const heads = [];
+            for (let row = 0; row < down; row++) {
+                for (let column = 0; column < across; column++) {
+                    const pose = poseAt(column, row);
+                    if (pose < 0 || seen[(row * across) + column]) { continue; }
+                    const open = [[column, row]];
+                    seen[(row * across) + column] = 1;
+                    let [sumX, sumY, count] = [0, 0, 0];
+                    while (open.length > 0) {
+                        const [x, y] = open.pop();
+                        sumX += x; sumY += y; count++;
+                        for (const [nextX, nextY] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+                            if (nextX >= 0 && nextY >= 0 && nextX < across && nextY < down
+                                && !seen[(nextY * across) + nextX] && poseAt(nextX, nextY) === pose) {
+                                seen[(nextY * across) + nextX] = 1;
+                                open.push([nextX, nextY]);
+                            }
+                        }
+                    }
+                    if (count >= 40) {
+                        heads.push({ pose, x: Math.round(sumX / count * step), y: Math.round(sumY / count * step) });
+                    }
+                }
+            }
+            // Heads in one row of the card stand within half a head of each other.
+            return heads.sort((one, other) => Math.abs(one.y - other.y) > 48 ? one.y - other.y : one.x - other.x);
+        }, [shot, sheetColours]);
+    } finally {
+        await reader.close();
+    }
+}
+
+// The colour of one pixel of the canvas.
+async function colourAt(page, x, y) {
+    const dot = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+    // One pixel of an 8 bit PNG: its data is a filter byte and then the pixel, and with no pixel beside it every
+    // filter leaves the pixel as it is.
+    let [at, data] = [8, []];
+    while (at < dot.length) {
+        const length = dot.readUInt32BE(at);
+        if (dot.toString('ascii', at + 4, at + 8) === 'IDAT') { data.push(dot.subarray(at + 8, at + 8 + length)); }
+        at += 12 + length;
+    }
+    return [...zlib.inflateSync(Buffer.concat(data)).subarray(1, 4)];
+}
+
+function nearColour(one, other) {
+    return one.every((channel, index) => Math.abs(channel - other[index]) <= 12);
+}
+
 // The accessible box of each composer button must stand where the button is drawn. The semantic tree and the canvas are
 // separate, so the check asks the canvas where the button is drawn: focusing a button draws its focus ring, and the
 // pixels that change between another, far away control being focused and the button being focused are the ring, found
@@ -1632,7 +3291,17 @@ async function composerRingCheck(page) {
     return { settled, close: () => reader.close() };
 }
 
-async function checkComposerBounds(page) {
+// A finished run takes no row above the composer. Its time is in the bar under it, said in words to a screen reader.
+async function checkFinishedRunTime(page) {
+    const took = page.locator('[xamlautomationid="ConversationRunTime"]');
+    await took.and(page.locator('[aria-label="completed, took 9 seconds"]')).waitFor({ state: 'attached', timeout: 10000 });
+    const box = await took.boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, 'The run time is drawn in the bar.');
+    assert.equal(await page.locator('[xamlautomationid="LiveStrip"]').isVisible(), false,
+        'A finished run leaves no strip above the composer.');
+}
+
+async function checkComposerBounds(page, width) {
     const field = page.getByRole('textbox', { name: 'Message to Sample bot', exact: true });
     const buttons = ['More options', 'Send'];
     const { settled, close } = await composerRingCheck(page);
@@ -1650,6 +3319,22 @@ async function checkComposerBounds(page) {
         await settled('field three lines tall', buttons);
 
         const before = await field.boundingBox();
+        if (width === 360) {
+            const [moreBounds, sendBounds] = await Promise.all([
+                more.boundingBox(), page.getByRole('button', { name: 'Send', exact: true }).boundingBox(),
+            ]);
+            assert.ok(before && moreBounds && sendBounds, 'The phone composer field and buttons are drawn.');
+            const spaceBefore = before.x - (moreBounds.x + moreBounds.width);
+            const spaceAfter = sendBounds.x - (before.x + before.width);
+            assert.ok(spaceBefore >= -1 && spaceAfter >= -1
+                && before.width >= (before.width + spaceBefore + spaceAfter) * 0.9,
+                'The phone composer gives the text field the available width between its buttons.');
+            const moreBottom = moreBounds.y + moreBounds.height;
+            const sendBottom = sendBounds.y + sendBounds.height;
+            assert.ok(Math.abs(moreBottom - sendBottom) < 2
+                && moreBottom > before.y && moreBounds.y < before.y + before.height,
+                'The phone composer keeps its buttons alongside the multiline field.');
+        }
         await more.press('Enter');
         await attach.waitFor({ state: 'visible', timeout: 5000 });
         assert.deepEqual(await field.boundingBox(), before, 'Opening the plus menu keeps the multiline field in place.');
@@ -1671,7 +3356,7 @@ async function checkComposerBounds(page) {
 async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
     const field = page.getByRole('textbox', { name: 'Message to Sample bot', exact: true });
     const dropLine = page.getByText('Drop the files to attach them.', { exact: true });
-    const pasteFailed = page.getByText('What was pasted could not be attached.');
+    const pasteFailed = page.getByLabel('Error What was pasted could not be attached.', { exact: true });
     // A complete PNG (signature, header, pixels, end), so what is uploaded can be checked byte for byte.
     const png = [...Buffer.from(samplePng, 'base64')];
     // A file copied from storage carries the time it was last changed; a picture the browser made for the paste, now.
@@ -1705,7 +3390,7 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
         }
         assert.equal(uploadedFiles.length, count, message);
     };
-    const held = () => page.evaluate(() => globalThis.droverhandPaste.held());
+    const held = () => page.evaluate(() => globalThis.droverPaste.held());
     // The platform reads a drag from the document's drag events by where the pointer is, so the events carry the point.
     const holdOver = (files, text) => page.evaluate(({ files, text }) => {
         // A drop made by script has no file-system handle behind its item; the platform then reads the file itself.
@@ -1720,12 +3405,12 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
         }
         const point = { clientX: Math.round(innerWidth * 0.6), clientY: Math.round(innerHeight * 0.25) };
         const target = document.elementFromPoint(point.clientX, point.clientY) ?? document.body;
-        globalThis.droverhandCheckDrag = { dataTransfer, point, target };
+        globalThis.droverCheckDrag = { dataTransfer, point, target };
     }, { files, text });
     // The platform ignores a dragleave while the pointer is still over the window, so leaving carries a point at its
     // edge, as a person's drag out of the window does.
     const dragEvent = type => page.evaluate(type => {
-        const { dataTransfer, point, target } = globalThis.droverhandCheckDrag;
+        const { dataTransfer, point, target } = globalThis.droverCheckDrag;
         const at = type === 'dragleave' ? { clientX: 0, clientY: 0 } : point;
         const destination = target.isConnected ? target : document.body;
         destination.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true, ...at }));
@@ -1775,18 +3460,23 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
             calls++;
             return calls === 2 ? Promise.reject(new Error('Sample read failure')) : reading.call(this);
         };
-        globalThis.droverhandCheckRead = () => { Blob.prototype.arrayBuffer = reading; };
+        globalThis.droverCheckRead = () => { Blob.prototype.arrayBuffer = reading; };
     });
     await field.focus();
     assert.equal(await paste([
         { name: 'first.png', bytes: png, lastModified: longAgo },
         { name: 'second.png', bytes: png, lastModified: longAgo },
     ]), true);
-    await pasteFailed.first().waitFor({ state: 'attached', timeout: 10000 });
-    await page.evaluate(() => globalThis.droverhandCheckRead());
+    await pasteFailed.waitFor({ state: 'visible', timeout: 10000 });
+    await page.evaluate(() => globalThis.droverCheckRead());
     assert.equal(await held(), 0, 'A paste that failed holds no bytes.');
-    await page.getByRole('button', { name: 'Dismiss', exact: true }).first().dispatchEvent('click');
-    await pasteFailed.first().waitFor({ state: 'detached', timeout: 5000 });
+    const [toastBounds, fieldBounds] = await Promise.all([pasteFailed.boundingBox(), field.boundingBox()]);
+    assert.ok(toastBounds && fieldBounds && toastBounds.y < 100 && toastBounds.y + toastBounds.height < fieldBounds.y,
+        'The error appears at the top, clear of the composer.');
+    assert.equal(await field.evaluate(node => document.activeElement === node), true, 'The error leaves focus in the composer.');
+    assert.equal(await page.getByRole('button', { name: /^Dismiss:/ }).count(), 0, 'Routine errors need no dismissal.');
+    await page.screenshot({ path: path.join(pictures, `toast-error-${width}-${theme}.png`) });
+    await pasteFailed.waitFor({ state: 'detached', timeout: 8000 });
     assert.equal(uploadedFiles.length, 2, 'Nothing of a paste that failed is uploaded.');
 
     // The drop line goes away after a drop and after a drag leaves the conversation.
@@ -1818,11 +3508,11 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
     await holdOver([{ name: 'cancelled.png', bytes: png }]);
     await dragUntilShown('Files held over the message list before a cancelled drag show the drop line.');
     await page.evaluate(() => {
-        const { dataTransfer, point, target } = globalThis.droverhandCheckDrag;
+        const { dataTransfer, point, target } = globalThis.droverCheckDrag;
         const destination = target.isConnected ? target : document.body;
         destination.dispatchEvent(new DragEvent('dragleave', { dataTransfer, bubbles: true, cancelable: true, ...point }));
     });
-    const dragPoint = await page.evaluate(() => globalThis.droverhandCheckDrag.point);
+    const dragPoint = await page.evaluate(() => globalThis.droverCheckDrag.point);
     await page.mouse.move(dragPoint.clientX, dragPoint.clientY);
     await page.mouse.move(dragPoint.clientX + 8, dragPoint.clientY + 8);
     await waitDropLineGone('A cancelled drag left the drop line on screen');
@@ -1831,18 +3521,22 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
         requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
     // One real mouse click opening the preview is the smallest proof that message list hit-testing came back.
-    const previewRetry = page.getByRole('button', { name: 'Preview sample-retry.png', exact: true });
-    const closeRetry = page.getByRole('button', { name: 'Close preview of sample-retry.png', exact: true });
-    const previewBox = await previewRetry.boundingBox({ timeout: 5000 });
-    assert.ok(previewBox, 'Preview sample-retry.png has an accessible box in the message list.');
+    const preview = page.getByRole('button', { name: `Preview ${oldPanelFile.name}`, exact: true });
+    const closePreview = page.getByRole('button', { name: `Close preview of ${oldPanelFile.name}`, exact: true });
+    // Attachments and the phone toolbar can leave this older message behind the composer.
+    const messageBottom = await preview.evaluate(button =>
+        button.closest('.uno-semantic-scroll-port')?.getBoundingClientRect().bottom);
+    assert.ok(messageBottom, 'The preview belongs to a scrollable message list.');
+    const previewBox = await showOnCanvas(page, preview, page.viewportSize().height - messageBottom + 24);
+    assert.ok(previewBox.y + previewBox.height <= messageBottom, 'The preview is above the composer.');
     await page.mouse.click(previewBox.x + previewBox.width / 2, previewBox.y + previewBox.height / 2);
-    await closeRetry.waitFor({ state: 'attached', timeout: 5000 }).catch(cause => {
+    await closePreview.waitFor({ state: 'attached', timeout: 5000 }).catch(cause => {
         throw new Error('The message list did not open a file preview by mouse click after a cancelled drag.', { cause });
     });
     // Close by keyboard, as the other preview checks do, so a canvas click on the expanded card is not needed.
-    await closeRetry.press('Space');
-    await closeRetry.waitFor({ state: 'detached', timeout: 5000 });
-    await previewRetry.waitFor({ state: 'attached', timeout: 5000 });
+    await closePreview.press('Space');
+    await closePreview.waitFor({ state: 'detached', timeout: 5000 });
+    await preview.waitFor({ state: 'attached', timeout: 5000 });
 
     const more = page.getByRole('button', { name: 'More options', exact: true });
     const moreBox = await more.boundingBox({ timeout: 5000 });
@@ -1862,12 +3556,12 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
     await page.waitForFunction(() => {
         const now = performance.now();
         if (document.activeElement?.getAttribute('aria-label') !== 'Message to Sample bot') {
-            window.droverhandFieldFocusSince = undefined;
+            window.droverFieldFocusSince = undefined;
             return false;
         }
 
-        window.droverhandFieldFocusSince ??= now;
-        return now - window.droverhandFieldFocusSince >= 300;
+        window.droverFieldFocusSince ??= now;
+        return now - window.droverFieldFocusSince >= 300;
     }, null, { polling: 50, timeout: 5000 }).catch(async cause => {
         const focused = await page.evaluate(() =>
             document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName);
@@ -1895,7 +3589,8 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
     assert.equal(await paste(Array.from({ length: 150 }, (_, index) => ({
         name: `many ${index + 1}.png`, bytes: png, lastModified: longAgo,
     }))), true);
-    await page.getByText('Only the first 100 files were taken.').first().waitFor({ state: 'attached', timeout: 10000 });
+    const uploadWarning = page.getByLabel('Warning Only the first 100 files were taken.', { exact: true });
+    await uploadWarning.waitFor({ state: 'attached', timeout: 10000 });
     const remove = page.getByRole('button', { name: /^Remove / });
     await remove.nth(102).waitFor({ state: 'attached', timeout: 10000 });
     assert.equal(await remove.count(), 103, 'The hundred files taken stand beside the three attached before.');
@@ -1903,9 +3598,7 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
     while (await remove.count() > 0) {
         await remove.first().dispatchEvent('click');
     }
-    // A warning stays until it is dismissed, and it would stand over the buttons the next check measures.
-    await page.getByRole('button', { name: 'Dismiss', exact: true }).first().dispatchEvent('click');
-    await page.getByText('Only the first 100 files were taken.').first().waitFor({ state: 'detached', timeout: 5000 });
+    await uploadWarning.waitFor({ state: 'detached', timeout: 8000 });
 
     // The paste belongs to the field it was made in: the cursor leaves while the file is read, and it still arrives.
     // It comes last, since the cursor is not brought back to the field after it.
@@ -1917,7 +3610,7 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
             await gate;
             return reading.call(this);
         };
-        globalThis.droverhandCheckRead = () => {
+        globalThis.droverCheckRead = () => {
             Blob.prototype.arrayBuffer = reading;
             open();
         };
@@ -1926,7 +3619,7 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
     await field.focus();
     assert.equal(await paste([{ name: 'held.png', bytes: png, lastModified: longAgo }]), true);
     await page.keyboard.press('Tab');
-    await page.evaluate(() => globalThis.droverhandCheckRead());
+    await page.evaluate(() => globalThis.droverCheckRead());
     await uploadsAre(before + 1, 'A paste read after the cursor left its field still goes to that conversation.');
     assert.equal(uploadedFiles[before].name, 'held.png');
     const heldChip = page.getByRole('button', { name: 'Remove held.png', exact: true });
@@ -1953,6 +3646,12 @@ async function checkStopBounds(page, width) {
         await page.getByRole('button', { name: 'Send', exact: true }).dispatchEvent('click');
         await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
         await settled(`a run in progress at ${width} px`, ['Stop', 'More options']);
+
+        const live = page.locator('[xamlautomationid="LiveStrip"]');
+        await live.and(page.locator('[aria-label^="Thinking"]')).waitFor({ state: 'attached', timeout: 10000 });
+        const bar = page.locator('[xamlautomationid="ConversationStatus"]');
+        await bar.waitFor({ state: 'attached', timeout: 10000 });
+        assert.doesNotMatch(await bar.innerText(), /thinking/i, 'The live strip owns the state when its ticker is on.');
     } finally {
         await close();
     }
@@ -1962,34 +3661,65 @@ async function checkQuietRoutine(page, width, theme) {
     await page.goto(`${origin}/bots/${botId}`);
     await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
     const routines = page.getByRole('button', { name: 'Routines, 1 routine', exact: true });
-    await clickOnCanvas(page, routines);
-    await page.getByText('and finished quietly', { exact: false }).waitFor({ state: 'visible', timeout: 8000 });
+    // Clear of the phone's tab bar, which a click near the bottom edge would land on instead.
+    const header = await showOnCanvas(page, routines, 120);
+    await page.mouse.click(header.x + header.width / 2, header.y + header.height / 2);
+    // The header can still sit low in the window, so the routine it opens is scrolled onto the canvas.
+    const result = page.getByText('and finished quietly', { exact: false });
+    for (let index = 0; index < 6 && !await result.isVisible(); index++) {
+        await page.mouse.move(width / 2, 700);
+        await page.mouse.wheel(0, 250);
+        await page.waitForTimeout(400);
+    }
+    await result.waitFor({ state: 'visible', timeout: 8000 });
     await page.mouse.move(width / 2, 700);
     await page.mouse.wheel(0, 325);
     await page.waitForTimeout(450);
     await page.screenshot({ path: path.join(pictures, `quiet-routine-result-${width}-${theme}.png`) });
     await page.getByRole('button', { name: 'Change', exact: true }).dispatchEvent('click');
-    await page.getByRole('group', { name: 'Change routine', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
+    const editor = page.getByRole('group', { name: 'Change routine', exact: true });
+    await editor.waitFor({ state: 'attached', timeout: 5000 });
     const where = page.getByRole('combobox', { name: 'Where it answers', exact: true });
     await page.mouse.move(width / 2, 700);
     await page.mouse.wheel(0, 550);
     await page.waitForTimeout(400);
-    await clickOnCanvas(page, where);
-    await page.waitForTimeout(350);
+    await focusWhenSettled(page, where, 'Where it answers');
+    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: 'The main conversation', exact: true }).waitFor({ state: 'attached' });
+    const quiet = page.getByRole('option', { name: 'Only when needed', exact: true });
+    await quiet.waitFor({ state: 'attached' });
+    await focusSettled(page);
     await page.screenshot({ path: path.join(pictures, `quiet-routine-options-${width}-${theme}.png`) });
-    const box = await where.boundingBox();
-    await page.mouse.click(box.x + 28, box.y + box.height / 2 + 70);
-    const hint = page.getByText('Say what to report in the prompt.', { exact: false });
+    await page.keyboard.press('End');
+    await quiet.press('Enter');
+    const hint = page.getByText('Tell the bot what to report.', { exact: false });
     await hint.waitFor({ state: 'visible', timeout: 8000 });
     assert((await hint.boundingBox()).width <= width);
     await page.screenshot({ path: path.join(pictures, `quiet-routine-editor-${width}-${theme}.png`) });
-    const timezone = page.getByRole('combobox', { name: 'Time zone', exact: true });
-    assert.equal(await page.getByRole('textbox', { name: 'Time zone', exact: true }).count(), 0);
-    const timezoneBox = await clickOnCanvas(page, timezone);
+    // The time is two choices and the zone a button that opens a sheet with a search.
+    const hour = page.getByRole('combobox', { name: 'Hour', exact: true });
+    await hour.waitFor({ state: 'attached', timeout: 5000 });
+    assert.equal(await page.getByRole('textbox', { name: 'Time zone', exact: true }).count(), 0, 'the zone is chosen, not typed, while the list loads');
+    await page.screenshot({ path: path.join(pictures, `routine-time-${width}-${theme}.png`) });
+    const zone = page.getByRole('button', { name: /^Time zone, /u });
+    await clickOnCanvas(page, zone);
+    const search = page.getByRole('textbox', { name: 'Search time zones', exact: true });
+    await search.waitFor({ state: 'attached', timeout: 5000 });
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(pictures, `routine-time-zones-${width}-${theme}.png`) });
-    await page.mouse.click(timezoneBox.x + 28, timezoneBox.y + timezoneBox.height / 2 + 35);
-    await page.getByText('Abidjan time', { exact: false }).first().waitFor({ state: 'attached', timeout: 5000 });
+    await search.focus();
+    await page.keyboard.type('abid');
+    const abidjan = shown(page, 'Africa/Abidjan, UTC');
+    await abidjan.waitFor({ state: 'attached', timeout: 5000 });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(pictures, `routine-time-zones-search-${width}-${theme}.png`) });
+    // From the search box the first row is a Tab away, and Enter chooses it.
+    await page.keyboard.press('Tab');
+    await focusSettled(page);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(pictures, `routine-time-zone-chosen-${width}-${theme}.png`) });
+    await page.getByRole('button', { name: 'Time zone, Africa/Abidjan, UTC', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
     const [reply] = await Promise.all([
         page.waitForResponse(response => response.request().method() === 'PUT' && /\/schedules\//.test(response.url())),
         page.getByRole('button', { name: 'Save routine', exact: true }).dispatchEvent('click'),
@@ -1998,14 +3728,41 @@ async function checkQuietRoutine(page, width, theme) {
     const { threadMode, timeZone } = reply.request().postDataJSON();
     assert.equal(threadMode, 'only_when_needed');
     assert.equal(timeZone, 'Africa/Abidjan');
+    await editor.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Add a routine');
+}
+
+// The zone list and the time check both fail: the zone is typed, the form says so, and a change of time says it could not be checked.
+async function checkRoutineFallback(page, width, theme, setScene) {
+    setScene('routine-zones-failed');
+    await page.goto(`${origin}/bots/${botId}?section=routines`);
+    await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
+    await clickOnCanvas(page, page.getByRole('button', { name: 'Add a routine', exact: true }));
+    const typed = page.getByRole('textbox', { name: 'Time zone', exact: true });
+    await showOnCanvas(page, typed);
+    await shown(page, 'DroverHand could not load the list of time zones. Type a zone name.').waitFor({ state: 'attached', timeout: 10000 });
+    await page.screenshot({ path: path.join(pictures, `routine-zones-failed-${width}-${theme}.png`) });
+    const hour = page.getByRole('combobox', { name: 'Hour', exact: true });
+    await focusWhenSettled(page, hour, 'Hour');
+    await page.keyboard.press('Enter');
+    const ten = page.getByRole('option', { name: '10', exact: true });
+    await ten.waitFor({ state: 'attached' });
+    await focusSettled(page);
+    await page.keyboard.press('ArrowDown');
+    await ten.press('Enter');
+    const failure = page.locator('[id^="uno-semantics-"][aria-label^="DroverHand could not check this time."], [id^="uno-semantics-"][data-uno-standalone-text="true"]:text-matches("^DroverHand could not check this time\\.")').first();
+    await showOnCanvas(page, failure);
+    await page.screenshot({ path: path.join(pictures, `routine-check-failed-${width}-${theme}.png`) });
+    setScene('quiet-routine');
 }
 
 async function checkDailyReview(page, width, theme) {
+    await focusSettled(page);
     const add = page.getByRole('button', { name: 'Add a daily review', exact: true });
     await clickOnCanvas(page, add);
     const form = page.getByRole('group', { name: 'New daily review', exact: true });
     await form.waitFor({ state: 'attached' });
-    const description = form.getByText('Reviews your recent private conversation.', { exact: false });
+    const description = form.getByText('Checks your recent private chat for suggestions.', { exact: false });
     await showOnCanvas(page, description);
     assert.equal(await form.getByRole('combobox', { name: 'Where it answers', exact: true }).count(), 0);
     await page.screenshot({ path: path.join(pictures, `daily-review-editor-${width}-${theme}.png`) });
@@ -2028,31 +3785,77 @@ async function clickOnCanvas(page, element) {
     return box;
 }
 
-async function showOnCanvas(page, element) {
+async function checkBotSectionState(page) {
+    const name = /^Model(?:,|$)/;
+    const cdp = await page.context().newCDPSession(page);
+    const checkExpanded = async expected => {
+        const button = page.getByRole('button', { name, expanded: expected });
+        await button.waitFor({ state: 'attached' });
+        const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+        const header = nodes.find(node => node.role?.value === 'button' && name.test(node.name?.value));
+        const expanded = header?.properties?.find(property => property.name === 'expanded');
+        assert.equal(expanded?.value.value, expected, 'Chromium exposes the disclosure state to assistive technology.');
+        return button;
+    };
+    await clickOnCanvas(page, await checkExpanded(false));
+    const expanded = await checkExpanded(true);
+    await expanded.press('Enter');
+    await checkExpanded(false);
+    await cdp.detach();
+}
+
+async function showOnCanvas(page, element, bottomInset = 40) {
     await element.waitFor({ state: 'attached', timeout: 12000 });
     const viewport = page.viewportSize();
     for (let index = 0; index < 12; index++) {
         const box = await element.boundingBox();
+        if (!box) {
+            await page.waitForTimeout(400);
+            continue;
+        }
+
         const x = box.x + box.width / 2;
         const y = box.y + box.height / 2;
-        if (x >= 0 && x <= viewport.width && y >= 48 && y <= viewport.height - 40) {
+        if (x >= 0 && x <= viewport.width && y >= 48 && y <= viewport.height - bottomInset) {
             return box;
         }
         await page.mouse.move(Math.max(5, Math.min(viewport.width - 5, x)), viewport.height / 2);
-        await page.mouse.wheel(0, y > viewport.height - 40 ? 250 : -250);
+        await page.mouse.wheel(0, y > viewport.height - bottomInset ? 250 : -250);
         await page.waitForTimeout(400);
     }
     throw new Error('Control did not scroll into view');
+}
+
+async function checkBotSectionKeepsPosition(page, title, summary, body) {
+    await page.goto(`${origin}/bots/${botId}`);
+    await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
+    const closed = page.getByRole('button', { name: summary, exact: true });
+    const before = await showOnCanvas(page, closed, page.viewportSize().height / 3);
+    const offset = await closed.evaluate(button => button.closest('.uno-semantic-scroll-port')?.scrollTop);
+    assert.ok(offset > 0, `${title} was reached by scrolling the bot editor.`);
+    await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+    await body.waitFor({ state: 'visible', timeout: 10000 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+    const after = await page.getByRole('button', { name: title, exact: true }).boundingBox();
+    assert.ok(after && Math.abs(after.y - before.y) <= 4,
+        `${title}'s header moved from ${before.y}px to ${after?.y}px on first expansion.`);
 }
 
 async function checkBotRequests(page, width, theme) {
     const accepts = page.getByLabel('Accept requests from other bots', { exact: true });
     await accepts.press('Space');
     const save = page.getByRole('button', { name: 'Save changes', exact: true });
-    await page.waitForFunction(() => {
-        const button = document.querySelector('[aria-label="Save changes"]');
-        return button && !button.disabled && button.getAttribute('aria-disabled') !== 'true';
-    });
+    const enabledAt = Date.now() + 15000;
+    let enabled = false;
+    while (Date.now() < enabledAt) {
+        if (await save.isEnabled()) {
+            enabled = true;
+            break;
+        }
+        await page.waitForTimeout(100);
+    }
+    assert(enabled, `The accept requests change did not make the bot editor dirty (checked: ${await accepts.getAttribute('aria-checked')}). ${errors.join('\n')}`);
     const [reply] = await Promise.all([
         page.waitForResponse(response => response.request().method() === 'PUT'
             && new URL(response.url()).pathname === `/api/spaces/${spaceId}/bots/${botId}/definition`),
@@ -2099,7 +3902,7 @@ async function checkLeavingWithEdits(page, address) {
         }
         await page.waitForTimeout(100);
     }
-    assert(enabled, 'The edit did not make the bot editor dirty.');
+    assert(enabled, `The edit did not make the bot editor dirty. ${errors.join('\n')}`);
 
     await page.goBack();
     await leavePrompt.waitFor({ state: 'attached', timeout: 15000 });
@@ -2163,7 +3966,7 @@ async function checkFieldHints(page, name) {
         assert.equal(await field.getAttribute('autocomplete'), autofill, `${name}: ${label} is not named ${autofill}`);
     }
     if (name === 'account') {
-        // FieldLimits.DisplayName in src/DroverHand.Contracts/FieldLimits.cs.
+        // FieldLimits.DisplayName in src/Drover.Contracts/FieldLimits.cs.
         const limit = 200;
         const field = page.getByLabel('Your name', { exact: true });
         const words = await page.evaluate(() => document.body.innerText);
@@ -2181,12 +3984,27 @@ async function checkFieldHints(page, name) {
 async function focusSettled(page) {
     await page.waitForFunction(() => {
         const now = performance.now();
-        if (window.droverhandFocus?.element !== document.activeElement) {
-            window.droverhandFocus = { element: document.activeElement, since: now };
+        if (window.droverFocus?.element !== document.activeElement) {
+            window.droverFocus = { element: document.activeElement, since: now };
         }
 
-        return now - window.droverhandFocus.since >= 300;
+        return now - window.droverFocus.since >= 300;
     }, null, { polling: 50 });
+}
+
+// Focus lands a frame or two after a screen opens, and the list can move it again. A person acts once focus settles,
+// so a check does too: only the exact control that owns keyboard focus receives the key.
+async function focusWhenSettled(page, target, what) {
+    const deadline = Date.now() + 10000;
+    while (true) {
+        await target.focus();
+        await focusSettled(page);
+        if (await target.evaluate(element => element === document.activeElement)) {
+            return;
+        }
+
+        assert(Date.now() < deadline, `${what} did not keep keyboard focus.`);
+    }
 }
 
 async function openBeside(page, name) {
@@ -2318,7 +4136,7 @@ async function checkHtmlPreviewContainment(page, previewFrameRequests, revokedPr
             scriptRan: Boolean(window.__ran),
             parentAccess: check(() => window.parent.document.title),
             cookieAccess: check(() => document.cookie),
-            storageAccess: check(() => window.localStorage.getItem('droverhand.theme')),
+            storageAccess: check(() => window.localStorage.getItem('drover.theme')),
         };
     });
     assert.deepEqual(probe, {
@@ -2363,6 +4181,80 @@ function shown(page, words) {
     return page.locator(`${named}, ${drawn}`);
 }
 
+async function checkRuleChecks(page, width, theme, finishTest) {
+    const capture = name => page.screenshot({ path: path.join(pictures, `rule-checks-${name}-${width}-${theme}.png`) });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const connect = button('Connect a decision model');
+    const provider = page.getByRole('combobox', { name: 'Provider', exact: true });
+    const key = page.getByLabel('API key', { exact: true });
+    const model = page.getByRole('textbox', { name: 'Model', exact: true });
+    const payload = randomUUID();
+    const decisionUpdate = () => page.waitForRequest(
+        sent => sent.method() === 'PUT' && new URL(sent.url()).pathname.endsWith('/decision-model'));
+
+    await page.getByRole('heading', { name: 'Rule checks', exact: true }).waitFor({ state: 'attached' });
+    await connect.waitFor({ state: 'attached' });
+    await capture('empty');
+    await connect.press('Enter');
+    await provider.waitFor({ state: 'attached' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Provider');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'API key');
+    assert.equal(await model.inputValue(), 'jev-latest');
+    assert.equal(await page.getByLabel('Account ID', { exact: true }).count(), 0);
+    await capture('form');
+    const formFits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    assert(formFits, 'Rule checks must not add horizontal overflow');
+    for (const control of [provider, key, model, button('Test')]) {
+        const bounds = await control.boundingBox();
+        assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1,
+            'Decision model form controls must fit in the window');
+    }
+    await focusSettled(page);
+    await key.fill(payload);
+    assert(await key.inputValue() === payload, 'The key field must keep the pasted value');
+    const request = decisionUpdate();
+    await key.press('Enter');
+    const { apiKey, ...connectionDraft } = (await request).postDataJSON();
+    assert(apiKey === payload, 'Test must send the key typed into the decision model form');
+    assert.deepEqual(connectionDraft, {
+        kind: 'typesafe', address: null, account: null, model: 'jev-latest', inputPricePerMillion: null,
+    });
+    await waitForShown(page, 'Testing the decision model.');
+    await capture('testing');
+    finishTest();
+    await waitForShown(page, 'The sample provider refused the key. Check the key and try again.');
+    assert.equal(await key.inputValue(), payload);
+    await capture('failed');
+
+    const retry = decisionUpdate();
+    await key.press('Enter');
+    assert((await retry).postDataJSON().apiKey === payload, 'Keyboard submit must send the retained key');
+    await waitForShown(page, 'Connected. Answered in 37 ms.');
+    await provider.waitFor({ state: 'detached' });
+    await capture('connected');
+    await button('Replace key').press('Enter');
+    const newKey = page.getByLabel('New key', { exact: true });
+    assert.equal(await newKey.inputValue(), '');
+    await capture('replace-key');
+    await page.keyboard.press('Escape');
+    await newKey.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Replace key');
+
+    await button('Disconnect').press('Enter');
+    await waitForShown(page, '2 rules will stop being checked.');
+    await capture('disconnect');
+    await button('Keep connection').press('Enter');
+    // The connected line stays on the page under the dialog. Wait until the dialog's words are gone before
+    // pressing Disconnect again, or that press confirms the dialog that is still open.
+    await shown(page, '2 rules will stop being checked.').waitFor({ state: 'detached', timeout: 10000 });
+    await waitForShown(page, 'TypeSafe · jev-latest · key stored · Connected');
+    await button('Disconnect').press('Enter');
+    await waitForShown(page, '2 rules will stop being checked.');
+    await button('Disconnect').last().press('Enter');
+    await connect.waitFor({ state: 'attached' });
+}
+
 async function waitForShown(page, words) {
     await shown(page, words).waitFor({ state: 'attached', timeout: 10000 });
 }
@@ -2371,13 +4263,52 @@ async function waitForPreviewLoaded(page) {
     await shown(page, 'Loading preview.').waitFor({ state: 'detached', timeout: 10000 });
 }
 
-// Waits until no request to this path is still open, so a later count starts from a quiet page.
-async function waitUntilSettled(requestPath) {
-    const deadline = Date.now() + 10000;
-    while ([...unsettledRequests].some(request => new URL(request.url()).pathname === requestPath)) {
-        assert(Date.now() < deadline, `A request to ${requestPath} is still open after 10 s.`);
-        await new Promise(resolve => setTimeout(resolve, 50));
-    }
+async function checkMediaDialog(page, width, theme) {
+    const address = page.url();
+    const play = page.getByRole('button', { name: `Play ${sampleAudio.name}`, exact: true });
+    await play.waitFor({ state: 'attached' });
+    await play.press('Enter');
+    const player = page.locator(`audio[aria-label="Player for ${sampleAudio.name}"]`);
+    await player.waitFor({ state: 'visible' });
+    await page.waitForFunction(name => {
+        const audio = document.querySelector(`audio[aria-label="Player for ${name}"]`);
+        return audio?.readyState >= HTMLMediaElement.HAVE_METADATA && audio.duration > 0;
+    }, sampleAudio.name);
+    assert.equal(await player.evaluate(audio => audio.paused), true, 'Playback waits for the person to press Play.');
+    await player.evaluate(audio => audio.play());
+    await page.waitForFunction(name =>
+        document.querySelector(`audio[aria-label="Player for ${name}"]`).currentTime > 0, sampleAudio.name);
+    assert.equal(page.url(), address);
+    const saved = page.waitForEvent('download');
+    await page.getByRole('button', { name: `Download ${sampleAudio.name}`, exact: true }).press('Enter');
+    const download = await saved;
+    assert.equal(download.suggestedFilename(), sampleAudio.name);
+    assert.deepEqual(await fs.readFile(await download.path()), sampleAudioBytes);
+    await page.screenshot({ path: path.join(pictures, `media-player-${width}-${theme}.png`) });
+    await page.keyboard.press('Escape');
+    await player.waitFor({ state: 'detached' });
+    assert.equal(page.url(), address);
+}
+
+async function checkPictureDialog(page, surface, file) {
+    const address = page.url();
+    const opener = surface.getByRole('button', { name: `View ${file.name}`, exact: true });
+    // Use the button coordinates. Uno's canvas receives the pointer event above its semantic button.
+    await opener.click({ force: true });
+    const download = page.getByRole('button', { name: `Download ${file.name}`, exact: true });
+    await download.waitFor({ state: 'attached' });
+    await page.keyboard.press('Escape');
+    await download.waitFor({ state: 'detached' });
+    assert.equal(page.url(), address);
+}
+
+async function checkSingleInlinePicture(surface, file) {
+    const image = surface.getByRole('img', { name: file.name, exact: true });
+    await image.waitFor({ state: 'attached', timeout: 10000 });
+    assert.equal(await image.count(), 1, `${file.name} has one inline picture.`);
+    assert.equal(await surface.getByRole('button', { name: `Preview ${file.name}`, exact: true }).count(), 0);
+    await surface.getByRole('link', { name: `Download ${file.name}`, exact: true })
+        .waitFor({ state: 'attached', timeout: 10000 });
 }
 
 // The exact search request, registered before the typing that triggers it. The hybrid text field updates its value
@@ -2410,9 +4341,11 @@ async function checkCardResponse(page, width, theme, picker) {
         const firstChoice = page.getByRole('radio', { name: firstPickerChoice, exact: true });
         await firstChoice.waitFor({ state: 'attached' });
         assert.ok(await page.getByRole('radio').count() <= 30, 'Only the first window of choices is drawn.');
-        await firstChoice.press('End');
         const otherChoice = page.getByRole('radio', { name: 'Something else', exact: true });
-        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Something else');
+        await firstChoice.press('End');
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Something else',
+            null, { timeout: 10000 });
+
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         assert.equal(await otherChoice.evaluate(option => option === document.activeElement), true, 'Focus stays on the newly drawn option.');
         assert.ok(await page.getByRole('radio').count() <= 30, 'The final window of choices is also bounded.');
@@ -2444,6 +4377,192 @@ async function checkCardResponse(page, width, theme, picker) {
     }
 }
 
+async function checkMessageReply(page, width, theme) {
+    const field = page.getByRole('textbox', { name: 'Message to Sample bot', exact: true });
+    const remove = page.getByRole('button', { name: 'Remove quote', exact: true });
+    const reply = page.getByRole('menuitem', { name: 'Reply', exact: true });
+
+    // Adding or removing a composer quote moves the messages. Pointer input must use the settled canvas layout.
+    async function messageBounds(text) {
+        await showOnCanvas(page, text);
+        const deadline = Date.now() + 10000;
+        let previous;
+        let since = Date.now();
+        while (true) {
+            // Uno can replace a semantic text node while revealing the message's actions. Resolve the locator
+            // again on each check so a detached node cannot keep the waiter alive after the layout has settled.
+            const rectangle = await text.boundingBox();
+            const bounds = JSON.stringify(rectangle);
+            if (!rectangle || previous !== bounds) {
+                previous = bounds;
+                since = Date.now();
+            }
+            if (rectangle && Date.now() - since >= 300) { return rectangle; }
+            assert(Date.now() < deadline, 'The message text did not keep a stable position.');
+            await page.waitForTimeout(50);
+        }
+    }
+
+    // Adding or removing a quote resizes the composer and moves the messages without arranging them again, so in a
+    // browser their accessible boxes stay where they were (see "Where a node stands" in 18-native-client.md) and a
+    // press at a box can miss its message. Opening a message's menu makes its icons, which builds that tree again
+    // from the layout as it is, so the menu is opened and closed from the keyboard before a pointer is aimed.
+    async function placeBoxes(message, name) {
+        await focusWhenSettled(page, message, name);
+        await page.keyboard.press('Shift+F10');
+        await reply.waitFor({ state: 'attached', timeout: 10000 });
+        await page.keyboard.press('Escape');
+        await reply.waitFor({ state: 'detached' });
+    }
+
+    for (const [index, source] of replySources.entries()) {
+        const author = source.role === 'user' ? 'You' : 'Sample bot';
+        const name = source.role === 'user' ? 'You said' : 'Sample bot said';
+        const message = page.getByRole('group', { name, exact: true }).filter({ hasText: source.parts[0].text });
+        const text = message.getByText(source.parts[0].text, { exact: true });
+        await focusWhenSettled(page, message, name);
+        await page.keyboard.press('Shift+F10');
+        await reply.waitFor({ state: 'attached', timeout: 10000 }).catch(async error => {
+            await page.screenshot({ path: path.join(pictures, `reply-menu-failed-${index}-${width}-${theme}.png`) });
+            const state = await page.evaluate(() => ({
+                focus: document.activeElement?.outerHTML,
+                menu: [...document.querySelectorAll('[role="menuitem"]')].map(item => item.getAttribute('aria-label') ?? item.textContent),
+            }));
+            throw new Error(`Shift+F10 did not offer Reply: ${JSON.stringify(state)}`, { cause: error });
+        });
+        await reply.press('Enter');
+        await remove.waitFor({ state: 'attached' });
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message to Sample bot');
+        await page.screenshot({ path: path.join(pictures, `reply-draft-${index}-${width}-${theme}.png`) });
+        await focusWhenSettled(page, field, 'Message to Sample bot');
+        await page.keyboard.press('Escape');
+        await remove.waitFor({ state: 'detached' });
+
+        await placeBoxes(message, name);
+        const bounds = await messageBounds(text);
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height / 2;
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await page.waitForTimeout(900);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await cdp.detach();
+        await reply.waitFor({ state: 'attached', timeout: 10000 });
+        await reply.press('Enter');
+        await remove.waitFor({ state: 'attached' });
+
+        // The touch hold can leave selected text, and right-clicking a selection keeps the platform's text menu. A
+        // fresh page clears it without a press on the message, which would show its actions and move it again.
+        await page.reload();
+        await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
+        await placeBoxes(message, name);
+        const visible = await messageBounds(text);
+        await page.mouse.click(visible.x + visible.width / 2, visible.y + visible.height / 2, { button: 'right' });
+        await reply.waitFor({ state: 'attached' }).catch(async error => {
+            await page.screenshot({ path: path.join(pictures, `reply-right-click-failed-${index}-${width}-${theme}.png`) });
+            const ancestors = await text.evaluate(element => {
+                const parents = [];
+                for (let node = element; node; node = node.parentElement) {
+                    const bounds = node.getBoundingClientRect();
+                    parents.push({
+                        id: node.id,
+                        type: node.getAttribute('elementtype'),
+                        style: node.getAttribute('style'),
+                        top: bounds.top,
+                        height: bounds.height,
+                        scrollTop: node.scrollTop,
+                        scrollHeight: node.scrollHeight,
+                    });
+                }
+                return { focus: document.activeElement?.outerHTML, parents };
+            });
+            throw new Error(`Right-click did not offer Reply: ${JSON.stringify({
+                pressed: visible, current: await text.boundingBox(), ancestors,
+            })}`, { cause: error });
+        });
+        await reply.press('Enter');
+        await remove.waitFor({ state: 'attached' });
+        const words = `Sample reply ${index + 1}`;
+        await focusWhenSettled(page, field, 'Message to Sample bot');
+        await field.pressSequentially(words);
+        assert.equal(await field.inputValue(), words);
+        const posted = page.waitForRequest(request => request.method() === 'POST'
+            && new URL(request.url()).pathname === `/api/spaces/${spaceId}/threads/${thread.id}/messages`);
+        await page.getByRole('button', { name: 'Send', exact: true }).press('Enter');
+        assert.deepEqual((await posted).postDataJSON().quote, { threadId: thread.id, messageId: source.id });
+        await remove.waitFor({ state: 'detached' });
+        const quote = page.getByRole('button', { name: `Show ${author}'s message: ${source.parts[0].text}`, exact: true });
+        await quote.waitFor({ state: 'attached' });
+        await page.screenshot({ path: path.join(pictures, `reply-sent-${index}-${width}-${theme}.png`) });
+        await focusWhenSettled(page, quote, 'The sent reply quote');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(id => document.activeElement?.id === id, await message.getAttribute('id'))
+            .catch(async error => {
+                await page.screenshot({ path: path.join(pictures, `reply-source-failed-${index}-${width}-${theme}.png`) });
+                const state = await page.evaluate(() => ({
+                    focus: document.activeElement?.outerHTML,
+                    messages: [...document.querySelectorAll('[elementtype="ChatEntry"]')]
+                        .map(message => ({ id: message.id, name: message.getAttribute('aria-label') })),
+                }));
+                throw new Error(`The quote did not focus its source: ${JSON.stringify(state)}`, { cause: error });
+            });
+        const landed = await message.boundingBox();
+        assert(landed && landed.y >= 0 && landed.y + landed.height <= page.viewportSize().height);
+        await page.reload();
+        await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
+        await quote.waitFor({ state: 'attached', timeout: 15000 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+    }
+}
+
+async function checkCardAnswerQuote(page, width) {
+    const quickTitle = page.getByText('Next', { exact: true });
+    const quickAnswer = page.getByText('Continue', { exact: true });
+    const pickerTitle = pickerCard.title;
+    const pickerQuote = page.getByRole('button', { name: `Show the question: ${pickerTitle}`, exact: true });
+    const pickerAnswer = page.getByRole('group', { name: `Answer to ${pickerTitle}. You said`, exact: true })
+        .getByText('Returns', { exact: true });
+
+    await quickTitle.waitFor({ state: 'attached', timeout: 10000 });
+    await quickAnswer.waitFor({ state: 'attached', timeout: 10000 });
+    await pickerQuote.waitFor({ state: 'attached', timeout: 10000 });
+    await pickerAnswer.waitFor({ state: 'attached', timeout: 10000 });
+    assert.equal(await page.getByRole('button', { name: 'Show the question: Next', exact: true }).count(), 0,
+        'A quick-replies quote is plain text after the card is gone.');
+
+    for (const [title, answer] of [[quickTitle, quickAnswer], [pickerQuote, pickerAnswer]]) {
+        const titleBox = await title.boundingBox();
+        const answerBox = await answer.boundingBox();
+        assert(titleBox && answerBox, 'The quote and its answer must both have bounds.');
+        assert(titleBox.y + titleBox.height <= answerBox.y + 1, 'The question must stand above the answer bubble.');
+        assert(titleBox.x >= 0 && titleBox.x + titleBox.width <= width + 1,
+            'The quote must fit inside the conversation.');
+        assert(answerBox.x >= 0 && answerBox.x + answerBox.width <= width + 1,
+            'The answer must fit inside the conversation.');
+    }
+
+    await pickerQuote.press('Enter');
+    await page.waitForFunction(() =>
+        document.activeElement?.getAttribute('aria-label') === 'You chose Returns.',
+    null, { timeout: 10000 }).catch(async error => {
+        throw new Error(`The quote did not focus its answered card; focus is ${await page.evaluate(() =>
+            document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName)}.`, { cause: error });
+    });
+    const cardTitle = page.getByRole('heading', { name: pickerTitle, exact: true });
+    await cardTitle.waitFor({ state: 'attached', timeout: 10000 });
+    await page.waitForFunction(title => {
+        const heading = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')]
+            .find(node => (node.getAttribute('aria-label') ?? node.textContent) === title);
+        const bounds = heading?.getBoundingClientRect();
+        return bounds && bounds.height > 0 && bounds.top >= 0 && bounds.bottom <= window.innerHeight;
+    }, pickerTitle, { timeout: 10000 });
+    const bounds = await cardTitle.boundingBox();
+    assert(bounds && bounds.y >= 0 && bounds.y + bounds.height <= page.viewportSize().height,
+        `Pressing the quote brings the picker card into view: ${JSON.stringify(bounds)}.`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false,
+        'Card-answer quotes must not make the conversation scroll sideways.');
+}
+
 async function checkCardForm(page, width, theme) {
     const field = name => page.getByRole('textbox', { name, exact: true });
     const send = page.getByRole('button', { name: 'Send answer', exact: true });
@@ -2453,8 +4572,13 @@ async function checkCardForm(page, width, theme) {
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Day');
 
     async function enter(field, text) {
-        await field.focus();
+        await focusWhenSettled(page, field, await field.getAttribute('aria-label'));
         await page.keyboard.type(text);
+        const inputDeadline = Date.now() + 5000;
+        while (await field.inputValue() !== text) {
+            assert(Date.now() < inputDeadline, `${await field.getAttribute('aria-label')} did not retain "${text}".`);
+            await page.waitForTimeout(50);
+        }
     }
 
     await enter(day, '2026-12-12');
@@ -2484,6 +4608,7 @@ async function checkCardForm(page, width, theme) {
     const remarks = field('Remarks (optional)');
     await remarks.focus();
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Remarks (optional)');
+    await focusSettled(page);
     await page.keyboard.press('Enter');
     const answer = (await posted).postDataJSON().answer;
     assert.equal(answer.toolCallId, formCall);
@@ -2522,7 +4647,11 @@ async function checkCardDisplay(page, name, width, theme) {
         await waitForShown(page, 'Checklist item 25');
         assert.equal(await page.getByText('Checklist item 1', { exact: true }).count(), 0);
     } else if (name === 'conversation-board') {
-        await waitForShown(page, 'Needs attention');
+        await page.getByRole('group', { name: 'Late parcels: 4, Needs attention', exact: true })
+            .getByText('Needs attention', { exact: true }).waitFor({ state: 'attached' });
+        await waitForShown(page, 'Sample international shipping backlog');
+        await waitForShown(page, 'Sample warehouse inventory count');
+        await waitForShown(page, 'Failed');
         await page.getByRole('link', { name: 'Top product, shop.example', exact: true }).waitFor({ state: 'attached' });
         await waitForShown(page, '(shop.example)');
     } else {
@@ -2534,93 +4663,154 @@ async function checkCardDisplay(page, name, width, theme) {
     await page.screenshot({ path: path.join(pictures, `card-display-${name}-${width}-${theme}.png`) });
 }
 
-async function checkConversationStatus(page, width, theme) {
-    const button = name => page.getByRole('button', { name, exact: typeof name === 'string' });
-    const model = name => button(`Model for this conversation, ${name}`);
-    const click = async target => {
-        await target.waitFor({ state: 'visible', timeout: 10000 });
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        const bounds = await target.boundingBox();
-        assert(bounds, 'The control has pointer bounds.');
-        await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-    };
+// Moves the focus to a control and lets the app take it. The app takes the focus on the next turn of its own loop, and a
+// key sent before that goes to the control that had it, where a space is a press.
+async function focusOn(page, locator) {
+    await locator.focus();
+    await page.waitForTimeout(500);
+}
+
+// Types words over what a box holds, with real key events, once the app has the focus in the box. The app takes the focus
+// on the next turn of its own loop, and a key sent before that goes to the control that had it. Words with a space are put
+// in with fillInto instead, because there a space is a press.
+async function typeInto(page, box, words) {
+    assert(!words.includes(' '), 'Words with a space are put in with fillInto.');
+    await focusOn(page, box);
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(words);
+    await page.waitForFunction(({ label, value }) => [...document.querySelectorAll('input')].some(input => input.getAttribute('aria-label') === label && input.value === value),
+        { label: await box.getAttribute('aria-label'), value: words }, { timeout: 5000 });
+}
+
+// Puts words in a box in place of what it holds, as the platform's input does and without keys. The app puts back what a
+// box held when the words came before the box was the one in focus, so they are put in again until the box keeps them.
+async function fillInto(page, box, words) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+        await box.focus();
+        await page.waitForTimeout(150);
+        await box.fill(words);
+        await page.waitForTimeout(150);
+        if (await box.inputValue() === words) {
+            return;
+        }
+    }
+    assert.equal(await box.inputValue(), words, 'The words were put in the box.');
+}
+
+// What the semantic tree says about an element, as one line, so a state the app marks can be asked for by its words.
+async function attributesOf(locator) {
+    return await locator.first().evaluate(element => [...element.attributes].map(attribute => `${attribute.name}=${attribute.value}`).join(' '));
+}
+
+// The box of a drawn control once it has one: a control that was just drawn has none for a moment.
+async function boxOf(page, locator) {
+    for (let tries = 0; tries < 50; tries++) {
+        const box = await locator.boundingBox();
+        if (box) {
+            return box;
+        }
+        await page.waitForTimeout(100);
+    }
+    throw new Error('The control has no box on the page.');
+}
+
+// A chip of the phone's row can be off to the side: the row is scrolled sideways, with the wheel, until the chip is whole.
+async function revealSideways(page, target, row) {
+    const width = page.viewportSize().width;
+    for (let tries = 0; tries < 30; tries++) {
+        const box = await boxOf(page, target);
+        if (box.x >= 0 && box.x + box.width <= width) {
+            return;
+        }
+        // The pointer goes over the middle of the window at the row's height: the row's own first chip may be scrolled out.
+        const over = await boxOf(page, row);
+        await page.mouse.move(width / 2, over.y + over.height / 2);
+        await page.mouse.wheel(0, box.x < 0 ? -160 : 160);
+        await page.waitForTimeout(150);
+    }
+    throw new Error('The chip could not be scrolled into view.');
+}
+
+async function focusedName(page) {
+    return await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
+}
+
+// the effort and the web search used to be four controls.
+async function checkBotEditorModelPicker(page, width, theme, fixture) {
     const search = page.getByRole('textbox', { name: 'Search models', exact: true });
+    const pointer = async target => {
+        await target.waitFor({ state: 'visible', timeout: 10000 });
+        const box = await showOnCanvas(page, target);
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    // The trigger is the first line of the section, and the page's tree keeps the place it had before the section opened,
+    // so it is opened with the keyboard, which is also how it is reached without a pointer.
+    const open = async target => {
+        await target.waitFor({ state: 'visible', timeout: 10000 });
+        await target.press('Enter');
+    };
     const capture = name => page.screenshot({ path: path.join(pictures, `${name}-${width}-${theme}.png`) });
-    await model('Sample default').waitFor({ state: 'visible', timeout: 15000 });
-    await button(/Usage for this reply, In 148,180, Out 33,921, USD 0.03/).waitFor({ state: 'visible' });
-    await capture('conversation-status');
+    const openSection = async () => {
+        await page.getByRole('textbox', { name: 'Instructions', exact: true }).waitFor({ state: 'attached', timeout: 15000 });
+        await clickOnCanvas(page, page.getByRole('button', { name: /^Model(?:,|$)/, expanded: false }));
+        await page.getByRole('button', { name: /^Model(?:,|$)/, expanded: true }).waitFor({ state: 'attached' });
+    };
+    const trigger = name => page.getByRole('button', { name, exact: true });
+    const reload = async () => {
+        await page.goto(`${origin}/bots/${botId}`);
+        await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
+        await openSection();
+        // The editor reads the bot's models after it opens, and the trigger is the picker's once they are read.
+        await shown(page, 'Loading the models of this connection.').waitFor({ state: 'detached', timeout: 20000 });
+    };
 
-    const more = button('More options');
-    const attach = page.getByRole('menuitem', { name: 'Attach file', exact: true });
-    const composer = page.getByRole('textbox', { name: 'Message to Sample bot', exact: true });
-    const baseline = await composer.boundingBox();
-    await click(more);
-    await attach.waitFor({ state: 'visible' });
-    const anchorBounds = await more.boundingBox();
-    const menuBounds = await attach.boundingBox();
-    assert(menuBounds.y + menuBounds.height <= anchorBounds.y, 'Attach opens above the plus button.');
-    assert.deepEqual(await composer.boundingBox(), baseline, 'Opening message actions leaves the composer in place.');
-    await capture('conversation-status-actions');
-    await page.mouse.click(anchorBounds.x + anchorBounds.width / 2, anchorBounds.y - menuBounds.height - 50);
-    await attach.waitFor({ state: 'hidden' });
-
-    await click(more);
-    // Force the standard HTML picker, which the browser driver can supply a file to.
-    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), click(attach)]);
-    await attach.waitFor({ state: 'hidden' });
-    await chooser.setFiles({ name: 'sample-chooser.txt', mimeType: 'text/plain', buffer: Buffer.from('Sample attachment.') });
-    await waitForShown(page, '1 file ready to send.');
-    const remove = button('Remove sample-chooser.txt');
-    await remove.press('Space');
-    await remove.waitFor({ state: 'hidden' });
-
-    await click(model('Sample default'));
-    await search.waitFor({ state: 'visible' });
-    await page.getByRole('heading', { name: 'sample-provider', exact: true }).waitFor({ state: 'visible' });
-    await page.getByRole('heading', { name: 'another-provider', exact: true }).waitFor({ state: 'visible' });
-    await button("Use the bot's default").waitFor({ state: 'visible' });
-    await search.fill('no-such-model');
-    await waitForShown(page, 'No matching models. Try a different search.');
-    await capture('conversation-status-models-empty');
-    await search.fill('fast');
-    await click(button('Sample fast model'));
-    await search.waitFor({ state: 'hidden' });
-    await model('Sample fast model').waitFor({ state: 'visible' });
-
-    await model('Sample fast model').press('Enter');
-    await search.waitFor({ state: 'visible' });
-    await page.getByRole('heading', { name: 'Recent models', exact: true }).waitFor({ state: 'visible' });
-    await capture('conversation-status-models');
+    // A space with no model to offer: the picker says so, and its one action goes to the model connections.
+    fixture.mode('empty');
+    await reload();
+    // With no model offered the trigger can only name the bot's model by its id.
+    await open(trigger(/^Model: sample-model/));
+    await page.getByText('No model can answer yet.', { exact: true }).first().waitFor({ state: 'attached', timeout: 10000 });
+    // The section has a link of its own to the same place, so the picker's is the one in its popup.
+    await page.getByRole('dialog', { name: 'Popup' }).getByRole('link', { name: 'Manage model connections', exact: true }).waitFor({ state: 'visible' });
+    await capture('bot-editor-model-picker-empty');
     await page.keyboard.press('Escape');
-    await search.waitFor({ state: 'hidden' });
+    await search.waitFor({ state: 'hidden', timeout: 10000 });
 
-    await click(model('Sample fast model'));
-    await search.waitFor({ state: 'visible' });
-    await click(page.getByRole('main').getByRole('heading', { name: 'Sample bot', exact: true }));
-    await search.waitFor({ state: 'hidden' });
+    fixture.mode('normal');
+    await reload();
+    for (const old of ['Connection', 'Reasoning effort', 'Web search']) {
+        assert.equal(await page.getByLabel(old, { exact: true }).count(), 0, `The ${old} control is replaced by the Model trigger.`);
+    }
+    const first = trigger('Model: Sample default, Sample connection');
+    await first.waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.getByRole('button', { name: /^Model: / }).count(), 1, 'The Model section has one trigger.');
+    await capture('bot-editor-model-picker');
 
-    if (width === 360) {
-        await click(page.getByRole('link', { name: 'Back to conversations', exact: true }));
+    await open(first);
+    await search.waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.getByRole('button', { name: /^Use the bot's default/ }).count(), 0, 'The bot editor has no default row to fall back to.');
+    await typeInto(page, search, 'large');
+    await page.getByRole('button', { name: `Sample large model, ${thirdConnectionName}`, exact: true }).waitFor({ state: 'visible' });
+    await capture('bot-editor-model-picker-open');
+    await pointer(page.getByRole('radio', { name: 'High', exact: true }).first());
+    await search.waitFor({ state: 'hidden', timeout: 10000 });
+    await trigger(`Model: Sample large model · High, ${thirdConnectionName}`).waitFor({ state: 'visible', timeout: 10000 });
+    await capture('bot-editor-model-picker-chosen');
+
+    const savesBefore = fixture.saves().length;
+    await pointer(page.getByRole('button', { name: /^Save changes/ }));
+    const deadline = Date.now() + 10000;
+    while (fixture.saves().length === savesBefore && Date.now() < deadline) {
+        await page.waitForTimeout(100);
     }
-    const account = button(width === 360 ? 'Account for Sample person' : 'Sample person');
-    await click(account);
-    await click(page.getByRole('menuitem', { name: 'Appearance', exact: true }));
-    const setting = page.getByLabel('Show conversation status bar', { exact: true });
-    await setting.press('Space');
-    await page.waitForFunction(() => localStorage.getItem('droverhand.conversation.status-line') === 'off');
-    await capture('conversation-status-setting');
-    await click(page.getByRole('button', { name: 'Close', exact: true }));
-    if (width === 360) {
-        await click(page.getByRole('link', { name: 'Sample bot', exact: true }));
-    }
-    await model('Sample fast model').waitFor({ state: 'hidden' });
-    await click(more);
-    await click(page.getByRole('menuitem', { name: 'Model for this conversation', exact: true }));
-    await search.waitFor({ state: 'visible' });
-    await click(button("Use the bot's default"));
-    await search.waitFor({ state: 'hidden' });
-    await capture('conversation-status-hidden');
+    const saved = fixture.saves().at(-1);
+    assert.equal(saved?.modelConnectionId, largeConnectionId, 'The draft holds the connection of the chosen model.');
+    assert.equal(saved?.model, 'shared-model', 'The draft holds the chosen model.');
+    assert.equal(saved?.modelSettings?.reasoningEffort, 'high', 'The draft holds the chosen effort.');
+
+    // The next screen is reached by history, which a dirty editor answers with a prompt, so the scene ends once the save
+    // is read back and the bar of unsaved changes has gone.
+    await page.getByRole('button', { name: /^(?:Save changes|Saving)/ }).waitFor({ state: 'hidden', timeout: 15000 });
 }
 
 async function checkConversationSearch(page, width) {
@@ -2635,17 +4825,21 @@ async function checkConversationSearch(page, width) {
     const searchBox = page.getByRole('textbox', { name: 'Search conversations', exact: true });
     await searchBox.waitFor({ state: 'visible', timeout: 15000 });
 
-    const topMessage = page.getByText('The lighthouse keeper visits on Tuesdays.', { exact: true }).first();
+    const topMessageWords = 'The lighthouse keeper visits on Tuesdays.';
+    const topMessage = page.getByText(topMessageWords, { exact: true }).first();
+    const waitForMessagePosition = (top, bottom) => page.waitForFunction(({ words, top, bottom }) => {
+        const message = [...document.querySelectorAll('[data-uno-standalone-text="true"]')]
+            .find(node => node.textContent === words);
+        const group = message?.closest('[role="group"]');
+        if (!group) { return false; }
+        const box = group.getBoundingClientRect();
+        return box.height > 0 && (top === null || box.top >= top) && box.bottom <= bottom;
+    }, { words: topMessageWords, top, bottom }, { timeout: 10000 });
+
     if (width === 1280) {
         await page.getByText('The lighthouse lamp was polished today.', { exact: true }).first().waitFor({ state: 'attached', timeout: 15000 });
         await topMessage.waitFor({ state: 'attached', timeout: 15000 });
-        await page.waitForFunction(() => {
-            const group = [...document.querySelectorAll('[role="group"]')].find(node =>
-                node.textContent?.includes('The lighthouse keeper visits on Tuesdays.'));
-            if (!group) { return false; }
-            const box = group.getBoundingClientRect();
-            return box.bottom <= 120;
-        }, null, { timeout: 10000 });
+        await waitForMessagePosition(null, 120);
     }
 
     // The exact request and the heading the app builds from the words it searched for prove the query landed.
@@ -2680,13 +4874,7 @@ async function checkConversationSearch(page, width) {
     await firstHit.dispatchEvent('click');
     await page.waitForURL(url => url.pathname.endsWith(`/talk/${botId}`) && url.hash === `#message-${searchTopMessageId}`, { timeout: 15000 });
     await topMessage.waitFor({ state: 'attached', timeout: 15000 });
-    await page.waitForFunction(() => {
-        const group = [...document.querySelectorAll('[role="group"]')].find(node =>
-            node.textContent?.includes('The lighthouse keeper visits on Tuesdays.'));
-        if (!group) { return false; }
-        const box = group.getBoundingClientRect();
-        return box.height > 0 && box.top >= 80 && box.bottom <= 900;
-    }, null, { timeout: 10000 });
+    await waitForMessagePosition(80, 900);
     process.stdout.write(`conversation-search ${width}: passed\n`);
     progress(`conversation-search ${width}`);
 }
@@ -2698,29 +4886,64 @@ async function checkApprovalKeepsPosition(page, width, theme) {
     const approves = page.getByRole('button', { name: 'Approve', exact: true });
     await approves.nth(2).waitFor({ state: 'attached', timeout: 20000 });
     const click = async button => {
-        const bounds = await button.boundingBox();
+        let bounds = await button.boundingBox();
         assert.ok(bounds, 'The approval button has pointer bounds.');
-        await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+        for (let attempt = 0; attempt < 10; attempt++) {
+            await page.waitForTimeout(100);
+            const next = await button.boundingBox().catch(() => null);
+            if (next && Math.abs(next.x - bounds.x) < 0.5 && Math.abs(next.y - bounds.y) < 0.5) {
+                bounds = next;
+                break;
+            }
+
+            bounds = next ?? bounds;
+        }
+
+        await page.screenshot({ path: path.join(pictures, `approval-before-pointer-${width}-${theme}.png`) });
+        process.stdout.write(`approval pointer ${width} ${theme}: ${JSON.stringify(bounds)}\n`);
+        await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { delay: 100 });
     };
 
-    await approves.first().focus();
-    await page.waitForTimeout(600);
-    const scrollArea = await page.getByRole('region', { name: 'Conversation with Sample bot' }).boundingBox();
-    assert.ok(scrollArea, 'The conversation is laid out.');
+    // Pointer input scrolls the canvas itself. Focusing its semantic DOM button first can scroll the browser's
+    // accessibility layer independently, leaving its bounds out of step with the painted control.
+    const scrollArea = await approves.first().evaluate(button => {
+        const port = button.closest('.uno-semantic-scroll-port');
+        const bounds = port?.getBoundingClientRect();
+        return bounds ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : null;
+    });
+    assert.ok(scrollArea?.width > 0 && scrollArea?.height > 0,
+        `The conversation is laid out: ${JSON.stringify(scrollArea)}.`);
     const x = scrollArea.x + scrollArea.width / 2;
     const y = scrollArea.y + scrollArea.height / 2;
     await page.mouse.move(x, y);
-    for (let attempt = 0; attempt < 12; attempt++) {
-        const firstButton = await approves.first().boundingBox();
-        assert.ok(firstButton, 'The first approval is laid out.');
-        const distance = firstButton.y - (scrollArea.y + scrollArea.height * 0.6);
-        if (Math.abs(distance) <= 90) {
+    const buttonBox = () => approves.first().boundingBox().catch(() => null);
+    const inside = box => box
+        && box.y >= scrollArea.y - 1
+        && box.y + box.height <= scrollArea.y + scrollArea.height + 1;
+    const middle = scrollArea.y + scrollArea.height / 2;
+    let firstButton = await buttonBox();
+    for (let attempt = 0; attempt < 16; attempt++) {
+        if (!firstButton) {
+            await page.waitForTimeout(100);
+            firstButton = await buttonBox();
+            continue;
+        }
+
+        const distance = firstButton.y + firstButton.height / 2 - middle;
+        if (Math.abs(distance) <= 20) {
             break;
         }
 
         await page.mouse.wheel(0, Math.max(-260, Math.min(260, distance)));
         await page.waitForTimeout(350);
+        firstButton = await buttonBox();
     }
+    assert.ok(inside(firstButton),
+        `The first approval is inside the conversation: ${JSON.stringify({ firstButton, scrollArea })}.`);
+    // Leave room below the current offset before a waiting card shrinks into its answered row. At the foot,
+    // the new scroll range can clamp the old offset even when the reader's position is restored correctly.
+    await page.mouse.wheel(0, -scrollArea.height / 6);
+    await page.waitForTimeout(400);
     const anchor = await page.evaluate(() => {
         const inView = [...document.querySelectorAll('[role="group"]')].find(node => {
             const box = node.getBoundingClientRect();
@@ -2732,34 +4955,57 @@ async function checkApprovalKeepsPosition(page, width, theme) {
     });
     assert.ok(anchor, 'a message of the conversation is in view above the waiting requests.');
 
-    const visible = await approves.first().boundingBox();
-    assert.ok(visible && visible.y >= scrollArea.y && visible.y + visible.height <= scrollArea.y + scrollArea.height,
-        'The first approval is visible in the conversation.');
+    let visible = await buttonBox();
+    for (let attempt = 0; attempt < 10 && !inside(visible); attempt++) {
+        await page.waitForTimeout(100);
+        visible = await buttonBox();
+    }
+    assert.ok(inside(visible),
+        `The first approval is visible in the conversation: ${JSON.stringify({ visible, scrollArea })}.`);
 
+    const decisionRequest = () => page.waitForRequest(request => request.method() === 'POST'
+        && /\/tool-calls\/[^/]+\/decision$/.test(new URL(request.url()).pathname), { timeout: 5000 })
+        .catch(() => null);
     const decided = () => page.waitForResponse(response => response.request().method() === 'POST'
-        && /\/tool-calls\/[^/]+\/decision$/.test(new URL(response.url()).pathname)
-        && response.ok(), { timeout: 15000 });
+        && /\/tool-calls\/[^/]+\/decision$/.test(new URL(response.url()).pathname), { timeout: 15000 })
+        .catch(() => null);
 
     const answeredCard = command => page.getByRole('button', { name: new RegExp(command) });
     const first = decided();
+    const requested = decisionRequest();
     await click(approves.first());
-    await first;
+    assert.ok(await requested, 'The approval click sends a decision request.');
+    const firstResponse = await first;
+    assert.ok(firstResponse?.ok(), `The decision was answered with ${firstResponse?.status() ?? 'no response'}.`);
     await answeredCard('sample check 1').waitFor({ state: 'attached' });
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.includes('sample check 1'));
     assert.equal(await approves.count(), 2, 'the other two requests still wait below the answered one.');
 
+    // Focus and the queued reading-position restoration can reach the semantic tree on separate frames.
+    await page.waitForFunction(anchor => {
+        const top = document.getElementById(anchor.id)?.getBoundingClientRect().top;
+        return top !== undefined && Math.abs(top - anchor.top) <= 4;
+    }, anchor, { timeout: 5000 });
     const afterPointer = await page.evaluate(id => document.getElementById(id)?.getBoundingClientRect().top ?? null, anchor.id);
     assert.ok(afterPointer !== null, 'the message being read is still on the page after the card changed.');
     assert.ok(Math.abs(afterPointer - anchor.top) <= 4,
         `the message being read moved ${Math.abs(afterPointer - anchor.top)}px when the approval was sent.`);
 
     const second = decided();
+    const secondRequested = decisionRequest();
     await approves.first().press('Enter');
-    await second;
+    assert.ok(await secondRequested, 'The keyboard press sends a decision request.');
+    const secondResponse = await second;
+    assert.ok(secondResponse?.ok(), `The decision was answered with ${secondResponse?.status() ?? 'no response'}.`);
     await answeredCard('sample check 2').waitFor({ state: 'attached' });
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.includes('sample check 2'));
     assert.equal(await approves.count(), 1, 'one request is still waiting below the two answered ones.');
 
+    // Focus and the queued reading-position restoration can reach the semantic tree on separate frames.
+    await page.waitForFunction(anchor => {
+        const top = document.getElementById(anchor.id)?.getBoundingClientRect().top;
+        return top !== undefined && Math.abs(top - anchor.top) <= 4;
+    }, anchor, { timeout: 5000 });
     const afterKeyboard = await page.evaluate(id => document.getElementById(id)?.getBoundingClientRect().top ?? null, anchor.id);
     assert.ok(afterKeyboard !== null, 'the message being read is still on the page after the run events arrived.');
     assert.ok(Math.abs(afterKeyboard - anchor.top) <= 4,
@@ -2798,6 +5044,37 @@ async function checkApprovalKeepsPosition(page, width, theme) {
  * recorded per picture in captures.json beside the pictures, not treated as failures: a live server answers some
  * requests with 401 or 404 on purpose.
  */
+// The conversation's header names the bot (#1473). At every width the More menu holds the way to the side chats;
+// at 360 px their own button stands down so the name keeps its room, and call and video call stay one press away.
+async function checkConversationHeader(page, botName, width) {
+    const heading = page.getByRole('heading', { name: botName, exact: true }).first();
+    await heading.waitFor({ state: 'attached', timeout: 10000 });
+    await page.getByRole('button', { name: 'Call', exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('button', { name: 'Video call', exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+    const sideChats = page.getByRole('button', { name: 'Side chats', exact: true });
+    if (width === 360) {
+        assert.equal(await sideChats.count(), 0,
+            'At 360 px the side chats open from the header menu alone, so the name keeps its room.');
+    } else {
+        await sideChats.waitFor({ state: 'attached', timeout: 10000 });
+    }
+    const menu = page.getByRole('button', { name: `More about ${botName}`, exact: true });
+    await menu.waitFor({ state: 'attached', timeout: 10000 });
+    await menu.dispatchEvent('click');
+    const sideChatsWay = page.getByRole('menuitem', { name: 'Side chats', exact: true });
+    await sideChatsWay.waitFor({ state: 'visible', timeout: 10000 });
+    await page.keyboard.press('Escape');
+    await sideChatsWay.waitFor({ state: 'hidden', timeout: 10000 });
+    const [headingBox, menuBox] = await Promise.all([heading.boundingBox(), menu.boundingBox()]);
+    assert(headingBox && menuBox, 'The name and the menu have boxes in the header.');
+    assert(headingBox.width >= 32 && headingBox.height > 0,
+        `The name has visible room at ${width}px: ${JSON.stringify(headingBox)}`);
+    assert(headingBox.x >= 0 && headingBox.x + headingBox.width <= width + 1,
+        `The name stays on the ${width}px screen: ${JSON.stringify(headingBox)}`);
+    assert(headingBox.x + headingBox.width <= menuBox.x + 1,
+        `The name and the menu never overlap: ${JSON.stringify(headingBox)} vs ${JSON.stringify(menuBox)}`);
+}
+
 async function checkPhoneNavLayout(page, width) {
     const nav = page.getByRole('navigation', { name: 'DroverHand', exact: true });
     await nav.waitFor({ state: 'visible', timeout: 5000 });
@@ -2952,7 +5229,9 @@ async function checkProjectMoveFlow(page, width, theme) {
     await page.getByText('You have no other conversations to move here.', { exact: true })
         .waitFor({ state: 'attached', timeout: 10000 });
     await page.screenshot({ path: path.join(pictures, `project-move-empty-${width}-${theme}.png`) });
-    await page.getByRole('button', { name: 'Done', exact: true }).dispatchEvent('click');
+    const closeMove = page.getByRole('button', { name: 'Close', exact: true });
+    assert.equal(await page.getByRole('button', { name: 'Done', exact: true }).count(), 0);
+    await closeMove.dispatchEvent('click');
     const conversation = page.getByRole('link', { name: 'Quarterly planning', exact: true });
     await conversation.waitFor({ state: 'attached', timeout: 5000 });
 
@@ -3006,21 +5285,21 @@ async function selectNativeTextRange(field, start, end, direction) {
 }
 
 async function captureLive(origin, folder) {
-    const scenes = JSON.parse(await fs.readFile(process.env.DROVERHAND_LIVE_SCENES, 'utf8'));
-    const only = process.env.DROVERHAND_LIVE_ONLY?.split(',');
-    const themes = process.env.DROVERHAND_LIVE_THEMES?.split(',') ?? ['dark', 'light'];
-    const widths = (process.env.DROVERHAND_LIVE_WIDTHS?.split(',') ?? ['1280', '360']).map(Number);
+    const scenes = JSON.parse(await fs.readFile(process.env.DROVER_LIVE_SCENES, 'utf8'));
+    const only = process.env.DROVER_LIVE_ONLY?.split(',');
+    const themes = process.env.DROVER_LIVE_THEMES?.split(',') ?? ['dark', 'light'];
+    const widths = (process.env.DROVER_LIVE_WIDTHS?.split(',') ?? ['1280', '360']).map(Number);
     const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}), args: ['--no-sandbox'] });
     const record = JSON.parse(await fs.readFile(path.join(folder, 'captures.json'), 'utf8').catch(() => '{}'));
     let signedIn;
     try {
-        if (process.env.DROVERHAND_LIVE_EMAIL) {
+        if (process.env.DROVER_LIVE_EMAIL) {
             const context = await browser.newContext();
             await context.request.get(`${origin}/api/antiforgery`);
             const token = (await context.cookies()).find(cookie => cookie.name === 'XSRF-TOKEN')?.value;
             const answer = await context.request.post(`${origin}/api/sign-in`, {
                 headers: { 'X-XSRF-TOKEN': decodeURIComponent(token ?? '') },
-                data: { email: process.env.DROVERHAND_LIVE_EMAIL, password: process.env.DROVERHAND_LIVE_PASSWORD },
+                data: { email: process.env.DROVER_LIVE_EMAIL, password: process.env.DROVER_LIVE_PASSWORD },
             });
             assert(answer.ok(), `Signing in answered ${answer.status()} ${await answer.text()}`);
             signedIn = await context.storageState();
@@ -3035,7 +5314,7 @@ async function captureLive(origin, folder) {
                         serviceWorkers: 'block',
                         ...(scene.signedOut || !signedIn ? {} : { storageState: signedIn }),
                     });
-                    await context.addInitScript(theme => localStorage.setItem('droverhand.theme', theme), theme);
+                    await context.addInitScript(theme => localStorage.setItem('drover.theme', theme), theme);
                     const page = await context.newPage();
                     const errors = [];
                     page.on('pageerror', error => errors.push(String(error)));
@@ -3056,7 +5335,7 @@ async function captureLive(origin, folder) {
                             await page.waitForFunction(title => document.title.startsWith(title), scene.title, { timeout: 15000 });
                         }
                         // The app starts and reads its data before it can be acted on.
-                        await page.waitForTimeout(scene.nativeWait ?? Number(process.env.DROVERHAND_LIVE_NATIVE_WAIT ?? 1500));
+                        await page.waitForTimeout(scene.nativeWait ?? Number(process.env.DROVER_LIVE_NATIVE_WAIT ?? 1500));
                         for (const step of scene.nativeSteps ?? scene.steps ?? []) {
                             await perform(page, step);
                         }

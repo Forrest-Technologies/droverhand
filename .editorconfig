@@ -1,7 +1,7 @@
-# DroverHand editor and analyzer configuration.
+# Drover editor and analyzer configuration.
 # CODE_STYLE.md is the authority. This file enforces as much of it as tooling can.
 # When this file and CODE_STYLE.md disagree, fix this file.
-# Rules that no stock analyzer covers live in tools/DroverHand.Analyzers (DRV####) and BannedSymbols.txt.
+# Rules that no stock analyzer covers live in tools/Drover.Analyzers (DRV####) and BannedSymbols.txt.
 
 root = true
 
@@ -204,7 +204,7 @@ dotnet_diagnostic.CA1822.severity = suggestion
 dotnet_diagnostic.CS1591.severity = none
 
 # ---------------------------------------------------------------------------
-# DroverHand analyzers (tools/DroverHand.Analyzers)
+# Drover analyzers (tools/Drover.Analyzers)
 # ---------------------------------------------------------------------------
 
 # DRV0001 No Async suffix unless a synchronous twin exists in the same type
@@ -221,7 +221,7 @@ dotnet_diagnostic.DRV0005.severity = error
 dotnet_diagnostic.DRV0006.severity = error
 # DRV0007 Vendor namespace referenced outside its adapter project
 dotnet_diagnostic.DRV0007.severity = error
-# DRV0008 DbContext, DbSet, or IQueryable used outside DroverHand.Data
+# DRV0008 DbContext, DbSet, or IQueryable used outside Drover.Data
 dotnet_diagnostic.DRV0008.severity = error
 
 [GlobalUsings.cs]
@@ -239,11 +239,11 @@ dotnet_diagnostic.CA1707.severity = none
 dotnet_naming_rule.types_and_members_pascal.severity = none
 
 # The outbound policy is the one place that builds a handler, and the one place a connection is opened by hand.
-[src/DroverHand.Engine/Policy/OutboundHttp.cs]
+[src/Drover.Engine/Policy/OutboundHttp.cs]
 dotnet_diagnostic.RS0030.severity = none
 
 # These tests drive the outbound handler directly, which is the thing under test.
-[tests/DroverHand.Engine.Tests/OutboundHttpTests.cs]
+[tests/Drover.Engine.Tests/OutboundHttpTests.cs]
 dotnet_diagnostic.RS0030.severity = none
 
 [**/obj/**/*.cs]
@@ -251,26 +251,26 @@ dotnet_diagnostic.RS0030.severity = none
 generated_code = true
 dotnet_diagnostic.RS0030.severity = none
 
-# A native app owns a per-device HTTPS cookie jar for the selected DroverHand API. The handler is the native client's
+# A native app owns a per-device HTTPS cookie jar for the selected Drover API. The handler is the native client's
 # on every device. The server's outbound provider policy still applies to every server-side call.
 [src/Shared/Transport/AppRequests.cs]
 dotnet_diagnostic.RS0030.severity = none
 
 # The native client's one place per platform that builds its HTTP client: in a browser it talks to its own origin
-# through the browser's fetch, and elsewhere to the selected DroverHand API through the shared handler above.
-[src/DroverHand.Native/{Device,Platforms/WebAssembly}/PlatformServices.cs]
+# through the browser's fetch, and elsewhere to the selected Drover API through the shared handler above.
+[src/Drover.Native/{Device,Platforms/WebAssembly}/PlatformServices.cs]
 dotnet_diagnostic.RS0030.severity = none
 
 # A build made for the screen checks trusts the one certificate its harness made, beside what the platform trusts.
 # It is compiled only into that build, never into a product build.
-[tests/DroverHand.Native.UITests/App/CheckSettings.cs]
+[tests/Drover.Native.UITests/App/CheckSettings.cs]
 dotnet_diagnostic.RS0030.severity = none
 
 # The screen-check harness starts the app under check and adb, and talks only to the test server it runs itself.
-[tests/DroverHand.Native.UITests/*.cs]
+[tests/Drover.Native.UITests/*.cs]
 dotnet_diagnostic.RS0030.severity = none
 
 # The native client's browser files are compiled only into its browser build. The platform checker does not know
 # that build's framework name (browserwasm) as "browser", so it would flag every call into the browser.
-[src/DroverHand.Native/Platforms/WebAssembly/*.cs]
+[src/Drover.Native/Platforms/WebAssembly/*.cs]
 dotnet_diagnostic.CA1416.severity = none

@@ -59,7 +59,7 @@ A button is a verb and its object: `Add connection`, `Remove rule`, `Save a copy
 
 ### 6. Placeholders are examples, not instructions
 
-A field has a visible label. A placeholder, when there is one, shows the form of a value (`https://`, `droverhand.example.org`). It never carries the label, a question or a sentence. A search field's placeholder may name what is searched: `Search messages`.
+A field has a visible label. A placeholder, when there is one, shows the form of a value (`https://`, `drover.example.org`). It never carries the label, a question or a sentence. A search field's placeholder may name what is searched: `Search messages`.
 
 ### 7. No questions as headings or labels
 

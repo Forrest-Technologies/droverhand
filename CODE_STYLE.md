@@ -1,6 +1,6 @@
 # DroverHand C# Style Guide
 
-This guide is binding for all C# in this repository. The build enforces most of it through `.editorconfig`, `BannedSymbols.txt`, and `tools/DroverHand.Analyzers`. When a tool and this guide disagree, the tool's configuration is wrong.
+This guide is binding for all C# in this repository. The build enforces most of it through `.editorconfig`, `BannedSymbols.txt`, and `tools/Drover.Analyzers`. When a tool and this guide disagree, the tool's configuration is wrong.
 
 ---
 
@@ -19,7 +19,7 @@ This guide is binding for all C# in this repository. The build enforces most of 
 Always lean toward bleeding-edge C# syntax. When a newer, cleaner way exists, use it.
 
 - **Nullable reference types**: Enabled everywhere (`<Nullable>enable</Nullable>`). Zero nullable warnings in committed code.
-- **File-scoped namespaces**: Always. `namespace DroverHand.Engine.Runs;`, never the braced block form.
+- **File-scoped namespaces**: Always. `namespace Drover.Engine.Runs;`, never the braced block form.
 - **Primary constructors**: Preferred for DI-heavy classes. Parameters are used directly, with no field assignment needed.
 - **Target-typed `new`**: Use `new()` whenever the type is clear from context.
 - **Collection expressions**: `[]` for empty, `[..source]` for spreads, `["a", "b"]` for literals. Never `new List<T>()`.
@@ -38,7 +38,7 @@ Always lean toward bleeding-edge C# syntax. When a newer, cleaner way exists, us
 
 | Symbol | Convention | Example |
 |---|---|---|
-| Namespace | PascalCase, mirrors folder hierarchy, starts with `DroverHand.` | `DroverHand.Engine.Runs` |
+| Namespace | PascalCase, mirrors folder hierarchy, starts with `Drover.` | `Drover.Engine.Runs` |
 | Class / Struct / Record | PascalCase | `RunWorker` |
 | Interface | `I` + PascalCase | `ISandboxProvider` |
 | Enum type + members | PascalCase | `GrantEffect.Allow` |
@@ -120,10 +120,15 @@ A type is non-trivial when it has more than three members or more than one kind 
 **Standard region order:**
 
 1. `#region Private Fields`
-2. `#region Constructors` *(only when not using primary constructors)*
-3. `#region Properties`
-4. `#region Public Methods` or `#region Interface Implementations`
-5. `#region Private Methods` or a descriptively named group (e.g., `#region Grant Resolution`, `#region Validation`)
+2. `#region Constants`
+3. `#region Constructors` *(only when not using primary constructors)*
+4. `#region Properties`
+5. `#region Public Methods`, `#region Interface Implementations` or `#region Overrides`
+6. `#region Private Methods` or a descriptively named group (e.g., `#region Grant Resolution`, `#region Validation`)
+7. `#region Nested Types`
+
+Use descriptive names that make the intent of their contents immediately clear. `#region Helpers`, `#region Utilities`,
+`#region Misc` and `#region Other` are not descriptive names.
 
 ```csharp
 public class ThreadService(ThreadRepository threads)
@@ -230,7 +235,7 @@ public class ThreadService
 
 ### Layers
 
-- **Repositories** store and retrieve. They live in `DroverHand.Data`, one concrete class per aggregate, and are the only code that touches `DroverHandDbContext`.
+- **Repositories** store and retrieve. They live in `Drover.Data`, one concrete class per aggregate, and are the only code that touches `DroverDbContext`.
 - **Services** hold business logic. They call repositories and never build queries themselves.
 - A repository method is named for what it returns (`GetThread`, `ListThreadsForBot`), returns entities or records, and never returns `IQueryable`.
 
@@ -455,9 +460,9 @@ Never catch and swallow. Always log and rethrow, or log and handle with intent.
 Run these. They check most of the list below for you.
 
 ```bash
-dotnet build DroverHand.slnx -warnaserror
-dotnet format DroverHand.slnx --verify-no-changes
-dotnet test --solution DroverHand.slnx
+dotnet build Drover.slnx -warnaserror
+dotnet format Drover.slnx --verify-no-changes
+dotnet test --solution Drover.slnx
 ```
 
 - [ ] No nullable warnings

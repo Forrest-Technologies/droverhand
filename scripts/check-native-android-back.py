@@ -3,7 +3,7 @@
 
 The emulator has no server, so only the first screen can be reached. Back there must leave the app the way Android
 leaves any app, without a crash. Going back between screens and closing dialogs and rails first is covered by the
-navigator's tests in tests/DroverHand.Presentation.Tests.
+navigator's tests in tests/Drover.Presentation.Tests.
 """
 
 import re
@@ -11,7 +11,7 @@ import subprocess
 import time
 
 
-PACKAGE = "com.forresttechnologies.droverhand.client"
+PACKAGE = "com.forresttechnologies.drover.client"
 
 
 def shell(*args):
@@ -43,7 +43,7 @@ def main():
 
     shell("input", "keyevent", "KEYCODE_BACK")
 
-    wait_until(lambda: resumed() not in (None, PACKAGE), "Back on the first screen did not leave DroverHand.")
+    wait_until(lambda: resumed() not in (None, PACKAGE), "Back on the first screen did not leave Drover.")
     crashes = subprocess.check_output(["adb", "logcat", "-d", "-b", "crash"], text=True)
     if PACKAGE in crashes:
         raise AssertionError(f"DroverHand crashed on Back:\n{crashes}")

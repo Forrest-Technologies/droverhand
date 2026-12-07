@@ -18,8 +18,8 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
 
 jobs:
-  build-test:
-    name: Build, format, test
+  build:
+    name: Build, format, other tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -32,24 +32,50 @@ jobs:
         with:
           global-json-file: global.json
       - name: Restore
-        run: dotnet restore DroverHand.slnx
+        run: dotnet restore Drover.slnx
       # Local builds run Debug, which adds hot reload outputs that a Release build never makes (#916).
       - name: Debug build of the Web SDK test projects
         run: |
-          dotnet build tests/DroverHand.Server.Tests --no-restore -c Debug -warnaserror
-          dotnet build tests/DroverHand.Native.UITests --no-restore -c Debug -warnaserror
+          dotnet build tests/Drover.Server.Tests --no-restore -c Debug -warnaserror
+          dotnet build tests/Drover.Native.UITests --no-restore -c Debug -warnaserror
       - name: Build, warnings are errors
-        run: dotnet build DroverHand.slnx --no-restore -c Release -warnaserror
+        run: dotnet build Drover.slnx --no-restore -c Release -warnaserror
       - name: Format check
-        run: dotnet format DroverHand.slnx --no-restore --verify-no-changes
-      - name: Test
-        run: dotnet test --solution DroverHand.slnx --no-build -c Release
+        run: dotnet format Drover.slnx --no-restore --verify-no-changes
+      # Drover.Server.Tests runs in the server-tests shards; here it matches no tests, which is exit code 8.
+      - name: Test everything except Drover.Server.Tests
+        run: dotnet test --solution Drover.slnx --no-build -c Release -- --filter-not-class 'Drover.Server.Tests.*' --ignore-exit-code 8
       - name: Vulnerable packages
-        run: dotnet list DroverHand.slnx package --vulnerable --include-transitive
+        run: dotnet list Drover.slnx package --vulnerable --include-transitive
       - name: License check
         run: |
           dotnet tool restore
-          dotnet tool run nuget-license -- -i DroverHand.slnx -t -a licenses/allowed.json -mapping licenses/url-mappings.json -err
+          dotnet tool run nuget-license -- -i Drover.slnx -t -a licenses/allowed.json -mapping licenses/url-mappings.json -err
+      - name: Check out the PR base for an existing-installation upgrade
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .upgrade-base
+          persist-credentials: false
+      - name: Upgrade a signed-in base installation to the candidate
+        if: github.event_name == 'pull_request'
+        run: |
+          (cd .upgrade-base && dotnet publish src/Drover.Server -c Release -o "$RUNNER_TEMP/base-server")
+          dotnet publish src/Drover.Server --no-build -c Release -o "$RUNNER_TEMP/candidate-server"
+          export Database__Host=127.0.0.1 Database__Port=15432 Database__Database=upgrade
+          export Database__Password Database__OwnerPassword Database__AppPassword POSTGRES_PASSWORD
+          Database__Password=$(openssl rand -hex 24)
+          Database__OwnerPassword=$(openssl rand -hex 24)
+          Database__AppPassword=$(openssl rand -hex 24)
+          POSTGRES_PASSWORD=$Database__Password
+          db_image=$(docker compose config --format json | jq -er '.services.db.image')
+          docker run -d --name upgrade-postgres -p 127.0.0.1:15432:5432 \
+            -e POSTGRES_PASSWORD -e POSTGRES_DB=upgrade "$db_image"
+          trap 'docker rm -fv upgrade-postgres >/dev/null' EXIT
+          timeout 90 bash -c 'until docker exec upgrade-postgres pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+          python3 scripts/check-native-session-redeploy.py --upgrade \
+            "$RUNNER_TEMP/base-server/Drover.Server.dll" "$RUNNER_TEMP/candidate-server/Drover.Server.dll"
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -57,6 +83,69 @@ jobs:
           name: test-results
           path: "**/TestResults/**"
           if-no-files-found: ignore
+
+  # Drover.Server.Tests alone took ~45 minutes in one job, so its classes are split by first letter.
+  # The last shard excludes every other shard's letters, so a new class always runs somewhere.
+  server-tests:
+    name: Server tests (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: A-F
+            filter: "--filter-class Drover.Server.Tests.A* --filter-class Drover.Server.Tests.B* --filter-class Drover.Server.Tests.C* --filter-class Drover.Server.Tests.D* --filter-class Drover.Server.Tests.E* --filter-class Drover.Server.Tests.F*"
+          - shard: G-O
+            filter: "--filter-class Drover.Server.Tests.G* --filter-class Drover.Server.Tests.H* --filter-class Drover.Server.Tests.I* --filter-class Drover.Server.Tests.J* --filter-class Drover.Server.Tests.K* --filter-class Drover.Server.Tests.L* --filter-class Drover.Server.Tests.M* --filter-class Drover.Server.Tests.N* --filter-class Drover.Server.Tests.O*"
+          - shard: P-R
+            filter: "--filter-class Drover.Server.Tests.P* --filter-class Drover.Server.Tests.Q* --filter-class Drover.Server.Tests.R*"
+          - shard: rest
+            filter: "--filter-not-class Drover.Server.Tests.A* --filter-not-class Drover.Server.Tests.B* --filter-not-class Drover.Server.Tests.C* --filter-not-class Drover.Server.Tests.D* --filter-not-class Drover.Server.Tests.E* --filter-not-class Drover.Server.Tests.F* --filter-not-class Drover.Server.Tests.G* --filter-not-class Drover.Server.Tests.H* --filter-not-class Drover.Server.Tests.I* --filter-not-class Drover.Server.Tests.J* --filter-not-class Drover.Server.Tests.K* --filter-not-class Drover.Server.Tests.L* --filter-not-class Drover.Server.Tests.M* --filter-not-class Drover.Server.Tests.N* --filter-not-class Drover.Server.Tests.O* --filter-not-class Drover.Server.Tests.P* --filter-not-class Drover.Server.Tests.Q* --filter-not-class Drover.Server.Tests.R*"
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build tests/Drover.Server.Tests -c Release
+      - name: Test
+        env:
+          FILTER: ${{ matrix.filter }}
+        run: |
+          read -ra filter <<< "$FILTER"
+          dotnet test --project tests/Drover.Server.Tests --no-build -c Release -- "${filter[@]}"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-server-${{ matrix.shard }}
+          path: "**/TestResults/**"
+          if-no-files-found: ignore
+
+  # The required check. It passes only when the build and every shard passed.
+  build-test:
+    name: Build, format, test
+    if: always()
+    needs: [build, server-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the build and every server test shard
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              echo "::error::A required job ended with: $result"
+              exit 1
+            fi
+          done
 
   dev-postgres:
     name: Development PostgreSQL helper (${{ matrix.os }})
@@ -83,18 +172,18 @@ jobs:
       - name: Start, test, and stop PostgreSQL
         shell: bash
         run: |
-          export DROVERHAND_PG_DIR="$RUNNER_TEMP/droverhand-dev-postgres"
-          export DROVERHAND_PG_PORT=54329
+          export DROVER_PG_DIR="$RUNNER_TEMP/drover-dev-postgres"
+          export DROVER_PG_PORT=54329
           cleanup() {
             scripts/dev-postgres.sh stop
-            test ! -e "$DROVERHAND_PG_DIR"
+            test ! -e "$DROVER_PG_DIR"
           }
           trap cleanup EXIT
-          unset DROVERHAND_TEST_POSTGRES
+          unset DROVER_TEST_POSTGRES
           postgres_environment=$(scripts/dev-postgres.sh start)
           eval "$postgres_environment"
-          test -n "$DROVERHAND_TEST_POSTGRES"
-          dotnet test --project tests/DroverHand.Data.Tests -- --filter-class '*ThreadReadTests'
+          test -n "$DROVER_TEST_POSTGRES"
+          dotnet test --project tests/Drover.Data.Tests -- --filter-class '*ThreadReadTests'
 
   compose:
     name: Compose builds and starts within budget
@@ -108,7 +197,7 @@ jobs:
           persist-credentials: false
       - name: Validate compose files
         env:
-          DROVERHAND_DOMAIN: droverhand.example.org
+          DROVER_DOMAIN: drover.example.org
         run: |
           docker compose config --quiet
           docker compose --profile push config --quiet
@@ -134,9 +223,9 @@ jobs:
             test "$(wc -l < /proc/swaps)" = "1"
           fi
           start=$(date +%s)
-          docker buildx build --builder budget --load -t droverhand:local .
+          docker buildx build --builder budget --load -t drover:local .
           build_seconds=$(( $(date +%s) - start ))
-          image_bytes=$(docker image inspect droverhand:local --format '{{.Size}}')
+          image_bytes=$(docker image inspect drover:local --format '{{.Size}}')
           peak_bytes=$(cat "$cgroup/memory.peak")
           oom_kills=$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events")
           test "$oom_kills" = "0"
@@ -151,9 +240,9 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check the image default for uploaded files
         run: |
-          docker run --rm --network none --entrypoint sh droverhand:local -ec '
+          docker run --rm --network none --entrypoint sh drover:local -ec '
             test "$(id -u)" != 0
-            test "$Files__Path" = /var/lib/droverhand/files
+            test "$Files__Path" = /var/lib/drover/files
             probe="$(mktemp "$Files__Path/.probe.XXXXXXXX")"
             rm "$probe"
           '
@@ -167,7 +256,7 @@ jobs:
             "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz"
           echo "$GRYPE_SHA256  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" grype
-          "$RUNNER_TEMP/grype" docker:droverhand:local --only-fixed --fail-on high
+          "$RUNNER_TEMP/grype" docker:drover:local --only-fixed --fail-on high
       - name: Start and wait for health
         run: |
           docker compose up -d --wait --wait-timeout 180 --no-build
@@ -189,19 +278,19 @@ jobs:
           curl --fail --silent --show-error http://localhost:8080/native/service-worker.js | grep --quiet 'registration.unregister()'
       - name: The server runs as a non-root user
         run: |
-          uid=$(docker compose exec -T droverhand id -u)
+          uid=$(docker compose exec -T drover id -u)
           echo "uid=${uid}"
           test "${uid}" != "0"
       - name: The server cannot write to its root filesystem
         run: |
-          if docker compose exec -T droverhand sh -c 'touch /app/probe' 2>/dev/null; then
-            echo "the root filesystem of droverhand is writable"
+          if docker compose exec -T drover sh -c 'touch /app/probe' 2>/dev/null; then
+            echo "the root filesystem of drover is writable"
             exit 1
           fi
-          docker compose exec -T droverhand sh -c 'touch /tmp/probe && rm /tmp/probe'
+          docker compose exec -T drover sh -c 'touch /tmp/probe && rm /tmp/probe'
       - name: The server can read only its application secret
         run: |
-          docker compose exec -T droverhand sh -c 'test -r /run/secrets/app_password && test ! -e /run/secrets/postgres_password && test ! -e /run/secrets/owner_password'
+          docker compose exec -T drover sh -c 'test -r /run/secrets/app_password && test ! -e /run/secrets/postgres_password && test ! -e /run/secrets/owner_password'
       - name: Secrets and native sign-in survive container replacement
         run: |
           read_hashes() { docker compose run --rm --no-deps --entrypoint sha256sum database-init /run/secrets/postgres_password /run/secrets/owner_password /run/secrets/app_password; }

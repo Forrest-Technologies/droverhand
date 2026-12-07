@@ -57,9 +57,9 @@ The guide is the authority. The tools are configured to match it. Where no stock
 
 Stock rules that contradict the guide or the platform are switched off in `.editorconfig`, each with a comment: the rule that demands the `Async` suffix, `ConfigureAwait` advice, the `LoggerMessage` delegate advice (the guide calls `logger.LogX` directly), and argument null-check advice that nullable reference types already cover.
 
-### `DroverHand.Analyzers`
+### `Drover.Analyzers`
 
-Two small Roslyn projects in `tools/`, referenced by every project through `Directory.Build.props`: `DroverHand.Analyzers` holds the rules and `DroverHand.Analyzers.CodeFixes` holds the fixes. They are separate because the compiler hosts analyzers and must not load `Microsoft.CodeAnalysis.Workspaces`, which the fixes need (RS1038). `DroverHand.Analyzers.CodeFixes` is analyzed like every other project. `DroverHand.Analyzers` cannot be analyzed by itself during its own build, so `AnalyzersObeyTheirOwnRulesTests` runs every rule over the source of both projects. Eight rules:
+Two small Roslyn projects in `tools/`, referenced by every project through `Directory.Build.props`: `Drover.Analyzers` holds the rules and `Drover.Analyzers.CodeFixes` holds the fixes. They are separate because the compiler hosts analyzers and must not load `Microsoft.CodeAnalysis.Workspaces`, which the fixes need (RS1038). `Drover.Analyzers.CodeFixes` is analyzed like every other project. `Drover.Analyzers` cannot be analyzed by itself during its own build, so `AnalyzersObeyTheirOwnRulesTests` runs every rule over the source of both projects. Eight rules:
 
 | Id | Rule | Notes |
 | --- | --- | --- |
@@ -69,8 +69,8 @@ Two small Roslyn projects in `tools/`, referenced by every project through `Dire
 | DRV0004 | No `+` on strings | Constant-folded concatenations and user-defined operators are exempt. `+=` on a string is reported too. A chain is reported once. |
 | DRV0005 | No silent `catch` | A catch block must log (a call on `ILogger` or `LoggerExtensions`, or a `[LoggerMessage]` method), throw, or return a value built from the exception. A `throw` inside a lambda in the catch does not count. |
 | DRV0006 | Tenancy shape | An entity exposed as a `DbSet` on a `DbContext` must implement `ISpaceOwned` or `IUserOwned`, or be listed in `GlobalTables.manifest`. The manifest is passed to the analyzer as an additional file; its lines are `table_name  EntityType  # reason`, and the analyzer reads the second word. Entities the context inherits (the Identity ones) have no `DbSet` in DroverHand's source, so only the catalog tests see them. |
-| DRV0007 | Vendor containment | A vendor namespace may be referenced only by the project that wraps it and by `DroverHand.Server`'s wiring. The list is a table in `VendorContainmentAnalyzer`: `Microsoft.Agents.AI` in `DroverHand.Agents`; `Microsoft.Extensions.AI` in `DroverHand.Agents` and the two model provider adapters; `ModelContextProtocol` in `DroverHand.Adapters.Mcp`. A namespace declaration is not a reference, a dotted name is reported once, and test projects (`*.Tests`) are exempt. A new vendor package adds its row in the same pull request. |
-| DRV0008 | Data access containment | `DroverHandDbContext`, `DbSet<T>`, and `IQueryable<T>` may be used only in `DroverHand.Data`, and no public member there may return `IQueryable<T>`, also inside `Task<>` or another generic. Decided by assembly name: `DroverHand.Data` is the one allowed assembly, and an assembly ending `.Tests` is exempt. A `var` that infers one of the types is reported. |
+| DRV0007 | Vendor containment | A vendor namespace may be referenced only by the project that wraps it and by `Drover.Server`'s wiring. The list is a table in `VendorContainmentAnalyzer`: `Microsoft.Agents.AI` in `Drover.Agents`; `Microsoft.Extensions.AI` in `Drover.Agents` and the two model provider adapters; `ModelContextProtocol` in `Drover.Adapters.Mcp`. A namespace declaration is not a reference, a dotted name is reported once, and test projects (`*.Tests`) are exempt. A new vendor package adds its row in the same pull request. |
+| DRV0008 | Data access containment | `DroverDbContext`, `DbSet<T>`, and `IQueryable<T>` may be used only in `Drover.Data`, and no public member there may return `IQueryable<T>`, also inside `Task<>` or another generic. Decided by assembly name: `Drover.Data` is the one allowed assembly, and an assembly ending `.Tests` is exempt. A `var` that infers one of the types is reported. |
 
 DRV0006, DRV0007, and DRV0008 are architecture rules, not style. They give an agent a clear message at compile time for the two mistakes that matter most.
 
@@ -92,7 +92,7 @@ Each rule has tests with compliant and non-compliant samples, and a code fix whe
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <NuGetAuditLevel>low</NuGetAuditLevel>
-    <DroverHandEnableApple Condition="'$(DroverHandEnableApple)' == ''">false</DroverHandEnableApple>
+    <DroverEnableApple Condition="'$(DroverEnableApple)' == ''">false</DroverEnableApple>
   </PropertyGroup>
 
   <ItemGroup>
@@ -101,14 +101,14 @@ Each rule has tests with compliant and non-compliant samples, and a code fix whe
   </ItemGroup>
 
   <!-- Every project is checked by DroverHand's own analyzers, except the analyzer project itself. -->
-  <ItemGroup Condition="'$(MSBuildProjectName)' != 'DroverHand.Analyzers'">
-    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/DroverHand.Analyzers/DroverHand.Analyzers.csproj"
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Drover.Analyzers'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/Drover.Analyzers/Drover.Analyzers.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 
   <!-- The code fixes ride along so editors and dotnet format offer them. -->
-  <ItemGroup Condition="'$(MSBuildProjectName)' != 'DroverHand.Analyzers' And '$(MSBuildProjectName)' != 'DroverHand.Analyzers.CodeFixes'">
-    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/DroverHand.Analyzers.CodeFixes/DroverHand.Analyzers.CodeFixes.csproj"
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Drover.Analyzers' And '$(MSBuildProjectName)' != 'Drover.Analyzers.CodeFixes'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)tools/Drover.Analyzers.CodeFixes/Drover.Analyzers.CodeFixes.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 </Project>
@@ -150,8 +150,8 @@ Two more settings the checks themselves depend on, found on the first pull reque
 
 | Workflow | Triggers | Jobs |
 | --- | --- | --- |
-| `ci.yml` | Pull request, push to `main` and `develop` | Restore, a Debug build of the Web SDK test projects (local builds run Debug), build with warnings as errors, format check, all tests including the isolation suite, vulnerable package check, license check. Compose: validate the file, build the image under a 2 GB memory limit, start it, wait for health, and check that the browser client is served at the root and `/native/` sends the browser there. |
-| `native.yml` | Pull request, push to `main` and `develop` | The native client: Android build and emulator checks, desktop builds on Linux, macOS, and Windows, and the browser publish with its smoke check under the server's content security policy. |
+| `ci.yml` | Pull request, push to `main` and `develop` | Restore, a Debug build of the Web SDK test projects (local builds run Debug), build with warnings as errors, format check, all tests including the isolation suite (`Drover.Server.Tests` in four parallel shards by class name, joined by the required `Build, format, test` job), vulnerable package check, license check. Compose: validate the file, build the image under a 2 GB memory limit, start it, wait for health, and check that the browser client is served at the root and `/native/` sends the browser there. |
+| `native.yml` | Pull request, push to `main` and `develop` | The native client: Android build and emulator checks, desktop builds on Linux, macOS, and Windows, and the browser publish with its voice check under the server's content security policy. The browser smoke check (`scripts/check-native-browser.mjs`) is switched off in CI for now and runs locally only (#1464). |
 | `security.yml` | Pull request, push to `main` and `develop`, weekly | CodeQL, dependency review, secret scan, workflow lint, Dockerfile lint |
 | `android-preview.yml` | Pull request affecting Android, push to protected `develop` or `main`, legacy Android preview tag | Build APK; protected pushes sign in the Android environment and publish a prerelease from `develop` or stable APK from `main`. Android releases do not change the desktop latest-release pointer. |
 | `release.yml` | Version tag | Verify the tag is on `main`, build, test, SBOM, source archive, provenance and SBOM attestations, GitHub release. No images. |
@@ -167,11 +167,11 @@ One tool per area. All are free for a public repository and either open source o
 
 | Area | Tool | License | Why this one |
 | --- | --- | --- | --- |
-| C# static analysis | .NET analyzers, `DroverHand.Analyzers`, banned symbols, in the build | MIT | Runs on every build, locally and in CI, with the same result |
+| C# static analysis | .NET analyzers, `Drover.Analyzers`, banned symbols, in the build | MIT | Runs on every build, locally and in CI, with the same result |
 | Security analysis | CodeQL, `security-extended` queries | Free on public repositories | Data-flow analysis the build analyzers do not do. Covers C# (supports `.slnx`), the JavaScript and TypeScript in the browser client and the scripts, the Python in `scripts`, and the workflow files. |
 | Dependency vulnerabilities | NuGet audit in the build, mode `all`, with lock files | Built in | Fails the build on a vulnerable direct or transitive package |
 | New dependencies in a pull request | Dependency review action | MIT, GitHub | Blocks a pull request that adds a vulnerable or disallowed-license package |
-| Dependency updates | Dependabot | GitHub | NuGet, actions, and the Docker base image |
+| Dependency updates | Dependabot | GitHub | NuGet, actions, and the Docker base image. Pull requests target `develop`; CodeQL's `init` and `analyze` come as one grouped update, since both must run the same version |
 | Secrets | GitHub push protection, plus the gitleaks command-line tool over history | MIT | Push protection stops a secret before it lands. The CLI covers history. The CLI is run directly because its official action requires a license key for organization accounts. |
 | Dockerfile | hadolint | GPL-3.0, used as a tool only, nothing linked or shipped | The standard Dockerfile linter |
 | Compose file | `docker compose config`, plus `ComposeFileTests` | n/a | See below |
@@ -182,10 +182,10 @@ One tool per area. All are free for a public repository and either open source o
 
 ### Decisions worth noting
 
-- **No third-party container or compose scanner.** The two widely used ones had their GitHub actions compromised in 2026 (one in March, the other in March and again in April). DroverHand publishes no images, so image vulnerability scanning has little to scan: the runtime image is Microsoft's base image plus DroverHand's own build output, and Dependabot tracks the base image. For the compose file, a short test in `DroverHand.Server.Tests` parses `compose.yaml` and asserts the hardening rules: no privileged mode, no host network, no Docker socket, no host path mounts, read-only root filesystem, capabilities dropped, ports bound to localhost by default. That covers the gap with no new supply-chain exposure.
+- **No third-party container or compose scanner.** The two widely used ones had their GitHub actions compromised in 2026 (one in March, the other in March and again in April). DroverHand publishes no images, so image vulnerability scanning has little to scan: the runtime image is Microsoft's base image plus DroverHand's own build output, and Dependabot tracks the base image. For the compose file, a short test in `Drover.Server.Tests` parses `compose.yaml` and asserts the hardening rules: no privileged mode, no host network, no Docker socket, no host path mounts, read-only root filesystem, capabilities dropped, ports bound to localhost by default. That covers the gap with no new supply-chain exposure.
 - **The gitleaks project is in maintenance mode** (security fixes only), and its author has started a successor. The CLI is feature-complete for this use. Revisit when the successor ships an official action.
 - **License tool and central package management.** The tool's documentation does not mention central package management. It reads resolved packages after restore, so it should work; Phase 0 step 1 confirms it, and `dependency-review` is the backstop for new packages either way.
 - **Scorecard and runtime hardening of runners** were considered and left out for now. They add signal later, once the repository is public and has contributors.
 - **Dependabot and major versions.** Dependabot takes new .NET majors for ASP.NET Core, `Microsoft.Extensions.*` and the Docker images. It ignores major bumps of `Microsoft.EntityFrameworkCore*` and `Npgsql*` until the Npgsql EF Core provider for that major is generally available. The AI libraries are tracked at their latest release (see [ADR 0013](../adr/0013-track-the-newest-generally-available-dotnet.md)).
 - **Dependabot and `global.json`.** There are reports of project discovery failing when `global.json` pins an SDK the updater does not have. Pin a feature band with `rollForward: latestFeature`, not an exact patch.
-- **SDK 11.0.100 and Debug builds.** In Debug, this SDK hands the server's hot reload script to the Web SDK test projects that reference the server, and their build fails. `DroverHand.Server` serves no JS modules, so they are off there ([#916](https://github.com/Forrest-Technologies/drover/issues/916)). CI builds those test projects in Debug as well as the solution in Release, because local builds run Debug. The workaround goes once `global.json` moves to an SDK with the fix ([#917](https://github.com/Forrest-Technologies/drover/issues/917)).
+- **SDK 11.0.100 and Debug builds.** In Debug, this SDK hands the server's hot reload script to the Web SDK test projects that reference the server, and their build fails. `Drover.Server` serves no JS modules, so they are off there ([#916](https://github.com/Forrest-Technologies/droverhand/issues/916)). CI builds those test projects in Debug as well as the solution in Release, because local builds run Debug. The workaround goes once `global.json` moves to an SDK with the fix ([#917](https://github.com/Forrest-Technologies/droverhand/issues/917)).

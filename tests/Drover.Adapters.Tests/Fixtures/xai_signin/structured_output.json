@@ -1,0 +1,48 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from the provider's Responses API reference (https://docs.x.ai/docs/api-reference, read 2026-12-01). The model id is made up. No real server produced this.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/responses",
+      "status": 200,
+      "body": {
+        "id": "resp_struct_1",
+        "object": "response",
+        "created_at": 1794400000,
+        "status": "completed",
+        "error": null,
+        "incomplete_details": null,
+        "model": "gpt-test-reasoner",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_struct_1",
+            "status": "completed",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "{\"city\":\"Paris\",\"summary\":\"Sunny, 21 degrees\"}",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "parallel_tool_calls": true,
+        "store": false,
+        "usage": {
+          "input_tokens": 12,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens": 6,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 18
+        }
+      }
+    }
+  ]
+}

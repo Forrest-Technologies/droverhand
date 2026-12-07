@@ -2,7 +2,7 @@
 
 The design direction for DroverHand's interface, in one page. Read this before building or changing anything a person sees. The full specification, with every token value and screen, is [docs/architecture/09-design-direction.md](docs/architecture/09-design-direction.md); when the two disagree, that file wins and this one gets fixed.
 
-This file holds design facts: identity, palette, type, motion, and what the interface never does. It is direction to apply. It contains no instructions to an agent beyond that. Nothing outside this repository is needed to follow it: no plugin, no tool, no service. The rules marked (test) are enforced by the build.
+This file records the current design: identity, palette, type, motion, and what the interface never does. It is direction to apply. It contains no instructions to an agent beyond that. Nothing outside this repository is needed to follow it: no plugin, no tool, no service. The rules marked (test) are enforced by the build.
 
 ## Identity
 
@@ -35,7 +35,7 @@ Not: playful, loud, decorative, stiff, or "AI-themed".
 **Light means live.** Glow and motion mark what is working right now. Bot and tool icons can also carry a steady identity hue.
 
 - Warm (`ember`) is a person's intent: the primary action, the focus ring, send, and the tint of their own messages. It is the one color a person may turn: to an accent the theme offers, never to one near the other two.
-- Cool (`ion`) is a bot working: thinking and streaming. The line that travels around a working frame is the one exception: it takes the theme's own color, `ember`, so it matches the accent a person chose.
+- Cool (`ion`) is a bot working: thinking and streaming. A running tool is the one exception: its tick on the trail and its frame's edge take the theme's own color, `ember`, so they match the accent a person chose.
 - Violet is work passing between bots.
 - A live thing blooms: a soft light in its own accent color, around the thing that is working and nothing else.
 - If nothing is happening, nothing glows and nothing moves.
@@ -48,14 +48,14 @@ Dark is primary: the app is dark until a person chooses light or asks it to foll
 
 | Role | Token | Dark | Light |
 | --- | --- | --- | --- |
-| App background | `--dv-bg-0` | `#0B0C0E` | `#F6F6F7` |
-| Panel | `--dv-bg-1` | `#131417` | `#FFFFFF` |
-| Card, a bot's bubble | `--dv-bg-2` | `#1B1D21` | `#EEEEF0` |
-| Hover, selected | `--dv-bg-3` | `#25282D` | `#E2E3E6` |
-| Decorative line | `--dv-line` | `#2F333A` | `#D3D5DA` |
+| App background | `--dv-bg-0` | `#16181C` | `#F6F6F7` |
+| Panel | `--dv-bg-1` | `#1C1F24` | `#FFFFFF` |
+| Card, a bot's bubble | `--dv-bg-2` | `#24282E` | `#EEEEF0` |
+| Hover, selected | `--dv-bg-3` | `#2E333B` | `#E2E3E6` |
+| Decorative line | `--dv-line` | `#383E47` | `#D3D5DA` |
 | Text | `--dv-text` | `#EDEEF0` | `#131518` |
 | Secondary text | `--dv-text-2` | `#B6BAC2` | `#454A53` |
-| Captions | `--dv-text-3` | `#8C9198` | `#5F636A` |
+| Captions | `--dv-text-3` | `#9DA2AA` | `#5F636A` |
 | Human intent | `--dv-ember` | `#F08D5F` | `#A24A1C` |
 | A person's bubble | `bubble`, worked out from `ember`, not in the token files | `#4D352D` | `#E6C8BB` |
 | Bot activity | `--dv-ion` | `#6BD8DE` | `#006E73` |
@@ -78,8 +78,14 @@ Three accent colors is the limit, and each has one meaning. No gradients as deco
 
 ## Shape and space
 
+Use a frame where it separates content or clarifies an interactive boundary. A picture attachment uses the picture as its main surface, with a quiet row for the filename and file actions. Review existing colors, outlines, and surfaces when they obscure the hierarchy. Change them where it improves the workflow and check the affected themes.
+
 - Spacing on a 4 px base: 4, 8, 12, 16, 24, 32, 48.
-- The frame is round: controls are pills or nearly so, and cards, message bubbles and the composer round all four corners by 18 px, sheets and dialogs by 24. One class, `Facet`, draws every frame in the corner language of the theme in use. In Night Yard the frame is faceted: two cut corners (top left, bottom right), 6 px on controls and 10 px on larger frames, echoing the bot heads.
+- The frame is round: controls use modest rounded corners, and controls by 8 px, cards, message bubbles and the composer by 14, sheets and dialogs by 20. The three sizes are a scale: a frame is always rounder than what it holds. One class, `Facet`, draws every frame in the corner language of the theme in use. In Night Yard the frame is faceted: two cut corners (top left, bottom right), 6 px on controls and 10 px on larger frames, echoing the bot heads.
+- A surface is told apart by its fill first. A resting button, card, note, or chip sits on a lighter fill with the decorative line (`line`). The brighter boundary (`edge`, derived by the theme at 3:1 against the app background and the panel) is for a control a person types in or picks from: fields, text areas, selects, segmented controls, an off switch, an open disclosure. Caption gray (`text-3`) is a text color and never a border.
+- A state does not ring a whole card. Waiting, done, and failed are said in words by a badge or a line of colored text inside the card. The ring of a card is reserved for the live edge of running work and for a failure that stays.
+- A badge is a small filled chip: caption size, label weight, on the hover surface, its words in the state color, no outline, no oval.
+- No frame inside a frame inside a frame. Two boxes deep at most; a third level is spacing, a rule, or a heading.
 - Depth comes from a lighter surface and a 1 px line. Two levels. No soft drop shadows, no blur panels.
 - Light is not depth. Bloom belongs to the four live states and is never used to lift a surface.
 - Surfaces are plain. In Night Yard the working area (the conversation, the setup screens, the two bold screens) sits on a faint dot grid, the yard.
@@ -92,6 +98,7 @@ Every bot is a head with a visor: one band of light where a face would be. The v
 
 - Built from parts stored as data: six heads, six visors, six tops, six marks, a tilt, and the hue. The same bot always gets the same character.
 - The visor is the state: dark at rest, a slow breath when thinking, steady when writing, a bright bar sweeping across when a tool runs, a pale red when failed. Each state is also said in words.
+- A configured live avatar appears in the expanded voice call. The still picture or seeded character stands in the compact call and everywhere outside the call.
 - Below 24 px the top and the mark drop out; the head and visor remain.
 - In a conversation the bot speaks from its character. Both sides speak in bubbles: a person's on the right in a tint of their intent, a bot's on the left on the card surface, under its head at 24 px and its name, and the head stands at 48 px in the conversation's header. In Night Yard a bot's words run the full width as a document beside its head at 48 px on a faceted plate, whose edge takes the live color only while that bot is thinking or writing.
 - The crew is how a person gets around. The first column is the bot hierarchy, each bot under the one that manages it, and choosing a bot opens its one main conversation. A person talks to a bot, not to a thread. A side chat with the same bot is the exception: it opens beside the main conversation and never replaces it. The conversation's running summary opens in that same place.
@@ -106,10 +113,22 @@ Four things move, because four things are states worth seeing:
 | --- | --- |
 | A bot is thinking | A slow breath of light across its visor |
 | Text is streaming | New characters fade in over 120 ms |
-| A tool is running | A thin line in the theme's own color travels around the outline of its card, following the card's corners, then stops and the card's edge turns green or red. While a bot works, the same line travels around the composer ([ADR 0022](docs/adr/0022-live-line-goes-around-the-frame-in-the-accent.md)) |
+| A tool is running | Its card's edge lies still in the theme's own color. A success seen as it happens turns the edge green for a moment, then it settles back to rest; a failure stays red. Its tick on the trail is lit the same way ([ADR 0030](docs/adr/0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)) |
 | Work passes between bots | One pulse along the connector, out and back |
 
 Durations 120, 220, and 420 ms, one easing curve. Motion stops when the work stops. With reduced motion set, each state has a static equivalent and nothing animates.
+
+A live avatar follows the bot’s spoken audio during a call. With reduced motion enabled, the call shows the still picture or seeded character.
+
+### The live edge
+
+While a bot works, what it is doing stands at the live edge of the conversation, at its foot just above the composer, in the style the person chose in Appearance ([ADR 0030](docs/adr/0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)). Three pieces make the styles:
+
+- **Trail**: one tick for each real step of the turn, laid once as the step begins. The newest live tick glows; a finished tool's tick turns green or red. Never a tick made up to fill the line.
+- **Ticker**: the state in words, typed out once when it changes. Never retyped while the state holds.
+- **Live edge**: a mark where the answer grows. It breathes while the bot thinks, names the tool while one runs, and stands lit while the bot writes.
+
+The styles are Trail and ticker (the default), Ticker, Live edge and ticker, Trail, Live edge, and All three. Nothing circles a frame.
 
 ## What DroverHand's interface never does
 
@@ -131,6 +150,12 @@ These are the habits that make an interface look generated. Each one is checked 
 
 - No emoji as decoration or as icons. (test)
 - No glow, pulse, or dot that is not reporting a live state. (test: looping animation only inside the four state classes)
+- The machine face is for what the machine wrote: tool names, arguments, commands, output, code, addresses. Names of bots and people, statuses, counts, captions, and labels are in the interface face.
+- A link on a line of its own is told apart by the intent color and label weight. Its underline appears under the pointer or the keyboard's focus. Links inside a paragraph of a message keep their underline.
+- A menu's actions each start with a mark, and an action that removes something is in the danger color. A menu button that is only a mark has no box; a floating list takes the control edge, since nothing else lifts it.
+- The composer's plus offers two ways to add something: "Add photo or video", which opens the device's photos and videos, and "Attach file", which opens every file.
+- A row of choices always carries its title ("Reasoning effort", "Built-in web search"), at every width. A long model name takes two lines at most; a name given as a path shows its last part on the status line and whole in the picker.
+- A list of sources or links is a list of rows, each a title over its site, not a paragraph of large underlined accent text.
 - No badge above a heading, no "new" or "beta" pills, no sparkle or wand icons to signal intelligence.
 - No colored stripe down the side of a card to make it look designed.
 - No arrow on a button unless it navigates. No icon without a job.
@@ -139,7 +164,10 @@ These are the habits that make an interface look generated. Each one is checked 
 
 **Things that stay when they are not needed**
 
-- A control shows when a person needs it. A reply's actions (copy, another reply, its versions, what happened) show on the newest reply, and on an older one when it has the focus or is tapped. Ways into a conversation's panels are in one menu, and the side chats, where a person goes most, also have an icon button beside it. Hover reveals nothing, so a finger and a keyboard reach everything a pointer does.
+- Each visible control earns its place by doing something the person cannot already do at that point in the flow. An inline attachment is the preview. Offer a separate viewer only when it adds a distinct way to read or inspect the file.
+- Show a status or fact once per visible surface. If the live strip already gives the run state in words, the bar under the composer shows the model and usage. A dialog that only needs to be dismissed has one visible Close action. Keep keyboard and assistive technology shortcuts available for the same action.
+- A heading, border, or extra container exists to help someone understand what belongs together or what comes next. Start with the actual conversation, file, or task and strip away framing that competes with it.
+- A control shows when a person needs it. A reply's actions (copy, another reply, its versions, what happened, and a More menu with edit and delete) show on the newest reply, and on an older one when it has the focus or is tapped. The same menu opens on any message by a right-click, a long press, or Shift+F10; there is no swipe. Ways into a conversation's panels are in one menu, and the side chats, where a person goes most, also have an icon button beside it where the width has the room. Hover reveals nothing, so a finger and a keyboard reach everything a pointer does.
 - What a reply used is said once, in the status line under the composer, with the model that wrote it. It is not repeated under every reply.
 - The status line says something or is not there. No placeholder, no zero.
 
@@ -178,7 +206,7 @@ These are the habits that make an interface look generated. Each one is checked 
 | Choice | Why |
 | --- | --- |
 | Dark by default | Owner's decision. A tool kept open all day, used beside editors and terminals. Light is fully supported. |
-| A glowing ring, a traveling line, a pulse, each with bloom | Each reports a live state and stops when the state ends. That is the product's central idea, not decoration. The owner chose the charged look over the flat one on 2026-11-12, and a restrained default with less bloom on 2026-11-24; the charged look is Night Yard. |
+| A glowing visor, a trail tick, a pulse, each with bloom | Each reports a live state and stops when the state ends. That is the product's central idea, not decoration. The owner chose the charged look over the flat one on 2026-11-12, and a restrained default with less bloom on 2026-11-24; the charged look is Night Yard. |
 | A person's messages in a tint of their accent | The color is the person's intent, used for what the person said. Text on it is checked at 4.5:1 for every theme, mode and accent. |
 | A choice of accent | It turns one color, the person's own, and only to hues that stay apart from a bot working and work passing between bots. |
 | A loop while a bot thinks | It runs only while work is in progress. Nothing loops at rest. |
@@ -194,3 +222,7 @@ Two screens carry the personality. Everything else stays out of their way.
 2. **Activity**: the run as a timeline with a lane per bot. You can see exactly what each one did.
 
 If a change adds visual interest anywhere else, ask whether it belongs on one of these two instead.
+
+## Design references
+
+Frontend Design informs the brief-first plan, the use of real content, and the critique of copy and layout. Taste Skill informs the audit of repeated actions and content, checks at different widths, and verification of actual behavior. Apply those principles through DroverHand's own design system and native test harness. [Frontend Design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md) · [Taste Skill](https://github.com/Leonxlnx/taste-skill/blob/main/skills/taste-skill/SKILL.md)

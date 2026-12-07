@@ -1,6 +1,6 @@
 # Conversation display: the status line, a bot's work, and message times
 
-Issues: #862 (the status line), #863 (how much of a bot's work shows), #594 (which model answers, and how long a run has taken), #598 (message times and day separators), #600 (the Settings screen these switches live on).
+Issues: #862 (the status line), #863 (how much of a bot's work shows), #594 (which model answers, and how long a run has taken), #598 (message times and day separators), #600 (the Settings screen these switches live on), #1277 and #1278 (the model picker, and the effort the chip names).
 
 Wording follows the [copy guide](copy-guide.md).
 
@@ -21,15 +21,23 @@ What stays in the conversation: messages, a card that waits for the person (an a
 
 The bar spans the conversation under the composer or the read-only notice. The current model sits on the
 left. Input tokens, output tokens, and cost each occupy their own segment. While the bot works, the bar
-shows its current state alongside the model. Usage comes from the newest completed reply and includes any
-runs it handed to other bots. Unknown figures and figures the person may not read are omitted.
+shows the current state alongside the model when the live strip above the composer has no matching state text. Usage comes from the newest completed reply and includes any
+runs it handed to other bots, including replies that contain only a card or tool call. Token counts stay
+visible when cost is unknown; only the unknown cost is omitted. A run with no recorded usage shows no cost.
 
 Choose the model name to open the model picker, where the bot's default is a separate action. The picker
-shows recently selected models from this session first, then lists the full catalog the bot is allowed to use.
-Models with a provider namespace are grouped by it. Models without one appear under the bot's connection.
-Search matches the model's name, ID, or provider, and the current choice has a checkmark.
+shows favorites first, then recently selected models, then the models from every connection the person may use,
+each under the connection's name, in one list that grows as the person scrolls in either direction, with a rail
+of the connections beside it and the options of the highlighted model. Search matches the model's name, id,
+connection and kind of connection, and the current choice has a checkmark. The picker, its options and its strings
+are specified in [model-picker.md](model-picker.md).
 
-The composer's plus button opens Attach file in a popup above the button. Opening it leaves the composer
+The model name is the chip. When an effort is in effect and the model takes it, the chip names it:
+`{model name} · {Level}`, for example `Sample model · High`. Otherwise it is the model name alone. With the
+bot's own model and the bot's effort, it shows the bot's effort. The name is cut short before the effort is, so
+`High` is always readable. The chip's accessible name is `Model for this conversation: {model}, reasoning effort {Level}`.
+
+The composer's plus button opens Add photo or video and Attach file in a popup above the button. Opening it leaves the composer
 in place. Selecting an action closes its popup. Escape and a press outside dismiss it as well.
 
 Selecting a usage segment opens **Usage for this reply**, which identifies the model that wrote the reply.
@@ -60,7 +68,7 @@ On 2026-11-25 the owner asked to see a bot's work where it happened, between the
 - Closed, the work is one line: what was done, in order, a kind repeated counted once ("Searched the web 3 times, read a page"), then the number of steps, the time they took and how many failed, or `running` in the bot-activity color while a step runs. The chevron opens it to a row per step, and a row opens to the call, its arguments, output and result.
 - Work of one step is its row alone, with no line above it.
 - While a call runs, the work opens by itself and closes when it ends; a person who opens or closes it keeps that choice. A row never opens by itself: it opens when the person opens it, or when they just answered the call in it, so the page keeps its height when the answer's card becomes the row. The row then stays open. On trial: if the owner does not like it, it becomes a setting or goes.
-- While a step runs, the line of live work travels around the work's frame.
+- While a step runs, the work's frame takes a still edge in the theme's own color, and the step's tick on the trail at the live edge is lit.
 
 The line's accessible name is `{bot}'s activity, {n} steps. Opens the Activity panel.`
 
@@ -80,21 +88,23 @@ The planned **Conversation** group on the Settings screen (#600) will also hold 
 
 | Setting (stored name) | Location | Control and label | Default |
 | --- | --- | --- | --- |
-| `droverhand.conversation.status-line` | Appearance | `Switch`: `Show conversation status bar` | On |
-| `droverhand.conversation.status-line.model` | Settings, Conversation, under the switch above, shown when it is on | `Switch`: `Model` | On |
-| `droverhand.conversation.status-line.time` | the same | `Switch`: `Time and model calls` | On |
-| `droverhand.conversation.status-line.usage` | the same | `Switch`: `Tokens and cost` | On |
-| `droverhand.conversation.work` | Settings, Conversation | `Select`: `A bot's work in the conversation`, with `One line per reply`, `Every step`, `Nothing` | `One line per reply` |
-| `droverhand.conversation.times` | Settings, Conversation | `Switch`: `Show the time on messages` | Off |
+| `drover.conversation.status-line` | Appearance | `Switch`: `Show conversation status bar` | On |
+| `drover.conversation.status-line.model` | Settings, Conversation, under the switch above, shown when it is on | `Switch`: `Model` | On |
+| `drover.conversation.status-line.time` | the same | `Switch`: `Time and model calls` | On |
+| `drover.conversation.status-line.usage` | the same | `Switch`: `Tokens and cost` | On |
+| `drover.conversation.work` | Settings, Conversation | `Select`: `A bot's work in the conversation`, with `One line per reply`, `Every step`, `Nothing` | `One line per reply` |
+| `drover.conversation.times` | Settings, Conversation | `Switch`: `Show the time on messages` | Off |
 
 ## Layout at each width
 
-The status bar stays on one line and the model name truncates first. The picker is bounded by the window size
-and pages long result lists. The popups use the same theme tokens as the conversation.
+The status bar stays on one line and the model name truncates first, never the effort. On a wide window the picker is
+a flyout above the chip, at most 720 px wide and the smaller of 520 px and half the window high. On a phone it is a
+sheet from below. Either way it draws a page of the list and loads more models as the person scrolls toward either
+end; there is no cap on how many models it offers. The popups use the same theme tokens as the conversation.
 
 ## Accessibility
 
-- The model and usage buttons have distinct accessible names. The model button exposes the full name when truncated.
+- The model and usage buttons have distinct accessible names. The model button exposes the full name and the effort when the name is truncated.
 - Working state remains available in the conversation's announcements.
 - The keyboard reaches all actions and can dismiss the popups with Escape.
 - The switch has the same visible and accessible name.
@@ -103,8 +113,15 @@ and pages long result lists. The popups use the same theme tokens as the convers
 
 - [ ] No model name, token count, cost or elapsed time is drawn between or under messages, in any setting.
 - [ ] With the status line off, the composer has the same height and focus order as today.
-- [ ] Each row of the Settings table exists with its exact label, default and stored name (`tests/DroverHand.Presentation.Tests`, one case per row).
-- [ ] The line is one line at 360 px with a 60 character model name.
+- [ ] Each row of the Settings table exists with its exact label, default and stored name (`tests/Drover.Presentation.Tests`, one case per row).
+- [ ] The line is one line at 360 px with a 60 character model name, and the effort stays whole.
+- [ ] The picker opens from the chip and from the plus menu, in a flyout at 1280 px and in a sheet at 360 px (`conversation-model-picker` in `scripts/check-native-browser.mjs`).
 - [ ] Nothing in the line animates, and the elapsed time is not announced.
 - [ ] A card that waits for the person shows in full under every value of `A bot's work in the conversation`.
 - [ ] Every sentence in this file appears exactly as written.
+
+## Reply quotes
+
+Reply is first in the message menu of a stored message, reached by long press, right-click or Shift+F10. It puts the author and a two-line preview above the message field with Remove quote. Choosing another message replaces it. Escape in an empty field removes it. Sending clears it; a failed send keeps it with the words. Opening another conversation clears it. Reply is unavailable on a streaming, pending or withheld message, in handed work, and while editing.
+
+The sent reply shows the quote above its bubble, with the same hook as a card answer. Pressing a reachable quote goes to the source. A source no longer shown keeps its author and text and says From an earlier version or Not in this conversation any more. The preview is bounded to 280 characters on a grapheme boundary, with whitespace collapsed, and a files-only source uses its first file name. This is a preview, not a limit on which message can be replied to. The bot reads the quote as reference text before the person's words. There is no extra setting or new default limit.

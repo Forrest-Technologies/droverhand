@@ -1,0 +1,128 @@
+[
+  {
+    "seq": 1,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "run.started",
+    "data": "{\"status\":\"running\",\"attempt\":1}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 2,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "message.completed",
+    "data": "{\"message\":{\"id\":\"0196f1a0-0000-7000-8000-000000000134\",\"threadId\":\"0196f1a0-0000-7000-8000-000000000132\",\"position\":134,\"role\":\"assistant\",\"runId\":\"0196f1a0-0000-7000-8000-000000000131\",\"runPrincipalUserId\":\"0196f1a0-0000-7000-8000-000000000133\",\"parts\":[{\"kind\":\"text\",\"text\":\"Sample response\"},{\"kind\":\"tool_call\",\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000150\",\"toolName\":\"conversation_show\",\"arguments\":\"{}\"},{\"kind\":\"tool_call\",\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000151\",\"toolName\":\"conversation_show\",\"arguments\":\"{}\"},{\"kind\":\"tool_call\",\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000152\",\"toolName\":\"conversation_show\",\"arguments\":\"{}\"},{\"kind\":\"tool_call\",\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000153\",\"toolName\":\"conversation_show\",\"arguments\":\"{}\"},{\"kind\":\"tool_call\",\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000154\",\"toolName\":\"conversation_show\",\"arguments\":\"{}\"},{\"kind\":\"tool_call\",\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000155\",\"toolName\":\"conversation_show\",\"arguments\":\"{}\"}],\"createdAt\":\"2026-11-28T12:00:00Z\"}}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 3,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.requested",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000150\",\"toolName\":\"conversation.show\",\"title\":\"Show a card\",\"arguments\":\"{}\",\"effect\":\"allow\"}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 4,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.completed",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000150\",\"outcome\":\"completed\",\"isError\":false,\"preview\":\"{\\\"kind\\\":\\\"replies\\\",\\\"title\\\":\\\"Next\\\",\\\"replies\\\":[\\\"Continue\\\",\\\"Pause\\\"],\\\"fallback\\\":\\\"Next\\\\n1. Continue\\\\n2. Pause\\\"}\",\"durationMs\":10}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 5,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.requested",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000151\",\"toolName\":\"conversation.show\",\"title\":\"Show a card\",\"arguments\":\"{}\",\"effect\":\"allow\"}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 6,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.completed",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000151\",\"outcome\":\"completed\",\"isError\":false,\"preview\":\"{\\\"kind\\\":\\\"choices\\\",\\\"title\\\":\\\"[Sample report](https://example.test)\\\",\\\"choices\\\":[\\\"Sales\\\",\\\"Returns\\\"],\\\"multiple\\\":false,\\\"fallback\\\":\\\"Sample report\\\\n1. Sales\\\\n2. Returns\\\\n3. Something else\\\"}\",\"durationMs\":10}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 7,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.requested",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000152\",\"toolName\":\"conversation.show\",\"title\":\"Show a card\",\"arguments\":\"{}\",\"effect\":\"allow\"}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 8,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.completed",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000152\",\"outcome\":\"completed\",\"isError\":false,\"preview\":\"{\\\"kind\\\":\\\"form\\\",\\\"title\\\":\\\"Sample form\\\",\\\"fields\\\":[{\\\"name\\\":\\\"day\\\",\\\"label\\\":\\\"Day\\\",\\\"type\\\":\\\"date\\\",\\\"required\\\":true}],\\\"fallback\\\":\\\"Sample form\\\\nDay\\\"}\",\"durationMs\":10}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 9,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.requested",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000153\",\"toolName\":\"conversation.show\",\"title\":\"Show a card\",\"arguments\":\"{}\",\"effect\":\"allow\"}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 10,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.completed",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000153\",\"outcome\":\"completed\",\"isError\":false,\"preview\":\"{\\\"kind\\\":\\\"checklist\\\",\\\"title\\\":\\\"Sample work\\\",\\\"items\\\":[{\\\"label\\\":\\\"Read the report\\\",\\\"state\\\":\\\"done\\\"}],\\\"fallback\\\":\\\"Sample work\\\\nRead the report (Done)\\\"}\",\"durationMs\":10}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 11,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.requested",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000154\",\"toolName\":\"conversation.show\",\"title\":\"Show a card\",\"arguments\":\"{}\",\"effect\":\"allow\"}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 12,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.completed",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000154\",\"outcome\":\"completed\",\"isError\":false,\"preview\":\"{\\\"kind\\\":\\\"table\\\",\\\"title\\\":\\\"Sample totals\\\",\\\"columns\\\":[\\\"Total\\\"],\\\"rows\\\":[[\\\"20\\\"],[\\\"4\\\"]],\\\"fallback\\\":\\\"Sample totals\\\\nTotal\\\\n20\\\\n4\\\"}\",\"durationMs\":10}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 13,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.requested",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000155\",\"toolName\":\"conversation.show\",\"title\":\"Show a card\",\"arguments\":\"{}\",\"effect\":\"allow\"}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 14,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "tool.completed",
+    "data": "{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000155\",\"outcome\":\"completed\",\"isError\":false,\"preview\":\"{\\\"kind\\\":\\\"board\\\",\\\"title\\\":\\\"Sample board\\\",\\\"figures\\\":[{\\\"value\\\":\\\"2\\\",\\\"label\\\":\\\"Open\\\"}],\\\"states\\\":[],\\\"rows\\\":[],\\\"fallback\\\":\\\"Sample board\\\\nOpen: 2\\\"}\",\"durationMs\":10}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 15,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "message.delivered",
+    "data": "{\"message\":{\"id\":\"0196f1a0-0000-7000-8000-000000000136\",\"threadId\":\"0196f1a0-0000-7000-8000-000000000132\",\"position\":136,\"role\":\"user\",\"runId\":null,\"runPrincipalUserId\":null,\"parts\":[{\"kind\":\"text\",\"text\":\"Returns\"},{\"kind\":\"answer\",\"answer\":{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000151\",\"choices\":[1]}}],\"createdAt\":\"2026-11-28T12:00:00Z\"}}",
+    "createdAt": "2026-11-28T12:00:00Z"
+  },
+  {
+    "seq": 16,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "message.delivered",
+    "data": "{\"message\":{\"id\":\"0196f1a0-0000-7000-8000-000000000137\",\"threadId\":\"0196f1a0-0000-7000-8000-000000000132\",\"position\":137,\"role\":\"user\",\"runId\":null,\"runPrincipalUserId\":null,\"parts\":[{\"kind\":\"text\",\"text\":\"Day: 2026-12-12\"},{\"kind\":\"answer\",\"answer\":{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000152\",\"values\":{\"day\":\"2026-12-12\"}}}],\"createdAt\":\"2026-11-28T12:00:01Z\"}}",
+    "createdAt": "2026-11-28T12:00:01Z"
+  },
+  {
+    "seq": 17,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "message.delivered",
+    "data": "{\"message\":{\"id\":\"0196f1a0-0000-7000-8000-000000000138\",\"threadId\":\"0196f1a0-0000-7000-8000-000000000132\",\"position\":138,\"role\":\"user\",\"runId\":null,\"runPrincipalUserId\":null,\"parts\":[{\"kind\":\"text\",\"text\":\"Continue\"},{\"kind\":\"answer\",\"answer\":{\"toolCallId\":\"0196f1a0-0000-7000-8000-000000000150\",\"choices\":[0]}}],\"createdAt\":\"2026-11-28T12:00:02Z\"}}",
+    "createdAt": "2026-11-28T12:00:02Z"
+  },
+  {
+    "seq": 18,
+    "runId": "0196f1a0-0000-7000-8000-000000000131",
+    "type": "run.completed",
+    "data": "{\"status\":\"completed\",\"attempt\":1}",
+    "createdAt": "2026-11-28T12:00:02Z"
+  }
+]

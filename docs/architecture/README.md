@@ -25,6 +25,8 @@ This document answers the architecture handoff. It is split into one file per ha
 | 17 | [17-extensions.md](17-extensions.md) | Extensions: one file of data that adds a tool server, themes, rules, and its own settings for a space to pick up, read by a person before anything is added. Bot files: a bot shared as a file of its own |
 | 18 | [18-native-client.md](18-native-client.md) | The native client: one app for web, Android, and desktop, its tokens and controls, and how a screen moves to it |
 | 19 | [19-chat-channels.md](19-chat-channels.md) | Chat channels: one bot per channel, link codes, what crosses into the app, and operator control |
+| 20 | [20-git-hosts.md](20-git-hosts.md) | Git hosts: signing in at GitHub, connecting accounts, and a narrowed, expiring token per bot command |
+| 21 | [21-phone-calls.md](21-phone-calls.md) | Outbound phone calls: provider connections, tenant records, grants, and untrusted speech |
 
 Files that already sit at their final paths: [`/AGENTS.md`](../../AGENTS.md), [`/CODE_STYLE.md`](../../CODE_STYLE.md), [`/.editorconfig`](../../.editorconfig), [`/BannedSymbols.txt`](../../BannedSymbols.txt), and the CI and security workflows under `.github/`.
 
@@ -33,13 +35,13 @@ Files that already sit at their final paths: [`/AGENTS.md`](../../AGENTS.md), [`
 ```
  Web (WebAssembly, PWA)      Desktop: Linux, macOS, Windows      Android      [iOS: switched off]
           \                              |                          |          /
-           +---- DroverHand.Native (Uno, Skia) + DroverHand.Presentation + DroverHand.Client ----+
+           +---- Drover.Native (Uno, Skia) + Drover.Presentation + Drover.Client ----+
                                          |
                          HTTPS: JSON API + Server-Sent Events
                                          |
- +-------------------------------- DroverHand.Server ---------------------------------+
+ +-------------------------------- Drover.Server ---------------------------------+
  |  API endpoints | SSE streams | auth | run workers | scheduler | status         |
- |                              DroverHand.Engine                                     |
+ |                              Drover.Engine                                     |
  |   run loop, tool gate, grants, hierarchy, delegation, MCP connections          |
  |        |              |               |              |            |            |
  |  IAgentRuntime   IToolSource   ISandboxProvider  IPushChannel  ISecretVault ...|
@@ -87,6 +89,8 @@ Subscription sign-in by provider, as verified:
 | --- | --- | --- |
 | OpenAI | Permitted for open source and locally hosted apps, including a user's own remote machine; a paid or remotely hosted app needs separate admission | Sign-in for self-hosted servers; key-only on the hosted service until admitted |
 | OpenRouter | Permitted, OAuth issues a user-owned key | Sign-in supported |
+| Poe | Permitted for any app that registers its own client | Sign-in supported. The operator registers the app and sets the client id. No client id is shipped |
+| xAI plan | The flow uses the provider's own tool client identifier and scopes. No published statement was found that forbids this use (21 May 2026) | Sign-in on self-hosted servers. The hosted preset refuses it. Whether a plan token is accepted at the inference address is unconfirmed |
 | Hugging Face | Permitted, OAuth with an inference scope | Sign-in supported |
 | GitHub Copilot | Personal plans sign in through a GitHub OAuth app or GitHub App the operator registers ([ADR 0029](../adr/0029-copilot-registered-oauth-model-client.md)); chat is a DroverHand model client, not the Copilot SDK agent | Sign-in on self-hosted servers after the operator sets the app; hosted preset refuses personal plans |
 | Venice | Key only; no sign-in exists | First-party key connection |

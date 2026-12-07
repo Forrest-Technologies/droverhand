@@ -1,8 +1,8 @@
-namespace DroverHand.Tests.Common;
+namespace Drover.Tests.Common;
 
 /// <summary>
-/// A model provider that plays a <see cref="ScriptedModel"/> through DroverHand's own model seam, so a test runs the real
-/// engine and the real agent runtime with no network. It stands for the provider, outside any DroverHand process: one
+/// A model provider that plays a <see cref="ScriptedModel"/> through Drover's own model seam, so a test runs the real
+/// engine and the real agent runtime with no network. It stands for the provider, outside any Drover process: one
 /// instance outlives a host that is killed and restarted. It remembers the tools every call was offered and whether
 /// a tenant transaction was open in the calling flow, which must never be the case. A second provider of another
 /// <paramref name="kind"/> stands for a second connection, such as a model that reads a bot's screen.
@@ -16,6 +16,8 @@ public sealed class ScriptedModelProvider(ScriptedModel model, string kind = Scr
     private readonly ConcurrentQueue<IReadOnlyList<string>> toolsOffered = new();
 
     private readonly ConcurrentQueue<bool> transactionWasOpen = new();
+
+    private readonly ConcurrentQueue<ModelSettings> settingsUsed = new();
 
     private readonly ConcurrentQueue<string?> keys = new();
 
@@ -62,6 +64,9 @@ public sealed class ScriptedModelProvider(ScriptedModel model, string kind = Scr
     /// <summary>Every request, whole, in call order: the instructions, options, and messages as the provider got them.</summary>
     public IReadOnlyList<ModelChatRequest> Requests => [.. requests];
 
+    /// <summary>The settings each chat client was made with, in call order.</summary>
+    public IReadOnlyList<ModelSettings> SettingsUsed => [.. settingsUsed];
+
     /// <summary>The model name each chat client was made for, in order.</summary>
     public IReadOnlyList<string> ModelsAsked => [.. modelsAsked];
 
@@ -79,6 +84,7 @@ public sealed class ScriptedModelProvider(ScriptedModel model, string kind = Scr
     {
         keys.Enqueue(apiKey);
         modelsAsked.Enqueue(modelId);
+        settingsUsed.Enqueue(settings);
         return new Client(this);
     }
 

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-19
-- Source: [issue 298](https://github.com/Forrest-Technologies/drover/issues/298)
+- Source: [issue 298](https://github.com/Forrest-Technologies/droverhand/issues/298)
 
 ## Context
 
@@ -22,7 +22,7 @@ size, never from its name or a client-supplied content type.
   parsed into a bounded diagram model before the client draws it. These viewers make no request named by the file.
 - A remote image reference in Markdown is an external link with its address visible. The client has no load
   control. Opening the link is a person's explicit navigation outside the preview. This settles
-  [issue 44](https://github.com/Forrest-Technologies/drover/issues/44) without allowing output to phone home.
+  [issue 44](https://github.com/Forrest-Technologies/droverhand/issues/44) without allowing output to phone home.
 - HTML never renders in the app origin. After the normal file access check, the server issues a short-lived,
   single-use preview grant bound to that file version. A separate configured preview origin on a separate registrable domain serves the HTML. The operator must keep that origin cookieless.
   The preview service rejects requests carrying cookies and sets none. A missing preview origin leaves Download available and explains

@@ -1,10 +1,10 @@
-"""The character parts of src/DroverHand.Presentation/Components/BotLook.cs, read from that file so they never drift."""
+"""The character parts of src/Drover.Presentation/Components/BotLook.cs, read from that file so they never drift."""
 
 import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "src/DroverHand.Presentation/Components/BotLook.cs"
+SOURCE = ROOT / "src/Drover.Presentation/Components/BotLook.cs"
 
 
 def _array(text, name):

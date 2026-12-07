@@ -41,15 +41,15 @@ export async function subscribe(publicKey) {
 
 // The note the retired worker of the client's former address, /native/, leaves when it ends a subscription
 // (retired-native-worker.js in the server). The client at the root takes it up again (MovedNotifications).
-const movedNote = "droverhand-push-moved";
+const movedNote = "drover-push-moved";
 
 // Its one entry, at a path from the root, as the retired worker writes it.
-const movedEntry = "/droverhand-push-moved";
+const movedEntry = "/drover-push-moved";
 
 // The subscription an attempt to take the moved one up made, kept until the server's answer about it is known, and
 // the account it was made for: only that account may settle it.
-const candidateEntry = "/droverhand-push-candidate";
-const candidateAccountEntry = "/droverhand-push-candidate-account";
+const candidateEntry = "/drover-push-candidate";
+const candidateAccountEntry = "/drover-push-candidate-account";
 
 // "none" without the note; otherwise whether the browser still allows notifications, so the client at the root can
 // subscribe without asking.

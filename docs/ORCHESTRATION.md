@@ -13,7 +13,7 @@ The owner chats with a bot that uses MCP tools, through a compose deployment, ev
 | Thing | State |
 | --- | --- |
 | Design | Written. `docs/architecture/README.md` is the index. Decisions are in `docs/adr`. |
-| Solution | `DroverHand.slnx` builds with zero warnings. 14 source projects, empty, in the dependency direction a test enforces. |
+| Solution | `Drover.slnx` builds with zero warnings. 14 source projects, empty, in the dependency direction a test enforces. |
 | Server | Runs. Serves the browser client and health checks on port 8080. Nothing else yet. |
 | CI | Live on hosted runners: build, format, tests, vulnerable packages, license check, CodeQL, secret scan, workflow lint. |
 | Rules | `AGENTS.md`, `CODE_STYLE.md`, `DESIGN.md`. All binding. |
@@ -89,7 +89,7 @@ Match the worker to the cost of a mistake, not to the size of the diff. Three ti
 | --- | --- | --- |
 | Lead | Coordinates. Reads the design once. Writes briefs. Does the second review of lane A, #8, and #9. Runs #8 itself, because a wrong reading of a proof poisons everything after it. | Writes lane code it will also review |
 | Builder | One issue, end to end: #3, #4, #5, #6, #7, #9, #20, #21 | Reviews its own pull request |
-| Clerk | Mechanical work with a checkable answer: the review checklist items 1 to 4, reading a CI log to find the failing step, rebasing a branch whose only conflicts are in the files under "Where workers collide" | Touches `DroverHand.Data`, migrations, `sys` functions, analyzers, grants, or anything in `DroverHand.Agents`; resolves a conflict in code; decides anything |
+| Clerk | Mechanical work with a checkable answer: the review checklist items 1 to 4, reading a CI log to find the failing step, rebasing a branch whose only conflicts are in the files under "Where workers collide" | Touches `Drover.Data`, migrations, `sys` functions, analyzers, grants, or anything in `Drover.Agents`; resolves a conflict in code; decides anything |
 
 Rules for spending workers well:
 
@@ -148,7 +148,7 @@ Hard stops. Do not route around them.
 A worker gets one issue and nothing it has to guess. Use this as the brief:
 
 ```
-You are working on Forrest-Technologies/drover, issue #<n>: <title>.
+You are working on Forrest-Technologies/droverhand, issue #<n>: <title>.
 
 Read first, in full: AGENTS.md. Then the issue, then every file it links.
 For anything a person sees, read DESIGN.md.
@@ -161,9 +161,9 @@ form, whose body starts with "Closes #<n>" and follows the pull request template
 Say how each acceptance criterion was verified, with the test name or output.
 
 Before you open the pull request, all of these pass locally:
-  dotnet build DroverHand.slnx -warnaserror
-  dotnet format DroverHand.slnx --verify-no-changes
-  dotnet test --solution DroverHand.slnx
+  dotnet build Drover.slnx -warnaserror
+  dotnet format Drover.slnx --verify-no-changes
+  dotnet test --solution Drover.slnx
 
 No Docker in your environment? For data tests run:
   eval "$(scripts/dev-postgres.sh start)"
@@ -183,10 +183,11 @@ Check these before it is put in front of the owner. Most are mechanical; the bui
 2. It does one issue's work. Extra scope goes back out into a new issue.
 3. No test was deleted, skipped, or loosened. No rule was suppressed without a comment giving the reason.
 4. New table: ownership class, `IsolateBySpace`, seeder. New package: license row in `docs/architecture/05-dependencies.md`. New `sys` function: manifest entry and a reason.
-5. No query outside `DroverHand.Data`. No framework type outside `DroverHand.Agents` and server wiring. No vendor type outside its adapter.
+5. No query outside `Drover.Data`. No framework type outside `Drover.Agents` and server wiring. No vendor type outside its adapter.
 6. Interface change: screenshots in dark, light, and 360 px wide, and nothing from the "never does" list in `DESIGN.md`.
 7. `docs/architecture` still describes what the code does. If the change made a section wrong, the section is fixed in the same pull request.
 8. A changed decision has an ADR that supersedes the old one.
+9. "Still open in this area" holds the output of `scripts/area-status.sh` for the change's area, or "none" with the command that showed it. The body does not call the area finished, complete, or as good as it can be while an issue with its label is open (`AGENTS.md` section 13a).
 
 Have a second agent review anything in lane A, #8, #9, #10, and #14. Those are where a mistake is expensive.
 
@@ -197,11 +198,11 @@ Several lanes edit the same few files. Expect conflicts here and plan merges aro
 | File | Who touches it |
 | --- | --- |
 | `Directory.Packages.props` | Almost every issue adds a package |
-| `DroverHand.slnx` | Every issue that adds a project |
-| `tests/DroverHand.Domain.Tests/SolutionLayoutTests.cs` | Every issue that adds a source project must add it to the table |
+| `Drover.slnx` | Every issue that adds a project |
+| `tests/Drover.Domain.Tests/SolutionLayoutTests.cs` | Every issue that adds a source project must add it to the table |
 | `docs/architecture/05-dependencies.md` | Every issue that adds a package |
 | `.github/workflows/*.yml` | #21, later #16 |
-| `tools/DroverHand.Analyzers` | #3, then #5 (DRV0006), then #8 (DRV0007) |
+| `tools/Drover.Analyzers` | #3, then #5 (DRV0006), then #8 (DRV0007) |
 
 Rules that keep this cheap:
 

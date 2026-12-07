@@ -1,12 +1,12 @@
 # Add this override after compose.proxy.yaml to enable the separate preview site.
 services:
-  droverhand:
+  drover:
     environment:
-      DROVERHAND_PREVIEW_URL: https://${DROVERHAND_PREVIEW_DOMAIN:?Set DROVERHAND_PREVIEW_DOMAIN to a name on a separate site}
+      DROVER_PREVIEW_URL: https://${DROVER_PREVIEW_DOMAIN:?Set DROVER_PREVIEW_DOMAIN to a name on a separate site}
 
   proxy:
-    command: ["caddy", "run", "--config", "/etc/droverhand/proxy.conf", "--adapter", "caddyfile"]
+    command: ["caddy", "run", "--config", "/etc/drover/proxy.conf", "--adapter", "caddyfile"]
     environment:
-      DROVERHAND_PREVIEW_DOMAIN: ${DROVERHAND_PREVIEW_DOMAIN}
+      DROVER_PREVIEW_DOMAIN: ${DROVER_PREVIEW_DOMAIN}
     volumes:
-      - ./proxy.conf:/etc/droverhand/proxy.conf:ro
+      - ./proxy.conf:/etc/drover/proxy.conf:ro

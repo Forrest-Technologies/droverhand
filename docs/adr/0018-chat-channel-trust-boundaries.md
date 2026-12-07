@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-21
-- Source: [issue 156](https://github.com/Forrest-Technologies/drover/issues/156), owner decision 2026-11-21
+- Source: [issue 156](https://github.com/Forrest-Technologies/droverhand/issues/156), owner decision 2026-11-21
 
 ## Context
 

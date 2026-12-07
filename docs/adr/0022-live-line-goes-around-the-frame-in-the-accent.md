@@ -1,6 +1,6 @@
 # 0022. The line of live work goes around its frame, in the person's accent
 
-- Status: Proposed in its pull request
+- Status: Superseded by [0030](0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)
 - Date: 2026-11-25
 - Source: the owner's ask of 2026-11-25, with a picture of the composer while a bot worked
 - Supersedes: [0021](0021-front-office-black-and-accents.md) and DESIGN.md where they say the line of a running tool travels the top edge of its card in `ion`

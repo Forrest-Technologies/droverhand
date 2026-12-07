@@ -6,8 +6,8 @@ Every fixture is explicitly marked Sample. Each scene is captured in dark and li
 100 percent zoom and reduced motion.
 
 The capture and smoke script is `scripts/check-native-browser.mjs`. It requires the existing Playwright runtime
-from a Release build of `tests/DroverHand.Ui.Tests`. Its default target is the native publish; set
-`DROVERHAND_REFERENCE_ORIGIN` to the running existing client's origin to capture the reference. It checks actual
+from a Release build of `tests/Drover.Ui.Tests`. Its default target is the native publish; set
+`DROVER_REFERENCE_ORIGIN` to the running existing client's origin to capture the reference. It checks actual
 accessible headings, expected extension failures, unexpected console errors, and the bytes of the extension
 download invoked through its accessible control. Reference exports use the existing download link.
 
@@ -17,5 +17,5 @@ been translated, spacing differences remain, and the four placeholder screens ar
 upstream constraints are recorded in `docs/architecture/18-native-client.md`.
 
 The Blazor client and the reference mode were retired on 2026-11-20; the browser client is now served at `/`, and
-the script runs from the Playwright runtime of `tests/DroverHand.Presentation.Tests` against that client alone. These
+the script runs from the Playwright runtime of `tests/Drover.Presentation.Tests` against that client alone. These
 pictures are kept as the record of that pass.
