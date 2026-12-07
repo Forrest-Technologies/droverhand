@@ -46,6 +46,15 @@ const server = http.createServer(async (request, response) => {
         response.on('close', () => streams.delete(response));
         return;
     }
+    if (pathname === `/api/spaces/${spaceId}/files/${sampleAudio.id}`) {
+        const download = new URL(request.url, 'http://localhost').searchParams.get('download') === 'true';
+        response.writeHead(200, {
+            'Content-Type': download ? 'application/octet-stream' : 'audio/mpeg',
+            'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${sampleAudio.name}"`,
+            'Content-Length': sampleAudioBytes.length,
+        }).end(sampleAudioBytes);
+        return;
+    }
     const relative = pathname.replace(/^\//, '');
     let file = path.resolve(webRoot, relative);
     response.setHeader('Content-Security-Policy', policy);
@@ -1457,12 +1466,7 @@ try {
                     }
                 }
                 else if (address === `/api/spaces/${spaceId}/files/${sampleAudio.id}`) {
-                    const download = new URL(route.request().url()).searchParams.get('download') === 'true';
-                    await route.fulfill({
-                        contentType: 'audio/mpeg',
-                        headers: { 'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${sampleAudio.name}"` },
-                        body: sampleAudioBytes,
-                    });
+                    await route.fallback();
                     return;
                 }
                 else if (address.endsWith(`/files/${panelFile.id}/native-preview`)) {
@@ -4266,7 +4270,9 @@ async function checkMediaDialog(page, width, theme) {
     assert.equal(page.url(), address);
     const saved = page.waitForEvent('download');
     await page.getByRole('button', { name: `Download ${sampleAudio.name}`, exact: true }).press('Enter');
-    assert.equal((await saved).suggestedFilename(), sampleAudio.name);
+    const download = await saved;
+    assert.equal(download.suggestedFilename(), sampleAudio.name);
+    assert.deepEqual(await fs.readFile(await download.path()), sampleAudioBytes);
     await page.screenshot({ path: path.join(pictures, `media-player-${width}-${theme}.png`) });
     await page.keyboard.press('Escape');
     await player.waitFor({ state: 'detached' });
@@ -4276,7 +4282,8 @@ async function checkMediaDialog(page, width, theme) {
 async function checkPictureDialog(page, surface, file) {
     const address = page.url();
     const opener = surface.getByRole('button', { name: `View ${file.name}`, exact: true });
-    await opener.click();
+    // Use the button coordinates. Uno's canvas receives the pointer event above its semantic button.
+    await opener.click({ force: true });
     const download = page.getByRole('button', { name: `Download ${file.name}`, exact: true });
     await download.waitFor({ state: 'attached' });
     await page.keyboard.press('Escape');
