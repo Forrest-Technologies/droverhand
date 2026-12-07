@@ -18,6 +18,9 @@ public static class BotDefaultChoices
 
     public const string Limits = "limits";
 
+    /// <summary>Not a setting: the list of bots a save brings down to a default the space locked.</summary>
+    public const string Lock = "lock";
+
     public const string FollowsLabel = "Space default";
 
     public const string OwnLabel = "This bot's own";
@@ -41,6 +44,7 @@ public static class BotDefaultChoices
         Memory => "Memory",
         Voice => "Voice",
         Sandbox => "Sandbox",
+        Lock => "Locked defaults",
         _ => "Limits",
     };
 

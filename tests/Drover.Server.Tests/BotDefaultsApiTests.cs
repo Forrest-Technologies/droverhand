@@ -2,16 +2,26 @@ namespace Drover.Server.Tests;
 
 /// <summary>
 /// A space's bot defaults through the HTTP API over real PostgreSQL: a new bot starts from them, changing one changes no
-/// bot already there, "Apply to all bots" lists what it will change and then changes exactly that, a default the space
-/// does not let bots change cannot be loosened by a bot, only owners and admins change them, and every change is in the
-/// audit log.
+/// bot already there unless it locks a default below it, "Apply to all bots" lists what it will change and then changes
+/// exactly that, a locked default is a ceiling no bot stays above, only owners and admins change them, and every change
+/// is in the audit log.
 /// </summary>
 public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBase(postgres)
 {
+    #region Private Fields
+
+    private readonly MemorySandboxProvider sandboxes = new();
+
+    #endregion
+
     #region Overrides
 
-    protected override void ConfigureServices(IServiceCollection services) =>
+    protected override void ConfigureServices(IServiceCollection services)
+    {
         services.AddSingleton<IModelClientProvider>(_ => new ScriptedModelProvider(new ScriptedModel()));
+        services.AddSingleton<ISandboxProvider>(sandboxes);
+        services.AddSandboxTools();
+    }
 
     #endregion
 
@@ -39,7 +49,7 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
             MaxTokens = 40_000,
             MaxDelegations = 2,
         };
-        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), defaults);
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(defaults));
 
         var unnamed = await PostFor<BotSummary>(client, $"{Space(owner.SpaceId)}/bots", new CreateBotRequest("Unnamed", "Help.", Guid.Empty, null));
         var named = await PostFor<BotSummary>(client, $"{Space(owner.SpaceId)}/bots", new CreateBotRequest("Named", "Help.", first, "scripted"));
@@ -63,7 +73,7 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         var client = await SignIn(owner);
         var bot = await CreateBot(client, owner.SpaceId, "Helper");
 
-        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), Plain() with { MemoryEnabled = true, MaxSteps = 5 });
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { MemoryEnabled = true, MaxSteps = 5 }));
         var read = await GetFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{bot.Id}/definition");
 
         read.MemorySettings.Enabled.Should().BeFalse();
@@ -78,10 +88,10 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         var client = await SignIn(owner);
         var strangers = await AddConnection(await SignIn(stranger), stranger.SpaceId, "Theirs");
 
-        var named = await client.Put(Defaults(owner.SpaceId), Plain() with { SandboxPolicy = "named" });
-        var allowlist = await client.Put(Defaults(owner.SpaceId), Plain() with { SandboxPolicy = "private", SandboxNetwork = "allowlist" });
-        var elsewhere = await client.Put(Defaults(owner.SpaceId), Plain() with { ModelConnectionId = strangers, Model = "scripted" });
-        var unknown = await client.Put(Defaults(owner.SpaceId), Plain() with { SandboxPolicy = "everyone" });
+        var named = await client.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { SandboxPolicy = "named" }));
+        var allowlist = await client.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { SandboxPolicy = "private", SandboxNetwork = "allowlist" }));
+        var elsewhere = await client.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { ModelConnectionId = strangers, Model = "scripted" }));
+        var unknown = await client.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { SandboxPolicy = "everyone" }));
 
         named.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         allowlist.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -89,6 +99,196 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         (await Title(elsewhere)).Should().Be("Choose a model connection of this space.");
         unknown.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await GetFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId))).Defaults.Should().Be(Plain() with { SandboxPolicy = "none" });
+    }
+
+    [Fact]
+    public async Task A_default_voice_that_fails_its_check_is_left_off_a_new_bot_and_a_missing_default_connection_falls_back()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var first = await AddConnection(client, owner.SpaceId, "First");
+        var second = await AddConnection(client, owner.SpaceId, "Second");
+        var third = await AddConnection(client, owner.SpaceId, "Third");
+        await SeedCatalogEntry(owner.SpaceId, owner.UserId, second, "reader", new ModelCapabilities { TextToSpeech = true });
+        await SeedCatalogEntry(owner.SpaceId, owner.UserId, second, "caller", new ModelCapabilities { RealtimeVoice = true });
+        var voice = new BotVoiceBody(new VoiceChoiceBody(second, "reader", "nova"), new VoiceChoiceBody(second, "caller"));
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { ModelConnectionId = third, Model = "gone-model", Voice = voice }));
+        await InSpace(owner.SpaceId, owner.UserId, async services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            db.ModelCatalog.Remove(await db.ModelCatalog.SingleAsync(entry => entry.Model == "reader", Token));
+            db.ModelConnections.Remove(await db.ModelConnections.SingleAsync(connection => connection.Id == third, Token));
+            await db.SaveChangesAsync(Token);
+            return true;
+        });
+
+        var made = await PostFor<BotSummary>(client, $"{Space(owner.SpaceId)}/bots", new CreateBotRequest("Unnamed", "Help.", Guid.Empty, null));
+        var read = await GetFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{made.Id}/definition");
+
+        read.Voice.Should().BeEquivalentTo(new BotVoiceBody(null, new VoiceChoiceBody(second, "caller")),
+            "a voice slot that no longer passes its check is left to the space's voice, and the other is kept");
+        new[] { first, second }.Should().Contain(read.ModelConnectionId, "the default connection is gone, so the bot starts on one the space still has");
+        read.Model.Should().NotBe("gone-model");
+    }
+
+    #endregion
+
+    #region Locked Defaults
+
+    [Fact]
+    public async Task Locking_memory_and_the_sandbox_brings_every_looser_bot_down_in_the_same_save_and_retires_its_sandbox()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var old = await CreateBot(client, owner.SpaceId, "Old");
+        var strict = await CreateBot(client, owner.SpaceId, "Strict");
+        var oldRoute = $"{Space(owner.SpaceId)}/bots/{old.Id}";
+        await PutFor<BotDetail>(client, $"{oldRoute}/definition", Nothing() with
+        {
+            MemorySettings = new MemorySettingsBody(true, "summarization", null, null),
+            SandboxPolicy = "private",
+            SandboxSettings = new SandboxSettingsBody("open", [], null, Desktop: true),
+        });
+        (await client.Post($"{oldRoute}/sandbox/commands", new SandboxCommandRequest("true"))).EnsureSuccessStatusCode();
+        var before = sandboxes.Made.Last();
+        var locked = Plain() with { SandboxPolicy = "private", MemoryChangeable = false, SandboxChangeable = false };
+
+        var preview = await PostOk<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/preview", locked);
+        var unseen = await client.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(locked));
+        var unchanged = await GetFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId));
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(locked, preview.Fingerprint));
+        var oldAfter = await GetFor<BotDetail>(client, $"{oldRoute}/definition");
+        var strictAfter = await GetFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{strict.Id}/definition");
+        var live = await InSpace(owner.SpaceId, owner.UserId, services =>
+            services.GetRequiredService<SandboxRepository>().FindLiveForOwner(old.Id, Token));
+        (await client.Post($"{oldRoute}/sandbox/commands", new SandboxCommandRequest("true"))).EnsureSuccessStatusCode();
+        var after = sandboxes.Made.Last();
+
+        before.Should().Match<SandboxSpec>(spec => spec.Desktop && spec.Network.Access == NetworkAccess.Open);
+        preview.Changes.Should().Equal(new BotDefaultsChange(old.Id, "Old", "Remembers people; Own sandbox, open internet, with a screen", "Remembers nothing; Own sandbox, no network"));
+        unseen.StatusCode.Should().Be(HttpStatusCode.Conflict, "a save that changes bots needs the list the person saw");
+        unchanged.Defaults.Should().Be(Plain() with { SandboxPolicy = "none" });
+        oldAfter.Should().Match<BotDetail>(bot => !bot.MemorySettings.Enabled && bot.SandboxPolicy == "private"
+            && bot.SandboxSettings.Network == "off" && !bot.SandboxSettings.Desktop);
+        strictAfter.Should().Match<BotDetail>(bot => !bot.MemorySettings.Enabled && bot.SandboxPolicy == "none", "a bot under the ceiling is not touched");
+        live.Should().BeNull("the sandbox made with a screen and the open internet is retired");
+        after.Should().Match<SandboxSpec>(spec => !spec.Desktop && spec.Network.Access == NetworkAccess.Off,
+            "the next use makes a sandbox with the lowered settings");
+
+        var rows = await InSpace(owner.SpaceId, owner.UserId, async services =>
+        {
+            var audit = services.GetRequiredService<AuditRepository>();
+            return (await audit.ListEntriesAbout(owner.SpaceId, Token)).Concat(await audit.ListEntriesAbout(old.Id, Token)).Concat(await audit.ListEntriesAbout(strict.Id, Token)).ToList();
+        });
+        rows.Should().ContainSingle(row => row.Action == BotDefaultsService.ChangedAction).Which.Data.GetRawText().Should().Contain(old.Id.ToString());
+        rows.Where(row => row.Action == "bot.updated" && row.TargetId == old.Id).Should().HaveCount(2, "the person's edit and the lowering");
+        rows.Where(row => row.Action == "bot.updated" && row.TargetId == strict.Id).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_bot_stored_above_a_locked_default_cannot_be_saved_or_duplicated_until_it_is_brought_down()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var bot = await CreateBot(client, owner.SpaceId, "Helper");
+        var route = $"{Space(owner.SpaceId)}/bots/{bot.Id}";
+        var locked = Plain() with { MemoryChangeable = false };
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(locked));
+        await InSpace(owner.SpaceId, owner.UserId, async services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            var stored = await db.Bots.SingleAsync(found => found.Id == bot.Id, Token);
+            stored.MemorySettings = stored.MemorySettings with { Enabled = true };
+            await db.SaveChangesAsync(Token);
+            return true;
+        });
+
+        var renamed = await client.Put($"{route}/definition", Nothing() with { Name = "Renamed" });
+        var copied = await client.Post($"{route}/duplicate");
+        var preview = await PostOk<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/preview", locked);
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(locked, preview.Fingerprint));
+        var renamedAfter = await PutFor<BotDetail>(client, $"{route}/definition", Nothing() with { Name = "Renamed" });
+        var copy = await ReadAs<BotDetail>(await client.Post($"{route}/duplicate"), HttpStatusCode.Created);
+
+        renamed.StatusCode.Should().Be(HttpStatusCode.BadRequest, "every save is checked whole, not only the part that changed");
+        (await Title(renamed)).Should().Be(new BotDefaults { MemoryChangeable = false }.FindLooserMemory(true));
+        copied.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a copy never starts looser than a locked default");
+        preview.Changes.Select(change => change.BotId).Should().Equal(bot.Id);
+        renamedAfter.Should().Match<BotDetail>(found => found.Name == "Renamed" && !found.MemorySettings.Enabled);
+        copy.MemorySettings.Enabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task One_bot_that_cannot_be_changed_stops_the_whole_save_or_apply_and_names_itself()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var alpha = await CreateBot(client, owner.SpaceId, "Alpha");
+        var zed = await CreateBot(client, owner.SpaceId, "Zed");
+        var memoryOn = Nothing() with { MemorySettings = new MemorySettingsBody(true, "summarization", null, null) };
+        await PutFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{alpha.Id}/definition", memoryOn);
+        await PutFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{zed.Id}/definition", memoryOn);
+        await InSpace(owner.SpaceId, owner.UserId, async services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            (await db.Bots.SingleAsync(found => found.Id == zed.Id, Token)).Instructions = new string('x', BotService.MaxInstructionsLength + 1);
+            await db.SaveChangesAsync(Token);
+            return true;
+        });
+        var locked = Plain() with { MemoryChangeable = false };
+        var expected = $"Zed could not be changed: Keep the instructions under {BotService.MaxInstructionsLength} characters. Fix that in Zed's editor, then try again. No bot was changed.";
+
+        var preview = await PostOk<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/preview", locked);
+        var save = await client.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(locked, preview.Fingerprint));
+        var afterSave = await GetFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{alpha.Id}/definition");
+        var stored = await GetFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId));
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain()));
+        var list = await GetFor<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/apply/memory");
+        var apply = await client.Post($"{Defaults(owner.SpaceId)}/apply", new ApplyBotDefaultsRequest("memory", list.Fingerprint));
+        var afterApply = await GetFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{alpha.Id}/definition");
+
+        preview.Changes.Select(change => change.BotName).Should().Equal("Alpha", "Zed");
+        save.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Title(save)).Should().Be(expected);
+        afterSave.MemorySettings.Enabled.Should().BeTrue("Alpha, changed before Zed refused, is rolled back");
+        stored.Defaults.MemoryChangeable.Should().BeTrue("the defaults are not saved either");
+        list.Changes.Select(change => change.BotName).Should().Equal("Alpha", "Zed");
+        apply.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Title(apply)).Should().Be(expected);
+        afterApply.MemorySettings.Enabled.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Another_space_cannot_list_save_or_apply_these_defaults_and_its_bots_are_never_listed()
+    {
+        var owner = await SeedPerson("owner");
+        var stranger = await SeedPerson("stranger");
+        var client = await SignIn(owner);
+        var outsider = await SignIn(stranger);
+        var mine = await CreateBot(client, owner.SpaceId, "Mine");
+        var theirs = await CreateBot(outsider, stranger.SpaceId, "Theirs");
+        var memoryOn = Nothing() with { MemorySettings = new MemorySettingsBody(true, "summarization", null, null) };
+        await PutFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{mine.Id}/definition", memoryOn);
+        await PutFor<BotDetail>(outsider, $"{Space(stranger.SpaceId)}/bots/{theirs.Id}/definition", memoryOn);
+        var locked = Plain() with { MemoryChangeable = false };
+
+        var preview = await PostOk<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/preview", locked);
+        var previewElsewhere = await outsider.Post($"{Defaults(owner.SpaceId)}/preview", locked);
+        var saveElsewhere = await outsider.Put(Defaults(owner.SpaceId), new SetBotDefaultsRequest(locked, preview.Fingerprint));
+        var listElsewhere = await outsider.Get($"{Defaults(owner.SpaceId)}/apply/memory");
+        var applyElsewhere = await outsider.Post($"{Defaults(owner.SpaceId)}/apply", new ApplyBotDefaultsRequest("memory", "x"));
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(locked, preview.Fingerprint));
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { MemoryEnabled = true }));
+        var apply = await GetFor<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/apply/memory");
+        var theirsAfter = await GetFor<BotDetail>(outsider, $"{Space(stranger.SpaceId)}/bots/{theirs.Id}/definition");
+
+        preview.Changes.Select(change => change.BotId).Should().Equal(mine.Id);
+        previewElsewhere.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        saveElsewhere.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        listElsewhere.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        applyElsewhere.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        apply.Changes.Select(change => change.BotId).Should().Equal(mine.Id);
+        theirsAfter.MemorySettings.Enabled.Should().BeTrue("a lock in one space never changes a bot of another");
     }
 
     #endregion
@@ -103,7 +303,7 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         var alpha = await CreateBot(client, owner.SpaceId, "Alpha");
         var beta = await CreateBot(client, owner.SpaceId, "Beta");
         await PutFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{beta.Id}/definition", Nothing() with { MemorySettings = new MemorySettingsBody(true, "summarization", null, null), RunLimits = new RunLimitsBody(9, null, null) });
-        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), Plain() with { MemoryEnabled = true, MaxSteps = 9 });
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { MemoryEnabled = true, MaxSteps = 9 }));
 
         var memory = await GetFor<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/apply/memory");
         var applied = await PostOk<IReadOnlyList<BotDefaultsChange>>(client, $"{Defaults(owner.SpaceId)}/apply", new ApplyBotDefaultsRequest("memory", memory.Fingerprint));
@@ -132,7 +332,7 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         var owner = await SeedPerson("owner");
         var client = await SignIn(owner);
         var alpha = await CreateBot(client, owner.SpaceId, "Alpha");
-        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), Plain() with { MaxSteps = 4 });
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { MaxSteps = 4 }));
         var seen = await GetFor<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/apply/limits");
         var beta = await CreateBot(client, owner.SpaceId, "Beta");
         await PutFor<BotDetail>(client, $"{Space(owner.SpaceId)}/bots/{beta.Id}/definition", Nothing() with { RunLimits = new RunLimitsBody(30, null, null) });
@@ -148,6 +348,23 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         alphaAfter.RunLimits.MaxSteps.Should().BeNull("nothing changes when the list was not the one the person saw");
     }
 
+    [Fact]
+    public async Task Applying_a_default_every_bot_already_has_changes_nothing_and_writes_no_audit_row()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        await CreateBot(client, owner.SpaceId, "Alpha");
+
+        var list = await GetFor<BotDefaultsPreview>(client, $"{Defaults(owner.SpaceId)}/apply/memory");
+        var applied = await PostOk<IReadOnlyList<BotDefaultsChange>>(client, $"{Defaults(owner.SpaceId)}/apply", new ApplyBotDefaultsRequest("memory", list.Fingerprint));
+        var rows = await InSpace(owner.SpaceId, owner.UserId, services =>
+            services.GetRequiredService<AuditRepository>().ListEntriesAbout(owner.SpaceId, Token));
+
+        list.Changes.Should().BeEmpty();
+        applied.Should().BeEmpty();
+        rows.Should().NotContain(row => row.Action == BotDefaultsService.AppliedAction);
+    }
+
     #endregion
 
     #region Narrowing
@@ -159,7 +376,7 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         var client = await SignIn(owner);
         var bot = await CreateBot(client, owner.SpaceId, "Helper");
         var route = $"{Space(owner.SpaceId)}/bots/{bot.Id}/definition";
-        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), Plain() with { SandboxPolicy = "private", MemoryChangeable = false, SandboxChangeable = false });
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { SandboxPolicy = "private", MemoryChangeable = false, SandboxChangeable = false }));
 
         var memoryOn = await client.Put(route, Nothing() with { MemorySettings = new MemorySettingsBody(true, "summarization", null, null) });
         var shared = await client.Put(route, Nothing() with { SandboxPolicy = "subtree" });
@@ -176,7 +393,7 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         stricter.SandboxPolicy.Should().Be("none");
         renamed.Name.Should().Be("Renamed");
 
-        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), Plain() with { SandboxPolicy = "private" });
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { SandboxPolicy = "private" }));
         var nowShared = await PutFor<BotDetail>(client, route, Nothing() with { SandboxPolicy = "subtree", MemorySettings = new MemorySettingsBody(true, "summarization", null, null) });
         nowShared.SandboxPolicy.Should().Be("subtree", "a changeable default may be loosened");
         nowShared.MemorySettings.Enabled.Should().BeTrue();
@@ -189,7 +406,7 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         var client = await SignIn(owner);
         var bot = await CreateBot(client, owner.SpaceId, "Helper");
         var route = $"{Space(owner.SpaceId)}/bots/{bot.Id}/definition";
-        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), Plain() with { MaxSteps = 10, LimitsChangeable = false });
+        await PutFor<SpaceBotDefaultsResponse>(client, Defaults(owner.SpaceId), new SetBotDefaultsRequest(Plain() with { MaxSteps = 10, LimitsChangeable = false }));
 
         var higher = await client.Put(route, Nothing() with { RunLimits = new RunLimitsBody(11, null, null) });
         var lower = await PutFor<BotDetail>(client, route, Nothing() with { RunLimits = new RunLimitsBody(3, null, null) });
@@ -214,10 +431,10 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         var route = Defaults(owner.SpaceId);
 
         var first = await GetFor<SpaceBotDefaultsResponse>(asMember, route);
-        var denied = await asMember.Put(route, Plain() with { MemoryEnabled = true });
+        var denied = await asMember.Put(route, new SetBotDefaultsRequest(Plain() with { MemoryEnabled = true }));
         var listDenied = await asMember.Get($"{route}/apply/memory");
         var applyDenied = await asMember.Post($"{route}/apply", new ApplyBotDefaultsRequest("memory", "x"));
-        var saved = await PutFor<SpaceBotDefaultsResponse>(asAdmin, route, Plain() with { MemoryEnabled = true });
+        var saved = await PutFor<SpaceBotDefaultsResponse>(asAdmin, route, new SetBotDefaultsRequest(Plain() with { MemoryEnabled = true }));
         var unknown = await asAdmin.Get($"{route}/apply/everything");
 
         first.Defaults.Should().Be(Plain() with { SandboxPolicy = "none" });
@@ -235,9 +452,9 @@ public sealed class BotDefaultsApiTests(PostgresServer postgres) : ServerTestBas
         var client = await SignIn(owner);
         var route = Defaults(owner.SpaceId);
 
-        await PutFor<SpaceBotDefaultsResponse>(client, route, Plain() with { MemoryEnabled = true });
-        await PutFor<SpaceBotDefaultsResponse>(client, route, Plain() with { MemoryEnabled = true });
-        await PutFor<SpaceBotDefaultsResponse>(client, route, Plain() with { MemoryEnabled = true, MaxTokens = 20_000 });
+        await PutFor<SpaceBotDefaultsResponse>(client, route, new SetBotDefaultsRequest(Plain() with { MemoryEnabled = true }));
+        await PutFor<SpaceBotDefaultsResponse>(client, route, new SetBotDefaultsRequest(Plain() with { MemoryEnabled = true }));
+        await PutFor<SpaceBotDefaultsResponse>(client, route, new SetBotDefaultsRequest(Plain() with { MemoryEnabled = true, MaxTokens = 20_000 }));
 
         var rows = await InSpace(owner.SpaceId, owner.UserId, services =>
             services.GetRequiredService<AuditRepository>().ListEntriesAbout(owner.SpaceId, Token));

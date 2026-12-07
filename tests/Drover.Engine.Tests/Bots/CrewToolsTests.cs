@@ -201,6 +201,8 @@ public sealed class CrewToolsTests(PostgresServer postgres)
             },
         });
 
+        await SetMaker(world, memory: true, SandboxPolicy.Subtree, NetworkAccess.Open, desktop: false, maxSteps: null);
+
         var scoutId = await Add(world, host, world.BotId, """{"name":"Scout"}""");
         var named = await Add(world, host, world.BotId, """{"name":"Named","model":"scripted"}""");
 
@@ -212,6 +214,59 @@ public sealed class CrewToolsTests(PostgresServer postgres)
             && bot.RunLimits.MaxSteps == 7 && bot.RunLimits.MaxTokens == 9000 && bot.RunLimits.MaxDelegations == 1);
         (await ReadBot(world, named)).Should().Match<Bot>(bot => bot.Model == "scripted" && bot.MemorySettings.Enabled,
             "a model the bot asks for wins, and the rest still comes from the space");
+    }
+
+    [Fact]
+    public async Task A_bot_made_by_a_stricter_bot_is_held_to_its_maker_and_never_starts_looser()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.StartHost();
+        await world.SetSpaceSettings(new SpaceSettings
+        {
+            BotDefaults = new BotDefaults
+            {
+                MemoryEnabled = true,
+                SandboxPolicy = SandboxPolicy.Subtree,
+                SandboxNetwork = NetworkAccess.Open,
+                SandboxDesktop = true,
+                MaxSteps = 7,
+                MaxTokens = 9000,
+            },
+        });
+        await SetMaker(world, memory: false, SandboxPolicy.Private, NetworkAccess.Off, desktop: false, maxSteps: 3);
+
+        var scoutId = await Add(world, host, world.BotId, """{"name":"Scout"}""");
+
+        (await ReadBot(world, scoutId)).Should().Match<Bot>(bot => !bot.MemorySettings.Enabled
+            && bot.SandboxPolicy == SandboxPolicy.Private
+            && bot.SandboxSettings.Network == NetworkAccess.Off
+            && !bot.SandboxSettings.Desktop
+            && bot.RunLimits.MaxSteps == 3
+            && bot.RunLimits.MaxTokens == 9000,
+            "each part is the stricter of the space default and the maker, and the maker sets no token limit");
+
+        await SetMaker(world, memory: false, SandboxPolicy.None, NetworkAccess.Off, desktop: false, maxSteps: null);
+        var bare = await Add(world, host, world.BotId, """{"name":"Bare"}""");
+
+        (await ReadBot(world, bare)).Should().Match<Bot>(bot => bot.SandboxPolicy == SandboxPolicy.None
+            && bot.SandboxSettings.Network == NetworkAccess.Off && !bot.SandboxSettings.Desktop && bot.RunLimits.MaxSteps == 7,
+            "a maker with no sandbox makes bots with none");
+    }
+
+    [Fact]
+    public async Task A_bot_made_by_a_bot_falls_back_to_its_makers_model_when_the_default_connection_is_gone()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.StartHost();
+        await world.SetSpaceSettings(new SpaceSettings
+        {
+            BotDefaults = new BotDefaults { ModelConnectionId = Guid.NewGuid(), Model = "gone-model", MemoryEnabled = false },
+        });
+        var maker = await ReadBot(world, world.BotId);
+
+        var scoutId = await Add(world, host, world.BotId, """{"name":"Scout"}""");
+
+        (await ReadBot(world, scoutId)).Should().Match<Bot>(bot => bot.ModelConnectionId == maker.ModelConnectionId && bot.Model == maker.Model);
     }
 
     [Fact]
@@ -995,6 +1050,18 @@ public sealed class CrewToolsTests(PostgresServer postgres)
 
     private static async Task<Guid> Add(RunWorld world, EngineHost host, Guid botId, string arguments) =>
         (await Run(world, host, botId, "crew.add", arguments)).GetProperty("id").GetGuid();
+
+    private static Task<bool> SetMaker(RunWorld world, bool memory, SandboxPolicy policy, NetworkAccess network, bool desktop, int? maxSteps) =>
+        world.Transact(async services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            var maker = await db.Bots.SingleAsync(bot => bot.Id == world.BotId, RunWorld.Token);
+            maker.MemorySettings = maker.MemorySettings with { Enabled = memory };
+            maker.SandboxPolicy = policy;
+            maker.SandboxSettings = maker.SandboxSettings with { Network = network, Desktop = desktop };
+            maker.RunLimits = maker.RunLimits with { MaxSteps = maxSteps };
+            return true;
+        });
 
     private static Task<Bot> ReadBot(RunWorld world, Guid botId) =>
         world.Read(db => db.Bots.AsNoTracking().SingleAsync(bot => bot.Id == botId, RunWorld.Token));

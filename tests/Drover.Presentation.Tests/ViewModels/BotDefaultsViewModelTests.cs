@@ -1,9 +1,9 @@
 namespace Drover.Presentation.Tests.ViewModels;
 
 /// <summary>
-/// The bot defaults screen against a stand-in server: what a member may change, what one save sends, how "Apply to all
-/// bots" lists the bots before it changes them, and what happens when that list is out of date. The native screen names
-/// every control.
+/// The bot defaults screen against a stand-in server: what a member may change, what one save sends, how a save that
+/// locks a default and "Apply to all bots" list the bots before they change them, and what happens when that list is out
+/// of date. The native screen names every control.
 /// </summary>
 public sealed class BotDefaultsViewModelTests : ViewModelTest
 {
@@ -51,6 +51,7 @@ public sealed class BotDefaultsViewModelTests : ViewModelTest
             LimitsChangeable = false,
         };
         Server.Answer("PUT", path, stored with { Defaults = expected });
+        Server.Answer("POST", $"{path}/preview", new BotDefaultsPreview(BotDefaultChoices.Lock, [], "f0"));
         screen.ChooseModel(BotDefaultsViewModel.ChoiceValue(connection, "sample-model"));
         screen.ChooseMemory(true);
         screen.MemoryChangeable(false);
@@ -63,7 +64,8 @@ public sealed class BotDefaultsViewModelTests : ViewModelTest
         screen.CanApply.Should().BeFalse("a default is applied only once it is saved");
         await screen.Save();
 
-        Body<BotDefaultsBody>(Server.Sent("PUT", path).Single()).Should().Be(expected);
+        Body<BotDefaultsBody>(Server.Sent("POST", $"{path}/preview").Single()).Should().Be(expected);
+        Body<SetBotDefaultsRequest>(Server.Sent("PUT", path).Single()).Should().Be(new SetBotDefaultsRequest(expected));
         screen.Notice.Should().Be(BotDefaultsViewModel.Saved);
         screen.HasChanges.Should().BeFalse();
         screen.MaxSteps.Should().Be("12");
@@ -97,8 +99,96 @@ public sealed class BotDefaultsViewModelTests : ViewModelTest
 
         screen.ChooseMaxSteps("many");
         await screen.Save();
+        var many = screen.Problem;
+        screen.ChooseMaxSteps("0");
+        await screen.Save();
+        var zeroSteps = screen.Problem;
 
-        screen.Problem.Should().Be(BotDefaultsViewModel.UnreadableLimit);
+        many.Should().Be(BotDefaultsViewModel.UnreadableLimit);
+        zeroSteps.Should().Be(BotDefaultsViewModel.UnreadableLimit, "a run makes at least one model call");
+        Server.Sent("PUT", path).Should().BeEmpty();
+        Server.Sent("POST", $"{path}/preview").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Zero_handoffs_is_a_limit_that_is_saved()
+    {
+        Answer();
+        Server.Answer("POST", $"{path}/preview", new BotDefaultsPreview(BotDefaultChoices.Lock, [], "f0"));
+        Server.Answer("PUT", path, stored with { Defaults = plain with { MaxDelegations = 0 } });
+        var screen = Make<BotDefaultsViewModel>();
+        await screen.Open();
+
+        screen.ChooseMaxHandoffs("0");
+        await screen.Save();
+
+        Body<SetBotDefaultsRequest>(Server.Sent("PUT", path).Single()).Defaults.MaxDelegations.Should().Be(0);
+        screen.MaxHandoffs.Should().Be("0");
+    }
+
+    [Fact]
+    public async Task A_save_that_locks_a_default_lists_the_bots_it_brings_down_and_saves_only_when_confirmed()
+    {
+        Answer();
+        var lowered = new BotDefaultsPreview(BotDefaultChoices.Lock, [new(alpha, "Alpha", "Remembers people", "Remembers nothing")], "f1");
+        var locked = plain with { MemoryChangeable = false };
+        Server.Answer("POST", $"{path}/preview", lowered);
+        Server.Answer("PUT", path, stored with { Defaults = locked });
+        var screen = Make<BotDefaultsViewModel>();
+        await screen.Open();
+
+        screen.MemoryChangeable(false);
+        await screen.Save();
+
+        screen.Preview.Should().BeEquivalentTo(lowered);
+        screen.ConfirmWords.Should().Be("Save and change 1 bot");
+        Server.Sent("PUT", path).Should().BeEmpty("nothing is saved before the person sees which bots change");
+
+        await screen.Apply();
+
+        Body<SetBotDefaultsRequest>(Server.Sent("PUT", path).Single()).Should().Be(new SetBotDefaultsRequest(locked, "f1"));
+        Server.Sent("POST", $"{path}/apply").Should().BeEmpty();
+        screen.Preview.Should().BeNull();
+        screen.Notice.Should().Be(BotDefaultsViewModel.SavedLowering(1));
+        screen.HasChanges.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_lock_list_the_bots_outgrew_is_read_again_and_nothing_is_saved()
+    {
+        Answer();
+        var first = new BotDefaultsPreview(BotDefaultChoices.Lock, [new(alpha, "Alpha", "Remembers people", "Remembers nothing")], "f1");
+        var now = new BotDefaultsPreview(BotDefaultChoices.Lock, [new(alpha, "Alpha", "Remembers people", "Remembers nothing"), new(beta, "Beta", "Remembers people", "Remembers nothing")], "f2");
+        Server.AnswerInTurn("POST", $"{path}/preview", first, now);
+        Server.Refuse("PUT", path, HttpStatusCode.Conflict, "The bots changed.");
+        var screen = Make<BotDefaultsViewModel>();
+        await screen.Open();
+
+        screen.MemoryChangeable(false);
+        await screen.Save();
+        await screen.Apply();
+
+        screen.Preview.Should().BeEquivalentTo(now);
+        screen.PreviewNote.Should().Be(BotDefaultsViewModel.LockListChangedNote);
+        screen.ConfirmWords.Should().Be("Save and change 2 bots");
+        screen.HasChanges.Should().BeTrue("the draft is kept for the person to confirm again");
+        screen.Notice.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Changing_a_choice_while_the_lock_list_is_open_closes_it()
+    {
+        Answer();
+        Server.Answer("POST", $"{path}/preview", new BotDefaultsPreview(BotDefaultChoices.Lock, [new(alpha, "Alpha", "Remembers people", "Remembers nothing")], "f1"));
+        var screen = Make<BotDefaultsViewModel>();
+        await screen.Open();
+
+        screen.MemoryChangeable(false);
+        await screen.Save();
+        screen.ChooseMaxSteps("5");
+        await screen.Apply();
+
+        screen.Preview.Should().BeNull("the list was for other choices");
         Server.Sent("PUT", path).Should().BeEmpty();
     }
 
@@ -175,8 +265,23 @@ public sealed class BotDefaultsViewModelTests : ViewModelTest
         await screen.Apply();
 
         screen.Preview!.Changes.Should().BeEmpty();
+        screen.EmptyListWords.Should().Be(BotDefaultsViewModel.NothingToChange);
         Server.Sent("POST", $"{path}/apply").Should().BeEmpty();
         BotDefaultsViewModel.NothingToChange.Should().Contain("Nothing would change");
+    }
+
+    [Fact]
+    public async Task An_empty_model_list_with_no_default_model_says_no_default_model_is_set()
+    {
+        Answer();
+        Server.Answer("GET", $"{path}/apply/model", new BotDefaultsPreview("model", [], "f0"));
+        var screen = Make<BotDefaultsViewModel>();
+        await screen.Open();
+
+        await screen.ListChanges(BotDefaultChoices.Model);
+
+        screen.EmptyListWords.Should().Be(BotDefaultsViewModel.NoDefaultModel);
+        BotDefaultsViewModel.NoDefaultModel.Should().StartWith("No default model is set");
     }
 
     [Fact]

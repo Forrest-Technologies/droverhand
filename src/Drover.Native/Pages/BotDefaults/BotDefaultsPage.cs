@@ -106,6 +106,7 @@ public sealed class BotDefaultsPage : Screen
         ready.Children.Add(saved);
         ready.Children.Add(applyHint);
         ready.Children.Add(save);
+        ready.Children.Add(LockList());
 
         model.PropertyChanged += (_, _) => Refresh();
         Unloaded += (_, _) => model.Leave();
@@ -125,6 +126,14 @@ public sealed class BotDefaultsPage : Screen
     protected override Task Opened(RouteMatch<Type> route) => model.Open();
 
     private static Switch Changeable() => new() { Label = BotDefaultsViewModel.ChangeableLabel, About = BotDefaultsViewModel.ChangeableAbout };
+
+    // The bots a save brings down to a locked default, shown in place of the save until the person confirms or cancels.
+    private StackPanel LockList()
+    {
+        var list = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+        lists[BotDefaultChoices.Lock] = list;
+        return list;
+    }
 
     // One setting: its name, its controls, its "Apply to all bots", and the list that button opens, under it.
     private Facet Card(string setting, params UIElement[] controls)
@@ -236,12 +245,20 @@ public sealed class BotDefaultsPage : Screen
             host.Children.Add(new StatusNote { Kind = NoteKind.Info, Text = note });
         }
 
-        if (preview.Changes.Count == 0)
+        if (preview.Setting == BotDefaultChoices.Lock)
         {
-            host.Children.Add(Styles.Text(BotDefaultsViewModel.NothingToChange, "DvTextSecondary"));
+            host.Children.Add(Styles.Text(BotDefaultsViewModel.LockListAbout, "DvTextParagraph"));
         }
 
-        var rows = new NamedGroup($"{BotDefaultsViewModel.ApplyLabel}: {BotDefaultChoices.Title(preview.Setting)}", "DvSpace3") { Role = AutomationControlType.List };
+        if (preview.Changes.Count == 0)
+        {
+            host.Children.Add(Styles.Text(model.EmptyListWords, "DvTextSecondary"));
+        }
+
+        var name = preview.Setting == BotDefaultChoices.Lock
+            ? BotDefaultsViewModel.LockListName
+            : $"{BotDefaultsViewModel.ApplyLabel}: {BotDefaultChoices.Title(preview.Setting)}";
+        var rows = new NamedGroup(name, "DvSpace3") { Role = AutomationControlType.List };
         foreach (var change in preview.Changes)
         {
             rows.Children.Add(PageParts.Column(

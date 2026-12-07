@@ -528,10 +528,10 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
         var tokens = Limit(nameof(DeploymentPolicy.MaxTokensPerRun));
 
         var offered = (await (await client.Get(route)).Content.ReadFromJsonAsync<SpaceBotDefaultsResponse>(Token))!;
-        var open = await client.Put(route, plain with { SandboxNetwork = "open" });
-        var desktop = await client.Put(route, plain with { SandboxDesktop = true });
-        var tooManyTokens = await client.Put(route, plain with { MaxTokens = Above(tokens) });
-        var tooManySteps = await client.Put(route, plain with { MaxSteps = Above(steps) });
+        var open = await client.Put(route, new SetBotDefaultsRequest(plain with { SandboxNetwork = "open" }));
+        var desktop = await client.Put(route, new SetBotDefaultsRequest(plain with { SandboxDesktop = true }));
+        var tooManyTokens = await client.Put(route, new SetBotDefaultsRequest(plain with { MaxTokens = Above(tokens) }));
+        var tooManySteps = await client.Put(route, new SetBotDefaultsRequest(plain with { MaxSteps = Above(steps) }));
 
         offered.OpenNetworkAllowed.Should().Be(Setting(nameof(DeploymentPolicy.AllowOpenSandboxNetwork)) == "true");
         offered.DesktopAllowed.Should().Be(Setting(nameof(DeploymentPolicy.AllowDesktopSandboxes)) == "true");

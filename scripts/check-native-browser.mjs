@@ -187,6 +187,14 @@ const firstBotDefaults = {
     openNetworkAllowed: true,
     desktopAllowed: true,
 };
+// The bots a save that locks a default would bring down to it.
+const botDefaultsLockList = {
+    setting: 'lock',
+    changes: [
+        { botId, botName: 'Sample bot', now: 'Remembers people; Own sandbox, open internet', after: 'Remembers nothing; Own sandbox, no network' },
+    ],
+    fingerprint: 'sample-lock',
+};
 const botDefaultsMemoryList = {
     setting: 'memory',
     changes: [
@@ -694,6 +702,7 @@ const screens = [
     ['bot-defaults-member', '/bot-defaults', 'Bot defaults'],
     ['bot-defaults', '/bot-defaults', 'Bot defaults'],
     ['bot-defaults-apply', '/bot-defaults', 'Bot defaults'],
+    ['bot-defaults-lock', '/bot-defaults', 'Bot defaults'],
     ['bot-editor-defaults', `/bots/${botId}?section=memory`, 'Sample bot'],
     ['bot-new-defaults', '/bots/new', 'New bot'],
     ['approvals-member', '/approvals', 'Approvals'],
@@ -1024,6 +1033,7 @@ try {
                         : firstBotDefaults;
                 }
                 else if (address === `/api/spaces/${spaceId}/bot-defaults/apply/memory` && method === 'GET') { body = botDefaultsMemoryList; }
+                else if (address === `/api/spaces/${spaceId}/bot-defaults/preview` && method === 'POST') { body = botDefaultsLockList; }
                 else if (address === '/api/account/style' && method === 'GET') { body = outputStyle; }
                 else if (address === '/api/account/style' && method === 'PUT') {
                     await route.fulfill({ status: 204 });
@@ -2264,7 +2274,7 @@ try {
                 }
                 if (name.startsWith('bot-defaults')) {
                     await page.getByRole('combobox', { name: 'Model', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
-                    await waitForShown(page, 'Choose what a new bot in this space starts with, whoever makes it. Bots already here keep their settings until you apply a default to them.');
+                    await waitForShown(page, 'Choose what a new bot in this space starts with, whoever makes it. Bots already here keep their settings unless you apply a default to them or lock one below what they have.');
                     if (name === 'bot-defaults-member') {
                         await waitForShown(page, 'Owners and admins change the bot defaults. You can read them.');
                         assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0);
@@ -2276,6 +2286,27 @@ try {
                         await page.getByRole('button', { name: 'Change 2 bots', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                         await waitForShown(page, 'Sample helper');
                         assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0, 'one primary action while the list is open');
+                    }
+                    if (name === 'bot-defaults-lock') {
+                        // A save that locks a default below what a bot has lists that bot first, and saves only on the confirm.
+                        const steps = page.getByLabel('Model calls per run', { exact: true });
+                        await steps.waitFor({ state: 'visible' });
+                        await steps.fill('');
+                        await steps.fill('20');
+                        const save = page.getByRole('button', { name: 'Save changes', exact: true });
+                        await save.and(page.getByRole('button', { disabled: false })).waitFor({ state: 'visible' });
+                        await save.dispatchEvent('click');
+                        await page.getByRole('button', { name: 'Save and change 1 bot', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, 'Becomes: Remembers nothing; Own sandbox, no network');
+                        await waitForShown(page, 'A default a bot may not loosen is a ceiling. Saving brings these bots down to it, and a bot whose sandbox changes gets a new one.');
+                        assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0, 'one primary action while the list is open');
+                        // The list sits where Save was, at the foot of the page, so the picture is taken there.
+                        const viewport = page.viewportSize();
+                        await page.mouse.move(viewport.width / 2, viewport.height / 2);
+                        for (let step = 0; step < 8; step++) {
+                            await page.mouse.wheel(0, 1200);
+                            await page.waitForTimeout(150);
+                        }
                     }
                 }
                 if (name === 'bot-new-defaults') {

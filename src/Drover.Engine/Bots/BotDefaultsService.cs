@@ -1,7 +1,11 @@
 namespace Drover.Engine.Bots;
 
-/// <summary>The outcome of saving a space's bot defaults: what is stored now, or why the save was refused. Neither when the space is gone.</summary>
-public sealed record BotDefaultsSave(SpaceBotDefaultsResponse? Defaults, string? Problem = null);
+/// <summary>
+/// The outcome of saving a space's bot defaults: what is stored now, or why the save was refused. <see cref="Stale"/>
+/// is the list of bots the save would bring down as it is now, when it no longer matches the one the person saw.
+/// None of them when the space is gone.
+/// </summary>
+public sealed record BotDefaultsSave(SpaceBotDefaultsResponse? Defaults, string? Problem = null, BotDefaultsPreview? Stale = null);
 
 /// <summary>
 /// The outcome of "Apply to all bots": the bots changed, or why nothing was. <see cref="Stale"/> is the list as it is
@@ -41,6 +45,11 @@ public sealed class BotDefaultsService(
 
     public const string LimitsSetting = "limits";
 
+    /// <summary>The list a save shows of the bots a locked default brings down.</summary>
+    public const string LockSetting = "lock";
+
+    public const string UnreadableLimit = "Write model calls and tokens as whole numbers above zero and handoffs as a whole number from zero, or leave a limit empty for the space's.";
+
     public const string UnknownSetting = "Choose model, memory, voice, sandbox, or limits.";
 
     public const string ListChanged = "The bots changed since the list was made. Look at the new list before applying.";
@@ -59,14 +68,41 @@ public sealed class BotDefaultsService(
         await accounts.GetSpace(spaceId, cancellationToken) is { } space ? ToResponse(space.Settings.BotDefaults) : null;
 
     /// <summary>
-    /// Stores the space's defaults. Changes no bot that is there already. The caller is an owner or admin.
+    /// The bots saving <paramref name="body"/> would bring down to a default the space does not let bots loosen, with
+    /// what each becomes, before anything is saved. Empty when the save changes no bot. Null when the space is gone.
     /// </summary>
-    public async Task<BotDefaultsSave> Set(Guid spaceId, BotDefaultsBody body, AuditActor actor, CancellationToken cancellationToken)
+    public async Task<(BotDefaultsPreview? Preview, string? Problem)> PreviewSave(Guid spaceId, BotDefaultsBody body, CancellationToken cancellationToken)
     {
-        if (Read(body) is not { } defaults)
+        if (FindBodyProblem(body) is { } problem)
         {
-            return new(null, "A sandbox is none, private, or subtree, and its network is off or open.");
+            return (null, problem);
         }
+
+        if (await accounts.GetSpace(spaceId, cancellationToken) is null)
+        {
+            return (null, null);
+        }
+
+        var changes = await ListTightenings(Read(body)!, cancellationToken);
+        return (new(LockSetting, changes, Fingerprint(LockSetting, changes)), null);
+    }
+
+    /// <summary>
+    /// Stores the space's defaults. A bot at or under a default keeps what it has. A default the space does not let
+    /// bots loosen is a ceiling: every bot above it is brought down to it in the same save, through
+    /// <c>BotService.Update</c> as a person's edit is, so its sandbox is retired where it changes and each bot's change
+    /// is in the audit log. Those bots must be the ones the person saw (<paramref name="fingerprint"/>, from
+    /// <see cref="PreviewSave"/>); otherwise nothing is saved and the list as it is now comes back. If any bot cannot
+    /// be brought down, nothing is saved: the caller's scope rolls back. The caller is an owner or admin.
+    /// </summary>
+    public async Task<BotDefaultsSave> Set(Guid spaceId, BotDefaultsBody body, string? fingerprint, AuditActor actor, CancellationToken cancellationToken)
+    {
+        if (FindBodyProblem(body) is { } unreadable)
+        {
+            return new(null, unreadable);
+        }
+
+        var defaults = Read(body)!;
 
         if (await accounts.GetSpaceForUpdate(spaceId, cancellationToken) is not { } space)
         {
@@ -78,12 +114,38 @@ public sealed class BotDefaultsService(
             return new(null, problem);
         }
 
+        // Taken before any bot is read, so no bot is made, moved or saved between the list and the change, and before
+        // any sandbox row is retired.
+        await bots.LockTree(cancellationToken);
+        var tightened = await ListTightenings(defaults, cancellationToken);
+        var expected = Fingerprint(LockSetting, tightened);
+
+        if (tightened.Count > 0 && !string.Equals(fingerprint, expected, StringComparison.Ordinal))
+        {
+            return new(null, ListChanged, new(LockSetting, tightened, expected));
+        }
+
         var before = Snapshot(space.Settings.BotDefaults);
         space.Settings = space.Settings with { BotDefaults = defaults };
 
-        if (audit.Record(actor, ChangedAction, AuditTargets.Space, space.Id, before, Snapshot(defaults)))
+        foreach (var change in tightened)
         {
-            logger.LogInformation("Bot defaults of space {SpaceId} changed", space.Id);
+            if (await botService.FindBotView(change.BotId, cancellationToken) is not { } view)
+            {
+                return new(null, ListChanged, new(LockSetting, tightened, expected));
+            }
+
+            var made = await botService.Update(change.BotId, Tightened(view, defaults), actor, keepRetiredSheet: true, cancellationToken);
+            if (made.Problem is { } refused)
+            {
+                return new(null, Refused(change.BotName, refused));
+            }
+        }
+
+        var about = tightened.Count == 0 ? null : new JsonObject { ["bot_ids"] = BotIds(tightened) };
+        if (audit.Record(actor, ChangedAction, AuditTargets.Space, space.Id, before, Snapshot(defaults), about))
+        {
+            logger.LogInformation("Bot defaults of space {SpaceId} changed; {Count} bots brought down to them", space.Id, tightened.Count);
         }
 
         return new(ToResponse(defaults));
@@ -114,12 +176,13 @@ public sealed class BotDefaultsService(
             return new(null, UnknownSetting);
         }
 
-        if (await accounts.GetSpace(spaceId, cancellationToken) is not { } space)
+        if (await accounts.GetSpaceForUpdate(spaceId, cancellationToken) is not { } space)
         {
             return new(null);
         }
 
-        // Taken first, so no bot is made or moved between the list and the change.
+        // Taken before any bot is read, so no bot is made, moved or saved between the list and the change, and before
+        // any sandbox row is retired.
         await bots.LockTree(cancellationToken);
         var defaults = space.Settings.BotDefaults;
         var changes = await ListChanges(request.Setting, defaults, cancellationToken);
@@ -137,18 +200,20 @@ public sealed class BotDefaultsService(
                 return new(null, ListChanged, new(request.Setting, changes, fingerprint));
             }
 
-            var made = await botService.Update(change.BotId, WithDefault(view, request.Setting, defaults), actor, cancellationToken);
+            // The bot's retired animation sheet is kept as it is: an old picture never stops a default being applied.
+            var made = await botService.Update(change.BotId, WithDefault(view, request.Setting, defaults), actor, keepRetiredSheet: true, cancellationToken);
             if (made.Problem is { } refused)
             {
-                return new(null, $"{change.BotName}: {refused}");
+                return new(null, Refused(change.BotName, refused));
             }
         }
 
-        var about = new JsonObject
+        if (changes.Count == 0)
         {
-            ["setting"] = request.Setting,
-            ["bot_ids"] = new JsonArray([.. changes.Select(JsonNode? (change) => JsonValue.Create(change.BotId))]),
-        };
+            return new(changes);
+        }
+
+        var about = new JsonObject { ["setting"] = request.Setting, ["bot_ids"] = BotIds(changes) };
         audit.Record(actor, AppliedAction, AuditTargets.Space, spaceId, null, Snapshot(defaults), about);
         logger.LogInformation("Bot default {Setting} applied to {Count} bots of space {SpaceId}", request.Setting, changes.Count, spaceId);
         return new(changes);
@@ -157,6 +222,69 @@ public sealed class BotDefaultsService(
     #endregion
 
     #region Private Methods
+
+    // One bot that could not be changed stops the whole save or apply, so the person is told which bot, why, and what
+    // to do; nothing else changed.
+    private static string Refused(string botName, string problem) =>
+        $"{botName} could not be changed: {problem} Fix that in {botName}'s editor, then try again. No bot was changed.";
+
+    private static JsonArray BotIds(IReadOnlyList<BotDefaultsChange> changes) =>
+        [.. changes.Select(JsonNode? (change) => JsonValue.Create(change.BotId))];
+
+    // Every bot above a memory or sandbox default the space does not let bots loosen, with what it has and what it
+    // becomes, naming only the parts that change.
+    private async Task<List<BotDefaultsChange>> ListTightenings(BotDefaults defaults, CancellationToken cancellationToken)
+    {
+        List<BotDefaultsChange> changes = [];
+
+        foreach (var bot in await bots.ListBots(cancellationToken))
+        {
+            var memory = defaults.MemoryCeiling(bot.MemorySettings.Enabled);
+            var (policy, network, desktop) = defaults.SandboxCeiling(bot.SandboxPolicy, bot.SandboxSettings.Network, bot.SandboxSettings.Desktop);
+            var open = defaults with { SandboxChangeable = true };
+            var current = open.SandboxCeiling(bot.SandboxPolicy, bot.SandboxSettings.Network, bot.SandboxSettings.Desktop);
+            List<string> now = [];
+            List<string> after = [];
+
+            if (memory != bot.MemorySettings.Enabled)
+            {
+                now.Add(MemoryWords(bot.MemorySettings.Enabled));
+                after.Add(MemoryWords(memory));
+            }
+
+            if ((policy, network, desktop) != current)
+            {
+                now.Add(SandboxWords(current.Policy, current.Network, current.Desktop));
+                after.Add(SandboxWords(policy, network, desktop));
+            }
+
+            if (now.Count > 0)
+            {
+                changes.Add(new(bot.Id, bot.Name, string.Join("; ", now), string.Join("; ", after)));
+            }
+        }
+
+        return changes;
+    }
+
+    // The bot as it is, with memory and sandbox brought down to the space's ceiling.
+    private static BotEdit Tightened(BotView view, BotDefaults defaults)
+    {
+        var bot = view.Bot;
+        var (policy, network, desktop) = defaults.SandboxCeiling(bot.SandboxPolicy, bot.SandboxSettings.Network, bot.SandboxSettings.Desktop);
+        return BotEdit.Keeping(view) with
+        {
+            MemorySettings = bot.MemorySettings with { Enabled = defaults.MemoryCeiling(bot.MemorySettings.Enabled) },
+            SandboxPolicy = policy,
+            SandboxSettings = bot.SandboxSettings with
+            {
+                Network = network,
+                Desktop = desktop,
+                ScreenReader = desktop ? bot.SandboxSettings.ScreenReader : null,
+            },
+            SandboxSharedWith = policy is SandboxPolicy.Named ? view.SandboxSharedWith : [],
+        };
+    }
 
     private async Task<List<BotDefaultsChange>> ListChanges(string setting, BotDefaults defaults, CancellationToken cancellationToken)
     {
@@ -266,6 +394,13 @@ public sealed class BotDefaultsService(
                 defaults.LimitsChangeable),
             policies.Deployment.AllowOpenSandboxNetwork,
             policies.Deployment.AllowDesktopSandboxes);
+
+    private static string? FindBodyProblem(BotDefaultsBody body) =>
+        Read(body) is null
+            ? "A sandbox is none, private, or subtree, and its network is off or open."
+            : body.MaxSteps is <= 0 || body.MaxTokens is <= 0 || body.MaxDelegations is < 0
+                ? UnreadableLimit
+                : null;
 
     // The body as the space will store it, or null when a word names nothing. With no sandbox, its network and screen
     // mean nothing, so they are stored as off.

@@ -110,13 +110,13 @@ public sealed class BotService(
         }
 
         var defaults = (await GetSpaceCaps(cancellationToken)).BotDefaults;
+        var makerBot = maker.BotId is { } makerId ? await bots.FindBot(makerId, cancellationToken) : null;
         var connectionId = request.ModelConnectionId;
         var requestedModel = request.Model;
 
-        // A request that names no connection starts from the space's default model, when the space has one.
-        if (connectionId == Guid.Empty && defaults is { ModelConnectionId: { } defaultConnection, Model: { } defaultModel })
+        if (connectionId == Guid.Empty)
         {
-            (connectionId, requestedModel) = (defaultConnection, defaultModel);
+            (connectionId, requestedModel) = await FindStartingModel(defaults, makerBot, cancellationToken);
         }
 
         var connection = await connections.FindConnection(connectionId, cancellationToken);
@@ -138,6 +138,21 @@ public sealed class BotService(
 
         if (request.SandboxPolicy is null && request.SandboxSettings is null)
         {
+            // A bot made by a bot never starts with a sandbox its maker does not have: no wider share, no more network,
+            // no screen the maker lacks.
+            if (makerBot is not null)
+            {
+                sandboxPolicy = BotDefaults.Stricter(sandboxPolicy, makerBot.SandboxPolicy);
+                sandboxSettings = sandboxPolicy is SandboxPolicy.None
+                    ? new()
+                    : sandboxSettings with
+                    {
+                        Network = BotDefaults.Stricter(sandboxSettings.Network, makerBot.SandboxSettings.Network),
+                        Desktop = sandboxSettings.Desktop && makerBot.SandboxSettings.Desktop,
+                        AllowedHosts = [],
+                    };
+            }
+
             // A default the deployment has since stopped allowing is not used: the bot starts with no sandbox, the
             // strictest choice, rather than failing to be made.
             if (await FindSandboxSettingsProblem(botId ?? Guid.Empty, sandboxPolicy, sandboxSettings, [], cancellationToken) is not null)
@@ -194,9 +209,9 @@ public sealed class BotService(
             Instructions = instructions,
             ModelConnectionId = connection.Id,
             Model = chosen,
-            MemorySettings = new() { Enabled = defaults.MemoryEnabled },
-            Voice = defaults.Voice,
-            RunLimits = StartingLimits(defaults, policies.Runs(await GetSpaceCaps(cancellationToken))),
+            MemorySettings = new() { Enabled = defaults.MemoryEnabled && makerBot?.MemorySettings.Enabled != false },
+            Voice = await StartingVoice(defaults.Voice, cancellationToken),
+            RunLimits = StartingLimits(defaults, makerBot?.RunLimits, policies.Runs(await GetSpaceCaps(cancellationToken))),
             SandboxPolicy = sandboxPolicy,
             SandboxSettings = sandboxSettings with
             {
@@ -427,6 +442,13 @@ public sealed class BotService(
         if (await FindCountProblem(cancellationToken) is { } full)
         {
             return new BotChange(null, full);
+        }
+
+        // A copy is a new bot, so it is held to the space's defaults as a new bot is.
+        var defaults = (await GetSpaceCaps(cancellationToken)).BotDefaults;
+        if ((defaults.FindLooserMemory(source.MemorySettings.Enabled) ?? defaults.FindLooserSandbox(source.SandboxPolicy, source.SandboxSettings)) is { } looser)
+        {
+            return new BotChange(null, looser);
         }
 
         var name = CopyName(source.Name);
@@ -987,7 +1009,7 @@ public sealed class BotService(
         ?? FindMemoryProblem(edit.MemorySettings)
         ?? FindNoteProblem(edit.MemorySettings!)
         ?? await FindSandboxProblem(bot, edit, cancellationToken)
-        ?? FindLooserThanDefaults(bot, edit, (await GetSpaceCaps(cancellationToken)).BotDefaults)
+        ?? FindLooserThanDefaults(edit, (await GetSpaceCaps(cancellationToken)).BotDefaults)
         ?? await FindScreenReaderProblem(edit.SandboxSettings?.ScreenReader, cancellationToken)
         ?? await FindVoiceProblem(VoiceSlot.Speak, bot.Voice?.Speak, edit.Voice?.Speak, cancellationToken)
         ?? await FindVoiceProblem(VoiceSlot.Live, bot.Voice?.Live, edit.Voice?.Live, cancellationToken)
@@ -1189,38 +1211,60 @@ public sealed class BotService(
     }
 
     /// <summary>
-    /// Why the edit loosens a default the space does not let bots change, or null. Only a change is checked, as for the
-    /// approval level: a bot that was looser before the space set its default keeps working until a person applies
-    /// the default to it, and limits are held at every run anyway (<see cref="PolicyService.Runs"/>).
+    /// Why the bot as edited is looser than a default the space does not let bots change, or null. Every save is
+    /// checked whole, whatever part changed. Locking a default brings every looser bot down to it in the same save
+    /// (<see cref="BotDefaultsService.Set"/>), so a bot that was saved before passes; only a bot written some other way
+    /// above the ceiling must come down before anything else of it is saved. Limits are also held at every run
+    /// (<see cref="PolicyService.Runs"/>).
     /// </summary>
-    private static string? FindLooserThanDefaults(Bot bot, BotEdit edit, BotDefaults defaults)
-    {
-        if (edit.MemorySettings!.Enabled != bot.MemorySettings.Enabled && defaults.FindLooserMemory(edit.MemorySettings.Enabled) is { } memory)
-        {
-            return memory;
-        }
+    private static string? FindLooserThanDefaults(BotEdit edit, BotDefaults defaults) =>
+        defaults.FindLooserMemory(edit.MemorySettings!.Enabled)
+        ?? defaults.FindLooserSandbox(edit.SandboxPolicy!.Value, edit.SandboxSettings!);
 
-        // Each part is checked only when it changes: a part kept as it was is taken as the default's, which passes.
-        var policy = edit.SandboxPolicy!.Value;
-        var settings = edit.SandboxSettings!;
-        return defaults.FindLooserSandbox(
-            policy != bot.SandboxPolicy ? policy : defaults.SandboxPolicy,
-            new SandboxSettings
-            {
-                Network = settings.Network != bot.SandboxSettings.Network ? settings.Network : defaults.SandboxNetwork,
-                Desktop = settings.Desktop != bot.SandboxSettings.Desktop ? settings.Desktop : defaults.SandboxDesktop,
-            });
-    }
-
-    // The limits a new bot starts with: the space's defaults, each held under what the space allows now, so a default
-    // the deployment has since lowered past never stops a bot being made.
-    private static RunLimits StartingLimits(BotDefaults defaults, RunCeilings ceilings) =>
+    // The limits a new bot starts with: the space's defaults, lowered to its maker's when a bot makes it, each held
+    // under what the space allows now, so a default the deployment has since lowered past never stops a bot being made.
+    private static RunLimits StartingLimits(BotDefaults defaults, RunLimits? maker, RunCeilings ceilings) =>
         new()
         {
-            MaxSteps = defaults.MaxSteps is { } steps ? Math.Min(steps, ceilings.MaxSteps) : null,
-            MaxTokens = defaults.MaxTokens is { } tokens ? Math.Min(tokens, ceilings.MaxTokens) : null,
-            MaxDelegations = defaults.MaxDelegations is { } handoffs ? Math.Min(handoffs, ceilings.MaxDelegations) : null,
+            MaxSteps = BotDefaults.Lower(defaults.MaxSteps, maker?.MaxSteps) is { } steps ? Math.Min(steps, ceilings.MaxSteps) : null,
+            MaxTokens = BotDefaults.Lower(defaults.MaxTokens, maker?.MaxTokens) is { } tokens ? Math.Min(tokens, ceilings.MaxTokens) : null,
+            MaxDelegations = BotDefaults.Lower(defaults.MaxDelegations, maker?.MaxDelegations) is { } handoffs ? Math.Min(handoffs, ceilings.MaxDelegations) : null,
         };
+
+    /// <summary>
+    /// The model a new bot that names none starts with: the space's default while its connection is there, then the
+    /// maker's when a bot makes it, then the first connection of the space with its own default model. A person and a
+    /// bot making a bot get the same answer.
+    /// </summary>
+    internal async Task<(Guid ConnectionId, string? Model)> FindStartingModel(BotDefaults defaults, Bot? maker, CancellationToken cancellationToken)
+    {
+        if (defaults is { ModelConnectionId: { } connectionId, Model: { } model }
+            && await connections.FindConnection(connectionId, cancellationToken) is not null)
+        {
+            return (connectionId, model);
+        }
+
+        if (maker is not null)
+        {
+            return (maker.ModelConnectionId, maker.Model);
+        }
+
+        return (await connections.ListConnections(cancellationToken)).FirstOrDefault() is { } first ? (first.Id, null) : (Guid.Empty, null);
+    }
+
+    // The space's default voice, each slot checked as a bot's own choice is. A slot that no longer holds is left to the
+    // space's voice settings rather than stopping the bot being made.
+    private async Task<BotVoice?> StartingVoice(BotVoice? voice, CancellationToken cancellationToken)
+    {
+        if (voice is null)
+        {
+            return null;
+        }
+
+        var speak = await FindVoiceProblem(VoiceSlot.Speak, null, voice.Speak, cancellationToken) is null ? voice.Speak : null;
+        var live = await FindVoiceProblem(VoiceSlot.Live, null, voice.Live, cancellationToken) is null ? voice.Live : null;
+        return speak is null && live is null ? null : new BotVoice { Speak = speak, Live = live };
+    }
 
     private string? FindNoteProblem(MemorySettings memory)
     {

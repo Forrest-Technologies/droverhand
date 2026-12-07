@@ -33,10 +33,17 @@ public sealed record BotDefaultsChange(Guid BotId, string BotName, string Now, s
 
 /// <summary>
 /// Every change "Apply to all bots" would make for one setting (<c>model</c>, <c>memory</c>, <c>voice</c>,
-/// <c>sandbox</c> or <c>limits</c>). <paramref name="Fingerprint"/> names exactly this list: applying with it changes
+/// <c>sandbox</c> or <c>limits</c>), or every bot a save brings down to a locked default (<c>lock</c>). <paramref name="Fingerprint"/> names exactly this list: applying with it changes
 /// exactly these bots, or nothing when the list has changed since.
 /// </summary>
 public sealed record BotDefaultsPreview(string Setting, IReadOnlyList<BotDefaultsChange> Changes, string Fingerprint);
+
+/// <summary>
+/// Saves a space's bot defaults. A default the space does not let bots loosen brings every bot above it down to it;
+/// <paramref name="Fingerprint"/> names the list of those bots the person saw (setting <c>lock</c>), and is needed only
+/// when that list is not empty.
+/// </summary>
+public sealed record SetBotDefaultsRequest(BotDefaultsBody Defaults, string? Fingerprint = null);
 
 /// <summary>Applies one setting's default to every bot the preview with <paramref name="Fingerprint"/> listed.</summary>
 public sealed record ApplyBotDefaultsRequest(string Setting, string Fingerprint);

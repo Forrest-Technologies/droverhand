@@ -13,7 +13,7 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
     public const string ScreenTitle = "Bot defaults";
 
     public const string Job =
-        "Choose what a new bot in this space starts with, whoever makes it. Bots already here keep their settings until you apply a default to them.";
+        "Choose what a new bot in this space starts with, whoever makes it. Bots already here keep their settings unless you apply a default to them or lock one below what they have.";
 
     public const string MemberNote = "Owners and admins change the bot defaults. You can read them.";
 
@@ -28,6 +28,16 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
     public const string Saving = "Saving the bot defaults.";
 
     public const string Saved = "Saved. New bots start from these. Bots already here did not change.";
+
+    public const string Checking = "Checking which bots this save would change.";
+
+    public const string LockListAbout = "A default a bot may not loosen is a ceiling. Saving brings these bots down to it, and a bot whose sandbox changes gets a new one.";
+
+    public const string LockListName = "Bots this save brings down to the locked defaults";
+
+    public const string NoLongerLowered = "The bots changed since the list was made, and none needs bringing down now. Nothing was saved; save again.";
+
+    public const string LockListChangedNote = "The bots changed since the list was made. This is the list as it is now; save again to change them.";
 
     public const string ModelLabel = "Model";
 
@@ -67,13 +77,15 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
 
     public const string NothingToChange = "Every bot already has this default. Nothing would change.";
 
+    public const string NoDefaultModel = "No default model is set, so there is nothing to apply. Choose one and save first.";
+
     public const string ConfirmLabel = "Change these bots";
 
     public const string CancelLabel = "Cancel";
 
     public const string Applying = "Changing the bots.";
 
-    public const string UnreadableLimit = "Write each limit as a whole number, or leave it empty for the space's limit.";
+    public const string UnreadableLimit = "Write model calls and tokens as whole numbers above zero and handoffs as a whole number from zero, or leave a limit empty for the space's.";
 
     public const string ListChangedNote = "The bots changed since the list was made. This is the list as it is now.";
 
@@ -169,18 +181,29 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
     public string MaxHandoffs => maxHandoffsText;
 
     /// <summary>The confirm button's words, with the count, so the person knows how many bots it changes.</summary>
-    public string ConfirmWords => Preview is { Changes.Count: var count }
-        ? count == 1 ? "Change 1 bot" : $"Change {count} bots"
-        : ConfirmLabel;
+    public string ConfirmWords => Preview switch
+    {
+        { Setting: BotDefaultChoices.Lock, Changes.Count: 1 } => "Save and change 1 bot",
+        { Setting: BotDefaultChoices.Lock, Changes.Count: var count } => $"Save and change {count} bots",
+        { Changes.Count: 1 } => "Change 1 bot",
+        { Changes.Count: var count } => $"Change {count} bots",
+        _ => ConfirmLabel,
+    };
+
+    /// <summary>What an empty list says: that no default model is set, or that every bot already has the default.</summary>
+    public string EmptyListWords => Preview is { Setting: BotDefaultChoices.Model } && saved?.Defaults.ModelConnectionId is null
+        ? NoDefaultModel
+        : NothingToChange;
 
     /// <summary>The words under a setting's "Apply to all bots": why it is off, or nothing.</summary>
     public string? ApplyHint => HasChanges ? SaveFirst : null;
 
     public bool CanApply => CanManage && !HasChanges && Working is null && saved is not null;
 
-    private BotDefaultsBody ToSave => Draft with { MaxSteps = Number(maxStepsText), MaxTokens = Number(maxTokensText), MaxDelegations = Number(maxHandoffsText) };
+    private BotDefaultsBody ToSave => Draft with { MaxSteps = Number(maxStepsText), MaxTokens = Number(maxTokensText), MaxDelegations = Number(maxHandoffsText, 0) };
 
-    private bool LimitsReadable => new[] { maxStepsText, maxTokensText, maxHandoffsText }.All(text => text.Trim().Length == 0 || Number(text) is not null);
+    private bool LimitsReadable => new[] { (Text: maxStepsText, Least: 1), (Text: maxTokensText, Least: 1), (Text: maxHandoffsText, Least: 0) }
+        .All(limit => limit.Text.Trim().Length == 0 || Number(limit.Text, limit.Least) is not null);
 
     private static BotDefaultsBody Empty => new(null, null, false, true, null, "none", "off", false, true, null, null, null, true);
 
@@ -273,6 +296,10 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
 
     public void LimitsChangeable(bool on) => Edit(draft => draft with { LimitsChangeable = on });
 
+    /// <summary>
+    /// Saves the defaults. When the save would bring bots down to a locked default, it lists them first and saves only
+    /// when the person confirms that list (<see cref="Apply"/>).
+    /// </summary>
     public async Task Save()
     {
         if (!HasChanges || Working is not null)
@@ -286,13 +313,23 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
             return;
         }
 
-        Working = Saving;
+        Working = Checking;
         Problem = null;
         Notice = null;
+        Preview = null;
+        PreviewNote = null;
 
         try
         {
-            Show(await api.SetBotDefaults(SpaceId, ToSave));
+            var lowered = await api.PreviewBotDefaultsSave(SpaceId, ToSave);
+            if (lowered.Changes.Count > 0)
+            {
+                Preview = lowered;
+                return;
+            }
+
+            Working = Saving;
+            Show(await api.SetBotDefaults(SpaceId, new(ToSave)));
             Notice = Saved;
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
@@ -349,6 +386,12 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
     /// </summary>
     public async Task Apply()
     {
+        if (Preview is { Setting: BotDefaultChoices.Lock, Changes.Count: > 0 } lowered)
+        {
+            await SaveLowering(lowered);
+            return;
+        }
+
         if (Preview is not { Changes.Count: > 0 } shown || !CanApply)
         {
             return;
@@ -382,6 +425,11 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
         }
     }
 
+    public static string SavedLowering(int count) =>
+        count == 1
+            ? "Saved. New bots start from these, and 1 bot was brought down to the locked defaults."
+            : $"Saved. New bots start from these, and {count} bots were brought down to the locked defaults.";
+
     public static string Applied(string setting, int count) =>
         count == 1
             ? $"Done. 1 bot now has the space's {BotDefaultChoices.Title(setting).ToLowerInvariant()} default."
@@ -390,6 +438,44 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
     #endregion
 
     #region Private Methods
+
+    // Saves with the list the person saw. When the bots changed since, nothing is saved and the list is read again.
+    private async Task SaveLowering(BotDefaultsPreview shown)
+    {
+        if (!HasChanges || Working is not null)
+        {
+            return;
+        }
+
+        Working = Saving;
+        Problem = null;
+
+        try
+        {
+            Show(await api.SetBotDefaults(SpaceId, new(ToSave, shown.Fingerprint)));
+            Preview = null;
+            PreviewNote = null;
+            Notice = SavedLowering(shown.Changes.Count);
+        }
+        catch (DroverApiException conflict) when (conflict.StatusCode is HttpStatusCode.Conflict)
+        {
+            logger.LogInformation(conflict, "The bots changed before the bot defaults were saved on the {Screen} screen", nameof(BotDefaultsViewModel));
+            var now = await api.PreviewBotDefaultsSave(SpaceId, ToSave);
+            Preview = now.Changes.Count > 0 ? now : null;
+            PreviewNote = now.Changes.Count > 0 ? LockListChangedNote : null;
+            Problem = now.Changes.Count > 0 ? null : NoLongerLowered;
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(BotDefaultsViewModel));
+            Problem = Failures.Sentence(exception);
+        }
+        finally
+        {
+            Working = null;
+            Changed();
+        }
+    }
 
     private void Edit(Func<BotDefaultsBody, BotDefaultsBody> change)
     {
@@ -469,8 +555,8 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
         speak is null && live is null ? null : new BotVoiceBody(speak, live);
 
     // An empty field is the space's limit. A number past what the space allows is sent, and the server says so.
-    private static int? Number(string value) =>
-        int.TryParse(value.Replace(",", string.Empty, StringComparison.Ordinal).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
+    private static int? Number(string value, int least = 1) =>
+        int.TryParse(value.Replace(",", string.Empty, StringComparison.Ordinal).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number >= least
             ? number
             : null;
 
