@@ -246,7 +246,8 @@ public sealed class SandboxKeySettingTests
 
         var failure = await start.Should().ThrowExactlyAsync<InvalidOperationException>();
 
-        failure.Which.Message.Should().Be("More than one sandbox provider is registered. A server uses exactly one.");
+        failure.Which.Message.Should().Be(
+            $"More than one sandbox provider is registered. A server uses exactly one. Check {SandboxServiceExtensions.ProviderSetting}.");
     }
 
     public static string NewKey() => $"e2b_{Convert.ToHexString(RandomNumberGenerator.GetBytes(20)).ToLowerInvariant()}";

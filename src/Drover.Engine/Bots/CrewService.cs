@@ -50,10 +50,47 @@ public sealed class CrewService(
     ToolRepository tools,
     ToolConnectionRepository toolConnections,
     GrantService grantService,
+    SandboxAvailability sandboxAvailability,
     IEnumerable<BuiltinTool> builtins,
     ILogger<CrewService> logger)
 {
     #region Public Methods
+
+    /// <summary>Refuses a computer tool request before approval when the server cannot give it a screen.</summary>
+    public async Task<string?> DesktopGrantRefusal(
+        Guid botId,
+        IReadOnlyList<string> requested,
+        Guid? parentId,
+        Guid? targetId,
+        CancellationToken cancellationToken)
+    {
+        if (policies.Deployment.AllowDesktopSandboxes && sandboxAvailability.OffersDesktop)
+        {
+            return null;
+        }
+
+        if (targetId is { } target)
+        {
+            if (target == botId
+                || !await bots.IsBeneath(target, botId, cancellationToken)
+                || await bots.FindBot(target, cancellationToken) is not { Status: not BotStatus.Removed } changed)
+            {
+                return null;
+            }
+
+            parentId = changed.ParentBotId;
+        }
+
+        var visibleParent = parentId is { } parent && await bots.IsBeneath(parent, botId, cancellationToken)
+            ? parent
+            : botId;
+        var resolved = await ResolveToolsForApproval(botId, visibleParent, requested, cancellationToken);
+        var computer = resolved.Tools.FirstOrDefault(tool =>
+            tool.SourceKind is ToolSourceKind.Builtin && ComputerTools.IsComputerTool(tool.Name));
+        return computer is not null
+            ? FindDesktopPolicyProblem(computer.Name)
+            : null;
+    }
 
     /// <summary>Every bot beneath the calling bot that has not been removed, nearest first.</summary>
     public async Task<List<Bot>> List(Guid botId, CancellationToken cancellationToken)
@@ -494,11 +531,7 @@ public sealed class CrewService(
         bool currentDesktop,
         CancellationToken cancellationToken)
     {
-        var loaded = await LoadToolCatalog(ensureBuiltins: false, cancellationToken);
-        var callerCeilings = await tools.ListEffectiveGrants(callerId, cancellationToken);
-        var parentCeilings = parentId == callerId ? callerCeilings : await tools.ListEffectiveGrants(parentId, cancellationToken);
-        var grantableIds = GrantableIds(callerCeilings, parentCeilings);
-        var resolved = CrewMatching.ResolveTools(requested, loaded.AllTools, loaded.ConnectionsById, loaded.McpModelNames, grantableIds);
+        var resolved = await ResolveToolsForApproval(callerId, parentId, requested, cancellationToken);
 
         if (resolved.Problem is not null || resolved.Tools.Count == 0)
         {
@@ -516,6 +549,20 @@ public sealed class CrewService(
             : addsSandbox
                 ? $"{toolList} (enables sandbox)"
                 : toolList;
+    }
+
+
+    private async Task<CrewToolsResolution> ResolveToolsForApproval(
+        Guid callerId, Guid parentId, IReadOnlyList<string> requested, CancellationToken cancellationToken)
+    {
+        var loaded = await LoadToolCatalog(ensureBuiltins: false, cancellationToken);
+        var callerCeilings = await tools.ListEffectiveGrants(callerId, cancellationToken);
+        var parentCeilings = parentId == callerId
+            ? callerCeilings
+            : await tools.ListEffectiveGrants(parentId, cancellationToken);
+        var grantableIds = GrantableIds(callerCeilings, parentCeilings);
+        return CrewMatching.ResolveTools(
+            requested, loaded.AllTools, loaded.ConnectionsById, loaded.McpModelNames, grantableIds);
     }
 
     private (GrantEffect? Effect, string? Problem) ValidateToolGrant(
@@ -578,12 +625,7 @@ public sealed class CrewService(
                 return $"This server does not offer {tool.Name} ({nameof(DeploymentPolicy.AllowImageGeneration)}).";
             }
 
-            if (ComputerTools.IsComputerTool(tool.Name) && !rules.AllowDesktopSandboxes)
-            {
-                return $"This server does not offer sandboxes with a screen for {tool.Name} ({nameof(DeploymentPolicy.AllowDesktopSandboxes)}).";
-            }
-
-            return null;
+            return ComputerTools.IsComputerTool(tool.Name) ? FindDesktopPolicyProblem(tool.Name) : null;
         }
 
         if (!rules.AllowToolConnections)
@@ -596,6 +638,18 @@ public sealed class CrewService(
             && connection.Status is not ConnectionStatus.Disabled
                 ? null
                 : $"The connection for {tool.Name} is disabled or unavailable.";
+    }
+
+    private string? FindDesktopPolicyProblem(string toolName)
+    {
+        if (!policies.Deployment.AllowDesktopSandboxes)
+        {
+            return $"This server does not offer sandboxes with a screen for {toolName} ({nameof(DeploymentPolicy.AllowDesktopSandboxes)}).";
+        }
+
+        return sandboxAvailability.OffersDesktop
+            ? null
+            : $"This server has no sandboxes with a screen, so it cannot grant {toolName}.";
     }
 
     private bool IsGatedTool(Tool tool, GrantEffect effectiveCeiling, ToolConnection? connection) =>

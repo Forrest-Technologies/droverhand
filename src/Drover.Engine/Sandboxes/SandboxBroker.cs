@@ -1033,6 +1033,12 @@ public sealed class SandboxBroker(
 
         if (await RunQuietly(lease, DesktopCommands.StartDisplay(), cancellationToken, retry: true) is not 0 and var exitCode)
         {
+            if (exitCode is DesktopCommands.MissingDesktopSoftware)
+            {
+                throw new BuiltinToolException(
+                    "This sandbox lacks screen software. Rebuild it to add a screen. Rebuilding removes its files.");
+            }
+
             // 3: the display never answered. 4: no desktop session came up. -1: the start ran out of time.
             logger.LogWarning("The screen of sandbox {SandboxId} did not start: its start script ended with {ExitCode}", lease.SandboxId, exitCode);
             throw new BuiltinToolException(
@@ -1889,6 +1895,7 @@ public sealed class SandboxBroker(
         DateTimeOffset resumedAt,
         CancellationToken cancellationToken)
     {
+        NetworkFor(target.Owner);
         var keptUntil = resumedAt + keepFor;
         var before = await KeepRowUntil(caller, target.Row.Id, keptUntil, cancellationToken);
 

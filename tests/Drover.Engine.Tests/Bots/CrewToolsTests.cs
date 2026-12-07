@@ -720,6 +720,49 @@ public sealed class CrewToolsTests(PostgresServer postgres)
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Crew_refuses_tools_that_need_an_unavailable_screen_before_approval(bool change)
+    {
+        var provider = new FakeSandboxProvider { Capabilities = FakeSandboxProvider.Everything with { Desktop = false } };
+        var script = new ScriptedModel();
+        await using var world = await RunWorld.Create(postgres, script, everyHost: services =>
+        {
+            services.AddSingleton<ISandboxProvider>(provider);
+            services.AddSandboxTools();
+        });
+        await GrantSandboxAndComputer(world, world.BotId);
+        await SetMaker(world, memory: false, SandboxPolicy.Private, NetworkAccess.Off, desktop: true, maxSteps: null);
+        await SetGrant(world, world.BotId, "crew.add", GrantEffect.Allow);
+        await SetGrant(world, world.BotId, "crew.change", GrantEffect.Ask);
+        var host = world.StartHost();
+        var tool = change ? "crew_change" : "crew_add";
+        var arguments = """
+            {"name":"Operator","description":"Uses the screen.","instructions":"Take a picture.","tools":["computer use"]}
+            """;
+
+        if (change)
+        {
+            var target = await Add(world, host, world.BotId, """{"name":"Worker"}""");
+            arguments = $$"""{"bot_id":"{{target}}","tools":["computer.screenshot"]}""";
+        }
+
+        script.Then(
+            [new ToolCallOutput("c1", tool, arguments)],
+            [new TextOutput("The screen is unavailable.")]);
+
+        var runId = await world.Post(await world.NewThread(), "Give the worker a computer tool.");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        (await world.ReadEvents(runId)).Should().NotContain(stored => stored.Type == RunEventTypes.ToolApprovalRequested);
+        var call = (await world.ReadToolCalls(runId)).Should().ContainSingle().Subject;
+        call.IsError.Should().BeTrue();
+        call.Result!.Value.GetProperty("error").GetString().Should().Contain("This server has no sandboxes with a screen");
+        (await CountBots(world)).Should().Be(change ? 2 : 1);
+    }
+
     [Fact]
     public async Task CrewAdd_and_CrewChange_cannot_grant_tool_parent_lacks_right_to_grant()
     {

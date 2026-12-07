@@ -107,6 +107,8 @@ public static class CrewTools
         {
             Risk = ToolRisk.Risky,
             AlwaysAsks = true,
+            RefuseBeforeAsking = (call, cancellationToken) => RefuseDesktopGrant(
+                call, LenientId(call.Arguments, "parent_id"), targetId: null, cancellationToken),
             DescribeForApproval = (call, cancellationToken) => call.Tenant.Transact(
                 services => services.GetRequiredService<CrewService>().DescribeAddition(call.BotId, LenientAddition(call.Arguments), cancellationToken),
                 cancellationToken),
@@ -149,6 +151,8 @@ public static class CrewTools
             })
         {
             Risk = ToolRisk.Risky,
+            RefuseBeforeAsking = (call, cancellationToken) => RefuseDesktopGrant(
+                call, parentId: null, LenientId(call.Arguments, "bot_id"), cancellationToken),
             RequiresApprovalForCall = async (call, cancellationToken) =>
             {
                 if (LenientId(call.Arguments, "bot_id") is not { } targetId)
@@ -254,6 +258,15 @@ public static class CrewTools
               "required": [{{string.Join(", ", required.Select(name => $"\"{name}\""))}}]
             }
             """);
+
+    private static Task<string?> RefuseDesktopGrant(
+        BuiltinToolCall call, Guid? parentId, Guid? targetId, CancellationToken cancellationToken) =>
+        OptionalTools(call.Arguments, lenient: true) is { Count: > 0 } requested
+            ? call.Tenant.Transact(
+                services => services.GetRequiredService<CrewService>()
+                    .DesktopGrantRefusal(call.BotId, requested, parentId, targetId, cancellationToken),
+                cancellationToken)
+            : Task.FromResult<string?>(null);
 
     private static CrewAddition LenientAddition(JsonElement arguments) =>
         new(
