@@ -47,7 +47,11 @@ public sealed class TalkingAvatarProvider(IHttpClientFactory clients, ILogger<Ta
     }
 
     public async Task<ILiveAvatar> Open(
-        string key, string face, Func<IPAddress, bool> allowCandidate, CancellationToken cancellationToken)
+        string key,
+        string face,
+        Func<IPAddress, bool> allowCandidate,
+        CancellationToken cancellationToken,
+        AvatarVideoLimits? limits = null)
     {
         using var route = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         await route.ConnectAsync(new IPEndPoint(new IPAddress([1, 1, 1, 1]), 53), cancellationToken);
@@ -57,7 +61,16 @@ public sealed class TalkingAvatarProvider(IHttpClientFactory clients, ILogger<Ta
         {
             await socket.ConnectAsync(realtime, cancellationToken);
             var local = new IPEndPoint(((IPEndPoint)route.LocalEndPoint!).Address, 0);
-            return await TalkingAvatarSession.Start(socket, local, key, face, allowCandidate, logger, cancellationToken, stun);
+            return await TalkingAvatarSession.Start(
+                socket,
+                local,
+                key,
+                face,
+                allowCandidate,
+                logger,
+                cancellationToken,
+                stun,
+                limits);
         }
         catch
         {

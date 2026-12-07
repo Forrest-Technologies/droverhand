@@ -11,7 +11,7 @@ internal sealed class CallAvatars(AvatarKeys keys, SimliProvider simli, TalkingA
 
     #region Public Methods
 
-    public CallAvatar? ForCall(CallPlan plan, ILogger logger)
+    public CallAvatar? ForCall(CallPlan plan, ILogger logger, AvatarVideoLimits? limits = null)
     {
         if (!keys.Available)
         {
@@ -21,13 +21,24 @@ internal sealed class CallAvatars(AvatarKeys keys, SimliProvider simli, TalkingA
         if (plan.TalkingAvatarId is { } avatar)
         {
             return Create(plan, SecretKind.TalkingAvatarKey,
-                (key, token) => talkingAvatar.Open(key, avatar, address => !PrivateAddresses.Contains(address), token),
+                (key, token) => talkingAvatar.Open(
+                    key,
+                    avatar,
+                    address => !PrivateAddresses.Contains(address),
+                    token,
+                    limits),
                 logger);
         }
 
         return plan.SimliFaceId is { } face
             ? Create(plan, SecretKind.SimliKey,
-                (key, token) => simli.Open(key, face, address => !PrivateAddresses.Contains(address), token), logger)
+                (key, token) => simli.Open(
+                    key,
+                    face,
+                    address => !PrivateAddresses.Contains(address),
+                    token,
+                    limits),
+                logger)
             : null;
     }
 

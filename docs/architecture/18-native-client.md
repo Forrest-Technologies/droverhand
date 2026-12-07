@@ -349,11 +349,16 @@ Its **Live avatar** settings hold the bot's provider and face ID. Space admins c
 Voice settings. Simli can list the account's faces, and the editor links to its default faces for direct entry by ID. Talking Avatar accepts an ID from its published face library.
 Each provider uses a separate encrypted space credential and only the bot's speech audio for lip sync. The expanded
 call receives JPEG frames through the existing call socket in the browser, on desktop, and on mobile. It fits the
-picture to the available width and keeps the source aspect ratio within the call's size limits. When the socket
-sender falls behind, a newer picture replaces the one waiting to be sent. The call stays connecting and leaves the
-microphone off until the first usable picture arrives or avatar setup falls back to voice and the bot's usual
-look. The server requests a keyframe when video starts without one or when decoding fails, keeping the last
-usable picture on screen during recovery. With reduced motion the client requests voice only.
+picture to the available width and keeps the source aspect ratio. Phones and narrow browser windows receive frames
+up to 360 pixels on the long edge and 15 frames per second. The usual limits are 720 pixels and 25 frames per
+second. The sender drops aging or replaced pictures and prioritizes audio, allowing a fresh picture through
+during sustained backlog every two seconds. The avatar receives speech after the call socket has sent it. Frames
+with a speech position wait briefly for the device's audio playback to reach that position. If playback stops
+advancing or video stays more than a second ahead, the newest picture shows while timing recovers. The call stays
+connecting and leaves the microphone off until the first usable picture arrives or avatar setup falls back to
+voice and the bot's usual look. The server requests a keyframe when decoding needs one. After four seconds
+without a picture, the call keeps its voice and shows the bot's usual look. A source stall keeps the live stream
+open so the next picture restores video. With reduced motion the client requests voice only.
 
 Sprite-sheet rendering, animation jobs, and their editor controls are retired. Their implementation and stored
 sheets are retained. The legacy upload, start, view-job, and accept operations return HTTP 410. Explicit

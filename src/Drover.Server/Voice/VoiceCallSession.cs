@@ -41,6 +41,10 @@ public sealed class VoiceCallSession(
 
     private static readonly TimeSpan limitCheck = TimeSpan.FromSeconds(1);
 
+    private static readonly TimeSpan avatarFrameLifetime = TimeSpan.FromMilliseconds(250);
+
+    private static readonly TimeSpan avatarBacklogInterval = TimeSpan.FromSeconds(2);
+
     private readonly Channel<Frame> outgoing = Channel.CreateBounded<Frame>(
         new BoundedChannelOptions(MaxQueuedFrames) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
 
@@ -80,7 +84,13 @@ public sealed class VoiceCallSession(
 
     private readonly List<CancellationTokenSource> avatarStops = [];
 
-    private byte[]? pendingAvatarFrame;
+    private readonly Lock avatarFrames = new();
+
+    private PendingAvatarFrame? pendingAvatarFrame;
+
+    private bool avatarMarkerQueued;
+
+    private int queuedAudio;
 
     #endregion
 
@@ -299,17 +309,27 @@ public sealed class VoiceCallSession(
     /// <summary>The only writer to the socket.</summary>
     private async Task Send(CancellationToken cancellationToken)
     {
+        var lastPicture = time.GetTimestamp();
+        var answerBytes = 0L;
+        var audioFrame = 0L;
+        var answer = 0L;
+        var personStarted = false;
         await foreach (var frame in outgoing.Reader.ReadAllAsync(cancellationToken))
         {
+            var pictureDue = time.GetElapsedTime(lastPicture) >= avatarBacklogInterval;
             if (frame.AvatarVideo)
             {
-                // A picture still waiting when the video was turned off is not sent.
-                if (Interlocked.Exchange(ref pendingAvatarFrame, null) is not { } jpeg)
+                if (await SendAvatarFrame(fromMarker: true, pictureDue, cancellationToken))
                 {
-                    continue;
+                    lastPicture = time.GetTimestamp();
                 }
 
-                await SendNow(new VoiceCallFrame(VoiceCallMessages.AvatarFrame) { Jpeg = jpeg }, cancellationToken);
+                continue;
+            }
+
+            if (frame.StalledFace is { } stalled
+                && (!ReferenceEquals(Volatile.Read(ref avatar), stalled) || !stalled.IsStalled))
+            {
                 continue;
             }
 
@@ -318,6 +338,42 @@ public sealed class VoiceCallSession(
                 frame.Binary ? WebSocketMessageType.Binary : WebSocketMessageType.Text,
                 endOfMessage: true,
                 cancellationToken);
+
+            if (frame.Binary)
+            {
+                Interlocked.Decrement(ref queuedAudio);
+                audioFrame++;
+                if (answerBytes == 0)
+                {
+                    answer = audioFrame;
+                }
+
+                Volatile.Read(ref avatar)?.Speak(frame.Bytes, answer, answerBytes);
+                answerBytes += frame.Bytes.Length;
+                if (time.GetElapsedTime(lastPicture) >= avatarBacklogInterval
+                    && await SendAvatarFrame(fromMarker: false, pictureDue: true, cancellationToken))
+                {
+                    lastPicture = time.GetTimestamp();
+                }
+            }
+            else if (frame.Type is VoiceCallMessages.BotSaid or VoiceCallMessages.PersonSaid)
+            {
+                var interrupted = Volatile.Read(ref avatar)?.Resume() is true;
+                if (interrupted || personStarted || frame.Type is VoiceCallMessages.BotSaid)
+                {
+                    answerBytes = 0;
+                }
+
+                if (frame.Type is VoiceCallMessages.PersonSaid)
+                {
+                    personStarted = false;
+                }
+            }
+            else if (frame.Type is VoiceCallMessages.PersonStarted)
+            {
+                answerBytes = 0;
+                personStarted = true;
+            }
         }
     }
 
@@ -342,9 +398,6 @@ public sealed class VoiceCallSession(
     private async Task<bool> PersonSaid(string text, CancellationToken cancellationToken)
     {
         cardsInTurn = 0;
-        // The client hears the bot again from here, so the avatar speaks again too.
-        Volatile.Read(ref avatar)?.Resume();
-
         if (!Queue(new VoiceCallFrame(VoiceCallMessages.PersonSaid) { Text = text }))
         {
             return false;
@@ -366,8 +419,6 @@ public sealed class VoiceCallSession(
 
     private async Task<bool> BotSaid(string text, CancellationToken cancellationToken)
     {
-        Volatile.Read(ref avatar)?.Resume();
-
         if (!Queue(new VoiceCallFrame(VoiceCallMessages.BotSaid) { Text = text }))
         {
             return false;
@@ -638,7 +689,6 @@ public sealed class VoiceCallSession(
         }
 
         avatarStops[^1].Cancel();
-        Volatile.Write(ref pendingAvatarFrame, null);
     }
 
     private async Task ShowFace(CallAvatar face, Task before, Action<bool>? settled, CancellationToken cancellationToken)
@@ -649,20 +699,20 @@ public sealed class VoiceCallSession(
 
         try
         {
-            await face.Run(frame =>
+            await face.Run((jpeg, position) =>
             {
                 if (!ReferenceEquals(Volatile.Read(ref avatar), face))
                 {
                     return;
                 }
 
-                QueueAvatarFrame(frame);
+                QueueAvatarFrame(face, jpeg, position);
                 if (!pictured)
                 {
                     pictured = true;
                     settled?.Invoke(true);
                 }
-            }, () =>
+            }, () => QueueAvatarStall(face), () =>
             {
                 if (ReferenceEquals(Interlocked.CompareExchange(ref avatar, null, face), face))
                 {
@@ -682,17 +732,82 @@ public sealed class VoiceCallSession(
 
     private bool QueueAudio(ReadOnlyMemory<byte> samples)
     {
-        Volatile.Read(ref avatar)?.Speak(samples);
-        return Queue(new Frame(samples, Binary: true));
+        Interlocked.Increment(ref queuedAudio);
+        if (!Queue(new Frame(samples, Binary: true)))
+        {
+            Interlocked.Decrement(ref queuedAudio);
+            return false;
+        }
+
+        return true;
     }
 
-    private void QueueAvatarFrame(byte[] jpeg)
+    private void QueueAvatarFrame(CallAvatar face, byte[] jpeg, CallAvatar.SpeechPosition? position)
     {
-        // Replace the waiting picture until the sender reaches its queue entry.
-        if (Interlocked.Exchange(ref pendingAvatarFrame, jpeg) is null
-            && !outgoing.Writer.TryWrite(new Frame(default, Binary: false, AvatarVideo: true)))
+        lock (avatarFrames)
         {
-            Volatile.Write(ref pendingAvatarFrame, null);
+            if (pendingAvatarFrame is { } replaced)
+            {
+                LogAvatarFrame(replaced.Jpeg.Length, drops: 1);
+            }
+
+            pendingAvatarFrame = new(face, jpeg, position, time.GetTimestamp());
+            if (!avatarMarkerQueued)
+            {
+                avatarMarkerQueued = outgoing.Writer.TryWrite(new Frame(default, Binary: false, AvatarVideo: true));
+            }
+        }
+    }
+
+    private async Task<bool> SendAvatarFrame(bool fromMarker, bool pictureDue, CancellationToken cancellationToken)
+    {
+        PendingAvatarFrame? frame;
+        lock (avatarFrames)
+        {
+            if (fromMarker)
+            {
+                avatarMarkerQueued = false;
+            }
+
+            frame = pendingAvatarFrame;
+            pendingAvatarFrame = null;
+        }
+
+        if (frame is null)
+        {
+            return false;
+        }
+
+        if ((!pictureDue && Volatile.Read(ref queuedAudio) > 0) || time.GetElapsedTime(frame.QueuedAt) >= avatarFrameLifetime
+            || !ReferenceEquals(Volatile.Read(ref avatar), frame.Face) || frame.Face.IsStalled)
+        {
+            LogAvatarFrame(frame.Jpeg.Length, drops: 1);
+            return false;
+        }
+
+        LogAvatarFrame(frame.Jpeg.Length, drops: 0);
+        await SendNow(new VoiceCallFrame(VoiceCallMessages.AvatarFrame)
+        {
+            Jpeg = frame.Jpeg,
+            AvatarAudioMs = frame.Position?.Milliseconds,
+            AvatarAnswer = frame.Position?.Answer,
+        }, cancellationToken);
+        return true;
+    }
+
+    private void QueueAvatarStall(CallAvatar face)
+    {
+        var message = new VoiceCallFrame(VoiceCallMessages.AvatarStalled);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(message, json);
+        outgoing.Writer.TryWrite(new Frame(bytes, Binary: false, StalledFace: face));
+    }
+
+    private void LogAvatarFrame(int bytes, int drops)
+    {
+        if (logger.IsEnabled(LogLevel.Debug))
+        {
+            logger.LogDebug("Avatar frame {FrameBytes} bytes, queue depth {QueueDepth}, drops {Drops}",
+                bytes, outgoing.Reader.Count, drops);
         }
     }
 
@@ -702,7 +817,8 @@ public sealed class VoiceCallSession(
         outgoing.Writer.TryWrite(new Frame(JsonSerializer.SerializeToUtf8Bytes(message, json), Binary: false));
     }
 
-    private bool Queue(VoiceCallFrame frame) => Queue(new Frame(JsonSerializer.SerializeToUtf8Bytes(frame, json), Binary: false));
+    private bool Queue(VoiceCallFrame frame) =>
+        Queue(new Frame(JsonSerializer.SerializeToUtf8Bytes(frame, json), Binary: false, Type: frame.Type));
 
     /// <summary>False when the client has fallen so far behind that the queue is full: the call is dropped, not buffered.</summary>
     private bool Queue(Frame frame)
@@ -735,7 +851,15 @@ public sealed class VoiceCallSession(
 
     #region Nested Types
 
-    private readonly record struct Frame(ReadOnlyMemory<byte> Bytes, bool Binary, bool AvatarVideo = false);
+    private sealed record PendingAvatarFrame(
+        CallAvatar Face, byte[] Jpeg, CallAvatar.SpeechPosition? Position, long QueuedAt);
+
+    private readonly record struct Frame(
+        ReadOnlyMemory<byte> Bytes,
+        bool Binary,
+        bool AvatarVideo = false,
+        string? Type = null,
+        CallAvatar? StalledFace = null);
 
     #endregion
 }

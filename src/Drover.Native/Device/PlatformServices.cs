@@ -24,7 +24,9 @@ internal static class PlatformServices
             .AddSingleton<IServerChoice, DeviceServerChoice>()
             .AddSingleton(PlatformShell.Incoming)
             .AddSingleton(provider => new CallConnection(
-                provider.GetRequiredService<AppRequests>().OpenSocket, () => !Motion.IsReduced))
+                provider.GetRequiredService<AppRequests>().OpenSocket,
+                () => !Motion.IsReduced,
+                UsesNarrowAvatarVideo))
             .AddDevice()
             .AddModelSignInListener()
             .AddSingleton(provider => new DroverApi(
@@ -37,6 +39,15 @@ internal static class PlatformServices
     #endregion
 
     #region Private Methods
+
+    private static bool UsesNarrowAvatarVideo()
+    {
+#if ANDROID || __IOS__
+        return true;
+#else
+        return false;
+#endif
+    }
 
     /// <summary>A device whose <c>AddDevice</c> added no listener for a model sign-in's return cannot finish one by itself.</summary>
     private static IServiceCollection AddModelSignInListener(this IServiceCollection services)
