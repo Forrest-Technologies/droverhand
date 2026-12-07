@@ -62,6 +62,14 @@ public sealed class RunRepository(DroverDbContext db)
     public Task<bool> IsBotWorking(Guid botId, CancellationToken cancellationToken) =>
         db.Runs.AnyAsync(run => run.BotId == botId && run.Status == RunStatus.Running, cancellationToken);
 
+    /// <summary>The bots with a run working right now, each once.</summary>
+    public Task<List<Guid>> ListWorkingBots(CancellationToken cancellationToken) =>
+        db.Runs.AsNoTracking()
+            .Where(run => run.Status == RunStatus.Running)
+            .Select(run => run.BotId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
     /// <summary>
     /// Whether the bot has a run queued, running, or waiting for one person. An until-done window stays open while
     /// any of them exists; a run waiting on something the window cannot answer still counts.

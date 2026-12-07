@@ -161,6 +161,7 @@ public sealed class DroverApiTests : IDisposable
         server.Answer("GET", sandbox, running);
         server.Answer("POST", $"{sandbox}/pause", running with { State = "paused" });
         server.Answer("POST", $"{sandbox}/resume", running);
+        server.Answer("POST", $"{sandbox}/restart", running);
         server.Answer("POST", $"{sandbox}/rebuild", running);
         server.Answer("POST", $"{sandbox}/turn-off", running with { State = "none" });
         server.AnswerBytes("POST", $"{sandbox}/screen", png, "image/png");
@@ -172,6 +173,7 @@ public sealed class DroverApiTests : IDisposable
         (await api.GetBotSandbox(spaceId, botId, token)).State.Should().Be("running");
         (await api.PauseBotSandbox(spaceId, botId, token)).State.Should().Be("paused");
         (await api.ResumeBotSandbox(spaceId, botId, token)).State.Should().Be("running");
+        (await api.RestartBotSandbox(spaceId, botId, token)).State.Should().Be("running");
         (await api.RebuildBotSandbox(spaceId, botId, token)).State.Should().Be("running");
         (await api.TurnOffBotSandbox(spaceId, botId, token)).State.Should().Be("none");
         (await api.GetBotSandboxScreen(spaceId, botId, token)).Should().Equal(png);
@@ -182,14 +184,15 @@ public sealed class DroverApiTests : IDisposable
             $"GET {sandbox}",
             $"POST {sandbox}/pause",
             $"POST {sandbox}/resume",
+            $"POST {sandbox}/restart",
             $"POST {sandbox}/rebuild",
             $"POST {sandbox}/turn-off",
             $"POST {sandbox}/screen",
             $"POST {sandbox}/input",
             $"POST {sandbox}/commands");
         server.AntiforgeryTokens.Skip(1).Should().AllBe("sample-antiforgery-token");
-        JsonElement.Parse(server.Requests[6].Body).GetProperty("keys")[0].GetString().Should().Be("enter");
-        JsonElement.Parse(server.Requests[7].Body).GetProperty("command").GetString().Should().Be("echo ok");
+        JsonElement.Parse(server.Requests[7].Body).GetProperty("keys")[0].GetString().Should().Be("enter");
+        JsonElement.Parse(server.Requests[8].Body).GetProperty("command").GetString().Should().Be("echo ok");
     }
 
     [Fact]

@@ -25,7 +25,7 @@ public sealed record SandboxControlResult<T>(T? Value, SandboxControlRefusal Ref
 
 /// <summary>
 /// A person acting on a bot's own sandbox from the sandbox screen: its state, the power controls (pause, resume,
-/// rebuild, turn off), the screen, the mouse and keyboard, and a terminal. Only a person who may change the bot (an
+/// restart, rebuild, turn off), the screen, the mouse and keyboard, and a terminal. Only a person who may change the bot (an
 /// owner or admin of its space) may do any of it. Every provider call goes through <see cref="SandboxBroker"/>, so
 /// every limit that binds the bot binds the person, and no tenant transaction is open across one. Every attempt that
 /// reaches the broker writes one audit row with how it ended, in its own transaction that the request cannot cancel:
@@ -46,6 +46,9 @@ public sealed class SandboxControlService(
 
     private const string NotPausedWhileHeld =
         "A mouse button on this screen could not be let go of, so it was not paused. Try again or rebuild it.";
+
+    private const string NotRestartedWhileHeld =
+        "A mouse button on this screen could not be let go of, so nothing was stopped. Try again or rebuild it.";
 
     private const string MovedSentence =
         "The bot's sandbox changed while this was under way, so nothing was done. Try again.";
@@ -163,6 +166,27 @@ public sealed class SandboxControlService(
                     services => RequireRole(services, person, cancellationToken)),
             ButtonsOnPower.LetGoAfter,
             cancellationToken);
+
+    /// <summary>
+    /// Stops everything running in the bot's sandbox and keeps its files; a paused one is started first. A bot with no
+    /// sandbox gets none, and no audit row is written.
+    /// </summary>
+    public Task<SandboxControlResult<BotSandboxStatus>> Restart(Guid spaceId, Guid userId, Guid botId, CancellationToken cancellationToken) =>
+        Power(
+            spaceId,
+            userId,
+            botId,
+            "sandbox.restarted",
+            (sandbox, person, only, begin) =>
+                sandbox.Restart(
+                    person,
+                    cancellationToken,
+                    only,
+                    begin,
+                    services => RequireRole(services, person, cancellationToken)),
+            ButtonsOnPower.LetGoFirst,
+            cancellationToken,
+            NotRestartedWhileHeld);
 
     public Task<SandboxControlResult<BotSandboxStatus>> Rebuild(Guid spaceId, Guid userId, Guid botId, CancellationToken cancellationToken) =>
         Power(
@@ -338,7 +362,8 @@ public sealed class SandboxControlService(
             null,
             work,
             cancellationToken,
-            access: CheckMember);
+            access: CheckMember,
+            clearsPause: false);
 
     /// <summary>
     /// Lets go of every button a person still holds down, as the host stops, while a release can still reach the
@@ -353,7 +378,11 @@ public sealed class SandboxControlService(
 
     #region Acting
 
-    /// <summary>A power control, then the state it left, read fresh. The audit row is written only when something changed.</summary>
+    /// <summary>
+    /// A power control, then the state it left, read fresh. The audit row is written only when something changed, and
+    /// says whether a bot that shares the sandbox was working and whether a run held its screen for a person when the
+    /// control began. Neither refuses the control: an owner or admin may need it most then.
+    /// </summary>
     private async Task<SandboxControlResult<BotSandboxStatus>> Power(
         Guid spaceId,
         Guid userId,
@@ -361,20 +390,27 @@ public sealed class SandboxControlService(
         string action,
         Func<SandboxBroker, SandboxCaller, Guid?, Action, Task<bool>> work,
         ButtonsOnPower buttons,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string stuck = NotPausedWhileHeld)
     {
+        var about = new JsonObject();
         var done = await Control(
             spaceId,
             userId,
             botId,
-            new Audit(action, null),
-            (sandbox, person) => WithHeldButtons(
-                spaceId,
-                sandbox,
-                person,
-                buttons,
-                (only, begin) => work(sandbox, person, only, begin),
-                cancellationToken),
+            new Audit(action, about),
+            async (sandbox, person) =>
+            {
+                await NoteCircumstances(person, about, cancellationToken);
+                return await WithHeldButtons(
+                    spaceId,
+                    sandbox,
+                    person,
+                    buttons,
+                    (only, begin) => work(sandbox, person, only, begin),
+                    stuck,
+                    cancellationToken);
+            },
             cancellationToken,
             auditWhen: changed => changed);
 
@@ -396,7 +432,8 @@ public sealed class SandboxControlService(
         Func<SandboxBroker, SandboxCaller, Task<T>> work,
         CancellationToken cancellationToken,
         Func<T, bool>? auditWhen = null,
-        Func<IServiceProvider, Guid, Guid, Guid, CancellationToken, Task<SandboxControlRefusal?>>? access = null)
+        Func<IServiceProvider, Guid, Guid, Guid, CancellationToken, Task<SandboxControlRefusal?>>? access = null,
+        bool clearsPause = true)
     {
         var tenant = scopes.For(spaceId, userId);
         var check = access ?? Check;
@@ -417,7 +454,7 @@ public sealed class SandboxControlService(
 
         try
         {
-            value = await work(broker, new SandboxCaller(tenant, botId));
+            value = await work(broker, new SandboxCaller(tenant, botId, ClearsPause: clearsPause));
         }
         catch (RoleLostException lost)
         {
@@ -646,6 +683,7 @@ public sealed class SandboxControlService(
         SandboxCaller person,
         ButtonsOnPower buttons,
         Func<Guid?, Action, Task<bool>> work,
+        string stuck,
         CancellationToken cancellationToken)
     {
         var found = await sandbox.CurrentSandbox(person, cancellationToken);
@@ -704,7 +742,7 @@ public sealed class SandboxControlService(
 
         if (!ran)
         {
-            throw new BuiltinToolException(NotPausedWhileHeld);
+            throw new BuiltinToolException(stuck);
         }
 
         if (done && buttons is ButtonsOnPower.Reset)
@@ -918,7 +956,46 @@ public sealed class SandboxControlService(
             offered,
             startFailed,
             await FindHold(services, ownerId, userId, cancellationToken),
-            keepsProcesses);
+            keepsProcesses,
+            live?.PausedByPersonAt);
+    }
+
+    /// <summary>
+    /// Notes in a power control's audit row whether a bot that shares the sandbox had a run working
+    /// (<c>bot_was_working</c>) and whether a run held its screen for a person (<c>screen_was_held</c>), read in one
+    /// short transaction as the control begins. Only what is true is written.
+    /// </summary>
+    private static async Task NoteCircumstances(SandboxCaller person, JsonObject about, CancellationToken cancellationToken)
+    {
+        var (working, held) = await person.Tenant.Transact(
+            async services =>
+            {
+                var bots = services.GetRequiredService<BotRepository>();
+                var ownerId = SandboxGroups.OwnerOf(person.BotId, await bots.ListSandboxPath(person.BotId, cancellationToken));
+                var anyWorking = false;
+
+                foreach (var busy in await services.GetRequiredService<RunRepository>().ListWorkingBots(cancellationToken))
+                {
+                    if (SandboxGroups.OwnerOf(busy, await bots.ListSandboxPath(busy, cancellationToken)) == ownerId)
+                    {
+                        anyWorking = true;
+                        break;
+                    }
+                }
+
+                return (anyWorking, await FindHold(services, ownerId, person.Tenant.UserId, cancellationToken) is not null);
+            },
+            cancellationToken);
+
+        if (working)
+        {
+            about["bot_was_working"] = true;
+        }
+
+        if (held)
+        {
+            about["screen_was_held"] = true;
+        }
     }
 
     /// <summary>The run, of any bot that shares this sandbox, that holds its screen for a person, if one does.</summary>

@@ -11,8 +11,9 @@ namespace Drover.Contracts.Bots;
 /// sandbox yet" is not shown for a bot that tried to get one. <see cref="Hold"/> is set while a person holds the
 /// screen because a bot that shares the sandbox asked them to. <see cref="DesktopOffered"/> is false when the
 /// deployment's rule or the server's provider rules a screen out. <see cref="PauseKeepsProcesses"/> is whether
-/// programs running in the sandbox are still running after a pause; when false only its files are kept. Never a
-/// provider id, a token, or which provider it is.
+/// programs running in the sandbox are still running after a pause; when false only its files are kept.
+/// <see cref="PausedByPersonAt"/> is when a person paused the sandbox, set until a person uses it again: while it is
+/// set, no bot's work uses the sandbox. Never a provider id, a token, or which provider it is.
 /// </summary>
 public sealed record BotSandboxStatus(
     bool Available,
@@ -24,7 +25,8 @@ public sealed record BotSandboxStatus(
     bool DesktopOffered,
     bool StartFailed = false,
     SandboxHold? Hold = null,
-    bool PauseKeepsProcesses = true);
+    bool PauseKeepsProcesses = true,
+    DateTimeOffset? PausedByPersonAt = null);
 
 
 /// <summary>

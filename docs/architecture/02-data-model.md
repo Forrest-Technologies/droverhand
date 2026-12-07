@@ -255,7 +255,7 @@ Notes:
 
 | Table | Class | Key columns |
 | --- | --- | --- |
-| `sandboxes` | Space-owned | `id`, `owner_bot_id`, `policy`, `provider`, `provider_sandbox_id`, `state`, `access_secret_id`, `last_used_at`, `expires_at`, `retire_after null`, `applied_network jsonb null` (the network rules the provider is known to have in force; null means unknown and the next use sets them), `tainted` (no longer written or read; it stays only until a migration drops it) |
+| `sandboxes` | Space-owned | `id`, `owner_bot_id`, `policy`, `provider`, `provider_sandbox_id`, `state`, `access_secret_id`, `last_used_at`, `expires_at`, `retire_after null`, `applied_network jsonb null` (the network rules the provider is known to have in force; null means unknown and the next use sets them), `paused_by_person_at null` (when a person paused it; while set, no run's work uses it, and a person's next use clears it), `tainted` (no longer written or read; it stays only until a migration drops it) |
 | `files` | Space-owned with an audience, inherited from the thread, shared in a project, or shared for a bot's look | `id`, `audience_user_id`, `thread_id null`, `project_id null`, `bot_id null`, `message_id null`, `storage_key`, `name`, `content_type`, `size`, `sha256`, `width null`, `height null`, `preview null`, `reading_note null`, `created_by_user_id null`, `created_by_bot_id null`, `created_at` |
 | `file_byte_reservations` | Space-owned | `id`, `bytes`, `created_at` |
 | `pending_file_deletions` | Space-owned | `id`, `project_id`, `storage_key`, `size`, `cleanup_claim_until null`, `created_at` |

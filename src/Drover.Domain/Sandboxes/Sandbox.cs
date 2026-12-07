@@ -29,6 +29,12 @@ public sealed class Sandbox : ISpaceOwned
     public DateTimeOffset? RetireAfter { get; set; }
 
     /// <summary>
+    /// When a person paused the sandbox, or null. While set, no bot's work uses the sandbox, so a pause holds until a
+    /// person uses the sandbox again (starts it, runs a command, sends input, or wakes its screen), which clears it.
+    /// </summary>
+    public DateTimeOffset? PausedByPersonAt { get; set; }
+
+    /// <summary>
     /// The network rules the provider is known to have in force, as last recorded by the broker, or null when they
     /// are unknown and must be set again before the sandbox is used. Null before any use and after any failure to
     /// set them, so the next use applies them again.

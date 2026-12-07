@@ -59,6 +59,15 @@ public sealed class SandboxRepository(DroverDbContext db)
                     SandboxState.Retiring).SetProperty(sandbox => sandbox.RetireAfter, retireAfter),
                 cancellationToken) > 0;
 
+    /// <summary>
+    /// Ends a person's pause of this sandbox, if it has one: a person used it again, so bots may use it too. Only a
+    /// row that records a pause is written.
+    /// </summary>
+    public Task<int> EndPersonsPause(Guid id, CancellationToken cancellationToken) =>
+        db.Sandboxes
+            .Where(sandbox => sandbox.Id == id && sandbox.PausedByPersonAt != null)
+            .ExecuteUpdateAsync(update => update.SetProperty(sandbox => sandbox.PausedByPersonAt, (DateTimeOffset?)null), cancellationToken);
+
     public void Add(Sandbox sandbox) => db.Sandboxes.Add(sandbox);
 
     /// <summary>

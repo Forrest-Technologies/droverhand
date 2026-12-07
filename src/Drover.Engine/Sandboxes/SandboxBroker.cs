@@ -31,13 +31,19 @@ public enum ReleaseOutcome
 
 
 /// <summary>
-/// Who is using a bot's sandbox: the bot itself, in a tool call of a run (<see cref="Call"/> is set), or a person
-/// acting on the bot's own sandbox from the sandbox screen (it is not). <see cref="Tenant"/> opens the short
-/// transactions, as the run's person or as the person acting.
+/// Who is using a bot's sandbox: a run's work (<see cref="OfARun"/>), which is the bot itself in a tool call
+/// (<see cref="Call"/> is set) or the copy of a file attached to the run's conversation, or a person acting on the
+/// bot's own sandbox from the sandbox screen. <see cref="Tenant"/> opens the short transactions as the run's person
+/// or as the person acting. Only direct sandbox controls may set <see cref="ClearsPause"/>.
 /// </summary>
-public sealed record SandboxCaller(RunTenant Tenant, Guid BotId, BuiltinToolCall? Call = null)
+public sealed record SandboxCaller(
+    RunTenant Tenant,
+    Guid BotId,
+    BuiltinToolCall? Call = null,
+    bool OfARun = false,
+    bool ClearsPause = false)
 {
-    public static SandboxCaller Of(BuiltinToolCall call) => new(call.Tenant, call.BotId, call);
+    public static SandboxCaller Of(BuiltinToolCall call) => new(call.Tenant, call.BotId, call, OfARun: true);
 }
 
 
@@ -74,6 +80,19 @@ public sealed class SandboxBroker(
 
     private const string MovedSentence =
         "The bot's sandbox changed while this was under way, so nothing was done. Try again.";
+
+    private const string PausedByPersonSentence =
+        "A person paused this sandbox, so nothing was done in it. It stays paused until an owner or admin of this space starts it on the bot's sandbox page.";
+
+    private const string CutOffByPauseSentence =
+        "A person paused this sandbox while this command was running, so it was cut off. It stays paused until an owner or admin of this space starts it on the bot's sandbox page.";
+
+    private const string ResetOvertakenSentence =
+        "The sandbox changed while it was being reset, so nothing was replaced. Try again.";
+
+    private const string ResetUnchangedSentence = "The sandbox this bot has was not changed.";
+
+    private const string ResetAtQuotaSentence = "To start fresh anyway, turn it off and then start it.";
 
     private const string HeldForBotWhat =
         "A mouse button a person pressed on this sandbox's screen could not be let go of, so nothing was done.";
@@ -224,7 +243,9 @@ public sealed class SandboxBroker(
                 }
                 catch (SandboxProviderException failure)
                 {
-                    throw Refusal(failure);
+                    throw await PausedUnder(caller, lease.SandboxId)
+                        ? new BuiltinToolException(CutOffByPauseSentence)
+                        : Refusal(failure);
                 }
             }
 
@@ -442,7 +463,7 @@ public sealed class SandboxBroker(
     /// </summary>
     private async Task<SandboxScreenshot> TakeScreenshot(SandboxCaller caller, SandboxLease lease, CancellationToken cancellationToken)
     {
-        var png = caller.Call is null
+        var png = !caller.OfARun
             ? await Capture(lease, cancellationToken)
             : await CaptureForBot(caller, lease, cancellationToken);
         var (width, height) = DesktopCommands.ReadPngSize(png) ?? throw new BuiltinToolException("The screenshot did not come out as a PNG image.");
@@ -814,7 +835,7 @@ public sealed class SandboxBroker(
     {
         try
         {
-            return (await Locate(person, null, create: false, cancellationToken))?.Row.Id;
+            return (await Locate(person, null, create: false, cancellationToken, allowPaused: true))?.Row.Id;
         }
         catch (BuiltinToolException)
         {
@@ -946,7 +967,7 @@ public sealed class SandboxBroker(
         // A passive refresh applies the rules like any other use: a bot whose rules changed since its sandbox last
         // took them gets them set before anything runs on it, without waking or retiming a sandbox that is fine.
         var applied = await ApplyNetwork(
-            caller, target.Row.Id, handle, resumedAt: null, keepFor: null, cancellationToken);
+            caller, target.Row.Id, handle, resumedAt: null, keepFor: null, resumedPaused: false, cancellationToken);
         // Nothing is resumed or retimed, so the lease's time is the one the row already records, and nothing is written.
         var lease = new SandboxLease(target.Row.Id, handle, applied, idle, idle, NewSandbox: false, target.Row.ExpiresAt ?? time.GetUtcNow());
         await EnsureDisplay(lease, cancellationToken);
@@ -1087,8 +1108,9 @@ public sealed class SandboxBroker(
         RunCommand(person, null, command, null, limit, _ => Task.CompletedTask, cancellationToken);
 
     /// <summary>
-    /// Pauses the bot's sandbox, keeping its files. False when it has none to pause. With <paramref name="only"/>, it
-    /// is that sandbox or nothing is done; <paramref name="begin"/> is called once that is checked, just before the
+    /// Pauses the bot's sandbox, keeping its files, and holds it paused: no bot's work uses it until a person does
+    /// (<see cref="Sandbox.PausedByPersonAt"/>). False when it has none to pause. With <paramref name="only"/>, it is
+    /// that sandbox or nothing is done; <paramref name="begin"/> is called once that is checked, just before the
     /// provider is asked.
     /// </summary>
     public async Task<bool> Pause(
@@ -1119,7 +1141,9 @@ public sealed class SandboxBroker(
         await using var gate = await TakeNetworkLock(person.Tenant.SpaceId, target.Row.Id, cancellationToken);
 
         // Cleared before the provider is asked, so a crash or a refusal between the two leaves the rules unknown and
-        // the next use sets them again.
+        // the next use sets them again. The person's pause is recorded in the same write, so a bot's work that looks
+        // for the sandbox from here on is refused before it can resume it; it is put back if the provider refuses.
+        var pausedAt = time.GetUtcNow();
         var preClear = await person.Tenant.Transact(
             async services =>
             {
@@ -1127,15 +1151,17 @@ public sealed class SandboxBroker(
                     .GetSandboxForUpdate(target.Row.Id, CancellationToken.None);
                 if (row is null)
                 {
-                    return false;
+                    return (Found: false, Before: (DateTimeOffset?)null);
                 }
 
+                var before = row.PausedByPersonAt;
                 row.AppliedNetwork = null;
-                return true;
+                row.PausedByPersonAt = pausedAt;
+                return (Found: true, Before: before);
             },
             CancellationToken.None);
 
-        if (!preClear)
+        if (!preClear.Found)
         {
             return false;
         }
@@ -1153,6 +1179,10 @@ public sealed class SandboxBroker(
         }
         catch (SandboxProviderException failure)
         {
+            // The provider said it did not pause, so the bots are not held back by a pause that did not happen. A pause
+            // cancelled or failed in any other way may have happened, so it stays recorded until a person uses the
+            // sandbox.
+            await ForgetPauseQuietly(person, target.Row.Id, pausedAt, preClear.Before);
             throw Refusal(failure);
         }
 
@@ -1169,7 +1199,7 @@ public sealed class SandboxBroker(
 
                 row.AppliedNetwork = null;
 
-                if (row.State is SandboxState.Running)
+                if (row.State is SandboxState.Running or SandboxState.Paused)
                 {
                     row.State = SandboxState.Paused;
                     row.ExpiresAt = time.GetUtcNow();
@@ -1203,11 +1233,53 @@ public sealed class SandboxBroker(
     }
 
     /// <summary>
-    /// Replaces the bot's sandbox with a fresh one: the live one is taken out of use and destroyed at the provider, its
-    /// token deleted, and a new one made for the same sharing group, as when the Desktop setting changes. Its files are
-    /// gone. With <paramref name="only"/>, the live one must be that sandbox and still live when it is taken out of
-    /// use, or nothing is done; <paramref name="begin"/> is called once that is checked. The bot's sandbox must still
-    /// be shared the same way when the new one is made, and a fresh one another call made meanwhile is left as it is.
+    /// Stops everything running in the bot's sandbox and keeps its files: a paused one is started first, then one fixed
+    /// command (<see cref="SandboxCommands.StopEverything"/>) ends every process of the sandbox's user. Its output is
+    /// not read and its exit code means nothing. A screen comes back on its next request, as after a resume from disk.
+    /// False when it has none; nothing is made. With <paramref name="only"/>, it is that sandbox or nothing is done;
+    /// <paramref name="begin"/> is called once it is running, just before everything is stopped.
+    /// </summary>
+    public async Task<bool> Restart(
+        SandboxCaller person,
+        CancellationToken cancellationToken,
+        Guid? only = null,
+        Action? begin = null,
+        Func<IServiceProvider, Task>? authorize = null)
+    {
+        await LookingForPower(cancellationToken);
+
+        if (await Prepare(person, null, null, screen: false, create: false, cancellationToken, only, authorize)
+            is not { } lease)
+        {
+            return false;
+        }
+
+        try
+        {
+            begin?.Invoke();
+            // No command lock: what this stops may be a command holding it. The stop's own shell ends with the rest.
+            await RunQuietly(lease, SandboxCommands.StopEverything(), cancellationToken);
+            logger.LogInformation("A person restarted sandbox {SandboxId} of bot {BotId}", lease.SandboxId, person.BotId);
+        }
+        catch (Exception)
+        {
+            await Release(person, lease);
+            throw;
+        }
+
+        await Finish(person, lease, readsSandbox: false, cancellationToken);
+        return true;
+    }
+
+    /// <summary>
+    /// Replaces the bot's sandbox with a fresh one, made before the old one is taken away, so a reset that cannot make
+    /// the new one leaves the old one and its files as they were. The new one is made at the provider with a new row
+    /// id as its idempotency key and the owner's settings as they are now; then one short transaction takes the old row
+    /// out of use (due now), stores the new token and inserts the new row, running, after checking that the old row is
+    /// still live and the bot still owns a sandbox through the same sharing group. When that transaction cannot commit,
+    /// what the provider made is destroyed and nothing is replaced. Then the old one is destroyed at the provider, or
+    /// left to the sweep when it cannot be. A bot with no sandbox gets its first one. With <paramref name="only"/>, the
+    /// live one must be that sandbox, or nothing is done; <paramref name="begin"/> is called once that is checked.
     /// </summary>
     public async Task Rebuild(
         SandboxCaller person,
@@ -1219,63 +1291,78 @@ public sealed class SandboxBroker(
         await LookingForPower(cancellationToken);
         var target = await Locate(person, null, create: false, cancellationToken, authorize: authorize);
 
-        if (target is null && only is { } meant && meant != Guid.Empty)
+        if (target is null)
         {
-            throw new BuiltinToolException(MovedSentence);
-        }
-
-        if (target is not null)
-        {
-            RefuseWhenMoved(target, only);
-            begin?.Invoke();
-
-            if (BeforeRetire is { } beforeRetire)
-            {
-                await beforeRetire(cancellationToken);
-            }
-
-            var now = time.GetUtcNow();
-            var retired = await person.Tenant.Transact(
-                services => services.GetRequiredService<SandboxRepository>().RetireLive(target.Row.Id, now,
-                    cancellationToken),
-                cancellationToken);
-
-            if (!retired)
-            {
-                // Another call took it out of use first: this rebuild's view of it is stale, so it makes nothing.
-                throw new BuiltinToolException(MovedSentence);
-            }
-        }
-
-        if (BeforeRebuildCreate is { } beforeCreate)
-        {
-            await beforeCreate(cancellationToken);
-        }
-
-        // The new row is made only for the sharing group that was retired, checked in the same transaction that
-        // inserts it, so a group that changed meanwhile gets nothing.
-        var fresh = await Locate(person, null, create: true, cancellationToken, target?.Owner.Id)
-            ?? throw MadeSandboxMissing();
-
-        if (!fresh.Inserted && (target is not null || only is not null))
-        {
-            if (target is null)
-            {
-                // None was found to gate, and one went live since: a different display than the one looked at.
-                throw new BuiltinToolException(MovedSentence);
-            }
-
-            // Another call already owns the new one. It is not touched here; only the old one is destroyed.
-            await DestroyRetired(person.Tenant, fresh, cancellationToken);
-            logger.LogInformation(
-                "Sandbox {SandboxId} of bot {BotId} was already replaced during a rebuild",
-                target.Row.Id,
-                target.Owner.Id);
+            await MakeFirst(person, only, cancellationToken);
             return;
         }
 
-        var lease = await PrepareLocated(person, fresh, null, screen: false, bound: true, cancellationToken);
-        await Finish(person, lease, readsSandbox: false, cancellationToken);
+        RefuseWhenMoved(target, only);
+        begin?.Invoke();
+
+        if (BeforeRetire is { } beforeRetire)
+        {
+            await beforeRetire(cancellationToken);
+        }
+
+        var replacementId = Guid.CreateVersion7();
+        var owner = target.Owner;
+        var idle = IdleFor(owner);
+        var network = NetworkFor(owner).Normalized();
+        var desktop = DesktopFor(owner);
+        var createdAt = time.GetUtcNow();
+        SandboxHandle created;
+
+        try
+        {
+            created = await provider.Create(
+                new SandboxSpec
+                {
+                    SpaceId = target.SpaceId,
+                    SharingGroupId = owner.Id,
+                    IdempotencyKey = replacementId,
+                    Network = network,
+                    IdleTimeout = idle,
+                    Desktop = desktop,
+                    Environment = desktop ? DesktopCommands.Environment : new Dictionary<string, string>(),
+                },
+                cancellationToken);
+        }
+        catch (SandboxProviderException failure)
+        {
+            var refused = Refusal(failure).Message;
+            throw new BuiltinToolException(failure.Failure is SandboxFailure.QuotaExceeded
+                ? $"{refused} {ResetUnchangedSentence} {ResetAtQuotaSentence}"
+                : $"{refused} {ResetUnchangedSentence}");
+        }
+
+        if (BeforeRebuildCreate is { } beforeSwap)
+        {
+            await beforeSwap(cancellationToken);
+        }
+
+        try
+        {
+            await person.Tenant.Transact(
+                services => Replace(
+                    services, person, target, replacementId, created, network, idle, desktop, createdAt),
+                CancellationToken.None);
+        }
+        catch (Exception failure)
+        {
+            // Nothing points at what the provider made, so it is destroyed here or nowhere.
+            logger.LogWarning(
+                "A reset of sandbox {SandboxId} of bot {BotId} could not replace it ({Failure}); the new sandbox is destroyed",
+                target.Row.Id,
+                owner.Id,
+                failure.GetType().Name);
+            await DestroyQuietly(created);
+            throw new BuiltinToolException(ResetOvertakenSentence);
+        }
+
+        logger.LogInformation(
+            "Sandbox {SandboxId} of bot {BotId} was replaced by sandbox {ReplacementId}", target.Row.Id, owner.Id, replacementId);
+        await DestroyReplaced(person.Tenant, target);
     }
 
     /// <summary>
@@ -1317,6 +1404,135 @@ public sealed class SandboxBroker(
         await Retire(person.Tenant, target.Row.Id, cancellationToken);
         logger.LogInformation("A person turned off sandbox {SandboxId} of bot {BotId}", target.Row.Id, target.Owner.Id);
         return true;
+    }
+
+    /// <summary>
+    /// A reset of a bot with no live sandbox: its first one, made as any first use makes it. With
+    /// <paramref name="only"/>, one that went live since none was found is a different sandbox, so nothing is done.
+    /// </summary>
+    private async Task MakeFirst(SandboxCaller person, Guid? only, CancellationToken cancellationToken)
+    {
+        if (only is { } meant && meant != Guid.Empty)
+        {
+            throw new BuiltinToolException(MovedSentence);
+        }
+
+        var fresh = await Locate(person, null, create: true, cancellationToken) ?? throw MadeSandboxMissing();
+
+        if (!fresh.Inserted && only is not null)
+        {
+            throw new BuiltinToolException(MovedSentence);
+        }
+
+        var lease = await PrepareLocated(person, fresh, null, screen: false, bound: true, cancellationToken);
+        await Finish(person, lease, readsSandbox: false, cancellationToken);
+    }
+
+    /// <summary>
+    /// The swap of a reset, in one transaction: the old row, locked, must still be live, and the bot must still have a
+    /// sandbox through the same owner. The old row is taken out of use first, due now, so the one live row per owner
+    /// holds at every statement; then the new token goes into the vault and the new row is added, running. Throws when
+    /// any of it cannot be done, and the transaction stores nothing.
+    /// </summary>
+    private async Task Replace(
+        IServiceProvider services,
+        SandboxCaller person,
+        SandboxTarget target,
+        Guid replacementId,
+        SandboxHandle created,
+        NetworkPolicy network,
+        TimeSpan idle,
+        bool desktop,
+        DateTimeOffset createdAt)
+    {
+        var bots = services.GetRequiredService<BotRepository>();
+        await services.GetRequiredService<BotService>().LockSpaceAndTree(CancellationToken.None);
+        var bot = await bots.FindBot(person.BotId, CancellationToken.None);
+        var owner = bot?.Id == target.Owner.Id ? bot : await bots.FindBot(target.Owner.Id, CancellationToken.None);
+
+        if (bot is null or { Status: BotStatus.Removed } || bot.SandboxPolicy is SandboxPolicy.None
+            || SandboxGroups.OwnerOf(bot.Id, await bots.ListSandboxPath(bot.Id, CancellationToken.None)) != target.Owner.Id
+            || owner is null or { Status: BotStatus.Removed } or { SandboxPolicy: SandboxPolicy.None }
+            || DesktopFor(owner) != desktop)
+        {
+            throw new BuiltinToolException("The bot no longer has this sandbox.");
+        }
+
+        var sandboxes = services.GetRequiredService<SandboxRepository>();
+
+        if (await sandboxes.GetSandboxForUpdate(target.Row.Id, CancellationToken.None) is not { } old
+            || !await sandboxes.RetireLive(old.Id, time.GetUtcNow(), CancellationToken.None))
+        {
+            throw new BuiltinToolException("The sandbox was taken out of use by another call.");
+        }
+
+        var secretId = await services.GetRequiredService<ISecretVault>()
+            .Store(SecretKind.SandboxToken, created.AccessToken, null, CancellationToken.None);
+        sandboxes.Add(new Sandbox
+        {
+            Id = replacementId,
+            OwnerBotId = owner.Id,
+            Policy = owner.SandboxPolicy,
+            Provider = provider.Kind,
+            ProviderSandboxId = created.ProviderSandboxId,
+            State = SandboxState.Running,
+            AccessSecretId = secretId,
+            LastUsedAt = createdAt,
+            ExpiresAt = createdAt + idle,
+            AppliedNetwork = network,
+        });
+    }
+
+    /// <summary>
+    /// Destroys the sandbox a reset replaced, at the provider, and marks its row destroyed with its token deleted. One
+    /// the provider cannot destroy now stays retiring, due, for the sweep. Never thrown: the reset is done.
+    /// </summary>
+    private async Task DestroyReplaced(RunTenant tenant, SandboxTarget target)
+    {
+        try
+        {
+            if (target.Row.ProviderSandboxId.Length > 0)
+            {
+                using var bound = new CancellationTokenSource(DesktopCommands.ReleaseLimit, time);
+
+                try
+                {
+                    await provider.Destroy(
+                        new SandboxHandle(target.Row.ProviderSandboxId, target.SpaceId, target.Owner.Id, target.Token ?? string.Empty),
+                        bound.Token);
+                }
+                catch (SandboxProviderException failure) when (failure.Failure is SandboxFailure.NotFound)
+                {
+                    logger.LogInformation("Sandbox {SandboxId} replaced by a reset was already gone at the provider", target.Row.Id);
+                }
+            }
+
+            await Retire(tenant, target.Row.Id, CancellationToken.None);
+            logger.LogInformation("Destroyed sandbox {SandboxId} of bot {BotId} after its reset", target.Row.Id, target.Owner.Id);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning(
+                "Sandbox {SandboxId} replaced by a reset could not be destroyed yet; the sweep does it: {Failure}",
+                target.Row.Id,
+                failure is SandboxProviderException refused ? refused.Failure.ToString() : failure.GetType().Name);
+        }
+    }
+
+    /// <summary>Destroys a sandbox nothing points at, with no token of the caller's. Never thrown.</summary>
+    private async Task DestroyQuietly(SandboxHandle made)
+    {
+        try
+        {
+            using var bound = new CancellationTokenSource(DesktopCommands.ReleaseLimit, time);
+            await provider.Destroy(made, bound.Token);
+        }
+        catch (Exception failure)
+        {
+            logger.LogError(
+                "A sandbox a reset made could not be destroyed and is left at the provider: {Failure}",
+                failure is SandboxProviderException refused ? refused.Failure.ToString() : failure.GetType().Name);
+        }
     }
 
     #endregion
@@ -1409,12 +1625,27 @@ public sealed class SandboxBroker(
             newSandbox = true;
         }
 
+        if (caller.ClearsPause)
+        {
+            // The provider has the sandbox running again for a person: their pause, if they made one, is over.
+            await caller.Tenant.Transact(
+                services => services.GetRequiredService<SandboxRepository>().EndPersonsPause(target.Row.Id, cancellationToken),
+                cancellationToken);
+        }
+
         NetworkPolicy applied;
         var keptUntil = resumedAt + keepFor;
 
         try
         {
-            applied = await ApplyNetwork(caller, target.Row.Id, handle, resumedAt, keepFor, cancellationToken);
+            applied = await ApplyNetwork(
+                caller,
+                target.Row.Id,
+                handle,
+                resumedAt,
+                keepFor,
+                resumedPaused: target.Row.State is SandboxState.Paused,
+                cancellationToken);
         }
         catch (Exception) when (keepFor > idle)
         {
@@ -1463,14 +1694,16 @@ public sealed class SandboxBroker(
         bool create,
         CancellationToken cancellationToken,
         Guid? owner = null,
-        Func<IServiceProvider, Task>? authorize = null)
+        Func<IServiceProvider, Task>? authorize = null,
+        bool allowPaused = false)
     {
         SandboxTarget? target;
 
         try
         {
             target = await caller.Tenant.Transact(
-                services => LocateIn(services, caller, environment, create, owner, authorize, cancellationToken),
+                services => LocateIn(
+                    services, caller, environment, create, owner, authorize, allowPaused, cancellationToken),
                 cancellationToken);
         }
         catch (Exception raced) when (SandboxRepository.IsAlreadyLive(raced))
@@ -1478,7 +1711,8 @@ public sealed class SandboxBroker(
             // Another call made the owner's first sandbox row at the same moment. Its row is the one to use.
             logger.LogDebug("Bot {BotId} met another call creating the same sandbox; using that one", caller.BotId);
             target = await caller.Tenant.Transact(
-                services => LocateIn(services, caller, environment, create, owner, authorize, cancellationToken),
+                services => LocateIn(
+                    services, caller, environment, create, owner, authorize, allowPaused, cancellationToken),
                 cancellationToken);
         }
 
@@ -1490,7 +1724,8 @@ public sealed class SandboxBroker(
         {
             await LeaveAtPreviousProvider(
                 caller.Tenant, target.Row.Id, target.Row.Provider, target.Row.ProviderSandboxId, target.Owner.Id, cancellationToken);
-            return await Locate(caller, environment, create, cancellationToken, owner, authorize) is { } fresh
+            var fresh = await Locate(caller, environment, create, cancellationToken, owner, authorize, allowPaused);
+            return fresh is not null
                 ? fresh with { Replaced = true }
                 : null;
         }
@@ -1531,6 +1766,7 @@ public sealed class SandboxBroker(
         bool create,
         Guid? expectedOwner,
         Func<IServiceProvider, Task>? authorize,
+        bool allowPaused,
         CancellationToken cancellationToken)
     {
         if (authorize is not null)
@@ -1557,7 +1793,7 @@ public sealed class SandboxBroker(
             : await FindNamedOwner(bots, bot, callerOwner, environment, cancellationToken);
         // While a person holds this sandbox's screen no bot uses the sandbox at all: a command or a file could reach
         // the screen, read it, or watch what the person types as well as a computer tool could.
-        if (caller.Call is not null && await IsHeldByAPerson(services, owner.Id, cancellationToken))
+        if (caller.OfARun && await IsHeldByAPerson(services, owner.Id, cancellationToken))
         {
             throw new BuiltinToolException(HeldSentence);
         }
@@ -1570,6 +1806,11 @@ public sealed class SandboxBroker(
         var sandboxes = services.GetRequiredService<SandboxRepository>();
         var row = await sandboxes.FindLiveForOwner(owner.Id, cancellationToken);
         var inserted = row is null;
+
+        if (!allowPaused && !caller.ClearsPause && row is { PausedByPersonAt: not null })
+        {
+            throw new BuiltinToolException(PausedByPersonSentence);
+        }
 
         if (row is null && !create)
         {
@@ -1923,24 +2164,32 @@ public sealed class SandboxBroker(
         SandboxHandle handle,
         DateTimeOffset? resumedAt,
         TimeSpan? keepFor,
+        bool resumedPaused,
         CancellationToken cancellationToken)
     {
         BeforeNetworkApply?.Invoke();
         var (current, wanted) = await ReadNetworkState(caller, sandboxId, cancellationToken);
 
-        if (wanted is not null && Covers(current, wanted, time.GetUtcNow()))
+        if (wanted is not null && Covers(current, wanted, time.GetUtcNow())
+            && (caller.ClearsPause || current is { PausedByPersonAt: null }))
         {
             return wanted;
         }
 
         await using var gate = await TakeNetworkLock(caller.Tenant.SpaceId, sandboxId, cancellationToken);
-        var applying = await caller.Tenant.Transact(
+        var applying = await caller.Tenant.Transact<(bool Apply, NetworkPolicy? Rules)>(
             async services =>
             {
                 var sandboxes = services.GetRequiredService<SandboxRepository>();
                 var row = await sandboxes.GetSandboxForUpdate(sandboxId, cancellationToken)
                     ?? throw new BuiltinToolException(
                         "The sandbox was removed while its network rules were being set. Try again.");
+
+                if (!caller.ClearsPause && row.PausedByPersonAt is not null)
+                {
+                    return (false, null);
+                }
+
                 var owner = await services.GetRequiredService<BotRepository>()
                     .FindBot(row.OwnerBotId, cancellationToken)
                     ?? throw new BuiltinToolException("The bot that owns this sandbox is gone.");
@@ -1956,14 +2205,20 @@ public sealed class SandboxBroker(
             },
             cancellationToken);
 
+        if (applying.Rules is not { } rules)
+        {
+            await RestorePause(sandboxId, handle);
+            throw new BuiltinToolException(PausedByPersonSentence);
+        }
+
         if (!applying.Apply)
         {
-            return applying.Rules;
+            return rules;
         }
 
         try
         {
-            await provider.SetNetworkPolicy(handle, applying.Rules, cancellationToken);
+            await provider.SetNetworkPolicy(handle, rules, cancellationToken);
         }
         catch (SandboxProviderException failure)
         {
@@ -1976,8 +2231,8 @@ public sealed class SandboxBroker(
                 if (await services.GetRequiredService<SandboxRepository>()
                     .GetSandboxForUpdate(sandboxId, cancellationToken) is { } row)
                 {
-                    AdvanceAfterApply(row, resumedAt, keepFor);
-                    row.AppliedNetwork = applying.Rules;
+                    AdvanceAfterApply(row, resumedAt, keepFor, resumedPaused);
+                    row.AppliedNetwork = rules;
                 }
                 else
                 {
@@ -1988,7 +2243,23 @@ public sealed class SandboxBroker(
             },
             cancellationToken);
 
-        return applying.Rules;
+        return rules;
+    }
+
+    private async Task RestorePause(Guid sandboxId, SandboxHandle handle)
+    {
+        try
+        {
+            using var bound = new CancellationTokenSource(giveBackBound, time);
+            await provider.Pause(handle, bound.Token);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning(
+                "The pause of sandbox {SandboxId} could not be restored after a concurrent resume: {Failure}",
+                sandboxId,
+                failure is SandboxProviderException refused ? refused.Failure.ToString() : failure.GetType().Name);
+        }
     }
 
     /// <summary>
@@ -2017,12 +2288,15 @@ public sealed class SandboxBroker(
 
     /// <summary>
     /// A row whose rules the provider was just given drops back to running, and its pause time is anchored to the
-    /// moment the provider was asked, never later, unless another use already recorded a later one. A row a pause or a stop took over while the rules were being set is
-    /// left as it is: the provider's word is the truth, and the next use applies the rules again.
+    /// moment the provider was asked, unless another use recorded a later one. A person's pause and a retired
+    /// row keep their state. A paused row only advances when the caller resumed it from a paused state.
     /// </summary>
-    private static void AdvanceAfterApply(Sandbox row, DateTimeOffset? resumedAt, TimeSpan? keepFor)
+    private static void AdvanceAfterApply(
+        Sandbox row, DateTimeOffset? resumedAt, TimeSpan? keepFor, bool resumedPaused)
     {
-        if (row.State is SandboxState.Paused or SandboxState.Retiring or SandboxState.Destroyed)
+        if (row.PausedByPersonAt is not null
+            || row.State is SandboxState.Retiring or SandboxState.Destroyed
+            || row.State is SandboxState.Paused && !resumedPaused)
         {
             return;
         }
@@ -2084,7 +2358,7 @@ public sealed class SandboxBroker(
     /// <summary>
     /// Records the use: the row is running and was used now, and a bot's tool call names the sandbox. A sandbox kept up
     /// longer for a long command or a desktop action goes back to its idle time, unless another use still needs it
-    /// (see <see cref="GiveBack"/>); the row's pause time then only ever moves later. It runs however the use ended,
+    /// (see <see cref="GiveBack"/>). A paused row keeps its recorded deadline. It runs however the use ended,
     /// often in a <c>finally</c> after the caller was cancelled, so it takes no cancellation token: its transaction uses
     /// <see cref="CancellationToken.None"/>, as <see cref="Create"/> does for the same reason, and its provider call has
     /// a short bound of its own. It never throws, because an exception from a <c>finally</c> would replace the one that
@@ -2106,30 +2380,22 @@ public sealed class SandboxBroker(
                 {
                     if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(lease.SandboxId, CancellationToken.None) is { } row)
                     {
-                        // A pause that committed while this use was running leaves the row paused: the provider sandbox
-                        // is paused, so the row must not say otherwise. A pause clears the recorded rules, so one that
-                        // committed is visible here as null.
                         if (row.State is SandboxState.Destroyed)
                         {
                             row.State = SandboxState.Retiring;
                             row.RetireAfter = now;
                         }
-                        else if (row.State is SandboxState.Retiring)
-                        {
-                            // Taken out of use while the use ran: leave it for the sweep.
-                        }
-                        else if (row.State is SandboxState.Paused && row.AppliedNetwork is null)
-                        {
-                            // A pause committed while this use was running: the provider sandbox is paused and its
-                            // rules are unknown. Leave the row paused; the next use resumes it and applies the rules again.
-                        }
-                        else
+                        else if (row.State is not (SandboxState.Retiring or SandboxState.Paused)
+                            && row.PausedByPersonAt is null)
                         {
                             row.State = SandboxState.Running;
                         }
 
                         row.LastUsedAt = now;
-                        RecordDeadline(row, given, lease.ProviderDeadline);
+                        if (row.State is not SandboxState.Paused && row.PausedByPersonAt is null)
+                        {
+                            RecordDeadline(row, given, lease.ProviderDeadline);
+                        }
                     }
 
                     if (caller.Call is { } call)
@@ -2179,6 +2445,13 @@ public sealed class SandboxBroker(
                     return null;
                 }
 
+                // Read again under the row's lock, right before the provider is asked to resume: a person's pause that
+                // committed since the sandbox was located still holds.
+                if (!caller.ClearsPause && row.PausedByPersonAt is not null)
+                {
+                    throw new BuiltinToolException(PausedByPersonSentence);
+                }
+
                 var before = row.ExpiresAt;
 
                 if (row.State is SandboxState.Running && !(before > time.GetUtcNow()))
@@ -2224,6 +2497,33 @@ public sealed class SandboxBroker(
     }
 
     /// <summary>
+    /// Puts a person's pause back to what it was after the provider refused to pause, when the row still says this
+    /// pause. It runs in a <c>catch</c> that rethrows, so a failure is logged, never thrown.
+    /// </summary>
+    private async Task ForgetPauseQuietly(SandboxCaller person, Guid sandboxId, DateTimeOffset pausedAt, DateTimeOffset? before)
+    {
+        try
+        {
+            await person.Tenant.Transact(
+                async services =>
+                {
+                    if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(sandboxId, CancellationToken.None) is { } row
+                        && row.PausedByPersonAt is { } recorded
+                        && recorded <= pausedAt
+                        && recorded > pausedAt - TimeSpan.FromMilliseconds(1))
+                    {
+                        row.PausedByPersonAt = before;
+                    }
+                },
+                CancellationToken.None);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning("The pause of sandbox {SandboxId} that the provider refused was not taken back: {Failure}", sandboxId, failure.GetType().Name);
+        }
+    }
+
+    /// <summary>
     /// Asks the provider to keep the sandbox for its idle time only, giving back what a long command or a desktop
     /// action asked for, but only when no other use can still need the longer time: the sandbox's command lock must
     /// be free with nobody waiting for it, taken without waiting and held across the provider call (or, when the caller
@@ -2248,9 +2548,9 @@ public sealed class SandboxBroker(
             await using var gate = holdsCommandLock ? null : await commandLocks.HoldIfIdle(caller.Tenant.SpaceId, sandboxId, bound.Token);
             var alone = holdsCommandLock ? !commandLocks.OthersWaitFor(sandboxId) : gate is not null;
 
-            if (!alone || await ExtendedBeyond(caller, sandboxId, keptUntil, bound.Token))
+            if (!alone || !await CanGiveBack(caller, sandboxId, keptUntil, bound.Token))
             {
-                logger.LogDebug("Sandbox {SandboxId} keeps its longer time for another use", sandboxId);
+                logger.LogDebug("Sandbox {SandboxId} is paused or keeps its longer time for another use", sandboxId);
                 return null;
             }
 
@@ -2299,11 +2599,42 @@ public sealed class SandboxBroker(
         }
     }
 
-    /// <summary>Whether another use recorded a pause time for the sandbox later than <paramref name="keptUntil"/>.</summary>
-    private static async Task<bool> ExtendedBeyond(SandboxCaller caller, Guid sandboxId, DateTimeOffset keptUntil, CancellationToken cancellationToken) =>
-        await caller.Tenant.Transact(
-            async services => await services.GetRequiredService<SandboxRepository>().FindSandbox(sandboxId, cancellationToken) is { ExpiresAt: { } expires }
-                && expires > keptUntil,
+    /// <summary>
+    /// Whether a run's use of the sandbox failed because a person paused it meanwhile. Read after the provider failed,
+    /// in its own short transaction; a person's own use is never told this.
+    /// </summary>
+    private async Task<bool> PausedUnder(SandboxCaller caller, Guid sandboxId)
+    {
+        if (!caller.OfARun)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await caller.Tenant.Transact(
+                async services => await services.GetRequiredService<SandboxRepository>().FindSandbox(sandboxId, CancellationToken.None)
+                    is { PausedByPersonAt: not null },
+                CancellationToken.None);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning("Sandbox {SandboxId} could not be read after a command failed: {Failure}", sandboxId, failure.GetType().Name);
+            return false;
+        }
+    }
+
+    /// <summary>Whether the row is unpaused and no other use needs a later deadline.</summary>
+    private static Task<bool> CanGiveBack(
+        SandboxCaller caller, Guid sandboxId, DateTimeOffset keptUntil, CancellationToken cancellationToken) =>
+        caller.Tenant.Transact(
+            async services =>
+            {
+                var row = await services.GetRequiredService<SandboxRepository>()
+                    .FindSandbox(sandboxId, cancellationToken);
+                return row is not ({ State: SandboxState.Paused } or { PausedByPersonAt: not null })
+                    && !(row?.ExpiresAt > keptUntil);
+            },
             cancellationToken);
 
     /// <summary>
@@ -2502,7 +2833,7 @@ public sealed class SandboxBroker(
     /// </summary>
     private async Task LetGoForBot(SandboxCaller caller, Guid sandboxId, CancellationToken cancellationToken)
     {
-        if (caller.Call is null || holds is not { } held || !held.IsHeldOn(caller.Tenant.SpaceId, sandboxId))
+        if (!caller.OfARun || holds is not { } held || !held.IsHeldOn(caller.Tenant.SpaceId, sandboxId))
         {
             return;
         }

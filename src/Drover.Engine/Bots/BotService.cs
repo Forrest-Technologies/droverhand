@@ -52,6 +52,18 @@ public sealed class BotService(
 
     #region Public Methods
 
+    // Take the space row, then the tree lock, then any lock needed to retire a sandbox.
+    // Set and Apply hold the first two locks when they call Update in the same transaction.
+    internal async Task LockSpaceAndTree(CancellationToken cancellationToken)
+    {
+        if (tenant.SpaceId is { } spaceId)
+        {
+            await accounts.GetSpaceForUpdate(spaceId, cancellationToken);
+        }
+
+        await bots.LockTree(cancellationToken);
+    }
+
     public Task<List<Bot>> ListBots(CancellationToken cancellationToken) => bots.ListBots(cancellationToken);
 
     public async Task<Bot?> FindBot(Guid id, CancellationToken cancellationToken) =>
@@ -967,18 +979,6 @@ public sealed class BotService(
 
     private async Task<SpaceSettings> GetSpaceCaps(CancellationToken cancellationToken) =>
         tenant.SpaceId is { } spaceId ? (await accounts.GetSpace(spaceId, cancellationToken))?.Settings ?? new() : new();
-
-    // Take the space row, then the tree lock, then any lock needed to retire a sandbox.
-    // Set and Apply hold the first two locks when they call Update in the same transaction.
-    private async Task LockSpaceAndTree(CancellationToken cancellationToken)
-    {
-        if (tenant.SpaceId is { } spaceId)
-        {
-            await accounts.GetSpaceForUpdate(spaceId, cancellationToken);
-        }
-
-        await bots.LockTree(cancellationToken);
-    }
 
     /// <summary>
     /// Why the space cannot hold another bot, or null when it can: its bots that have not been removed, against the

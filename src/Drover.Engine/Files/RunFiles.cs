@@ -692,7 +692,7 @@ public sealed class RunFiles(
 
         try
         {
-            await sandboxes.PutFile(new SandboxCaller(tenant, botId), path, content, file.Size, file.Id, cancellationToken);
+            await sandboxes.PutFile(new SandboxCaller(tenant, botId, OfARun: true), path, content, file.Size, file.Id, cancellationToken);
         }
         catch (BuiltinToolException refused)
         {

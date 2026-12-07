@@ -53,12 +53,19 @@ public sealed class SandboxControlApiTests(PostgresServer postgres) : ServerTest
         click.StatusCode.Should().Be(HttpStatusCode.NoContent);
         provider.Commands.Last().Arguments.Should().Equal(DesktopCommands.Click(10, 20, MouseButton.Left, twice: false).Arguments);
 
-        (await Read<BotSandboxStatus>(await client.Post($"{sandbox}/pause"), bodies)).State.Should().Be("paused");
+        var paused = await Read<BotSandboxStatus>(await client.Post($"{sandbox}/pause"), bodies);
+        paused.State.Should().Be("paused");
+        paused.PausedByPersonAt.Should().NotBeNull("the status says a person paused it");
         (await client.Post($"{sandbox}/screen?wake=false")).StatusCode.Should().Be(HttpStatusCode.Conflict);
         provider.StateOf(provider.Ids.Single()).Should().Be(ProviderSandboxState.Paused);
         (await Read<BotSandboxStatus>(await client.Post($"{sandbox}/resume"), bodies)).State.Should().Be("running");
         (await client.Post($"{sandbox}/screen?wake=false")).StatusCode.Should().Be(HttpStatusCode.OK);
         var first = provider.Ids.Single();
+        var restarted = await Read<BotSandboxStatus>(await client.Post($"{sandbox}/restart"), bodies);
+        restarted.State.Should().Be("running");
+        restarted.PausedByPersonAt.Should().BeNull();
+        provider.Ids.Should().Equal([first], "a restart keeps the sandbox and its files");
+        provider.Commands.Last().Arguments.Should().Equal(SandboxCommands.StopEverything().Arguments);
         (await Read<BotSandboxStatus>(await client.Post($"{sandbox}/rebuild"), bodies)).State.Should().Be("running");
         provider.StateOf(first).Should().Be(ProviderSandboxState.Gone);
         provider.Live.Should().Be(1);
@@ -70,12 +77,13 @@ public sealed class SandboxControlApiTests(PostgresServer postgres) : ServerTest
             && !body.Contains(provider.Kind, StringComparison.OrdinalIgnoreCase));
         Logs.AllText().Should().NotContainAny(provider.Tokens);
         var actions = await AuditActions(spaceId);
-        actions.Should().Contain(["sandbox.command", "sandbox.input", "sandbox.paused", "sandbox.resumed", "sandbox.rebuilt", "sandbox.turned_off"]);
+        actions.Should().Contain(["sandbox.command", "sandbox.input", "sandbox.paused", "sandbox.resumed", "sandbox.restarted", "sandbox.rebuilt", "sandbox.turned_off"]);
     }
 
     [Theory]
     [InlineData("pause")]
     [InlineData("resume")]
+    [InlineData("restart")]
     [InlineData("rebuild")]
     [InlineData("turn-off")]
     [InlineData("screen")]
@@ -111,6 +119,8 @@ public sealed class SandboxControlApiTests(PostgresServer postgres) : ServerTest
         (await memberClient.Get(sandbox)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await memberClient.Post($"{sandbox}/commands", new SandboxCommandRequest("id"))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await memberClient.Post($"{sandbox}/screen")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await memberClient.Post($"{sandbox}/restart")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await strangerClient.Post($"{sandbox}/restart")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await strangerClient.Get(sandbox)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await strangerClient.Post($"{Space(stranger.SpaceId)}/bots/{botId}/sandbox/commands", new SandboxCommandRequest("id")))
             .StatusCode.Should().Be(HttpStatusCode.NotFound, "the bot belongs to another space");
