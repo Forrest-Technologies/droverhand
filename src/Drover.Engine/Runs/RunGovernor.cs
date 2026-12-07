@@ -259,19 +259,17 @@ public sealed class RunGovernor(
     public async Task<bool> ClearsWithoutAPerson(string callId, string toolName, JsonElement arguments, CancellationToken cancellationToken)
     {
         if (session.FindToolByModelName(toolName) is not { } tool
-            || session.EffectNow(tool, tool.Effect) is not GrantEffect.Allow
+            || session.EffectNow(tool, tool.Effect, session.LoadedApprovalLevel) is not GrantEffect.Allow
             || !(session.RuleAsks(tool) || session.JudgedRuleReaches(tool) || session.MayAskLater(tool) || tool.Builtin is { RequiresApprovalForCall: not null }))
         {
             return false;
         }
 
         var (status, effect) = await session.Tenant.Transact(
-            async services => (
-                (await services.GetRequiredService<BotRepository>().FindBot(bot.Id, cancellationToken))?.Status,
-                await services.GetRequiredService<ToolRepository>().FindEffectiveGrant(bot.Id, tool.Tool.Id, cancellationToken)),
+            services => ReadLive(services, tool, cancellationToken),
             cancellationToken);
 
-        if (status is not BotStatus.Active || effect is not { } granted || session.EffectNow(tool, granted) is not GrantEffect.Allow)
+        if (status is not BotStatus.Active || effect is not GrantEffect.Allow)
         {
             return false;
         }
@@ -384,9 +382,8 @@ public sealed class RunGovernor(
         var (status, effect, changedSinceAsked) = await session.Tenant.Transact(
             async services =>
             {
-                var current = await services.GetRequiredService<BotRepository>().FindBot(bot.Id, cancellationToken);
-                var grant = await services.GetRequiredService<ToolRepository>().FindEffectiveGrant(bot.Id, toolId, cancellationToken);
-                return (current?.Status, grant, toolCall.Approved && await ChangedSinceAsked(services, toolCall, toolId, cancellationToken));
+                var (current, live) = await ReadLive(services, tool, cancellationToken);
+                return (current, live, toolCall.Approved && await ChangedSinceAsked(services, toolCall, toolId, cancellationToken));
             },
             cancellationToken);
 
@@ -401,8 +398,9 @@ public sealed class RunGovernor(
             return ToolGateDecision.Refuse($"The tool {toolCall.ToolName} changed after this call was approved, so the approval no longer covers it. Ask again.");
         }
 
-        // The grant as it stands now. What the run read changes nothing: allow runs, ask asks, and no grant refuses.
-        var granting = (effect is { } granted ? session.EffectNow(tool, granted) : effect) switch
+        // The grant as it stands now, read through the bot's approval level as it stands now. What the run read changes
+        // nothing: allow runs, ask asks, and no grant refuses.
+        var granting = effect switch
         {
             GrantEffect.Allow => ToolGateDecision.Run,
             GrantEffect.Ask => ToolGateDecision.Ask,
@@ -507,12 +505,36 @@ public sealed class RunGovernor(
             }
 
             var (status, effect) = await session.Tenant.Transact(
-                async services => (
-                    (await services.GetRequiredService<BotRepository>().FindBot(bot.Id, cancellationToken))?.Status,
-                    await services.GetRequiredService<ToolRepository>().FindEffectiveGrant(bot.Id, tool.Tool.Id, cancellationToken)),
+                services => ReadLive(services, tool, cancellationToken),
                 cancellationToken);
-            return status is BotStatus.Active && effect is { } granted && session.EffectNow(tool, granted) is GrantEffect.Allow or GrantEffect.Ask;
+            return status is BotStatus.Active && effect is GrantEffect.Allow or GrantEffect.Ask;
         };
+
+    /// <summary>
+    /// The bot's state and what it may do with the tool as they stand now: its live grant, read through its approval
+    /// level as it stands now. A grant of ask on a tool whose changed definition waits
+    /// for a person's review is never loosened by the level.
+    /// </summary>
+    private async Task<(BotStatus? Status, GrantEffect? Effect)> ReadLive(IServiceProvider services, RunTool tool, CancellationToken cancellationToken)
+    {
+        var current = await services.GetRequiredService<BotRepository>().FindBot(bot.Id, cancellationToken);
+        var granted = await services.GetRequiredService<ToolRepository>().FindEffectiveGrant(bot.Id, tool.Tool.Id, cancellationToken);
+
+        // Read for this call alone and passed along, never kept on the session: calls that only read run side by side.
+        var level = current is null
+            ? ApprovalLevel.AskBeforeWrites
+            : await services.GetRequiredService<PolicyService>().GetApprovalLevel(current, cancellationToken);
+
+        if (granted is not { } effect)
+        {
+            return (current?.Status, null);
+        }
+
+        var reviewed = effect is not GrantEffect.Ask
+            || tool.Tool.SourceKind is not ToolSourceKind.Mcp
+            || (await services.GetRequiredService<ToolConnectionRepository>().ListToolsNeedingReview([tool.Tool.Id], cancellationToken)).Count == 0;
+        return (current?.Status, session.EffectNow(tool, effect, level, reviewed));
+    }
 
     private static RuleSubject CallSubject(RunTool tool, JsonElement arguments) => new()
     {

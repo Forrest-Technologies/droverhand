@@ -105,7 +105,10 @@ public static class ComputerTools
 
                 var description = await describer.Describe(call, reader, shot, question, cancellationToken);
                 return Result(new { screenshot = "described", width = shot.Width, height = shot.Height, description, note = Note(shot.NewSandbox) });
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     public static BuiltinTool Click(SandboxBroker broker) =>
         new(
@@ -131,7 +134,10 @@ public static class ComputerTools
                     Word<MouseButton>(arguments, "button") ?? MouseButton.Left,
                     Flag(arguments, "double"));
                 return Done(await broker.Act(call, command, "click there", cancellationToken));
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     public static BuiltinTool Type(SandboxBroker broker) =>
         new(
@@ -152,7 +158,10 @@ public static class ComputerTools
                         ? value.GetString() ?? string.Empty
                         : throw Missing("text");
                 return Done(await broker.Act(call, DesktopCommands.Type(text), "type the text", cancellationToken));
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     public static BuiltinTool Key(SandboxBroker broker) =>
         new(
@@ -174,7 +183,10 @@ public static class ComputerTools
                         ? value.EnumerateArray().Select(key => key.GetString() ?? string.Empty).ToList()
                         : throw new BuiltinToolException("The argument keys is required and is a list of key names.");
                 return Done(await broker.Act(call, DesktopCommands.Key(keys), "press the keys", cancellationToken));
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     public static BuiltinTool Scroll(SandboxBroker broker) =>
         new(
@@ -199,7 +211,10 @@ public static class ComputerTools
                     Integer(arguments, "x"),
                     Integer(arguments, "y"));
                 return Done(await broker.Act(call, command, "scroll", cancellationToken));
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     /// <summary>
     /// The bot asks a person to take over its screen, for a reason it gives, and waits. The call always waits for a
@@ -220,6 +235,7 @@ public static class ComputerTools
             ToolSensitivity.Read,
             (_, _) => Task.FromResult(Result(new { done = true, note = "The person says they are done at the screen. Take a screenshot to see it." })))
         {
+            Risk = ToolRisk.Risky,
             AlwaysAsks = true,
         };
 
@@ -253,6 +269,7 @@ public static class ComputerTools
             (_, _) => throw new BuiltinToolException(
                 "A secret request is answered only by its private secret-input card."))
         {
+            Risk = ToolRisk.Risky,
             AlwaysAsks = true,
             DescribeForApproval = (call, cancellationToken) => broker.DescribeSecret(call, cancellationToken),
         };

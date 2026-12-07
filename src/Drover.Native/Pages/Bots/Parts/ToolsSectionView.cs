@@ -27,6 +27,10 @@ public sealed class ToolsSectionView : EditorPart
 
     private readonly Dictionary<string, QuickGrantRow> quickRows = [];
 
+    private readonly Select approvals;
+
+    private readonly TextBlock approvalAbout = BotParts.Hint();
+
     #endregion
 
     #region Constructors
@@ -41,6 +45,12 @@ public sealed class ToolsSectionView : EditorPart
         line.Children.Add(add);
         line.Children.Add(BotParts.Hint(ToolsSectionViewModel.NoConnectionsAfter));
         noConnections = BotParts.Column("DvSpace1", line);
+        approvals = new Select { Label = BotEditorViewModel.ApprovalLevelLabel }
+            .OnChanged(Quiet, value => Editor.Edit(draft => draft.ApprovalLevel = value));
+        AutomationProperties.SetAutomationId(approvals, "BotApprovalLevel");
+        var allBots = new Link { Text = BotEditorViewModel.ApprovalLink, Address = Addresses.Approvals, FontSize = Tokens.Number("DvText13") };
+        AutomationProperties.SetAutomationId(allBots, "ChangeSpaceApprovals");
+        Parts.Add(BotParts.Column("DvSpace1", approvals, approvalAbout, allBots));
 
         foreach (var child in new UIElement[] { cannotCall, loading, hint, problem, groups, noConnections })
         {
@@ -56,6 +66,8 @@ public sealed class ToolsSectionView : EditorPart
 
     protected override void Update()
     {
+        approvals.Show(Editor.ApprovalChoices, Draft.ApprovalLevel);
+        approvalAbout.Show(Editor.ApprovalAbout);
         var part = Editor.ToolsPart;
         var listed = part.ModelCallsTools && !part.Loading;
         cannotCall.Shown(!part.ModelCallsTools);

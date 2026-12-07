@@ -70,7 +70,10 @@ public static class DelegateTool
                 }
                 """),
             ToolSensitivity.Write,
-            (_, _) => throw new BuiltinToolException("A delegation is run by the runtime, not as a plain tool."));
+            (_, _) => throw new BuiltinToolException("A delegation is run by the runtime, not as a plain tool."))
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     private static string Describe(Bot bot)
     {

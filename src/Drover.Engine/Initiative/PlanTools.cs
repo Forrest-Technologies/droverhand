@@ -64,7 +64,10 @@ public static class PlanTools
                     characters_allowed = limits.NotesCharacters,
                     longest_entry = limits.NoteCharacters,
                 });
-            });
+            })
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     public static BuiltinTool Update() =>
         new(
@@ -100,7 +103,10 @@ public static class PlanTools
                     characters_allowed = result.Limits.NotesCharacters,
                     longest_entry = result.Limits.NoteCharacters,
                 });
-            });
+            })
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     #endregion
 

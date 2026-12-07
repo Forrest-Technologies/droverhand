@@ -10,7 +10,7 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
 
     public static string LoadingTools => "Loading tools.";
 
-    public static string Hint => "Changes apply immediately, including to runs already in progress. With Ask, the bot waits for a person to approve each use.";
+    public static string Hint => "Changes apply immediately, including to runs already in progress. With Ask, the approval level above decides whether a use runs on its own. A use that needs a person is not run, and the bot is told why.";
 
     public static string AlwaysAsks => "Asks every time. A person approves each use, whatever this is set to.";
 

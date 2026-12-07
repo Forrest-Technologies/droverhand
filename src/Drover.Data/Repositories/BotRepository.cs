@@ -102,6 +102,18 @@ public sealed class BotRepository(DroverDbContext db)
         return [.. path.Select(entry => new SandboxPathEntry(entry.Id, entry.Distance, entry.SandboxPolicy))];
     }
 
+    /// <summary>
+    /// The approval level each bot above this one chose, nearest first, null for one that follows its space. A removed
+    /// bot's level still counts: it can only make the bots beneath it stricter.
+    /// </summary>
+    public Task<List<ApprovalLevel?>> ListAncestorApprovalLevels(Guid botId, CancellationToken cancellationToken) =>
+        db.BotAncestors.AsNoTracking()
+            .Where(row => row.DescendantBotId == botId && row.Distance > 0)
+            .Join(db.Bots, row => row.AncestorBotId, bot => bot.Id, (row, bot) => new { row.Distance, bot.ApprovalLevel })
+            .OrderBy(entry => entry.Distance)
+            .Select(entry => entry.ApprovalLevel)
+            .ToListAsync(cancellationToken);
+
     /// <summary>The bots this bot's sandbox is shared with. A removed bot shares nothing, whatever rows remain.</summary>
     public Task<List<Guid>> ListSandboxShares(Guid botId, CancellationToken cancellationToken) =>
         db.BotSandboxShares.AsNoTracking()

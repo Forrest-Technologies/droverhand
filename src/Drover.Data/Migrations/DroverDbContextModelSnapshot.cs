@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261206210653_SuggestionForAllBots";
+    public override string LastMigrationId => "20261206224735_BotApprovalLevel";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -372,6 +372,11 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasDefaultValue(true)
                     .HasColumnName("accepts_bot_requests");
 
+                b.Property<string>("ApprovalLevel")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasColumnName("approval_level");
+
                 b.Property<string>("Avatar")
                     .IsRequired()
                     .ValueGeneratedOnAdd()
@@ -526,6 +531,8 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("bots", t =>
                     {
+                        t.HasCheckConstraint("ck_bots_approval_level", "approval_level IN ('ask_before_writes', 'ask_before_risky', 'never_ask')");
+
                         t.HasCheckConstraint("ck_bots_depth", "depth >= 0");
 
                         t.HasCheckConstraint("ck_bots_sandbox_policy", "sandbox_policy IN ('none', 'private', 'subtree', 'named')");

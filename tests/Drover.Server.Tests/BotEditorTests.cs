@@ -111,6 +111,7 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
             IgnoresSpaceInstructions: true)
         {
             SimliFaceId = simliFaceId.ToString(),
+            ApprovalLevel = "risky",
         };
 
         var saved = await PutFor<BotDetail>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/definition", edit);
@@ -140,6 +141,7 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
                 InitiativeAllowed = false,
                 Voice = new BotVoiceBody(new VoiceChoiceBody(second.Id, "reader", "nova"), new VoiceChoiceBody(second.Id, "caller")),
                 IgnoresSpaceInstructions = true,
+                ApprovalLevel = "risky",
                 Status = "active",
                 Depth = 0,
                 CreatedByUserId = (Guid?)alice.UserId,
@@ -979,6 +981,27 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
         withoutParent.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await Title(withoutParent)).Should().Be("Atlas does not have this tool. Give it to Atlas first.");
         turnedOff.StatusCode.Should().Be(HttpStatusCode.OK, "a grant can always be lowered");
+    }
+
+    [Fact]
+    public async Task A_child_is_never_set_to_ask_less_than_a_bot_above_it()
+    {
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var atlas = await CreateBot(client, alice.SpaceId, "Atlas");
+        var child = await SeedChild(alice.SpaceId, alice.UserId, atlas.Id, "Scout");
+        var level = new UpdateBotRequest(null, null, null, null, null, null, null, null, null, null, null, null, null);
+        await PutFor<SpaceApprovalsResponse>(client, $"{Space(alice.SpaceId)}/approvals", new SetSpaceApprovalsRequest("never", false));
+        await PutFor<BotDetail>(client, $"{Space(alice.SpaceId)}/bots/{atlas.Id}/definition", level with { ApprovalLevel = "risky" });
+
+        var looser = await client.Put($"{Space(alice.SpaceId)}/bots/{child}/definition", level with { ApprovalLevel = "never" });
+        var same = await PutFor<BotDetail>(client, $"{Space(alice.SpaceId)}/bots/{child}/definition", level with { ApprovalLevel = "risky" });
+        var stricter = await PutFor<BotDetail>(client, $"{Space(alice.SpaceId)}/bots/{child}/definition", level with { ApprovalLevel = "writes" });
+
+        looser.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Title(looser)).Should().Be(ApprovalLevelService.LooserThanBotAbove(ApprovalLevel.AskBeforeRisky));
+        same.ApprovalLevel.Should().Be("risky");
+        stricter.ApprovalLevel.Should().Be("writes");
     }
 
     [Fact]

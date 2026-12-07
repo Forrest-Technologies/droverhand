@@ -5,7 +5,7 @@ namespace Drover.Engine.Policy;
 /// it: where the deployment forbids something, no space setting turns it back on. Feature code asks this service a
 /// specific question and never asks which preset is selected.
 /// </summary>
-public sealed class PolicyService(IOptions<DeploymentPolicyOptions> options, AccountRepository accounts)
+public sealed class PolicyService(IOptions<DeploymentPolicyOptions> options, AccountRepository accounts, BotRepository bots)
 {
     #region Constants
 
@@ -37,6 +37,20 @@ public sealed class PolicyService(IOptions<DeploymentPolicyOptions> options, Acc
         new(
             AllowPrivateAddresses: Deployment.AllowPrivateAddresses && space.AllowPrivateAddresses != false,
             AutoLoadRemoteImages: Deployment.SpaceMayAutoLoadRemoteImages && space.AutoLoadRemoteImages == true);
+
+    /// <summary>
+    /// The approval level that decides for <paramref name="bot"/>, or for a bot at the top that follows its space when
+    /// null: the deployment's floor, then the space's level and its lock, then each bot above it, then the bot's own.
+    /// </summary>
+    public ApprovalLevel ApprovalLevelFor(SpaceSettings space, Bot? bot, IEnumerable<ApprovalLevel?>? ancestors = null) =>
+        ApprovalLevels.Effective(space.ApprovalLevel, space.ApprovalLevelLocked, bot?.ApprovalLevel, ancestors ?? [], Deployment.LoosestApprovalLevel);
+
+    /// <summary>The approval level that decides for the bot now. Runs in the tenant scope the caller opened.</summary>
+    public async Task<ApprovalLevel> GetApprovalLevel(Bot bot, CancellationToken cancellationToken) =>
+        ApprovalLevelFor(
+            (await accounts.GetSpace(bot.SpaceId, cancellationToken))?.Settings ?? new SpaceSettings(),
+            bot,
+            await bots.ListAncestorApprovalLevels(bot.Id, cancellationToken));
 
     /// <summary>The most bots the space may hold that have not been removed: the deployment's cap, or the space's own if lower.</summary>
     public int MaxBots(SpaceSettings space) =>

@@ -41,6 +41,12 @@ public sealed class Bot : ISpaceOwned
     /// </summary>
     public bool IgnoresSpaceInstructions { get; set; }
 
+    /// <summary>
+    /// The bot's own approval level, or null to follow its space's. It may be looser than the space's only while the
+    /// space has not locked its level, and never looser than the deployment allows.
+    /// </summary>
+    public ApprovalLevel? ApprovalLevel { get; set; }
+
     public string Instructions { get; set; } = string.Empty;
 
     public Guid ModelConnectionId { get; set; }

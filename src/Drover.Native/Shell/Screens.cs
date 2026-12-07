@@ -39,5 +39,6 @@ public static class Screens
         .Map(typeof(GitPage), "/git")
         .Map(typeof(InstructionsPage), "/instructions")
         .Map(typeof(RulesPage), "/rules")
+        .Map(typeof(ApprovalsPage), "/approvals")
         .Map(typeof(GalleryPage), "/dev/gallery");
 }

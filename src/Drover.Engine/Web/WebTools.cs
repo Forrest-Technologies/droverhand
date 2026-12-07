@@ -95,6 +95,7 @@ public static class WebTools
                 });
             })
         {
+            Risk = ToolRisk.Contained,
             IsIdempotent = true,
         };
 
@@ -129,6 +130,7 @@ public static class WebTools
                 });
             })
         {
+            Risk = ToolRisk.Contained,
             IsIdempotent = true,
         };
 

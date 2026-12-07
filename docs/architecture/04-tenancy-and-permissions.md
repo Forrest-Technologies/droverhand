@@ -343,6 +343,26 @@ A `needs_review` grant counts as `ask` until a human confirms it. On top of that
 
 Pure functions in `Drover.Domain` implement the ordering and the minimum. The SQL function and the C# function are tested against the same table of cases.
 
+### Approval levels
+
+A grant of `ask` means a call needs a person. The space's approval level says which of those calls still do, once for every bot, so a person does not have to change grant after grant. It never grants a tool, never shows one, and never changes a grant, a rule, or what `allow` and `deny` mean. The levels, strictest first:
+
+| Level | What a tool set to Ask does |
+| --- | --- |
+| Ask before anything that writes (`writes`, the default) | Never runs without a person. This is what Ask meant before the level existed |
+| Ask before risky actions (`risky`) | Runs without asking, unless it is marked risky: it can leave the space, cost money, delete, use the bot's computer, or set up work that runs later with nobody present |
+| Never ask (`never`) | Runs without asking |
+
+Every built-in tool states its risk on its definition (`BuiltinTool.Risk`: `Contained` or `Risky`), and a tool with no mark counts as risky. `BuiltinToolRiskTests` fails until a new built-in is marked. The risky built-ins are `phone.call`, `image.create`, `crew.add`, `crew.change` (it can point a descendant at another model connection, rewrite its instructions, or resume it), `crew.remove`, `memory.forget`, `routine.manage_own`, `routine.manage_descendant`, `rule.manage_own`, `rule.add_for_descendant`, `rule.change_for_descendant`, and every sandbox and computer tool. `delegate` and `message_bot` are contained, because the bot they start is gated itself. `message_bot` can start a run of any bot in the space that accepts requests, not only a descendant, and that run is gated by the recipient's own level. `web.fetch` and `web.search` are contained and follow their own grant as before. A tool server tool is risky unless its server marks it Read.
+
+At the two looser levels nobody needs to be present: a routine, a delegated run, or an initiative pass runs every tool the level lets through on its own, at the time it runs. Choose `never` only for a space whose bots may send, post, pay and delete with nobody watching.
+
+What no level loosens: a rule that asks or blocks (the gate decides the rule after the grant, so a space rule cannot be weakened from a bot), a tool that always asks a person (`crew.add`, taking over a screen, typing a secret), a check a tool asks for on one call (`RequiresApprovalForCall`), a tool server tool with a grant still to be reviewed, and the initiative gate. Since ordinary approvals are not offered in chat ([03-run-lifecycle.md](03-run-lifecycle.md#approval)), a call that still needs a person under the level is refused with a tool result, as before.
+
+The level narrows in the same order as every limit: the deployment's floor (`LoosestApprovalLevel`, [16-deployment-policies.md](16-deployment-policies.md)), then the space, then the bot. The space's level and its lock are `approval_level` and `approval_level_locked` in `spaces.settings`; a bot's own is the nullable `bots.approval_level`, null when it follows the space. A bot that chose a level keeps it when the space's level changes. While the space's level is unlocked a bot may choose any level the deployment allows; once the space locks it, a bot may be stricter and never looser. A level stored before the space locked is kept, and the gate holds it to the space's. A bot is never looser than any bot above it: each ancestor counts at its own level, or the space's when it follows the space, and the strictest one holds, as grants narrow down the tree. Saving a bot looser than a bot above it is refused ("A bot is never less careful than the bots above it ..."), and the gate holds one stored before to the ancestor's level. `ApprovalLevels.Effective` in `Drover.Domain` computes the result, and the gate reads it again at every call and passes it to that call's decision without keeping it on the run, so parallel calls never share it and a change takes effect on the next call of a run already going.
+
+Every member reads the space's level (`GET /api/spaces/{id}/approvals`); only an owner or admin changes it (`PUT`), and the server refuses a level the deployment does not allow. Each change is audited against the space as `space.approval_level_changed`, with the level and the lock before and after. A bot's level is part of its definition (`approval_level` on `PUT .../bots/{botId}/definition`: a level, or `space`) and is in its `bot.updated` audit entry. The Approvals page is reached from the account menu; the bot editor's Tools section offers the bot's own level, and the space's first.
+
 ### Authority in the tree
 
 | Actor | May act on | Through |

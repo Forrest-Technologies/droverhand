@@ -105,7 +105,10 @@ public static class AutomationTools
             Schema(BotId),
             ToolSensitivity.Read,
             (call, cancellationToken) => Use(call, false,
-                (service, target) => service.ListRoutines(target, call.Tenant.UserId, cancellationToken), cancellationToken));
+                (service, target) => service.ListRoutines(target, call.Tenant.UserId, cancellationToken), cancellationToken))
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     private static BuiltinTool ManageRoutine(string name, bool descendant) =>
         new(
@@ -122,7 +125,10 @@ public static class AutomationTools
                 var id = operation == "add" ? Guid.Empty : RequiredId(call.Arguments, "id");
                 var edit = operation == "remove" ? null : ReadRoutine(call);
                 return service.ManageRoutine(target.Id, operation, id, edit, Actor(call), cancellationToken);
-            }, cancellationToken, descendant));
+            }, cancellationToken, descendant))
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     private static BuiltinTool ListRules() =>
         new(
@@ -132,7 +138,10 @@ public static class AutomationTools
             Schema(BotId),
             ToolSensitivity.Read,
             (call, cancellationToken) => Use(call, false,
-                (service, target) => service.ListRules(target, Actor(call), cancellationToken), cancellationToken));
+                (service, target) => service.ListRules(target, Actor(call), cancellationToken), cancellationToken))
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     private static BuiltinTool ManageRule(string name, bool descendant, string[] operations) =>
         new(
@@ -157,7 +166,10 @@ public static class AutomationTools
                 var id = operation == "add" ? Guid.Empty : RequiredId(call.Arguments, "id");
                 var body = operation == "remove" ? null : ReadRule(call);
                 return service.ManageRule(target.Id, operation, id, body, Actor(call), cancellationToken);
-            }, cancellationToken, descendant));
+            }, cancellationToken, descendant))
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     private static Task<JsonElement> Use(
         BuiltinToolCall call,

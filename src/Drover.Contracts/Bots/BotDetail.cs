@@ -2,6 +2,7 @@ namespace Drover.Contracts.Bots;
 
 /// <summary>
 /// Everything that defines a bot, as the editor reads it. Enumerations travel as lower-case words.
+/// <paramref name="ApprovalLevel"/> is the bot's own approval level, or <c>space</c> when it follows its space's.
 /// </summary>
 public sealed record BotDetail(
     Guid Id,
@@ -29,7 +30,8 @@ public sealed record BotDetail(
     bool SuggestRules = true,
     bool InitiativeAllowed = true,
     BotVoiceBody? Voice = null,
-    bool IgnoresSpaceInstructions = false)
+    bool IgnoresSpaceInstructions = false,
+    string ApprovalLevel = "space")
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? SimliFaceId { get; init; }

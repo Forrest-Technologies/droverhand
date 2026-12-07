@@ -63,5 +63,14 @@ public sealed record SpaceSettings
     /// </summary>
     public string DefaultOutputStyle { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Which calls on a tool granted Ask still need a person, for every bot that has not chosen a level of its own.
+    /// Never looser than the deployment's <c>LoosestApprovalLevel</c>: <c>PolicyService</c> computes what decides.
+    /// </summary>
+    public ApprovalLevel ApprovalLevel { get; init; } = ApprovalLevel.AskBeforeWrites;
+
+    /// <summary>True keeps every bot at least as careful as <see cref="ApprovalLevel"/>: a bot's own level may only be stricter.</summary>
+    public bool ApprovalLevelLocked { get; init; }
+
     #endregion
 }

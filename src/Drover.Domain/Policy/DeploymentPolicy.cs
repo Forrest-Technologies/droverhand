@@ -370,6 +370,13 @@ public sealed record DeploymentPolicy
     public int MaxRulesPerBot { get; init; } = SelfHostedMaxRulesPerBot;
 
     /// <summary>
+    /// The loosest approval level a space or a bot may use: which calls on a tool granted Ask may run without a person.
+    /// A space or bot that chose a looser level is held to this one. Self-hosted, a space may choose never to ask; the
+    /// hosted preset keeps every grant of Ask asking.
+    /// </summary>
+    public ApprovalLevel LoosestApprovalLevel { get; init; } = ApprovalLevel.NeverAsk;
+
+    /// <summary>
     /// The fewest minutes allowed between two scheduled runs of one bot, counting all of the bot's routines that are on.
     /// Every time a schedule fires is a run on the operator's server that nobody is watching, so a shared server spaces
     /// them out. A routine that would run closer than this to itself or to another of the bot's is refused when it is
@@ -832,6 +839,10 @@ public sealed record DeploymentPolicy
             policy => policy.MaxRulesPerBot,
             HostedMaxRulesPerBot,
             Enforcement.Now("RuleService, when a bot rule is saved")),
+        PolicyRule.Choice(
+            nameof(LoosestApprovalLevel),
+            policy => policy.LoosestApprovalLevel,
+            Enforcement.Now("ApprovalLevelService, when a space's or a bot's level is saved, and the tool gate, on every call")),
         PolicyRule.Floor(
             nameof(MinScheduleIntervalMinutes),
             policy => policy.MinScheduleIntervalMinutes,

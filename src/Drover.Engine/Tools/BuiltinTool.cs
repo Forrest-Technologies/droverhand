@@ -25,6 +25,13 @@ public sealed record BuiltinTool(
     public bool AlwaysAsks { get; init; }
 
     /// <summary>
+    /// Whether a call on this tool granted Ask still needs a person when the approval level asks only before risky
+    /// actions. Every built-in tool states one: <c>BuiltinToolRiskTests</c> fails for a tool left at
+    /// <see cref="ToolRisk.Unstated"/>, which the gate treats as risky.
+    /// </summary>
+    public ToolRisk Risk { get; init; }
+
+    /// <summary>
     /// Running a call twice has the same effect as running it once, so a call cut off by a restart may run again,
     /// though the tool changes something. A call a person approved runs again without asking again.
     /// </summary>

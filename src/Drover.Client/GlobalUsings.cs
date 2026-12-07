@@ -30,6 +30,7 @@ global using Drover.Contracts.Git;
 global using Drover.Contracts.Initiative;
 global using Drover.Contracts.Instructions;
 global using Drover.Contracts.Models;
+global using Drover.Contracts.Permissions;
 global using Drover.Contracts.Phone;
 global using Drover.Contracts.Projects;
 global using Drover.Contracts.Push;

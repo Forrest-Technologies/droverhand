@@ -87,7 +87,10 @@ public static class ImageTools
                     media_type = file.ContentType,
                     size = file.Size,
                 });
-            });
+            })
+        {
+            Risk = ToolRisk.Risky,
+        };
 
     #endregion
 

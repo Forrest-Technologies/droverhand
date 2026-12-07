@@ -365,6 +365,31 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task Bot_editor_offers_the_spaces_level_first_and_saves_a_level_of_the_bots_own()
+    {
+        Server.Answer("GET", $"{space}/approvals", new SpaceApprovalsResponse("risky", false, ["writes", "risky", "never"], "risky"));
+        Server.Answer("PUT", $"{bot}/definition", Marshal);
+        var editor = await OpenEditor();
+
+        editor.ApprovalChoices.Select(choice => choice.Value).Should().Equal("space", "writes", "risky", "never");
+        editor.ApprovalChoices[0].Label.Should().Be("Same as the space");
+        editor.ApprovalAbout.Should().StartWith("The space's level: Ask before risky actions.").And.EndWith(ApprovalWords.About("risky"));
+        editor.Edit(draft => draft.ApprovalLevel = "writes");
+        await editor.Save();
+
+        Server.Sent("PUT", $"{bot}/definition").Should().ContainSingle().Which.Should().Contain("\"approvalLevel\":\"writes\"");
+    }
+
+    [Fact]
+    public async Task Bot_editor_in_a_locked_space_offers_no_level_looser_than_the_space()
+    {
+        Server.Answer("GET", $"{space}/approvals", new SpaceApprovalsResponse("risky", true, ["writes", "risky", "never"], "risky"));
+        var editor = await OpenEditor();
+
+        editor.ApprovalChoices.Select(choice => choice.Value).Should().Equal("space", "writes", "risky");
+    }
+
+    [Fact]
     public async Task Bot_editor_that_cannot_read_what_the_space_adds_leaves_it_out_and_still_works()
     {
         Server.Answer("GET", $"{space}/instructions", HttpStatusCode.InternalServerError);

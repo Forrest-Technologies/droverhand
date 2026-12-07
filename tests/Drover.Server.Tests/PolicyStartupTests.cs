@@ -66,6 +66,7 @@ public sealed class PolicyStartupTests(PostgresServer postgres)
     [InlineData("RequireEmailVerification", "false")]
     [InlineData("SpaceQuotas", "Unlimited")]
     [InlineData("ModelProviders", "All")]
+    [InlineData("LoosestApprovalLevel", "NeverAsk")]
     public async Task Hosted_with_a_rule_set_looser_than_the_preset_does_not_start_and_names_the_rule(string rule, string setting)
     {
         var settings = Hosted(withCertificate: true);

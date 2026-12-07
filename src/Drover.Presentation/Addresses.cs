@@ -49,6 +49,9 @@ public static class Addresses
     /// <summary>The rules every bot in the space follows, before its own.</summary>
     public const string Rules = "/rules";
 
+    /// <summary>Which calls on a tool set to Ask still need a person, for every bot in the space.</summary>
+    public const string Approvals = "/approvals";
+
     #endregion
 
     #region Public Methods

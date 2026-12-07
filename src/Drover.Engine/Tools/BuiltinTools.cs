@@ -50,7 +50,10 @@ public static class BuiltinTools
                 }
                 """),
             ToolSensitivity.Read,
-            (call, _) => Task.FromResult(ReadTime(time, call.Arguments)));
+            (call, _) => Task.FromResult(ReadTime(time, call.Arguments)))
+        {
+            Risk = ToolRisk.Contained,
+        };
 
     #endregion
 

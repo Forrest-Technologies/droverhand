@@ -66,6 +66,14 @@ public sealed class TestTools
         return this;
     }
 
+    /// <summary>Gives a tool the risk mark every built-in tool carries. A test tool with no mark counts as risky.</summary>
+    public TestTools Mark(string name, ToolRisk risk)
+    {
+        var index = tools.FindIndex(tool => tool.Name == name);
+        tools[index] = tools[index] with { Risk = risk };
+        return this;
+    }
+
     /// <summary>A tool that never finishes the first time it starts, and answers every time after that.</summary>
     public TestTools AddPausingOnce(string name, ToolSensitivity sensitivity, string resultJson)
     {

@@ -143,6 +143,7 @@ public static class PhoneTools
                 });
             })
         {
+            Risk = ToolRisk.Risky,
             RefuseBeforeAsking = (call, _) => Task.FromResult(RefusalFor(call.Arguments, maxDurationMinutes)),
             PrepareApproval = async (call, cancellationToken) =>
             {
@@ -207,6 +208,7 @@ public static class PhoneTools
                 });
             })
         {
+            Risk = ToolRisk.Contained,
             IsIdempotent = true,
         };
 
@@ -248,6 +250,7 @@ public static class PhoneTools
                 });
             })
         {
+            Risk = ToolRisk.Contained,
             IsIdempotent = true,
         };
 
