@@ -3030,7 +3030,8 @@ public sealed class SandboxControlTests(PostgresServer postgres)
     {
         var provider = DesktopProvider();
         await using var world = await ControlWorld(provider, desktop: true);
-        var control = Control(world);
+        // No worker runs here, so the runs this test leaves as a hold and as work stay as they are.
+        var control = world.IdleHost().Services.GetRequiredService<SandboxControlService>();
         await StartDesktop(world, control, provider);
         await AddRun(world, RunStatus.Waiting, RunReasons.AwaitingTakeover);
         await AddRun(world, RunStatus.Running, null);
