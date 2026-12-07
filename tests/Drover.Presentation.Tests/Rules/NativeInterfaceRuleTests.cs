@@ -93,6 +93,7 @@ public sealed partial class NativeInterfaceRuleTests
         ("Chat/CardCall.cs", "the current ListWindow of quick replies"),
         ("Controls/ChoiceList.cs", "the current ListWindow of picker options"),
         ("Controls/Timeline.cs", "the moments of one run"),
+        ("Pages/Bots/Parts/TimeZoneControl.cs", "the current ListWindow of time zones: a page of 40"),
     ];
 
     private static readonly string[] sizeAttributes =
@@ -415,6 +416,18 @@ public sealed partial class NativeInterfaceRuleTests
         source.Should().NotContain("DvIon");
         source.Should().NotContain("DvViolet");
         source.Should().NotContain("new Icon");
+    }
+
+    [Theory]
+    [InlineData(320, 48)]
+    [InlineData(360, 88)]
+    public void Phone_chat_header_leaves_room_for_the_name_with_all_actions(int headerWidth, int expectedNameWidth)
+    {
+        // Back, call, video and More each take 44 px. The Paused badge is on its own row.
+        var nameWidth = ChatHeaderLayout.PhoneNameWidth(headerWidth, horizontalPadding: 16, columnGaps: 24,
+            avatarAndGap: 56, minimumNameWidth: 32, actionWidths: [44, 44, 44, 44]);
+
+        nameWidth.Should().Be(expectedNameWidth).And.BeGreaterThanOrEqualTo(32);
     }
 
     [Fact]

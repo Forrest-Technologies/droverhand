@@ -37,14 +37,17 @@ public sealed record GenerateBotLookRequest(string Description, int Count)
     public string? Model { get; init; }
 
     /// <summary>
-    /// True requires a transparent background, false uses the background from the description, and null
+    /// True requests a transparent background, false uses the background from the description, and null
     /// preserves the original best-effort cutout.
     /// </summary>
     public bool? TransparentBackground { get; init; }
 }
 
 /// <summary>One generated picture returned only in the response, never kept by the server.</summary>
-public sealed record GeneratedBotLookOption(string Name, string MediaType, string Data);
+public sealed record GeneratedBotLookOption(string Name, string MediaType, string Data)
+{
+    public string? Note { get; init; }
+}
 
 /// <summary>The transient options for one bot look request.</summary>
 public sealed record GeneratedBotLookOptions(IReadOnlyList<GeneratedBotLookOption> Options);

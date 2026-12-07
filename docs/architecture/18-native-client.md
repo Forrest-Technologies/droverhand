@@ -678,7 +678,9 @@ Android, a download in a browser. A toast says it was saved or why not; a cancel
 When panels sit side by side, drag either divider to change the crew or right panel width. With a divider focused,
 Left and Right move it in 16-pixel steps. The workspace keeps those widths while you switch conversations and
 panels, and limits them to leave room for the conversation. The header holds one menu, at every width, for everything
-that opens beside the conversation; the item of what is open says so (its item status is "Open").
+that opens beside the conversation; the item of what is open says so (its item status is "Open"). The side chats
+also have an icon button beside the menu where the width has the room; below the phone breakpoint it stands down
+and the menu is the way. On a phone the Paused badge sits below the name, which has a minimum width beside the picture.
 
 A side chat opened directly from the bot's main conversation closes back to that address. A side chat opened from
 the list goes back to the list.
@@ -784,7 +786,7 @@ keys of its two ends, and the view model hands that run to the control (`Message
 
 | What happens | What the window does |
 | --- | --- |
-| The list is opened | The newest `Page` items (30) are on the page |
+| The list is opened | The last `Page` items (30) are on the page by default. Upcoming routines start at the beginning so the soonest runs show first. |
 | Items arrive at the end | They are shown while the page ends with the newest; a page that left the end stays where it is |
 | The reader comes within one view of an end | `Step` more items (10) are shown on that side, before the reader gets there |
 | A link lands on an item | Near the page, the page grows to it. Far from it, the page moves to stand around it, so a landing costs the same anywhere in the list |

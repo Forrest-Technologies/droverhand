@@ -161,6 +161,25 @@ public sealed class LookSectionViewModel(
 
     public IReadOnlyList<GeneratedBotLookOption> Options { get; private set; } = [];
 
+    public string? PictureNote
+    {
+        get
+        {
+            if (SelectedOption is { } index && index >= 0 && index < Options.Count)
+            {
+                return Options[index].Note;
+            }
+
+            var noted = Options.Count(option => option.Note is not null);
+            return noted switch
+            {
+                0 => null,
+                _ when noted == Options.Count => Options[0].Note,
+                _ => BotLookWords.SomePicturesKeepTheirBackgrounds,
+            };
+        }
+    }
+
     public int? SelectedOption { get; private set; }
 
     public bool HasPendingPicture => pending is not null;

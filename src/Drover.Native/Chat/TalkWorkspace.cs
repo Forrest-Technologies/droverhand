@@ -80,7 +80,8 @@ internal sealed class TalkWorkspace : Grid
 
     private readonly ContentPresenter more = new() { VerticalAlignment = VerticalAlignment.Center };
 
-    // The side chats, one press away beside the menu, which also holds them.
+    // The side chats, one press away beside the menu, which also holds them. Below the phone breakpoint the button
+    // stands down and the menu is the way, so the bot's name keeps its room.
     private readonly IconButton sideChats = new() { Icon = IconName.SideChats, Label = "Side chats", VerticalAlignment = VerticalAlignment.Center };
 
     // A live call with the bot. It shows wherever a spoken message can be recorded or a model can hold a call.
@@ -325,7 +326,7 @@ internal sealed class TalkWorkspace : Grid
 
         // The name gets the remaining width and can trim before it pushes the menu out of the header. The menu holds
         // every way to what opens beside the conversation, on every width; the side chats also have a button of their
-        // own beside it, since a person goes there often.
+        // own beside it where there is the room, since a person goes there often.
         var auto = GridLength.Auto;
         var bot = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
         bot.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -337,11 +338,16 @@ internal sealed class TalkWorkspace : Grid
         botSettings.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         botSettings.Click += (_, _) => model.OpenBotSettings();
 
+        var nameMinimum = Tokens.Number("DvAvatar32");
         GridLength[] widths = [auto, new(1, GridUnitType.Star), auto, auto, auto, auto, auto];
         foreach (var width in widths)
         {
             mainHeaderRow.ColumnDefinitions.Add(new() { Width = width });
         }
+
+        mainHeaderRow.ColumnDefinitions[1].MinWidth = head.Size + bot.ColumnSpacing + nameMinimum;
+        mainHeaderRow.RowDefinitions.Add(new() { Height = auto });
+        mainHeaderRow.RowDefinitions.Add(new() { Height = auto });
 
         AutomationProperties.SetAutomationId(back, "TalkBack");
         AutomationProperties.SetAutomationId(botSettings, "TalkBotSettings");
@@ -525,7 +531,6 @@ internal sealed class TalkWorkspace : Grid
         KeepCallOnScreen();
         DrawSideChatDelete();
         Fit();
-        FitMenu();
         Paint();
         TitleChanged?.Invoke();
 
@@ -1049,10 +1054,25 @@ internal sealed class TalkWorkspace : Grid
         listFooter.Visibility = Shown(!phone);
         dock.Visibility = Shown(phone);
         back.Visibility = Shown(!crewBeside);
+        // A phone gives the side chats' room to the name: call and video call stay one press away, and the side
+        // chats open from the header's menu, which holds them on every width.
+        sideChats.Visibility = Shown(!phone);
+        SetRow(paused, phone ? 1 : 0);
+        SetColumn(paused, phone ? 1 : 2);
+        SetColumnSpan(paused, phone ? mainHeaderRow.ColumnDefinitions.Count - 1 : 1);
         crewNotice.Visibility = Shown(!crewBeside);
         var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
         var block = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
         mainHeader.Padding = new(inline, block, inline, block);
+        FitMenu();
+
+        // The paused badge has a separate row on phones, so it takes no width from the name.
+        title.MaxWidth = phone
+            ? ChatHeaderLayout.PhoneNameWidth(width, 2 * inline,
+                (mainHeaderRow.ColumnDefinitions.Count - 1) * mainHeaderRow.ColumnSpacing,
+                head.Size + Tokens.Number("DvSpace2"), Tokens.Number("DvAvatar32"),
+                [VisibleWidth(back), VisibleWidth(callButton), VisibleWidth(videoCallButton), VisibleWidth(more)])
+            : double.PositiveInfinity;
     }
 
     private bool FooterFitsOneRow(double listWidth)
@@ -1064,6 +1084,9 @@ internal sealed class TalkWorkspace : Grid
 
         return needed <= room;
     }
+
+    private static double VisibleWidth(FrameworkElement part) =>
+        part.Visibility is Visibility.Visible ? Wanted(part) : 0;
 
     private static double Wanted(FrameworkElement part)
     {

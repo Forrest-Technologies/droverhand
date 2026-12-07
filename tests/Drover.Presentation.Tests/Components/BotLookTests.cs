@@ -74,6 +74,38 @@ public sealed class BotLookTests : WorkspaceTest
             .TransparentBackground.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task A_picture_kept_with_its_background_stays_selectable_and_explains_why()
+    {
+        const string Note = "The background could not be removed, so the picture keeps it.";
+        GeneratedBotLookOption[] options =
+        [
+            new("Option 1 of 2", "image/png", "AA==") { Note = Note },
+            new("Option 2 of 2", "image/png", "AA=="),
+        ];
+        Server.Answer("GET", $"{space}/bots/{botId}/look/options", new BotLookOffer(true, true, 2, 1024));
+        Server.Answer("POST", $"{space}/bots/{botId}/look/generate", new GeneratedBotLookOptions(options));
+        var editor = NewEditor(Server.CreateApi(), Bot(null));
+        await editor.Open(botId, "look");
+        await editor.LookPart.Load();
+        editor.LookPart.ChooseMode(LookSectionViewModel.Picture);
+        editor.LookPart.Description = "A made-up robot";
+        editor.LookPart.TransparentBackground = true;
+
+        await editor.LookPart.GenerateOptions();
+
+        editor.LookPart.Problem.Should().BeNull();
+        editor.LookPart.Options.Should().BeEquivalentTo(options);
+        editor.LookPart.PictureNote.Should().Be("Some pictures keep their backgrounds because they could not be removed.");
+        editor.LookPart.Select(1);
+        editor.LookPart.PictureNote.Should().BeNull();
+        editor.LookPart.Select(0);
+        editor.LookPart.PictureNote.Should().Be(Note);
+        editor.LookPart.UseSelected();
+        editor.LookPart.HasPendingPicture.Should().BeTrue();
+        editor.LookPart.PictureNote.Should().BeNull();
+    }
+
     [Theory]
     [InlineData(true, false, true)]
     [InlineData(true, true, false)]

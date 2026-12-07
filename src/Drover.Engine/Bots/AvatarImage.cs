@@ -15,7 +15,8 @@ internal static class AvatarImage
 
     #region Public Methods
 
-    public static AvatarImageResult Clean(ReadOnlyMemory<byte> source, int maxBytes)
+    public static AvatarImageResult Clean(
+        ReadOnlyMemory<byte> source, int maxBytes, int maxDecodeEdge = MaxDimension)
     {
         if (source.Length > maxBytes)
         {
@@ -29,12 +30,12 @@ internal static class AvatarImage
                 (SKEncodedImageFormat.Png
                 or SKEncodedImageFormat.Jpeg
                 or SKEncodedImageFormat.Webp)
-            || codec.FrameCount > 1
             || codec.Info.Width <= 0
             || codec.Info.Height <= 0
-            || codec.Info.Width > MaxDimension
-            || codec.Info.Height > MaxDimension
-            || (long)codec.Info.Width * codec.Info.Height > MaxPixels)
+            || codec.Info.Width > maxDecodeEdge
+            || codec.Info.Height > maxDecodeEdge
+            || (long)codec.Info.Width * codec.Info.Height > MaxPixels
+            || codec.FrameCount > 1)
         {
             return AvatarImageResult.Refuse("Choose a PNG, JPEG, or WebP picture that can be read.");
         }

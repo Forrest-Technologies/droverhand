@@ -11,6 +11,9 @@ public static class BotLookWords
 
     public static string PictureHint => "A head and shoulders works best: one character, facing you.";
 
+    public static string SomePicturesKeepTheirBackgrounds =>
+        "Some pictures keep their backgrounds because they could not be removed.";
+
     public static string KeepsGoing => "The server keeps working if you leave. Come back to this page to see the look.";
 
     #endregion

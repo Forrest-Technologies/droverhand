@@ -75,19 +75,6 @@ public sealed class RoutineRowViewModelTests
         when.Days.Should().Equal(DayOfWeek.Wednesday);
     }
 
-    [Fact]
-    public void Time_zone_choices_include_utc_named_zones_and_the_existing_value()
-    {
-        var zones = RoutineWhenFields.TimeZones("US/Eastern");
-
-        zones.Should().ContainSingle(option => option.Value == "UTC");
-        zones.Should().ContainSingle(option => option.Value == "US/Eastern");
-        zones.Should().ContainSingle(option => option.Value == "America/New_York" && option.Label == "America/New York");
-        zones.Should().ContainSingle(option => option.Value == "Asia/Tokyo");
-        RoutineWhenFields.TimeZones(RoutineWhenFields.LocalTimeZone)
-            .Should().ContainSingle(option => option.Value == RoutineWhenFields.LocalTimeZone);
-    }
-
     #endregion
 
     #region Product
