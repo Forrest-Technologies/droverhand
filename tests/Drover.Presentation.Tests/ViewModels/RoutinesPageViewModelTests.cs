@@ -90,6 +90,110 @@ public sealed class RoutinesPageViewModelTests : ViewModelTest
             .Should().Equal($"GET {page}", $"GET {page}?after={firstOff.Id}", $"GET {lastPage}");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Switching_spaces_discards_the_in_flight_page_and_restarts(bool laterPage)
+    {
+        var first = At(1, "0 9 * * *", now.AddMinutes(1));
+        var second = At(2, "0 9 * * *", now.AddMinutes(2));
+        var oldContinuation = $"{page}?after={first.Id}";
+        Answer();
+        Server.Answer("GET", page, new SchedulePage([first], first.Id));
+        Server.Answer("GET", oldContinuation, new SchedulePage([second], second.Id));
+        var waiting = laterPage ? oldContinuation : page;
+        var releaseOldPage = Server.Hold("GET", waiting, ignoreCancellation: true);
+
+        var otherSpace = Guid.Parse("0196f1a0-0000-7000-8000-000000000010");
+        var otherPage = $"/api/spaces/{otherSpace}/schedules/page";
+        var fresh = At(3, "0 9 * * *", now.AddMinutes(3));
+        var freshNext = At(4, "0 9 * * *", now.AddMinutes(4));
+        var nextInOtherSpace = $"{otherPage}?after={fresh.Id}";
+        Server.Answer("GET", "/api/session", Person with
+        {
+            Spaces = [.. Person.Spaces, new(otherSpace, "shared", "Other space", "other", "owner")],
+        });
+        Server.Answer("GET", $"/api/spaces/{otherSpace}/bots", (BotSummary[])[Bot() with { Name = "Other bot" }]);
+        Server.Answer("GET", otherPage, new SchedulePage([fresh], fresh.Id));
+        Server.Answer("GET", nextInOtherSpace, new SchedulePage([freshNext], null));
+        var releaseNewPage = Server.Hold("GET", otherPage);
+        var screen = Page("UTC");
+
+        var opening = screen.Open();
+        try
+        {
+            await Eventually(() => Server.Addresses.Contains($"GET {waiting}"));
+            if (laterPage)
+            {
+                screen.Upcoming.Select(row => row.Id).Should().Equal(first.Id);
+                screen.NextPage.Should().Be(first.Id);
+            }
+
+            Session.ChooseSpace(otherSpace);
+
+            screen.Routines.Should().BeNull();
+            screen.NextPage.Should().BeNull();
+            await Eventually(() => Server.Addresses.Contains($"GET {otherPage}"));
+            releaseNewPage.TrySetResult();
+            await Eventually(() => screen.Routines?.Count == 2 && !screen.LoadingMore);
+
+            releaseOldPage.TrySetResult();
+            await opening;
+
+            screen.Upcoming.Select(row => row.Id).Should().Equal(fresh.Id, freshNext.Id);
+            screen.Upcoming.Select(row => row.BotName).Should().OnlyContain(name => name == "Other bot");
+            screen.NextPage.Should().BeNull();
+            Server.Addresses.Should().Contain($"GET {nextInOtherSpace}");
+            Server.Addresses.Should().NotContain($"GET {otherPage}?after={first.Id}");
+            Server.Addresses.Should().NotContain($"GET {page}?after={second.Id}");
+            if (!laterPage)
+            {
+                Server.Addresses.Should().NotContain($"GET {oldContinuation}");
+                Server.Addresses.Should().NotContain($"GET /api/spaces/{SpaceId}/bots");
+            }
+        }
+        finally
+        {
+            releaseNewPage.TrySetResult();
+            releaseOldPage.TrySetResult();
+            screen.Leave();
+            await opening;
+        }
+    }
+
+    [Fact]
+    public async Task Leaving_cancels_a_page_request_before_the_server_answers()
+    {
+        var first = At(1, "0 9 * * *", now.AddMinutes(1));
+        var second = At(2, "0 9 * * *", now.AddMinutes(2));
+        var continuation = $"{page}?after={first.Id}";
+        Answer();
+        Server.Answer("GET", page, new SchedulePage([first], first.Id));
+        Server.Answer("GET", continuation, new SchedulePage([second], second.Id));
+        var release = Server.Hold("GET", continuation);
+        var screen = Page("UTC");
+
+        var opening = screen.Open();
+        try
+        {
+            await Eventually(() => Server.Addresses.Contains($"GET {continuation}"));
+
+            screen.Leave();
+            await opening.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            release.Task.IsCompleted.Should().BeFalse("the request completes through cancellation");
+            screen.LoadingMore.Should().BeFalse();
+            screen.LoadMoreProblem.Should().BeNull();
+            screen.Upcoming.Should().NotContain(row => row.Id == second.Id);
+            Server.Addresses.Should().NotContain($"GET {page}?after={second.Id}");
+        }
+        finally
+        {
+            release.TrySetResult();
+            await opening;
+        }
+    }
+
     [Fact]
     public async Task A_later_failure_keeps_the_rows_and_retries_the_same_cursor()
     {
