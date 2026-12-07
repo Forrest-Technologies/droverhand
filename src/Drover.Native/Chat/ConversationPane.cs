@@ -69,6 +69,16 @@ public sealed class ConversationPane : Grid
         Children.Add(list);
         Children.Add(center);
         Children.Add(composer);
+
+        // The messages stand above the composer and move when it grows or shrinks, as when its words wrap onto
+        // another line. A browser keeps their accessible boxes where they were until they are built again.
+        composer.SizeChanged += (_, change) =>
+        {
+            if (change.PreviousSize.Height != change.NewSize.Height)
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => SemanticTree.PutBack(list));
+            }
+        };
         Children.Add(picker);
         Children.Add(readBox);
         Children.Add(statusHost);
