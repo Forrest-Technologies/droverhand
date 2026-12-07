@@ -113,6 +113,31 @@ const fastConnectionId = '0196f1a0-0000-7000-8000-000000000013';
 const largeConnectionId = '0196f1a0-0000-7000-8000-000000000023';
 const htmlFileId = '0196f1a0-0000-7000-8000-0000000000f1';
 const person = { userId: '00000000-0000-7000-8000-0000000000a1', email: 'sample@example.test', displayName: 'Sample person', spaces: [{ id: spaceId, kind: 'personal', name: 'Sample space', handle: 'sample', role: 'owner' }] };
+// Routines relative to now, so the screen groups them under Today and Tomorrow whenever the check runs.
+const hoursFromNow = hours => new Date(Date.now() + hours * 3600000).toISOString();
+const atNoon = daysAhead => {
+    const day = new Date();
+    day.setDate(day.getDate() + daysAhead);
+    day.setHours(12, 0, 0, 0);
+    return day.toISOString();
+};
+const sampleRoutine = (number, cron, prompt, enabled, nextRunAt, lastOutcome = null) => ({
+    id: `0196f1a0-0000-7000-8000-00000000030${number}`, botId, ownerUserId: person.userId,
+    cron, timeZone: 'UTC', prompt, threadMode: 'new_thread', enabled, nextRunAt,
+    lastRunAt: lastOutcome ? hoursFromNow(-20) : null, lastOutcome,
+});
+const routinesSample = [
+    sampleRoutine(1, '0 9 * * *', 'Sample check for overdue invoices.', true, hoursFromNow(0.1), 'silent'),
+    sampleRoutine(2, '30 17 * * 1-5', 'Sample summary of the day, in three lines.', true, atNoon(1)),
+    sampleRoutine(3, '*/45 * * * 1', 'Sample custom expression for a weekly sweep.', true, atNoon(3)),
+    sampleRoutine(4, '0 6 * * *', 'Sample morning briefing, switched off.', false, null),
+];
+const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const timeZoneSample = [
+    ['Africa/Abidjan', 0], ['America/New_York', -300], ['Asia/Kolkata', 330], ['Asia/Tokyo', 540], ['Europe/Berlin', 60],
+    ['Europe/London', 0], ['UTC', 0], [deviceZone, -new Date().getTimezoneOffset()],
+].filter(([id], index, all) => all.findIndex(([other]) => other === id) === index).map(([id, offsetMinutes]) => ({ id, offsetMinutes }));
+
 const connection = { id: connectionId, name: 'Sample connection', kind: 'venice', baseUrl: null, hasKey: true, status: 'ready', defaultModel: 'sample-model', balances: [], balanceReadAt: null, lastCheckedAt: null };
 // The kinds the server offers, in the contract's shape. The compatible kind carries two named providers made up for the
 // check and marked as samples: one hosted with a key page, one on the person's own machine with no key.
@@ -707,6 +732,10 @@ const screens = [
     ['bot-new-defaults', '/bots/new', 'New bot'],
     ['approvals-member', '/approvals', 'Approvals'],
     ['approvals', '/approvals', 'Approvals'],
+    ['routines-member', '/routines', 'Routines'],
+    ['routines-empty', '/routines', 'Routines'],
+    ['routines-failed', '/routines', 'Routines'],
+    ['routines', '/routines', 'Routines'],
     ['bot-new', '/bots/new', 'New bot'],
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
     ['conversation', `/talk/${botId}`, 'Sample bot'],
@@ -911,6 +940,11 @@ try {
                     && message.location().url === `${origin}/api/spaces/${spaceId}/threads/${thread.id}/messages`
                     && message.text().includes('409 (Conflict)')) {
                     return;
+                } else if ((current === 'routine-zones-failed' || current === 'routines-failed')
+                    && message.text().includes('500 (Internal Server Error)')
+                    && /\/(time-zones|schedules(\/check|\/mine)?)$/.test(new URL(message.location().url).pathname)) {
+                    // The zone list, the time check and the list of routines fail on purpose, so their failed states can be checked.
+                    return;
                 } else { errors.push(`${message.location().url}: ${message.text()}`); }
             });
             // The account already keeps the look this device runs, as a second device would find it.
@@ -1007,7 +1041,8 @@ try {
                 if (address === '/api/session' && current === 'sign-in') { await route.fulfill({ status: 401 }); return; }
                 if (address === '/api/session') {
                     body = (current === 'project-member' || current === 'rule-checks-member' || current === 'instructions-member'
-                        || current === 'rules-member' || current === 'approvals-member' || current === 'bot-defaults-member')
+                        || current === 'rules-member' || current === 'approvals-member'
+                        || current === 'routines-member' || current === 'bot-defaults-member')
                         ? { ...person, spaces: [{ ...person.spaces[0], role: 'member' }] }
                         : person;
                 }
@@ -1641,6 +1676,27 @@ try {
                 }
                 else if (address.endsWith('/files/rules')) { body = { maxFileBytes: 26214400 }; }
                 else if (address.endsWith('/tool-events')) { body = current === 'conversation-unusable-tool-request' ? handoffToolEvents : []; }
+                // The zones the server knows, as the routine form offers them; the browser's own zone is one of them.
+                else if (address === '/api/time-zones') {
+                    if (current === 'routine-zones-failed') {
+                        await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
+                        return;
+                    }
+                    body = timeZoneSample;
+                }
+                // Every routine of the space for an owner, the person's own for a member; each relative to now, so the days read true.
+                else if ((address === `/api/spaces/${spaceId}/schedules` || address === `/api/spaces/${spaceId}/schedules/mine`)
+                    && method === 'GET' && current?.startsWith('routines')) {
+                    if (current === 'routines-failed') {
+                        await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
+                        return;
+                    }
+                    body = current === 'routines-empty' ? [] : routinesSample;
+                }
+                else if (address.endsWith('/schedules/check') && current === 'routine-zones-failed') {
+                    await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
+                    return;
+                }
                 else if (address.endsWith('/schedules/check')) { body = { problem: null, next: [] }; }
                 else if (address.endsWith('/schedules/0196f1a0-0000-7000-8000-000000000007') && method === 'PUT') {
                     const sent = route.request().postDataJSON();
@@ -1822,6 +1878,7 @@ try {
             current = 'quiet-routine';
             await checkQuietRoutine(page, width, theme);
             await checkDailyReview(page, width, theme);
+            await checkRoutineFallback(page, width, theme, name => { current = name; });
             progress(`quiet routine ${width} ${theme}`);
             const activeScreens = [...screens, ...nativeProjectScreens];
             for (const [name, address, title, heading = title] of activeScreens) {
@@ -1858,7 +1915,8 @@ try {
                 const target = address;
                 if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
                     || name === 'instructions' || name === 'instructions-member' || name === 'rules' || name === 'rules-member'
-                    || name === 'approvals' || name === 'approvals-member' || name === 'bot-defaults-member' || name === 'bot-defaults'
+                    || name === 'approvals' || name === 'approvals-member' || name.startsWith('routines')
+                    || name === 'bot-defaults-member' || name === 'bot-defaults'
                     || name === 'bot-editor-defaults' || name === 'bot-new-defaults'
                     || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
                     || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
@@ -2327,6 +2385,22 @@ try {
                     } else {
                         await waitForShown(page, 'Owners and admins change the approval level. You can read it.');
                         assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0);
+                    }
+                }
+                if (name.startsWith('routines')) {
+                    if (name === 'routines') {
+                        await page.getByRole('heading', { name: 'Today', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await page.getByRole('heading', { name: 'Tomorrow', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, 'Sample check for overdue invoices.');
+                        await waitForShown(page, 'Turned off');
+                        assert.equal(await page.getByRole('button', { name: 'Turn off', exact: true }).count(), 0, 'an owner changes routines in the bot editor');
+                    } else if (name === 'routines-member') {
+                        await waitForShown(page, 'These routines run as you. You can turn one off.');
+                        assert.ok(await page.getByRole('button', { name: /^Turn off/ }).count() > 0);
+                    } else if (name === 'routines-empty') {
+                        await waitForShown(page, 'A routine sends a bot a message on a schedule. Add one in a bot\'s settings, under Routines.');
+                    } else {
+                        await page.getByRole('button', { name: 'Try again', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                     }
                 }
                 if (name === 'bot-editor-space-adds') {
@@ -3543,13 +3617,30 @@ async function checkQuietRoutine(page, width, theme) {
     await hint.waitFor({ state: 'visible', timeout: 8000 });
     assert((await hint.boundingBox()).width <= width);
     await page.screenshot({ path: path.join(pictures, `quiet-routine-editor-${width}-${theme}.png`) });
-    const timezone = page.getByRole('combobox', { name: 'Time zone', exact: true });
-    assert.equal(await page.getByRole('textbox', { name: 'Time zone', exact: true }).count(), 0);
-    const timezoneBox = await clickOnCanvas(page, timezone);
+    // The time is two choices and the zone a button that opens a sheet with a search.
+    const hour = page.getByRole('combobox', { name: 'Hour', exact: true });
+    await hour.waitFor({ state: 'attached', timeout: 5000 });
+    assert.equal(await page.getByRole('textbox', { name: 'Time zone', exact: true }).count(), 0, 'the zone is chosen, not typed, while the list loads');
+    await page.screenshot({ path: path.join(pictures, `routine-time-${width}-${theme}.png`) });
+    const zone = page.getByRole('button', { name: /^Time zone, /u });
+    await clickOnCanvas(page, zone);
+    const search = page.getByRole('textbox', { name: 'Search time zones', exact: true });
+    await search.waitFor({ state: 'attached', timeout: 5000 });
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(pictures, `routine-time-zones-${width}-${theme}.png`) });
-    await page.mouse.click(timezoneBox.x + 28, timezoneBox.y + timezoneBox.height / 2 + 35);
-    await page.getByText('Abidjan time', { exact: false }).first().waitFor({ state: 'attached', timeout: 5000 });
+    await search.focus();
+    await page.keyboard.type('abid');
+    const abidjan = shown(page, 'Africa/Abidjan, UTC');
+    await abidjan.waitFor({ state: 'attached', timeout: 5000 });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(pictures, `routine-time-zones-search-${width}-${theme}.png`) });
+    // From the search box the first row is a Tab away, and Enter chooses it.
+    await page.keyboard.press('Tab');
+    await focusSettled(page);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(pictures, `routine-time-zone-chosen-${width}-${theme}.png`) });
+    await page.getByRole('button', { name: 'Time zone, Africa/Abidjan, UTC', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
     const [reply] = await Promise.all([
         page.waitForResponse(response => response.request().method() === 'PUT' && /\/schedules\//.test(response.url())),
         page.getByRole('button', { name: 'Save routine', exact: true }).dispatchEvent('click'),
@@ -3560,6 +3651,30 @@ async function checkQuietRoutine(page, width, theme) {
     assert.equal(timeZone, 'Africa/Abidjan');
     await editor.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Add a routine');
+}
+
+// The zone list and the time check both fail: the zone is typed, the form says so, and a change of time says it could not be checked.
+async function checkRoutineFallback(page, width, theme, setScene) {
+    setScene('routine-zones-failed');
+    await page.goto(`${origin}/bots/${botId}?section=routines`);
+    await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
+    await clickOnCanvas(page, page.getByRole('button', { name: 'Add a routine', exact: true }));
+    const typed = page.getByRole('textbox', { name: 'Time zone', exact: true });
+    await showOnCanvas(page, typed);
+    await shown(page, 'DroverHand could not load the list of time zones. Type a zone name.').waitFor({ state: 'attached', timeout: 10000 });
+    await page.screenshot({ path: path.join(pictures, `routine-zones-failed-${width}-${theme}.png`) });
+    const hour = page.getByRole('combobox', { name: 'Hour', exact: true });
+    await focusWhenSettled(page, hour, 'Hour');
+    await page.keyboard.press('Enter');
+    const ten = page.getByRole('option', { name: '10', exact: true });
+    await ten.waitFor({ state: 'attached' });
+    await focusSettled(page);
+    await page.keyboard.press('ArrowDown');
+    await ten.press('Enter');
+    const failure = page.locator('[id^="uno-semantics-"][aria-label^="DroverHand could not check this time."], [id^="uno-semantics-"][data-uno-standalone-text="true"]:text-matches("^DroverHand could not check this time\\.")').first();
+    await showOnCanvas(page, failure);
+    await page.screenshot({ path: path.join(pictures, `routine-check-failed-${width}-${theme}.png`) });
+    setScene('quiet-routine');
 }
 
 async function checkDailyReview(page, width, theme) {

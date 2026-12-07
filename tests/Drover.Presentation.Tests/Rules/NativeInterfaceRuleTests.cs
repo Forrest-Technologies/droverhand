@@ -93,6 +93,7 @@ public sealed partial class NativeInterfaceRuleTests
         ("Chat/CardCall.cs", "the current ListWindow of quick replies"),
         ("Controls/ChoiceList.cs", "the current ListWindow of picker options"),
         ("Controls/Timeline.cs", "the moments of one run"),
+        ("Pages/Bots/Parts/TimeZoneControl.cs", "the current ListWindow of time zones: a page of 40"),
     ];
 
     private static readonly string[] sizeAttributes =

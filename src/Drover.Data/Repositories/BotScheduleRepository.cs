@@ -60,6 +60,19 @@ public sealed class BotScheduleRepository(DroverDbContext db)
             .OrderBy(schedule => schedule.Id)
             .ToListAsync(cancellationToken);
 
+    /// <summary>
+    /// Every schedule in the transaction's space, leaving out those of removed bots: the ones that are on first, then by
+    /// the next time each is due, soonest first, with those that have no next time last, then by id. PostgreSQL puts
+    /// an unknown time after every known one when sorting up.
+    /// </summary>
+    public Task<List<BotSchedule>> ListSchedulesOfLiveBots(CancellationToken cancellationToken) =>
+        db.BotSchedules.AsNoTracking()
+            .Where(schedule => db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed))
+            .OrderByDescending(schedule => schedule.Enabled)
+            .ThenBy(schedule => schedule.NextRunAt)
+            .ThenBy(schedule => schedule.Id)
+            .ToListAsync(cancellationToken);
+
     /// <summary>The schedule, tracked, when it runs as <paramref name="ownerUserId"/> and its bot is not removed.</summary>
     public Task<BotSchedule?> GetOwnedScheduleForUpdate(Guid ownerUserId, Guid id, CancellationToken cancellationToken) =>
         OwnedBy(db.BotSchedules, ownerUserId).SingleOrDefaultAsync(schedule => schedule.Id == id, cancellationToken);
