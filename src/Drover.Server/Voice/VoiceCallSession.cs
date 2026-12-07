@@ -313,6 +313,7 @@ public sealed class VoiceCallSession(
         var answerBytes = 0L;
         var audioFrame = 0L;
         var answer = 0L;
+        var personStarted = false;
         await foreach (var frame in outgoing.Reader.ReadAllAsync(cancellationToken))
         {
             var pictureDue = time.GetElapsedTime(lastPicture) >= avatarBacklogInterval;
@@ -358,14 +359,20 @@ public sealed class VoiceCallSession(
             else if (frame.Type is VoiceCallMessages.BotSaid or VoiceCallMessages.PersonSaid)
             {
                 var interrupted = Volatile.Read(ref avatar)?.Resume() is true;
-                if (interrupted || frame.Type is VoiceCallMessages.BotSaid)
+                if (interrupted || personStarted || frame.Type is VoiceCallMessages.BotSaid)
                 {
                     answerBytes = 0;
+                }
+
+                if (frame.Type is VoiceCallMessages.PersonSaid)
+                {
+                    personStarted = false;
                 }
             }
             else if (frame.Type is VoiceCallMessages.PersonStarted)
             {
                 answerBytes = 0;
+                personStarted = true;
             }
         }
     }

@@ -37,6 +37,8 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private static readonly TimeSpan avatarFrameWindow = TimeSpan.FromSeconds(1);
 
+    private static readonly TimeSpan avatarPlaybackTimeout = TimeSpan.FromMilliseconds(500);
+
     private static readonly TimeSpan avatarFrameTick = TimeSpan.FromMilliseconds(25);
 
     // About four seconds of microphone. A socket that falls further behind loses the oldest of it.
@@ -85,6 +87,14 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     private long connectedAt;
 
     private long lastAvatarFrameAt;
+
+    private AvatarPlaybackProgress? avatarPlayback;
+
+    private long? avatarLeadSince;
+
+    private UnexpectedAvatarAnswer? unexpectedAvatarAnswer;
+
+    private long? avatarAnswerAlias;
 
     private long audioFrameOrdinal;
 
@@ -337,7 +347,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         }
 
         VideoOn = !VideoOn;
-        ClearWaitingAvatarFrames();
+        ResetAvatarVideo();
         (AvatarFrame, AvatarNote) = (null, null);
         Changed();
 
@@ -477,7 +487,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
                 break;
             case VoiceCallAvatarUnavailable when VideoOn:
                 // The video is off now, so the camera button can ask for it again.
-                ClearWaitingAvatarFrames();
+                ResetAvatarVideo();
                 (VideoOn, AvatarFrame, AvatarNote) = (false, null, VoiceWords.AvatarUnavailable);
                 Changed();
                 break;
@@ -555,6 +565,12 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
             RememberAvatarAnswer(audioFrameOrdinal, startsAt);
             currentAnswerStart = startsAt;
             nextAudioStartsAnswer = false;
+            ResetAvatarAnswerRecovery();
+            if (!speaker.IsPlaying)
+            {
+                avatarPlayback = null;
+                avatarLeadSince = null;
+            }
         }
 
         GuardIfStarting(speaker);
@@ -568,7 +584,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     private async Task PersonStarted(VoiceCall connected)
     {
         nextAudioStartsAnswer = true;
-        ClearWaitingAvatarFrames();
+        ResetAvatarVideo();
         if (answering && audio is { } speaker)
         {
             var heard = Math.Max(0, speaker.PlayedMilliseconds - answerStartedAt);
@@ -731,7 +747,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     private async Task Release()
     {
         live = false;
-        ClearWaitingAvatarFrames();
+        ResetAvatarVideo();
         AvatarFrame = null;
         AvatarNote = null;
         clock?.Dispose();
@@ -785,11 +801,12 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private void ReceiveAvatarFrame(VoiceCallAvatarFrame frame)
     {
-        lastAvatarFrameAt = time.GetTimestamp();
+        var now = time.GetTimestamp();
         if (frame.AudioMs is not { } audioMs)
         {
-            ClearWaitingAvatarFrames();
-            ShowAvatarFrame(frame.Jpeg);
+            unexpectedAvatarAnswer = null;
+            avatarLeadSince = null;
+            ShowAvatarFrameWithoutWaiting(frame.Jpeg, now);
             return;
         }
 
@@ -798,46 +815,114 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        var startsAt = frame.Answer is { } answer
-            ? avatarAnswerStarts.GetValueOrDefault(answer, -1)
-            : currentAnswerStart ?? -1;
-        if (startsAt < 0)
+        if (AvatarAnswerStart(frame.Answer, now) is not { } startsAt)
         {
             if (frame.Answer is null)
             {
-                ClearWaitingAvatarFrames();
-                ShowAvatarFrame(frame.Jpeg);
+                ShowAvatarFrameWithoutWaiting(frame.Jpeg, now);
             }
 
             return;
         }
 
-        var dueAt = startsAt + (long)Math.Max(0, audioMs);
         if (audio is not { } speaker)
         {
-            ClearWaitingAvatarFrames();
-            ShowAvatarFrame(frame.Jpeg);
+            ShowAvatarFrameWithoutWaiting(frame.Jpeg, now);
             return;
         }
 
-        if (currentAnswerStart is { } current && dueAt < current && speaker.PlayedMilliseconds >= current)
+        var dueAt = startsAt + (long)Math.Max(0, audioMs);
+        var played = speaker.PlayedMilliseconds;
+        if (currentAnswerStart is { } current && dueAt < current && played >= current)
         {
             return;
         }
 
-        if (dueAt <= speaker.PlayedMilliseconds)
+        unexpectedAvatarAnswer = null;
+        if (!CanTimeAvatarFrame(dueAt, played, now) && dueAt > played)
         {
-            waitingAvatarFrames.RemoveAll(waiting => waiting.DueAt <= speaker.PlayedMilliseconds);
+            ShowAvatarFrameWithoutWaiting(frame.Jpeg, now);
+            return;
+        }
+
+        lastAvatarFrameAt = now;
+        if (dueAt <= played)
+        {
+            waitingAvatarFrames.RemoveAll(waiting => waiting.DueAt <= played);
             ShowAvatarFrame(frame.Jpeg);
             StopAvatarFrameClockIfIdle();
             return;
         }
 
-        waitingAvatarFrames.Add(new(frame.Jpeg, dueAt, time.GetTimestamp()));
+        waitingAvatarFrames.Add(new(frame.Jpeg, dueAt, now));
         waitingAvatarFrames.Sort((one, other) => one.DueAt.CompareTo(other.DueAt));
         PruneWaitingAvatarFrames();
         avatarFrameClock ??= time.CreateTimer(
             _ => ui.Post(ShowReadyAvatarFrame), null, avatarFrameTick, avatarFrameTick);
+    }
+
+    private int? AvatarAnswerStart(long? answer, long now)
+    {
+        if (answer is not { } ordinal)
+        {
+            return currentAnswerStart;
+        }
+
+        if (avatarAnswerStarts.TryGetValue(ordinal, out var knownStart))
+        {
+            return knownStart;
+        }
+
+        if (ordinal == avatarAnswerAlias)
+        {
+            return currentAnswerStart;
+        }
+
+        if (currentAnswerStart is not { } startsAt)
+        {
+            return null;
+        }
+
+        // A consistently repeated ordinal can be a discarded binary chunk from the preceding interruption.
+        if (unexpectedAvatarAnswer is not { } pending || pending.Ordinal != ordinal
+            || time.GetElapsedTime(pending.LastSeen, now) >= avatarStall)
+        {
+            unexpectedAvatarAnswer = new(ordinal, now, now);
+            return null;
+        }
+
+        if (time.GetElapsedTime(pending.Since, now) <= avatarFrameWindow)
+        {
+            unexpectedAvatarAnswer = pending with { LastSeen = now };
+            return null;
+        }
+
+        avatarAnswerAlias = ordinal;
+        unexpectedAvatarAnswer = null;
+        return startsAt;
+    }
+
+    private bool CanTimeAvatarFrame(long dueAt, int played, long now)
+    {
+        ObserveAvatarPlayback(played, now);
+        avatarLeadSince = dueAt - played > avatarFrameWindow.TotalMilliseconds ? avatarLeadSince ?? now : null;
+        return avatarPlayback is { } progress && time.GetElapsedTime(progress.Since, now) < avatarPlaybackTimeout
+            && (avatarLeadSince is not { } lead || time.GetElapsedTime(lead, now) < avatarPlaybackTimeout);
+    }
+
+    private void ObserveAvatarPlayback(int played, long now)
+    {
+        if (avatarPlayback is not { } sample || played > sample.Played)
+        {
+            avatarPlayback = new(played, now);
+        }
+    }
+
+    private void ShowAvatarFrameWithoutWaiting(byte[] jpeg, long receivedAt)
+    {
+        lastAvatarFrameAt = receivedAt;
+        ClearWaitingAvatarFrames();
+        ShowAvatarFrame(jpeg);
     }
 
     private void ShowAvatarFrame(byte[] jpeg)
@@ -867,7 +952,13 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
-        var eligible = waitingAvatarFrames.FindLastIndex(frame => frame.DueAt <= speaker.PlayedMilliseconds);
+        var played = speaker.PlayedMilliseconds;
+        if (waitingAvatarFrames.Count > 0)
+        {
+            ObserveAvatarPlayback(played, time.GetTimestamp());
+        }
+
+        var eligible = waitingAvatarFrames.FindLastIndex(frame => frame.DueAt <= played);
         if (eligible >= 0)
         {
             var latest = waitingAvatarFrames[eligible];
@@ -893,9 +984,23 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private void AvatarStalled()
     {
-        ClearWaitingAvatarFrames();
+        ResetAvatarVideo();
         (AvatarFrame, AvatarNote) = (null, VoiceWords.AvatarUnavailable);
         Changed();
+    }
+
+    private void ResetAvatarVideo()
+    {
+        ClearWaitingAvatarFrames();
+        avatarPlayback = null;
+        avatarLeadSince = null;
+        ResetAvatarAnswerRecovery();
+    }
+
+    private void ResetAvatarAnswerRecovery()
+    {
+        unexpectedAvatarAnswer = null;
+        avatarAnswerAlias = null;
     }
 
     private void ClearWaitingAvatarFrames()
@@ -946,6 +1051,10 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     #endregion
 
     #region Nested Types
+
+    private readonly record struct AvatarPlaybackProgress(int Played, long Since);
+
+    private readonly record struct UnexpectedAvatarAnswer(long Ordinal, long Since, long LastSeen);
 
     private sealed record WaitingAvatarFrame(byte[] Jpeg, long DueAt, long ReceivedAt);
 

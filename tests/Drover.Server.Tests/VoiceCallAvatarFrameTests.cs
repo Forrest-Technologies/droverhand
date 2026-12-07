@@ -172,6 +172,56 @@ public sealed class VoiceCallAvatarFrameTests
         }
     }
 
+    [Fact]
+    public async Task Barge_in_without_an_interrupt_starts_the_next_answer_with_a_new_picture_clock()
+    {
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ending.CancelAfter(TimeSpan.FromSeconds(5));
+        var time = new FakeTimeProvider();
+        var avatar = new ScriptedAvatar([0], [1], [2], [3]);
+        var socket = new RecordingSocket();
+        var voice = new ScriptedVoice();
+        var call = new CallAvatar((stream, stopped) => stream(avatar, stopped), NullLogger.Instance, time);
+        var running = CreateSession(voice, socket, time, call).Run(CancellationToken.None, ending.Token);
+
+        try
+        {
+            socket.ReleaseReady();
+            await NextFrame(socket, ending.Token);
+            await NextFrame(socket, ending.Token);
+
+            await voice.Queue(new RealtimePersonStartedSpeaking(), ending.Token);
+            (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.PersonStarted);
+            var straggler = new byte[4800];
+            straggler[0] = 10;
+            await voice.Queue(new RealtimeAudioOut(straggler), ending.Token);
+            await ExpectAudio(socket, straggler, ending.Token);
+            await voice.Queue(new RealtimePersonSaid(string.Empty), ending.Token);
+            (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.PersonSaid);
+            var nextAnswer = new byte[4800];
+            nextAnswer[0] = 20;
+            await voice.Queue(new RealtimeAudioOut(nextAnswer), ending.Token);
+            await ExpectAudio(socket, nextAnswer, ending.Token);
+            await voice.Queue(new RealtimeBotSaying("Next answer"), ending.Token);
+            (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.BotSaying);
+
+            avatar.ReleasePair();
+            var frame = await NextFrame(socket, ending.Token);
+            if (frame.Jpeg is [1])
+            {
+                frame = await NextFrame(socket, ending.Token);
+            }
+
+            frame.Jpeg.Should().Equal(2);
+            (frame.AvatarAnswer, frame.AvatarAudioMs).Should().Be((2L, 0));
+        }
+        finally
+        {
+            await ending.CancelAsync();
+            await running;
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

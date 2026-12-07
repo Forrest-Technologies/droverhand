@@ -314,6 +314,110 @@ public sealed class CallViewModelTests : VoiceTest
     }
 
     [Fact]
+    public async Task Barge_in_video_recovers_when_the_server_keeps_using_the_straggler_answer()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [1] });
+        line.Play(new byte[4800]);
+        await Until(() => Playback.Output!.Queued.Count == 1);
+
+        line.Say(new(VoiceCallMessages.PersonStarted));
+        await Until(() => line.FramesSent.Any(frame => frame.Type is VoiceCallMessages.Interrupt));
+        line.Play(2, 0);
+        line.Say(new(VoiceCallMessages.PersonSaid) { Text = "New question" });
+        line.Play(new byte[4800]);
+        var speaker = Playback.Output!;
+        await Until(() => speaker.Queued.Count == 2);
+
+        await ReceivePicture(2, 0, 2, model);
+        model.AvatarFrame.Should().Equal(1);
+        Time.Advance(TimeSpan.FromMilliseconds(600));
+        speaker.Play(40);
+        await ReceivePicture(3, 40, 2, model);
+        model.AvatarFrame.Should().Equal(1);
+
+        Time.Advance(TimeSpan.FromMilliseconds(500));
+        speaker.Play(30);
+        await ReceivePicture(4, 80, 2, model);
+        model.AvatarFrame.Should().Equal(1);
+        speaker.Play(10);
+        Time.Advance(TimeSpan.FromMilliseconds(25));
+        model.AvatarFrame.Should().Equal(4);
+
+        await ReceivePicture(5, 90, 2, model);
+        model.AvatarFrame.Should().Equal(4);
+        speaker.Play(10);
+        Time.Advance(TimeSpan.FromMilliseconds(25));
+        model.AvatarFrame.Should().Equal(5);
+    }
+
+    [Fact]
+    public async Task Dropped_answer_pictures_do_not_postpone_the_stall_fallback()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        line.Play(new byte[4800]);
+        await Until(() => Playback.Output!.Queued.Count == 1);
+
+        for (var answer = 2; answer <= 4; answer++)
+        {
+            Time.Advance(TimeSpan.FromSeconds(1));
+            await ReceivePicture((byte)answer, 0, answer, model);
+            model.AvatarFrame.Should().Equal(1);
+        }
+
+        Time.Advance(TimeSpan.FromSeconds(1));
+        model.AvatarFrame.Should().BeNull();
+        model.AvatarNote.Should().Be(VoiceWords.AvatarUnavailable);
+        model.VideoOn.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pictures_keep_moving_during_a_playback_stall_or_sustained_lead(bool playbackAdvances)
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        line.Play(new byte[16_000]);
+        await Until(() => Playback.Output!.Queued.Count == 1);
+        var speaker = Playback.Output!;
+        await ReceivePicture(1, playbackAdvances ? 1500 : 100, 1, model);
+
+        Time.Advance(TimeSpan.FromMilliseconds(250));
+        if (playbackAdvances)
+        {
+            speaker.Play(250);
+        }
+
+        await ReceivePicture(2, playbackAdvances ? 1750 : 200, 1, model);
+        model.AvatarFrame.Should().BeNull();
+
+        Time.Advance(TimeSpan.FromMilliseconds(250));
+        if (playbackAdvances)
+        {
+            speaker.Play(250);
+        }
+
+        await ReceivePicture(3, playbackAdvances ? 2000 : 300, 1, model);
+        model.AvatarFrame.Should().Equal(3);
+        if (!playbackAdvances)
+        {
+            await ReceivePicture(4, 400, 1, model);
+            model.AvatarFrame.Should().Equal(4);
+            speaker.Play(10);
+        }
+
+        await ReceivePicture(5, speaker.PlayedMilliseconds + 100, 1, model);
+        model.AvatarFrame.Should().Equal(playbackAdvances ? (byte)3 : (byte)4);
+        speaker.Play(100);
+        Time.Advance(TimeSpan.FromMilliseconds(25));
+        model.AvatarFrame.Should().Equal(5);
+    }
+
+    [Fact]
     public async Task A_soft_avatar_stall_keeps_video_on_and_the_next_picture_recovers()
     {
         var model = await Connected(facedBot, video: true);
@@ -676,6 +780,14 @@ public sealed class CallViewModelTests : VoiceTest
     {
         connectedTo = address;
         return Task.FromResult<WebSocket>(line);
+    }
+
+    private async Task ReceivePicture(byte jpeg, int? audioMs, long? answer, CallViewModel model)
+    {
+        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [jpeg], AvatarAudioMs = audioMs, AvatarAnswer = answer });
+        var received = $"Picture {jpeg} received.";
+        line.Say(new(VoiceCallMessages.Failed) { Message = received });
+        await Until(() => model.Problem == received);
     }
 
     private static async Task Until(Func<bool> condition)

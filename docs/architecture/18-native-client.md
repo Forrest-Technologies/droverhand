@@ -353,7 +353,8 @@ picture to the available width and keeps the source aspect ratio. Phones and nar
 up to 360 pixels on the long edge and 15 frames per second. The usual limits are 720 pixels and 25 frames per
 second. The sender drops aging or replaced pictures and prioritizes audio, allowing a fresh picture through
 during sustained backlog every two seconds. The avatar receives speech after the call socket has sent it. Frames
-with a speech position wait briefly for the device's audio playback to reach that position. The call stays
+with a speech position wait briefly for the device's audio playback to reach that position. If playback stops
+advancing or video stays more than a second ahead, the newest picture shows while timing recovers. The call stays
 connecting and leaves the microphone off until the first usable picture arrives or avatar setup falls back to
 voice and the bot's usual look. The server requests a keyframe when decoding needs one. After four seconds
 without a picture, the call keeps its voice and shows the bot's usual look. A source stall keeps the live stream
