@@ -11,6 +11,8 @@ public sealed record ModelImageRequest(string Prompt, string Model, string Size,
     /// </summary>
     public ModelReferenceImage? Reference { get; init; }
 
+    public bool TransparentBackground { get; init; }
+
     #endregion
 }
 

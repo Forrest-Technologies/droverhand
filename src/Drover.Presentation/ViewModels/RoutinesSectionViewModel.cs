@@ -38,6 +38,8 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
 
     private int checks;
 
+    private Task? zonesLoading;
+
     private (Guid? Id, int Ticket) focusRun;
 
     private RoutineFocus? focus;
@@ -117,7 +119,8 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
 
     public bool Loading => editor.Schedules is null;
 
-    public IReadOnlyList<BotScheduleResponse> Schedules => editor.Schedules ?? [];
+    /// <summary>The routines, the ones that are on first, then by when each runs next, then as the server gave them.</summary>
+    public IReadOnlyList<BotScheduleResponse> Schedules => Ordered(editor.Schedules ?? []);
 
     /// <summary>Owners and admins change routines. Everyone else reads them.</summary>
     public bool CanChange => session.Space?.Role is "owner" or "admin";
@@ -169,6 +172,33 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
 
     public IReadOnlyList<DateTimeOffset>? Next { get; private set; }
 
+    /// <summary>Said when the server could not be asked to check the time, in place of waiting for an answer that will not come.</summary>
+    public string? CheckFailure { get; private set; }
+
+    /// <summary>What to show under the fields as a problem: the server's refusal, or that it could not be asked.</summary>
+    public string? WhenProblem => Refusal ?? CheckFailure;
+
+    /// <summary>The time zones the server offers, or null until it has answered or when it could not.</summary>
+    public IReadOnlyList<TimeZoneChoice>? TimeZones { get; private set; }
+
+    /// <summary>True when the list of time zones could not be loaded, so the zone is typed instead.</summary>
+    public bool TimeZonesFailed { get; private set; }
+
+    public bool ZonePickerOpen { get; private set; }
+
+    public string ZoneQuery { get; private set; } = string.Empty;
+
+    /// <summary>The chosen zone as the button says it: "Europe/Berlin, UTC+1".</summary>
+    public string ZoneButton => TimeZoneWords.Label(TimeZone, TimeZones);
+
+    /// <summary>The device's own zone, when the server offers it and it matches what was searched for. It is listed first.</summary>
+    public TimeZoneChoice? DeviceZone =>
+        TimeZones is { } all ? TimeZoneWords.Search(all, ZoneQuery).FirstOrDefault(zone => zone.Id == RoutineWhenFields.LocalTimeZone) : null;
+
+    /// <summary>The zones that match what was searched for, but for the device's, which is listed apart.</summary>
+    public IReadOnlyList<TimeZoneChoice> OtherZones =>
+        TimeZones is { } all ? [.. TimeZoneWords.Search(all, ZoneQuery).Where(zone => zone.Id != DeviceZone?.Id)] : [];
+
     public string? FormProblem { get; private set; }
 
     public string? Announcement { get; private set; }
@@ -212,7 +242,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         ? IsDailyReview ? "Add daily review" : "Add routine"
         : IsDailyReview ? "Save daily review" : "Save routine";
 
-    public string Reads => RoutineWhenFields.Reads(When, TimeZone, Refusal, Next);
+    public string Reads => RoutineWhenFields.Reads(When, TimeZone, Refusal, Next, CheckFailure);
 
     public string RunWords => Running is { } shown
         ? $"{RoutineWords.Sentence(shown)}. {BotName} is sent this, in a conversation of yours:"
@@ -318,10 +348,49 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         return CheckTime();
     }
 
+    /// <summary>
+    /// Takes the list of time zones from the server, once. A list that could not be loaded is asked for again the next
+    /// time a form opens, and meanwhile the zone is typed.
+    /// </summary>
+    public Task LoadTimeZones()
+    {
+        if (TimeZones is not null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return zonesLoading is { IsCompleted: false } running ? running : zonesLoading = FetchTimeZones();
+    }
+
+    public void OpenZonePicker()
+    {
+        (ZonePickerOpen, ZoneQuery) = (true, string.Empty);
+        editor.Notify();
+    }
+
+    public void SetZonePickerOpen(bool value)
+    {
+        ZonePickerOpen = value;
+        editor.Notify();
+    }
+
+    public void SearchZones(string text)
+    {
+        ZoneQuery = text;
+        editor.Notify();
+    }
+
+    /// <summary>
+    /// Takes a zone. With the server's list, only one of its names is taken; without it, whatever is typed, and the
+    /// check says if the server does not know it.
+    /// </summary>
     public Task ChooseTimeZone(string zone)
     {
-        if (zone == TimeZone || !RoutineWhenFields.TimeZones(TimeZone).Any(option => option.Value == zone))
+        ZonePickerOpen = false;
+
+        if (zone == TimeZone || (TimeZones is { } known && !known.Any(choice => choice.Id == zone)))
         {
+            editor.Notify();
             return Task.CompletedTask;
         }
 
@@ -335,7 +404,7 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
     /// </summary>
     public async Task CheckTime()
     {
-        (Refusal, Next) = (null, null);
+        (Refusal, Next, CheckFailure) = (null, null, null);
         editor.Notify();
         var asked = ++checks;
         await Task.Delay(checkPause);
@@ -357,6 +426,11 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
             logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(RoutinesSectionViewModel));
+
+            if (asked == checks)
+            {
+                CheckFailure = $"DroverHand could not check this time. {Failures.Sentence(exception, "Check that the server is running.")}";
+            }
         }
 
         editor.Notify();
@@ -586,7 +660,8 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
         started.Clear();
         rows.Clear();
         (Editing, EditedId, Prompt, When, TimeZone, ThreadMode, Busy) = (false, null, string.Empty, RoutineWhen.Start, string.Empty, "same_thread", false);
-        (Refusal, Next, FormProblem, Announcement, ConfirmingRun, Confirming, Running, Removing) = (null, null, null, null, false, false, null, null);
+        (Refusal, Next, CheckFailure, FormProblem, Announcement, ConfirmingRun, Confirming, Running, Removing) = (null, null, null, null, null, false, false, null, null);
+        (ZonePickerOpen, ZoneQuery) = (false, string.Empty);
         (focusRun, focus) = ((null, 0), null);
         (Trigger, Revealed, SecretCopied, AskingToLeaveSecret, ConfirmingReplace, Replacing) = (TimeTrigger, null, false, false, false, null);
     }
@@ -598,8 +673,10 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
     private void Open(Guid? id, bool enabled, string text, RoutineWhen chosen, string zone, string mode, string trigger)
     {
         (Editing, EditedId, editedEnabled, Prompt, When, TimeZone, ThreadMode, Trigger) = (true, id, enabled, text, chosen, zone, mode, trigger);
-        (Refusal, Next, FormProblem, focus) = (null, null, null, RoutineFocus.Form);
+        (Refusal, Next, CheckFailure, FormProblem, focus) = (null, null, null, null, RoutineFocus.Form);
+        (ZonePickerOpen, ZoneQuery) = (false, string.Empty);
         editor.Notify();
+        _ = LoadTimeZones();
     }
 
     private async Task RunOnce(BotScheduleResponse schedule)
@@ -636,7 +713,27 @@ public sealed class RoutinesSectionViewModel(BotEditorViewModel editor, DroverAp
     }
 
     private IReadOnlyList<BotScheduleResponse> Replace(BotScheduleResponse saved) =>
-        [.. Schedules.Where(schedule => schedule.Id != saved.Id).Append(saved with { CallSecret = null }).OrderBy(schedule => schedule.Id)];
+        Ordered(Schedules.Where(schedule => schedule.Id != saved.Id).Append(saved with { CallSecret = null }));
+
+    /// <summary>The order the server lists them in: on before off, then the soonest next run, one with no next run last, then by id.</summary>
+    private static IReadOnlyList<BotScheduleResponse> Ordered(IEnumerable<BotScheduleResponse> routines) =>
+        [.. routines.OrderByDescending(schedule => schedule.Enabled).ThenBy(schedule => schedule.NextRunAt is null).ThenBy(schedule => schedule.NextRunAt).ThenBy(schedule => schedule.Id)];
+
+    private async Task FetchTimeZones()
+    {
+        try
+        {
+            TimeZones = await api.ListTimeZones();
+            TimeZonesFailed = false;
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(RoutinesSectionViewModel));
+            TimeZonesFailed = true;
+        }
+
+        editor.Notify();
+    }
 
     /// <summary>Sends one change and passes on the routines it leaves, if any. Returns the server's sentence when it refused.</summary>
     private async Task<string?> Send(Func<Task<IReadOnlyList<BotScheduleResponse>?>> change)

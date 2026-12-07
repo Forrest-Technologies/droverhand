@@ -33,6 +33,9 @@ public sealed class ListWindow<T>(Func<T, string> key, Func<T, bool>? opens = nu
     /// <summary>How many items are shown at first, and around an item landed on.</summary>
     public int Page { get; init; } = 30;
 
+    /// <summary>True when the first page should start at the beginning of the list.</summary>
+    public bool StartAtBeginning { get; init; }
+
     /// <summary>How many more items one step back or forward shows.</summary>
     public int Step { get; init; } = 10;
 
@@ -54,7 +57,7 @@ public sealed class ListWindow<T>(Func<T, string> key, Func<T, bool>? opens = nu
 
     /// <summary>
     /// Takes the list as it is now. The window stays on the items it held; while it reached the end of the list it
-    /// goes on reaching it, so what arrives is shown. A list whose held items are gone is shown from its end.
+    /// goes on reaching it, so what arrives is shown. A list whose held items are gone starts at its configured end.
     /// </summary>
     public void Show(IReadOnlyList<T> all)
     {
@@ -65,7 +68,15 @@ public sealed class ListWindow<T>(Func<T, string> key, Func<T, bool>? opens = nu
 
         if (start < 0)
         {
-            Set(all.Count - Page, all.Count - 1, keepsEnd: true);
+            if (StartAtBeginning)
+            {
+                Set(0, Page - 1, keepsEnd: false);
+            }
+            else
+            {
+                Set(all.Count - Page, all.Count - 1, keepsEnd: true);
+            }
+
             return;
         }
 

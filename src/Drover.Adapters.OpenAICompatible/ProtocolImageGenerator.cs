@@ -1,23 +1,15 @@
 namespace Drover.Adapters.OpenAICompatible;
 
 /// <summary>Generates one image through the compatible images protocol.</summary>
-internal sealed class ProtocolImageGenerator(HttpClient client)
+internal sealed class ProtocolImageGenerator(HttpClient client, bool officialEndpoint = false)
 {
     #region Private Fields
+
+    public const string HighFidelityModel = "gpt-image-1";
 
     private const decimal MaxReportedCost = 1_000m;
 
     private static readonly byte[] pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-
-    #endregion
-
-    #region Properties
-
-    /// <summary>
-    /// Whether this endpoint has the picture editing route. Only then is a reference picture sent, and only for a
-    /// model that keeps one.
-    /// </summary>
-    public bool EditsPictures { get; init; }
 
     #endregion
 
@@ -33,11 +25,11 @@ internal sealed class ProtocolImageGenerator(HttpClient client)
         ModelImageRequest generation,
         CancellationToken cancellationToken)
     {
-        var edit = EditsPictures && generation.Reference is not null && EditsFromReference(generation.Model);
+        var edit = officialEndpoint && generation.Reference is not null && EditsFromReference(generation.Model);
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
             new Uri(WithTrailingSlash(connection.BaseAddress), edit ? "images/edits" : "images/generations"));
-        request.Content = edit ? EditBody(generation) : GenerationBody(generation);
+        request.Content = edit ? EditBody(generation) : GenerationBody(generation, officialEndpoint);
 
         ProtocolKey.Apply(request, connection.BaseAddress, apiKey);
 
@@ -78,7 +70,7 @@ internal sealed class ProtocolImageGenerator(HttpClient client)
 
     #region Request Bodies
 
-    private static JsonContent GenerationBody(ModelImageRequest generation)
+    private static JsonContent GenerationBody(ModelImageRequest generation, bool providerEndpoint)
     {
         var body = new JsonObject
         {
@@ -109,6 +101,11 @@ internal sealed class ProtocolImageGenerator(HttpClient client)
             }
         }
 
+        if (providerEndpoint && generation.TransparentBackground)
+        {
+            body["background"] = "transparent";
+        }
+
         return JsonContent.Create(body);
     }
 
@@ -128,7 +125,7 @@ internal sealed class ProtocolImageGenerator(HttpClient client)
             { new StringContent("png"), "output_format" },
             { picture, "image", "reference.png" },
         };
-        if (string.Equals(generation.Model, "gpt-image-1", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(generation.Model, HighFidelityModel, StringComparison.OrdinalIgnoreCase))
         {
             form.Add(new StringContent("high"), "input_fidelity");
         }

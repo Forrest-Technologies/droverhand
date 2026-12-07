@@ -38,6 +38,225 @@ public sealed class LookPipelineTests
         picture.GetPixel(100, 120).Should().Be(jacket.WithAlpha(255), "the character keeps its pixels and its colour");
     }
 
+    [Theory]
+    [InlineData(1536, 768, 1024, 512)]
+    [InlineData(768, 1536, 512, 1024)]
+    [InlineData(2049, 768, 0, 0)]
+    public void Generated_cutouts_bound_decode_and_processing_dimensions(
+        int width, int height, int outputWidth, int outputHeight)
+    {
+        using var picture = Canvas(width, height, canvas =>
+        {
+            canvas.Clear(magenta);
+            Fill(canvas, new SKRect(width / 4, height / 4, width * 3 / 4, height * 3 / 4), jacket);
+        });
+        using var image = SKImage.FromBitmap(picture);
+        using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+
+        var bytes = encoded.ToArray();
+        var cutout = LookPictures.CutOut(bytes, KeyColour.For("A cheerful robot."));
+
+        if (outputWidth == 0)
+        {
+            cutout.Bytes.Should().BeNull();
+            cutout.Check.Removed.Should().BeFalse();
+            LookPictures.Clean(bytes, int.MaxValue).Bytes.Should().BeNull("fallback cannot bypass the decode cap");
+            return;
+        }
+
+        cutout.Check.Removed.Should().BeTrue();
+        using var cleaned = SKBitmap.Decode(cutout.Bytes!);
+        (cleaned.Width, cleaned.Height).Should().Be((outputWidth, outputHeight));
+        cleaned.GetPixel(0, 0).Alpha.Should().Be(0);
+        cleaned.GetPixel(outputWidth / 2, outputHeight / 2).Should().Be(jacket);
+    }
+
+    [Fact]
+    public void A_near_black_figure_with_the_backdrop_hue_is_preserved()
+    {
+        var nearBlack = new SKColor(8, 3, 8);
+        using var picture = Canvas(120, 120, canvas =>
+        {
+            canvas.Clear(magenta);
+            Fill(canvas, new SKRect(35, 25, 85, 120), nearBlack);
+        });
+
+        var cutout = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        cutout.Removed.Should().BeTrue();
+        picture.GetPixel(0, 0).Alpha.Should().Be(0);
+        picture.GetPixel(35, 60).Should().Be(nearBlack);
+        picture.GetPixel(60, 119).Should().Be(nearBlack);
+    }
+
+    [Fact]
+    public void A_generated_gradient_backdrop_is_removed()
+    {
+        using var picture = Backdrop(180, 180, (x, _) =>
+        {
+            var share = x / 179f;
+            return new SKColor(
+                (byte)(75 + (175 * share)),
+                (byte)(8 + (42 * share)),
+                (byte)(85 + (165 * share)));
+        }, canvas => Fill(canvas, new SKRect(65, 35, 125, 180), jacket));
+
+        var removal = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        removal.Removed.Should().BeTrue();
+        removal.BorderMedian.Should().NotBeNull();
+        removal.BorderShare.Should().BeGreaterThan(0.9);
+        picture.GetPixel(4, 90).Alpha.Should().Be(0);
+        picture.GetPixel(90, 90).Should().Be(jacket.WithAlpha(255));
+    }
+
+    [Fact]
+    public void A_generated_vignette_backdrop_is_removed()
+    {
+        using var picture = Backdrop(180, 180, (x, y) =>
+        {
+            var distance = Math.Sqrt(Math.Pow(x - 89.5, 2) + Math.Pow(y - 89.5, 2)) / 126.6;
+            var value = (byte)(235 - (125 * Math.Min(distance, 1)));
+            return new SKColor(value, (byte)(value / 12), value);
+        }, canvas => Fill(canvas, new SKRect(65, 35, 125, 180), jacket));
+
+        var removal = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        removal.Removed.Should().BeTrue();
+        picture.GetPixel(0, 0).Alpha.Should().Be(0);
+        picture.GetPixel(90, 20).Alpha.Should().Be(0);
+        picture.GetPixel(90, 90).Should().Be(jacket.WithAlpha(255));
+    }
+
+    [Fact]
+    public void A_generated_soft_shadow_and_key_spill_are_removed()
+    {
+        using var picture = Backdrop(180, 180, (_, _) => new SKColor(238, 18, 232), canvas =>
+        {
+            for (var layer = 0; layer < 6; layer++)
+            {
+                using var shadow = new SKPaint
+                {
+                    Color = new SKColor(55, 8, 52, (byte)(30 + (layer * 22))),
+                    IsAntialias = true,
+                };
+                canvas.DrawOval(
+                    new SKRect(42 + (layer * 5), 138 + (layer * 2), 138 - (layer * 5), 172 - (layer * 2)),
+                    shadow);
+            }
+
+            using var figure = new SKPaint { Color = jacket, IsAntialias = true };
+            canvas.DrawCircle(90, 92, 48, figure);
+        });
+
+        var removal = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        removal.Removed.Should().BeTrue();
+        picture.GetPixel(90, 158).Alpha.Should().Be(0, "the shadow is part of the generated backdrop");
+        picture.GetPixel(48, 155).Alpha.Should().Be(0, "the faint outer shadow is removed with its darker centre");
+        picture.GetPixel(90, 92).Should().Be(jacket.WithAlpha(255));
+        var softened = picture.Pixels.Where(colour => colour.Alpha is > 0 and < 255).ToList();
+        softened.Should().NotBeEmpty("the antialiased figure edge stays soft");
+        softened.Should().OnlyContain(colour => colour.Blue > colour.Red, "the key colour is removed from edge pixels");
+    }
+
+    [Fact]
+    public void A_generated_white_figure_keeps_its_soft_edge_and_clears_an_enclosed_backdrop()
+    {
+        var backdrop = new SKColor(238, 18, 232);
+        var halfWhite = new SKColor(247, 137, 244);
+        using var picture = Backdrop(180, 180, (_, _) => backdrop, canvas =>
+        {
+            Fill(canvas, new SKRect(39, 35, 40, 145), halfWhite);
+            Fill(canvas, new SKRect(40, 35, 140, 145), SKColors.White);
+            Fill(canvas, new SKRect(82, 82, 98, 98), backdrop);
+        });
+
+        var removal = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        removal.Removed.Should().BeTrue();
+        picture.GetPixel(90, 90).Alpha.Should().Be(0, "a clean backdrop pocket enclosed by the figure is removed");
+        var edge = picture.GetPixel(39, 90);
+        edge.Alpha.Should().BeInRange(126, 130, "the white edge survives at about half opacity");
+        edge.Red.Should().BeGreaterThanOrEqualTo(250);
+        edge.Green.Should().BeGreaterThanOrEqualTo(250);
+        edge.Blue.Should().BeGreaterThanOrEqualTo(250);
+    }
+
+    [Fact]
+    public void A_generated_backdrop_shifted_from_the_requested_hue_is_removed()
+    {
+        var shifted = new SKColor(105, 18, 225);
+        using var picture = Backdrop(
+            160,
+            160,
+            (x, _) => new SKColor((byte)(95 + (x / 8)), shifted.Green, shifted.Blue),
+            canvas => Fill(canvas, new SKRect(55, 30, 105, 160), jacket));
+
+        BackgroundKey.Distance(shifted, magenta).Should().BeGreaterThan(130, "the former key check rejects it");
+
+        var removal = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        removal.Removed.Should().BeTrue();
+        picture.GetPixel(3, 80).Alpha.Should().Be(0);
+        picture.GetPixel(80, 80).Should().Be(jacket.WithAlpha(255));
+    }
+
+    [Fact]
+    public void A_generated_figure_may_touch_enough_of_the_border_to_break_the_flat_colour_check()
+    {
+        using var picture = Backdrop(
+            180,
+            180,
+            (_, _) => new SKColor(245, 12, 240),
+            canvas => Fill(canvas, new SKRect(0, 0, 72, 180), jacket));
+
+        var removal = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        removal.Removed.Should().BeTrue();
+        removal.BorderShare.Should().BeInRange(0.5, 0.6);
+        picture.GetPixel(0, 90).Should().Be(jacket.WithAlpha(255));
+        picture.GetPixel(150, 90).Alpha.Should().Be(0);
+    }
+
+    [Fact]
+    public void A_generated_picture_with_no_backdrop_is_rejected_without_changing_it()
+    {
+        using var picture = Backdrop(180, 180, (x, y) =>
+        {
+            var hue = ((x * 7) + (y * 11)) % 360;
+            return SKColor.FromHsv(hue, 80, 80);
+        });
+        var before = picture.Pixels;
+
+        var removal = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        removal.Removed.Should().BeFalse();
+        removal.FailedCheck.Should().NotBeNull();
+        removal.BorderMedian.Should().NotBeNull();
+        removal.BorderShare.Should().NotBeNull();
+        picture.Pixels.Should().Equal(before, "a failed cutout returns the original generated picture");
+    }
+
+    [Fact]
+    public void A_generated_picture_with_no_foreground_is_rejected_without_becoming_empty()
+    {
+        using var picture = Backdrop(120, 120, (x, _) =>
+        {
+            var value = (byte)(130 + x);
+            return new SKColor(value, 12, value);
+        });
+        var before = picture.Pixels;
+
+        var removal = BackgroundKey.RemoveGenerated(picture, magenta);
+
+        removal.Removed.Should().BeFalse();
+        removal.FailedCheck.Should().Be("foreground share");
+        picture.Pixels.Should().Equal(
+            before,
+            "a model answer without a figure remains visible as the fallback picture");
+    }
+
     [Fact]
     public void A_picture_with_scenery_keeps_its_background()
     {
@@ -375,6 +594,33 @@ public sealed class LookPipelineTests
         using var canvas = new SKCanvas(bitmap);
         draw(canvas);
         canvas.Flush();
+        return bitmap;
+    }
+
+    private static SKBitmap Backdrop(
+        int width,
+        int height,
+        Func<int, int, SKColor> colour,
+        Action<SKCanvas>? draw = null)
+    {
+        var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var pixels = new SKColor[width * height];
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                pixels[(y * width) + x] = colour(x, y);
+            }
+        }
+
+        bitmap.Pixels = pixels;
+        if (draw is not null)
+        {
+            using var canvas = new SKCanvas(bitmap);
+            draw(canvas);
+            canvas.Flush();
+        }
+
         return bitmap;
     }
 

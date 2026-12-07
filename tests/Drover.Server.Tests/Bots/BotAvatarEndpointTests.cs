@@ -238,17 +238,55 @@ public sealed class BotAvatarEndpointTests(PostgresServer postgres) : ServerTest
     }
 
     [Fact]
-    public async Task A_failed_cutout_explains_how_to_draw_again()
+    public async Task A_picture_without_a_backdrop_is_returned_with_a_note()
     {
+        const string Description = "A made-up robot with a sample paper hat";
         var (client, _, spaceId) = await SeedOwner("failed-cutout");
         var bot = await CreateBot(client, spaceId, withImageModel: true);
+        generator.FullFrame = true;
 
-        var response = await client.Post(
-            $"{Space(spaceId)}/bots/{bot.Id}/look/generate",
-            new GenerateBotLookRequest("a made-up robot", 1) { TransparentBackground = true });
+        var generated = await Read<GeneratedBotLookOptions>(
+            await client.Post(
+                $"{Space(spaceId)}/bots/{bot.Id}/look/generate",
+                new GenerateBotLookRequest(Description, 1) { TransparentBackground = true }));
 
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await response.Content.ReadAsStringAsync(Token)).Should().Contain("choose From description");
+        var option = generated.Options.Single();
+        option.Note.Should().Be("The background could not be removed, so the picture keeps it.");
+        using var picture = SKBitmap.Decode(Convert.FromBase64String(option.Data));
+        picture.Pixels.Should().OnlyContain(pixel => pixel.Alpha == 255);
+        picture.GetPixel(0, 0).Should().Be(SKColors.Red);
+        picture.GetPixel(15, 0).Should().Be(SKColors.Lime);
+        picture.GetPixel(15, 15).Should().Be(SKColors.Blue);
+
+        var warning = Logs.Entries.Should().ContainSingle(entry => entry.Level == LogLevel.Warning
+            && entry.Category.EndsWith(nameof(BotLookGenerationService), StringComparison.Ordinal)
+            && entry.Text.Contains("Bot picture cutout failed", StringComparison.Ordinal)).Which;
+        warning.Text.Should().Contain("failed at border").And.Contain("Border median #")
+            .And.Contain("match share").And.NotContain(Description).And.NotContain(option.Data);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Native_transparency_skips_the_key_and_displays_an_opaque_result(bool returnsAlpha)
+    {
+        var (client, _, spaceId) = await SeedOwner("native-background");
+        var bot = await CreateBot(client, spaceId, withImageModel: true);
+        generator.SupportsTransparency = true;
+        generator.Background = returnsAlpha ? SKColors.Transparent : SKColors.Magenta;
+
+        var generated = await Read<GeneratedBotLookOptions>(
+            await client.Post(
+                $"{Space(spaceId)}/bots/{bot.Id}/look/generate",
+                new GenerateBotLookRequest("a made-up robot", 1) { TransparentBackground = true }));
+
+        generator.NativeTransparencyRequested.Should().BeTrue();
+        generator.Prompt.Should().Contain("Leave the background transparent").And.NotContain("magenta");
+        var option = generated.Options.Single();
+        option.Note.Should().Be(returnsAlpha ? null : "The background could not be removed, so the picture keeps it.");
+        using var picture = SKBitmap.Decode(Convert.FromBase64String(option.Data));
+        picture.GetPixel(0, 0).Alpha.Should().Be(returnsAlpha ? (byte)0 : (byte)255);
+        picture.GetPixel(8, 8).Should().Be(SKColors.Black);
     }
 
     [Fact]
@@ -532,11 +570,19 @@ public sealed class BotAvatarEndpointTests(PostgresServer postgres) : ServerTest
 
         public SKColor Background { get; set; } = SKColors.CornflowerBlue;
 
+        public bool FullFrame { get; set; }
+
+        public bool SupportsTransparency { get; set; }
+
+        public bool NativeTransparencyRequested { get; private set; }
+
         public string? Prompt { get; private set; }
 
         #endregion
 
         #region Interface Implementations
+
+        public bool SupportsTransparentBackground(string model) => SupportsTransparency;
 
         public Task<ModelImageResult> Generate(
             ModelEndpoint connection,
@@ -546,9 +592,25 @@ public sealed class BotAvatarEndpointTests(PostgresServer postgres) : ServerTest
         {
             Calls++;
             Prompt = request.Prompt;
+            NativeTransparencyRequested = request.TransparentBackground;
             using var bitmap = new SKBitmap(16, 16, SKColorType.Bgra8888, SKAlphaType.Premul);
-            bitmap.Erase(Background);
-            bitmap.Erase(SKColors.Black, new SKRectI(4, 4, 12, 12));
+            if (FullFrame)
+            {
+                bitmap.Erase(SKColors.Red);
+                bitmap.Erase(SKColors.Lime, new SKRectI(8, 0, 16, 8));
+                bitmap.Erase(SKColors.Blue, new SKRectI(8, 8, 16, 16));
+                bitmap.Erase(SKColors.White, new SKRectI(0, 8, 8, 16));
+            }
+            else
+            {
+                bitmap.Erase(Background);
+                bitmap.Erase(SKColors.Black, new SKRectI(4, 4, 12, 12));
+                if (NativeTransparencyRequested && Background.Alpha == 255)
+                {
+                    bitmap.SetPixel(2, 2, SKColors.Transparent);
+                }
+            }
+
             using var image = SKImage.FromBitmap(bitmap);
             using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
             return Task.FromResult(
