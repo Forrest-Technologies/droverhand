@@ -167,6 +167,8 @@ const spaceInstructions = {
     defaultStyle: 'Sample default style: keep answers short.',
 };
 const outputStyle = { text: 'Sample style: lead with the answer, then the steps.' };
+// The space's approval level, read by the Approvals page and by the bot editor's Tools section.
+const spaceApprovals = { level: 'purchases', locked: false, available: ['writes', 'purchases', 'never'], inForce: 'purchases' };
 const initiativePlan = Array.from({ length: 45 }, (_, index) => ({
     id: `0196f1a0-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
     list: 'goals',
@@ -653,12 +655,15 @@ const screens = [
         `bot-look-${state}`, `/bots/${botId}?section=look`, 'Sample bot',
     ]),
     ['bot-editor-tools', `/bots/${botId}`, 'Sample bot'],
+    ['bot-editor-approvals', `/bots/${botId}`, 'Sample bot'],
     ['bot-editor-space-adds', `/bots/${botId}`, 'Sample bot'],
     // The member's view first: the owner's view starts the app afresh, so the scenes after it are an owner's again.
     ['instructions-member', '/instructions', 'Instructions'],
     ['instructions', '/instructions', 'Instructions'],
     ['rules-member', '/rules', 'Rules'],
     ['rules', '/rules', 'Rules'],
+    ['approvals-member', '/approvals', 'Approvals'],
+    ['approvals', '/approvals', 'Approvals'],
     ['bot-new', '/bots/new', 'New bot'],
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
     ['conversation', `/talk/${botId}`, 'Sample bot'],
@@ -959,7 +964,7 @@ try {
                 if (address === '/api/session' && current === 'sign-in') { await route.fulfill({ status: 401 }); return; }
                 if (address === '/api/session') {
                     body = (current === 'project-member' || current === 'rule-checks-member' || current === 'instructions-member'
-                        || current === 'rules-member')
+                        || current === 'rules-member' || current === 'approvals-member')
                         ? { ...person, spaces: [{ ...person.spaces[0], role: 'member' }] }
                         : person;
                 }
@@ -977,6 +982,7 @@ try {
                 }
                 // The instructions every bot reads: the space's blocks, read by the bot editor too, and the person's style.
                 else if (address === `/api/spaces/${spaceId}/instructions`) { body = spaceInstructions; }
+                else if (address === `/api/spaces/${spaceId}/approvals` && method === 'GET') { body = spaceApprovals; }
                 else if (address === '/api/account/style' && method === 'GET') { body = outputStyle; }
                 else if (address === '/api/account/style' && method === 'PUT') {
                     await route.fulfill({ status: 204 });
@@ -1683,7 +1689,7 @@ try {
                 // The rules for all bots: one locked, one switched off for one bot.
                 else if (address === `/api/spaces/${spaceId}/rules` && method === 'GET' && current === 'rules') { body = spaceRules; }
                 else if (address.endsWith(`/bots/${botId}/tools`)
-                    && (current === 'bot-editor-tools' || current === 'bot-editor-scroll-tools')) { body = editorTools; }
+                    && (current === 'bot-editor-tools' || current === 'bot-editor-approvals' || current === 'bot-editor-scroll-tools')) { body = editorTools; }
                 else if (address.endsWith(`/bots/${botId}/tools`)
                     || ['/rules', '/schedules'].some(suffix => address.endsWith(suffix))) { body = []; }
                 else if (address.endsWith('/status')) { body = { serverRowsShown: true, rows: [{ area: 'server', name: 'Sample database', state: 'ok', summary: 'Sample: working.', checkedAt: null }, { area: 'space', name: 'Sample model', state: 'problem', summary: 'Sample: not answering.', checkedAt: null }] }; }
@@ -1800,6 +1806,7 @@ try {
                 const target = address;
                 if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
                     || name === 'instructions' || name === 'instructions-member' || name === 'rules' || name === 'rules-member'
+                    || name === 'approvals' || name === 'approvals-member'
                     || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
                     || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
                     || name.startsWith('model-sign-in-') || name === 'bot-editor-model-picker'
@@ -1846,6 +1853,17 @@ try {
                     assert(await serverTools.getByRole('radio', { name: 'Ask', exact: true }).isEnabled());
                     assert(await serverTools.getByRole('radio', { name: 'Allow', exact: true }).isEnabled());
                     await serverTools.scrollIntoViewIfNeeded();
+                }
+                if (name === 'bot-editor-approvals') {
+                    await page.getByRole('button', { name: 'Tools, 1 allowed · 1 ask first', exact: true }).dispatchEvent('click');
+                    const level = page.getByRole('combobox', { name: 'Approvals', exact: true });
+                    await level.waitFor({ state: 'attached', timeout: 10000 });
+                    await page.getByRole('link', { name: 'Change approvals for all bots', exact: true }).waitFor({ state: 'attached' });
+                    await page.getByRole('group', { name: 'Every tool in Built in for Sample bot', exact: true }).scrollIntoViewIfNeeded();
+                    await level.focus();
+                    await page.mouse.move(width / 2, 500);
+                    await page.mouse.wheel(0, 360);
+                    await page.waitForTimeout(400);
                 }
                 if (name === 'bot-look-saved-picture') {
                     assert.equal(await page.getByRole('radio', { name: 'Animated', exact: true }).count(), 0);
@@ -2199,6 +2217,16 @@ try {
                         assert.equal(await page.getByRole('button', { name: 'Remove the rule Sample: ask before anything that writes', exact: true }).count(), 0);
                         const asked = rulesSeen.slice(rulesBefore);
                         assert.ok(!asked.some(line => line.endsWith(`/spaces/${spaceId}/rules`)), `rules: ${asked.join(' | ')}`);
+                    }
+                }
+                if (name === 'approvals' || name === 'approvals-member') {
+                    await page.getByRole('combobox', { name: 'Approvals for all bots', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                    await waitForShown(page, 'A tool set to Ask runs without asking, unless it spends money, such as placing a phone call, or uses the bot\'s computer.');
+                    if (name === 'approvals') {
+                        await page.getByRole('button', { name: 'Save changes', exact: true }).waitFor({ state: 'attached' });
+                    } else {
+                        await waitForShown(page, 'Owners and admins change the approval level. You can read it.');
+                        assert.equal(await page.getByRole('button', { name: 'Save changes', exact: true }).count(), 0);
                     }
                 }
                 if (name === 'bot-editor-space-adds') {
