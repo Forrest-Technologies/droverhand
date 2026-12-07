@@ -624,6 +624,10 @@ const cardConversation = (id, result) => cardFixture.slice(0, 2).map(message => 
     parts: message.parts.filter(part => part.kind === 'text' || part.toolCallId === id)
         .map(part => result && part.kind === 'tool_result' ? { ...part, result } : part),
 }));
+const headerNames = {
+    'conversation-header-short': 'Hammer',
+    'conversation-header-long': 'Hammerhallsamplebots',
+};
 const screens = [
     ['sign-in', '/sign-in', 'Sign in to DroverHand', 'Sign in'],
     ['account', '/setup', 'Set up DroverHand', 'Create your account'],
@@ -667,6 +671,7 @@ const screens = [
     ['bot-new', '/bots/new', 'New bot'],
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
     ['conversation', `/talk/${botId}`, 'Sample bot'],
+    ...Object.entries(headerNames).map(([scene, name]) => [scene, `/talk/${botId}`, name]),
     ['conversation-approval', `/talk/${botId}`, 'Sample bot'],
     ['conversation-picker', `/talk/${botId}`, 'Sample bot'],
     ['conversation-form', `/talk/${botId}`, 'Sample bot'],
@@ -957,6 +962,8 @@ try {
                 const requested = new URL(route.request().url()).pathname;
                 const pagedMessages = method === 'GET' && requested.endsWith('/messages/page');
                 const address = pagedMessages ? requested.slice(0, -'/page'.length) : requested;
+                // The header scenes show the talk screen for the one sample bot under a short or a long name.
+                const headerBot = Object.hasOwn(headerNames, current) ? { ...bot, name: headerNames[current] } : null;
                 let body;
                 if (address.includes('/rules')) {
                     rulesSeen.push(`${method} ${address}`);
@@ -1099,8 +1106,8 @@ try {
                     await route.fulfill({ status: 201, json: bot });
                     return;
                 }
-                else if (address.endsWith('/bots')) { body = current === 'meet-bot-empty' ? [] : current === 'conversation-unusable-tool-request' ? [bot, helperBot] : [bot]; }
-                else if (address.endsWith(`/bots/${botId}`)) { body = bot; }
+                else if (address.endsWith('/bots')) { body = current === 'meet-bot-empty' ? [] : current === 'conversation-unusable-tool-request' ? [bot, helperBot] : headerBot ? [headerBot] : [bot]; }
+                else if (address.endsWith(`/bots/${botId}`)) { body = headerBot ?? bot; }
                 else if (address.endsWith(`/bots/${botId}/initiative`)) { body = initiative; }
                 else if (address.endsWith('/voice/talking-avatar') && method === 'GET') {
                     await avatarSettingsReady;
@@ -1140,6 +1147,9 @@ try {
                     }
                     // The editor reads the model it saved back, so it is clean once saved and leaving it asks nothing.
                     body = { ...botDetail, acceptsBotRequests, ...(current === 'bot-editor-model-picker' ? savedModel : {}) };
+                    if (headerBot) {
+                        body.name = headerBot.name;
+                    }
                     if (current === 'bot-look-saved-picture') {
                         body.avatar = { fileId: lookPictureFileId, sheetFileId, sheet: sampleSheet };
                     }
@@ -1812,6 +1822,7 @@ try {
                     || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
                     || name.startsWith('model-sign-in-') || name === 'bot-editor-model-picker'
                     || name === 'conversation-load-failed'
+                    || Object.hasOwn(headerNames, name)
                     || name === 'conversation-picker' || name === 'conversation-quick-replies'
                     || name === 'conversation-reactions' || name === 'conversation-outreach' || name === 'conversation-card-answer-quote' || name === 'conversation-reply'
                     || name === 'conversation-picker-answered-elsewhere' || name === 'conversation-approval' || name === 'conversation-form'
@@ -1978,6 +1989,9 @@ try {
                     assert.equal(exhaustedPictureRequests, 2, 'A busy picture preview should retry only once.');
                     await shown(page, 'This picture could not be shown.')
                         .waitFor({ state: 'attached', timeout: 10000 });
+                }
+                if (Object.hasOwn(headerNames, name)) {
+                    await checkConversationHeader(page, headerNames[name], width);
                 }
                 if (name === 'conversation-approval') {
                     await page.getByRole('button', { name: 'Approve', exact: true }).first().waitFor({ state: 'attached', timeout: 20000 });
@@ -4708,6 +4722,35 @@ async function checkApprovalKeepsPosition(page, width, theme) {
  * recorded per picture in captures.json beside the pictures, not treated as failures: a live server answers some
  * requests with 401 or 404 on purpose.
  */
+// The conversation's header names the bot (#1473). At every width the More menu holds the way to the side chats;
+// at 360 px their own button stands down so the name keeps its room, and call and video call stay one press away.
+async function checkConversationHeader(page, botName, width) {
+    const heading = page.getByRole('heading', { name: botName, exact: true }).first();
+    await heading.waitFor({ state: 'attached', timeout: 10000 });
+    const sideChats = page.getByRole('button', { name: 'Side chats', exact: true });
+    if (width === 360) {
+        assert.equal(await sideChats.count(), 0,
+            'At 360 px the side chats open from the header menu alone, so the name keeps its room.');
+    } else {
+        await sideChats.waitFor({ state: 'attached', timeout: 10000 });
+    }
+    const menu = page.getByRole('button', { name: `More about ${botName}`, exact: true });
+    await menu.waitFor({ state: 'attached', timeout: 10000 });
+    await menu.dispatchEvent('click');
+    const sideChatsWay = page.getByRole('menuitem', { name: 'Side chats', exact: true });
+    await sideChatsWay.waitFor({ state: 'visible', timeout: 10000 });
+    await page.keyboard.press('Escape');
+    await sideChatsWay.waitFor({ state: 'hidden', timeout: 10000 });
+    const [headingBox, menuBox] = await Promise.all([heading.boundingBox(), menu.boundingBox()]);
+    assert(headingBox && menuBox, 'The name and the menu have boxes in the header.');
+    assert(headingBox.width > 0 && headingBox.height > 0,
+        `The name has visible room at ${width}px: ${JSON.stringify(headingBox)}`);
+    assert(headingBox.x >= 0 && headingBox.x + headingBox.width <= width + 1,
+        `The name stays on the ${width}px screen: ${JSON.stringify(headingBox)}`);
+    assert(headingBox.x + headingBox.width <= menuBox.x + 1,
+        `The name and the menu never overlap: ${JSON.stringify(headingBox)} vs ${JSON.stringify(menuBox)}`);
+}
+
 async function checkPhoneNavLayout(page, width) {
     const nav = page.getByRole('navigation', { name: 'DroverHand', exact: true });
     await nav.waitFor({ state: 'visible', timeout: 5000 });

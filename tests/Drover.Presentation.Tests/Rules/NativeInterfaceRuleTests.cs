@@ -417,6 +417,21 @@ public sealed partial class NativeInterfaceRuleTests
     }
 
     [Fact]
+    public void On_a_phone_the_side_chats_move_to_the_header_menu_so_the_name_keeps_its_room()
+    {
+        var source = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/TalkWorkspace.cs").Text;
+
+        source.Should().Contain("sideChats.Visibility = Shown(!phone);",
+            "the phone header prioritizes the bot name and keeps the call and video buttons");
+        source.Should().Contain("SetRow(paused, phone ? 1 : 0);",
+            "the Paused badge uses its own row on a phone");
+        source.Should().Contain("MinWidth = head.Size + bot.ColumnSpacing + nameMinimum;",
+            "the identity column reserves space for the name beside the avatar");
+        source.Should().Contain("(IconName.SideChats, model.SideChatsLabel, Addresses.SideChats(shown.Id)",
+            "the header's menu holds the side chats on every width, so nothing is lost on a phone");
+    }
+
+    [Fact]
     public void A_card_has_at_most_one_primary_button()
     {
         // The one Primary button of a card is Send answer, declared once in CardCall. Every other mention is that
