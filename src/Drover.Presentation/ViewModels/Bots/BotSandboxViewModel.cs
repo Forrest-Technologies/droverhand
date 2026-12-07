@@ -546,7 +546,7 @@ public sealed partial class BotSandboxViewModel(
         {
             logger.LogInformation(exception, "A command in the sandbox was refused");
             entry.Problem = Failures.IsTimeout(exception)
-                ? "Drover's server did not answer in time, so this command was stopped."
+                ? "DroverHand's server did not answer in time, so this command was stopped."
                 : Failures.Sentence(exception, "Check that the server is running.");
         }
 

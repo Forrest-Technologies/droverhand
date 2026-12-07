@@ -1108,11 +1108,13 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
         Answer(Status("running") with { Desktop = false });
         server.Answer(
             "POST", $"{sandbox}/commands", new SandboxCommandResponse(0, "done", string.Empty, false, false, false));
-        var answer = server.Hold("POST", $"{sandbox}/commands");
+        var arrived = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = server.Hold("POST", $"{sandbox}/commands", arrived: arrived);
         await Open(BotSandboxViewModel.TerminalView);
 
         Page.Command = "sleep 150; echo done";
         var run = Page.RunCommand();
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         requestTime.Advance(TimeSpan.FromSeconds(150));
         answer.SetResult();
         await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -1126,16 +1128,26 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
     public async Task A_command_the_server_never_answers_says_it_was_stopped()
     {
         Answer(Status("running") with { Desktop = false });
-        var answer = server.Hold("POST", $"{sandbox}/commands");
+        var arrived = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = server.Hold("POST", $"{sandbox}/commands", arrived: arrived);
         await Open(BotSandboxViewModel.TerminalView);
 
         Page.Command = "sleep 400";
         var run = Page.RunCommand();
-        requestTime.Advance(TimeSpan.FromSeconds(330));
+        var request = await arrived.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        requestTime.Advance(TimeSpan.FromSeconds(329));
+        request.IsCancellationRequested.Should().BeFalse();
+        run.IsCompleted.Should().BeFalse();
+        Page.Running.Should().BeTrue();
+
+        requestTime.Advance(TimeSpan.FromSeconds(1));
         await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        request.IsCancellationRequested.Should().BeTrue();
+        Page.Running.Should().BeFalse();
 
         Page.Entries.Should().ContainSingle().Which.Problem.Should().Be(
-            "Drover's server did not answer in time, so this command was stopped.");
+            "DroverHand's server did not answer in time, so this command was stopped.");
         answer.SetResult();
         server.Answer(
             "POST", $"{sandbox}/commands", new SandboxCommandResponse(0, "again", string.Empty, false, false, false));

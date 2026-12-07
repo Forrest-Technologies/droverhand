@@ -173,7 +173,8 @@ public sealed partial class DroverApi
 
     /// <summary>Stops everything running in the sandbox. Its files are kept.</summary>
     public Task<BotSandboxStatus> RestartBotSandbox(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>
-        Post<BotSandboxStatus>($"{Space(spaceId)}/bots/{botId}/sandbox/restart", null, cancellationToken);
+        Post<BotSandboxStatus>(
+            $"{Space(spaceId)}/bots/{botId}/sandbox/restart", null, cancellationToken, sandboxPowerLimit);
 
     /// <summary>Replaces the sandbox with a fresh one. Its files are gone.</summary>
     public Task<BotSandboxStatus> RebuildBotSandbox(Guid spaceId, Guid botId, CancellationToken cancellationToken = default) =>

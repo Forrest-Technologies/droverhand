@@ -482,7 +482,7 @@ headers arrive, so the body can take longer. Sandbox requests use these limits.
 | `GetBotSandboxScreen` with `wake: false` | 100 seconds |
 | `SendBotSandboxInput` | 3 minutes |
 | `RebuildBotSandbox` | 4 minutes |
-| `ResumeBotSandbox`, `PauseBotSandbox`, `TurnOffBotSandbox` | 2 minutes |
+| `ResumeBotSandbox`, `PauseBotSandbox`, `RestartBotSandbox`, `TurnOffBotSandbox` | 2 minutes |
 | `GetBotSandbox`, `GetBotSandboxOptions` | 100 seconds |
 
 ## How to add a screen

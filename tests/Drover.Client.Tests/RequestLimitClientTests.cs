@@ -55,6 +55,7 @@ public sealed class RequestLimitClientTests
     [InlineData("rebuild", 240)]
     [InlineData("resume", 120)]
     [InlineData("pause", 120)]
+    [InlineData("restart", 120)]
     [InlineData("turn-off", 120)]
     [InlineData("options", 100)]
     public async Task Each_sandbox_route_has_its_own_limit(string action, int seconds)
@@ -72,6 +73,7 @@ public sealed class RequestLimitClientTests
             "rebuild" => api.RebuildBotSandbox(spaceId, botId, token),
             "resume" => api.ResumeBotSandbox(spaceId, botId, token),
             "pause" => api.PauseBotSandbox(spaceId, botId, token),
+            "restart" => api.RestartBotSandbox(spaceId, botId, token),
             "turn-off" => api.TurnOffBotSandbox(spaceId, botId, token),
             "options" => api.GetBotSandboxOptions(spaceId, botId, token),
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
