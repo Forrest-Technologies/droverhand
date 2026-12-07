@@ -22,8 +22,7 @@ internal sealed partial class ScreenChecks
     private async Task AgentCards()
     {
         await TheBotShowsItsCards();
-        await A_board_draws_two_figures_a_row_at_360();
-        await Board_states_keep_their_rows();
+        await A_board_reflows_its_figures_and_states();
         await A_board_row_link_shows_its_host_and_opens_outside_the_app();
         await A_card_table_sorts_by_keyboard();
         await A_long_table_is_drawn_through_the_list_window();
@@ -37,32 +36,28 @@ internal sealed partial class ScreenChecks
         }
     }
 
-    private async Task Board_states_keep_their_rows()
+    private async Task BoardStatesKeepTheirRows()
     {
-        foreach (var width in requiredWidths)
+        var board = await Shown("CardBoard");
+        var states = await Shown("CardBoardStates") as Panel
+            ?? throw new CheckFailedException("the board state rows are missing");
+        var rows = states.Children.OfType<FrameworkElement>().ToArray();
+        Require(rows.Length == 3, $"the board shows {rows.Length} state rows");
+
+        var bottom = DrawnBounds(states).Top;
+        foreach (var row in rows)
         {
-            await AtWidth(width);
-            var board = await Shown("CardBoard");
-            var states = await Shown("CardBoardStates") as Panel
-                ?? throw new CheckFailedException("the board state rows are missing");
-            var rows = states.Children.OfType<FrameworkElement>().ToArray();
-            Require(rows.Length == 3, $"the board shows {rows.Length} state rows");
-
-            var bottom = DrawnBounds(states).Top;
-            foreach (var row in rows)
-            {
-                var words = Descendants(row).OfType<TextBlock>().Select(DrawnBounds).ToArray();
-                Require(words.Length == 2, "a board state needs its label and status");
-                Require(Math.Abs(words[0].Top - words[1].Top) < 2, "the status needs to line up with its label");
-                Require(words.All(word => word.Top >= bottom - 1), "a board state overlaps the previous row");
-                bottom = words.Max(word => word.Bottom);
-            }
-
-            Require(bottom <= board.ActualHeight, "a board state extends below the board");
-
-            Windows.Foundation.Rect DrawnBounds(FrameworkElement element) =>
-                element.TransformToVisual(board).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
+            var words = Descendants(row).OfType<TextBlock>().Select(DrawnBounds).ToArray();
+            Require(words.Length == 2, "a board state needs its label and status");
+            Require(Math.Abs(words[0].Top - words[1].Top) < 2, "the status needs to line up with its label");
+            Require(words.All(word => word.Top >= bottom - 1), "a board state overlaps the previous row");
+            bottom = words.Max(word => word.Bottom);
         }
+
+        Require(bottom <= board.ActualHeight, "a board state extends below the board");
+
+        Windows.Foundation.Rect DrawnBounds(FrameworkElement element) =>
+            element.TransformToVisual(board).TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
     }
 
     private async Task TheBotShowsItsCards()
@@ -85,7 +80,7 @@ internal sealed partial class ScreenChecks
         await Until("the reply's run to end", () => Find("ComposerStop") is null ? Find("ComposerSend") : null);
     }
 
-    private async Task A_board_draws_two_figures_a_row_at_360()
+    private async Task A_board_reflows_its_figures_and_states()
     {
         var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
 
@@ -104,6 +99,7 @@ internal sealed partial class ScreenChecks
                 places.Take(columns).All(place => Math.Abs(place.Y - places[0].Y) <= 2),
                 $"the first {columns} figures are not on one row at {Width():0} px");
             Require(places[columns].Y > places[0].Y + 1, $"the figure after the first {columns} does not start a new row");
+            await BoardStatesKeepTheirRows();
         }
 
         var figure = figures().First();
