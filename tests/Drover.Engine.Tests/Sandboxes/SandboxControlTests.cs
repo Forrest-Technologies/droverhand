@@ -371,6 +371,123 @@ public sealed class SandboxControlTests(PostgresServer postgres)
     #region Screen And Input
 
     [Fact]
+    public async Task A_burst_of_clicks_extends_the_sandbox_once()
+    {
+        var provider = DesktopProvider();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var world = await ControlWorld(provider, desktop: true, clock: clock);
+        var control = Control(world);
+        await StartDesktop(world, control, provider);
+        clock.Advance(TimeSpan.FromSeconds(11));
+        var before = provider.Named.Count;
+
+        for (var index = 0; index < 10; index++)
+        {
+            var clicked = await control.Input(
+                world.SpaceId, world.UserId, world.BotId, new("click", X: 10, Y: 20), RunWorld.Token);
+            clicked.Refusal.Should().Be(SandboxControlRefusal.None);
+            clock.Advance(TimeSpan.FromMilliseconds(500));
+        }
+
+        (provider.Named.Count - before).Should().Be(11);
+        provider.Commands.Select(command => command.Program).Should().HaveCount(10).And.OnlyContain(
+            program => program == "xdotool");
+    }
+
+    [Fact]
+    public async Task A_click_after_the_display_was_seen_running_does_not_start_it_again()
+    {
+        var provider = DesktopProvider();
+        await using var world = await ControlWorld(provider, desktop: true);
+        var control = Control(world);
+        await StartDesktop(world, control, provider);
+        var before = provider.Named.Count;
+
+        var clicked = await control.Input(
+            world.SpaceId, world.UserId, world.BotId, new("click", X: 10, Y: 20), RunWorld.Token);
+        clicked.Refusal.Should().Be(SandboxControlRefusal.None);
+        (provider.Named.Count - before).Should().Be(1);
+        provider.Commands.Select(command => command.Program).Should().Equal("xdotool");
+        provider.Commands.Clear();
+
+        before = provider.Named.Count;
+        var screenshot = await control.Screen(world.SpaceId, world.UserId, world.BotId, wake: false, RunWorld.Token);
+
+        screenshot.Value!.Png.Should().Equal(png);
+        (provider.Named.Count - before).Should().Be(3);
+        provider.Commands.Select(command => command.Program).Should().Equal("scrot", "rm");
+    }
+
+    [Fact]
+    public async Task A_sandbox_that_paused_inside_the_memo_is_resumed_and_the_action_done_once()
+    {
+        var provider = DesktopProvider();
+        await using var world = await ControlWorld(provider, desktop: true);
+        var control = Control(world);
+        await StartDesktop(world, control, provider);
+        provider.PauseAll();
+        var before = provider.Named.Count;
+        var resumedAfterRefusal = false;
+        provider.BeforeResume = (_, _) =>
+        {
+            resumedAfterRefusal = provider.Named.Count == before + 1;
+            return Task.CompletedTask;
+        };
+
+        var clicked = await control.Input(
+            world.SpaceId, world.UserId, world.BotId, new("click", X: 10, Y: 20), RunWorld.Token);
+
+        clicked.Refusal.Should().Be(SandboxControlRefusal.None);
+        resumedAfterRefusal.Should().BeTrue();
+        provider.Commands.Select(command => command.Program).Should().Equal("/bin/bash", "xdotool");
+        provider.Only().State.Should().Be(ProviderSandboxState.Running);
+        (await Actions(world)).Should().Equal("sandbox.input");
+    }
+
+    [Fact]
+    public async Task Pausing_forgets_the_display()
+    {
+        var provider = DesktopProvider();
+        await using var world = await ControlWorld(provider, desktop: true);
+        var control = Control(world);
+        await StartDesktop(world, control, provider);
+
+        (await control.Pause(world.SpaceId, world.UserId, world.BotId, RunWorld.Token)).Refusal
+            .Should().Be(SandboxControlRefusal.None);
+        var clicked = await control.Input(
+            world.SpaceId, world.UserId, world.BotId, new("click", X: 10, Y: 20), RunWorld.Token);
+
+        clicked.Refusal.Should().Be(SandboxControlRefusal.None);
+        provider.Commands.Select(command => command.Program).Should().Equal("/bin/bash", "xdotool");
+    }
+
+    [Fact]
+    public async Task A_failed_active_window_read_forgets_the_display()
+    {
+        var provider = DesktopProvider();
+        var desktop = provider.Behaviour;
+        provider.Behaviour = (command, token, cancellationToken) => command.Arguments is ["getactivewindow"]
+            ? FailAfterStarting()
+            : desktop(command, token, cancellationToken);
+        await using var world = await ControlWorld(provider, desktop: true);
+        var control = Control(world);
+        await StartDesktop(world, control, provider);
+        var broker = world.Hosts[^1].Services.GetRequiredService<SandboxBroker>();
+        var call = BotCall(world) with { Arguments = JsonElement.Parse("""{"label":"Sign in","x":10,"y":20}""") };
+
+        await FluentActions.Awaiting(() => broker.DescribeSecret(call, RunWorld.Token))
+            .Should().ThrowAsync<BuiltinToolException>();
+        provider.Commands.Select(command => command.Program).Should().Equal("xdotool");
+        provider.Commands.Clear();
+
+        var clicked = await control.Input(
+            world.SpaceId, world.UserId, world.BotId, new("click", X: 10, Y: 20), RunWorld.Token);
+
+        clicked.Refusal.Should().Be(SandboxControlRefusal.None);
+        provider.Commands.Select(command => command.Program).Should().Equal("/bin/bash", "xdotool");
+    }
+
+    [Fact]
     public async Task The_screen_starts_the_display_takes_a_screenshot_and_removes_its_file_as_a_bots_does()
     {
         var provider = DesktopProvider();
@@ -2058,6 +2175,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
         await using var world = await ControlWorld(provider, desktop: true, clock: clock);
         made = world;
         admin = await world.AddMember(MembershipRole.Admin);
+        await IdleForAMinute(world);
         var control = Control(world);
         await StartDesktop(world, control, provider);
         await control.Input(world.SpaceId, world.UserId, world.BotId, new("down", X: 5, Y: 6), RunWorld.Token);

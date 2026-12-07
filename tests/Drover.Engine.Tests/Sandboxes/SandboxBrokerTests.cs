@@ -10,6 +10,75 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
     #region Creating And Reusing
 
     [Fact]
+    public async Task A_warm_command_uses_only_one_provider_call_and_keeps_the_recorded_deadline()
+    {
+        var provider = new FakeSandboxProvider();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var world = await SandboxWorld(
+            provider, alsoServices: services => services.AddSingleton<TimeProvider>(clock));
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        var call = Call(world, world.BotId);
+        await broker.Run(call, null, "echo first", null, null, RunWorld.Token);
+        var before = provider.Named.Count;
+        var deadline = await world.Read(db => db.Sandboxes.Select(row => row.ExpiresAt).SingleAsync(RunWorld.Token));
+        clock.Advance(TimeSpan.FromSeconds(3));
+
+        var result = await broker.Run(call, null, "echo second", null, null, RunWorld.Token);
+
+        result.ExitCode.Should().Be(0);
+        (provider.Named.Count - before).Should().Be(1);
+        (await world.Read(db => db.Sandboxes.Select(row => row.ExpiresAt).SingleAsync(RunWorld.Token)))
+            .Should().Be(deadline);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_command_without_a_proven_preflight_refusal_is_never_repeated(bool sawStart)
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        var call = Call(world, world.BotId);
+        await broker.Run(call, null, "echo warm", null, null, RunWorld.Token);
+        provider.Commands.Clear();
+        provider.Behaviour = (_, _, _) => PauseWithoutPreflight(sawStart);
+
+        await FluentActions.Awaiting(() => broker.Run(call, null, "echo once", null, null, RunWorld.Token))
+            .Should().ThrowAsync<BuiltinToolException>();
+
+        provider.Commands.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_retry_after_skipping_resume_keeps_a_persons_pause()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        var call = Call(world, world.BotId);
+        await broker.Run(call, null, "true", null, null, RunWorld.Token);
+        var resumes = 0;
+        provider.BeforeResume = (_, _) =>
+        {
+            resumes++;
+            return Task.CompletedTask;
+        };
+        provider.Behaviour = (_, _, _) => PauseDuringStart(async () =>
+            (await broker.Pause(Person(world), RunWorld.Token)).Should().BeTrue());
+
+        var refused = await FluentActions.Awaiting(() => broker.Run(call, null, "true", null, null, RunWorld.Token))
+            .Should().ThrowAsync<BuiltinToolException>();
+
+        refused.Which.Message.Should().StartWith("A person paused this sandbox");
+        resumes.Should().Be(0);
+        provider.Only().State.Should().Be(ProviderSandboxState.Paused);
+    }
+
+    [Fact]
     public async Task A_first_command_creates_one_sandbox_stores_its_token_in_the_vault_and_streams_its_output()
     {
         var provider = new FakeSandboxProvider();
@@ -1012,10 +1081,13 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
     public async Task An_open_call_in_flight_when_the_bot_is_restricted_applies_the_restriction()
     {
         var provider = new FakeSandboxProvider();
-        await using var world = await SandboxWorld(provider);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var world = await SandboxWorld(
+            provider, alsoServices: services => services.AddSingleton<TimeProvider>(clock));
         await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Open);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
         await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        clock.Advance(TimeSpan.FromSeconds(11));
         // The person restricts the bot to off after this call read the settings but before it applies the rules.
         provider.BeforeResume = async (_, _) =>
         {
@@ -1914,6 +1986,29 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
     #endregion
 
     #region Sandbox Fixtures
+
+    private static async IAsyncEnumerable<CommandOutput> PauseWithoutPreflight(bool sawStart)
+    {
+        await Task.Yield();
+        if (sawStart)
+        {
+            yield return new CommandStarted(1);
+        }
+
+        throw new SandboxProviderException(SandboxFailure.NotRunning, "The sandbox paused.");
+    }
+
+    private static async IAsyncEnumerable<CommandOutput> PauseDuringStart(Func<Task> pause)
+    {
+        await pause();
+        yield return RefuseBeforeStart();
+    }
+
+    private static CommandOutput RefuseBeforeStart() =>
+        throw new SandboxProviderException(SandboxFailure.NotRunning, "The sandbox paused.")
+        {
+            OperationNotStarted = true,
+        };
 
     private static async IAsyncEnumerable<CommandOutput> CountingThenPrinting(
         RunWorld world,

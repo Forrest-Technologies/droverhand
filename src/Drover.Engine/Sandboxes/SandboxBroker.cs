@@ -75,6 +75,12 @@ public sealed class SandboxBroker(
 
     private static readonly TimeSpan defaultIdle = TimeSpan.FromMinutes(15);
 
+    private static readonly TimeSpan extensionWindow = TimeSpan.FromSeconds(10);
+
+    private readonly SandboxMemo<Extension> extensions = new(time, extensionWindow);
+
+    private readonly SandboxMemo<bool> displays = new(time, TimeSpan.FromSeconds(30));
+
     private const string HeldSentence =
         "A person has this sandbox's screen right now, because a bot that shares it asked them to take it over. Nothing was done in the sandbox. Try again once they hand it back; an owner or admin can see who holds it, and stop that run, on the bot's sandbox page.";
 
@@ -196,10 +202,25 @@ public sealed class SandboxBroker(
         string? workingDirectory,
         TimeSpan? timeout,
         Func<ToolOutputChunk, Task> output,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<IServiceProvider, Task>? authorizeRetry = null)
     {
         var limit = CommandLimit(timeout);
-        var lease = await Acquire(caller, environment, limit + commandMargin, screen: false, cancellationToken);
+        return await UseReady<SandboxCommandResult?>(
+            caller, environment, limit + commandMargin, screen: false, create: true,
+            async lease => await RunCommandOnLease(caller, lease, command, workingDirectory, limit, output, cancellationToken),
+            absent: null, cancellationToken, authorizeRetry: authorizeRetry) ?? throw MadeSandboxMissing();
+    }
+
+    private async Task<SandboxCommandResult> RunCommandOnLease(
+        SandboxCaller caller,
+        SandboxLease lease,
+        string command,
+        string? workingDirectory,
+        TimeSpan limit,
+        Func<ToolOutputChunk, Task> output,
+        CancellationToken cancellationToken)
+    {
         CommandTranscript? transcript = null;
         var finished = false;
         int? exitCode = null;
@@ -229,10 +250,12 @@ public sealed class SandboxBroker(
 
             await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
             {
+                var seenOutput = false;
                 try
                 {
                     await foreach (var piece in provider.Run(lease.Handle, request, cancellationToken))
                     {
+                        seenOutput = true;
                         exitCode = await transcript.Take(piece) ?? exitCode;
                     }
                 }
@@ -243,6 +266,7 @@ public sealed class SandboxBroker(
                 }
                 catch (SandboxProviderException failure)
                 {
+                    RefuseOrRetry(lease, failure, retry: !seenOutput);
                     throw await PausedUnder(caller, lease.SandboxId)
                         ? new BuiltinToolException(CutOffByPauseSentence)
                         : Refusal(failure);
@@ -442,7 +466,11 @@ public sealed class SandboxBroker(
     /// A screenshot of the bot's sandbox screen. A passive refresh only uses a running sandbox and leaves its idle
     /// deadline and state alone.
     /// </summary>
-    public async Task<SandboxScreenshot> Screenshot(SandboxCaller caller, bool wake, CancellationToken cancellationToken)
+    public async Task<SandboxScreenshot> Screenshot(
+        SandboxCaller caller,
+        bool wake,
+        CancellationToken cancellationToken,
+        Func<IServiceProvider, Task>? authorizeRetry = null)
     {
         if (!wake)
         {
@@ -450,10 +478,15 @@ public sealed class SandboxBroker(
             return await TakeScreenshot(caller, running, cancellationToken);
         }
 
-        var lease = await AcquireScreen(caller, create: true, cancellationToken) ?? throw MadeSandboxMissing();
-        var shot = await Using(caller, lease, () => TakeScreenshot(caller, lease, cancellationToken));
-        await TaintIfRead(caller, readsSandbox: true, lease);
-        return shot;
+        return await UseReady<SandboxScreenshot?>(
+            caller, null, desktopMargin, screen: true, create: true,
+            async lease =>
+            {
+                var shot = await Using(caller, lease, () => TakeScreenshot(caller, lease, cancellationToken));
+                await TaintIfRead(caller, readsSandbox: true, lease);
+                return shot;
+            },
+            absent: null, cancellationToken, authorizeRetry: authorizeRetry) ?? throw MadeSandboxMissing();
     }
 
     /// <summary>
@@ -463,11 +496,20 @@ public sealed class SandboxBroker(
     /// </summary>
     private async Task<SandboxScreenshot> TakeScreenshot(SandboxCaller caller, SandboxLease lease, CancellationToken cancellationToken)
     {
-        var png = !caller.OfARun
-            ? await Capture(lease, cancellationToken)
-            : await CaptureForBot(caller, lease, cancellationToken);
-        var (width, height) = DesktopCommands.ReadPngSize(png) ?? throw new BuiltinToolException("The screenshot did not come out as a PNG image.");
-        return new SandboxScreenshot(png, width, height, lease.NewSandbox);
+        try
+        {
+            var png = !caller.OfARun
+                ? await Capture(lease, cancellationToken)
+                : await CaptureForBot(caller, lease, cancellationToken);
+            var (width, height) = DesktopCommands.ReadPngSize(png)
+                ?? throw new BuiltinToolException("The screenshot did not come out as a PNG image.");
+            return new SandboxScreenshot(png, width, height, lease.NewSandbox);
+        }
+        catch (Exception)
+        {
+            displays.Forget(lease.Handle.SpaceId, lease.SandboxId);
+            throw;
+        }
     }
 
     public async Task<IReadOnlyList<ToolApprovalDetail>> DescribeSecret(
@@ -553,7 +595,7 @@ public sealed class SandboxBroker(
     {
         var path = $"/tmp/drover-screen-{Guid.NewGuid():N}.png";
         var maxBytes = deployment.Value.Rules.MaxSandboxFileBytes;
-        await RunOnScreen(lease, DesktopCommands.Screenshot(path), "take the screenshot", cancellationToken);
+        await RunOnScreen(lease, DesktopCommands.Screenshot(path), "take the screenshot", cancellationToken, retry: true);
 
         try
         {
@@ -601,29 +643,27 @@ public sealed class SandboxBroker(
     /// One action on the screen for a bot. Null when <paramref name="create"/> is false and there is no sandbox yet;
     /// otherwise whether the sandbox is a new one.
     /// </summary>
-    public async Task<bool?> Act(
+    public Task<bool?> Act(
         SandboxCaller caller,
         CommandRequest action,
         string doing,
         bool create,
-        CancellationToken cancellationToken)
-    {
-        if (await AcquireScreen(caller, create, cancellationToken) is not { } lease)
-        {
-            return null;
-        }
-
-        await Using(caller, lease, async () =>
-        {
-            await AuthorizeLiveWrite(caller, cancellationToken);
-            await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+        CancellationToken cancellationToken) =>
+        UseReady<bool?>(
+            caller, null, desktopMargin, screen: true, create,
+            async lease =>
             {
-                await RunOnScreen(lease, action, doing, cancellationToken);
-            }
-        });
-
-        return lease.NewSandbox;
-    }
+                await Using(caller, lease, async () =>
+                {
+                    await AuthorizeLiveWrite(caller, cancellationToken);
+                    await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+                    {
+                        await RunOnScreen(lease, action, doing, cancellationToken, retry: true);
+                    }
+                });
+                return lease.NewSandbox;
+            },
+            absent: null, cancellationToken);
 
     /// <summary>
     /// One action of a person on the bot's screen, never making a sandbox. Null when the bot has no sandbox yet. The
@@ -639,16 +679,30 @@ public sealed class SandboxBroker(
         CommandRequest action,
         string doing,
         Func<ScreenUse, Task> around,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<IServiceProvider, Task>? authorizeRetry = null)
     {
         if (await Locate(caller, null, create: false, cancellationToken) is not { } target)
         {
             return null;
         }
 
-        var sandboxId = target.Row.Id;
-        var lease = await AcquireScreen(caller, create: false, cancellationToken, only: sandboxId)
+        return await UseReady<bool?>(
+            caller, null, desktopMargin, screen: true, create: false,
+            lease => RunPersonInput(caller, lease, action, doing, around, cancellationToken),
+            absent: null, cancellationToken, only: target.Row.Id, authorizeRetry)
             ?? throw new BuiltinToolException(MovedSentence);
+    }
+
+    private async Task<bool?> RunPersonInput(
+        SandboxCaller caller,
+        SandboxLease lease,
+        CommandRequest action,
+        string doing,
+        Func<ScreenUse, Task> around,
+        CancellationToken cancellationToken)
+    {
+        var sandboxId = lease.SandboxId;
         LeaseHeld?.Invoke();
 
         await using (await HoldCommands(caller, sandboxId, cancellationToken))
@@ -659,7 +713,7 @@ public sealed class SandboxBroker(
                 async () =>
                 {
                     await AuthorizeLiveWrite(caller, cancellationToken);
-                    await RunOnScreen(lease, action, doing, cancellationToken);
+                    await RunOnScreen(lease, action, doing, cancellationToken, retry: true);
                     await Finish(caller, lease, readsSandbox: false, cancellationToken, holdsCommandLock: true);
                 },
                 (buttons, _) => LetGo(lease, buttons)));
@@ -976,32 +1030,52 @@ public sealed class SandboxBroker(
 
     private async Task EnsureDisplay(SandboxLease lease, CancellationToken cancellationToken)
     {
-        if (await RunQuietly(lease, DesktopCommands.StartDisplay(), cancellationToken) is not 0 and var exitCode)
+        var spaceId = lease.Handle.SpaceId;
+        if (displays.Find(spaceId, lease.SandboxId) is true)
+        {
+            return;
+        }
+
+        if (await RunQuietly(lease, DesktopCommands.StartDisplay(), cancellationToken, retry: true) is not 0 and var exitCode)
         {
             // 3: the display never answered. 4: no desktop session came up. -1: the start ran out of time.
             logger.LogWarning("The screen of sandbox {SandboxId} did not start: its start script ended with {ExitCode}", lease.SandboxId, exitCode);
             throw new BuiltinToolException(
                 "The sandbox's screen did not start. Try again in a moment; if it keeps failing, rebuild the sandbox to get a new one.");
         }
+
+        displays.Remember(spaceId, lease.SandboxId, true, time.GetTimestamp());
     }
 
-    private async Task RunOnScreen(SandboxLease lease, CommandRequest command, string doing, CancellationToken cancellationToken)
+    private async Task RunOnScreen(
+        SandboxLease lease, CommandRequest command, string doing, CancellationToken cancellationToken, bool retry = false)
     {
-        if (await RunQuietly(lease, command, cancellationToken) is not 0)
+        try
         {
-            throw new BuiltinToolException($"The sandbox could not {doing}.");
+            if (await RunQuietly(lease, command, cancellationToken, retry) is not 0)
+            {
+                throw new BuiltinToolException($"The sandbox could not {doing}.");
+            }
+        }
+        catch (Exception)
+        {
+            displays.Forget(lease.Handle.SpaceId, lease.SandboxId);
+            throw;
         }
     }
 
     /// <summary>Runs a command and returns its exit code, or -1 when it ran out of time. Its output is never read.</summary>
-    private async Task<int> RunQuietly(SandboxLease lease, CommandRequest command, CancellationToken cancellationToken)
+    private async Task<int> RunQuietly(
+        SandboxLease lease, CommandRequest command, CancellationToken cancellationToken, bool retry = false)
     {
-        var exitCode = 0;
+        var exitCode = -1;
+        var seenOutput = false;
 
         try
         {
             await foreach (var output in provider.Run(lease.Handle, command, cancellationToken))
             {
+                seenOutput = true;
                 if (output is CommandExited exited)
                 {
                     exitCode = exited.ExitCode;
@@ -1015,10 +1089,23 @@ public sealed class SandboxBroker(
         }
         catch (SandboxProviderException failure)
         {
+            RefuseOrRetry(lease, failure, retry && !seenOutput);
             throw Refusal(failure);
         }
 
         return exitCode;
+    }
+
+    private void RefuseOrRetry(SandboxLease lease, SandboxProviderException failure, bool retry)
+    {
+        if (failure.Failure is SandboxFailure.NotRunning or SandboxFailure.NotFound)
+        {
+            ForgetMemos(lease.Handle.SpaceId, lease.SandboxId);
+            if (retry && lease.ReusedExtension && failure.OperationNotStarted)
+            {
+                throw new RetryBeforeStartException(failure.Failure);
+            }
+        }
     }
 
     private async Task<string> ReadOnScreen(
@@ -1029,6 +1116,7 @@ public sealed class SandboxBroker(
     {
         var exitCode = 0;
         using var text = new MemoryStream();
+        var completed = false;
 
         try
         {
@@ -1050,6 +1138,14 @@ public sealed class SandboxBroker(
                         break;
                 }
             }
+
+            if (exitCode != 0)
+            {
+                throw new BuiltinToolException($"The sandbox could not {doing}.");
+            }
+
+            completed = true;
+            return Encoding.UTF8.GetString(text.ToArray()).Replace("\0", string.Empty, StringComparison.Ordinal);
         }
         catch (SandboxProviderException failure) when (failure.Failure is SandboxFailure.TimedOut)
         {
@@ -1057,15 +1153,16 @@ public sealed class SandboxBroker(
         }
         catch (SandboxProviderException failure)
         {
+            RefuseOrRetry(lease, failure, retry: false);
             throw Refusal(failure);
         }
-
-        if (exitCode != 0)
+        finally
         {
-            throw new BuiltinToolException($"The sandbox could not {doing}.");
+            if (!completed)
+            {
+                displays.Forget(lease.Handle.SpaceId, lease.SandboxId);
+            }
         }
-
-        return Encoding.UTF8.GetString(text.ToArray()).Replace("\0", string.Empty, StringComparison.Ordinal);
     }
 
     private static string ClipWindowTitle(string title)
@@ -1088,10 +1185,14 @@ public sealed class SandboxBroker(
     {
         try
         {
-            await RunQuietly(lease, DesktopCommands.Remove(path), CancellationToken.None);
+            if (await RunQuietly(lease, DesktopCommands.Remove(path), CancellationToken.None) != 0)
+            {
+                displays.Forget(lease.Handle.SpaceId, lease.SandboxId);
+            }
         }
         catch (BuiltinToolException)
         {
+            displays.Forget(lease.Handle.SpaceId, lease.SandboxId);
             logger.LogInformation("A screenshot file in sandbox {SandboxId} was not removed", lease.SandboxId);
         }
     }
@@ -1104,8 +1205,13 @@ public sealed class SandboxBroker(
     /// Runs a person's command in the bot's own sandbox, made on first use, and returns what it printed. Nothing
     /// streams anywhere: the person sees the result. The output is scrubbed of the access token like a bot's.
     /// </summary>
-    public Task<SandboxCommandResult> Run(SandboxCaller person, string command, TimeSpan limit, CancellationToken cancellationToken) =>
-        RunCommand(person, null, command, null, limit, _ => Task.CompletedTask, cancellationToken);
+    public Task<SandboxCommandResult> Run(
+        SandboxCaller person,
+        string command,
+        TimeSpan limit,
+        CancellationToken cancellationToken,
+        Func<IServiceProvider, Task>? authorizeRetry = null) =>
+        RunCommand(person, null, command, null, limit, _ => Task.CompletedTask, cancellationToken, authorizeRetry);
 
     /// <summary>
     /// Pauses the bot's sandbox, keeping its files, and holds it paused: no bot's work uses it until a person does
@@ -1166,6 +1272,7 @@ public sealed class SandboxBroker(
             return false;
         }
 
+        ForgetMemos(target.SpaceId, target.Row.Id);
         try
         {
             await provider.Pause(new SandboxHandle(target.Row.ProviderSandboxId, target.SpaceId, target.Owner.Id, token), cancellationToken);
@@ -1362,6 +1469,7 @@ public sealed class SandboxBroker(
 
         logger.LogInformation(
             "Sandbox {SandboxId} of bot {BotId} was replaced by sandbox {ReplacementId}", target.Row.Id, owner.Id, replacementId);
+        ForgetMemos(target.SpaceId, target.Row.Id);
         await DestroyReplaced(person.Tenant, target);
     }
 
@@ -1551,6 +1659,52 @@ public sealed class SandboxBroker(
         CancellationToken cancellationToken) =>
         await Prepare(caller, environment, keepAtLeast, screen, create: true, cancellationToken) ?? throw MadeSandboxMissing();
 
+    private async Task<T> UseReady<T>(
+        SandboxCaller caller,
+        string? environment,
+        TimeSpan? keepAtLeast,
+        bool screen,
+        bool create,
+        Func<SandboxLease, Task<T>> work,
+        T absent,
+        CancellationToken cancellationToken,
+        Guid? only = null,
+        Func<IServiceProvider, Task>? authorizeRetry = null)
+    {
+        if (await Prepare(
+                caller, environment, keepAtLeast, screen, create, cancellationToken, only, reuseExtension: true)
+            is not { } lease)
+        {
+            return absent;
+        }
+
+        try
+        {
+            return await Work(lease);
+        }
+        catch (RetryBeforeStartException refusal)
+        {
+            // The command and screen gates have unwound. Recheck access to the original sandbox before waking it.
+            var retry = await Prepare(
+                caller with { ClearsPause = false }, environment, keepAtLeast, screen, create: false,
+                cancellationToken, only: lease.SandboxId, authorize: authorizeRetry,
+                replaceMissing: create && only is null && refusal.Failure is SandboxFailure.NotFound)
+                ?? throw new BuiltinToolException(MovedSentence);
+
+            return await Work(retry);
+        }
+
+        async Task<T> Work(SandboxLease ready)
+        {
+            if (screen)
+            {
+                await EnsureDisplay(ready, cancellationToken);
+            }
+
+            return await work(ready);
+        }
+    }
+
     /// <summary>
     /// As <see cref="Acquire"/>, but when <paramref name="create"/> is false and the owner has no live sandbox, null,
     /// and nothing is made. With <paramref name="only"/>, the live sandbox must be that one, or nothing is done (an
@@ -1564,7 +1718,9 @@ public sealed class SandboxBroker(
         bool create,
         CancellationToken cancellationToken,
         Guid? only = null,
-        Func<IServiceProvider, Task>? authorize = null)
+        Func<IServiceProvider, Task>? authorize = null,
+        bool reuseExtension = false,
+        bool replaceMissing = false)
     {
         if (await Locate(caller, environment, create, cancellationToken, authorize: authorize) is not { } target)
         {
@@ -1577,9 +1733,10 @@ public sealed class SandboxBroker(
             target,
             keepAtLeast,
             screen,
-            bound: only is not null,
+            bound: only is not null && !replaceMissing,
             cancellationToken,
-            environment);
+            environment,
+            reuseExtension);
     }
 
     /// <summary>
@@ -1593,7 +1750,8 @@ public sealed class SandboxBroker(
         bool screen,
         bool bound,
         CancellationToken cancellationToken,
-        string? environment = null)
+        string? environment = null,
+        bool reuseExtension = false)
     {
         if (screen && !DesktopFor(target.Owner))
         {
@@ -1606,6 +1764,18 @@ public sealed class SandboxBroker(
         // A sandbox another provider made was replaced while it was located: its files are gone too.
         var newSandbox = target.Replaced;
         var resumedAt = time.GetUtcNow();
+        var resumeStarted = time.GetTimestamp();
+
+        if (reuseExtension && keepFor == idle
+            && ReuseExtension(target, keepFor, keepAtLeast, resumedAt) is { } extended)
+        {
+            var appliedBefore = await ApplyNetwork(
+                caller, target.Row.Id, extended.Handle, resumedAt: null, keepFor: null, resumedPaused: false,
+                cancellationToken);
+            return new SandboxLease(
+                target.Row.Id, extended.Handle, appliedBefore, idle, keepFor, newSandbox, extended.Deadline,
+                ReusedExtension: true);
+        }
 
         if (await ResumeKept(caller, target, keepFor, resumedAt, cancellationToken) is not { } handle)
         {
@@ -1620,6 +1790,7 @@ public sealed class SandboxBroker(
             idle = IdleFor(target.Owner);
             keepFor = KeepFor(keepAtLeast, idle);
             resumedAt = time.GetUtcNow();
+            resumeStarted = time.GetTimestamp();
             handle = await ResumeKept(caller, target, keepFor, resumedAt, cancellationToken)
                 ?? throw new BuiltinToolException("The sandbox provider lost the sandbox again right after it was made. Try again later.");
             newSandbox = true;
@@ -1635,6 +1806,11 @@ public sealed class SandboxBroker(
 
         NetworkPolicy applied;
         var keptUntil = resumedAt + keepFor;
+        var resumedPaused = handle.WasPaused || target.Row.State is SandboxState.Paused;
+        if (resumedPaused)
+        {
+            ForgetMemos(target.SpaceId, target.Row.Id);
+        }
 
         try
         {
@@ -1644,7 +1820,7 @@ public sealed class SandboxBroker(
                 handle,
                 resumedAt,
                 keepFor,
-                resumedPaused: target.Row.State is SandboxState.Paused,
+                resumedPaused,
                 cancellationToken);
         }
         catch (Exception) when (keepFor > idle)
@@ -1654,7 +1830,34 @@ public sealed class SandboxBroker(
             throw;
         }
 
+        if (keepFor == idle)
+        {
+            extensions.Remember(
+                target.SpaceId, target.Row.Id, new Extension(handle.ProviderSandboxId, keepFor, keptUntil), resumeStarted);
+        }
+
         return new SandboxLease(target.Row.Id, handle, applied, idle, keepFor, newSandbox, keptUntil);
+    }
+
+    private (SandboxHandle Handle, DateTimeOffset Deadline)? ReuseExtension(
+        SandboxTarget target, TimeSpan keepFor, TimeSpan? keepAtLeast, DateTimeOffset now)
+    {
+        if (target is not
+            { Token: { } token, Row: { State: SandboxState.Running, PausedByPersonAt: null, ExpiresAt: { } expires } }
+            || !Covers(target.Row, NetworkFor(target.Owner).Normalized(), now)
+            || extensions.Find(target.SpaceId, target.Row.Id) is not { } extension
+            || extension.ProviderSandboxId != target.Row.ProviderSandboxId || extension.KeptFor < keepFor)
+        {
+            return null;
+        }
+
+        var deadline = expires < extension.Deadline ? expires : extension.Deadline;
+        if (deadline < now + keepFor - extensionWindow || deadline < now + keepAtLeast.GetValueOrDefault())
+        {
+            return null;
+        }
+
+        return (new SandboxHandle(target.Row.ProviderSandboxId, target.SpaceId, target.Owner.Id, token), deadline);
     }
 
     /// <summary>
@@ -2062,8 +2265,10 @@ public sealed class SandboxBroker(
     /// Marks a sandbox the provider no longer has as destroyed and forgets its token. False when it was already
     /// destroyed, or is not there.
     /// </summary>
-    private async Task<bool> Retire(RunTenant tenant, Guid sandboxId, CancellationToken cancellationToken) =>
-        await tenant.Transact(
+    private async Task<bool> Retire(RunTenant tenant, Guid sandboxId, CancellationToken cancellationToken)
+    {
+        ForgetMemos(tenant.SpaceId, sandboxId);
+        return await tenant.Transact(
             async services =>
             {
                 if (await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(sandboxId, cancellationToken) is not { } row)
@@ -2082,6 +2287,13 @@ public sealed class SandboxBroker(
                 return changed;
             },
             cancellationToken);
+    }
+
+    private void ForgetMemos(Guid spaceId, Guid sandboxId)
+    {
+        extensions.Forget(spaceId, sandboxId);
+        displays.Forget(spaceId, sandboxId);
+    }
 
     /// <summary>
     /// Marks a sandbox another provider made as destroyed and forgets its token, without asking any provider, and
@@ -2170,7 +2382,7 @@ public sealed class SandboxBroker(
         BeforeNetworkApply?.Invoke();
         var (current, wanted) = await ReadNetworkState(caller, sandboxId, cancellationToken);
 
-        if (wanted is not null && Covers(current, wanted, time.GetUtcNow())
+        if (!resumedPaused && wanted is not null && Covers(current, wanted, time.GetUtcNow())
             && (caller.ClearsPause || current is { PausedByPersonAt: null }))
         {
             return wanted;
@@ -2195,7 +2407,7 @@ public sealed class SandboxBroker(
                     ?? throw new BuiltinToolException("The bot that owns this sandbox is gone.");
                 var fresh = NetworkFor(owner).Normalized();
 
-                if (Covers(row, fresh, time.GetUtcNow()))
+                if (!resumedPaused && Covers(row, fresh, time.GetUtcNow()))
                 {
                     return (Apply: false, Rules: fresh);
                 }
@@ -2248,6 +2460,7 @@ public sealed class SandboxBroker(
 
     private async Task RestorePause(Guid sandboxId, SandboxHandle handle)
     {
+        ForgetMemos(handle.SpaceId, sandboxId);
         try
         {
             using var bound = new CancellationTokenSource(giveBackBound, time);
@@ -2555,6 +2768,7 @@ public sealed class SandboxBroker(
             }
 
             var keepAliveAt = time.GetUtcNow();
+            extensions.Forget(handle.SpaceId, sandboxId);
             await provider.KeepAlive(handle, idle, bound.Token);
             return keepAliveAt + idle;
         }
@@ -3022,7 +3236,15 @@ public sealed class SandboxBroker(
         TimeSpan Idle,
         TimeSpan KeptFor,
         bool NewSandbox,
-        DateTimeOffset ProviderDeadline);
+        DateTimeOffset ProviderDeadline,
+        bool ReusedExtension = false);
+
+    private readonly record struct Extension(string ProviderSandboxId, TimeSpan KeptFor, DateTimeOffset Deadline);
+
+    private sealed class RetryBeforeStartException(SandboxFailure failure) : Exception
+    {
+        public SandboxFailure Failure { get; } = failure;
+    }
 
     #endregion
 }

@@ -2,7 +2,7 @@ namespace Drover.Domain.Sandboxes;
 
 /// <summary>
 /// An isolated computer a bot can work in, at one provider. Only the sandbox broker calls this. Every operation on an
-/// existing sandbox first checks the provider's own record of the sandbox against the handle, and refuses with
+/// existing sandbox requires a fresh check of the provider's own record against the handle, and refuses with
 /// <see cref="SandboxFailure.HandleMismatch"/> when the space or sharing group differ.
 /// An operation on a sandbox the provider no longer has fails with <see cref="SandboxFailure.NotFound"/>, except
 /// <see cref="Describe"/>, which answers <see cref="ProviderSandboxState.Gone"/>, and <see cref="Destroy"/>, which
@@ -37,7 +37,7 @@ public interface ISandboxProvider
     /// <summary>
     /// Resumes a paused sandbox, or keeps a running one, for <paramref name="idle"/> from now. The provider may issue a
     /// new access token, so the returned handle replaces the one passed in. Resuming a running sandbox only keeps it
-    /// longer.
+    /// longer. The returned handle records whether the provider woke a paused sandbox.
     /// </summary>
     // CA1716 flags "Resume" because it is a Visual Basic keyword. Drover is C# only, and Resume is the operation's
     // name in the design (docs/architecture/07-sandbox.md) and at every provider.
