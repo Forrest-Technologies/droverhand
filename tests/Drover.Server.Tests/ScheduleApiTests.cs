@@ -19,12 +19,17 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
 
     private ScriptedModelProvider? model;
 
+    private readonly LastRunQueries lastRunQueries = new();
+
     #endregion
 
     #region Overrides
 
-    protected override void ConfigureServices(IServiceCollection services) =>
+    protected override void ConfigureServices(IServiceCollection services)
+    {
         services.AddSingleton<IModelClientProvider>(_ => model ??= new ScriptedModelProvider(script));
+        services.ConfigureDbContext<DroverDbContext>(options => options.AddInterceptors(lastRunQueries));
+    }
 
     #endregion
 
@@ -46,7 +51,10 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
         var run = await WaitForCompleted(client, spaceId, (await LastOf(client, schedules)).LastRunId!.Value);
         var messages = await GetFor<List<MessageResponse>>(client, $"{Space(spaceId)}/threads/{thread.Id}/messages");
         var after = await LastOf(client, schedules);
+        var page = await GetFor<SchedulePage>(client, $"{Space(spaceId)}/schedules/page");
 
+        page.Schedules.Should().ContainSingle().Which.Should().Be(after, "the page includes visible last-run details");
+        page.Next.Should().BeNull();
         thread.IsMain.Should().BeTrue("ordinary schedules use the main conversation");
         run.ThreadId.Should().Be(thread.Id);
         messages.Select(message => message.Role).Should().Equal("user", "assistant");
@@ -248,6 +256,65 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
     #region Space List
 
     [Fact]
+    public async Task The_space_page_reads_only_its_prompts_and_last_run_ids_even_when_routines_change()
+    {
+        var (email, password, userId, spaceId) = await SeedPerson("alice");
+        var client = NewClient();
+        (await client.SignIn(email, password)).EnsureSuccessStatusCode();
+        var botId = await CreateBot(client, spaceId);
+        var now = Time.GetUtcNow();
+        var routines = Enumerable.Range(1, 91).Select(number => new BotSchedule
+        {
+            Id = Guid.Parse($"0196f1a0-0000-7000-8000-{number:000000000000}"),
+            LastRunId = Guid.Parse($"0196f1a0-0000-7000-8001-{number:000000000000}"),
+            SpaceId = spaceId,
+            BotId = botId,
+            OwnerUserId = userId,
+            Cron = Cron,
+            TimeZone = "UTC",
+            Prompt = $"Sample routine {number}",
+            Enabled = number <= 61,
+            NextRunAt = number <= 31 ? now.AddHours(32 - number) : null,
+        }).ToArray();
+        await InSpace(spaceId, userId, async db =>
+        {
+            db.BotSchedules.AddRange(routines.Reverse());
+            return await db.SaveChangesAsync(Token);
+        });
+
+        var path = $"{Space(spaceId)}/schedules/page";
+        Guid? next = null;
+        int[] offsets = [0, 30, 60, 90];
+        foreach (var offset in offsets)
+        {
+            var beforeLookup = lastRunQueries.Ids.Count;
+            var address = next is { } after ? $"{path}?after={after}" : path;
+            var page = await GetFor<SchedulePage>(client, address);
+            var expected = routines.Skip(offset).Take(30).ToArray();
+
+            page.Schedules.Select(row => row.Id).Should().Equal(expected.Select(routine => routine.Id));
+            page.Schedules.Select(row => row.Prompt).Should().Equal(expected.Select(routine => routine.Prompt));
+            var lookup = lastRunQueries.Ids.Skip(beforeLookup).Should().ContainSingle().Which;
+            lookup.Should().BeEquivalentTo(expected.Select(routine => routine.LastRunId!.Value));
+            next = page.Next;
+            next.Should().Be(offset < 90 ? expected[^1].Id : null);
+
+            if (offset is 0)
+            {
+                await InSpace(spaceId, userId, db => db.BotSchedules
+                    .Where(schedule => schedule.Id == routines[0].Id || schedule.Id == routines[30].Id)
+                    .ExecuteUpdateAsync(set => set
+                        .SetProperty(schedule => schedule.Enabled, false)
+                        .SetProperty(schedule => schedule.NextRunAt, (DateTimeOffset?)null), Token));
+            }
+        }
+
+        var legacy = await GetFor<List<BotScheduleResponse>>(client, $"{Space(spaceId)}/schedules");
+        legacy.Should().HaveCount(routines.Length);
+    }
+
+
+    [Fact]
     public async Task The_space_list_returns_every_live_bots_schedules_in_order()
     {
         var (email, password, _, spaceId) = await SeedPerson("alice");
@@ -270,8 +337,10 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
         listed.Select(schedule => schedule.BotId).Distinct().Should().BeEquivalentTo([firstBotId, secondBotId]);
     }
 
-    [Fact]
-    public async Task A_member_cannot_list_the_spaces_schedules()
+    [Theory]
+    [InlineData("")]
+    [InlineData("/page")]
+    public async Task A_member_cannot_list_the_spaces_schedules(string suffix)
     {
         var (email, password, _, spaceId) = await SeedPerson("alice");
         var alice = NewClient();
@@ -282,12 +351,12 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
         var (strangerEmail, strangerPassword, _, _) = await SeedPerson("stranger");
         var stranger = NewClient();
         (await stranger.SignIn(strangerEmail, strangerPassword)).EnsureSuccessStatusCode();
-        var route = $"{Space(spaceId)}/schedules";
+        var route = $"{Space(spaceId)}/schedules{suffix}";
 
         var byMember = await member.Get(route);
         var byStranger = await stranger.Get(route);
         var signedOut = await NewClient().Get(route);
-        var noSuchSpace = await alice.Get($"{Space(Guid.CreateVersion7())}/schedules");
+        var noSuchSpace = await alice.Get($"{Space(Guid.CreateVersion7())}/schedules{suffix}");
 
         byMember.StatusCode.Should().Be(HttpStatusCode.Forbidden, "a member lists their own routines, not the space's");
         byStranger.StatusCode.Should().Be(HttpStatusCode.NotFound, "a space the caller is not in does not show that it exists");
@@ -490,6 +559,42 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
         var response = await client.Get(path);
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Token));
         return (await response.Content.ReadFromJsonAsync<T>(Token))!;
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed class LastRunQueries : DbCommandInterceptor
+    {
+        #region Properties
+
+        public ConcurrentQueue<Guid[]> Ids { get; } = new();
+
+        #endregion
+
+        #region Overrides
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("FROM runs AS", StringComparison.Ordinal)
+                && command.CommandText.Contains("JOIN threads AS", StringComparison.Ordinal))
+            {
+                foreach (var ids in command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value)
+                    .OfType<Guid[]>())
+                {
+                    Ids.Enqueue(ids);
+                }
+            }
+
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        #endregion
     }
 
     #endregion

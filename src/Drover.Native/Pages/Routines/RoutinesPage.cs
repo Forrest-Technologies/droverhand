@@ -30,6 +30,17 @@ public sealed class RoutinesPage : Screen
     // A space may hold any number of routines, so a page of each list is drawn and the rest is a step away.
     private readonly ListWindow<RoutineListRow> offWindow = new(row => row.Id.ToString()) { Page = 30, Most = 60, Step = 15 };
 
+    private readonly TextBlock paging = Styles.Text("Loading more routines.", "DvTextCaption");
+
+    private readonly Button retry = new()
+    {
+        Content = RoutinesPageViewModel.TryAgain,
+        Kind = ButtonKind.Quiet,
+        HorizontalAlignment = HorizontalAlignment.Left,
+    };
+
+    private readonly StatusNote pageProblem = new() { Kind = NoteKind.Danger };
+
     private string? noticeShown;
 
     #endregion
@@ -49,7 +60,12 @@ public sealed class RoutinesPage : Screen
         ready.Children.Add(memberNote);
         ready.Children.Add(upcoming);
         ready.Children.Add(off);
+        AutomationProperties.SetLiveSetting(paging, AutomationLiveSetting.Polite);
+        ready.Children.Add(paging);
+        ready.Children.Add(pageProblem);
+        ready.Children.Add(retry);
         ready.Children.Add(announcement);
+        retry.Click += async (_, _) => await model.LoadRemaining();
 
         model.PropertyChanged += (_, _) => Refresh();
         Unloaded += (_, _) => model.Leave();
@@ -83,6 +99,9 @@ public sealed class RoutinesPage : Screen
         memberNote.Shown(!model.SeesTheSpace);
         ShowUpcoming();
         ShowOff();
+        paging.Shown(model.LoadingMore);
+        pageProblem.Show(model.LoadMoreProblem);
+        retry.Shown(model.LoadMoreProblem is not null);
     }
 
     private void ShowUpcoming()

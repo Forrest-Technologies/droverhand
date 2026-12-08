@@ -37,6 +37,9 @@ public sealed record ScheduleCheck(string? Problem, IReadOnlyList<DateTimeOffset
 /// </summary>
 public sealed record ScheduleView(BotSchedule Schedule, RunGlance? LastRun);
 
+/// <summary>The routines and their visible last-run details for one page of the space list.</summary>
+public sealed record SchedulePageView(IReadOnlyList<ScheduleView> Schedules, bool HasMore);
+
 /// <summary>
 /// A bot's schedules. They are checked and stored here, with the next time each is due; <see cref="ScheduleFiring"/>
 /// sends one when that time comes. A schedule is checked against the deployment's rules on the shortest time between
@@ -53,6 +56,8 @@ public sealed class ScheduleService(
     ILogger<ScheduleService> logger)
 {
     #region Private Fields
+
+    private const int SpaceSchedulePageSize = 30;
 
     private const int MaxPromptLength = 8_000;
 
@@ -96,15 +101,17 @@ public sealed class ScheduleService(
         return [.. found.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
     }
 
-    /// <summary>
-    /// Every schedule of every bot of the space that is not removed, each with how its last run is going, in the order
-    /// the repository gives. For owners and admins: a member lists their own with <see cref="ListMine"/>.
-    /// </summary>
-    public async Task<List<ScheduleView>> ListSpaceSchedules(CancellationToken cancellationToken)
+    /// <summary>Every schedule of the space's live bots, in next-run order, for the legacy endpoint.</summary>
+    public async Task<List<ScheduleView>> ListSpaceSchedules(CancellationToken cancellationToken) =>
+        await WithLastRuns(await schedules.ListSchedulesOfLiveBots(cancellationToken), cancellationToken);
+
+    /// <summary>A page of schedules of the space's live bots, each with how its last run is going.</summary>
+    public async Task<SchedulePageView> ListSpaceSchedulePage(Guid? after, CancellationToken cancellationToken)
     {
-        var found = await schedules.ListSchedulesOfLiveBots(cancellationToken);
-        var glances = await runs.ListVisibleGlances([.. found.Select(schedule => schedule.LastRunId).OfType<Guid>()], cancellationToken);
-        return [.. found.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
+        var found = await schedules.ListSchedulePage(after, SpaceSchedulePageSize + 1, cancellationToken);
+        var hasMore = found.Count > SpaceSchedulePageSize;
+        var page = hasMore ? found[..SpaceSchedulePageSize] : found;
+        return new(await WithLastRuns(page, cancellationToken), hasMore);
     }
 
     /// <summary>
@@ -394,6 +401,14 @@ public sealed class ScheduleService(
         }
 
         return new ScheduleChange(schedule, null);
+    }
+
+    private async Task<List<ScheduleView>> WithLastRuns(
+        IReadOnlyList<BotSchedule> page, CancellationToken cancellationToken)
+    {
+        var runIds = page.Select(schedule => schedule.LastRunId).OfType<Guid>().ToArray();
+        var glances = await runs.ListVisibleGlances(runIds, cancellationToken);
+        return [.. page.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
     }
 
     private static RunGlance? Glance(BotSchedule schedule, Dictionary<Guid, RunGlance> glances) =>

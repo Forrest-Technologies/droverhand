@@ -49,7 +49,11 @@ public static class ScheduleEndpoints
         schedules.MapGet("/", ListSpace)
             .RequireSpaceRole(MembershipRole.Admin)
             .WithName("ListSpaceSchedules")
-            .WithSummary("Every routine of every bot of the space, leaving out removed bots: on first, then by next run, then by id. For owners and admins.");
+            .WithSummary("Every routine of the space's live bots, in next-run order. For owners and admins.");
+        schedules.MapGet("/page", ListSpacePage)
+            .RequireSpaceRole(MembershipRole.Admin)
+            .WithName("ListSpaceSchedulePage")
+            .WithSummary("Up to 30 routines in id order. Pass the next cursor as after. For owners and admins.");
         schedules.MapGet("/mine", ListMine)
             .WithName("ListMySchedules")
             .WithSummary("The routines that run as the caller, across the space's bots, leaving out those of removed bots.");
@@ -86,10 +90,20 @@ public static class ScheduleEndpoints
 
     #region Endpoints
 
-    private static async Task<Ok<List<BotScheduleResponse>>> ListSpace(HttpContext context, ScheduleService schedules) =>
+    private static async Task<Ok<List<BotScheduleResponse>>> ListSpace(
+        HttpContext context, ScheduleService schedules) =>
         TypedResults.Ok((await schedules.ListSpaceSchedules(context.RequestAborted))
             .Select(schedule => schedule.ToResponse())
             .ToList());
+
+    private static async Task<Ok<SchedulePage>> ListSpacePage(
+        Guid? after, HttpContext context, ScheduleService schedules)
+    {
+        var page = await schedules.ListSpaceSchedulePage(after, context.RequestAborted);
+        return TypedResults.Ok(new SchedulePage(
+            [.. page.Schedules.Select(schedule => schedule.ToResponse())],
+            page.HasMore ? page.Schedules[^1].Schedule.Id : null));
+    }
 
     private static Ok<List<TimeZoneChoice>> ListTimeZones(TimeProvider time) =>
         TypedResults.Ok(ScheduleTimeZones.List(time.GetUtcNow()).Select(zone => new TimeZoneChoice(zone.Id, zone.OffsetMinutes)).ToList());

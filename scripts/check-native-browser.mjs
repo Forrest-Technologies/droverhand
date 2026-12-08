@@ -980,7 +980,7 @@ try {
                     return;
                 } else if ((current === 'routine-zones-failed' || current === 'routines-failed')
                     && message.text().includes('500 (Internal Server Error)')
-                    && /\/(time-zones|schedules(\/check|\/mine)?)$/.test(new URL(message.location().url).pathname)) {
+                    && /\/(time-zones|schedules(\/check|\/mine|\/page)?)$/.test(new URL(message.location().url).pathname)) {
                     // The zone list, the time check and the list of routines fail on purpose, so their failed states can be checked.
                     return;
                 } else { errors.push(`${message.location().url}: ${message.text()}`); }
@@ -988,6 +988,8 @@ try {
             // The account already keeps the look this device runs, as a second device would find it.
             let accountAppearance = { themeId: 'front-office', mode: theme, accent: 'theme' };
             let current;
+            let releaseRoutinesPage;
+            const routinesPageReady = new Promise(resolve => { releaseRoutinesPage = resolve; });
             let cardAnsweredElsewhere = false;
             let reactionState = new Map();
             let reactionFailed = false;
@@ -1734,14 +1736,27 @@ try {
                     }
                     body = timeZoneSample;
                 }
-                // Every routine of the space for an owner, the person's own for a member; each relative to now, so the days read true.
-                else if ((address === `/api/spaces/${spaceId}/schedules` || address === `/api/spaces/${spaceId}/schedules/mine`)
+                // A page of the space's routines for an owner, the person's own for a member.
+                else if ((address === `/api/spaces/${spaceId}/schedules/page` || address === `/api/spaces/${spaceId}/schedules/mine`)
                     && method === 'GET' && current?.startsWith('routines')) {
                     if (current === 'routines-failed') {
                         await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
                         return;
                     }
-                    body = current === 'routines-empty' ? [] : routinesSample;
+                    const after = new URL(route.request().url()).searchParams.get('after');
+                    if (address.endsWith('/mine')) {
+                        body = routinesSample;
+                    } else if (current === 'routines-empty') {
+                        body = { schedules: [], next: null };
+                    } else if (after === routinesSample.at(-1).id) {
+                        await routinesPageReady;
+                        body = {
+                            schedules: [sampleRoutine(5, '0 7 * * *', 'Sample weekly briefing, switched off.', false, null)],
+                            next: null,
+                        };
+                    } else {
+                        body = { schedules: routinesSample, next: routinesSample.at(-1).id };
+                    }
                 }
                 else if (address.endsWith('/schedules/check') && current === 'routine-zones-failed') {
                     await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
@@ -2450,7 +2465,12 @@ try {
                         await page.getByRole('heading', { name: 'Today', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                         await page.getByRole('heading', { name: 'Tomorrow', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                         await waitForShown(page, 'Sample check for overdue invoices.');
-                        await waitForShown(page, 'Turned off');
+                        await waitForShown(page, 'Loading more routines.');
+                        assert.equal(await page.getByRole('button', { name: 'Load more routines', exact: true }).count(), 0);
+                        await page.getByRole('button', { name: 'Turned off', exact: true }).waitFor({ state: 'attached' });
+                        releaseRoutinesPage();
+                        await page.getByRole('button', { name: 'Turned off, 2 routines', exact: true }).waitFor({ state: 'attached' });
+                        await waitForShown(page, 'Sample check for overdue invoices.');
                         assert.equal(await page.getByRole('button', { name: 'Turn off', exact: true }).count(), 0, 'an owner changes routines in the bot editor');
                     } else if (name === 'routines-member') {
                         await waitForShown(page, 'These routines run as you. You can turn one off.');

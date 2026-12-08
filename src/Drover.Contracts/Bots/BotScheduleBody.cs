@@ -63,6 +63,9 @@ public sealed record BotScheduleResponse(
     #endregion
 }
 
+/// <summary>A page of the space's routines, with the last routine's id when more can be read.</summary>
+public sealed record SchedulePage(IReadOnlyList<BotScheduleResponse> Schedules, Guid? Next);
+
 /// <summary>
 /// A routine run once now, for the person who asked: the conversation it went to, and the run that answers it. The
 /// run is null when that conversation already had a run under way, and the message waits for it to end.

@@ -103,9 +103,19 @@ public sealed partial class DroverApi
     public Task<BotScheduleResponse> TurnOffMySchedule(Guid spaceId, Guid scheduleId, CancellationToken cancellationToken = default) =>
         Post<BotScheduleResponse>($"{Space(spaceId)}/schedules/mine/{scheduleId}/turn-off", null, cancellationToken);
 
-    /// <summary>Every routine of every bot of the space, on first and then by next run. For owners and admins.</summary>
-    public Task<List<BotScheduleResponse>> ListSpaceSchedules(Guid spaceId, CancellationToken cancellationToken = default) =>
-        Get<List<BotScheduleResponse>>($"{Space(spaceId)}/schedules", cancellationToken);
+    /// <summary>A page of the space's routines in id order, or one complete list from an older server.</summary>
+    public async Task<SchedulePage> ListSpaceSchedules(
+        Guid spaceId,
+        Guid? after = null,
+        CancellationToken cancellationToken = default)
+    {
+        var path = $"{Space(spaceId)}/schedules";
+        var pagePath = after is { } id ? $"{path}/page?after={id}" : $"{path}/page";
+
+        using var response = await http.GetAsync(pagePath, cancellationToken);
+        return await response.ReadValueUnless<SchedulePage>(HttpStatusCode.NotFound, cancellationToken)
+            ?? new(await Get<List<BotScheduleResponse>>(path, cancellationToken), null);
+    }
 
     /// <summary>The time zones the server knows, by name with their offset from UTC now.</summary>
     public Task<List<TimeZoneChoice>> ListTimeZones(CancellationToken cancellationToken = default) =>

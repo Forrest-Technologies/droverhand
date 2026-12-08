@@ -47,7 +47,7 @@ public sealed partial class RoutinesPageViewModel(
     DroverApi api,
     SessionState session,
     ILogger<RoutinesPageViewModel> logger,
-    TimeProvider? time = null) : ObservableObject
+    TimeProvider? time = null) : ObservableObject, IDisposable
 {
     #region Private Fields
 
@@ -89,10 +89,12 @@ public sealed partial class RoutinesPageViewModel(
 
     private Dictionary<Guid, BotSummary> bots = [];
 
-    private int loadGeneration;
+    private Guid? loadedSpaceId;
+
+    private CancellationTokenSource? requests;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(State), nameof(Days), nameof(Off))]
+    [NotifyPropertyChangedFor(nameof(State), nameof(Days), nameof(Off), nameof(OffSummary))]
     private IReadOnlyList<BotScheduleResponse>? routines;
 
     [ObservableProperty]
@@ -101,6 +103,16 @@ public sealed partial class RoutinesPageViewModel(
 
     [ObservableProperty]
     private string? announcement;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OffSummary))]
+    private Guid? nextPage;
+
+    [ObservableProperty]
+    private bool loadingMore;
+
+    [ObservableProperty]
+    private string? loadMoreProblem;
 
     #endregion
 
@@ -160,9 +172,7 @@ public sealed partial class RoutinesPageViewModel(
         Step = 15,
     };
 
-    public string OffSummary => Words.Count(Off.Count, "routine");
-
-    private Guid SpaceId => session.Space?.Id ?? throw new InvalidOperationException("A signed-in person always has a space.");
+    public string? OffSummary => NextPage is null ? Words.Count(Off.Count, "routine") : null;
 
     #endregion
 
@@ -171,67 +181,68 @@ public sealed partial class RoutinesPageViewModel(
     /// <summary>Runs when the screen opens.</summary>
     public async Task Open()
     {
+        var token = StartRequests();
         LoadProblem = null;
 
         try
         {
-            if (await session.Load() is not null)
-            {
-                await Load();
-            }
+            await session.Load(token);
+            token.ThrowIfCancellationRequested();
+            session.Changed -= SpaceChanged;
+            session.Changed += SpaceChanged;
+            await LoadSpace(session.Space, token);
+        }
+        catch (OperationCanceledException exception) when (token.IsCancellationRequested)
+        {
+            logger.LogDebug(exception, "Opening the routines screen was canceled");
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
-            logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(RoutinesPageViewModel));
-            LoadProblem = Failures.Sentence(exception);
+            if (!token.IsCancellationRequested)
+            {
+                logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(RoutinesPageViewModel));
+                LoadProblem = Failures.Sentence(exception);
+            }
         }
     }
 
     /// <summary>Reads the routines and the bots they belong to. A member is never asked for the space's whole list.</summary>
-    public async Task Load()
-    {
-        var ticket = ++loadGeneration;
-        LoadProblem = null;
+    public Task Load() => session.Space is { } space ? LoadSpace(space, StartRequests()) : Open();
 
-        try
-        {
-            var found = SeesTheSpace ? await api.ListSpaceSchedules(SpaceId) : await api.ListMySchedules(SpaceId);
-            var named = await api.ListBots(SpaceId);
-
-            if (ticket != loadGeneration)
-            {
-                return;
-            }
-
-            bots = named.ToDictionary(bot => bot.Id);
-            problems.Clear();
-            Routines = found;
-        }
-        catch (Exception exception) when (Failures.IsReportable(exception))
-        {
-            if (ticket != loadGeneration)
-            {
-                return;
-            }
-
-            logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(RoutinesPageViewModel));
-            LoadProblem = Failures.Sentence(exception);
-        }
-    }
+    /// <summary>Retries the remaining pages of the space whose initial page was read.</summary>
+    public Task LoadRemaining() => loadedSpaceId is { } spaceId && requests is { } active
+        ? LoadRemaining(spaceId, active.Token)
+        : Task.CompletedTask;
 
     /// <summary>Turns off a routine that runs as the person. The server refuses anyone else's.</summary>
     public async Task Stop(Guid scheduleId)
     {
+        if (loadedSpaceId is not { } spaceId || requests is not { } active)
+        {
+            return;
+        }
+
+        var token = active.Token;
         problems.Remove(scheduleId);
 
         try
         {
-            var saved = await api.TurnOffMySchedule(SpaceId, scheduleId);
+            var saved = await api.TurnOffMySchedule(spaceId, scheduleId, token);
+            token.ThrowIfCancellationRequested();
             Routines = [.. (Routines ?? []).Select(schedule => schedule.Id == saved.Id ? saved : schedule)];
             Announcement = $"Turned off: {RoutineWords.Sentence(saved)}.";
         }
+        catch (OperationCanceledException exception) when (token.IsCancellationRequested)
+        {
+            logger.LogDebug(exception, "Turning off a routine was canceled");
+        }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
             logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(RoutinesPageViewModel));
             problems[scheduleId] = Failures.Sentence(exception, "Check that the server is running.");
             OnPropertyChanged(nameof(Days));
@@ -239,12 +250,144 @@ public sealed partial class RoutinesPageViewModel(
         }
     }
 
-    /// <summary>Drops a load that is still in flight, so its answer cannot replace a later one.</summary>
-    public void Leave() => loadGeneration++;
+    /// <summary>Stops listening for space changes and cancels requests from this screen.</summary>
+    public void Leave()
+    {
+        session.Changed -= SpaceChanged;
+        CancelRequests();
+        LoadingMore = false;
+    }
+
+    #endregion
+
+    #region Interface Implementations
+
+    public void Dispose() => Leave();
 
     #endregion
 
     #region Private Methods
+
+    private void SpaceChanged()
+    {
+        var space = session.Space;
+        if (space?.Id != loadedSpaceId)
+        {
+            _ = LoadSpace(space, StartRequests());
+        }
+    }
+
+    private CancellationToken StartRequests()
+    {
+        CancelRequests();
+        requests = new();
+        return requests.Token;
+    }
+
+    private void CancelRequests()
+    {
+        if (requests is { } active)
+        {
+            requests = null;
+            active.Cancel();
+            active.Dispose();
+        }
+    }
+
+    private async Task LoadSpace(SpaceSummary? space, CancellationToken token)
+    {
+        loadedSpaceId = space?.Id;
+        bots.Clear();
+        problems.Clear();
+        Routines = null;
+        NextPage = null;
+        Announcement = null;
+        LoadProblem = null;
+        LoadingMore = false;
+        LoadMoreProblem = null;
+
+        if (space is null)
+        {
+            return;
+        }
+
+        var spaceId = space.Id;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var page = space.Role is "owner" or "admin"
+                ? await api.ListSpaceSchedules(spaceId, cancellationToken: token)
+                : null;
+            token.ThrowIfCancellationRequested();
+            var found = page?.Schedules ?? await api.ListMySchedules(spaceId, token);
+            token.ThrowIfCancellationRequested();
+            var named = await api.ListBots(spaceId, token);
+            token.ThrowIfCancellationRequested();
+
+            bots = named.ToDictionary(bot => bot.Id);
+            NextPage = page?.Next;
+            token.ThrowIfCancellationRequested();
+            Routines = found;
+            await LoadRemaining(spaceId, token);
+        }
+        catch (OperationCanceledException exception) when (token.IsCancellationRequested)
+        {
+            logger.LogDebug(exception, "Loading the routines was canceled");
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(RoutinesPageViewModel));
+            LoadProblem = Failures.Sentence(exception);
+        }
+    }
+
+    private async Task LoadRemaining(Guid spaceId, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || LoadingMore || NextPage is null)
+        {
+            return;
+        }
+
+        LoadingMore = true;
+        LoadMoreProblem = null;
+
+        try
+        {
+            while (NextPage is { } after)
+            {
+                token.ThrowIfCancellationRequested();
+                var page = await api.ListSpaceSchedules(spaceId, after, token);
+                token.ThrowIfCancellationRequested();
+                Routines = [.. page.Schedules.UnionBy(Routines ?? [], schedule => schedule.Id)];
+                token.ThrowIfCancellationRequested();
+                NextPage = page.Next;
+            }
+        }
+        catch (OperationCanceledException exception) when (token.IsCancellationRequested)
+        {
+            logger.LogDebug(exception, "Loading more routines was canceled");
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            if (!token.IsCancellationRequested)
+            {
+                logger.LogWarning(exception, "The next page of routines could not be read");
+                LoadMoreProblem = Failures.Sentence(exception, "Try loading more routines again.");
+            }
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                LoadingMore = false;
+            }
+        }
+    }
 
     private static DateOnly DayOf(DateTimeOffset moment, TimeZoneInfo zone) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, zone).DateTime);
 
@@ -284,7 +427,7 @@ public sealed partial class RoutinesPageViewModel(
             group,
             name,
             BotIdentity.Hue(schedule.BotId),
-            bot?.Avatar?.FileId is { } fileId ? api.FileAddress(SpaceId, fileId) : null,
+            bot?.Avatar?.FileId is { } fileId && loadedSpaceId is { } spaceId ? api.FileAddress(spaceId, fileId) : null,
             time,
             RoutineWords.Sentence(schedule),
             !RoutineWords.IsCalled(schedule) && RoutineWords.Describe(schedule.Cron) is null ? schedule.Cron : null,

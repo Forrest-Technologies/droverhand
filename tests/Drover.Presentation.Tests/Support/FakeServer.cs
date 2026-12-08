@@ -206,7 +206,9 @@ public sealed class FakeServer : HttpMessageHandler
             throw new HttpRequestException("The server cannot be reached.");
         }
 
-        var asked = $"{request.Method.Method} {request.RequestUri.AbsolutePath}";
+        var exact = $"{request.Method.Method} {request.RequestUri.PathAndQuery}";
+        var asked = answers.ContainsKey(exact) || holds.ContainsKey(exact)
+            ? exact : $"{request.Method.Method} {request.RequestUri.AbsolutePath}";
         var paged = !answers.ContainsKey(asked) && asked.EndsWith(PageSuffix, StringComparison.Ordinal);
         var held = paged ? asked[..^"/page".Length] : asked;
 
