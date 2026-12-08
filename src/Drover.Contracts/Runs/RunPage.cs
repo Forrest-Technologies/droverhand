@@ -1,0 +1,47 @@
+namespace Drover.Contracts.Runs;
+
+/// <summary>
+/// A page of the space's root runs the caller may see, newest first. <see cref="Next"/> is the last run's id when
+/// another page can be read. Pass it as <c>after</c>.
+/// </summary>
+public sealed record RunPage(IReadOnlyList<RunRow> Runs, Guid? Next);
+
+/// <summary>
+/// One root run in the activity list. <see cref="Status"/> and <see cref="Started"/> are wire names: status is
+/// queued, running, waiting, completed, failed, or cancelled, and started is message, schedule, delegation, or
+/// initiative. <see cref="Asked"/> is the first line of the message that started the run. <see cref="ScheduleId"/>
+/// is set when a routine sent that message. <see cref="WaitingForCaller"/> is true when a call in the run's tree
+/// waits for this person to answer.
+/// </summary>
+public sealed record RunRow(
+    Guid Id,
+    Guid ThreadId,
+    Guid BotId,
+    string BotName,
+    string Status,
+    string? StatusReason,
+    RunProblem? Error,
+    string Started,
+    Guid? ScheduleId,
+    string? Asked,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? FinishedAt,
+    bool WaitingForCaller);
+
+/// <summary>
+/// A tool call or a takeover waiting for the caller. <see cref="Arguments"/> is the stored JSON, already redacted.
+/// <see cref="Takeover"/> is true when the call asks the person to take over the screen. <see cref="Since"/> is when
+/// the run began to wait, or when the call started if that was not kept.
+/// </summary>
+public sealed record WaitingOnCaller(
+    Guid Id,
+    Guid RunId,
+    Guid RootRunId,
+    Guid ThreadId,
+    Guid BotId,
+    string BotName,
+    string ToolName,
+    string? ToolTitle,
+    string Arguments,
+    bool Takeover,
+    DateTimeOffset? Since);

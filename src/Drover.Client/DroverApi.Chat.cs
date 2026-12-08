@@ -321,6 +321,55 @@ public sealed partial class DroverApi
     public Task<RunSummary> GetRun(Guid spaceId, Guid runId, CancellationToken cancellationToken = default) =>
         Get<RunSummary>($"{Space(spaceId)}/runs/{runId}", cancellationToken);
 
+    /// <summary>
+    /// A page of the space's root runs the signed-in person may see, newest first. Pass the previous page's
+    /// <see cref="RunPage.Next"/> as <paramref name="after"/>. <paramref name="outcome"/> and <paramref name="started"/>
+    /// are wire names. <paramref name="waitingForMe"/> keeps runs that have a call this person may answer.
+    /// </summary>
+    public Task<RunPage> ListRuns(
+        Guid spaceId,
+        Guid? after = null,
+        Guid? botId = null,
+        string? outcome = null,
+        string? started = null,
+        bool waitingForMe = false,
+        CancellationToken cancellationToken = default)
+    {
+        List<string> query = [];
+
+        if (after is { } cursor)
+        {
+            query.Add($"after={cursor}");
+        }
+
+        if (botId is { } bot)
+        {
+            query.Add($"botId={bot}");
+        }
+
+        if (!string.IsNullOrEmpty(outcome))
+        {
+            query.Add($"outcome={Uri.EscapeDataString(outcome)}");
+        }
+
+        if (!string.IsNullOrEmpty(started))
+        {
+            query.Add($"started={Uri.EscapeDataString(started)}");
+        }
+
+        if (waitingForMe)
+        {
+            query.Add("waitingForMe=true");
+        }
+
+        var path = $"{Space(spaceId)}/runs";
+        return Get<RunPage>(query.Count == 0 ? path : $"{path}?{string.Join('&', query)}", cancellationToken);
+    }
+
+    /// <summary>Tool calls and takeovers waiting for the signed-in person, oldest first. Only calls they may answer.</summary>
+    public Task<List<WaitingOnCaller>> ListWaiting(Guid spaceId, CancellationToken cancellationToken = default) =>
+        Get<List<WaitingOnCaller>>($"{Space(spaceId)}/runs/waiting", cancellationToken);
+
     public Task<RunSummary> CancelRun(Guid spaceId, Guid runId, CancellationToken cancellationToken = default) =>
         Post<RunSummary>($"{Space(spaceId)}/runs/{runId}/cancel", null, cancellationToken);
 

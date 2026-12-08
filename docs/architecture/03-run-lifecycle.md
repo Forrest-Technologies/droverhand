@@ -362,6 +362,12 @@ Not built yet: an approval that nobody answers is meant to expire (default 24 ho
 
 "Always allow" in the prompt changes the bot's grant from `ask` to `allow` when the user is permitted to do that, so the decision is visible in the bot editor and obeys the hierarchy rule. "Allow for this conversation" uses the framework's own approval rules, which are stored in the session.
 
+## Listing runs
+
+`GET /api/spaces/{spaceId}/runs` lists root runs the caller can see, newest first, a page at a time. The cursor is the last run's id, so a later answer cannot move a run into another page. A run is visible to exactly the people who can see its conversation, an admin included. There is no metadata-only view of another member's private run. Children stay inside the root. The list can be filtered by bot, by outcome, by how the run started, and by whether a call in its tree is waiting for the caller to answer.
+
+`GET /api/spaces/{spaceId}/runs/waiting` lists the tool calls and takeovers waiting on the caller, oldest first. A call is included only when this person may answer it: they can see it, and they are the run's principal or a space admin. An admin is not asked to answer a secret on someone else's run. A member is not shown a call in a conversation they can read when the run acts for someone else. Answering still goes through the decision route above, one call at a time.
+
 ## Rules
 
 A bot's rules ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md)) are checked at four points of a run, each time against the rules as they are stored at that moment, by the one evaluator in `Drover.Domain.Rules`. No model is asked whether a rule applies, with one exception that only narrows: a rule written as a sentence, which the space's decision model judges and code decides ("Rules written as a sentence", below; ADR 0026). A rule that applies writes `rule.fired`.

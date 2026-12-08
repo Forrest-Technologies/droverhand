@@ -189,9 +189,64 @@ public sealed class ToolCallRepository(DroverDbContext db)
         return [.. results.OfType<JsonElement>()];
     }
 
+    /// <summary>
+    /// Calls waiting for <paramref name="userId"/> to answer, oldest id first. Pending only, on a run that is waiting
+    /// and not being cancelled. The run's person may answer any of them. A space admin may answer one they can see,
+    /// except a secret, which stays with the run's person. Row-level security already hides a call in a conversation
+    /// the caller cannot read.
+    /// </summary>
+    public async Task<List<AnswerableCall>> ListAnswerable(
+        Guid userId,
+        bool isSpaceAdmin,
+        IReadOnlyCollection<string> secretToolNames,
+        CancellationToken cancellationToken)
+    {
+        var secrets = secretToolNames.ToArray();
+        return await (
+            from call in db.ToolCalls.AsNoTracking()
+            join run in db.Runs.AsNoTracking() on call.RunId equals run.Id
+            join bot in db.Bots.AsNoTracking() on run.BotId equals bot.Id
+            join tool in db.Tools.AsNoTracking() on call.ToolId equals tool.Id
+            where call.Status == ToolCallStatus.PendingApproval
+                && run.Status == RunStatus.Waiting
+                && run.CancelRequestedAt == null
+                && (run.PrincipalUserId == userId || (isSpaceAdmin && !secrets.Contains(call.ToolName)))
+            orderby call.Id
+            select new AnswerableCall(
+                call.Id,
+                run.Id,
+                run.RootRunId,
+                call.ThreadId,
+                bot.Id,
+                bot.Name,
+                call.ToolName,
+                tool.Title,
+                call.Arguments,
+                run.WaitingSince,
+                call.StartedAt))
+            .ToListAsync(cancellationToken);
+    }
+
     #endregion
 }
 
 
 /// <summary>The fields an export shows about a tool call. Only a validated card brings its result.</summary>
 public sealed record ExportToolCallRow(Guid Id, string ToolName, ToolCallStatus Status, bool IsError, JsonElement? Card = null);
+
+/// <summary>
+/// A call the person may answer. <see cref="WaitingSince"/> is when its run began to wait.
+/// <see cref="StartedAt"/> is when the call itself started.
+/// </summary>
+public sealed record AnswerableCall(
+    Guid Id,
+    Guid RunId,
+    Guid RootRunId,
+    Guid ThreadId,
+    Guid BotId,
+    string BotName,
+    string ToolName,
+    string? ToolTitle,
+    JsonElement Arguments,
+    DateTimeOffset? WaitingSince,
+    DateTimeOffset? StartedAt);

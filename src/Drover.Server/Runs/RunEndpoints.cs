@@ -21,8 +21,14 @@ public static class RunEndpoints
 
     public static IEndpointRouteBuilder MapRunEndpoints(this RouteGroupBuilder space)
     {
-        space.MapGroup("/runs").AddEndpointFilter<TenantScopeFilter>()
-            .MapGet("/{runId:guid}", GetRun).WithName("GetRun");
+        var runs = space.MapGroup("/runs").AddEndpointFilter<TenantScopeFilter>();
+        runs.MapGet("/", ListRuns)
+            .WithName("ListSpaceRuns")
+            .WithSummary("Root runs the caller may see, newest first. Pass the next cursor as after.");
+        runs.MapGet("/waiting", ListWaiting)
+            .WithName("ListWaitingOnCaller")
+            .WithSummary("Tool calls and takeovers waiting for the caller, oldest first.");
+        runs.MapGet("/{runId:guid}", GetRun).WithName("GetRun");
         space.MapPost("/runs/{runId:guid}/cancel", CancelRun)
             .WithName("CancelRun")
             .WithSummary("Asks the run and the runs below it to stop. The run's own person or a space admin may.");
@@ -44,6 +50,52 @@ public static class RunEndpoints
     #endregion
 
     #region Endpoints
+
+    private static async Task<Results<Ok<RunPage>, ProblemHttpResult>> ListRuns(
+        Guid? after,
+        Guid? botId,
+        string? outcome,
+        string? started,
+        bool? waitingForMe,
+        HttpContext context,
+        ActivityService activity)
+    {
+        if (!TryWire<RunStatus>(outcome, out var status))
+        {
+            return TypedResults.Problem(
+                title: "Outcome is queued, running, waiting, completed, failed, or cancelled.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (!TryWire<global::Drover.Domain.Runs.RunTrigger>(started, out var trigger))
+        {
+            return TypedResults.Problem(
+                title: "Started is message, schedule, delegation, or initiative.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var access = context.GetSpaceAccess();
+        var page = await activity.ListRuns(
+            access.UserId,
+            access.Role <= MembershipRole.Admin,
+            after,
+            botId,
+            status,
+            trigger,
+            waitingForMe == true,
+            context.RequestAborted);
+        return TypedResults.Ok(page);
+    }
+
+    private static async Task<Ok<IReadOnlyList<WaitingOnCaller>>> ListWaiting(HttpContext context, ActivityService activity)
+    {
+        var access = context.GetSpaceAccess();
+        var waiting = await activity.ListWaiting(
+            access.UserId,
+            access.Role <= MembershipRole.Admin,
+            context.RequestAborted);
+        return TypedResults.Ok(waiting);
+    }
 
     private static async Task<Results<Ok<RunSummary>, NotFound>> GetRun(Guid runId, HttpContext context, RunService runs) =>
         await runs.FindRun(runId, context.GetSpaceAccess().Role <= MembershipRole.Admin, context.RequestAborted) is { } run
@@ -139,6 +191,32 @@ public static class RunEndpoints
     #endregion
 
     #region Private Methods
+
+    private static bool TryWire<TEnum>(string? text, out TEnum? value)
+        where TEnum : struct, Enum
+    {
+        value = null;
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return true;
+        }
+
+        var written = text.Trim();
+
+        if (!Enum.TryParse(written, ignoreCase: true, out TEnum parsed) || !Enum.IsDefined(parsed))
+        {
+            return false;
+        }
+
+        if (!string.Equals(parsed.ToString(), written, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        value = parsed;
+        return true;
+    }
 
     private static Results<Ok<RunSummary>, NotFound, ForbidHttpResult, ProblemHttpResult> ToResult(ToolDecision decision, string wrongKind) =>
         decision.Outcome switch

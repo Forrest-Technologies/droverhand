@@ -121,6 +121,7 @@ public static class EngineServiceExtensions
         services.AddScoped<ThreadLine>();
         services.AddScoped<HandoffNotes>();
         services.AddScoped<RunService>();
+        services.AddScoped<ActivityService>();
         services.AddScoped<CardAnswers>();
         services.AddScoped<UsageService>();
         services.AddScoped<InitiativeService>();

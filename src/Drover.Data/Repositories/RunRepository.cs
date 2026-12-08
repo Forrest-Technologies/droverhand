@@ -14,6 +14,24 @@ public sealed record RunFence(string Worker, int Attempt);
 /// <summary>The run is held by another claim now. The execution that learns this stops and writes nothing more.</summary>
 public sealed class LeaseLostException(Guid runId) : Exception($"The lease on run {runId} belongs to another claim now.");
 
+/// <summary>
+/// What the activity list asks for. The caller is <see cref="UserId"/>. <see cref="IsSpaceAdmin"/> is an owner or
+/// admin. <see cref="SecretToolNames"/> are the calls an admin may not answer for someone else. <see cref="After"/>
+/// is the previous page's last run id.
+/// </summary>
+public sealed record RunListFilter(
+    Guid UserId,
+    bool IsSpaceAdmin,
+    IReadOnlyCollection<string> SecretToolNames,
+    Guid? After,
+    Guid? BotId,
+    RunStatus? Outcome,
+    RunTrigger? Started,
+    bool WaitingForCaller);
+
+/// <summary>A root run the caller can see, with its bot's name. The thread id is the conversation the join kept.</summary>
+public sealed record ListedRun(Run Run, string BotName, Guid ThreadId);
+
 /// <summary>How a run stands, for a person who can see its conversation: its status, the conversation, and why it failed.</summary>
 public sealed record RunGlance(RunStatus Status, Guid? ThreadId, string? Reason, bool Silent);
 
@@ -233,6 +251,70 @@ public sealed class RunRepository(DroverDbContext db)
                 """)
             .ToListAsync(cancellationToken);
 
+    /// <summary>
+    /// Root runs whose conversation the caller can see, newest id first, at most <paramref name="limit"/> of them.
+    /// A run has no audience, so it is joined to its thread, which row-level security hides when the conversation is
+    /// someone else's. A space admin is not exempt. <see cref="RunListFilter.After"/> excludes that id and every
+    /// newer one. <see cref="RunListFilter.WaitingForCaller"/> keeps a root only when a call in its tree is one this
+    /// person may answer.
+    /// </summary>
+    public async Task<List<ListedRun>> ListVisibleRoots(RunListFilter filter, int limit, CancellationToken cancellationToken)
+    {
+        var roots = db.Runs.AsNoTracking().Where(run => run.ParentRunId == null);
+
+        if (filter.After is { } after)
+        {
+            roots = roots.Where(run => run.Id.CompareTo(after) < 0);
+        }
+
+        if (filter.BotId is { } botId)
+        {
+            roots = roots.Where(run => run.BotId == botId);
+        }
+
+        if (filter.Outcome is { } outcome)
+        {
+            roots = roots.Where(run => run.Status == outcome);
+        }
+
+        if (filter.Started is { } started)
+        {
+            roots = roots.Where(run => run.Trigger == started);
+        }
+
+        if (filter.WaitingForCaller)
+        {
+            var waiting = RootsWithAnAnswerableCall(filter.UserId, filter.IsSpaceAdmin, filter.SecretToolNames);
+            roots = roots.Where(run => waiting.Any(id => id == run.Id));
+        }
+
+        return await (
+            from run in roots
+            join thread in db.Threads.AsNoTracking() on run.ThreadId equals thread.Id
+            join bot in db.Bots.AsNoTracking() on run.BotId equals bot.Id
+            orderby run.Id descending
+            select new ListedRun(run, bot.Name, thread.Id))
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>Which of these roots have a call in the tree that <paramref name="userId"/> may answer.</summary>
+    public async Task<List<Guid>> ListRootsWaitingFor(
+        IReadOnlyCollection<Guid> rootIds,
+        Guid userId,
+        bool isSpaceAdmin,
+        IReadOnlyCollection<string> secretToolNames,
+        CancellationToken cancellationToken)
+    {
+        if (rootIds.Count == 0)
+        {
+            return [];
+        }
+
+        var waiting = RootsWithAnAnswerableCall(userId, isSpaceAdmin, secretToolNames);
+        return await waiting.Where(id => rootIds.Contains(id)).Distinct().ToListAsync(cancellationToken);
+    }
+
     #endregion
 
     #region Writes
@@ -342,6 +424,30 @@ public sealed class RunRepository(DroverDbContext db)
             WHERE id = {runId} AND lease_owner = {fence.Worker} AND attempt = {fence.Attempt} AND status = 'running'
             """,
             cancellationToken);
+
+    #endregion
+
+    #region Answerable Calls
+
+    /// <summary>
+    /// Root ids of runs that are waiting, not being cancelled, and hold a pending call this person may answer: the
+    /// run's own person, or a space admin, except a secret, which only the run's person may answer.
+    /// </summary>
+    private IQueryable<Guid> RootsWithAnAnswerableCall(
+        Guid userId,
+        bool isSpaceAdmin,
+        IReadOnlyCollection<string> secretToolNames)
+    {
+        var secrets = secretToolNames.ToArray();
+        return
+            from call in db.ToolCalls.AsNoTracking()
+            join run in db.Runs.AsNoTracking() on call.RunId equals run.Id
+            where call.Status == ToolCallStatus.PendingApproval
+                && run.Status == RunStatus.Waiting
+                && run.CancelRequestedAt == null
+                && (run.PrincipalUserId == userId || (isSpaceAdmin && !secrets.Contains(call.ToolName)))
+            select run.RootRunId;
+    }
 
     #endregion
 }
