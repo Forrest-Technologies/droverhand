@@ -28,6 +28,7 @@ internal sealed partial class ScreenChecks
         await A_long_table_is_drawn_through_the_list_window();
         await A_long_checklist_is_drawn_through_the_list_window();
         await Every_kind_fits_at_360_and_works_by_keyboard();
+        await A_required_field_left_empty_says_it_is_needed_and_takes_the_focus();
         await A_card_of_an_unknown_kind_shows_its_fallback_and_no_buttons();
 
         if (requiredWidths is not [0])
@@ -247,6 +248,7 @@ internal sealed partial class ScreenChecks
         await Fits(360, "CardChecklist", "the checklist scrolls the conversation sideways");
         await Fits(360, "CardTable", "the table scrolls the conversation sideways");
         await Fits(360, "CardBoard", "the board scrolls the conversation sideways");
+        await The_form_fits_at_360_with_double_text_size_and_sends_by_keyboard();
 
         await AtWidth(requiredWidths[0]);
         var scroller = await Shown("CardTableScroll") as ScrollViewer ?? throw new CheckFailedException("the table has no scroller");
@@ -266,6 +268,88 @@ internal sealed partial class ScreenChecks
             Require(control.ActualHeight >= Targets.Minimum - 1, $"{id} is {control.ActualHeight:0} px tall");
         }
     }
+
+    private async Task A_required_field_left_empty_says_it_is_needed_and_takes_the_focus()
+    {
+        var hosted = await HostCard(360, SampleForm());
+        try
+        {
+            var first = Descendants(hosted.Card).OfType<Control>()
+                .SingleOrDefault(control => AutomationProperties.GetName(control) == "Contact")
+                ?? throw new CheckFailedException("the first form field is missing");
+            var send = ByName(hosted.Card, SendAnswer)
+                ?? throw new CheckFailedException("the form has no Send answer button");
+
+            Activate(send);
+            await Until("Contact to be marked as needed",
+                () => ShownWords(hosted.Card).Contains("Contact is needed.") ? first : null);
+            await Until("the first invalid field to take focus", () => IsFocused(first) ? first : null);
+            Require(hosted.Sent.Count == 0, "the form sent with a required field empty");
+        }
+        finally
+        {
+            hosted.Close();
+        }
+    }
+
+    private async Task The_form_fits_at_360_with_double_text_size_and_sends_by_keyboard()
+    {
+        var theme = ThemeTokens.Current;
+        var black = ThemeTokens.Black;
+        var baseSize = Tokens.Number("DvText13");
+        var largerType = theme.Type with { Scale = [.. theme.Type.Scale.Select(size => size * 2)] };
+        ThemeTokens.Apply(theme with { Type = largerType }, black);
+        try
+        {
+            var hosted = await HostCard(360 - 32, SampleForm());
+            try
+            {
+                var fields = Descendants(hosted.Card).OfType<Field>().Where(IsShown)
+                    .OrderBy(field => field.TransformToVisual(hosted.Card).TransformPoint(new(0, 0)).Y).ToArray();
+                Require(fields.Length == 3, "the form did not draw each text field");
+                var label = Descendants(fields[0]).OfType<TextBlock>().First(block => block.Text == "Contact");
+                Require(label.FontSize == 2 * baseSize, "the form label is not drawn at twice its normal size");
+                var longLabel = Descendants(fields[1]).OfType<TextBlock>().First(block => block.Text == fields[1].Label);
+                Require(longLabel.ActualHeight > longLabel.LineHeight, "the long number label did not wrap");
+                Require(fields[1].Type == "number", "the number field does not request the number keyboard");
+                Require(fields[2].Placeholder == "2026-12-31", "the date field does not show the date format");
+                Require(!ScrollableSideways(hosted), "the form scrolls sideways with double text size at 360 px");
+                Require(Descendants(hosted.Card).OfType<ComboBox>()
+                    .Any(choice => AutomationProperties.GetName(choice) == "Room (optional)" && IsShown(choice)),
+                    "the optional form choice is missing");
+                Require(ByName(hosted.Card, YourAnswer) is null, "the alternative field is open before a choice");
+
+                fields[0].Value = "Sam";
+                fields[1].Value = "6";
+                fields[2].Value = "2026-12-12";
+                fields[2].TakeFocus();
+                fields[2].SubmitFromKeyboard();
+                await Until("the form answer to be posted", () => hosted.Sent.Count == 1 ? hosted.Card : null);
+                Require(hosted.Sent.Single().Values is { Count: 3 } values && values["day"] == "2026-12-12",
+                    "Enter in the last single-line field did not send the form values");
+            }
+            finally
+            {
+                hosted.Close();
+            }
+        }
+        finally
+        {
+            ThemeTokens.Apply(theme, black);
+        }
+    }
+
+    private static FormSpec SampleForm() => new(
+        [
+            new("contact", "Contact", "text", true, null, null, null),
+            new("people", "People using the meeting room for the sample workshop", "number", true, 2, 8, null),
+            new("day", "Day", "date", true, null, null, null),
+            new("room", "Room", "choice", false, null, null, ["Small room", "Large room"]),
+        ])
+    {
+        Title = "Book the sample meeting room",
+        Fallback = "Contact, people, day and room",
+    };
 
     // A kind from a newer version has no way through the tool, which refuses it, so its card is made as a
     // conversation makes one and shown in a popup the width of the window.
