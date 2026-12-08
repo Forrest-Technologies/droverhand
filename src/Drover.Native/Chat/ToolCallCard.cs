@@ -37,21 +37,11 @@ public sealed class ToolCallCard : Grid
     private readonly StatusNote forgetProblem = new() { Kind = NoteKind.Danger };
 
     // The question, for a call that waits for a person.
-    private readonly Facet ask = new() { Visibility = Visibility.Collapsed };
-
-    private readonly TextBlock askTitle = Styles.Text(null);
-
-    private readonly TextBlock askState = Styles.Text(null, "DvTextLabel");
-
-    private readonly ContentPresenter askDetails = new();
+    private readonly CardFrame ask = new(bare: false) { Visibility = Visibility.Collapsed };
 
     private readonly Button approve = new() { Kind = ButtonKind.Primary, Content = ToolCallCardViewModel.Approve };
 
     private readonly Button deny = new() { Content = ToolCallCardViewModel.Deny };
-
-    private readonly FlowPanel actions = new() { Visibility = Visibility.Collapsed, Gap = Tokens.Number("DvSpace2") };
-
-    private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
 
     private ToolCard? drawn;
 
@@ -180,26 +170,10 @@ public sealed class ToolCallCard : Grid
 
     private void BuildAsk()
     {
-        askTitle.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
-        AutomationProperties.SetHeadingLevel(askTitle, AutomationHeadingLevel.Level2);
-        askState.TextWrapping = TextWrapping.Wrap;
-        var head = new StackPanel { Spacing = Tokens.Number("DvSpace2"), Children = { askTitle, askState } };
-
         approve.Click += async (_, _) => await Answer(approve, true);
         deny.Click += async (_, _) => await Answer(deny, false);
-        actions.Children.Add(approve);
-        actions.Children.Add(deny);
-
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
-        column.Children.Add(head);
-        column.Children.Add(askDetails);
-        column.Children.Add(actions);
-        column.Children.Add(problem);
-
-        ask.Role = FacetRole.Frame;
-        ask.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace3"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace4"));
-        ask.Children.Add(column);
-        AutomationProperties.SetLabeledBy(ask, askTitle);
+        ask.Actions.Children.Add(approve);
+        ask.Actions.Children.Add(deny);
     }
 
     #endregion
@@ -257,14 +231,11 @@ public sealed class ToolCallCard : Grid
 
     private void DrawAsk()
     {
-        // The words and the two answers say it waits. A ring in the warning color around the whole question shouted it.
-        ask.Edge = Tokens.Brush(this, "DvLine");
-        askState.Foreground = Tokens.Brush(this, "DvWarn");
-        askTitle.Text = model.AskTitle;
-        askState.Text = model.Card.State;
+        ask.Show(model.AskTitle, model.AskTitle, null, model.Card.State, BadgeKind.Warn, model.Problem, NoteKind.Danger);
         if (!ReferenceEquals(drawn, model.Card))
         {
-            askDetails.Content = AskDetails();
+            ask.Body.Content = AskDetails();
+            ask.Body.Visibility = ask.Body.Content is null ? Visibility.Collapsed : Visibility.Visible;
         }
 
         // Each answer is described by the question, so it is never just "Approve" out of context.
@@ -273,8 +244,7 @@ public sealed class ToolCallCard : Grid
         AutomationProperties.SetName(deny, ToolCallCardViewModel.Deny);
         AutomationProperties.SetFullDescription(deny, model.AskTitle);
         // Keep the focused button in the tab order while the answer is sent. Answer guards duplicate presses.
-        actions.Visibility = model.SaysWhatIsAsked ? Visibility.Visible : Visibility.Collapsed;
-        problem.Text = model.Problem;
+        ask.Actions.Visibility = model.SaysWhatIsAsked ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private StackPanel? AskDetails()

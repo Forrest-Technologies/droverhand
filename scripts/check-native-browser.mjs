@@ -1,6 +1,7 @@
 // Smoke-test the trimmed publish under the server's exact CSP, served at the root as Drover's server serves it. Build
 // Drover.Presentation.Tests first for its Playwright runtime, or name another copy of the same Playwright version in
-// DROVER_PLAYWRIGHT. DROVER_BROWSER_FORMS_ONLY=1 runs just the form scenes at both widths in both themes.
+// DROVER_PLAYWRIGHT. DROVER_BROWSER_FORMS_ONLY=1 runs the form scenes. DROVER_BROWSER_SHARED_CARDS_ONLY=1 runs
+// the approval, takeover, file, and delegation scenes. Both modes use both widths and both themes.
 //
 // With DROVER_LIVE_ORIGIN set to a running Drover server, it instead captures each scene of the JSON file
 // DROVER_LIVE_SCENES against that server's real data, signed in as DROVER_LIVE_EMAIL / DROVER_LIVE_PASSWORD when given:
@@ -18,6 +19,8 @@ const published = path.resolve(process.argv[2] ?? 'artifacts/native/wwwroot');
 const pictures = path.resolve(process.argv[3] ?? 'artifacts/native-smoke');
 const webRoot = published;
 const formsOnly = process.env.DROVER_BROWSER_FORMS_ONLY === '1';
+const sharedCardsOnly = process.env.DROVER_BROWSER_SHARED_CARDS_ONLY === '1';
+const sharedCardScenes = ['conversation-approval', 'conversation-takeover', 'conversation-file-card', 'conversation-delegation'];
 const { chromium } = await import(process.env.DROVER_PLAYWRIGHT ?? path.join(repository, 'tests/Drover.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs'));
 if (process.env.DROVER_LIVE_ORIGIN) {
     await captureLive(process.env.DROVER_LIVE_ORIGIN, published);
@@ -591,6 +594,21 @@ const approvalInitialEvents = [
         }),
     ]),
 ];
+const takeoverCallId = '0196f1a0-0000-7000-8000-000000000044';
+const takeoverPart = {
+    kind: 'tool_call', toolCallId: takeoverCallId, toolName: 'computer_handover',
+    arguments: JSON.stringify({ reason: 'Open the sample report and confirm its date.' }),
+};
+const takeoverMessage = {
+    ...approvalMessages.at(-1), position: 1, runId: null, parts: [takeoverPart],
+};
+const fileCardMessage = {
+    ...takeoverMessage, parts: [{ kind: 'file', fileId: sampleAudio.id, file: sampleAudio }],
+};
+const delegationMessage = { ...unusableMessages.at(-1), position: 1 };
+const delegationEvents = handoffToolEvents.map(event => event.type === 'delegation.completed'
+    ? { ...event, data: JSON.stringify({ ...JSON.parse(event.data), summary: 'The sample folder contains the report.' }) }
+    : event);
 const outreachApprovalEvents = [
     ...approvalInitialEvents.slice(0, 3),
     approvalEvent(4, 'run.waiting', { status: 'waiting', reason: 'awaiting_approval', error: null, attempt: 1, usage: null }),
@@ -804,6 +822,7 @@ const screens = [
     ['conversation', `/talk/${botId}`, 'Sample bot'],
     ...Object.entries(headerNames).map(([scene, name]) => [scene, `/talk/${botId}`, name]),
     ['conversation-approval', `/talk/${botId}`, 'Sample bot'],
+    ...sharedCardScenes.slice(1).map(name => [name, `/talk/${botId}`, 'Sample bot']),
     ['conversation-picker', `/talk/${botId}`, 'Sample bot'],
     ...formScenes.map(name => [name, `/talk/${botId}`, 'Sample bot']),
     ...Object.keys(displayCalls).map(name => [name, `/talk/${botId}`, 'Sample bot']),
@@ -1256,7 +1275,11 @@ try {
                     await route.fulfill({ status: 201, json: bot });
                     return;
                 }
-                else if (address.endsWith('/bots')) { body = current === 'meet-bot-empty' ? [] : current === 'conversation-unusable-tool-request' ? [bot, helperBot] : headerBot ? [headerBot] : [bot]; }
+                else if (address.endsWith('/bots')) {
+                    body = current === 'meet-bot-empty' ? []
+                        : ['conversation-unusable-tool-request', 'conversation-delegation'].includes(current) ? [bot, helperBot]
+                        : headerBot ? [headerBot] : [bot];
+                }
                 else if (address.endsWith(`/bots/${botId}`)) { body = headerBot ?? bot; }
                 else if (address.endsWith(`/bots/${botId}/initiative`)) { body = initiative; }
                 else if (address.endsWith('/voice/talking-avatar') && method === 'GET') {
@@ -1314,7 +1337,7 @@ try {
                 else if (address.endsWith(`/bots/${helperBotId}/notify`)) { body = { notifies: false }; }
                 else if (address.endsWith(`/bots/${helperBotId}/sandbox`)) { body = { available: false, hasSandbox: false, desktop: false, state: 'stopped' }; }
                 else if (address.includes(`/bots/${helperBotId}/`)) { body = []; }
-                else if (address.endsWith(`/bots/${botId}/sandbox`)) { body = { available: true, hasSandbox: true, desktop: current === 'conversation', state: 'running' }; }
+                else if (address.endsWith(`/bots/${botId}/sandbox`)) { body = { available: true, hasSandbox: true, desktop: current === 'conversation' || current === 'conversation-takeover', state: 'running' }; }
                 else if (address.endsWith(`/bots/${botId}/git`)) { body = []; }
                 else if (address.endsWith('/sandbox/options')) { body = { available: true, maxIdleMinutes: 60 }; }
                 else if (address.endsWith('/schedules/options')) { body = { allowCalls: true, maxCallBodyBytes: 1048576, maxCallsPerHour: 60 }; }
@@ -1447,6 +1470,7 @@ try {
                 else if (address.endsWith('/seen')) { await route.fulfill({ status: 204 }); return; }
                 else if (address.endsWith('/stream')) {
                     if (current === 'conversation-load-failed' || current === 'conversation-unusable-tool-request'
+                        || (sharedCardsOnly && sharedCardScenes.includes(current))
                         || current === 'conversation-status' || current === 'side-chat-actions'
                         || current === 'side-chat-pages') {
                         // A stream that ends triggers a reconnect and redraw. Keep these scenes on the same frame
@@ -1651,8 +1675,9 @@ try {
                     await route.fulfill({ json: approvalRun });
                     const seq = approvalInitialEvents.length + approvalAnswerEvents.length;
                     const answered = [
-                        approvalEvent(seq + 1, 'tool.approved', { toolCallId: decision.toolCallId, decidedByUserId: person.userId }),
-                        approvalEvent(seq + 2, 'tool.started', { toolCallId: decision.toolCallId }),
+                        approvalEvent(seq + 1, decision.approved ? 'tool.approved' : 'tool.denied',
+                            { toolCallId: decision.toolCallId, decidedByUserId: person.userId }),
+                        ...(decision.approved ? [approvalEvent(seq + 2, 'tool.started', { toolCallId: decision.toolCallId })] : []),
                     ];
                     approvalAnswerEvents.push(...answered);
                     for (const stream of approvalStreams) {
@@ -1707,7 +1732,10 @@ try {
                     }
 
                     const sideChat = address.endsWith(`/threads/${sideLinkThread.id}/messages`);
-                    body = current === 'conversation-reply' ? replyMessages
+                    body = current === 'conversation-takeover' ? [takeoverMessage]
+                        : current === 'conversation-file-card' ? [fileCardMessage]
+                        : current === 'conversation-delegation' ? [delegationMessage]
+                        : current === 'conversation-reply' ? replyMessages
                         : current === 'conversation-card-answer-quote' ? quoteFixture
                         : current === 'conversation-picker' ? cardConversation(pickerCall)
                         : current === 'conversation-form-long' ? cardConversation(formCall, JSON.stringify(longForm))
@@ -1754,7 +1782,7 @@ try {
                         : current === 'conversation-unusable-tool-request'
                             ? (unusableRegenerateRequests > 0 ? unusableMessages.slice(0, 3) : unusableMessages)
                             : current === 'conversation-search' ? searchMessages
-                                : current === 'conversation-approval' ? approvalMessages
+                                : current === 'conversation-approval' ? (sharedCardsOnly ? approvalMessages.slice(-2) : approvalMessages)
                                 : address.endsWith(`/threads/${outreachDraftThreadId}/messages`) ? [outreachApprovalMessage]
                                     : current === 'conversation-outreach'
                                         ? outreachMessages.map(message => ({ ...message, outreach: outreachStored.get(message.id) ?? message.outreach }))
@@ -1773,7 +1801,8 @@ try {
                     return;
                 }
                 else if (address.endsWith('/files/rules')) { body = { maxFileBytes: 26214400 }; }
-                else if (address.endsWith('/tool-events')) { body = current === 'conversation-unusable-tool-request' ? handoffToolEvents : []; }
+                else if (address.endsWith('/tool-events')) { body = current === 'conversation-unusable-tool-request' ? handoffToolEvents
+                    : current === 'conversation-delegation' ? delegationEvents : []; }
                 // The zones the server knows, as the routine form offers them; the browser's own zone is one of them.
                 else if (address === '/api/time-zones') {
                     if (current === 'routine-zones-failed') {
@@ -1977,7 +2006,7 @@ try {
                 else { await route.fulfill({ status: 404, body: '' }); return; }
                 await route.fulfill({ json: pagedMessages ? { messages: body, hasEarlier: false } : body });
             });
-            if (!formsOnly) {
+            if (!formsOnly && !sharedCardsOnly) {
                 current = 'bot-editor-scroll-tools';
                 const visibleTools = page.getByRole('group', { name: 'Every tool in Built in for Sample bot', exact: true });
                 await checkBotSectionKeepsPosition(page, 'Tools', 'Tools, 1 allowed · 1 ask first', visibleTools);
@@ -1993,7 +2022,8 @@ try {
                 await checkRoutineFallback(page, width, theme, name => { current = name; });
                 progress(`quiet routine ${width} ${theme}`);
             }
-            const activeScreens = formsOnly ? screens.filter(([name]) => formScenes.includes(name)) : [...screens, ...nativeProjectScreens];
+            const activeScreens = sharedCardsOnly ? screens.filter(([name]) => sharedCardScenes.includes(name))
+                : formsOnly ? screens.filter(([name]) => formScenes.includes(name)) : [...screens, ...nativeProjectScreens];
             for (const [name, address, title, heading = title] of activeScreens) {
                 current = name;
                 cardAnsweredElsewhere = false;
@@ -2042,7 +2072,7 @@ try {
                     || Object.hasOwn(headerNames, name)
                     || name === 'conversation-picker' || name === 'conversation-quick-replies'
                     || name === 'conversation-reactions' || name === 'conversation-outreach' || name === 'conversation-card-answer-quote' || name === 'conversation-reply'
-                    || name === 'conversation-picker-answered-elsewhere' || name === 'conversation-approval' || formScenes.includes(name)
+                    || name === 'conversation-picker-answered-elsewhere' || sharedCardScenes.includes(name) || formScenes.includes(name)
                     || Object.hasOwn(displayCalls, name)) {
                     // A fresh runtime, so the conversation reads from the start and meets the failed answer.
                     await page.goto(`${origin}${target}`);
@@ -2211,7 +2241,7 @@ try {
                     await checkConversationHeader(page, headerNames[name], width);
                     await page.emulateMedia({ reducedMotion: 'reduce' });
                 }
-                if (name === 'conversation-approval') {
+                if (name === 'conversation-approval' && !sharedCardsOnly) {
                     await page.getByRole('button', { name: 'Approve', exact: true }).first().waitFor({ state: 'attached', timeout: 20000 });
                 }
                 if (name.startsWith('model-sign-in-')) {
@@ -2680,6 +2710,20 @@ try {
                         }
                     }
                 }
+                if (sharedCardScenes.includes(name) && (name !== 'conversation-approval' || sharedCardsOnly)) {
+                    try {
+                        if (name === 'conversation-approval') {
+                            await checkSharedApproval(page, width, theme);
+                        } else {
+                            await checkSharedCard(page, name, width, theme);
+                        }
+                    } catch (cause) {
+                        const diagnostic = path.join(pictures, `${name}-check-error-${width}-${theme}`);
+                        await page.screenshot({ path: `${diagnostic}.png` });
+                        await fs.writeFile(`${diagnostic}.txt`, await page.locator('body').ariaSnapshot());
+                        throw cause;
+                    }
+                }
                 assert.equal(errors.length, 0, errors.join('\n'));
                 await page.screenshot({ path: path.join(pictures, `${name}-${width}-${theme}.png`) });
                 if (name === 'conversation-load-failed') {
@@ -2771,7 +2815,7 @@ try {
                     await checkPastedAndDroppedFiles(page, uploadedFiles, width, theme);
                     await checkStopBounds(page, width);
                 }
-                if (name === 'conversation-approval') {
+                if (name === 'conversation-approval' && !sharedCardsOnly) {
                     await checkApprovalKeepsPosition(page, width, theme);
                 }
                 if (name === 'conversation') {
@@ -2917,7 +2961,7 @@ try {
                     heldRoute = null;
                 }
             }
-            if (formsOnly) {
+            if (formsOnly || sharedCardsOnly) {
                 await context.close();
                 continue;
             }
@@ -5035,6 +5079,78 @@ async function checkConversationSearch(page, width) {
     await waitForMessagePosition(80, 900);
     process.stdout.write(`conversation-search ${width}: passed\n`);
     progress(`conversation-search ${width}`);
+}
+
+async function checkSharedApproval(page, width, theme) {
+    const answers = label => page.getByRole('button', { name: label, exact: true });
+    await answers('Approve').nth(2).waitFor({ state: 'visible', timeout: 60000 });
+    await checkCardFits(page, width, [answers('Approve').first(), answers('Deny').first()]);
+    await page.screenshot({ path: path.join(pictures, `conversation-approval-waiting-${width}-${theme}.png`) });
+
+    for (const [index, label, key] of [[0, 'Approve', 'Enter'], [1, 'Deny', 'Space']]) {
+        const answer = answers(label).first();
+        await focusWhenSettled(page, answer, label);
+        const sent = page.waitForResponse(response => response.request().method() === 'POST'
+            && new URL(response.url()).pathname.endsWith(`/tool-calls/${approvalCallIds[index]}/decision`));
+        await page.keyboard.press(key);
+        assert((await sent).ok(), `${label} sends a decision for the named call.`);
+        await answers(label).nth(2 - index).waitFor({ state: 'detached' });
+    }
+
+    assert.deepEqual(approvalDecisions, [
+        { toolCallId: approvalCallIds[0], approved: true },
+        { toolCallId: approvalCallIds[1], approved: false },
+    ]);
+}
+
+async function checkSharedCard(page, name, width, theme) {
+    const capture = state => page.screenshot({ path: path.join(pictures, `${name}-${state}-${width}-${theme}.png`) });
+    const button = label => page.getByRole('button', { name: label, exact: true });
+    if (name === 'conversation-takeover') {
+        const open = button('Open the screen');
+        const decline = button('I cannot do it');
+        await page.getByRole('heading', { name: 'Sample bot asks you to take over its screen', exact: true })
+            .waitFor({ state: 'visible' });
+        await checkCardFits(page, width, [open, decline]);
+        await capture('waiting');
+        await focusWhenSettled(page, decline, 'I cannot do it');
+        await page.keyboard.press('Enter');
+        await button('Back').waitFor({ state: 'visible' });
+        await focusWhenSettled(page, button('Back'), 'Back');
+        await page.keyboard.press('Space');
+        await open.waitFor({ state: 'visible' });
+    } else if (name === 'conversation-file-card') {
+        const download = page.getByRole('link', { name: `Download ${sampleAudio.name}`, exact: true });
+        const play = button(`Play ${sampleAudio.name}`);
+        await checkCardFits(page, width, [download, play]);
+        await capture('ready');
+        await focusWhenSettled(page, download, `Download ${sampleAudio.name}`);
+        const saving = page.waitForEvent('download');
+        await page.keyboard.press('Enter');
+        const saved = await saving;
+        assert.equal(saved.suggestedFilename(), sampleAudio.name);
+        assert.deepEqual(await fs.readFile(await saved.path()), sampleAudioBytes);
+    } else {
+        const label = `Sample bot asked Sample helper: ${handoffTask}`;
+        const closed = page.getByRole('button', { name: label, exact: true, expanded: false });
+        await checkCardFits(page, width, [closed]);
+        await capture('closed');
+        await focusWhenSettled(page, closed, 'Handed work');
+        await page.keyboard.press('Enter');
+        await waitForShown(page, 'The sample folder contains the report.');
+        const opened = page.getByRole('button', { name: label, exact: true, expanded: true });
+        await checkCardFits(page, width, [opened]);
+        await capture('open');
+    }
+}
+
+async function checkCardFits(page, width, controls) {
+    for (const control of controls) {
+        await control.waitFor({ state: 'visible' });
+        const box = await showOnCanvas(page, control, 0);
+        assert(box.width > 0 && box.x >= -1 && box.x + box.width <= width + 1,
+            `Card control exceeds the ${width}px viewport: ${JSON.stringify(box)}.`);
+    }
 }
 
 // Approving one of several waiting requests must leave the reader where they were and the focus near the answered

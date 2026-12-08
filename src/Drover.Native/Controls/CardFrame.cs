@@ -11,7 +11,7 @@ internal sealed class CardFrame : Grid
 
     private readonly FlowPanel header = new() { Gap = Tokens.Number("DvSpace2") };
 
-    private readonly TextBlock title = Styles.Text(null, "DvTextLabel");
+    private readonly TextBlock title = Heading();
 
     private readonly Badge state = new() { Kind = BadgeKind.Warn, Wraps = true };
 
@@ -21,7 +21,7 @@ internal sealed class CardFrame : Grid
 
     private readonly bool bare;
 
-    private bool waiting;
+    private string? edge;
 
     #endregion
 
@@ -30,9 +30,6 @@ internal sealed class CardFrame : Grid
     public CardFrame(bool bare)
     {
         this.bare = bare;
-        title.TextWrapping = detail.TextWrapping = TextWrapping.Wrap;
-        title.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
-        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level2);
         header.Children.Add(title);
         header.Children.Add(state);
         parts.Children.Add(header);
@@ -48,7 +45,7 @@ internal sealed class CardFrame : Grid
         }
         else
         {
-            frame.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace3"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace4"));
+            SetInset("DvSpace4");
             frame.Children.Add(parts);
             Children.Add(frame);
             this.WhenShownOrRethemed(Paint);
@@ -67,12 +64,22 @@ internal sealed class CardFrame : Grid
 
     #region Public Methods
 
-    public void Show(string name, string heading, string? text, bool waitsForAnswer, string? noteText, NoteKind kind)
+    public void Show(string name, string heading, string? text, bool waitsForAnswer, string? noteText, NoteKind kind) =>
+        Show(name, heading, text, waitsForAnswer ? CardStates.Waiting : null, BadgeKind.Warn, noteText, kind);
+
+    public void Show(
+        string name,
+        string heading,
+        string? text,
+        string? stateText,
+        BadgeKind stateKind,
+        string? noteText,
+        NoteKind kind)
     {
-        waiting = waitsForAnswer;
         title.Text = heading;
-        state.Text = CardStates.Waiting;
-        state.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
+        state.Kind = stateKind;
+        state.Text = stateText ?? string.Empty;
+        state.Visibility = string.IsNullOrEmpty(stateText) ? Visibility.Collapsed : Visibility.Visible;
         detail.Text = text ?? string.Empty;
         detail.Visibility = bare || string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         note.Kind = kind;
@@ -86,6 +93,46 @@ internal sealed class CardFrame : Grid
         Paint();
     }
 
+    // The disclosure keeps its own focusable header and expand/collapse peer inside the shared surface.
+    public void UseDisclosureHeader(UIElement toggle)
+    {
+        parts.Children.Remove(header);
+        parts.Children.Insert(0, toggle);
+        detail.Visibility = Visibility.Collapsed;
+        Actions.Visibility = Visibility.Collapsed;
+    }
+
+    public void UseNotes(params UIElement[] notes)
+    {
+        parts.Children.Remove(note);
+        foreach (var item in notes)
+        {
+            parts.Children.Add(item);
+        }
+    }
+
+    public void SetInset(string token)
+    {
+        var inset = Tokens.Number(token);
+        frame.Padding = new(inset, Tokens.Number("DvSpace3"), inset, Tokens.Number("DvSpace4"));
+    }
+
+    public void SetEdge(string? token)
+    {
+        edge = token;
+        Paint();
+    }
+
+    public void SetTitleToolTip(string text) => ToolTipService.SetToolTip(title, text);
+
+    public static TextBlock Heading()
+    {
+        var heading = Styles.Text(null, "DvTextLabel");
+        heading.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+        return heading;
+    }
+
     #endregion
 
     #region Private Methods
@@ -95,7 +142,7 @@ internal sealed class CardFrame : Grid
     private void Paint()
     {
         frame.Fill = Tokens.Brush(this, "DvBg2");
-        frame.Edge = Tokens.Brush(this, "DvLine");
+        frame.Edge = Tokens.Brush(this, edge ?? "DvLine");
     }
 
     #endregion

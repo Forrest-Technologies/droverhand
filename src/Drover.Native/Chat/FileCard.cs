@@ -19,7 +19,7 @@ public sealed class FileCard : Grid
 
     private readonly DroverApi api;
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace2"), HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly CardFrame card = new(bare: false);
 
     private readonly PlainButton picture = new() { HoverFill = null, Radius = null, HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left };
 
@@ -39,15 +39,7 @@ public sealed class FileCard : Grid
 
     private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
 
-    private readonly Facet card = new();
-
-    private readonly SolidColorBrush clear = new(Microsoft.UI.Colors.Transparent);
-
-    private readonly TextBlock name = Styles.Text(null);
-
     private readonly TextBlock facts = Styles.Text(null, "DvTextCaption");
-
-    private readonly FlowPanel deviceActions = new() { Gap = Tokens.Number("DvSpace1"), VerticalAlignment = VerticalAlignment.Center };
 
     // Save, share, and download are known by their icons; each is named with the file it acts on, also as its tooltip.
     private readonly IconButton save = new() { Icon = IconName.Download, Label = FileCardViewModel.Save };
@@ -114,7 +106,8 @@ public sealed class FileCard : Grid
 
         // A file takes the width its content needs, up to the width of a picture and the room it is given, as the
         // web client's file does; it never takes its width from where it happens to sit.
-        column.MaxWidth = Tokens.Number("DvImageWidth");
+        card.MaxWidth = Tokens.Number("DvImageWidth");
+        card.HorizontalAlignment = HorizontalAlignment.Left;
 
         pictureProblem.HorizontalAlignment = HorizontalAlignment.Center;
         pictureProblem.VerticalAlignment = VerticalAlignment.Center;
@@ -133,8 +126,6 @@ public sealed class FileCard : Grid
         showAll.Click += async (_, _) => await model.ShowAll();
         save.Click += async (_, _) => await model.Export(save: true);
         share.Click += async (_, _) => await model.Export(save: false);
-        deviceActions.Children.Add(save);
-        deviceActions.Children.Add(share);
 
         var downloadMark = new Icon { NameOfIcon = IconName.Download, Size = 20, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         download.Content = downloadMark;
@@ -175,36 +166,25 @@ public sealed class FileCard : Grid
             }
         });
 
-        name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
-        name.MaxLines = 2;
-        name.TextWrapping = TextWrapping.Wrap;
-        name.TextTrimming = TextTrimming.CharacterEllipsis;
-        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        words.Children.Add(name);
-        words.Children.Add(facts);
-        card.Role = FacetRole.Control;
-        card.ColumnSpacing = Tokens.Number("DvSpace3");
-        card.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        card.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        Grid.SetColumn(deviceActions, 1);
-        Grid.SetColumn(download, 1);
-        card.Children.Add(words);
-        card.Children.Add(deviceActions);
-        card.Children.Add(download);
+        var body = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+        body.Children.Add(picture);
+        body.Children.Add(preview);
+        body.Children.Add(cut);
+        body.Children.Add(facts);
+        body.Children.Add(caption);
+        card.Body.Content = body;
 
-        column.Children.Add(picture);
-        column.Children.Add(preview);
-        column.Children.Add(cut);
-        column.Children.Add(showAll);
-        column.Children.Add(problem);
-        column.Children.Add(card);
-        column.Children.Add(exported);
-        column.Children.Add(caption);
-        column.Children.Add(openPreview);
-        column.Children.Add(previewProblem);
-        column.Children.Add(playMedia);
-        column.Children.Add(nativePreview);
-        Children.Add(column);
+        card.Actions.Children.Add(showAll);
+        card.Actions.Children.Add(save);
+        card.Actions.Children.Add(share);
+        card.Actions.Children.Add(download);
+        card.Actions.Children.Add(openPreview);
+        card.Actions.Children.Add(playMedia);
+        FlowPanel.SetFullRow(nativePreview, true);
+        card.Actions.Children.Add(nativePreview);
+
+        card.UseNotes(problem, exported, previewProblem);
+        Children.Add(card);
         Children.Add(previewDialog);
         Children.Add(mediaDialog);
 
@@ -283,14 +263,10 @@ public sealed class FileCard : Grid
         DrawPicture();
         DrawText();
 
-        var inlinePicture = model.Kind is FileKind.Image;
-        card.Fill = inlinePicture ? clear : Tokens.Brush(this, "DvBg2");
-        card.Edge = inlinePicture ? clear : null;
-        card.Padding = inlinePicture ? Tokens.Space("DvSpace1", "DvSpace1") : Tokens.Space("DvSpace3", "DvSpace2");
-        name.Text = model.File.Name;
-        ToolTipService.SetToolTip(name, model.File.Name);
+        card.Show(model.File.Name, model.File.Name, null, waitsForAnswer: false, noteText: null, NoteKind.Info);
+        card.SetTitleToolTip(model.File.Name);
         facts.Text = model.Facts;
-        deviceActions.Visibility = model.Delivers ? Visibility.Visible : Visibility.Collapsed;
+        save.Visibility = share.Visibility = model.Delivers ? Visibility.Visible : Visibility.Collapsed;
         download.Visibility = model.Delivers ? Visibility.Collapsed : Visibility.Visible;
         // The pressed button stays enabled: disabling it would take keyboard and screen reader focus away from it. The
         // model ignores a press while it works, and the state is told to assistive technology instead.
@@ -374,7 +350,8 @@ public sealed class FileCard : Grid
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        room = Math.Min(availableSize.Width, Tokens.Number("DvImageWidth"));
+        var framePadding = Tokens.Number("DvSpace4") * 2;
+        room = Math.Max(0, Math.Min(availableSize.Width, card.MaxWidth) - framePadding);
         KeepPictureShape();
         return base.MeasureOverride(availableSize);
     }

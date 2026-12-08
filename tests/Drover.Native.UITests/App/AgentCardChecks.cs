@@ -28,6 +28,7 @@ internal sealed partial class ScreenChecks
         await A_long_table_is_drawn_through_the_list_window();
         await A_long_checklist_is_drawn_through_the_list_window();
         await Every_kind_fits_at_360_and_works_by_keyboard();
+        await Approval_takeover_file_and_delegation_cards_share_one_frame_at_360();
         await A_required_field_left_empty_says_it_is_needed_and_takes_the_focus();
         await A_card_of_an_unknown_kind_shows_its_fallback_and_no_buttons();
 
@@ -385,6 +386,55 @@ internal sealed partial class ScreenChecks
             Require(!Descendants(card).OfType<Microsoft.UI.Xaml.Controls.Button>().Any(button => IsShown(button)), "the unknown card has a button");
             Require(Descendants(card).Prepend(card).Any(element => AutomationProperties.GetName(element) == $"Card from {BotName}"), "the unknown card has the wrong accessible name");
             Require(!ScrollsSideways(card) && card.ActualWidth <= Width(), "the unknown card is wider than the window");
+        }
+        finally
+        {
+            popup.IsOpen = false;
+        }
+    }
+
+    private async Task Approval_takeover_file_and_delegation_cards_share_one_frame_at_360()
+    {
+        const int NarrowWidth = 360;
+        await AtWidth(NarrowWidth);
+        var callId = Guid.NewGuid();
+        var tool = new ToolCallView(callId, "sandbox_run", "Run a command",
+            """{"command":"sample check"}""", "ask", "awaiting_approval").ToCard();
+        var approval = new ToolCallCard { Card = tool, BotName = BotName };
+        var takeover = new TakeoverCard { BotName = BotName, Reason = "Open the sample report and confirm its date." };
+        var file = new FileCard
+        {
+            File = new SharedFile(callId, "sample-report.pdf", "application/pdf", 1024, "/sample-report.pdf", true,
+                DateTimeOffset.UnixEpoch),
+        };
+        var delegation = new DelegationCard
+        {
+            Item = new DelegationItem(callId, BotName, Guid.NewGuid(), "Check helper", "Find the sample report.",
+                DelegationPhase.Done, "The report is ready.", DelegationRefusal.None, null, 0),
+        };
+
+        FrameworkElement[] cards = [approval, takeover, file, delegation];
+        var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
+        var room = Math.Min(NarrowWidth, Width()) - 32;
+        var column = new StackPanel { Width = room };
+        foreach (var card in cards)
+        {
+            column.Children.Add(card);
+        }
+
+        var popup = new Popup { XamlRoot = root.XamlRoot, Child = column, IsOpen = true };
+        try
+        {
+            await Until("the four card frames to be laid out", () => cards.All(card => IsShown(card)) ? column : null);
+            foreach (var card in cards)
+            {
+                var frames = Descendants(card).OfType<CardFrame>().Where(IsShown).ToArray();
+                Require(frames.Length == 1, $"{card.GetType().Name} needs one visible card frame");
+                var frame = frames[0];
+                var bounds = frame.TransformToVisual(column).TransformBounds(new(0, 0, frame.ActualWidth, frame.ActualHeight));
+                Require(bounds.Left >= -1 && bounds.Right <= room + 1 && !ScrollsSideways(frame),
+                    $"{card.GetType().Name} extends past the conversation at {Width():0} px");
+            }
         }
         finally
         {
