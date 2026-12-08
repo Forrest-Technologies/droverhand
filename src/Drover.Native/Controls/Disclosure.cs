@@ -9,11 +9,13 @@ public sealed class Disclosure : Grid
 {
     #region Private Fields
 
-    private readonly Facet frame = new();
+    private readonly Facet? frame;
+
+    private readonly CardFrame? cardFrame;
 
     private readonly DisclosureButton toggle;
 
-    private readonly TextBlock title = Styles.Text(null);
+    private readonly TextBlock title;
 
     private readonly ContentPresenter status = new() { VerticalAlignment = VerticalAlignment.Center };
 
@@ -27,8 +29,14 @@ public sealed class Disclosure : Grid
 
     #region Constructors
 
-    public Disclosure()
+    public Disclosure() : this(null)
     {
+    }
+
+    internal Disclosure(CardFrame? cardFrame)
+    {
+        this.cardFrame = cardFrame;
+        title = Styles.Text(null);
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level2);
 
         var titleRow = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
@@ -45,18 +53,35 @@ public sealed class Disclosure : Grid
         content.Children.Add(words);
         content.Children.Add(mark);
 
-        toggle = new(this) { HoverFill = "DvBg2", RingInside = true, Radius = null, Content = content };
+        toggle = new(this)
+        {
+            HoverFill = cardFrame is null ? "DvBg2" : "DvBg3",
+            RingInside = true,
+            Radius = null,
+            Content = content,
+        };
         toggle.MinHeight = Targets.Minimum;
         toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
         toggle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         toggle.Click += (_, _) => Open = !Open;
 
-        frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        SetRow(body, 1);
-        frame.Children.Add(toggle);
-        frame.Children.Add(body);
-        Children.Add(frame);
+        if (cardFrame is null)
+        {
+            frame = new Facet();
+            frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            SetRow(body, 1);
+            frame.Children.Add(toggle);
+            frame.Children.Add(body);
+            Children.Add(frame);
+        }
+        else
+        {
+            cardFrame.UseDisclosureHeader(toggle);
+            cardFrame.Body.Content = body;
+            Children.Add(cardFrame);
+        }
+
         Show();
         this.WhenShownOrRethemed(Show);
     }
@@ -185,7 +210,15 @@ public sealed class Disclosure : Grid
     public void Settle(string colorKey)
     {
         var brush = new SolidColorBrush(Tokens.Color(this, colorKey));
-        frame.Edge = brush;
+        if (cardFrame is not null)
+        {
+            cardFrame.SetEdgeBrush(brush);
+        }
+        else
+        {
+            frame!.Edge = brush;
+        }
+
         Motion.Settle(brush, Tokens.Color(this, Resting));
     }
 
@@ -200,8 +233,6 @@ public sealed class Disclosure : Grid
         summary.TextWrapping = SummaryWraps ? TextWrapping.Wrap : TextWrapping.NoWrap;
         summary.TextTrimming = SummaryWraps && SummaryLines == 0 ? TextTrimming.None : TextTrimming.CharacterEllipsis;
         summary.MaxLines = SummaryLines;
-        toggle.Padding = Tokens.Space(Inset, "DvSpace3");
-        body.Padding = new(Tokens.Number(Inset), Tokens.Number("DvSpace2"), Tokens.Number(Inset), Tokens.Number("DvSpace5"));
         status.Content = Status;
         summary.Text = Summary ?? string.Empty;
         summary.Visibility = !Open && Summary is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -209,8 +240,18 @@ public sealed class Disclosure : Grid
         mark.Foreground = Tokens.Brush(this, "DvText3");
         body.Content = Open ? Body : null;
         body.Visibility = Open ? Visibility.Visible : Visibility.Collapsed;
-        frame.Role = FacetRole.Frame;
-        frame.Edge = Tokens.Brush(this, Running ? "DvEmber" : Edge ?? Resting);
+        var edge = Running ? "DvEmber" : Edge ?? Resting;
+        toggle.Padding = Tokens.Space(Inset, "DvSpace3");
+        if (frame is not null)
+        {
+            body.Padding = new(Tokens.Number(Inset), Tokens.Number("DvSpace2"), Tokens.Number(Inset), Tokens.Number("DvSpace5"));
+            frame.Role = FacetRole.Frame;
+            frame.Edge = Tokens.Brush(this, edge);
+        }
+        else
+        {
+            cardFrame!.ShowDisclosure(Title, Open, Inset, edge);
+        }
 
         AutomationProperties.SetName(toggle, !Open && Summary is not null ? $"{Title}, {Summary}" : Title);
     }

@@ -159,6 +159,30 @@ public sealed partial class NativeInterfaceRuleTests
     }
 
     [Fact]
+    public void Every_card_in_a_conversation_uses_the_card_frame()
+    {
+        var cards = Repository.NativeFiles(".cs").Where(file =>
+            file.Path.StartsWith("Chat/", StringComparison.Ordinal)
+            && (file.Path.EndsWith("Card.cs", StringComparison.Ordinal) || file.Path is "Chat/CardCall.cs")
+            // This is the error shown in place of an unusable reply, not a card from a tool call.
+            && file.Path is not "Chat/UnusableToolRequestCard.cs").ToList();
+        cards.Select(file => file.Path).Should().Contain(
+            ["Chat/ToolCallCard.cs", "Chat/TakeoverCard.cs", "Chat/FileCard.cs", "Chat/DelegationCard.cs", "Chat/CardCall.cs"]);
+
+        foreach (var (path, source) in cards)
+        {
+            source.Should().MatchRegex(@"\b(?:readonly CardFrame|new CardFrame)\b", path);
+            source.Should().NotContain("FacetRole.", path);
+            if (path == "Chat/ToolCallCard.cs")
+            {
+                // The tool's work row still opens through a standalone Disclosure.
+                source.Should().Contain("readonly Disclosure section");
+                source.Should().Contain("readonly CardFrame ask");
+            }
+        }
+    }
+
+    [Fact]
     public void Card_figures_use_no_accent_color()
     {
         // A board's figures are the bot's content, drawn in text and never in an accent. Only the state word that
