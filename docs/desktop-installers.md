@@ -12,14 +12,16 @@ Download the DMG for the architecture named in its filename. Open it, then open 
 
 ## Linux
 
-Download the x64 deb and its checksum. The attestation is the trust anchor. An armored signature in the same directory is optional and does not identify the publisher, because no public key fingerprint is published yet.
+Download the x64 `.deb` for Debian or Ubuntu, or use the x64 `.AppImage` for a portable install. Download the matching checksum. The attestation is the trust anchor. An armored signature in the same directory is optional and does not identify the publisher, because no public key fingerprint is published yet.
 
 ```bash
 sha256sum --check drover-linux-x64-1.2.3-signed.deb.sha256
 sudo apt install ./drover-linux-x64-1.2.3-signed.deb
 ```
 
-The application is available as `drover` and in the desktop application menu. An unsigned package is clearly named and can still be inspected and installed.
+For AppImage, run `chmod +x ./drover-linux-x64-1.2.3-unsigned.AppImage` and open the file. If FUSE is unavailable, run the file with `--appimage-extract-and-run`. The desktop update feed offers the `.deb`.
+
+The installed `.deb` is available as `drover` and in the desktop application menu. An unsigned package is clearly named and can still be inspected and installed.
 
 ## Verify provenance
 
@@ -34,7 +36,7 @@ gh attestation verify drover-windows-x64-1.2.3-signed.msix \
 
 ## Maintainer release setup
 
-The `release` workflow builds on GitHub-hosted runners. A manual `workflow_dispatch` run builds and attests unsigned packages. It cannot publish a GitHub release. Version tags at commits on `main` may publish releases after the signing jobs pass through the protected `release` environment.
+The `release` workflow builds on GitHub-hosted runners. Run **Actions → release → Run workflow** on a branch to build the Windows MSIX, macOS DMG, Linux DEB and AppImage, Android APK, and iOS Simulator app for testing. The workflow attests the unsigned desktop packages. It cannot publish a GitHub release. Version tags at commits on `main` may publish releases after the signing jobs pass through the protected `release` environment.
 
 Add these environment secrets when signing material exists.
 
@@ -53,7 +55,7 @@ Add the matching Ed25519 public value as the repository variable `UPDATE_SIGNING
 design and is embedded in packaged desktop builds. The private update key stays in the protected environment and
 signs the automatic update feed. See [desktop update verification](desktop-updates.md).
 
-The Windows certificate subject must be `CN=Forrest Technologies`, which matches the MSIX identity. The macOS certificate must contain a Developer ID Application identity. The Apple notary secrets belong to a dedicated App Store Connect API key. Encode each binary certificate or key file as one base64 string.
+The Windows certificate subject must be `CN=Forrest Technologies`, which matches the MSIX identity. The macOS certificate must contain a Developer ID Application identity. The Apple notary secrets belong to a dedicated App Store Connect API key. Encode each binary certificate or key file as one base64 string. For macOS, export the Developer ID Application certificate with its private key as a password-protected `.p12`. Use its password for `MACOS_CERTIFICATE_PASSWORD` and the App Store Connect key ID and issuer ID for the notary secrets. On the next approved version tag, the workflow signs the app and DMG, notarizes and staples the DMG, and checks Gatekeeper. [iOS and TestFlight setup](ios-release.md) uses separate credentials.
 
 The `release` environment allows deployment only from version tags, and a required reviewer must approve access. Pull request jobs and manual dry runs do not enter it. If a platform's complete secret set is missing on a protected tag, that platform publishes an artifact whose filename says `unsigned`. A partial secret set fails the job.
 
