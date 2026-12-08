@@ -84,9 +84,19 @@ EOF
   codesign --display --entitlements - "$app" > "$temp/signed-entitlements.plist"
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.cs.allow-jit' "$temp/signed-entitlements.plist")" == true ]]
   codesign --verify --deep --strict --verbose=2 "$app"
+else
+  # Apple silicon refuses an app whose signature is missing or no longer matches its files, and says it is
+  # damaged. An ad-hoc signature fixes that. It is not an identity, so the first open still asks for approval.
+  codesign --force --deep --sign - "$app"
+  codesign --verify --deep --strict --verbose=2 "$app"
 fi
 
 mkdir -p "$output_dir"
 dmg="$output_dir/drover-macos-$architecture-$version-$status.dmg"
-hdiutil create -quiet -volname DroverHand -srcfolder "$app" -ov -format UDZO "$dmg"
+# The disk image shows the app next to an Applications shortcut, so installing is a drag.
+stage="$temp/dmg"
+mkdir -p "$stage"
+cp -R "$app" "$stage/Drover.app"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname DroverHand -srcfolder "$stage" -ov -format UDZO "$dmg"
 printf '%s\n' "$dmg"
