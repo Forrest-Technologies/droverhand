@@ -106,4 +106,3 @@ jobs:
           dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared
           dotnet tool restore
           dotnet tool run nuget-license -- -i Drover.Native.slnx -t -a licenses/allowed.json -mapping licenses/url-mappings.json -override licenses/allowed-exceptions.json -err
-

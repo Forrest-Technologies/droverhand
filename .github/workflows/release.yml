@@ -146,6 +146,10 @@ jobs:
           dotnet publish src/Drover.Native -f net11.0-desktop -c Release -warnaserror \
             -p:DroverNativeTargetFrameworks=net11.0-desktop -r linux-x64 --self-contained true \
             "-p:DroverReleaseVersion=$VERSION" "-p:DroverUpdatePublicKey=$UPDATE_PUBLIC_KEY" -o artifacts/publish
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends desktop-file-utils squashfs-tools
       - name: Build and inspect Linux packages
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
