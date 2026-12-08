@@ -27,7 +27,7 @@ def jobs(text):
 
 parsed = jobs(workflow)
 
-for name in ("linux-finalize", "windows-finalize", "macos-finalize", "update-feed", "publish"):
+for name in ("linux-finalize", "windows-finalize", "macos-finalize", "ios-testflight", "ios-ipa-attest", "ios-upload", "update-feed", "publish"):
     if tag_gate not in parsed[name]:
         raise SystemExit(f"{name} must require a pushed tag.")
 
@@ -72,12 +72,12 @@ except SystemExit:
 if not leaked:
     raise SystemExit("A secret outside the release environment must fail this check.")
 
-for name in ("source", "linux-build", "windows-build", "macos-build"):
+for name in ("source", "linux-build", "windows-build", "macos-build", "ios-simulator", "ios-testflight"):
     body = parsed[name]
     if "id-token:" in body or "attestations:" in body or "actions/attest-" in body:
         raise SystemExit(f"{name} must not mint attestations.")
 
-for name in ("source-attest", "linux-attest", "windows-attest", "macos-attest"):
+for name in ("source-attest", "linux-attest", "windows-attest", "macos-attest", "ios-ipa-attest"):
     body = parsed[name]
     if "dotnet " in body or "scripts/package" in body:
         raise SystemExit(f"{name} must only download and attest.")
@@ -110,6 +110,31 @@ if re.search(r"(?m)(^|[\s])/p([\s]|$)", windows):
 macos = parsed["macos-finalize"]
 if "trap cleanup EXIT" not in macos or "drover-signing.p12" not in macos or "AuthKey.p8" not in macos:
     raise SystemExit("macOS signing must delete the certificate, the notary key, and the keychain on exit.")
+
+if not macos.index("xcrun stapler validate") < macos.index("spctl --assess") < macos.index("uses: actions/upload-artifact"):
+    raise SystemExit("Gatekeeper must check the stapled DMG before it is uploaded.")
+
+for name, expected in (
+    ("linux-build", "scripts/package-desktop-appimage.sh"),
+    ("linux-attest", "package/*.AppImage"),
+    ("linux-finalize", "release/*.AppImage"),
+    ("ios-simulator", "-p:RuntimeIdentifier=iossimulator-arm64"),
+    ("ios-testflight", "scripts/check-ios-ipa.sh"),
+    ("ios-upload", "needs: [ios-testflight, ios-ipa-attest]"),
+    ("android-dry-run", "if: github.event_name == 'workflow_dispatch'"),
+):
+    if expected not in parsed[name]:
+        raise SystemExit(f"{name} is missing its build or verification step: {expected}")
+
+if any("environment:" in parsed[name] for name in ("ios-simulator", "android-dry-run")):
+    raise SystemExit("Dry-run mobile builds must stay outside protected environments.")
+if "ios-testflight" in publish or "ios-upload" in publish:
+    raise SystemExit("The desktop release must work independently of Apple credentials.")
+
+ios_packaging = Path("scripts/package-ios-testflight.sh").read_text(encoding="utf-8")
+if "trap cleanup EXIT" not in ios_packaging or "security delete-keychain" not in ios_packaging:
+    raise SystemExit("iOS signing must clean up the temporary keychain, even after failure.")
+
 
 for needle in (
     "--source-ref refs/tags/v1.2.3",
