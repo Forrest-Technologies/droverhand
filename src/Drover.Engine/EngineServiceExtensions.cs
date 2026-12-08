@@ -35,6 +35,7 @@ public static class EngineServiceExtensions
         services.AddOptions<MemoryOptions>();
         services.TryAddSingleton<IValidateOptions<MemoryOptions>, MemoryOptionsValidator>();
         services.TryAddSingleton<RunScopes>();
+        services.TryAddSingleton<ConnectorHub>();
         services.TryAddSingleton<MemoryFeed>();
         services.TryAddSingleton<MemoryForgetRetry>();
         services.AddOptions<SandboxControlOptions>();
@@ -57,6 +58,7 @@ public static class EngineServiceExtensions
         services.AddSingleton<SandboxAvailability>();
         services.AddSingleton<SandboxControlService>();
         services.TryAddSingleton<RunScopes>();
+        services.TryAddSingleton<ConnectorHub>();
         services.TryAddSingleton<MemoryFeed>();
         services.TryAddSingleton<MemoryForgetRetry>();
         services.AddSingleton<RunSignal>();
@@ -106,6 +108,7 @@ public static class EngineServiceExtensions
         services.AddSingleton<RuleSuggestions>();
         services.AddScoped<SandboxSecretService>();
         services.AddScoped<ConnectorService>();
+        services.AddSingleton<ConnectorBroker>();
         services.AddScoped<GitAccountService>();
         services.AddSingleton<GitSignIns>();
         services.AddSingleton<GitHostAccess>();

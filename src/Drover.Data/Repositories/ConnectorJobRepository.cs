@@ -6,9 +6,21 @@ namespace Drover.Data.Repositories;
 /// </summary>
 public sealed class ConnectorJobRepository(DroverDbContext db)
 {
+    #region Constants
+
+    private const long ConnectorLockSeed = 0x434A4F42;
+
+    #endregion
+
     #region Public Methods
 
     public void Add(ConnectorJob job) => db.ConnectorJobs.Add(job);
+
+    /// <summary>Serializes job admission for one connector until the current transaction ends.</summary>
+    public Task LockForConnector(Guid connectorId, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({connectorId.ToString("N")}, {ConnectorLockSeed}))",
+            cancellationToken);
 
     public Task<ConnectorJob?> Find(Guid id, CancellationToken cancellationToken) =>
         db.ConnectorJobs.AsNoTracking().SingleOrDefaultAsync(job => job.Id == id, cancellationToken);
@@ -17,6 +29,20 @@ public sealed class ConnectorJobRepository(DroverDbContext db)
         db.ConnectorJobs.CountAsync(
             job => job.ConnectorId == connectorId
                 && (job.Status == ConnectorJobStatus.Queued || job.Status == ConnectorJobStatus.Claimed),
+            cancellationToken);
+
+    public Task<bool> IsClaimActive(
+        Guid id,
+        Guid connectorId,
+        Guid claimId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken) =>
+        db.ConnectorJobs.AnyAsync(
+            job => job.Id == id
+                && job.ConnectorId == connectorId
+                && job.ClaimId == claimId
+                && job.Status == ConnectorJobStatus.Claimed
+                && job.LeaseExpiresAt > now,
             cancellationToken);
 
     /// <summary>
@@ -82,6 +108,20 @@ public sealed class ConnectorJobRepository(DroverDbContext db)
                     .SetProperty(job => job.Status, ConnectorJobStatus.Done)
                     .SetProperty(job => job.Result, (JsonElement?)result),
                 cancellationToken) == 1;
+
+    public async Task<bool> TryDeleteClaimed(
+        Guid id,
+        Guid connectorId,
+        Guid claimId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken) =>
+        await db.ConnectorJobs
+            .Where(job => job.Id == id
+                && job.ConnectorId == connectorId
+                && job.ClaimId == claimId
+                && job.Status == ConnectorJobStatus.Claimed
+                && job.LeaseExpiresAt > now)
+            .ExecuteDeleteAsync(cancellationToken) == 1;
 
     public Task<int> Delete(Guid id, CancellationToken cancellationToken) =>
         db.ConnectorJobs.Where(job => job.Id == id).ExecuteDeleteAsync(cancellationToken);

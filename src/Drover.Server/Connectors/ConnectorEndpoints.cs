@@ -2,20 +2,20 @@ namespace Drover.Server.Connectors;
 
 /// <summary>
 /// Space-scoped routes for a member's own paired computers and connector-scoped routes for pairing, refreshing,
-/// reporting state, and self-removal. Connector routes sit outside the antiforgery group and accept
-/// <see cref="ConnectorBearer"/> only.
+/// reporting state, self-removal, and the job channel (<c>claim</c>, <c>heartbeat</c>, <c>output</c>, <c>result</c>).
+/// Connector routes sit outside the antiforgery group and accept <see cref="ConnectorBearer"/> only.
 /// </summary>
 public static class ConnectorEndpoints
 {
     #region Public Methods
 
-    public static IEndpointRouteBuilder MapSpaceConnectorEndpoints(this RouteGroupBuilder space)
+    public static IEndpointRouteBuilder MapSpaceConnectorEndpoints(this RouteGroupBuilder root)
     {
-        var group = space.MapGroup("/connectors");
-        group.MapGet("/", List).WithName("ListConnectors");
-        group.MapPost("/pairing", CreatePairing).WithName("CreateConnectorPairing");
+        var group = root.MapGroup("/connectors");
+        group.MapGet("/", List).AddEndpointFilter<TenantScopeFilter>().WithName("ListConnectors");
+        group.MapPost("/pairing", CreatePairing).AddEndpointFilter<TenantScopeFilter>().WithName("CreateConnectorPairing");
         group.MapDelete("/{connectorId:guid}", Remove).WithName("RemoveConnector");
-        return space;
+        return root;
     }
 
     public static void MapConnectorEndpoints(this IEndpointRouteBuilder app)
@@ -31,11 +31,31 @@ public static class ConnectorEndpoints
             .WithName("RefreshConnector");
 
         var authenticated = app.MapGroup("/api/connector")
-            .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = ConnectorBearer.Scheme })
-            .AddEndpointFilter<ConnectorTenantFilter>();
+            .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = ConnectorBearer.Scheme });
 
-        authenticated.MapPut("/state", UpdateState).WithName("UpdateConnectorState");
+        authenticated.MapPut("/state", UpdateState)
+            .AddEndpointFilter<ConnectorTenantFilter>()
+            .WithName("UpdateConnectorState");
+
+        // Self-removal commits first and then ends any open claims and live jobs in process.
         authenticated.MapDelete("/", RemoveSelf).WithName("RemoveSelfConnector");
+
+        // Job routes manage their own short tenant scopes so long-poll claims never hold a transaction and in-process
+        // wakes always fire after commit.
+        var jobs = authenticated.MapGroup("/jobs");
+        jobs.MapPost("/claim", ClaimJob)
+            .WithBodyLimit(RequestLimits.Account)
+            .WithName("ClaimConnectorJob");
+        jobs.MapPost("/{jobId:guid}/heartbeat", HeartbeatJob)
+            .WithBodyLimit(RequestLimits.Account)
+            .WithName("HeartbeatConnectorJob");
+        jobs.MapPost("/{jobId:guid}/output", OutputJob)
+            .WithBodyLimit(ConnectorBroker.MaxOutputBodyBytes)
+            .RequireRateLimiting(SecurityServiceExtensions.ConnectorOutputRateLimit)
+            .WithName("PostConnectorJobOutput");
+        jobs.MapPost("/{jobId:guid}/result", ResultJob)
+            .WithBodyLimit(ConnectorBroker.MaxResultBodyBytes)
+            .WithName("PostConnectorJobResult");
     }
 
     #endregion
@@ -67,7 +87,7 @@ public static class ConnectorEndpoints
         ConnectorService connectors)
     {
         var access = context.GetSpaceAccess();
-        var removed = await connectors.Remove(connectorId, access.UserId, context.RequestAborted);
+        var removed = await connectors.Remove(access.SpaceId, connectorId, access.UserId, context.RequestAborted);
         return removed ? TypedResults.NoContent() : TypedResults.NotFound();
     }
 
@@ -139,13 +159,122 @@ public static class ConnectorEndpoints
         HttpContext context,
         ConnectorService connectors)
     {
-        var access = context.GetConnectorAccess();
+        if (!context.User.TryReadIdentity(out var identity))
+        {
+            return TypedResults.Unauthorized();
+        }
+
         var removed = await connectors.RemoveSelf(
-            access.ConnectorId,
-            access.CredentialStamp,
-            access.UserId,
+            identity.SpaceId,
+            identity.ConnectorId,
+            identity.CredentialStamp,
+            identity.UserId,
             context.RequestAborted);
         return removed ? TypedResults.NoContent() : TypedResults.Unauthorized();
+    }
+
+    #endregion
+
+    #region Job Endpoints
+
+    private static async Task<Results<Ok<ConnectorJobAssignment>, NoContent, UnauthorizedHttpResult>> ClaimJob(
+        HttpContext context,
+        ConnectorBroker broker,
+        IHostApplicationLifetime lifetime)
+    {
+        if (!context.User.TryReadIdentity(out var identity))
+        {
+            return TypedResults.Unauthorized();
+        }
+
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(
+            context.RequestAborted,
+            lifetime.ApplicationStopping);
+
+        var result = await broker.Claim(
+            identity.SpaceId,
+            identity.UserId,
+            identity.ConnectorId,
+            identity.CredentialStamp,
+            stopping.Token);
+
+        return result.Outcome switch
+        {
+            ClaimJobOutcome.Assigned => TypedResults.Ok(result.Job!),
+            ClaimJobOutcome.Unauthorized => TypedResults.Unauthorized(),
+            _ => TypedResults.NoContent(),
+        };
+    }
+
+    private static async Task<Results<Ok<ConnectorJobHeartbeatResponse>, Conflict, UnauthorizedHttpResult>> HeartbeatJob(
+        Guid jobId,
+        ConnectorJobHeartbeatRequest request,
+        HttpContext context,
+        ConnectorBroker broker)
+    {
+        if (!context.User.TryReadIdentity(out var identity))
+        {
+            return TypedResults.Unauthorized();
+        }
+
+        var outcome = await broker.Heartbeat(
+            identity.SpaceId,
+            identity.UserId,
+            identity.ConnectorId,
+            jobId,
+            request.ClaimId,
+            context.RequestAborted);
+
+        return outcome switch
+        {
+            HeartbeatJobOutcome.Renewed => TypedResults.Ok(new ConnectorJobHeartbeatResponse(Cancel: false)),
+            HeartbeatJobOutcome.Cancel => TypedResults.Ok(new ConnectorJobHeartbeatResponse(Cancel: true)),
+            _ => TypedResults.Conflict(),
+        };
+    }
+
+    private static async Task<IResult> OutputJob(
+        Guid jobId,
+        ConnectorJobOutputRequest request,
+        HttpContext context,
+        ConnectorBroker broker)
+    {
+        if (!context.User.TryReadIdentity(out var identity))
+        {
+            return TypedResults.Unauthorized();
+        }
+
+        var result = await broker.SubmitOutput(
+            identity.SpaceId,
+            identity.UserId,
+            identity.ConnectorId,
+            jobId,
+            request,
+            context.RequestAborted);
+
+        return ToWriteResult(result);
+    }
+
+    private static async Task<IResult> ResultJob(
+        Guid jobId,
+        ConnectorJobResultRequest request,
+        HttpContext context,
+        ConnectorBroker broker)
+    {
+        if (!context.User.TryReadIdentity(out var identity))
+        {
+            return TypedResults.Unauthorized();
+        }
+
+        var result = await broker.SubmitResult(
+            identity.SpaceId,
+            identity.UserId,
+            identity.ConnectorId,
+            jobId,
+            request,
+            context.RequestAborted);
+
+        return ToWriteResult(result);
     }
 
     #endregion
@@ -161,6 +290,15 @@ public static class ConnectorEndpoints
             paired.CredentialStamp);
         return new ConnectorPairSignInResult(principal, paired);
     }
+
+    private static IResult ToWriteResult(JobWriteResult result) => result.Outcome switch
+    {
+        JobWriteOutcome.Accepted => TypedResults.NoContent(),
+        JobWriteOutcome.Invalid =>
+            TypedResults.Problem(title: result.Problem, statusCode: StatusCodes.Status400BadRequest),
+        JobWriteOutcome.Gone => TypedResults.StatusCode(StatusCodes.Status410Gone),
+        _ => TypedResults.Conflict(),
+    };
 
     #endregion
 }

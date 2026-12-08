@@ -65,7 +65,9 @@ public sealed class ConnectorSchemeTests(PostgresServer postgres) : ConnectorTes
                 && !raw.Equals("/api/connector/refresh", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        endpoints.Should().HaveCountGreaterThanOrEqualTo(2, "PUT /api/connector/state and DELETE /api/connector must exist");
+        endpoints.Should().HaveCountGreaterThanOrEqualTo(
+            6,
+            "PUT /api/connector/state, DELETE /api/connector, and the four /api/connector/jobs/* routes must exist");
 
         var nativeClient = NewOutsideClient();
         nativeClient.DefaultRequestHeaders.Authorization = new("Bearer", nativeTokens.AccessToken);
@@ -280,7 +282,7 @@ public sealed class ConnectorSchemeTests(PostgresServer postgres) : ConnectorTes
 
         if (method == HttpMethod.Post)
         {
-            return cookieClient.Post(path);
+            return cookieClient.Post(path, new { });
         }
 
         return cookieClient.Get(path);

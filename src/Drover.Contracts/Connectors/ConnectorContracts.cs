@@ -49,3 +49,30 @@ public sealed record ConnectorStateRequest(
     string? Version,
     bool AllowRoutines,
     bool AllowShared);
+
+
+/// <summary>One job handed to a connector by <c>POST /api/connector/jobs/claim</c>.</summary>
+public sealed record ConnectorJobAssignment(
+    Guid Id,
+    Guid ClaimId,
+    string Kind,
+    JsonElement Request,
+    bool Unattended,
+    bool Shared,
+    DateTimeOffset LeaseExpiresAt);
+
+
+/// <summary>Sent by a connector to renew a claimed job's lease and check whether to cancel it.</summary>
+public sealed record ConnectorJobHeartbeatRequest(Guid ClaimId);
+
+
+/// <summary>Returned by <c>POST /api/connector/jobs/{id}/heartbeat</c>.</summary>
+public sealed record ConnectorJobHeartbeatResponse(bool Cancel);
+
+
+/// <summary>One chunk of streamed output posted by a connector while a job runs.</summary>
+public sealed record ConnectorJobOutputRequest(Guid ClaimId, string Stream, string Text);
+
+
+/// <summary>The final result of a claimed job posted to <c>POST /api/connector/jobs/{id}/result</c>.</summary>
+public sealed record ConnectorJobResultRequest(Guid ClaimId, JsonElement Result, bool IsError = false);

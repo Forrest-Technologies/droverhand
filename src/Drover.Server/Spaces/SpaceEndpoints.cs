@@ -23,7 +23,6 @@ public static class SpaceEndpoints
         space.MapSpaceRuleEndpoints();
         space.MapSpaceApprovalEndpoints();
         space.MapBotDefaultsEndpoints();
-        space.MapSpaceConnectorEndpoints();
 
         // Model connections choose their own filter: testing one waits on the provider and must not hold a scope.
         root.MapModelConnectionEndpoints();
@@ -56,6 +55,8 @@ public static class SpaceEndpoints
         root.MapSandboxEndpoints();
         root.MapSandboxSecretEndpoints();
         root.MapGitEndpoints();
+        // Removing a connector commits first and then ends any open claims and live jobs in process.
+        root.MapSpaceConnectorEndpoints();
         return api;
     }
 

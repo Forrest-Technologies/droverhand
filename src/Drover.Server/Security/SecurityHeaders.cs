@@ -31,8 +31,13 @@ public static class SecurityHeaders
 
     #region Public Methods
 
-    public static IApplicationBuilder UseSecurityHeaders(this IApplicationBuilder app) =>
-        app.Use(async (context, next) =>
+    public static IApplicationBuilder UseSecurityHeaders(this IApplicationBuilder app)
+    {
+        var preview = app.ApplicationServices.GetService<PreviewOrigin>();
+        var frameSource = preview is null ? "'none'" : preview.Preview.GetLeftPart(UriPartial.Authority);
+        var policy = $"{ContentSecurityPolicy}; frame-src {frameSource}";
+
+        return app.Use(async (context, next) =>
         {
             if (await PreviewFileEndpoints.TryServe(context))
             {
@@ -47,9 +52,7 @@ public static class SecurityHeaders
                 // A stored file sets a stricter policy of its own, which sandboxes it and lets it load nothing.
                 if (!headers.ContainsKey("Content-Security-Policy"))
                 {
-                    var preview = context.RequestServices.GetService<PreviewOrigin>();
-                    var frameSource = preview is null ? "'none'" : preview.Preview.GetLeftPart(UriPartial.Authority);
-                    headers["Content-Security-Policy"] = $"{ContentSecurityPolicy}; frame-src {frameSource}";
+                    headers["Content-Security-Policy"] = policy;
                 }
 
                 headers["X-Content-Type-Options"] = "nosniff";
@@ -89,6 +92,7 @@ public static class SecurityHeaders
 
             await next();
         });
+    }
 
     #endregion
 
