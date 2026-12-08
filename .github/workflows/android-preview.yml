@@ -9,6 +9,12 @@ on:
       - 'scripts/test-android-release-metadata.py'
       - 'scripts/android-release-notes.py'
       - 'scripts/test-android-release-notes.py'
+      - 'scripts/check-release-workflow.py'
+      - 'scripts/check-desktop-assets.py'
+      - 'scripts/test-check-desktop-assets.py'
+      - 'scripts/package-desktop-*.sh'
+      - 'scripts/package-desktop-*.ps1'
+      - 'licenses/appimage/**'
       - 'src/Drover.Native/**'
       - 'src/Drover.Presentation/**'
       - 'src/Shared/**'
@@ -200,3 +206,173 @@ jobs:
             --title "DroverHand Android $RELEASE_TAG" \
             --notes-file "$notes/body.md" \
             "release/$apk" "release/$apk.sha256"
+
+  # Unsigned desktop builds for the same preview release. They never publish, hold no secrets, and
+  # the APK publish job does not depend on them, so a desktop failure cannot block the APK.
+  desktop-linux:
+    name: Build unsigned Linux AppImage
+    needs: build
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Publish native client
+        env:
+          VERSION: ${{ needs.build.outputs.display }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}
+        run: |
+          dotnet publish src/Drover.Native -f net11.0-desktop -c Release -warnaserror \
+            -p:DroverNativeTargetFrameworks=net11.0-desktop -r linux-x64 --self-contained true \
+            "-p:DroverReleaseVersion=$VERSION" "-p:DroverUpdatePublicKey=$UPDATE_PUBLIC_KEY" -o artifacts/publish
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends desktop-file-utils squashfs-tools
+      - name: Build AppImage and checksum
+        env:
+          VERSION: ${{ needs.build.outputs.display }}
+        run: |
+          scripts/package-desktop-appimage.sh artifacts/publish artifacts/package "$VERSION"
+          cd artifacts/package
+          for package in *.AppImage; do
+            sha256sum "$package" > "$package.sha256"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-linux-x64-preview
+          path: artifacts/package/*
+          retention-days: 1
+          if-no-files-found: error
+
+  desktop-windows:
+    name: Build unsigned Windows ${{ matrix.arch }} exe
+    needs: build
+    if: github.ref_type != 'tag'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Publish native client
+        env:
+          VERSION: ${{ needs.build.outputs.display }}
+          ARCH: ${{ matrix.arch }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}
+        run: >-
+          dotnet publish src/Drover.Native -f net11.0-desktop -c Release -warnaserror
+          -p:DroverNativeTargetFrameworks=net11.0-desktop -r win-$env:ARCH --self-contained true
+          "-p:DroverReleaseVersion=$env:VERSION" "-p:DroverUpdatePublicKey=$env:UPDATE_PUBLIC_KEY"
+          -o artifacts/publish
+      - name: Check the executable architecture
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python scripts/check-desktop-assets.py --publish-machine artifacts/publish "$ARCH"
+      - name: Build exe and checksum
+        env:
+          VERSION: ${{ needs.build.outputs.display }}
+          ARCH: ${{ matrix.arch }}
+        shell: pwsh
+        run: |
+          ./scripts/package-desktop-windows-exe.ps1 -PublishDirectory artifacts/publish `
+            -OutputDirectory artifacts/package -Version $env:VERSION -Architecture $env:ARCH -Status unsigned
+          $package = Get-ChildItem artifacts/package/*.exe
+          if ($package.Name -notlike "*-unsigned.exe") { throw "The package name must say unsigned." }
+          $hash = (Get-FileHash $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$($package.FullName).sha256", "$hash  $($package.Name)`n")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-windows-${{ matrix.arch }}-preview
+          path: artifacts/package/*
+          retention-days: 1
+          if-no-files-found: error
+
+  desktop-macos:
+    name: Build unsigned macOS arm64 DMG
+    needs: build
+    if: github.ref_type != 'tag'
+    runs-on: macos-15
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Publish native client
+        env:
+          VERSION: ${{ needs.build.outputs.display }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}
+        run: |
+          dotnet publish src/Drover.Native -f net11.0-desktop -c Release -warnaserror \
+            -p:DroverNativeTargetFrameworks=net11.0-desktop -r osx-arm64 --self-contained true \
+            "-p:DroverReleaseVersion=$VERSION" "-p:DroverUpdatePublicKey=$UPDATE_PUBLIC_KEY" -o artifacts/publish
+      - name: Build DMG and checksum
+        env:
+          VERSION: ${{ needs.build.outputs.display }}
+        run: |
+          scripts/package-desktop-macos.sh artifacts/publish artifacts/package "$VERSION"
+          hdiutil verify artifacts/package/*.dmg
+          cd artifacts/package
+          for package in *.dmg; do
+            shasum -a 256 "$package" > "$package.sha256"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-macos-arm64-preview
+          path: artifacts/package/*
+          retention-days: 1
+          if-no-files-found: error
+
+  publish-desktop:
+    name: Attach desktop builds to the release
+    if: always() && needs.publish.result == 'success' && github.ref_type != 'tag' && github.event_name == 'push' && github.ref_protected && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [build, publish, desktop-linux, desktop-windows, desktop-macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # upload the unsigned desktop assets to the release the publish job created
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*-preview
+          path: desktop
+          merge-multiple: true
+      - name: Check and upload desktop assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.display }}
+        run: |
+          python3 scripts/check-desktop-assets.py --partial desktop "$VERSION"
+          gh release upload "$RELEASE_TAG" desktop/* --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Fail when a desktop build failed
+        if: needs.desktop-linux.result != 'success' || needs.desktop-windows.result != 'success' || needs.desktop-macos.result != 'success'
+        run: |
+          echo "::error::A desktop build did not succeed. The release holds only the packages that were built."
+          exit 1

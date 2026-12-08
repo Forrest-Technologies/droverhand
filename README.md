@@ -129,6 +129,8 @@ opened on a cold start still reaches the share screen. If one shared item cannot
 screen says how many were left out. A share is cleared when a session or a server changes.
 Notifications go through a push distributor you choose. The [Android guide](docs/android-preview.md) has the setup.
 
+Every merge to `develop` also attaches unsigned desktop builds to that preview release: Windows x64 and arm64 exe, a macOS arm64 DMG, and a Linux x64 AppImage, each with a SHA-256 file. They are not signed or notarized, so macOS blocks a normal install and Windows SmartScreen warns. A macOS x64 DMG is not built. See [desktop installers](docs/desktop-installers.md).
+
 On Android, expand a notification to read recent replies from a conversation. Updates to the same conversation
 share one notification, and updates from several conversations appear together. Tap a notification to open that
 conversation in its space. On Android 12 or later, unlock your phone to reply from the notification. A sent reply
