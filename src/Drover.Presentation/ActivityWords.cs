@@ -19,7 +19,7 @@ public static class ActivityWords
     {
         if (status == "failed")
         {
-            return cause is { Length: > 0 } text ? $"Failed: {AsSentence(text)}" : "Failed";
+            return cause?.Trim() is { Length: > 0 } text ? $"Failed: {AsSentence(text)}" : "Failed";
         }
 
         return status switch
@@ -40,10 +40,11 @@ public static class ActivityWords
         "schedule" when routineName is { Length: > 0 } name => $"Routine: {name}",
         "schedule" => "A routine",
         "call" => "Called from outside",
+        "message" => "You asked",
         "delegation" when handedBy is { Length: > 0 } name => $"{name} handed it over",
         "delegation" => "A bot handed it over",
         "initiative" => "On its own",
-        _ => "You asked",
+        _ => "Started another way",
     };
 
     /// <summary>The row's one line: who, how it started, and the first line of what was asked.</summary>
@@ -80,9 +81,10 @@ public static class ActivityWords
         $"{(approve ? "Approve" : "Deny")} {Words.Count(count, "call")}?";
 
     /// <summary>
-    /// What a bulk answer came to, once each call has been tried. "2 approved. 1 was already denied by Pat."
+    /// What a bulk answer came to. "2 approved. 1 was already denied by Pat."
+    /// <paramref name="notSent"/> were still waiting when the answer stopped, so they were not sent.
     /// </summary>
-    public static string BulkResult(bool approved, int completed, IReadOnlyList<ActivityElsewhere> elsewhere)
+    public static string BulkResult(bool approved, int completed, IReadOnlyList<ActivityElsewhere> elsewhere, int notSent = 0)
     {
         List<string> parts = [];
 
@@ -94,6 +96,12 @@ public static class ActivityWords
         foreach (var group in elsewhere.GroupBy(item => (item.Approved, item.By)))
         {
             parts.Add(Already(group.Key.Approved, group.Count(), group.Key.By));
+        }
+
+        if (notSent > 0)
+        {
+            var number = notSent.ToString("N0", CultureInfo.InvariantCulture);
+            parts.Add(notSent == 1 ? "1 was not sent." : $"{number} were not sent.");
         }
 
         return string.Join(' ', parts);

@@ -353,11 +353,393 @@ public sealed class ActivityViewModelTests : ViewModelTest
         screen.WaitingHeading.Should().BeNull();
     }
 
+    [Fact]
+    public async Task A_double_press_on_approve_sends_one_decision()
+    {
+        var call = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        Ready(calls: new WaitingPage([call], null));
+        var decision = Decision(call.Id);
+        Server.Answer("POST", decision, Summary(call.RunId));
+        var hold = Server.Hold("POST", decision);
+        using var screen = Screen();
+        await screen.Open();
+
+        var first = screen.Approve(call.Id);
+        await Eventually(() => Server.Addresses.Contains($"POST {decision}"));
+        var row = screen.Waiting.Should().ContainSingle().Subject;
+        row.CanApprove.Should().BeFalse("the call is being answered");
+        row.CanDeny.Should().BeFalse("the call is being answered");
+
+        var second = screen.Approve(call.Id);
+        hold.TrySetResult();
+        await first;
+        await second;
+
+        Server.Addresses.Count(address => address == $"POST {decision}").Should().Be(1);
+        screen.Waiting.Should().ContainSingle().Which.Decided.Should().Be("Approved");
+    }
+
+    [Fact]
+    public async Task A_single_answer_racing_a_bulk_confirm_sends_one_decision()
+    {
+        var single = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var other = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        Ready(calls: new WaitingPage([single, other], null));
+        var singleDecision = Decision(single.Id);
+        var otherDecision = Decision(other.Id);
+        Server.Answer("POST", singleDecision, Summary(single.RunId));
+        Server.Answer("POST", otherDecision, Summary(other.RunId));
+        var hold = Server.Hold("POST", singleDecision);
+        using var screen = Screen();
+        await screen.Open();
+
+        var approving = screen.Approve(single.Id);
+        await Eventually(() => Server.Addresses.Contains($"POST {singleDecision}"));
+
+        screen.Select(single.Id);
+        screen.SelectedCount.Should().Be(0, "a call being answered cannot be selected");
+        screen.Select(other.Id);
+        screen.BeginApprove();
+        screen.Confirmation!.Lines.Should().ContainSingle().Which.Id.Should().Be(other.Id);
+
+        var confirming = screen.Confirm();
+        hold.TrySetResult();
+        await Task.WhenAll(approving, confirming);
+
+        Server.Addresses.Count(address => address == $"POST {singleDecision}").Should().Be(1);
+        Server.Addresses.Count(address => address == $"POST {otherDecision}").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_filter_change_during_a_bulk_answer_stops_and_reports_what_was_not_sent()
+    {
+        var first = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var second = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        var third = Call(3, "approval", "sandbox.run", """{"command":"true"}""");
+        Ready(calls: new WaitingPage([first, second, third], null));
+        Server.Answer("GET", $"{runs}?outcome=cancelled", new RunPage([], null));
+        var firstDecision = Decision(first.Id);
+        var secondDecision = Decision(second.Id);
+        Server.Answer("POST", firstDecision, Summary(first.RunId));
+        Server.Answer("POST", secondDecision, Summary(second.RunId));
+        Server.Answer("POST", Decision(third.Id), Summary(third.RunId));
+        var firstHold = Server.Hold("POST", firstDecision);
+        var secondHold = Server.Hold("POST", secondDecision);
+        using var screen = Screen();
+        await screen.Open();
+
+        screen.Select(first.Id);
+        screen.Select(second.Id);
+        screen.Select(third.Id);
+        screen.BeginApprove();
+        var confirming = screen.Confirm();
+        await Eventually(() => Server.Addresses.Contains($"POST {firstDecision}"));
+        firstHold.TrySetResult();
+        await Eventually(() => Server.Addresses.Contains($"POST {secondDecision}"));
+
+        await screen.ChooseOutcome("cancelled");
+        secondHold.TrySetResult();
+        await confirming;
+
+        Server.Addresses.Count(address => address.StartsWith($"POST /api/spaces/{SpaceId}/tool-calls/", StringComparison.Ordinal))
+            .Should().Be(2, "the third call is not sent after the filter changes");
+        screen.BulkResult.Should().Be("1 approved. 1 was not sent.");
+    }
+
+    [Fact]
+    public async Task A_failed_call_mid_bulk_still_sends_the_rest()
+    {
+        var first = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var second = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        var third = Call(3, "approval", "sandbox.run", """{"command":"true"}""");
+        Ready(calls: new WaitingPage([first, second, third], null));
+        Server.Answer("POST", Decision(first.Id), Summary(first.RunId));
+        Server.Refuse("POST", Decision(second.Id), HttpStatusCode.BadRequest, "That call cannot be answered.");
+        Server.Answer("POST", Decision(third.Id), Summary(third.RunId));
+        using var screen = Screen();
+        await screen.Open();
+        screen.Select(first.Id);
+        screen.Select(second.Id);
+        screen.Select(third.Id);
+        screen.BeginApprove();
+
+        await screen.Confirm();
+
+        Server.Addresses.Should().Contain($"POST {Decision(first.Id)}");
+        Server.Addresses.Should().Contain($"POST {Decision(second.Id)}");
+        Server.Addresses.Should().Contain($"POST {Decision(third.Id)}");
+        screen.Waiting.Single(row => row.Id == second.Id).Problem.Should().Be("That call cannot be answered.");
+        screen.Waiting.Single(row => row.Id == second.Id).CanApprove.Should().BeTrue();
+        screen.BulkResult.Should().Be("2 approved.");
+    }
+
+    [Fact]
+    public async Task A_refresh_in_flight_is_not_started_twice()
+    {
+        Ready();
+        using var screen = Screen();
+        await screen.Open();
+        var hold = Server.Hold("GET", runs);
+
+        var first = screen.Refresh();
+        await Eventually(() => Server.Addresses.Count(address => address == $"GET {runs}") == 2);
+        var second = screen.Refresh();
+
+        second.IsCompleted.Should().BeTrue("a refresh already in flight is not started again");
+        Server.Addresses.Count(address => address == $"GET {runs}").Should().Be(2);
+        hold.TrySetResult();
+        await first;
+    }
+
+    [Fact]
+    public async Task Disposing_mid_load_publishes_nothing()
+    {
+        Ready();
+        var release = Server.Hold("GET", runs);
+        var screen = Screen();
+        var opening = screen.Open();
+        await Eventually(() => screen.State == ActivityState.Loading);
+        var changes = 0;
+        screen.PropertyChanged += (_, _) => changes++;
+        screen.Dispose();
+        release.TrySetResult();
+        await opening;
+
+        changes.Should().Be(0, "a disposed screen does not publish");
+    }
+
+    [Fact]
+    public async Task A_decided_row_cannot_be_selected()
+    {
+        var call = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        Ready(calls: new WaitingPage([call], null));
+        Server.Answer("POST", Decision(call.Id), Summary(call.RunId));
+        using var screen = Screen();
+        await screen.Open();
+        await screen.Approve(call.Id);
+        screen.Waiting.Single().Decided.Should().Be("Approved");
+
+        screen.Select(call.Id);
+
+        screen.SelectedCount.Should().Be(0);
+        screen.Selection.Should().BeNull();
+        screen.Confirmation.Should().BeNull();
+        screen.BeginApprove();
+        screen.Confirmation.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_refresh_leaves_a_decided_waiting_row_and_appends_a_new_one()
+    {
+        var decided = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var kept = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        var arrived = Call(3, "approval", "sandbox.run", """{"command":"true"}""");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", runs, new RunPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            waiting,
+            new WaitingPage([decided, kept], null),
+            new WaitingPage([kept, arrived], null));
+        Server.Answer("POST", Decision(decided.Id), Summary(decided.RunId));
+        using var screen = Screen();
+        await screen.Open();
+        await screen.Approve(decided.Id);
+        screen.Select(kept.Id);
+
+        await screen.Refresh();
+
+        screen.Waiting.Select(row => row.Id).Should().Equal(kept.Id, arrived.Id);
+        screen.SelectedCount.Should().Be(1, "a refresh does not drop a selection that is still waiting");
+        screen.Waiting[0].CanApprove.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_refresh_that_drops_a_selected_call_updates_the_confirmation()
+    {
+        var first = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var second = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", runs, new RunPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            waiting,
+            new WaitingPage([first, second], null),
+            new WaitingPage([second], null));
+        using var screen = Screen();
+        await screen.Open();
+        screen.Select(first.Id);
+        screen.Select(second.Id);
+        screen.BeginApprove();
+
+        await screen.Refresh();
+
+        screen.Confirmation!.Title.Should().Be("Approve 1 call?");
+        screen.Confirmation.Lines.Should().ContainSingle().Which.Id.Should().Be(second.Id);
+        screen.SelectedCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Show_new_runs_after_dispose_changes_nothing()
+    {
+        var older = Run(1, "completed", "message", "Older.");
+        var arrived = Run(2, "completed", "message", "Arrived.");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", waiting, new WaitingPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            runs,
+            new RunPage([older], null),
+            new RunPage([arrived, older], null));
+        var screen = Screen();
+        await screen.Open();
+        await screen.Refresh();
+        screen.NewRunCount.Should().Be(1);
+        var changes = 0;
+        screen.PropertyChanged += (_, _) => changes++;
+
+        screen.Dispose();
+        await screen.ShowNewRuns();
+
+        changes.Should().Be(0, "a disposed screen does not publish");
+        screen.Runs.Should().ContainSingle().Which.Id.Should().Be(older.Id);
+    }
+
+    [Fact]
+    public async Task A_later_waiting_page_clears_the_problem_from_the_failed_one()
+    {
+        var first = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var second = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        Ready(calls: new WaitingPage([first], "more-calls"));
+        var later = $"{waiting}?after=more-calls";
+        Server.Refuse("GET", later, HttpStatusCode.BadRequest, "The calls could not be read.");
+        using var screen = Screen();
+        await screen.Open();
+        await screen.ShowMoreWaiting();
+        screen.EarlierProblem.Should().Be("The calls could not be read.");
+
+        Server.Answer("GET", later, new WaitingPage([second], null));
+        await screen.ShowMoreWaiting();
+
+        screen.EarlierProblem.Should().BeNull();
+        screen.Waiting.Select(row => row.Id).Should().Equal(first.Id, second.Id);
+    }
+
+    [Fact]
+    public async Task A_refresh_from_an_empty_list_keeps_the_cursor_for_older_runs()
+    {
+        var newest = Run(2, "completed", "message", "Newest.");
+        var older = Run(1, "completed", "message", "Older.");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", waiting, new WaitingPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            runs,
+            new RunPage([], null),
+            new RunPage([newest], newest.Id));
+        Server.Answer("GET", $"{runs}?after={newest.Id}", new RunPage([older], null));
+        using var screen = Screen();
+        await screen.Open();
+        screen.State.Should().Be(ActivityState.Empty);
+
+        await screen.Refresh();
+        screen.Runs.Should().ContainSingle().Which.Id.Should().Be(newest.Id);
+
+        await screen.ShowEarlierRuns();
+
+        screen.Runs.Select(row => row.Id).Should().Equal(newest.Id, older.Id);
+        Server.Addresses.Should().Contain($"GET {runs}?after={newest.Id}");
+    }
+
+    [Fact]
+    public async Task Held_runs_merge_in_id_order_newest_first()
+    {
+        var listed = Run(4, "completed", "message", "Listed.");
+        var firstArrival = Run(6, "completed", "message", "First arrival.");
+        var secondArrival = Run(7, "completed", "message", "Second arrival.");
+        var olderArrival = Run(5, "completed", "message", "Older arrival.");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", waiting, new WaitingPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            runs,
+            new RunPage([listed], null),
+            new RunPage([firstArrival, listed], null),
+            new RunPage([secondArrival, olderArrival, listed], null));
+        using var screen = Screen();
+        await screen.Open();
+        await screen.Refresh();
+        screen.NewRunCount.Should().Be(1);
+
+        await screen.Refresh();
+        screen.NewRunCount.Should().Be(3);
+
+        await screen.ShowNewRuns();
+
+        screen.Runs.Select(row => row.Id).Should().Equal(
+            secondArrival.Id,
+            firstArrival.Id,
+            olderArrival.Id,
+            listed.Id);
+    }
+
+    [Fact]
+    public async Task Past_most_the_window_steps_toward_newer_and_older_rows_for_both_lists()
+    {
+        RunRow[] runRows = [.. Enumerable.Range(1, 90).Select(number => Run(number, "completed", "message", $"Run {number}."))];
+        WaitingOnCaller[] calls = [.. Enumerable.Range(100, 90).Select(number => Call(number, "approval", "sandbox.run", """{"command":"ls"}"""))];
+        Ready(new RunPage(runRows, null), new WaitingPage(calls, null));
+        using var screen = Screen();
+        await screen.Open();
+
+        for (var step = 0; step < 3; step++)
+        {
+            await screen.ShowEarlierRuns();
+            await screen.ShowMoreWaiting();
+        }
+
+        var firstRun = runRows[0].Id;
+        var firstCall = calls[0].Id;
+        screen.RunWindow.Shown.Select(row => row.Id).Should().NotContain(firstRun);
+        screen.WaitingWindow.Shown.Select(row => row.Id).Should().NotContain(firstCall);
+
+        screen.ShowNewerRuns();
+        screen.ShowNewerWaiting();
+
+        screen.RunWindow.Shown.Select(row => row.Id).Should().Contain(firstRun);
+        screen.WaitingWindow.Shown.Select(row => row.Id).Should().Contain(firstCall);
+    }
+
+    [Fact]
+    public async Task An_unknown_waiting_kind_offers_no_decision_and_no_open()
+    {
+        var call = Call(1, "teleported", "sandbox.run", """{"command":"ls"}""");
+        Ready(calls: new WaitingPage([call], null));
+        using var screen = Screen();
+        await screen.Open();
+
+        var row = screen.Waiting.Should().ContainSingle().Subject;
+        row.CanApprove.Should().BeFalse();
+        row.CanDeny.Should().BeFalse();
+        row.CanOpen.Should().BeFalse();
+        screen.Select(call.Id);
+        screen.SelectedCount.Should().Be(0);
+        screen.Open(call.Id);
+        Navigator.Current.Should().Be("/");
+    }
+
     #endregion
 
     #region Private Methods
 
     private ActivityViewModel Screen() => Make<ActivityViewModel>();
+
+    private static string Decision(Guid id) => $"/api/spaces/{SpaceId}/tool-calls/{id}/decision";
 
     private void Ready(RunPage? listed = null, WaitingPage? calls = null, params BotSummary[] bots)
     {

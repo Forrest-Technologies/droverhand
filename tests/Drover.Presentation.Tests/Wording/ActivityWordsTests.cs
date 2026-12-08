@@ -16,6 +16,8 @@ public sealed class ActivityWordsTests
         ActivityWords.Outcome("failed").Should().Be("Failed");
         ActivityWords.Outcome("failed", "The model did not answer.").Should().Be("Failed: The model did not answer.");
         ActivityWords.Outcome("failed", "The model stopped").Should().Be("Failed: The model stopped.");
+        ActivityWords.Outcome("failed", "   ").Should().Be("Failed", "a blank cause is no cause");
+        ActivityWords.Outcome("teleported").Should().Be("Working", "an outcome this build does not know is still working");
     }
 
     [Fact]
@@ -28,6 +30,7 @@ public sealed class ActivityWordsTests
         ActivityWords.Started("delegation", handedBy: "Scout").Should().Be("Scout handed it over");
         ActivityWords.Started("delegation").Should().Be("A bot handed it over");
         ActivityWords.Started("initiative").Should().Be("On its own");
+        ActivityWords.Started("teleported").Should().Be("Started another way", "a start this build does not know is not guessed at");
     }
 
     [Fact]
@@ -60,6 +63,8 @@ public sealed class ActivityWordsTests
             .Should().Be("2 approved. 1 was already denied by Pat.");
         ActivityWords.BulkResult(false, 2, [new ActivityElsewhere(false, "Pat"), new ActivityElsewhere(false, "Pat")])
             .Should().Be("2 denied. 2 were already denied by Pat.");
+        ActivityWords.BulkResult(true, 1, [], 2).Should().Be("1 approved. 2 were not sent.");
+        ActivityWords.BulkResult(false, 0, [], 1).Should().Be("1 was not sent.");
         ActivityWords.Approval("Sample bot", "run a command").Should().Be("Sample bot asks to run a command");
         ActivityWords.Takeover("Sample bot").Should().Be("Sample bot asks you to take over its screen");
         ActivityWords.Secret("Sample bot").Should().Be("Sample bot asks you to type a value on the screen");

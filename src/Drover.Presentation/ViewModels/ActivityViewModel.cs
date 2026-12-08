@@ -228,6 +228,10 @@ public sealed class ActivityViewModel(
 
     private bool sending;
 
+    private bool refreshing;
+
+    private bool disposed;
+
     private string? loadProblem;
 
     private ActivityConfirmation? confirmation;
@@ -345,22 +349,47 @@ public sealed class ActivityViewModel(
 
     public Task ShowMoreWaiting() => LoadMoreWaiting();
 
+    /// <summary>Puts a step of the runs already read back on the page, toward the newest.</summary>
+    public void ShowNewerRuns()
+    {
+        if (runWindow.ShowEarlier())
+        {
+            Publish();
+        }
+    }
+
+    /// <summary>Puts a step of the waiting calls already read back on the page, toward the oldest wait.</summary>
+    public void ShowNewerWaiting()
+    {
+        if (waitingWindow.ShowEarlier())
+        {
+            Publish();
+        }
+    }
+
     /// <summary>
     /// Reads the newest page again. Runs already listed update in place. Runs that were not listed are counted
     /// and held until <see cref="ShowNewRuns"/>.
     /// </summary>
-    public Task Refresh() => RefreshRuns();
+    public Task Refresh() => RefreshLists();
 
     public async Task ShowNewRuns()
     {
-        if (held.Count == 0)
+        if (held.Count == 0 || disposed)
         {
             return;
         }
 
+        var epoch = generation;
+
         if (requests is { } active)
         {
             await RememberSchedules(held, active.Token);
+        }
+
+        if (disposed || epoch != generation)
+        {
+            return;
         }
 
         runs.InsertRange(0, held);
@@ -396,7 +425,11 @@ public sealed class ActivityViewModel(
     /// <summary>Selects an approval, or clears it when it was already selected. Other kinds are not selectable.</summary>
     public void Select(Guid callId)
     {
-        if (waiting.FirstOrDefault(call => call.Id == callId) is not { Kind: "approval" })
+        if (sending
+            || confirmation is not null
+            || decided.ContainsKey(callId)
+            || answering.Contains(callId)
+            || waiting.FirstOrDefault(call => call.Id == callId) is not { Kind: "approval" })
         {
             return;
         }
@@ -459,7 +492,17 @@ public sealed class ActivityViewModel(
 
     #region Interface Implementations
 
-    public void Dispose() => CancelRequests();
+    public void Dispose()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
+        generation++;
+        CancelRequests();
+    }
 
     #endregion
 
@@ -473,13 +516,24 @@ public sealed class ActivityViewModel(
 
     private async Task LoadLists()
     {
+        if (disposed)
+        {
+            return;
+        }
+
+        var keepsResult = sending;
         var token = Start();
         var epoch = generation;
         ready = false;
         loadProblem = null;
         EarlierProblem = null;
         RefreshProblem = null;
-        bulkResult = null;
+
+        if (!keepsResult)
+        {
+            bulkResult = null;
+        }
+
         confirmation = null;
         runs.Clear();
         held.Clear();
@@ -491,6 +545,7 @@ public sealed class ActivityViewModel(
         schedules.Clear();
         bots.Clear();
         schedulesLoaded = false;
+        refreshing = false;
         runsNext = null;
         waitingNext = null;
         presentedRuns = [];
@@ -661,6 +716,7 @@ public sealed class ActivityViewModel(
         var token = active.Token;
         var epoch = generation;
         loadingWaiting = true;
+        EarlierProblem = null;
         Publish();
 
         try
@@ -707,15 +763,16 @@ public sealed class ActivityViewModel(
         }
     }
 
-    private async Task RefreshRuns()
+    private async Task RefreshLists()
     {
-        if (spaceId is not { } space || requests is not { } active || !ready)
+        if (spaceId is not { } space || requests is not { } active || !ready || refreshing || disposed)
         {
             return;
         }
 
         var token = active.Token;
         var epoch = generation;
+        refreshing = true;
         RefreshProblem = null;
 
         try
@@ -733,7 +790,7 @@ public sealed class ActivityViewModel(
                 return;
             }
 
-            Apply(page.Runs);
+            Apply(page.Runs, page.Next);
             await RememberSchedules(page.Runs, token);
 
             if (epoch != generation)
@@ -742,6 +799,16 @@ public sealed class ActivityViewModel(
             }
 
             ShowRuns();
+            var calls = await api.ListWaiting(space, cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+
+            if (epoch != generation)
+            {
+                return;
+            }
+
+            ApplyWaiting(calls);
+            ShowWaiting();
         }
         catch (OperationCanceledException exception) when (token.IsCancellationRequested)
         {
@@ -755,25 +822,29 @@ public sealed class ActivityViewModel(
                 RefreshProblem = Failures.Sentence(exception);
             }
         }
-
-        if (epoch == generation)
+        finally
         {
-            Publish();
+            refreshing = false;
+
+            if (epoch == generation && !disposed)
+            {
+                Publish();
+            }
         }
     }
 
-    private void Apply(IReadOnlyList<RunRow> page)
+    private void Apply(IReadOnlyList<RunRow> page, Guid? next)
     {
         if (runs.Count == 0)
         {
+            held.Clear();
+
             foreach (var row in page)
             {
-                if (held.TrueForAll(item => item.Id != row.Id))
-                {
-                    runs.Add(row);
-                }
+                runs.Add(row);
             }
 
+            runsNext = next;
             return;
         }
 
@@ -802,7 +873,75 @@ public sealed class ActivityViewModel(
 
         if (arrived.Count > 0)
         {
-            held.InsertRange(0, arrived);
+            held.AddRange(arrived);
+            held.Sort((left, right) => right.Id.CompareTo(left.Id));
+        }
+    }
+
+    private void ApplyWaiting(WaitingPage page)
+    {
+        List<WaitingOnCaller> merged = [];
+        List<Guid> gone = [];
+        var cutoff = page.Calls.Count == 0 ? null : page.Calls[^1].Since;
+
+        foreach (var call in waiting)
+        {
+            var fresh = page.Calls.FirstOrDefault(item => item.Id == call.Id);
+
+            if (fresh is not null)
+            {
+                merged.Add(fresh);
+            }
+            else if (page.Next is null || cutoff is null || call.Since is null || call.Since <= cutoff)
+            {
+                gone.Add(call.Id);
+            }
+            else
+            {
+                merged.Add(call);
+            }
+        }
+
+        foreach (var call in page.Calls)
+        {
+            if (waiting.TrueForAll(item => item.Id != call.Id))
+            {
+                merged.Add(call);
+            }
+        }
+
+        waiting.Clear();
+        waiting.AddRange(merged.OrderBy(call => call.Since ?? DateTimeOffset.MaxValue));
+        waitingNext = page.Next;
+
+        if (gone.Count > 0)
+        {
+            ReportGone(gone);
+        }
+    }
+
+    private void ReportGone(IReadOnlyList<Guid> gone)
+    {
+        var dropped = selected.RemoveWhere(gone.Contains);
+
+        foreach (var id in gone)
+        {
+            decided.Remove(id);
+            problems.Remove(id);
+            answering.Remove(id);
+        }
+
+        if (confirmation is { } open)
+        {
+            List<ActivityConfirmLine> kept = [.. open.Lines.Where(line => !gone.Contains(line.Id))];
+            confirmation = kept.Count == 0
+                ? null
+                : open with { Title = ActivityWords.Confirm(open.Approve, kept.Count), Lines = kept };
+        }
+
+        if (dropped > 0 && confirmation is null)
+        {
+            bulkResult = ActivityWords.BulkResult(false, 0, [new ActivityElsewhere(null, "another person")]);
         }
     }
 
@@ -862,7 +1001,10 @@ public sealed class ActivityViewModel(
         }
 
         var chosen = waiting
-            .Where(call => selected.Contains(call.Id) && call.Kind == "approval" && !decided.ContainsKey(call.Id))
+            .Where(call => selected.Contains(call.Id)
+                && call.Kind == "approval"
+                && !decided.ContainsKey(call.Id)
+                && !answering.Contains(call.Id))
             .ToList();
         confirmation = chosen.Count == 0
             ? null
@@ -876,80 +1018,110 @@ public sealed class ActivityViewModel(
 
     private async Task ConfirmSelection()
     {
-        if (confirmation is not { } pending || sending)
+        if (confirmation is not { } pending || sending || requests is not { } active)
         {
             return;
         }
 
+        var token = active.Token;
+        var epoch = generation;
         sending = true;
         confirmation = null;
         Publish();
         List<ActivityElsewhere> elsewhere = [];
         var completed = 0;
+        var notSent = 0;
 
-        foreach (var line in pending.Lines)
+        try
         {
-            var (counted, other) = await Decide(line.Id, pending.Approve);
-
-            if (counted)
+            foreach (var line in pending.Lines)
             {
-                completed++;
-            }
+                if (Stopped(epoch, token))
+                {
+                    notSent++;
+                    continue;
+                }
 
-            if (other is not null)
-            {
-                elsewhere.Add(other);
+                if (answering.Contains(line.Id) || decided.ContainsKey(line.Id))
+                {
+                    continue;
+                }
+
+                var (counted, other) = await Decide(line.Id, pending.Approve);
+
+                if (counted)
+                {
+                    completed++;
+                }
+
+                if (other is not null)
+                {
+                    elsewhere.Add(other);
+                }
             }
         }
-
-        sending = false;
-
-        if (completed > 0 || elsewhere.Count > 0)
+        finally
         {
-            bulkResult = ActivityWords.BulkResult(pending.Approve, completed, elsewhere);
-        }
+            sending = false;
 
-        ShowWaiting();
-        Publish();
+            if (!disposed)
+            {
+                if (completed > 0 || elsewhere.Count > 0 || notSent > 0)
+                {
+                    bulkResult = ActivityWords.BulkResult(pending.Approve, completed, elsewhere, notSent);
+                }
+
+                ShowWaiting();
+                Publish();
+            }
+        }
     }
 
     private async Task AnswerOne(Guid callId, bool approve)
     {
-        if (sending)
+        if (sending || answering.Contains(callId))
         {
             return;
         }
 
         await Decide(callId, approve);
+
+        if (disposed)
+        {
+            return;
+        }
+
         ShowWaiting();
         Publish();
     }
 
     private async Task<(bool Counted, ActivityElsewhere? Elsewhere)> Decide(Guid id, bool approve)
     {
-        if (spaceId is not { } space || requests is not { } active)
+        if (spaceId is not { } space || requests is not { } active || disposed)
         {
             return (false, null);
         }
 
-        if (waiting.FirstOrDefault(call => call.Id == id) is not { Kind: "approval" } call || decided.ContainsKey(id))
+        if (waiting.FirstOrDefault(call => call.Id == id) is not { Kind: "approval" } call
+            || decided.ContainsKey(id)
+            || !answering.Add(id))
         {
             return (false, null);
         }
 
         var token = active.Token;
         var epoch = generation;
-        answering.Add(id);
         problems.Remove(id);
+        ShowWaiting();
+        Publish();
 
         try
         {
             await api.DecideToolCall(space, id, approve, cancellationToken: token);
-            token.ThrowIfCancellationRequested();
 
-            if (epoch != generation)
+            if (epoch != generation || token.IsCancellationRequested)
             {
-                return (false, null);
+                return (true, null);
             }
 
             decided[id] = approve ? "Approved" : "Denied";
@@ -1127,6 +1299,9 @@ public sealed class ActivityViewModel(
 
     private static TimeSpan? Took(RunRow row) =>
         row is { StartedAt: { } started, FinishedAt: { } finished } && finished >= started ? finished - started : null;
+
+    private bool Stopped(int epoch, CancellationToken token) =>
+        disposed || epoch != generation || token.IsCancellationRequested;
 
     private void ShowRuns()
     {
