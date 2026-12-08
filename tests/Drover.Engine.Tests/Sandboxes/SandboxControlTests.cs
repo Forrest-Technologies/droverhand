@@ -370,6 +370,127 @@ public sealed class SandboxControlTests(PostgresServer postgres)
 
     #region Screen And Input
 
+    [Theory]
+    [InlineData("describe", "fail")]
+    [InlineData("describe", "cancel")]
+    [InlineData("screenshot", "fail")]
+    [InlineData("screenshot", "cancel")]
+    [InlineData("type", "fail")]
+    [InlineData("type", "cancel")]
+    [InlineData("type", "cleanup cancelled")]
+    [InlineData("person", "fail")]
+    [InlineData("person", "cancel")]
+    [InlineData("display", "fail")]
+    [InlineData("display", "cancel")]
+    [InlineData("display", "keep-alive fails")]
+    public async Task An_interrupted_screen_use_records_the_lease_once(string use, string ending)
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var provider = DesktopProvider();
+        await using var world = await ControlWorld(provider, desktop: true, clock: clock);
+        await IdleForAMinute(world);
+        var control = Control(world);
+        await StartDesktop(world, control, provider);
+        var sandbox = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        var services = world.Hosts[^1].Services;
+        var broker = services.GetRequiredService<SandboxBroker>();
+        var tenant = services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId);
+        var person = new SandboxCaller(tenant, world.BotId, ClearsPause: true);
+        var arguments = JsonElement.Parse("""{"label":"Sign in","x":5,"y":6}""");
+        var call = new BuiltinToolCall(arguments, world.BotId, Guid.CreateVersion7(), Guid.CreateVersion7(),
+            tenant, _ => Task.CompletedTask, () => Task.CompletedTask, _ => { });
+
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(RunWorld.Token);
+        var program = use switch
+        {
+            "display" => "/bin/bash",
+            "screenshot" => "scrot",
+            _ => "xdotool",
+        };
+        if (use is "type")
+        {
+            _ = control.Holds;
+        }
+
+        if (use is "display")
+        {
+            clock.Advance(TimeSpan.FromSeconds(31));
+        }
+
+        var desktop = provider.Behaviour;
+        var transactions = new List<long>();
+        provider.BeforeResume = async (_, _) => transactions.Add(await world.CountOpenTransactions());
+        provider.BeforeKeepAlive = async _ => transactions.Add(await world.CountOpenTransactions());
+        provider.Behaviour = (command, token, cancellationToken) => command.Program == program && !IsRelease(command)
+            ? InterruptScreenCommand()
+            : desktop(command, token, cancellationToken);
+
+        var keepAlives = provider.KeepAlives;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Func<Task> act = use switch
+        {
+            "display" or "describe" => () => broker.DescribeSecret(call, request.Token),
+            "screenshot" => () => broker.SecretScreenshot(person, sandbox.Id, request.Token),
+            "type" => () => broker.TypeSecret(person, sandbox.Id, "42", ComputerTools.ReadSecret(arguments),
+                Guid.NewGuid().ToString("N"), () => Task.FromResult<string?>(null), request.Token),
+            "person" => () => control.Input(world.SpaceId, world.UserId, world.BotId, new("down", X: 5, Y: 6),
+                request.Token),
+            _ => throw new ArgumentOutOfRangeException(nameof(use)),
+        };
+
+        if (ending is "cancel")
+        {
+            await act.Should().ThrowAsync<OperationCanceledException>();
+        }
+        else
+        {
+            var message = use is "display" ? "*screen did not start*" : "The screen command failed first.";
+            await act.Should().ThrowAsync<Exception>().WithMessage(message);
+        }
+
+        if (use is "person")
+        {
+            Pointer(provider).Should().HaveCount(2);
+            Pointer(provider)[1].Should().Equal("mouseup", "1");
+        }
+
+        var row = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        row.LastUsedAt.Should().BeCloseTo(clock.GetUtcNow(), TimeSpan.FromMilliseconds(1));
+        var returnedToIdle = ending is not "keep-alive fails";
+        var duration = TimeSpan.FromMinutes(returnedToIdle ? 1 : 2);
+        row.ExpiresAt.Should().BeCloseTo(clock.GetUtcNow() + duration, TimeSpan.FromMilliseconds(1));
+        provider.Only().KeptFor.Should().Be(duration);
+        (provider.KeepAlives - keepAlives).Should().Be(1);
+        transactions.Should().Equal(0L, 0L, 0L);
+
+        async IAsyncEnumerable<CommandOutput> InterruptScreenCommand()
+        {
+            transactions.Add(await world.CountOpenTransactions());
+            yield return new CommandStarted(1);
+            if (ending is "cancel" or "cleanup cancelled")
+            {
+                await request.CancelAsync();
+            }
+            else if (ending is "keep-alive fails")
+            {
+                provider.KeepAliveFailure = new InvalidOperationException("The deadline reset failed second.");
+            }
+
+            if (use is "display" && ending is not "cancel")
+            {
+                yield return new CommandExited(4, null);
+            }
+            else if (ending is "cancel")
+            {
+                request.Token.ThrowIfCancellationRequested();
+            }
+            else
+            {
+                throw new InvalidOperationException("The screen command failed first.");
+            }
+        }
+    }
+
     [Fact]
     public async Task A_burst_of_clicks_extends_the_sandbox_once()
     {
