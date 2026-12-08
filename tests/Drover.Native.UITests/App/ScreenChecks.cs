@@ -31,6 +31,14 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     // does not answer is reported with the screen's own problem text and not as a screen that never changed.
     private static readonly TimeSpan connectPatience = TimeSpan.FromSeconds(45);
 
+    // How long a resize is given to hit the asked width before the width the window actually has is kept, when that
+    // width is already the same phone or wide layout. The check needs that layout, not the exact pixel count. On
+    // Windows the content never lands within 8 px of the size asked for, so every resize used to sit out a much
+    // longer wait and the desktop run no longer finished in five minutes. One second is long enough for the host
+    // to apply a size. A resize that still has to change layout is not cut short: this only applies once the
+    // content is already in the layout that was asked for.
+    private static readonly TimeSpan widthRefusal = TimeSpan.FromSeconds(1);
+
     // The widths a desktop window is made in turn, in pixels: the two the app is required to work at. A phone has the
     // one width it has, which is taken as it is (0).
     private static readonly int[] requiredWidths = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? [0] : [360, 1280];
@@ -446,8 +454,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     /// Makes the window <paramref name="width"/> wide. A resize asked for before the window is ready can be undone by
     /// the host's own first size, and asking for the same size again changes nothing, so each ask differs from the
     /// last by a few pixels. A window can refuse a width (a smallest size a system keeps a window above, a screen
-    /// smaller than the width), so after a few seconds the width it gave is taken if it is in the same layout, phone
-    /// or wide, as the width asked for: what the check is about is that layout.
+    /// smaller than the width), so once <see cref="widthRefusal"/> has passed the width it gave is taken if it is in
+    /// the same layout, phone or wide, as the width asked for: what the check is about is that layout.
     /// </summary>
     private async Task AtWidth(int width)
     {
@@ -463,8 +471,9 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         await Until($"a window {width} px wide", () =>
         {
             var phone = (double)Styles.Dictionary["DvBreakPhone"];
-            if (Math.Abs(Width() - width) <= 8
-                || (watch.Elapsed > TimeSpan.FromSeconds(6) && Width() > 0 && (Width() < phone) == (width < phone)))
+            var now = Width();
+            if (Math.Abs(now - width) <= 8
+                || (watch.Elapsed > widthRefusal && now > 0 && (now < phone) == (width < phone)))
             {
                 return window.Content;
             }
