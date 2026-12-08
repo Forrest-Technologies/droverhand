@@ -94,7 +94,9 @@ else
     fi
   done < <(find "$app/Contents/MacOS" -type f -print0)
   codesign --force --sign - "$app"
-  codesign --verify --deep --strict --verbose=2 "$app"
+  # No --deep here: the loose .dll files next to the executable are sealed as resources of the app, and
+  # --deep would demand each of them be signed as code.
+  codesign --verify --strict --verbose=2 "$app"
 fi
 
 mkdir -p "$output_dir"
