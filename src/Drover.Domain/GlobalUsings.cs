@@ -28,6 +28,7 @@ global using Drover.Contracts.Runs;
 global using Drover.Domain.Agents;
 global using Drover.Domain.Audit;
 global using Drover.Domain.Bots;
+global using Drover.Domain.Connectors;
 global using Drover.Domain.Files;
 global using Drover.Domain.Git;
 global using Drover.Domain.Images;

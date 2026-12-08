@@ -11,7 +11,7 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
     #region Private Fields
 
     private static readonly string[] functionNames =
-        ["claim_runs", "find_user_for_sign_in", "memberships_for_user", "resolve_oauth_state", "tool_sign_ins_running_out", "model_sign_ins_due", "memory_forget_requests_due", "forget_tool_credentials", "clear_project_threads", "sandboxes_to_sweep", "queue_upload_deletion", "expired_uploads", "claim_pending_upload_deletions", "claim_due_schedules", "find_call_routine", "claim_due_initiative", "claim_due_outreach", "purge_expired", "health"];
+        ["claim_runs", "find_user_for_sign_in", "memberships_for_user", "resolve_oauth_state", "connector_for_pairing_code", "tool_sign_ins_running_out", "model_sign_ins_due", "memory_forget_requests_due", "forget_tool_credentials", "clear_project_threads", "sandboxes_to_sweep", "queue_upload_deletion", "expired_uploads", "claim_pending_upload_deletions", "claim_due_schedules", "find_call_routine", "claim_due_initiative", "claim_due_outreach", "purge_expired", "health"];
 
     #endregion
 
@@ -476,6 +476,7 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
             ("find_user_for_sign_in", "SELECT * FROM sys.find_user_for_sign_in(@email)", 1, [("email", $"{world.UserA1:N}@example.test")]),
             ("memberships_for_user", "SELECT * FROM sys.memberships_for_user()", 2, [("as_user", world.Traveler)]),
             ("resolve_oauth_state", "SELECT * FROM sys.resolve_oauth_state(@hash)", 0, [("hash", "none")]),
+            ("connector_for_pairing_code", "SELECT * FROM sys.connector_for_pairing_code(@hash)", 0, [("hash", "none")]),
             ("tool_sign_ins_running_out", "SELECT * FROM sys.tool_sign_ins_running_out(@before, @since, @renewed, @limit)", 0, [("before", DateTime.UtcNow), ("since", DateTime.UtcNow), ("renewed", DateTime.UtcNow), ("limit", 10)]),
             ("model_sign_ins_due", "SELECT * FROM sys.model_sign_ins_due(@renewed, @since, @limit)", 0, [("renewed", DateTime.UtcNow), ("since", DateTime.UtcNow), ("limit", 10)]),
             ("memory_forget_requests_due", "SELECT * FROM sys.memory_forget_requests_due(@since, @limit)", 0, [("since", DateTime.UtcNow), ("limit", 10)]),
@@ -505,8 +506,10 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
                 asSpace);
         }
 
-        // A call routine lookup that finds nothing writes no row, so a stranger cannot grow the table. CallRoutineLookupTests covers it.
-        var audited = calls.Where(call => call.Name != "find_call_routine" || call.Rows > 0).ToList();
+        // Call-routine and pairing-code lookups that find nothing write no row, so a stranger cannot grow sys.audit.
+        var audited = calls
+            .Where(call => call.Name is not ("find_call_routine" or "connector_for_pairing_code") || call.Rows > 0)
+            .ToList();
         var audit = await Query(AdminFor(scratch), "SELECT function_name, caller, row_count FROM sys.audit ORDER BY id");
         audit.Select(row => (string)row[0]!).Should().Equal(audited.Select(call => call.Name));
         audit.Should().OnlyContain(row => (string)row[1]! == "drover_app");
@@ -591,6 +594,7 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
             .. Columns("memberships", "SELECT", "space_id user_id role"),
             .. Columns("spaces", "SELECT", "id kind name slug"),
             .. Columns("oauth_flows", "SELECT", "state_hash space_id audience_user_id tool_connection_id expires_at"),
+            .. Columns("connectors", "SELECT", "id space_id audience_user_id pairing_code_hash pairing_expires_at paired_at"),
             .. Columns("sandboxes", "SELECT", "id space_id state retire_after expires_at"),
             .. Columns("files", "SELECT", "id space_id audience_user_id thread_id project_id message_id created_by_user_id created_by_bot_id created_at"),
             .. Columns("pending_upload_deletions", "SELECT", "id space_id audience_user_id cleanup_claim_until created_at"),

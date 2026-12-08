@@ -140,6 +140,24 @@ public static class SpaceChecks
 
         foreach (var parent in parents)
         {
+            var keysToParent = table.Shape.ForeignKeys.Where(key => key.ParentTable == parent.Name).ToList();
+            var referencesOnlyDiscriminators = keysToParent.All(
+                key => key.Columns.All(column => column is "space_id" or "audience_user_id"));
+
+            if (referencesOnlyDiscriminators)
+            {
+                // The foreign key pairs (space_id, audience_user_id) with another space's member (UserB1 is in SpaceB, not SpaceA).
+                var crossSpaceMember = RowPlacement.Private(world.SpaceA, world.UserB1);
+                var crossValues = await harness.Compose(table, crossSpaceMember, own.Parents);
+                await using var asAWithBUser = await harness.Open(world.SpaceA, world.UserB1);
+
+                await Expect.Refused(
+                    $"Space A inserting a row into '{tableName}' that points at space B's row in '{parent.Name}'",
+                    "23503",
+                    () => harness.Insert(asAWithBUser, table, crossValues));
+                continue;
+            }
+
             var pointing = new Dictionary<string, SeededRow>(own.Parents) { [parent.Name] = other.Parents[parent.Name] };
             var values = await harness.Compose(table, RowPlacement.Shared(world.SpaceA, InA(table, world)), pointing);
             await using var asA = await harness.Open(world.SpaceA, InA(table, world));

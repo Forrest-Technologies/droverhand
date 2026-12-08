@@ -256,6 +256,9 @@ Notes:
 | Table | Class | Key columns |
 | --- | --- | --- |
 | `sandboxes` | Space-owned | `id`, `owner_bot_id`, `policy`, `provider`, `provider_sandbox_id`, `state`, `access_secret_id`, `last_used_at`, `expires_at`, `retire_after null`, `applied_network jsonb null` (the network rules the provider is known to have in force; null means unknown and the next use sets them), `paused_by_person_at null` (when a person paused it; while set, no run's work uses it, and a person's next use clears it), `tainted` (no longer written or read; it stays only until a migration drops it) |
+| `connectors` | Space-owned with an audience, always one person | `id`, `audience_user_id`, `name`, `platform`, `version null`, `folders jsonb`, `agents jsonb`, `allow_routines`, `allow_shared`, `pairing_code_hash null`, `pairing_expires_at null`, `paired_at null`, `credential_stamp`, `last_seen_at null`, `created_at` |
+| `connector_jobs` | Space-owned with an audience, always one person | `id`, `audience_user_id`, `connector_id`, `tool_call_id`, `kind`, `request jsonb`, `status`, `claim_id null`, `unattended`, `shared`, `lease_expires_at null`, `result jsonb null`, `created_at` |
+| `connector_thread_approvals` | Space-owned with an audience, always one person | `space_id`, `audience_user_id`, `connector_id`, `thread_id`, `bot_id`, `approved_by`, `approved_at`, `approved_shared`. Primary key `(space_id, connector_id, thread_id, bot_id)` |
 | `files` | Space-owned with an audience, inherited from the thread, shared in a project, or shared for a bot's look | `id`, `audience_user_id`, `thread_id null`, `project_id null`, `bot_id null`, `message_id null`, `storage_key`, `name`, `content_type`, `size`, `sha256`, `width null`, `height null`, `preview null`, `reading_note null`, `created_by_user_id null`, `created_by_bot_id null`, `created_at` |
 | `file_byte_reservations` | Space-owned | `id`, `bytes`, `created_at` |
 | `pending_file_deletions` | Space-owned | `id`, `project_id`, `storage_key`, `size`, `cleanup_claim_until null`, `created_at` |
@@ -278,6 +281,8 @@ Notes:
 `sandboxes.state` is `creating`, `running`, `paused`, `retiring`, or `destroyed`.
 
 `sandboxes.applied_network` is a `jsonb` column holding the normalized network rules the provider is known to have in force (`access`, `allowed_hosts`; hosts trimmed, lower-cased, de-duplicated, sorted), or null when unknown. Null rows get their rules set again before their next use; it is never read as permission to skip setting them, only as permission to skip calling the provider. See [07-sandbox.md](07-sandbox.md).
+
+`connectors`, `connector_jobs`, and `connector_thread_approvals` store a person's own paired computers in a space, the short-lived jobs queued for them, and the person's once-per-conversation approvals. All three carry `IsolateBySpace(audience: true)`, `IsolateToOnePerson`, and `audience_user_id <> sys.everyone()`, so a shared connector is impossible in the database. `connectors (space_id, audience_user_id)` references `memberships (space_id, user_id)` with `ON DELETE CASCADE`, and both child tables reference `connectors (space_id, id, audience_user_id)` with `ON DELETE CASCADE`, so removing a member or a connector removes its jobs and approvals in the same transaction. `connector_jobs.tool_call_id` and `connector_thread_approvals.thread_id` and `bot_id` are plain `uuid` columns with no foreign key because `tool_calls` and `threads` may carry the everyone audience while connector rows never can. A partial unique index on `(space_id, audience_user_id, lower(name))` where `paired_at IS NOT NULL` keeps paired computer names unique per person in a space regardless of case.
 
 Notes on `files`:
 

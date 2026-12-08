@@ -57,6 +57,8 @@ public static class DataServiceExtensions
         services.AddScoped<AllowAllWindowRepository>();
         services.AddScoped<ExtensionRepository>();
         services.AddScoped<SandboxRepository>();
+        services.AddScoped<ConnectorRepository>();
+        services.AddScoped<ConnectorJobRepository>();
         services.AddScoped<AuditRepository>();
         services.AddSingleton(provider => new SandboxCommandLocks(appConnectionString, provider.GetRequiredService<ILogger<SandboxCommandLocks>>()));
         services.AddSingleton(provider => new SecretInputLocks(

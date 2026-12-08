@@ -114,6 +114,12 @@ public sealed class DroverDbContext : IdentityUserContext<User, Guid, UserClaim,
 
     public DbSet<Sandbox> Sandboxes => Set<Sandbox>();
 
+    public DbSet<Connector> Connectors => Set<Connector>();
+
+    public DbSet<ConnectorJob> ConnectorJobs => Set<ConnectorJob>();
+
+    public DbSet<ConnectorThreadApproval> ConnectorThreadApprovals => Set<ConnectorThreadApproval>();
+
     public DbSet<StoredFile> Files => Set<StoredFile>();
 
     public DbSet<FileByteReservation> FileByteReservations => Set<FileByteReservation>();
