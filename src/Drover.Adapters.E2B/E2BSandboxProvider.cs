@@ -435,11 +435,8 @@ public sealed partial class E2BSandboxProvider(
         new(
             SandboxFailure.NotSupported,
             template == E2BOptions.SmallDesktopTemplate
-                ? $"The sandbox account has no template named {template}. Build it once with "
-                    + "scripts/e2b-build-desktop-template.py, or set the desktop template to "
-                    + $"{E2BOptions.LargeDesktopTemplate} to use the larger, costlier machine."
-                : $"The sandbox account has no template named {template}. "
-                    + "Check the template names in the server's sandbox settings.");
+                ? $"The sandbox account has no template named {template}. Build it once with scripts/e2b-build-desktop-template.py, or set the desktop template to {E2BOptions.LargeDesktopTemplate} to use the larger, costlier machine."
+                : $"The sandbox account has no template named {template}. Check the template names in the server's sandbox settings.");
 
     private static SandboxProviderException NoDesktop() =>
         new(SandboxFailure.NotSupported, "No desktop template is set, so this server cannot make a sandbox with a screen.");
