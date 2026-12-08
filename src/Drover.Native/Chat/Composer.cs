@@ -521,14 +521,14 @@ public sealed class Composer : Grid
             return;
         }
 
-        // The change event for the last letters can still be on its way when Enter arrives; send what the field holds.
         key.Handled = true;
-        Typed();
         await Send();
     }
 
     private async Task Send()
     {
+        // The change event for the last letters can still be on its way when Send arrives.
+        Typed();
         if (model is not null)
         {
             await model.Send();

@@ -88,7 +88,8 @@ public sealed class RunEventWriter(
     /// it and in the same transaction, for work whose events depend on what it finds. Streamed text waiting to be
     /// written goes first, in a transaction of its own, so the log keeps the order things happened in.
     /// </summary>
-    public async Task<T> Write<T>(Func<IServiceProvider, List<NewRunEvent>, Task<T>> work)
+    public async Task<T> Write<T>(
+        Func<IServiceProvider, List<NewRunEvent>, Task<T>> work, Func<IServiceProvider, Task>? afterwards = null)
     {
         await gate.WaitAsync();
 
@@ -97,7 +98,7 @@ public sealed class RunEventWriter(
             await WriteLocked(null, []);
             List<NewRunEvent> produced = [];
             T result = default!;
-            var stored = await Store(async services => result = await work(services, produced), produced, null);
+            var stored = await Store(async services => result = await work(services, produced), produced, afterwards);
             hub.Publish(rootRunId, stored);
             return result;
         }

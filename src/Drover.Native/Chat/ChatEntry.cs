@@ -302,8 +302,8 @@ public sealed class ChatEntry : ContentControl
         quoteAbove.Pressed += QuotePressed;
         Tapped += Pressed;
         KeyDown += KeyPressed;
-        RightTapped += RightPressed;
-        Holding += Held;
+        AddHandler(RightTappedEvent, new RightTappedEventHandler(RightPressed), handledEventsToo: true);
+        AddHandler(HoldingEvent, new HoldingEventHandler(Held), handledEventsToo: true);
         SizeChanged += (_, _) => Fit();
         words.LinkPressed += LinkPressed;
         this.WhenShownOrRethemed(Paint);
@@ -479,7 +479,7 @@ public sealed class ChatEntry : ContentControl
             ChatEntryShape.Person => (FrameworkElement)PersonColumn(),
             ChatEntryShape.Tools => Column(HorizontalAlignment.Stretch, tools, sources, files, reactions, timestamp, versions),
             ChatEntryShape.Compact => Column(
-                HorizontalAlignment.Stretch, reasoning, ledger, WithTime(words), editor, unusableReply,
+                HorizontalAlignment.Stretch, reasoning, ledger, quoteAbove, WithTime(words), editor, unusableReply,
                 ledgerAfter, sources, tools, files, reactions),
             ChatEntryShape.Continued => Continued(bubbles || hasOutreach),
             _ => bubbles ? SpokenInBubbles() : Spoken(hasOutreach),
@@ -505,7 +505,7 @@ public sealed class ChatEntry : ContentControl
     {
         footer.Hold(versions);
         footer.HoldMore(more);
-        var column = Column(HorizontalAlignment.Stretch, ledger, inBubble ? InBubble() : WithTime(words), reactions,
+        var column = Column(HorizontalAlignment.Stretch, ledger, quoteAbove, inBubble ? InBubble() : WithTime(words), reactions,
             editor, unusableReply, ledgerAfter, sources, tools, files, footer);
         reply.HorizontalAlignment = HorizontalAlignment.Left;
         return column;
@@ -560,7 +560,7 @@ public sealed class ChatEntry : ContentControl
         footer.HoldMore(more);
         var from = From(withHead: true);
         var side = HorizontalAlignment.Stretch;
-        var body = Column(side, from, reasoning, ledger, InBubble(), reactions, editor, unusableReply,
+        var body = Column(side, from, reasoning, ledger, quoteAbove, InBubble(), reactions, editor, unusableReply,
             ledgerAfter, sources, tools, files, footer);
         reply.HorizontalAlignment = HorizontalAlignment.Left;
         return body;
@@ -577,7 +577,7 @@ public sealed class ChatEntry : ContentControl
         // A reply's versions and the way to another reply stand on its footer's one line, after copy.
         footer.Hold(versions);
         footer.HoldMore(more);
-        var body = Column(HorizontalAlignment.Stretch, from, reasoning, ledger,
+        var body = Column(HorizontalAlignment.Stretch, from, reasoning, ledger, quoteAbove,
             hasOutreach ? InBubble() : WithTime(words), reactions, editor, unusableReply, ledgerAfter, sources, tools,
             files, footer);
         reply.HorizontalAlignment = HorizontalAlignment.Left;
@@ -669,7 +669,7 @@ public sealed class ChatEntry : ContentControl
     private void Describe(ChatMessage message, ChatEntryParameters parameters)
     {
         said.Text = message.Text;
-        quoteAbove.Show(message.Quote, parameters.BotName);
+        quoteAbove.Show(message.Quote, parameters.BotName, alignRight: message.FromPerson);
         editing = editing switch
         {
             Editing.Resend when message.MayResend || message.MayEdit => Editing.Resend,
@@ -816,9 +816,11 @@ public sealed class ChatEntry : ContentControl
 
         more.Label = ChatRows.MoreName(message, parameters.BotName);
 
-        // A reply's button ends its footer, so a message with no footer has none; the menu still opens by gesture.
-        var inRow = message.FromPerson
-            || ChatRows.FooterParts(message, parameters.Regenerate is not null, parameters.ShowVersion is not null, parameters.LoadUsage is not null).Count > 0;
+        // A reply's actions can fill a footer of their own, even between other messages in the same bot turn.
+        var inRow = message.FromPerson || shape is not (ChatEntryShape.Compact or ChatEntryShape.Tools)
+            && (message.Text.Length > 0 && actions.Contains(MessageAction.Reply)
+                || ChatRows.FooterParts(message, parameters.Regenerate is not null,
+                    parameters.ShowVersion is not null, parameters.LoadUsage is not null).Count > 0);
         more.Visibility = Shown(inRow && ChatRows.ShowsMoreButton(message, actions));
     }
 
@@ -888,7 +890,8 @@ public sealed class ChatEntry : ContentControl
     // keeps the platform's own menu.
     private void RightPressed(object sender, RightTappedRoutedEventArgs press)
     {
-        if (press.Handled || HasSelection(press.OriginalSource) || !OpenMenu(press.GetPosition(this)))
+        if ((press.Handled && !OnWords(press.OriginalSource as DependencyObject))
+            || HasSelection(press.OriginalSource) || !OpenMenu(press.GetPosition(this)))
         {
             return;
         }
@@ -915,7 +918,9 @@ public sealed class ChatEntry : ContentControl
 
     private void Held(object sender, HoldingRoutedEventArgs press)
     {
-        if (press.Handled || press.HoldingState is not Microsoft.UI.Input.HoldingState.Started || HasSelection(press.OriginalSource) || !OpenMenu(press.GetPosition(this)))
+        if (press.HoldingState is not Microsoft.UI.Input.HoldingState.Started
+            || (press.Handled && !OnWords(press.OriginalSource as DependencyObject))
+            || HasSelection(press.OriginalSource) || !OpenMenu(press.GetPosition(this)))
         {
             return;
         }

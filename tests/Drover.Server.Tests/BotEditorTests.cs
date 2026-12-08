@@ -941,11 +941,11 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
         var automationTools = AutomationTools.AllowedByDefault.Concat(AutomationTools.AskedByDefault)
             .Select(BuiltinTool.ModelName);
         model!.ToolsOffered[0].Should().BeEquivalentTo(
-            ["time_now", "conversation_show", "crew_list", "crew_add", "crew_change", "crew_remove",
+            ["time_now", "conversation_show", "conversation_reply_to", "crew_list", "crew_add", "crew_change", "crew_remove",
                 "plan_read", "plan_update", .. automationTools],
             "the granted tools are sent to the model");
         model.ToolsOffered[1].Should().BeEquivalentTo(
-            ["conversation_show", "crew_list", "crew_add", "crew_change", "crew_remove",
+            ["conversation_show", "conversation_reply_to", "crew_list", "crew_add", "crew_change", "crew_remove",
                 "plan_read", "plan_update", .. automationTools],
             "a tool with no grant is never sent to the model");
         misspelled.StatusCode.Should().Be(HttpStatusCode.BadRequest);

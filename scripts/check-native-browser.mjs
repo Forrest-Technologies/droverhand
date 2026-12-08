@@ -659,7 +659,13 @@ const replySources = [
     { id: '0196f1a0-0000-7000-8000-000000000802', threadId: thread.id, position: 2, role: 'assistant',
         parts: [{ kind: 'text', text: 'Sample earlier answer' }], createdAt: thread.lastActivityAt },
 ];
-let replyMessages = structuredClone(replySources);
+const botReplyWithQuote = {
+    id: '0196f1a0-0000-7000-8000-000000000803', threadId: thread.id, position: 3, role: 'assistant',
+    parts: [{ kind: 'quote', quotedMessageId: replySources[0].id, author: person.displayName,
+        quotedAuthorUserId: person.userId, text: replySources[0].parts[0].text },
+    { kind: 'text', text: 'Sample bot reply with a quote' }], createdAt: thread.lastActivityAt,
+};
+let replyMessages = structuredClone([...replySources, botReplyWithQuote]);
 const pickerCall = cardFixture[0].parts[2].toolCallId;
 const quickReplyCall = cardFixture[0].parts[1].toolCallId;
 const formCall = cardFixture[0].parts[3].toolCallId;
@@ -1966,7 +1972,7 @@ try {
                     reactionState = new Map();
                     reactionFailed = false;
                 }
-                if (name === 'conversation-reply') { replyMessages = structuredClone(replySources); }
+                if (name === 'conversation-reply') { replyMessages = structuredClone([...replySources, botReplyWithQuote]); }
                 if (name === 'conversation-approval') {
                     approvalDecisions = [];
                     approvalAnswerEvents = [];
@@ -4504,14 +4510,18 @@ async function checkMessageReply(page, width, theme) {
         await remove.waitFor({ state: 'attached' });
         const words = `Sample reply ${index + 1}`;
         await focusWhenSettled(page, field, 'Message to Sample bot');
-        await field.pressSequentially(words);
+        await field.fill(words);
         assert.equal(await field.inputValue(), words);
         const posted = page.waitForRequest(request => request.method() === 'POST'
             && new URL(request.url()).pathname === `/api/spaces/${spaceId}/threads/${thread.id}/messages`);
         await page.getByRole('button', { name: 'Send', exact: true }).press('Enter');
-        assert.deepEqual((await posted).postDataJSON().quote, { threadId: thread.id, messageId: source.id });
+        const sent = (await posted).postDataJSON();
+        assert.equal(sent.text, words);
+        assert.deepEqual(sent.quote, { threadId: thread.id, messageId: source.id });
         await remove.waitFor({ state: 'detached' });
-        const quote = page.getByRole('button', { name: `Show ${author}'s message: ${source.parts[0].text}`, exact: true });
+        const sentReply = page.getByText(words, { exact: true }).locator('xpath=ancestor::*[@elementtype="ChatEntry"][1]');
+        const quoteName = author === 'You' ? 'your' : `${author}'s`;
+        const quote = sentReply.getByRole('button', { name: `Show ${quoteName} message: ${source.parts[0].text}`, exact: true });
         await quote.waitFor({ state: 'attached' });
         await page.screenshot({ path: path.join(pictures, `reply-sent-${index}-${width}-${theme}.png`) });
         await focusWhenSettled(page, quote, 'The sent reply quote');
@@ -4533,6 +4543,16 @@ async function checkMessageReply(page, width, theme) {
         await quote.waitFor({ state: 'attached', timeout: 15000 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
     }
+
+    const botReply = page.getByText(botReplyWithQuote.parts[1].text, { exact: true })
+        .locator('xpath=ancestor::*[@elementtype="ChatEntry"][1]');
+    const botQuote = botReply.getByRole('button', { name: "Show your message: Sample earlier question", exact: true });
+    const botSource = page.getByRole('group', { name: 'You said', exact: true })
+        .filter({ hasText: replySources[0].parts[0].text });
+    await focusWhenSettled(page, botQuote, 'The quote above the bot reply');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(id => document.activeElement?.id === id, await botSource.getAttribute('id'));
+    await page.screenshot({ path: path.join(pictures, `bot-quoted-reply-${width}-${theme}.png`) });
 }
 
 async function checkCardAnswerQuote(page, width) {

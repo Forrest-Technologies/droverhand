@@ -121,6 +121,26 @@ public sealed class ReplyTests
     }
 
     [Fact]
+    public void A_bots_quote_is_drawn_and_links_to_its_source_live_and_after_reload()
+    {
+        var source = Source();
+        var answer = Reply(source.Id) with { Role = "assistant", ThreadId = source.ThreadId };
+        var reader = new CardReader(person, false, false);
+        var reopened = new[] { source, answer }.Select(MessageView.From).ToChatMessages(cardReader: reader);
+        var runId = Guid.NewGuid();
+        RunEventResponse[] events =
+        [
+            new(1, runId, RunEventTypes.MessageDelivered, JsonSerializer.Serialize(new MessageDelivered(source), json), DateTimeOffset.UnixEpoch),
+            new(2, runId, RunEventTypes.MessageCompleted, JsonSerializer.Serialize(new MessageCompleted(answer), json), DateTimeOffset.UnixEpoch),
+        ];
+
+        var live = RunReducer.Apply(RunView.Start(runId), events).Messages.ToChatMessages(cardReader: reader);
+        live[^1].FromPerson.Should().BeFalse();
+        live[^1].Quote.Should().Be(reopened[^1].Quote);
+        live[^1].Quote.Should().Be(new QuoteView("You", "Earlier words", null, source.Id.ToString(), true));
+    }
+
+    [Fact]
     public void A_quote_of_an_earlier_version_or_a_deleted_message_says_so()
     {
         var old = Guid.NewGuid();

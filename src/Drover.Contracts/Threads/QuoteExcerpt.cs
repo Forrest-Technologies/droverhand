@@ -11,12 +11,15 @@ public static partial class QuoteExcerpt
 
     #region Public Methods
 
-    public static string Of(MessageResponse message)
+    public static string Of(MessageResponse message, Func<string, string>? redact = null)
     {
         var words = string.Join(" ", message.Parts.Where(part => part.Kind is "text").Select(part => part.Text));
-        return Of(string.IsNullOrWhiteSpace(words)
-            ? message.Parts.FirstOrDefault(part => part.File is not null)?.File?.Name ?? string.Empty
-            : words);
+        if (string.IsNullOrWhiteSpace(words))
+        {
+            words = message.Parts.FirstOrDefault(part => part.File is not null)?.File?.Name ?? string.Empty;
+        }
+
+        return Of(redact?.Invoke(words) ?? words);
     }
 
     public static string Of(string text)
