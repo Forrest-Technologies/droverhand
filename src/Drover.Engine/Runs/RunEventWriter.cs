@@ -207,8 +207,6 @@ public sealed class RunEventWriter(
             return await tenant.Transact(
                 async services =>
                 {
-                    await services.GetRequiredService<ThreadRepository>()
-                        .SetRunWriteLockTimeout(CancellationToken.None);
                     if (alongside is not null)
                     {
                         await alongside(services);

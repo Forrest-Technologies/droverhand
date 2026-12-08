@@ -22,7 +22,7 @@ The built-in `conversation.show` follows the normal tool gate and result lifecyc
 | `waiting` | The run ended with a request that has no answer yet: an approval, or a workflow's question. No worker holds it. |
 | `completed`, `failed`, `cancelled` | Terminal |
 
-`status_reason` explains the current status in a short code: `awaiting_approval`, `awaiting_takeover` (a call asked a person to take over the bot's screen; see [07-sandbox.md](07-sandbox.md#a-person-takes-over)), `awaiting_input`, `budget_exceeded`, `loop_detected`, `step_limit`, `token_limit`, `unmetered_call_limit`, `cancelled_by_user`, `cancelled_by_parent`, `lease_lost`, `thread_locked`.
+`status_reason` explains the current status in a short code: `awaiting_approval`, `awaiting_takeover` (a call asked a person to take over the bot's screen; see [07-sandbox.md](07-sandbox.md#a-person-takes-over)), `awaiting_input`, `budget_exceeded`, `loop_detected`, `step_limit`, `token_limit`, `unmetered_call_limit`, `cancelled_by_user`, `cancelled_by_parent`, `lease_lost`.
 
 A claimed `computer.ask_secret` call is still waiting for its live submission to finish. `sys.claim_runs` checks
 the submission's session advisory lock before leasing the root, including when cancellation is requested, so it
@@ -43,16 +43,12 @@ The endpoint returns the run id immediately. The client opens the event stream.
 
 A thread runs one root run at a time. Posting takes a lock on the thread row first, so two posts to one thread take turns, and "is a run active" has one answer.
 
-Workers that place a run's starting messages take the run lock first and the thread lock second. A stop request takes
-the same locks. Before a model call admits steering, and again before the step places the steering message and
-stores its reply, the worker checks the locked run row for a stop request. A reply whose step loses that race is
-discarded. Its steering message stays pending for the next run.
-
-Worker status writes bound each database lock wait to one second. If the write fails on that bound, the worker
-releases the lease so another attempt can take it. At the attempt limit it records `thread_locked` on the run row
-and clears the lease even while the conversation is locked. The foreign key on a run event prevents appending an
-event while the thread row is locked against key shares. The next post to a thread with no active run starts work
-with the oldest pending message, including any left pending by this failure.
+Workers that place a run's starting messages, and workers that append a repaired tool result, take the run lock first
+and the thread lock second. A stop request takes the same locks. Before a model call admits steering, and again
+before the step places the steering message, stores its reply, or marks a message withheld, the worker reads the
+locked run row. The caller must still hold the lease, the run must still be running, and a stop must not already be
+recorded. A reply whose step loses that race is discarded. Its steering message stays pending for the next run. A
+worker that lost its lease writes nothing more.
 
 ### A message sent while the bot is working
 
@@ -66,7 +62,7 @@ A message is never refused for arriving while a run is active (queued, running, 
 Rules that hold for both:
 
 - **A run takes instructions only from the person it acts for.** A run uses its principal's authority, so in a shared thread another member's message never steers it: it is stored as `queue` whatever was asked, and is answered by a run that acts for its own author.
-- **Ending a run normally queues the next pending message.** The transaction that ends the run queues the oldest pending message as that message's author. If a held thread lock blocks that transaction through the attempt limit, the next post resumes the queue. A steering message that arrived after the run's last step is answered this way. The ending run takes the thread lock, the same lock a post takes, so a message cannot slip between "the run ended" and "nothing was pending".
+- **A pending message always gets a run.** When a root run ends for any reason (completed, failed, cancelled), the transaction that ends it queues the next run for the oldest pending message, as that message's author. A steering message that arrived after the run's last step is answered this way. The ending run takes the thread lock, the same lock a post takes, so a message cannot slip between "the run ended" and "nothing was pending".
 - **A run that starts takes all of its person's pending messages**, in the order they were sent, and answers them together. Other members' messages wait for the run after it. Once a stop is requested, later messages wait for the next run. If the stopped run's triggering message is still pending, it gets its position and the remaining messages stay pending.
 - **A message a rule withheld is the exception.** It is marked `withheld`, gets its position when the run ends so people still read it where it was sent, and starts no run.
 - `message.delivered` in the run's log says a pending message has its position, so a client can move it from "waiting" into the conversation.

@@ -45,10 +45,44 @@ public sealed class RunRepository(DroverDbContext db)
     public async Task<Run?> GetRunForUpdate(Guid id, CancellationToken cancellationToken) =>
         (await db.Runs.FromSql($"SELECT * FROM runs WHERE id = {id} FOR UPDATE").ToListAsync(cancellationToken)).SingleOrDefault();
 
-    /// <summary>Serializes a step with cancellation. The caller holds this lock through its tenant transaction.</summary>
-    public async Task RequireNotStopping(Guid id, CancellationToken cancellationToken)
+    /// <summary>
+    /// Locks the run until the caller's transaction ends. A root must still be running under <paramref name="fence"/>.
+    /// A child has no lease of its own, so its root is locked first and held to the same rule, and the child must still
+    /// be running. A stop already recorded on the locked row rejects the step.
+    /// </summary>
+    public async Task RequireNotStopping(Guid id, RunFence fence, CancellationToken cancellationToken)
     {
-        if ((await GetRunForUpdate(id, cancellationToken))?.CancelRequestedAt is not null)
+        var rootId = await db.Runs.AsNoTracking()
+            .Where(run => run.Id == id)
+            .Select(run => (Guid?)run.RootRunId)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (rootId is not { } root)
+        {
+            throw new LeaseLostException(id);
+        }
+
+        if (root != id)
+        {
+            await RequireRunning(root, fence, checkLease: true, cancellationToken);
+        }
+
+        await RequireRunning(id, fence, checkLease: root == id, cancellationToken);
+    }
+
+    private async Task RequireRunning(Guid id, RunFence fence, bool checkLease, CancellationToken cancellationToken)
+    {
+        var run = await GetRunForUpdate(id, cancellationToken);
+        if (run is not { Status: RunStatus.Running } held)
+        {
+            throw new LeaseLostException(id);
+        }
+
+        if (checkLease && (held.LeaseOwner != fence.Worker || held.Attempt != fence.Attempt))
+        {
+            throw new LeaseLostException(id);
+        }
+
+        if (held.CancelRequestedAt is not null)
         {
             throw new RunStopRequestedException(id);
         }

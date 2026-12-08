@@ -141,7 +141,7 @@ public sealed partial class RunService(
         Message message;
         Run run;
         IReadOnlyList<RunEvent> appended = [];
-        Message? startedHere = null;
+        var startedHere = false;
 
         await using (var work = await scope.Begin(cancellationToken))
         {
@@ -215,21 +215,10 @@ public sealed partial class RunService(
                     return new MessagePost(null, null, PostProblem.Invalid, "This bot is paused or removed, so it cannot answer.");
                 }
 
-                var pending = await messages.ListPendingMessages(threadId, cancellationToken);
-                var oldest = pending.FirstOrDefault(waiting => waiting is { Withheld: false, AuthorUserId: not null });
-                if (oldest is null)
-                {
-                    await messages.AppendMessages(thread, [message], cancellationToken);
-                    TitleFromFirstMessage(thread, ChooseFirstTitle(text, attached.Files, referenced.Parts));
-                }
-                else
-                {
-                    messages.AddPending(thread, message);
-                }
-
-                startedHere = oldest ?? message;
-                (run, appended, _) = await queue.Queue(
-                    thread, startedHere, startedHere.AuthorUserId ?? userId, cancellationToken);
+                await messages.AppendMessages(thread, [message], cancellationToken);
+                TitleFromFirstMessage(thread, ChooseFirstTitle(text, attached.Files, referenced.Parts));
+                (run, appended, _) = await queue.Queue(thread, message, userId, cancellationToken);
+                startedHere = true;
 
                 if (thread.AudienceUserId == userId)
                 {
@@ -251,9 +240,9 @@ public sealed partial class RunService(
 
         // Screening belongs to the run this message started. A message that only waits behind another run is screened
         // when that run ends and this one is queued.
-        if (startedHere is not null)
+        if (startedHere)
         {
-            suggestions.ScreenLater(startedHere, run);
+            suggestions.ScreenLater(message, run);
         }
         logger.LogInformation("Message {MessageId} stored for thread {ThreadId}; run {RunId} answers it", message.Id, threadId, run.Id);
         return new MessagePost(message, run);
@@ -600,8 +589,6 @@ public static class RunReasons
     public const string CancelledByUser = "cancelled_by_user";
 
     public const string LeaseLost = "lease_lost";
-
-    public const string ThreadLocked = "thread_locked";
 
     public const string CancelledByParent = "cancelled_by_parent";
 

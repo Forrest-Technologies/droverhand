@@ -73,6 +73,9 @@ public sealed class ScriptedModelProvider(ScriptedModel model, string kind = Scr
     /// <summary>Runs at the start of each model call, with the call's number from zero, before the model answers.</summary>
     public Func<int, Task> BeforeCall { get; set; } = _ => Task.CompletedTask;
 
+    /// <summary>Runs after a call has produced its answer, before that call returns to the run.</summary>
+    public Func<int, Task> AfterCall { get; set; } = _ => Task.CompletedTask;
+
     /// <summary>A failure the next model call throws in place of an answer, once.</summary>
     public ModelProviderException? FailNext { get; set; }
 
@@ -148,6 +151,7 @@ public sealed class ScriptedModelProvider(ScriptedModel model, string kind = Scr
                 Role = "assistant",
                 FinishReason = turn.Any(output => output is ToolCallOutput) ? "tool_calls" : "stop",
             };
+            await provider.AfterCall(Volatile.Read(ref provider.calls) - 1);
         }
 
         public void Dispose()

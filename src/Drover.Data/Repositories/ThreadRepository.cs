@@ -149,13 +149,6 @@ public sealed class ThreadRepository(DroverDbContext db)
         (await db.Threads.FromSql($"SELECT * FROM threads WHERE id = {id} FOR UPDATE").ToListAsync(cancellationToken))
             .SingleOrDefault();
 
-    /// <summary>Bounds lock waits for a run write until the tenant transaction ends.</summary>
-    public Task SetRunWriteLockTimeout(CancellationToken cancellationToken) =>
-        db.Database.ExecuteSqlAsync($"SET LOCAL lock_timeout = '1s'", cancellationToken);
-
-    public static bool IsRunWriteLockTimeout(Exception failure) =>
-        failure.GetBaseException() is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable };
-
     /// <summary>Locks the current audience before an upload reserves space quota.</summary>
     public async Task<ChatThread?> GetThreadForUpload(Guid id, CancellationToken cancellationToken) =>
         (await db.Threads

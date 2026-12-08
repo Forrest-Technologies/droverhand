@@ -119,7 +119,7 @@ public sealed class RunRules(RunSession session, JudgedChecks judged, FindDecisi
                 async services =>
                 {
                     await services.GetRequiredService<RunRepository>()
-                        .RequireNotStopping(session.RunId, CancellationToken.None);
+                        .RequireNotStopping(session.RunId, session.Fence, CancellationToken.None);
                     await services.GetRequiredService<MessageRepository>().MarkWithheld(message.Id, CancellationToken.None);
                 },
                 CancellationToken.None);

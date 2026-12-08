@@ -374,15 +374,8 @@ public sealed class RunSession(
 
         var started = new StepChanged(step + 1, Guid.CreateVersion7(), estimatedInputTokens, shortened);
         await writer.Write(
-            async services =>
-            {
-                var runs = services.GetRequiredService<RunRepository>();
-                await runs.RequireNotStopping(RootRunId, CancellationToken.None);
-                if (RunId != RootRunId)
-                {
-                    await runs.RequireNotStopping(RunId, CancellationToken.None);
-                }
-            },
+            services => services.GetRequiredService<RunRepository>()
+                .RequireNotStopping(RunId, Fence, CancellationToken.None),
             [RunEventWriter.Event(RunId, RunEventTypes.StepStarted, started)]);
         step = started.Step;
         openStep = started;
@@ -420,16 +413,19 @@ public sealed class RunSession(
 
     /// <summary>
     /// The model call finished. Its message is stored a moment later, and announced when it is. The runtime stores
-    /// that message itself, so the claim is checked first: an execution whose run was taken over stops here and
-    /// stores nothing.
+    /// that message itself, so the locked run is checked first: an execution whose lease is gone, or whose run was
+    /// asked to stop, stores nothing.
     /// </summary>
     public async Task EndStep()
     {
-        var lease = await tenant.Transact(
-            services => services.GetRequiredService<RunRepository>().ReadLease(LeaseRunId, Fence, CancellationToken.None),
-            CancellationToken.None);
-
-        if (!lease.Held)
+        try
+        {
+            await tenant.Transact(
+                services => services.GetRequiredService<RunRepository>()
+                    .RequireNotStopping(RunId, Fence, CancellationToken.None),
+                CancellationToken.None);
+        }
+        catch (LeaseLostException)
         {
             LoseLease();
             throw new OperationCanceledException($"Run {RunId} was taken over during a model call.");

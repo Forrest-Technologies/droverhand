@@ -99,12 +99,6 @@ public sealed partial class RunExecutor(
             logger.LogWarning("Run {RunId} was taken over by another worker; this one stops without writing", loaded.Run.Id);
             return false;
         }
-        catch (Exception failure) when (IsRunWriteLockTimeout(failure))
-        {
-            logger.LogWarning(failure, "Run {RunId} timed out waiting for a conversation write lock", loaded.Run.Id);
-            await HandleRunLockTimeout(tenant, loaded.Run.Id, session.Fence);
-            return false;
-        }
     }
 
     /// <summary>
@@ -175,20 +169,12 @@ public sealed partial class RunExecutor(
         }
 
         var fence = new RunFence(workerId, run.Attempt);
-        try
+        var ended = await tenant.Transact(
+            services => GiveUpIfDue(services, runId, fence), CancellationToken.None);
+        if (ended is { } over)
         {
-            var ended = await tenant.Transact(
-                services => GiveUpIfDue(services, runId, fence), CancellationToken.None);
-            if (ended is { } over)
-            {
-                AnnounceRunEnd(over.Run);
-                ScreenStarted(over.Next);
-            }
-        }
-        catch (Exception failure) when (IsRunWriteLockTimeout(failure))
-        {
-            logger.LogWarning(failure, "Run {RunId} timed out waiting for a conversation write lock after a load failure", runId);
-            await HandleRunLockTimeout(tenant, runId, fence);
+            AnnounceRunEnd(over.Run);
+            ScreenStarted(over.Next);
         }
     }
 
@@ -222,7 +208,6 @@ public sealed partial class RunExecutor(
     private async Task<QueuedRun?> End(IServiceProvider services, Run run, RunStatus status, string? reason, RunError? error)
     {
         var threads = services.GetRequiredService<ThreadRepository>();
-        await threads.SetRunWriteLockTimeout(CancellationToken.None);
         SetEndedRow(run, status, reason, error);
         await services.GetRequiredService<RunRepository>().AddToSubtreeUsage(run.Id, run.Usage, CancellationToken.None);
 
@@ -840,7 +825,6 @@ public sealed partial class RunExecutor(
             async services =>
             {
                 var threads = services.GetRequiredService<ThreadRepository>();
-                await threads.SetRunWriteLockTimeout(CancellationToken.None);
                 var run = await LockHeldRun(services.GetRequiredService<RunRepository>(), session);
                 var locked = await threads.GetThreadForUpdate(thread.Id, CancellationToken.None);
                 var placed = locked is null
@@ -862,13 +846,8 @@ public sealed partial class RunExecutor(
         if (loaded.Thread is null)
         {
             await session.Tenant.Transact(
-                async services =>
-                {
-                    await services.GetRequiredService<ThreadRepository>()
-                        .SetRunWriteLockTimeout(CancellationToken.None);
-                    return await SetStatus(services, session, RunStatus.Failed, null,
-                        new RunError("thread_not_visible", "The run's thread is no longer visible to the person it acts for."));
-                },
+                services => SetStatus(services, session, RunStatus.Failed, null,
+                    new RunError("thread_not_visible", "The run's thread is no longer visible to the person it acts for.")),
                 CancellationToken.None);
             logger.LogWarning("Run {RunId} failed: its thread is not visible to its person", session.RunId);
             return RunStatus.Failed;
@@ -976,7 +955,7 @@ public sealed partial class RunExecutor(
             await Finish(session, status, status is RunStatus.Waiting ? WaitingReason(session) : null, null);
             return status;
         }
-        catch (Exception exception) when (exception is not LeaseLostException && !IsRunWriteLockTimeout(exception))
+        catch (Exception exception) when (exception is not LeaseLostException)
         {
             logger.LogDebug(exception, "Run {RunId} stopped before the agent finished", session.RunId);
             return await FinishAfterFailure(session, exception, serverStopping);
@@ -1165,6 +1144,8 @@ public sealed partial class RunExecutor(
             ThreadId = loaded.Run.ThreadId,
             TriggerMessageId = loaded.Run.TriggerMessageId,
             PrincipalUserId = loaded.Run.PrincipalUserId,
+            LeaseWorker = session.Fence.Worker,
+            LeaseAttempt = session.Fence.Attempt,
             Bot = new BotDefinition
             {
                 BotId = loaded.Bot!.Id,
@@ -1509,42 +1490,6 @@ public sealed partial class RunExecutor(
     #endregion
 
     #region Finishing
-
-    private static bool IsRunWriteLockTimeout(Exception failure) =>
-        failure is AggregateException aggregate
-            ? aggregate.InnerExceptions.Any(IsRunWriteLockTimeout)
-            : ThreadRepository.IsRunWriteLockTimeout(failure);
-
-    private async Task HandleRunLockTimeout(RunTenant tenant, Guid runId, RunFence fence)
-    {
-        var failed = await tenant.Transact(
-            async services =>
-            {
-                var runs = services.GetRequiredService<RunRepository>();
-                var run = await runs.GetRunForUpdate(runId, CancellationToken.None);
-                if (run is null || !IsHeld(run, fence))
-                {
-                    return null;
-                }
-
-                if (run.Attempt < options.Value.MaxAttempts)
-                {
-                    await runs.ReleaseLease(runId, fence, CancellationToken.None);
-                    return null;
-                }
-
-                // A terminal event and a queued run both reference the locked thread. The run row can end on its own.
-                var error = new RunError(RunReasons.ThreadLocked, "The conversation stayed locked and the run could not finish.");
-                SetEndedRow(run, RunStatus.Failed, RunReasons.ThreadLocked, error);
-                return run;
-            },
-            CancellationToken.None);
-
-        if (failed is not null)
-        {
-            AnnounceRunEnd(failed);
-        }
-    }
 
     private void SetEndedRow(Run run, RunStatus status, string? reason, RunError? error)
     {

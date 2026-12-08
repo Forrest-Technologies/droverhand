@@ -313,6 +313,54 @@ public sealed class RunConversationTests(PostgresServer postgres)
         script.Requests.Should().HaveCount(modelStarted ? 3 : 2);
     }
 
+    [Fact]
+    public async Task A_stale_worker_stores_neither_its_reply_nor_a_steering_message()
+    {
+        var tools = new TestTools().AddGated("test.lookup", ToolSensitivity.Read, """{"answer":42}""");
+        var script = new ScriptedModel([new ToolCallOutput("c1", "test_lookup")], [new TextOutput("Answer.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        var host = world.StartHost(options => options.WatchInterval = TimeSpan.FromHours(1));
+        var threadId = await world.NewThread();
+        world.Model.AfterCall = async call =>
+        {
+            if (call != 1)
+            {
+                return;
+            }
+
+            await world.Read(async db =>
+            {
+                var id = await db.Runs
+                    .Where(run => run.ThreadId == threadId && run.Status == RunStatus.Running)
+                    .Select(run => run.Id)
+                    .SingleAsync(RunWorld.Token);
+                await db.Database.ExecuteSqlAsync(
+                    $"""
+                    UPDATE runs
+                    SET lease_owner = {"other-worker"},
+                        attempt = attempt + 1,
+                        lease_expires_at = now() + interval '1 hour'
+                    WHERE id = {id}
+                    """,
+                    RunWorld.Token);
+                return true;
+            });
+        };
+        var runId = await world.Post(threadId, "Hello.");
+        await tools.Paused.WaitAsync(patience, RunWorld.Token);
+        var steer = await world.PostRaw(threadId, "Also this.", host);
+        steer.Message!.Steers.Should().BeTrue();
+        tools.OpenGate();
+
+        await host.Log.Logged("was taken over by another worker").WaitAsync(patience, RunWorld.Token);
+        var run = await world.ReadRun(runId);
+        run.Status.Should().Be(RunStatus.Running);
+        run.LeaseOwner.Should().Be("other-worker");
+        var messages = await world.ReadMessages(threadId);
+        messages.Should().NotContain(message => message.Parts.OfType<TextPart>().Any(part => part.Text == "Answer."));
+        messages.Single(message => message.Id == steer.Message.Id).Position.Should().BeNull();
+    }
+
     #endregion
 
     #region Queueing
