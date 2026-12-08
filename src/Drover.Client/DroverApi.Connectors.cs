@@ -1,0 +1,21 @@
+namespace Drover.Client;
+
+/// <summary>
+/// A person's own paired computers in a space: listing them, issuing a one-time pairing code, and removing one. The
+/// pairing response holds no command; the client builds it from <see cref="Origin"/>.
+/// </summary>
+public sealed partial class DroverApi
+{
+    #region Connectors
+
+    public Task<List<ConnectorSummary>> ListConnectors(Guid spaceId, CancellationToken cancellationToken = default) =>
+        Get<List<ConnectorSummary>>($"{Space(spaceId)}/connectors", cancellationToken);
+
+    public Task<ConnectorPairingResponse> CreateConnectorPairing(Guid spaceId, CancellationToken cancellationToken = default) =>
+        Post<ConnectorPairingResponse>($"{Space(spaceId)}/connectors/pairing", null, cancellationToken);
+
+    public Task RemoveConnector(Guid spaceId, Guid connectorId, CancellationToken cancellationToken = default) =>
+        SendForNothing(HttpMethod.Delete, $"{Space(spaceId)}/connectors/{connectorId}", cancellationToken);
+
+    #endregion
+}

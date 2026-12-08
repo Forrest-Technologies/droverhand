@@ -36,7 +36,8 @@ internal static class PlatformServices
                     // DroverApi applies the limit per request.
                     Timeout = Timeout.InfiniteTimeSpan,
                 },
-                provider.GetService<StreamPresence>()));
+                provider.GetService<StreamPresence>(),
+                signedInOrigin: () => provider.GetRequiredService<ServerAddress>().Current));
 
     #endregion
 

@@ -138,6 +138,7 @@ public sealed class AccountMenu : Grid
             menu.Items.Add(Item(GitViewModel.ScreenTitle, () => model.Open(Addresses.Git)));
         }
 
+        menu.Items.Add(Item(ComputersViewModel.ScreenTitle, () => model.Open(Addresses.Computers)));
         menu.Items.Add(Item("Notifications", model.OpenNotifications));
         menu.Items.Add(Item(VoiceWords.PageTitle, () => model.Open(Addresses.Voice)));
         if (model.ShowsUpdates)

@@ -45,6 +45,7 @@ public sealed partial class NativeScreensTests
         [
             Addresses.Home, Addresses.SignIn, Addresses.Setup, Addresses.Share, Addresses.SetupModel, Addresses.SetupBot,
             Addresses.Bots, Addresses.Projects, Addresses.Project(bot), Addresses.Models, Addresses.Tools, Addresses.Phone, Addresses.Extensions,
+            Addresses.Git, Addresses.Computers,
             Addresses.Status, Addresses.Usage, Addresses.Routines, Addresses.BotRoutines(bot), Addresses.Conversation(other),
             Addresses.Talk(bot), Addresses.Summary(bot), Addresses.Memory(bot), Addresses.Screen(bot), Addresses.Activity(bot),
             Addresses.Activity(bot, other), Addresses.Files(bot), Addresses.Moment(bot, other, Guid.NewGuid(), false),

@@ -20,6 +20,9 @@ const pictures = path.resolve(process.argv[3] ?? 'artifacts/native-smoke');
 const webRoot = published;
 const formsOnly = process.env.DROVER_BROWSER_FORMS_ONLY === '1';
 const sharedCardsOnly = process.env.DROVER_BROWSER_SHARED_CARDS_ONLY === '1';
+const onlyScenes = process.env.DROVER_BROWSER_SCENES
+    ? process.env.DROVER_BROWSER_SCENES.split(',').map(scene => scene.trim()).filter(Boolean)
+    : null;
 const sharedCardScenes = ['conversation-approval', 'conversation-takeover', 'conversation-file-card', 'conversation-delegation'];
 const { chromium } = await import(process.env.DROVER_PLAYWRIGHT ?? path.join(repository, 'tests/Drover.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs'));
 if (process.env.DROVER_LIVE_ORIGIN) {
@@ -828,6 +831,12 @@ const screens = [
     ['routines-empty', '/routines', 'Routines'],
     ['routines-failed', '/routines', 'Routines'],
     ['routines', '/routines', 'Routines'],
+    ['computers-empty', '/computers', 'Computers'],
+    ['computers-loading', '/computers', 'Computers'],
+    ['computers-failed', '/computers', 'Computers'],
+    ['computers', '/computers', 'Computers'],
+    ['computers-adding', '/computers', 'Computers'],
+    ['computers-expired', '/computers', 'Computers'],
     ['bot-new', '/bots/new', 'New bot'],
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
     ['conversation', `/talk/${botId}`, 'Sample bot'],
@@ -1039,6 +1048,11 @@ try {
                     && /\/(time-zones|schedules(\/check|\/mine|\/page)?)$/.test(new URL(message.location().url).pathname)) {
                     // The zone list, the time check and the list of routines fail on purpose, so their failed states can be checked.
                     return;
+                } else if (current === 'computers-failed'
+                    && message.text().includes('503 (Service Unavailable)')
+                    && new URL(message.location().url).pathname === `/api/spaces/${spaceId}/connectors`) {
+                    // The computers list fails on purpose, so the failed state and its Try again action can be checked.
+                    return;
                 } else { errors.push(`${message.location().url}: ${message.text()}`); }
             });
             // The account already keeps the look this device runs, as a second device would find it.
@@ -1162,6 +1176,69 @@ try {
                 // The instructions every bot reads: the space's blocks, read by the bot editor too, and the person's style.
                 else if (address === `/api/spaces/${spaceId}/instructions`) { body = spaceInstructions; }
                 else if (address === `/api/spaces/${spaceId}/approvals` && method === 'GET') { body = spaceApprovals; }
+                else if (address === `/api/spaces/${spaceId}/connectors` && method === 'GET') {
+                    if (current === 'computers-loading') { heldRoute = route; return; }
+                    if (current === 'computers-failed') {
+                        await route.fulfill({ status: 503, json: { title: 'Sample server could not be reached.', status: 503 } });
+                        return;
+                    }
+                    if (current === 'computers-empty') {
+                        body = [];
+                    } else {
+                        const nowMs = Date.now();
+                        body = [
+                            {
+                                id: '0196f1a0-0000-7000-8000-000000000c01',
+                                name: 'Sample laptop',
+                                platform: 'macos',
+                                version: '1.0.0',
+                                folders: [
+                                    { name: 'sample-site', path: '~/projects/sample-site' },
+                                    { name: 'sample-docs', path: '~/projects/sample-docs' },
+                                ],
+                                agents: [],
+                                allowRoutines: true,
+                                allowShared: false,
+                                connected: true,
+                                lastSeenAt: new Date(nowMs - 15 * 1000).toISOString(),
+                                pairedAt: new Date(nowMs - 24 * 60 * 60 * 1000).toISOString(),
+                            },
+                            {
+                                id: '0196f1a0-0000-7000-8000-000000000c02',
+                                name: 'Sample desktop',
+                                platform: 'linux',
+                                version: '1.0.0',
+                                folders: [
+                                    { name: 'sample-work', path: '/home/sample/work' },
+                                ],
+                                agents: [],
+                                allowRoutines: false,
+                                allowShared: true,
+                                connected: false,
+                                lastSeenAt: new Date(nowMs - 2 * 60 * 60 * 1000).toISOString(),
+                                pairedAt: new Date(nowMs - 48 * 60 * 60 * 1000).toISOString(),
+                            },
+                        ];
+                    }
+                }
+                else if (address === `/api/spaces/${spaceId}/connectors/pairing` && method === 'POST') {
+                    const expiresAt = current === 'computers-expired'
+                        ? '2020-01-01T00:00:00.000Z'
+                        : new Date(Date.now() + 10 * 60 * 1000).toISOString();
+                    await route.fulfill({
+                        status: 201,
+                        json: {
+                            connectorId: '0196f1a0-0000-7000-8000-000000000c03',
+                            code: 'SAMP-LE12-CODE',
+                            expiresAt,
+                        },
+                    });
+                    return;
+                }
+                else if (address.startsWith(`/api/spaces/${spaceId}/connectors/`) && method === 'DELETE') {
+                    await route.fulfill({ status: 204 });
+                    return;
+                }
                 // Every space has defaults. Outside their own scenes they are the server's first ones, which the sample bot has.
                 else if (address === `/api/spaces/${spaceId}/bot-defaults` && method === 'GET') {
                     body = current.startsWith('bot-defaults') || current === 'bot-editor-defaults' || current === 'bot-new-defaults'
@@ -2031,7 +2108,7 @@ try {
                 else { await route.fulfill({ status: 404, body: '' }); return; }
                 await route.fulfill({ json: pagedMessages ? { messages: body, hasEarlier: false } : body });
             });
-            if (!formsOnly && !sharedCardsOnly) {
+            if (!formsOnly && !sharedCardsOnly && !onlyScenes) {
                 current = 'bot-editor-scroll-tools';
                 const visibleTools = page.getByRole('group', { name: 'Every tool in Built in for Sample bot', exact: true });
                 await checkBotSectionKeepsPosition(page, 'Tools', 'Tools, 1 allowed · 1 ask first', visibleTools);
@@ -2047,8 +2124,10 @@ try {
                 await checkRoutineFallback(page, width, theme, name => { current = name; });
                 progress(`quiet routine ${width} ${theme}`);
             }
-            const activeScreens = sharedCardsOnly ? screens.filter(([name]) => sharedCardScenes.includes(name))
-                : formsOnly ? screens.filter(([name]) => formScenes.includes(name)) : [...screens, ...nativeProjectScreens];
+            const allScreens = [...screens, ...nativeProjectScreens];
+            const activeScreens = onlyScenes ? allScreens.filter(([name]) => onlyScenes.includes(name))
+                : sharedCardsOnly ? screens.filter(([name]) => sharedCardScenes.includes(name))
+                : formsOnly ? screens.filter(([name]) => formScenes.includes(name)) : allScreens;
             for (const [name, address, title, heading = title] of activeScreens) {
                 current = name;
                 cardAnsweredElsewhere = false;
@@ -2088,6 +2167,7 @@ try {
                 if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
                     || name === 'instructions' || name === 'instructions-member' || name === 'rules' || name === 'rules-member'
                     || name === 'approvals' || name === 'approvals-member' || name.startsWith('routines')
+                    || name === 'computers' || name.startsWith('computers-')
                     || name === 'bot-defaults-member' || name === 'bot-defaults'
                     || name === 'bot-editor-defaults' || name === 'bot-new-defaults'
                     || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
@@ -2587,6 +2667,41 @@ try {
                         await page.getByRole('button', { name: 'Try again', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                     }
                 }
+                if (name === 'computers' || name.startsWith('computers-')) {
+                    await waitForShown(page, 'See which of your computers a bot can work on, and add or remove one.');
+                    if (name === 'computers-empty') {
+                        await waitForShown(page, 'No computers yet. Add one to let a bot work in a folder on it.');
+                        await page.getByRole('button', { name: 'Add a computer', exact: true }).waitFor({ state: 'attached' });
+                    } else if (name === 'computers-loading') {
+                        await waitForShown(page, 'Loading your computers.');
+                    } else if (name === 'computers-failed') {
+                        await waitForShown(page, 'Drover could not load your computers.');
+                        await page.getByRole('button', { name: 'Try again', exact: true }).waitFor({ state: 'attached' });
+                    } else if (name === 'computers') {
+                        await page.getByRole('heading', { name: 'Sample laptop', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, 'Connected');
+                        await waitForShown(page, '~/projects/sample-site');
+                        await waitForShown(page, 'Routines allowed');
+                        await page.getByRole('heading', { name: 'Sample desktop', exact: true }).waitFor({ state: 'attached' });
+                        await waitForShown(page, 'Last seen 2 hours ago');
+                        await waitForShown(page, 'Shared conversations allowed');
+                        await page.getByRole('button', { name: 'Remove Sample laptop', exact: true }).waitFor({ state: 'attached' });
+                        await page.getByRole('button', { name: 'Remove Sample desktop', exact: true }).waitFor({ state: 'attached' });
+                    } else if (name === 'computers-adding') {
+                        const add = page.getByRole('button', { name: 'Add a computer', exact: true });
+                        await add.waitFor({ state: 'attached', timeout: 10000 });
+                        await add.press('Enter');
+                        await page.getByRole('button', { name: 'Copy the command', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, `Pairing command: drover-connector ${origin} SAMP-LE12-CODE`);
+                        await waitForShown(page, 'Run this on that computer, in the folder to share. The code works once, for 10 minutes.');
+                        await waitForShown(page, "What a bot reads or prints there is sent to this server and to the bot's model.");
+                    } else if (name === 'computers-expired') {
+                        const add = page.getByRole('button', { name: 'Add a computer', exact: true });
+                        await add.waitFor({ state: 'attached', timeout: 10000 });
+                        await add.press('Enter');
+                        await waitForShown(page, 'That code has run out. Add the computer again for a new one.');
+                    }
+                }
                 if (name === 'bot-editor-space-adds') {
                     await waitForShown(page, 'What the space adds');
                     await waitForShown(page, 'Sample tone');
@@ -2977,18 +3092,36 @@ try {
                 }
                 process.stdout.write(`${name} ${width} ${theme}: passed\n`);
                 progress(`${name} ${width} ${theme}`);
+                if (name === 'computers-adding') {
+                    // Keyboard pass: Tab inside the sheet reaches Copy the command, and Escape closes the sheet.
+                    const copy = page.getByRole('button', { name: 'Copy the command', exact: true });
+                    await copy.focus();
+                    const copyBox = await copy.boundingBox();
+                    assert(copyBox && copyBox.x >= 0 && copyBox.x + copyBox.width <= width + 0.5, `Copy button fits at ${width} px`);
+                    await page.keyboard.press('Escape');
+                    await copy.waitFor({ state: 'detached', timeout: 5000 });
+                }
+                if (name === 'computers') {
+                    // Keyboard pass: Enter on Remove removes the row with no confirmation dialog.
+                    const remove = page.getByRole('button', { name: 'Remove Sample laptop', exact: true });
+                    await remove.press('Enter');
+                    await page.getByRole('heading', { name: 'Sample laptop', exact: true }).waitFor({ state: 'detached', timeout: 5000 });
+                    await page.getByRole('heading', { name: 'Sample desktop', exact: true }).waitFor({ state: 'attached' });
+                }
                 if (heldRoute) {
                     if (name === 'rule-checks-loading') {
                         await heldRoute.fulfill({
                             json: { connection: null, judgedRules: 0, kinds: decisionKinds, judgedRulesAllowed: true },
                         });
+                    } else if (name === 'computers-loading') {
+                        await heldRoute.fulfill({ json: [] });
                     } else {
                         await heldRoute.fulfill({ status: 503, json: { title: 'Sample server is unavailable.', status: 503 } });
                     }
                     heldRoute = null;
                 }
             }
-            if (formsOnly || sharedCardsOnly) {
+            if (formsOnly || sharedCardsOnly || onlyScenes) {
                 await context.close();
                 continue;
             }

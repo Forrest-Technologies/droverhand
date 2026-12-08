@@ -23,6 +23,7 @@ global using Drover.Contracts.Appearance;
 global using Drover.Contracts.Auth;
 global using Drover.Contracts.Bots;
 global using Drover.Contracts.Cards;
+global using Drover.Contracts.Connectors;
 global using Drover.Contracts.Decisions;
 global using Drover.Contracts.Extensions;
 global using Drover.Contracts.Files;
