@@ -19,6 +19,17 @@ public sealed class MessageRepository(DroverDbContext db)
             .OrderBy(message => message.Position)
             .ToListAsync(cancellationToken);
 
+    /// <summary>The messages with these ids, as stored, including one that is no longer in the shown version.</summary>
+    public async Task<List<Message>> ListMessagesById(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        return await db.Messages.AsNoTracking().Where(message => ids.Contains(message.Id)).ToListAsync(cancellationToken);
+    }
+
     /// <summary>
     /// One page of the conversation, oldest first: at least the last <paramref name="count"/> messages before the
     /// message <paramref name="before"/> (before the end when null), widened back to the person's message that opens

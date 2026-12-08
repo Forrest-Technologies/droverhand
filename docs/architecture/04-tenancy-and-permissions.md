@@ -315,7 +315,7 @@ They run in pull request CI on hosted runners. The data test fixture appends its
 | --- | --- | --- |
 | Bot | Space | Created by a human or by a parent bot |
 | Thread, with its messages, events, tool calls, files | Space, with an audience | Private to its owner by default, enforced by policy. Sharing it makes the audience the whole space. |
-| Run, usage record | Space | Metadata only, so admins can see activity and cost and cancel any run without being able to read a private thread |
+| Run, usage record | Space | Metadata only: a run has no audience of its own. Reading one run still lets an admin see its cost without the private thread. The activity list does not. It shows a run only to someone who can see that run's conversation, so an admin does not see another member's private run there. |
 | Tool connection (definition) | Space | Admins create and edit it |
 | Tool connection credential | Space, with an audience | Per-user rows are unreadable outside that user's transactions |
 | Model connection | Space | Its key is a space secret |

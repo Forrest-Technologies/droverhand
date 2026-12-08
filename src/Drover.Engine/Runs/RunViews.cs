@@ -7,6 +7,8 @@ public static class RunViews
 
     public static string ToWireName(this RunStatus status) => status.ToString().ToLowerInvariant();
 
+    public static string ToWireName(this RunTrigger trigger) => trigger.ToString().ToLowerInvariant();
+
     public static RunSummary ToSummary(this Run run) =>
         new(
             run.Id,

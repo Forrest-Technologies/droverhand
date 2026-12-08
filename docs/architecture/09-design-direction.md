@@ -372,7 +372,7 @@ In the routine form the time is two choices (hour and minute), and the time zone
 
 ### 4. Activity
 
-Every run in the space, newest first, filterable by bot, status, and "waiting for me". Each row expands to the same timeline as the thread rail. This is where a human audits what the crew did overnight and answers approvals in bulk.
+Every run whose conversation this person can see, newest first, filterable by bot, outcome, how it started, and waiting for me. An admin does not see another member's private run. Each row expands to the same timeline as the thread rail. This is where a human audits what the crew did overnight and answers approvals in bulk.
 
 ### 5. Setup and Status
 

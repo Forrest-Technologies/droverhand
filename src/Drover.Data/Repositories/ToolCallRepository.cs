@@ -11,6 +11,13 @@ public sealed record WaitingApproval(string ToolName, string? Title, DateTimeOff
 /// <summary>Stores tool calls as rows, for the activity view, the approval inbox, and restart recovery.</summary>
 public sealed class ToolCallRepository(DroverDbContext db)
 {
+    #region Private Fields
+
+    /// <summary>Sorts a call that has no waiting time before every real one, and the cursor uses the same instant.</summary>
+    private static readonly DateTimeOffset noWaitingTime = DateTimeOffset.MinValue;
+
+    #endregion
+
     #region Public Methods
 
     public async Task<ToolCall?> GetToolCall(Guid id, CancellationToken cancellationToken) =>
@@ -189,9 +196,95 @@ public sealed class ToolCallRepository(DroverDbContext db)
         return [.. results.OfType<JsonElement>()];
     }
 
+    /// <summary>
+    /// One page of calls waiting for <paramref name="userId"/> to answer, oldest wait first, at most
+    /// <paramref name="limit"/> of them. Pending only. The order is when the root run began to wait
+    /// (<see cref="Run.WaitingSince"/>), then the call id. A call id is a hash, so it is not a time.
+    /// <paramref name="after"/> is the previous page's last place. The root run must be waiting and not being
+    /// cancelled, the same gate as an answer. The root's conversation is joined, so a call on a delegated child stays
+    /// hidden when that conversation is private. The run's person may answer any call. A space admin may answer one
+    /// they can see, except a secret, which stays with the run's person.
+    /// </summary>
+    public async Task<List<AnswerableCall>> ListAnswerable(
+        Guid userId,
+        bool isSpaceAdmin,
+        IReadOnlyCollection<string> secretToolNames,
+        WaitingPlace? after,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var secrets = secretToolNames.ToArray();
+        var missing = noWaitingTime;
+        var found =
+            from call in db.ToolCalls.AsNoTracking()
+            join run in db.Runs.AsNoTracking() on call.RunId equals run.Id
+            join root in db.Runs.AsNoTracking() on run.RootRunId equals root.Id
+            join thread in db.Threads.AsNoTracking() on root.ThreadId equals thread.Id
+            join bot in db.Bots.AsNoTracking() on run.BotId equals bot.Id
+            join tool in db.Tools.AsNoTracking() on call.ToolId equals tool.Id
+            where call.Status == ToolCallStatus.PendingApproval
+                && root.Status == RunStatus.Waiting
+                && root.CancelRequestedAt == null
+                && thread.Id == root.ThreadId
+                && (run.PrincipalUserId == userId || (isSpaceAdmin && !secrets.Contains(call.ToolName)))
+            select new
+            {
+                call.Id,
+                RunId = run.Id,
+                RootId = root.Id,
+                call.ThreadId,
+                BotId = bot.Id,
+                bot.Name,
+                call.ToolName,
+                tool.Title,
+                call.Arguments,
+                root.WaitingSince,
+                call.StartedAt,
+                At = root.WaitingSince ?? call.StartedAt ?? missing,
+            };
+        var filtered = after is { } place
+            ? found.Where(row => row.At > place.At || (row.At == place.At && row.Id.CompareTo(place.Id) > 0))
+            : found;
+        var page = await filtered.OrderBy(row => row.At).ThenBy(row => row.Id).Take(limit).ToListAsync(cancellationToken);
+        return [.. page.Select(row => new AnswerableCall(
+            row.Id,
+            row.RunId,
+            row.RootId,
+            row.ThreadId,
+            row.BotId,
+            row.Name,
+            row.ToolName,
+            row.Title,
+            row.Arguments,
+            row.WaitingSince,
+            row.StartedAt,
+            row.At))];
+    }
+
     #endregion
 }
 
 
 /// <summary>The fields an export shows about a tool call. Only a validated card brings its result.</summary>
 public sealed record ExportToolCallRow(Guid Id, string ToolName, ToolCallStatus Status, bool IsError, JsonElement? Card = null);
+
+/// <summary>
+/// A call the person may answer. <see cref="WaitingSince"/> is when its run began to wait.
+/// <see cref="StartedAt"/> is when the call itself started.
+/// </summary>
+public sealed record AnswerableCall(
+    Guid Id,
+    Guid RunId,
+    Guid RootRunId,
+    Guid ThreadId,
+    Guid BotId,
+    string BotName,
+    string ToolName,
+    string? ToolTitle,
+    JsonElement Arguments,
+    DateTimeOffset? WaitingSince,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset WaitingAt);
+
+/// <summary>One place in the waiting list: when the run began to wait, then the call id.</summary>
+public readonly record struct WaitingPlace(DateTimeOffset At, Guid Id);

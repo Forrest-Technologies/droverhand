@@ -369,6 +369,12 @@ Not built yet: an approval that nobody answers is meant to expire (default 24 ho
 
 "Always allow" in the prompt changes the bot's grant from `ask` to `allow` when the user is permitted to do that, so the decision is visible in the bot editor and obeys the hierarchy rule. "Allow for this conversation" uses the framework's own approval rules, which are stored in the session.
 
+## Listing runs
+
+`GET /api/spaces/{spaceId}/runs` lists root runs the caller can see, newest first, a page at a time. The cursor is the last run's id, so a later answer cannot move a run into another page. A run is visible to exactly the people who can see its conversation, an admin included. There is no metadata-only view of another member's private run. Children stay inside the root. The list can be filtered by bot, by outcome, by how the run started, and by whether a call in its tree is waiting for the caller to answer.
+
+`GET /api/spaces/{spaceId}/runs/waiting` lists calls waiting on the caller, oldest first, a page at a time. The order is when the root run began to wait, then the call id. A call id is a hash, so it is not a time, and the cursor carries both. A call is included only when this person may answer it, by the same gate as the decision route: the root run is waiting and not being cancelled, they can see the root conversation, and they are the run's principal or a space admin. A call on a delegated child follows that root. An admin is not shown a secret on someone else's run. A member is not shown a call when the run acts for someone else. Each row says whether it is an approval, a takeover, or a secret. Approve and deny apply to an approval only. A takeover or a secret is answered in the conversation. Answering an approval still goes through the decision route above, one call at a time.
+
 ## Rules
 
 A bot's rules ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md)) are checked at four points of a run, each time against the rules as they are stored at that moment, by the one evaluator in `Drover.Domain.Rules`. No model is asked whether a rule applies, with one exception that only narrows: a rule written as a sentence, which the space's decision model judges and code decides ("Rules written as a sentence", below; ADR 0026). A rule that applies writes `rule.fired`.
