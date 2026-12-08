@@ -11,7 +11,7 @@ A bot can see and drive a screen today only inside a sandbox ([07-sandbox.md](..
 ## Decision
 
 - The screen is a sixth layer of the connector in issue 661, not a second channel. The same pairing, `ConnectorBearer` credential, job table, lease and `ConnectorBroker` carry screen actions. A screen job is one more `kind`.
-- Only the desktop app offers the screen. The command-line connector never does, because nothing on the computer would show that a bot is acting.
+- Only the desktop app on Windows, macOS and Linux offers the screen. The command-line connector never does, because nothing on the computer would show that a bot is acting. The phone and browser builds never include screen code, because app store rules limit apps that read the screen or drive input.
 - Bots reach it through five tools of their own, `local.screenshot`, `local.click`, `local.type`, `local.key` and `local.scroll`, granted on the Tools tab like any other tool and never granted to new bots. They are risky, a screenshot taints the run, and their arguments and results match the `computer.*` tools, so the existing picture and screen reader paths carry the screenshot. There is no handover tool: the person is at this screen and the bot asks in the conversation.
 - The screenshot is never stored. Its bytes go from the connector's result to the waiting call in process.
 - The tools are separate from `computer.*` and from `local.run`. A grant for a throwaway sandbox or for commands in a folder never reaches the person's own screen.

@@ -81,6 +81,8 @@ On Windows, a click into an elevated window or the secure desktop is dropped by 
 
 All platform code is interop in `src/Drover.Native/Platforms/Desktop/Screen/`, the way `DesktopNotificationSink` already calls Win32 and the Objective-C runtime. No new package.
 
+**Desktop only.** The screen layer is for Windows, macOS and Linux desktops. Its code compiles only into the `net11.0-desktop` target. The Android, iOS and browser builds never include it, never report a screen, and never show the switch, because app store rules limit apps that read the screen or drive input on a phone. A phone or tablet linked as a connector offers folder tools at most, under that store's own rules, never the screen.
+
 ## The person always wins
 
 - **Shown.** For the whole session, four thin native edge windows draw a frame around the primary display in the accent color: Win32 windows with `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE`, `NSWindow`s with `ignoresMouseEvents` and `canJoinAllSpaces | fullScreenAuxiliary`, and X11 override-redirect windows. They are not Uno windows, need no transparency or compositor, and do not move. Nothing shows outside a session.
@@ -95,7 +97,7 @@ All platform code is interop in `src/Drover.Native/Platforms/Desktop/Screen/`, t
 
 ## Not in this layer
 
-Several displays, dragging and held keys, a handover tool, a live view of the screen in another client, `ask_secret` on the person's own screen, approving on the computer itself, phones, Wayland, more than one server process, and a socket in place of the claim.
+Phones and tablets (see "Desktop only"), several displays, dragging and held keys, a handover tool, a live view of the screen in another client, `ask_secret` on the person's own screen, approving on the computer itself, Wayland, more than one server process, and a socket in place of the claim.
 
 ## Build order
 
