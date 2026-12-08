@@ -4490,12 +4490,14 @@ async function checkMessageReply(page, width, theme) {
         await remove.waitFor({ state: 'attached' });
         const words = `Sample reply ${index + 1}`;
         await focusWhenSettled(page, field, 'Message to Sample bot');
-        await field.pressSequentially(words);
+        await field.fill(words);
         assert.equal(await field.inputValue(), words);
         const posted = page.waitForRequest(request => request.method() === 'POST'
             && new URL(request.url()).pathname === `/api/spaces/${spaceId}/threads/${thread.id}/messages`);
         await page.getByRole('button', { name: 'Send', exact: true }).press('Enter');
-        assert.deepEqual((await posted).postDataJSON().quote, { threadId: thread.id, messageId: source.id });
+        const sent = (await posted).postDataJSON();
+        assert.equal(sent.text, words);
+        assert.deepEqual(sent.quote, { threadId: thread.id, messageId: source.id });
         await remove.waitFor({ state: 'detached' });
         const sentReply = page.getByText(words, { exact: true }).locator('xpath=ancestor::*[@elementtype="ChatEntry"][1]');
         const quoteName = author === 'You' ? 'your' : `${author}'s`;
