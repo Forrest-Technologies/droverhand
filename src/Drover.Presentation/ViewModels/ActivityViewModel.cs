@@ -218,6 +218,8 @@ public sealed class ActivityViewModel(
 
     private string? waitingNext;
 
+    private int waitingPages;
+
     private bool ready;
 
     private bool schedulesLoaded;
@@ -392,7 +394,14 @@ public sealed class ActivityViewModel(
             return;
         }
 
-        runs.InsertRange(0, held);
+        List<RunRow> merged = [.. runs, .. held];
+        runs.Clear();
+
+        foreach (var row in merged.OrderByDescending(item => item.Id).DistinctBy(item => item.Id))
+        {
+            runs.Add(row);
+        }
+
         held.Clear();
         ShowRuns();
         Publish();
@@ -445,7 +454,7 @@ public sealed class ActivityViewModel(
 
     public void ClearSelection()
     {
-        if (selected.Count == 0)
+        if (selected.Count == 0 || sending || confirmation is not null || answering.Count > 0)
         {
             return;
         }
@@ -546,8 +555,11 @@ public sealed class ActivityViewModel(
         bots.Clear();
         schedulesLoaded = false;
         refreshing = false;
+        loadingRuns = false;
+        loadingWaiting = false;
         runsNext = null;
         waitingNext = null;
+        waitingPages = 0;
         presentedRuns = [];
         presentedWaiting = [];
         Publish();
@@ -597,6 +609,7 @@ public sealed class ActivityViewModel(
 
             waiting.AddRange(calls.Calls);
             waitingNext = calls.Next;
+            waitingPages = 1;
             ShowRuns();
             ShowWaiting();
         }
@@ -738,6 +751,7 @@ public sealed class ActivityViewModel(
             }
 
             waitingNext = page.Next;
+            waitingPages++;
             ShowWaiting();
             waitingWindow.ShowLater();
         }
@@ -824,7 +838,10 @@ public sealed class ActivityViewModel(
         }
         finally
         {
-            refreshing = false;
+            if (epoch == generation)
+            {
+                refreshing = false;
+            }
 
             if (epoch == generation && !disposed)
             {
@@ -882,7 +899,7 @@ public sealed class ActivityViewModel(
     {
         List<WaitingOnCaller> merged = [];
         List<Guid> gone = [];
-        var cutoff = page.Calls.Count == 0 ? null : page.Calls[^1].Since;
+        var last = page.Calls.Count == 0 ? null : page.Calls[^1];
 
         foreach (var call in waiting)
         {
@@ -892,7 +909,7 @@ public sealed class ActivityViewModel(
             {
                 merged.Add(fresh);
             }
-            else if (page.Next is null || cutoff is null || call.Since is null || call.Since <= cutoff)
+            else if (page.Next is null || (last is not null && PlaceOrder(call, last) <= 0))
             {
                 gone.Add(call.Id);
             }
@@ -911,8 +928,12 @@ public sealed class ActivityViewModel(
         }
 
         waiting.Clear();
-        waiting.AddRange(merged.OrderBy(call => call.Since ?? DateTimeOffset.MaxValue));
-        waitingNext = page.Next;
+        waiting.AddRange(merged.OrderBy(call => call.Since ?? DateTimeOffset.MinValue).ThenBy(call => call.Id));
+
+        if (waitingPages <= 1 || page.Next is null)
+        {
+            waitingNext = page.Next;
+        }
 
         if (gone.Count > 0)
         {
@@ -928,7 +949,6 @@ public sealed class ActivityViewModel(
         {
             decided.Remove(id);
             problems.Remove(id);
-            answering.Remove(id);
         }
 
         if (confirmation is { } open)
@@ -941,7 +961,7 @@ public sealed class ActivityViewModel(
 
         if (dropped > 0 && confirmation is null)
         {
-            bulkResult = ActivityWords.BulkResult(false, 0, [new ActivityElsewhere(null, "another person")]);
+            bulkResult = ActivityWords.BulkResult(false, 0, [.. Enumerable.Repeat(new ActivityElsewhere(null, "another person"), dropped)]);
         }
     }
 
@@ -1053,6 +1073,10 @@ public sealed class ActivityViewModel(
                 {
                     completed++;
                 }
+                else if (other is null && Stopped(epoch, token))
+                {
+                    notSent++;
+                }
 
                 if (other is not null)
                 {
@@ -1084,9 +1108,10 @@ public sealed class ActivityViewModel(
             return;
         }
 
+        var epoch = generation;
         await Decide(callId, approve);
 
-        if (disposed)
+        if (disposed || epoch != generation)
         {
             return;
         }
@@ -1166,7 +1191,10 @@ public sealed class ActivityViewModel(
         }
         finally
         {
-            answering.Remove(id);
+            if (epoch == generation)
+            {
+                answering.Remove(id);
+            }
         }
     }
 
@@ -1302,6 +1330,12 @@ public sealed class ActivityViewModel(
 
     private bool Stopped(int epoch, CancellationToken token) =>
         disposed || epoch != generation || token.IsCancellationRequested;
+
+    private static int PlaceOrder(WaitingOnCaller left, WaitingOnCaller right)
+    {
+        var since = (left.Since ?? DateTimeOffset.MinValue).CompareTo(right.Since ?? DateTimeOffset.MinValue);
+        return since != 0 ? since : left.Id.CompareTo(right.Id);
+    }
 
     private void ShowRuns()
     {

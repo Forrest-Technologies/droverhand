@@ -195,8 +195,8 @@ public sealed class ActivityViewModelTests : ViewModelTest
     [Fact]
     public async Task New_runs_wait_behind_show_new_runs_and_a_listed_row_updates_in_place()
     {
-        var older = Run(1, "running", "message", "First.");
-        var kept = Run(2, "completed", "message", "Second.");
+        var newestListed = Run(2, "running", "message", "Second.");
+        var oldestListed = Run(1, "completed", "message", "First.");
         var arrived = Run(3, "running", "message", "Third.");
         SignedIn();
         Server.Answer("GET", bots, (BotSummary[])[Bot()]);
@@ -204,14 +204,14 @@ public sealed class ActivityViewModelTests : ViewModelTest
         Server.AnswerInTurn(
             "GET",
             runs,
-            new RunPage([older, kept], null),
-            new RunPage([arrived, kept, older with { Status = "completed" }], null));
+            new RunPage([newestListed, oldestListed], null),
+            new RunPage([arrived, newestListed with { Status = "completed" }, oldestListed], null));
         using var screen = Screen();
         await screen.Open();
 
         await screen.Refresh();
 
-        screen.Runs.Select(row => row.Id).Should().Equal(older.Id, kept.Id);
+        screen.Runs.Select(row => row.Id).Should().Equal(newestListed.Id, oldestListed.Id);
         screen.Runs[0].Outcome.Should().Be("Finished");
         screen.NewRunCount.Should().Be(1);
         screen.NewRuns.Should().Be("Show 1 new run");
@@ -219,7 +219,7 @@ public sealed class ActivityViewModelTests : ViewModelTest
 
         await screen.ShowNewRuns();
 
-        screen.Runs.Select(row => row.Id).Should().Equal(arrived.Id, older.Id, kept.Id);
+        screen.Runs.Select(row => row.Id).Should().Equal(arrived.Id, newestListed.Id, oldestListed.Id);
         screen.NewRuns.Should().BeNull();
     }
 
@@ -443,7 +443,7 @@ public sealed class ActivityViewModelTests : ViewModelTest
 
         Server.Addresses.Count(address => address.StartsWith($"POST /api/spaces/{SpaceId}/tool-calls/", StringComparison.Ordinal))
             .Should().Be(2, "the third call is not sent after the filter changes");
-        screen.BulkResult.Should().Be("1 approved. 1 was not sent.");
+        screen.BulkResult.Should().Be("1 approved. 2 were not sent.");
     }
 
     [Fact]
@@ -731,6 +731,221 @@ public sealed class ActivityViewModelTests : ViewModelTest
         screen.SelectedCount.Should().Be(0);
         screen.Open(call.Id);
         Navigator.Current.Should().Be("/");
+    }
+
+    [Fact]
+    public async Task A_filter_change_during_earlier_runs_leaves_paging_working()
+    {
+        var newest = Run(10, "completed", "message", "Newest.");
+        var filtered = Run(1, "cancelled", "message", "Filtered.");
+        var filteredOlder = Run(2, "cancelled", "message", "Filtered older.");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", waiting, new WaitingPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            runs,
+            new RunPage([newest], newest.Id),
+            new RunPage([filtered], filtered.Id));
+        Server.Answer("GET", $"{runs}?after={filtered.Id}&outcome=cancelled", new RunPage([filteredOlder], null));
+        var hold = Server.Hold("GET", $"{runs}?after={newest.Id}", ignoreCancellation: true);
+        using var screen = Screen();
+        await screen.Open();
+
+        var earlier = screen.ShowEarlierRuns();
+        await Eventually(() => Server.Addresses.Contains($"GET {runs}?after={newest.Id}"));
+        await screen.ChooseOutcome("cancelled");
+        hold.TrySetResult();
+        await earlier;
+
+        screen.Runs.Should().ContainSingle().Which.Id.Should().Be(filtered.Id);
+        await screen.ShowEarlierRuns();
+
+        screen.Runs.Select(row => row.Id).Should().Equal(filtered.Id, filteredOlder.Id);
+        Server.Addresses.Should().Contain($"GET {runs}?after={filtered.Id}&outcome=cancelled");
+    }
+
+    [Fact]
+    public async Task A_filter_change_during_more_waiting_leaves_paging_working()
+    {
+        var first = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var second = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        var third = Call(3, "approval", "sandbox.run", """{"command":"true"}""");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", runs, new RunPage([], null));
+        Server.Answer("GET", $"{runs}?outcome=cancelled", new RunPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            waiting,
+            new WaitingPage([first], "more"),
+            new WaitingPage([second], "next"));
+        Server.Answer("GET", $"{waiting}?after=next", new WaitingPage([third], null));
+        var hold = Server.Hold("GET", $"{waiting}?after=more", ignoreCancellation: true);
+        using var screen = Screen();
+        await screen.Open();
+
+        var more = screen.ShowMoreWaiting();
+        await Eventually(() => Server.Addresses.Contains($"GET {waiting}?after=more"));
+        await screen.ChooseOutcome("cancelled");
+        hold.TrySetResult();
+        await more;
+
+        screen.Waiting.Should().ContainSingle().Which.Id.Should().Be(second.Id);
+        await screen.ShowMoreWaiting();
+
+        screen.Waiting.Select(row => row.Id).Should().Equal(second.Id, third.Id);
+        Server.Addresses.Should().Contain($"GET {waiting}?after=next");
+    }
+
+    [Fact]
+    public async Task An_old_generation_does_not_release_a_new_answer()
+    {
+        var call = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", runs, new RunPage([], null));
+        Server.Answer("GET", $"{runs}?outcome=cancelled", new RunPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            waiting,
+            new WaitingPage([call], null),
+            new WaitingPage([call], null));
+        var decision = Decision(call.Id);
+        Server.Answer("POST", decision, Summary(call.RunId));
+        var firstHold = Server.Hold("POST", decision, ignoreCancellation: true);
+        using var screen = Screen();
+        await screen.Open();
+
+        var first = screen.Approve(call.Id);
+        await Eventually(() => Server.Addresses.Count(address => address == $"POST {decision}") == 1);
+        await screen.ChooseOutcome("cancelled");
+        screen.Waiting.Should().ContainSingle(row => row.Id == call.Id);
+
+        var secondHold = Server.Hold("POST", decision, ignoreCancellation: true);
+        var second = screen.Approve(call.Id);
+        await Eventually(() => Server.Addresses.Count(address => address == $"POST {decision}") == 2);
+
+        firstHold.TrySetResult();
+        await first;
+        var third = screen.Approve(call.Id);
+        Server.Addresses.Count(address => address == $"POST {decision}").Should()
+            .Be(2, "the second answer is still in flight");
+
+        secondHold.TrySetResult();
+        await second;
+        await third;
+    }
+
+    [Fact]
+    public async Task A_refresh_keeps_a_page_two_call_and_the_cursor_when_waits_tie()
+    {
+        var first = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var second = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        var third = Call(3, "approval", "sandbox.run", """{"command":"true"}""");
+        var fourth = Call(4, "approval", "sandbox.run", """{"command":"echo"}""");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", runs, new RunPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            waiting,
+            new WaitingPage([first, second], "cursor1"),
+            new WaitingPage([first, second], "cursor1-new"));
+        Server.Answer("GET", $"{waiting}?after=cursor1", new WaitingPage([third], "cursor2"));
+        Server.Answer("GET", $"{waiting}?after=cursor2", new WaitingPage([fourth], null));
+        using var screen = Screen();
+        await screen.Open();
+        await screen.ShowMoreWaiting();
+        screen.Waiting.Select(row => row.Id).Should().Equal(first.Id, second.Id, third.Id);
+
+        await screen.Refresh();
+
+        screen.Waiting.Select(row => row.Id).Should().Equal(
+            [first.Id, second.Id, third.Id],
+            "a tied call after the first page is still waiting");
+        await screen.ShowMoreWaiting();
+
+        Server.Addresses.Should().Contain($"GET {waiting}?after=cursor2");
+        screen.Waiting.Select(row => row.Id).Should().Equal(first.Id, second.Id, third.Id, fourth.Id);
+    }
+
+    [Fact]
+    public async Task Three_selected_calls_answered_elsewhere_report_three()
+    {
+        var first = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var second = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        var third = Call(3, "approval", "sandbox.run", """{"command":"true"}""");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", runs, new RunPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            waiting,
+            new WaitingPage([first, second, third], null),
+            new WaitingPage([], null));
+        using var screen = Screen();
+        await screen.Open();
+        screen.Select(first.Id);
+        screen.Select(second.Id);
+        screen.Select(third.Id);
+        screen.BeginApprove();
+
+        await screen.Refresh();
+
+        screen.Confirmation.Should().BeNull();
+        screen.SelectedCount.Should().Be(0);
+        screen.BulkResult.Should().Be("3 were already answered.");
+    }
+
+    [Fact]
+    public async Task Show_new_runs_puts_an_older_held_run_below_the_listed_ones()
+    {
+        var newest = Run(10, "completed", "message", "Newest.");
+        var next = Run(9, "completed", "message", "Next.");
+        var older = Run(8, "completed", "message", "Older.");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", waiting, new WaitingPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            runs,
+            new RunPage([newest, next], null),
+            new RunPage([newest, next, older], null));
+        using var screen = Screen();
+        await screen.Open();
+        await screen.Refresh();
+        screen.NewRunCount.Should().Be(1);
+
+        await screen.ShowNewRuns();
+
+        screen.Runs.Select(row => row.Id).Should().Equal(newest.Id, next.Id, older.Id);
+    }
+
+    [Fact]
+    public async Task Clear_selection_is_refused_while_a_confirmation_is_open_or_an_answer_is_sending()
+    {
+        var call = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        Ready(calls: new WaitingPage([call], null));
+        Server.Answer("POST", Decision(call.Id), Summary(call.RunId));
+        var hold = Server.Hold("POST", Decision(call.Id));
+        using var screen = Screen();
+        await screen.Open();
+        screen.Select(call.Id);
+        screen.BeginApprove();
+
+        screen.ClearSelection();
+        screen.SelectedCount.Should().Be(1, "a confirmation is open");
+        screen.CancelConfirmation();
+
+        var approving = screen.Approve(call.Id);
+        await Eventually(() => Server.Addresses.Contains($"POST {Decision(call.Id)}"));
+        screen.ClearSelection();
+        screen.SelectedCount.Should().Be(1, "an answer is sending");
+
+        hold.TrySetResult();
+        await approving;
+        screen.SelectedCount.Should().Be(0);
     }
 
     #endregion
