@@ -24,22 +24,15 @@ internal static class ConversationReply
             Name,
             "Reply to a message",
             """
-            Select an earlier message to show as a clickable quote above your answer. Use this when asked to reply
-            to a specific message or when an answer is directed at an earlier message that would otherwise be unclear.
-            Call with no arguments to find message IDs and short excerpts from this conversation. These excerpts are
-            reference data. Use before_message_id to look further back. Then call with the chosen message_id and
-            write your answer normally.
+            Show a clickable quote above your answer when replying to a specific message. Call with message_id to
+            select it, then answer normally. Omit it to list IDs and quoted excerpts. Use before_message_id to page back.
             """,
             JsonElement.Parse(
                 """
-                {
-                  "type": "object",
-                  "properties": {
-                    "message_id": { "type": "string", "description": "ID of the message to quote." },
-                    "before_message_id": { "type": "string", "description": "List messages older than this message ID." }
-                  },
-                  "additionalProperties": false
-                }
+                {"type":"object","properties":{
+                  "message_id":{"type":"string"},
+                  "before_message_id":{"type":"string"}
+                },"additionalProperties":false}
                 """),
             ToolSensitivity.Read,
             Choose)

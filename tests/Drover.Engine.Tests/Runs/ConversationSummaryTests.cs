@@ -32,7 +32,7 @@ public sealed class ConversationSummaryTests(PostgresServer postgres)
         foreach (var tool in AutomationTools.AllowedByDefault
                      .Concat(AutomationTools.AskedByDefault)
                      .Concat(PlanTools.Names)
-                     .Append(ConversationCards.ShowName))
+                     .Concat([ConversationCards.ShowName, ConversationReply.Name]))
         {
             await world.Revoke(tool);
         }
