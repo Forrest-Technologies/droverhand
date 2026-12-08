@@ -7,6 +7,12 @@ public sealed record RunExecution
 
     public required Guid RunId { get; init; }
 
+    /// <summary>The worker that holds the lease covering this execution. A child uses its root's lease.</summary>
+    public string LeaseWorker { get; init; } = "";
+
+    /// <summary>The attempt that lease was claimed at.</summary>
+    public int LeaseAttempt { get; init; }
+
     public required Guid SpaceId { get; init; }
 
     public required Guid ThreadId { get; init; }

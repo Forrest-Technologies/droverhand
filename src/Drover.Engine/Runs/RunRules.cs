@@ -116,7 +116,12 @@ public sealed class RunRules(RunSession session, JudgedChecks judged, FindDecisi
             }
 
             await session.Tenant.Transact(
-                services => services.GetRequiredService<MessageRepository>().MarkWithheld(message.Id, CancellationToken.None),
+                async services =>
+                {
+                    await services.GetRequiredService<RunRepository>()
+                        .RequireNotStopping(session.RunId, session.Fence, CancellationToken.None);
+                    await services.GetRequiredService<MessageRepository>().MarkWithheld(message.Id, CancellationToken.None);
+                },
                 CancellationToken.None);
             refusal ??= $"The rule \"{outcome.Rule.Name}\" did not let this message through: {outcome.Why}.";
             stopped |= outcome.Effect is RuleEffect.Stop;

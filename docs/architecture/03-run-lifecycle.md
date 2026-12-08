@@ -43,6 +43,13 @@ The endpoint returns the run id immediately. The client opens the event stream.
 
 A thread runs one root run at a time. Posting takes a lock on the thread row first, so two posts to one thread take turns, and "is a run active" has one answer.
 
+Workers that place a run's starting messages, and workers that append a repaired tool result, take the run lock first
+and the thread lock second. A stop request takes the same locks. Before a model call admits steering, and again
+before the step places the steering message, stores its reply, or marks a message withheld, the worker reads the
+locked run row. The caller must still hold the lease, the run must still be running, and a stop must not already be
+recorded. A reply whose step loses that race is discarded. Its steering message stays pending for the next run. A
+worker that lost its lease writes nothing more.
+
 ### A message sent while the bot is working
 
 A message is never refused for arriving while a run is active (queued, running, or waiting). It is stored at once as **pending**: `position` is null, so it is not yet part of the conversation the model reads. The endpoint returns it with the run under way. The request says what should happen to it, in `whenBusy`:

@@ -22,7 +22,7 @@ public sealed class DelegationCard : Grid
     // Neither the head nor the card shows before the card has drawn the work it was given.
     private readonly Avatar head = new() { Size = HeadSize, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
 
-    private readonly Disclosure section = new() { TitleWeight = "DvWeightLabel", Visibility = Visibility.Collapsed };
+    private readonly Disclosure section;
 
     private readonly Badge state = new() { Wraps = true };
 
@@ -52,6 +52,8 @@ public sealed class DelegationCard : Grid
         workBox.Child = work;
         workBox.BorderThickness = new(Tokens.Number("DvBorder"), 0, 0, 0);
 
+        var frame = new CardFrame(bare: false);
+        section = new Disclosure(frame) { TitleWeight = "DvWeightLabel", Visibility = Visibility.Collapsed };
         section.Status = state;
         section.Body = body;
         section.RegisterPropertyChangedCallback(Disclosure.OpenProperty, (_, _) => model.Open = section.Open);

@@ -258,6 +258,98 @@ public sealed class RunConversationTests(PostgresServer postgres)
         (await world.WaitForStatus(runs[1].Id, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_stop_on_another_server_preserves_a_steer_across_the_model_call(bool modelStarted)
+    {
+        var tools = new TestTools().AddGated("test.lookup", ToolSensitivity.Read, """{"answer":42}""");
+        var script = new ScriptedModel([new ToolCallOutput("c1", "test_lookup")], [new TextOutput("Answer.")],
+            [new TextOutput("Answer.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        var calling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var respond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Model.BeforeCall = async call =>
+        {
+            if (call == 1 && modelStarted)
+            {
+                calling.SetResult();
+                await respond.Task.WaitAsync(patience, RunWorld.Token);
+            }
+        };
+        world.StartHost(options => options.WatchInterval = TimeSpan.FromHours(1));
+        var other = world.IdleHost();
+        var threadId = await world.NewThread();
+        var first = await world.Post(threadId, "Look it up.");
+        await tools.Paused.WaitAsync(patience, RunWorld.Token);
+
+        var sent = await world.PostRaw(threadId, "Tell me more.", other);
+        sent.Message!.Steers.Should().BeTrue();
+
+        try
+        {
+            if (modelStarted)
+            {
+                tools.OpenGate();
+                await calling.Task.WaitAsync(patience, RunWorld.Token);
+            }
+
+            (await world.Cancel(first, other)).Run!.Status.Should().Be(RunStatus.Running);
+        }
+        finally
+        {
+            tools.OpenGate();
+            respond.TrySetResult();
+        }
+
+        (await world.WaitForStatus(first, RunStatus.Cancelled, RunStatus.Completed, RunStatus.Failed))
+            .Status.Should().Be(RunStatus.Cancelled);
+        var next = (await world.ReadRuns(threadId)).Should().ContainSingle(run => run.Id != first).Which;
+        next.TriggerMessageId.Should().Be(sent.Message.Id);
+        (await world.WaitForStatus(next.Id, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        (await world.ReadMessages(threadId)).Single(message => message.Id == sent.Message.Id).RunId.Should().Be(next.Id);
+        (await world.ReadMessages(threadId)).Should().ContainSingle(message => message.Role == MessageRole.Assistant
+            && message.Parts.Any(part => part is TextPart));
+        script.Requests.Should().HaveCount(modelStarted ? 3 : 2);
+    }
+
+    [Fact]
+    public async Task A_stale_worker_stores_neither_its_reply_nor_a_steering_message()
+    {
+        var tools = new TestTools().AddGated("test.lookup", ToolSensitivity.Read, """{"answer":42}""");
+        var script = new ScriptedModel([new ToolCallOutput("c1", "test_lookup")], [new TextOutput("Answer.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        var steal = new StealAfterModel();
+        // The answer has been produced. The next save commits the lease check that followed the call.
+        // History is stored in the transaction after that, so the lease is already gone when that write locks the run.
+        world.Model.AfterCall = call =>
+        {
+            if (call == 1)
+            {
+                steal.Arm();
+            }
+
+            return Task.CompletedTask;
+        };
+        var host = world.StartHost(
+            options => options.WatchInterval = TimeSpan.FromHours(1),
+            services => services.ConfigureDbContext<DroverDbContext>(options => options.AddInterceptors(steal)));
+        var threadId = await world.NewThread();
+        var runId = await world.Post(threadId, "Hello.");
+        await tools.Paused.WaitAsync(patience, RunWorld.Token);
+        var steer = await world.PostRaw(threadId, "Also this.", host);
+        steer.Message!.Steers.Should().BeTrue();
+        tools.OpenGate();
+
+        await host.Log.Logged("was taken over by another worker").WaitAsync(patience, RunWorld.Token);
+        var run = await world.ReadRun(runId);
+        run.Status.Should().Be(RunStatus.Running);
+        run.LeaseOwner.Should().Be("other-worker");
+        var messages = await world.ReadMessages(threadId);
+        messages.Should().NotContain(message => message.Parts.OfType<TextPart>().Any(part => part.Text == "Answer."));
+        messages.Single(message => message.Id == steer.Message.Id).Position.Should().BeNull();
+    }
+
     #endregion
 
     #region Queueing
@@ -849,6 +941,74 @@ public sealed class RunConversationTests(PostgresServer postgres)
         again.Should().NotBe(runId, "the thread is free for its next message");
         (await world.WaitForStatus(again, RunStatus.Completed, RunStatus.Failed)).Status
             .Should().Be(RunStatus.Completed);
+    }
+
+    #endregion
+
+    #region Lease Steal
+
+    /// <summary>
+    /// Gives the run to another worker on the save that follows a finished model call, after that call has read the lease.
+    /// </summary>
+    private sealed class StealAfterModel : SaveChangesInterceptor
+    {
+        #region Private Fields
+
+        private int armed;
+
+        #endregion
+
+        #region Public Methods
+
+        public void Arm() => Volatile.Write(ref armed, 1);
+
+        public override InterceptionResult<int> SavingChanges(
+            DbContextEventData eventData,
+            InterceptionResult<int> result)
+        {
+            Steal(eventData.Context);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Steal(eventData.Context);
+            return ValueTask.FromResult(result);
+        }
+
+        #endregion
+
+        #region Private Methods
+
+        private void Steal(DbContext? context)
+        {
+            if (Interlocked.Exchange(ref armed, 0) != 1 || context is null)
+            {
+                return;
+            }
+
+            var held = context.ChangeTracker.Entries<Run>().SingleOrDefault();
+            if (held is null)
+            {
+                Volatile.Write(ref armed, 1);
+                return;
+            }
+
+            var owner = held.Property(run => run.LeaseOwner);
+            owner.CurrentValue = "other-worker";
+            owner.IsModified = true;
+            var attempt = held.Property(run => run.Attempt);
+            attempt.CurrentValue += 1;
+            attempt.IsModified = true;
+            var expires = held.Property(run => run.LeaseExpiresAt);
+            expires.CurrentValue = DateTimeOffset.UtcNow.AddHours(1);
+            expires.IsModified = true;
+        }
+
+        #endregion
     }
 
     #endregion

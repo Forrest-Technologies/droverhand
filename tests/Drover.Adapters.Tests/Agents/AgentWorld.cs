@@ -6,6 +6,14 @@ namespace Drover.Adapters.Tests.Agents;
 /// </summary>
 public sealed class AgentWorld(IServiceProvider services, Guid spaceId, Guid userId, Guid botId)
 {
+    #region Private Fields
+
+    private const string TestWorker = "agent-tests";
+
+    private const int TestAttempt = 1;
+
+    #endregion
+
     #region Properties
 
     public Guid SpaceId => spaceId;
@@ -60,12 +68,11 @@ public sealed class AgentWorld(IServiceProvider services, Guid spaceId, Guid use
         return new AgentWorld(services, spaceId, userId, bot.Id);
     }
 
-    /// <summary>A private thread holding one user message, a queued run for it, and catalog rows for the tools.</summary>
+    /// <summary>A private thread holding one user message, a leased running run for it, and catalog rows for the tools.</summary>
     public async Task<RunExecution> NewRun(string userText, IReadOnlyList<ToolSpec> tools)
     {
         var thread = new ChatThread { BotId = botId, OwnerUserId = userId, AudienceUserId = userId, Title = userText };
-        var run = new Drover.Domain.Runs.Run { ThreadId = thread.Id, BotId = botId, PrincipalUserId = userId };
-        run.RootRunId = run.Id;
+        var run = LeasedRun(thread.Id);
         List<ToolDefinition> definitions = [];
 
         await Transact(services, spaceId, userId, db =>
@@ -106,6 +113,8 @@ public sealed class AgentWorld(IServiceProvider services, Guid spaceId, Guid use
             SpaceId = spaceId,
             ThreadId = thread.Id,
             PrincipalUserId = userId,
+            LeaseWorker = TestWorker,
+            LeaseAttempt = TestAttempt,
             Bot = Bot,
             Tools = definitions,
         };
@@ -131,8 +140,7 @@ public sealed class AgentWorld(IServiceProvider services, Guid spaceId, Guid use
     public async Task<RunExecution> ContinueThread(RunExecution previous, string userText)
     {
         await AddUserMessage(previous.ThreadId, userText);
-        var run = new Drover.Domain.Runs.Run { ThreadId = previous.ThreadId, BotId = botId, PrincipalUserId = userId };
-        run.RootRunId = run.Id;
+        var run = LeasedRun(previous.ThreadId);
         await Write(db =>
         {
             db.Runs.Add(run);
@@ -154,6 +162,22 @@ public sealed class AgentWorld(IServiceProvider services, Guid spaceId, Guid use
     #endregion
 
     #region Private Methods
+
+    private Drover.Domain.Runs.Run LeasedRun(Guid threadId)
+    {
+        var run = new Drover.Domain.Runs.Run
+        {
+            ThreadId = threadId,
+            BotId = botId,
+            PrincipalUserId = userId,
+            Status = Drover.Contracts.Runs.RunStatus.Running,
+            LeaseOwner = TestWorker,
+            Attempt = TestAttempt,
+            StartedAt = DateTimeOffset.UtcNow,
+        };
+        run.RootRunId = run.Id;
+        return run;
+    }
 
     private static async Task<T> Transact<T>(IServiceProvider services, Guid spaceId, Guid userId, Func<DroverDbContext, Task<T>> work)
     {

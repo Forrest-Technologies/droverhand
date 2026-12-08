@@ -32,6 +32,9 @@ public sealed record RunListFilter(
 /// <summary>A root run the caller can see, with its bot's name. The thread id is the conversation the join kept.</summary>
 public sealed record ListedRun(Run Run, string BotName, Guid ThreadId);
 
+/// <summary>A stop was already recorded when this step tried to read or write the conversation.</summary>
+public sealed class RunStopRequestedException(Guid runId) : Exception($"A stop was requested for run {runId}.");
+
 /// <summary>How a run stands, for a person who can see its conversation: its status, the conversation, and why it failed.</summary>
 public sealed record RunGlance(RunStatus Status, Guid? ThreadId, string? Reason, bool Silent);
 
@@ -59,6 +62,49 @@ public sealed class RunRepository(DroverDbContext db)
     /// <summary>The tracked row, locked until the transaction ends, so a status change cannot race a claim or a cancel.</summary>
     public async Task<Run?> GetRunForUpdate(Guid id, CancellationToken cancellationToken) =>
         (await db.Runs.FromSql($"SELECT * FROM runs WHERE id = {id} FOR UPDATE").ToListAsync(cancellationToken)).SingleOrDefault();
+
+    /// <summary>
+    /// Locks the run until the caller's transaction ends. A root must still be running under <paramref name="fence"/>.
+    /// A child has no lease of its own, so its root is locked first and held to the same rule, and the child must still
+    /// be running. A stop already recorded on the locked row rejects the step.
+    /// </summary>
+    public async Task RequireNotStopping(Guid id, RunFence fence, CancellationToken cancellationToken)
+    {
+        var rootId = await db.Runs.AsNoTracking()
+            .Where(run => run.Id == id)
+            .Select(run => (Guid?)run.RootRunId)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (rootId is not { } root)
+        {
+            throw new LeaseLostException(id);
+        }
+
+        if (root != id)
+        {
+            await RequireRunning(root, fence, checkLease: true, cancellationToken);
+        }
+
+        await RequireRunning(id, fence, checkLease: root == id, cancellationToken);
+    }
+
+    private async Task RequireRunning(Guid id, RunFence fence, bool checkLease, CancellationToken cancellationToken)
+    {
+        var run = await GetRunForUpdate(id, cancellationToken);
+        if (run is not { Status: RunStatus.Running } held)
+        {
+            throw new LeaseLostException(id);
+        }
+
+        if (checkLease && (held.LeaseOwner != fence.Worker || held.Attempt != fence.Attempt))
+        {
+            throw new LeaseLostException(id);
+        }
+
+        if (held.CancelRequestedAt is not null)
+        {
+            throw new RunStopRequestedException(id);
+        }
+    }
 
     /// <summary>The root run still working on a thread, if any. A thread runs one root run at a time.</summary>
     public Task<Run?> FindActiveRun(Guid threadId, CancellationToken cancellationToken) =>

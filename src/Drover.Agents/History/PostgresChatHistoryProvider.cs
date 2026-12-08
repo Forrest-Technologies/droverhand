@@ -55,6 +55,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
             async services =>
             {
                 var repository = services.GetRequiredService<MessageRepository>();
+                await RequireHeld(services, cancellationToken);
                 var toolCalls = services.GetRequiredService<ToolCallRepository>();
                 var reconciled = await ledger.PreferRows(
                     await WithoutResultsForCallsToRunAgain(
@@ -226,6 +227,9 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         await run.Database.Transact(
             async services =>
             {
+                var threads = services.GetRequiredService<ThreadRepository>();
+                await RequireHeld(services, cancellationToken);
+
                 var repository = services.GetRequiredService<MessageRepository>();
                 request = WithoutSecondResults(request, await repository.ListAnsweredCalls(run.Thread.Id, cancellationToken));
                 var reconciled = await ledger.PreferRows(
@@ -243,7 +247,13 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
                         .Where(pair => pair.Message is not null)
                         .Select(pair => (pair.IsReply, WithRedactedArguments(pair.Message!))),
                 ];
-                List<Message> steers = [.. (await ListSteering(repository, cancellationToken)).Where(message => taken.Contains(message.Id.ToString("N")))];
+                var thread = await threads.GetThreadForUpdate(run.Thread.Id, cancellationToken)
+                    ?? throw new InvalidOperationException($"Thread {run.Thread.Id} is no longer visible.");
+                List<Message> steers =
+                [
+                    .. (await ListSteering(repository, cancellationToken))
+                        .Where(message => taken.Contains(message.Id.ToString("N"))),
+                ];
 
                 foreach (var message in steers)
                 {
@@ -259,7 +269,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
 
                 if (messages.Count > 0)
                 {
-                    await repository.AppendMessages(run.Thread, messages, cancellationToken);
+                    await repository.AppendMessages(thread, messages, cancellationToken);
                 }
             },
             cancellationToken);
@@ -387,6 +397,16 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
     #endregion
 
     #region History Repair
+
+    /// <summary>
+    /// Locks the run, root first. The step is rejected when the lease is gone, the run is no longer running, or a stop
+    /// is already recorded.
+    /// </summary>
+    private Task RequireHeld(IServiceProvider services, CancellationToken cancellationToken) =>
+        services.GetRequiredService<RunRepository>().RequireNotStopping(
+            run.Execution.RunId,
+            new RunFence(run.Execution.LeaseWorker, run.Execution.LeaseAttempt),
+            cancellationToken);
 
     /// <summary>
     /// The messages without any tool result for a call the conversation already has a result for. A session saved
@@ -527,7 +547,10 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         }
 
         var repair = new Message { Role = MessageRole.Tool, RunId = run.Execution.RunId, Parts = results };
-        await repository.AppendMessages(run.Thread, [repair], cancellationToken);
+        var thread = await services.GetRequiredService<ThreadRepository>()
+            .GetThreadForUpdate(run.Thread.Id, cancellationToken)
+            ?? throw new InvalidOperationException($"Thread {run.Thread.Id} is no longer visible.");
+        await repository.AppendMessages(thread, [repair], cancellationToken);
         logger.LogInformation(
             "Repaired {Count} tool results in thread {ThreadId} for run {RunId}",
             results.Count,
@@ -570,7 +593,14 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
 
         var repair = new Message { Role = MessageRole.Tool, RunId = run.Execution.RunId, Parts = results };
         await run.Database.Transact(
-            services => services.GetRequiredService<MessageRepository>().AppendMessages(run.Thread, [repair], cancellationToken),
+            async services =>
+            {
+                await RequireHeld(services, cancellationToken);
+                var thread = await services.GetRequiredService<ThreadRepository>()
+                    .GetThreadForUpdate(run.Thread.Id, cancellationToken)
+                    ?? throw new InvalidOperationException($"Thread {run.Thread.Id} is no longer visible.");
+                await services.GetRequiredService<MessageRepository>().AppendMessages(thread, [repair], cancellationToken);
+            },
             cancellationToken);
         return repair;
     }

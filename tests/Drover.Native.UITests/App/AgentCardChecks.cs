@@ -30,6 +30,7 @@ internal sealed partial class ScreenChecks
         await Every_kind_fits_at_360_and_works_by_keyboard();
         await A_required_field_left_empty_says_it_is_needed_and_takes_the_focus();
         await A_card_of_an_unknown_kind_shows_its_fallback_and_no_buttons();
+        await Step("shared conversation cards at 360 px", Approval_takeover_file_and_delegation_cards_share_one_frame_at_360);
 
         if (requiredWidths is not [0])
         {
@@ -390,6 +391,167 @@ internal sealed partial class ScreenChecks
         {
             popup.IsOpen = false;
         }
+    }
+
+    private async Task Approval_takeover_file_and_delegation_cards_share_one_frame_at_360()
+    {
+        const int NarrowWidth = 360;
+        await AtWidth(NarrowWidth);
+        var callId = Guid.NewGuid();
+        var tool = new ToolCallView(callId, "sandbox_run", "Run a command",
+            """{"command":"sample check"}""", "ask", "awaiting_approval").ToCard();
+        var approved = new TaskCompletionSource<bool>();
+        var approval = new ToolCallCard
+        {
+            Card = tool,
+            BotName = BotName,
+            Decide = (id, decision) =>
+            {
+                approved.TrySetResult(id == callId && decision);
+                return Task.FromResult<string?>(null);
+            },
+        };
+        var takeover = new TakeoverCard { BotName = BotName, Reason = "Open the sample report and confirm its date." };
+        var openedScreen = false;
+        takeover.OpenScreen += (_, _) => openedScreen = true;
+
+        var image = new FileCard
+        {
+            File = new SharedFile(Guid.NewGuid(), "sample-chart.png", "image/png", 80, "/sample-chart.png", true,
+                DateTimeOffset.UnixEpoch, Caption: "Sample chart.", Width: 96, Height: 96),
+        };
+        var read = false;
+        var text = new FileCard
+        {
+            File = new SharedFile(Guid.NewGuid(),
+                "sample-quarterly-report-appendix-with-regional-totals-and-detailed-inventory-reconciliation-notes.txt",
+                "text/plain", 128, "/sample-report.txt", true, DateTimeOffset.UnixEpoch,
+                Caption: "Sample notes.", Preview: "Sample report preview."),
+            ReadWhole = _ =>
+            {
+                read = true;
+                return Task.FromResult(new FileText("The full sample report.", false));
+            },
+        };
+        var audio = new FileCard
+        {
+            File = new SharedFile(Guid.NewGuid(), "sample-tone.mp3", "audio/mpeg", 432, "/sample-tone.mp3", true,
+                DateTimeOffset.UnixEpoch),
+        };
+        var delegation = new DelegationCard
+        {
+            Item = new DelegationItem(callId, BotName, Guid.NewGuid(), "Check helper", "Find the sample report.",
+                DelegationPhase.Done, "The report is ready.", DelegationRefusal.None, null, 0),
+        };
+
+        FrameworkElement[] cards = [approval, takeover, image, text, audio, delegation];
+        var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
+        var room = Math.Min(NarrowWidth, Width()) - 32;
+        var column = new StackPanel { Width = room };
+        foreach (var card in cards)
+        {
+            column.Children.Add(card);
+        }
+
+        var popup = new Popup { XamlRoot = root.XamlRoot, Child = column, IsOpen = true };
+        try
+        {
+            await Until("the card frames to be laid out", () => cards.All(card => IsShown(card)) ? column : null);
+
+            var approve = CardAction(approval, "Approve");
+            Require(approve.IsEnabled, "Approve should be enabled");
+            Invoke(approve);
+            await Until("the approval handler", () => approved.Task.IsCompletedSuccessfully ? approval : null);
+            Require(await approved.Task, "Approve must send the answer for the waiting call");
+
+            var open = CardAction(takeover, "Open the screen");
+            Require(open.IsEnabled, "Open the screen should be enabled");
+            Invoke(open);
+            await Until("the takeover handler", () => openedScreen ? takeover : null);
+
+            var expand = CardAction(text, "Show all");
+            Require(expand.IsEnabled, "Show all should be enabled");
+            Invoke(expand);
+            await Until("the text file read handler", () => read ? text : null);
+            var play = CardAction(audio, "Play");
+            Require(play.IsEnabled, "Play should be enabled");
+            Require(Words(image).Contains("Sample chart."), "the image card shows its caption");
+            Require(Words(text).Contains("Sample notes."), "the text card shows its caption");
+            const string LongFileName =
+                "sample-quarterly-report-appendix-with-regional-totals-and-detailed-inventory-reconciliation-notes.txt";
+            var longName = Descendants(text).OfType<TextBlock>().Single(block => block.Text == LongFileName);
+            Require(longName.MaxLines == 2 && longName.TextTrimming == TextTrimming.CharacterEllipsis,
+                "a long file name ends after two lines");
+            Require(AutomationProperties.GetHeadingLevel(longName) == AutomationHeadingLevel.None,
+                "the file name is not a heading");
+            var imageName = Descendants(image).OfType<TextBlock>().Single(block => block.Text == "sample-chart.png");
+            Require(imageName.MaxLines == 2 && imageName.TextTrimming == TextTrimming.CharacterEllipsis,
+                "an image file name ends after two lines");
+            var imageFrame = Descendants(image).OfType<Facet>().Single();
+            Require(Clear(imageFrame.Fill), "an image file has no filled frame");
+            Require(Clear(imageFrame.Edge), "an image file has no frame edge");
+            Require(!Clear(Surface(text).Fill), "a text file keeps the card surface");
+            var reason = Descendants(takeover).OfType<TextBlock>()
+                .Single(block => block.Text.StartsWith("Open the sample report", StringComparison.Ordinal));
+            Require(reason.Style == (Style)Styles.Dictionary["DvTextBody"], "the takeover reason is primary body text");
+
+            var disclosure = Descendants(delegation).OfType<Disclosure>().Single();
+            var toggle = Descendants(disclosure).OfType<PlainButton>().Single(button =>
+                Descendants(button).OfType<Icon>().Any(icon =>
+                    icon.NameOfIcon is IconName.ChevronRight or IconName.ChevronDown));
+            Require(AutomationProperties.GetName(toggle).StartsWith(BotName, StringComparison.Ordinal),
+                "the delegation header names the bot");
+            Require(toggle.IsEnabled, "The delegation header should be enabled");
+            Invoke(toggle);
+            await Until("the expanded delegation", () => disclosure.Open && Words(delegation).Contains("The report is ready.")
+                ? delegation
+                : null);
+            var delegatedFrame = Descendants(delegation).OfType<CardFrame>().Single();
+            Require(AutomationProperties.GetName(delegatedFrame) == disclosure.Title, "The delegation group needs its title");
+            var delegatedTitle = Descendants(disclosure).OfType<TextBlock>()
+                .Single(block => block.Text == disclosure.Title);
+            var label = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
+            Require(delegatedTitle.FontWeight.Weight == label.Weight, "the delegation title keeps the label weight");
+            Require(delegatedTitle.Style == (Style)Styles.Dictionary["DvTextBody"],
+                "the delegation title is primary text");
+            var toggleBounds = toggle.TransformToVisual(delegatedFrame)
+                .TransformBounds(new(0, 0, toggle.ActualWidth, toggle.ActualHeight));
+            Require(toggleBounds.Left <= 1 && toggleBounds.Right >= delegatedFrame.ActualWidth - 1,
+                "The whole delegation header must open the card");
+
+            foreach (var card in cards)
+            {
+                var frames = Descendants(card).OfType<CardFrame>().Where(IsShown).ToArray();
+                Require(frames.Length == 1, $"{card.GetType().Name} needs one visible card frame");
+                var frame = frames[0];
+                var bounds = frame.TransformToVisual(column).TransformBounds(new(0, 0, frame.ActualWidth, frame.ActualHeight));
+                Require(bounds.Left >= -1 && bounds.Right <= room + 1 && !ScrollsSideways(frame),
+                    $"{card.GetType().Name} extends past the conversation at {Width():0} px");
+            }
+        }
+        finally
+        {
+            popup.IsOpen = false;
+        }
+    }
+
+    private static Button CardAction(DependencyObject card, string label) =>
+        Descendants(card).OfType<Button>().Single(button => IsShown(button) && button.Content as string == label);
+
+    private static bool Clear(Brush? brush) => brush is SolidColorBrush solid && solid.Color.A == 0;
+
+    private static Facet Surface(DependencyObject card)
+    {
+        var frame = Descendants(card).OfType<CardFrame>().Single();
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(frame); index++)
+        {
+            if (VisualTreeHelper.GetChild(frame, index) is Facet facet)
+            {
+                return facet;
+            }
+        }
+
+        throw new CheckFailedException("the card frame has no surface");
     }
 
     private async Task PageToTheEnd(string laterId, Func<IEnumerable<string>> shown, HashSet<string> seen)
