@@ -179,6 +179,38 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
     }
 
     [Fact]
+    public async Task A_contended_signature_refusal_leaves_the_count_and_log_alone()
+    {
+        var (owner, userId, spaceId, botId) = await SignedInOwner();
+        var path = Schedules(spaceId, botId);
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { PresetId = CallPresets.Standard });
+
+        await using (var requestScope = Services.CreateAsyncScope())
+        {
+            var services = requestScope.ServiceProvider;
+            services.GetRequiredService<TenantContext>().Set(spaceId, userId);
+            await using var work = await services.GetRequiredService<TenantScope>().Begin(Token);
+            var locked = await services.GetRequiredService<BotScheduleRepository>().LockSchedule(routine.Id, Token);
+            locked.Should().NotBeNull();
+
+            using var refused = await Call(routine.CallPath!, secret: null, Body);
+            refused.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await refused.Content.ReadAsStringAsync(Token)).Should().BeEmpty();
+            Logs.Entries.Should().NotContain(entry => entry.Category == typeof(RoutineCalls).FullName && entry.Level >= LogLevel.Warning);
+        }
+
+        var afterContention = await LastOf(owner, path);
+        afterContention.CallsRefusedToday.Should().Be(0);
+        afterContention.LastRefusal.Should().BeNull();
+
+        using var counted = await Call(routine.CallPath!, secret: null, Body);
+        counted.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var afterRefusal = await LastOf(owner, path);
+        afterRefusal.CallsRefusedToday.Should().Be(1);
+        afterRefusal.LastRefusal!.Reason.Should().Be(CallSignature.SignatureMissing);
+    }
+
+    [Fact]
     public async Task A_verified_filtered_delivery_is_counted_once_even_if_the_unsigned_headers_change()
     {
         var (owner, ownerId, spaceId, botId) = await SignedInOwner();

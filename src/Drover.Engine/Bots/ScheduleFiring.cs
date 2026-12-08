@@ -229,8 +229,11 @@ public sealed class ScheduleFiring(
                 if (signature.Refusal is { } reason)
                 {
                     var refusal = CallSettings.Write(new RoutineCallRefusal(arrived, reason))!;
-                    await schedules.CountRefusedSignedCall(found.SpaceId, found.Id, secretId, arrived, refusal, cancellationToken);
-                    await work.Commit(cancellationToken);
+                    if (await schedules.TryCountRefusedSignedCall(found.SpaceId, found.Id, secretId, arrived, refusal, cancellationToken))
+                    {
+                        await work.Commit(cancellationToken);
+                    }
+
                     return false;
                 }
             }

@@ -144,24 +144,39 @@ public sealed class BotScheduleRepository(DroverDbContext db)
                     .SetProperty(schedule => schedule.CallsDay, (DateOnly?)today),
                 cancellationToken);
 
-    public async Task CountRefusedSignedCall(
+    public async Task<bool> TryCountRefusedSignedCall(
         Guid spaceId, Guid id, Guid secretId, DateTimeOffset at, string refusalJson, CancellationToken cancellationToken)
     {
         // An optional diagnostic must give way when a verified call or an edit already holds the routine.
         await db.Database.ExecuteSqlAsync($"SET LOCAL lock_timeout = '1ms'", cancellationToken);
         var today = DateOnly.FromDateTime(at.UtcDateTime);
-        await db.BotSchedules
-            .Where(schedule => schedule.SpaceId == spaceId && schedule.Id == id && schedule.Enabled
-                && schedule.CallSigningSecretId == secretId && (schedule.CallsDay == null || schedule.CallsDay <= today))
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(schedule => schedule.CallsToday, schedule => schedule.CallsDay == today ? schedule.CallsToday + 1 : 1)
-                .SetProperty(schedule => schedule.CallsRefusedToday, schedule => schedule.CallsDay == today ? schedule.CallsRefusedToday + 1 : 1)
-                .SetProperty(schedule => schedule.CallsStartedToday, schedule => schedule.CallsDay == today ? schedule.CallsStartedToday : 0)
-                .SetProperty(schedule => schedule.CallsFilteredToday, schedule => schedule.CallsDay == today ? schedule.CallsFilteredToday : 0)
-                .SetProperty(schedule => schedule.CallsRepeatedToday, schedule => schedule.CallsDay == today ? schedule.CallsRepeatedToday : 0)
-                .SetProperty(schedule => schedule.LastCallRefusalJson, refusalJson)
-                .SetProperty(schedule => schedule.CallsDay, today),
-                cancellationToken);
+        try
+        {
+            await db.BotSchedules
+                .Where(schedule => schedule.SpaceId == spaceId && schedule.Id == id && schedule.Enabled
+                    && schedule.CallSigningSecretId == secretId && (schedule.CallsDay == null || schedule.CallsDay <= today))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(schedule => schedule.CallsToday, schedule => schedule.CallsDay == today ? schedule.CallsToday + 1 : 1)
+                    .SetProperty(schedule => schedule.CallsRefusedToday, schedule => schedule.CallsDay == today ? schedule.CallsRefusedToday + 1 : 1)
+                    .SetProperty(schedule => schedule.CallsStartedToday, schedule => schedule.CallsDay == today ? schedule.CallsStartedToday : 0)
+                    .SetProperty(schedule => schedule.CallsFilteredToday, schedule => schedule.CallsDay == today ? schedule.CallsFilteredToday : 0)
+                    .SetProperty(schedule => schedule.CallsRepeatedToday, schedule => schedule.CallsDay == today ? schedule.CallsRepeatedToday : 0)
+                    .SetProperty(schedule => schedule.LastCallRefusalJson, refusalJson)
+                    .SetProperty(schedule => schedule.CallsDay, today),
+                    cancellationToken);
+
+            return true;
+        }
+        catch (PostgresException failure)
+        {
+            if (failure.SqlState != PostgresErrorCodes.LockNotAvailable)
+            {
+                throw;
+            }
+
+            // PostgreSQL aborted the transaction. The caller disposes it without committing.
+            return false;
+        }
     }
 
     public Task PurgeDeliveries(Guid spaceId, Guid scheduleId, DateTimeOffset before, CancellationToken cancellationToken) =>
