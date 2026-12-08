@@ -52,7 +52,7 @@ public sealed record BuiltinTool(
     /// <summary>
     /// Why this call must be refused without asking a person, or null when a person may be asked. Asked while the
     /// call waits for approval, before any card: a call whose own rules refuse it has nothing to ask a person about.
-    /// Returns the sentence the model is given as the call's result. Must only read, and opens no tenant scope.
+    /// Returns the sentence the model is given as the call's result. Must only read and is called outside a tenant scope.
     /// </summary>
     public Func<BuiltinToolCall, CancellationToken, Task<string?>>? RefuseBeforeAsking { get; init; }
 

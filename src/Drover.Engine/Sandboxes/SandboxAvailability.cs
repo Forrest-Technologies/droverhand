@@ -14,7 +14,8 @@ public sealed class SandboxAvailability(IEnumerable<ISandboxProvider> providers)
 
     #region Constants
 
-    public const string MoreThanOneProvider = "More than one sandbox provider is registered. A server uses exactly one.";
+    public const string MoreThanOneProvider =
+        "More than one sandbox provider is registered. A server uses exactly one. Check Drover:Sandbox:Provider.";
 
     #endregion
 

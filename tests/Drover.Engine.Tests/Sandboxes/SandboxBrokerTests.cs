@@ -485,6 +485,83 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         provider.Commands.Should().ContainSingle("only the command run while the bot was set to Off ran");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unsupported_network_is_refused_without_resuming_an_existing_sandbox(bool paused)
+    {
+        var provider = new FakeSandboxProvider
+        {
+            Capabilities = FakeSandboxProvider.Everything with
+            {
+                Networks = new HashSet<NetworkAccess> { NetworkAccess.Off },
+            },
+        };
+        await using var world = await SandboxWorld(provider);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        var person = Person(world);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        await broker.Run(person, "true", TimeSpan.FromMinutes(1), RunWorld.Token);
+
+        if (paused)
+        {
+            (await broker.Pause(person, RunWorld.Token)).Should().BeTrue();
+        }
+
+        var before = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        var resumes = 0;
+        provider.BeforeResume = (_, _) =>
+        {
+            Interlocked.Increment(ref resumes);
+            return Task.CompletedTask;
+        };
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private, NetworkAccess.Allowlist);
+        var resume = () => broker.Resume(person, RunWorld.Token);
+
+        (await resume.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Contain("network setting");
+        resumes.Should().Be(0);
+        var after = await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token));
+        after.State.Should().Be(paused ? SandboxState.Paused : SandboxState.Running);
+        after.PausedByPersonAt.Should().Be(before.PausedByPersonAt);
+        after.ExpiresAt.Should().Be(before.ExpiresAt);
+        provider.Commands.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_sandbox_made_without_a_screen_explains_why_it_needs_a_rebuild(bool deploymentChanged, bool wake)
+    {
+        var provider = new FakeSandboxProvider
+        {
+            Capabilities = FakeSandboxProvider.Everything with { Desktop = deploymentChanged },
+        };
+        var initialPolicy = DeploymentPolicy.SelfHosted with { AllowDesktopSandboxes = !deploymentChanged };
+        await using var world = await SandboxWorld(provider, policy: initialPolicy);
+        await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Off);
+        var host = world.StartHost();
+        var broker = host.Services.GetRequiredService<SandboxBroker>();
+        await broker.Run(Person(world), "true", TimeSpan.FromMinutes(1), RunWorld.Token);
+        provider.Specs.Should().ContainSingle().Which.Desktop.Should().BeFalse();
+        await host.DisposeAsync();
+
+        provider.Capabilities = FakeSandboxProvider.Everything;
+        provider.Behaviour = (_, _, _) => ExitWith(5);
+        var restartedHost = world.StartHost(replaceServices: services => services.AddSingleton<IOptions<DeploymentPolicyOptions>>(
+            Options.Create(new DeploymentPolicyOptions { Rules = DeploymentPolicy.SelfHosted })));
+        var restartedBroker = restartedHost.Services.GetRequiredService<SandboxBroker>();
+        var picture = () => restartedBroker.Screenshot(Person(world), wake, RunWorld.Token);
+
+        (await picture.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Be(
+            "This sandbox lacks screen software. Rebuild it to add a screen. Rebuilding removes its files.");
+        provider.Commands.Skip(1).Should().ContainSingle().Which.Should()
+            .BeEquivalentTo(DesktopCommands.StartDisplay());
+        provider.Created.Should().Be(1);
+        provider.Destroys.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task A_bot_set_to_a_desktop_the_provider_lacks_still_runs_commands_without_a_screen()
     {
@@ -884,7 +961,7 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
             .Should().ThrowAsync<BuiltinToolException>();
         failure.Which.Message.Should().Be("The sandbox paused before this could run. Try again.");
 
-        provider.Behaviour = (_, _, _) => Succeeds();
+        provider.Behaviour = (_, _, _) => ExitWith(0);
         (await broker.Run(Call(world, world.BotId), null, "echo hi", null, null, RunWorld.Token)).ExitCode.Should().Be(0);
     }
 
@@ -2030,11 +2107,11 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         throw failure;
     }
 
-    private static async IAsyncEnumerable<CommandOutput> Succeeds()
+    private static async IAsyncEnumerable<CommandOutput> ExitWith(int exitCode)
     {
         await Task.Yield();
         yield return new CommandStarted(1);
-        yield return new CommandExited(0, null);
+        yield return new CommandExited(exitCode, null);
     }
 
     private async Task<RunWorld> SandboxWorld(
