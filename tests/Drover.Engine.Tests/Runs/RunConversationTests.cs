@@ -319,33 +319,22 @@ public sealed class RunConversationTests(PostgresServer postgres)
         var tools = new TestTools().AddGated("test.lookup", ToolSensitivity.Read, """{"answer":42}""");
         var script = new ScriptedModel([new ToolCallOutput("c1", "test_lookup")], [new TextOutput("Answer.")]);
         await using var world = await RunWorld.Create(postgres, script, tools);
-        var host = world.StartHost(options => options.WatchInterval = TimeSpan.FromHours(1));
-        var threadId = await world.NewThread();
-        world.Model.AfterCall = async call =>
+        var steal = new StealAfterModel();
+        // The answer has been produced. The next save commits the lease check that followed the call.
+        // History is stored in the transaction after that, so the lease is already gone when that write locks the run.
+        world.Model.AfterCall = call =>
         {
-            if (call != 1)
+            if (call == 1)
             {
-                return;
+                steal.Arm();
             }
 
-            await world.Read(async db =>
-            {
-                var id = await db.Runs
-                    .Where(run => run.ThreadId == threadId && run.Status == RunStatus.Running)
-                    .Select(run => run.Id)
-                    .SingleAsync(RunWorld.Token);
-                await db.Database.ExecuteSqlAsync(
-                    $"""
-                    UPDATE runs
-                    SET lease_owner = {"other-worker"},
-                        attempt = attempt + 1,
-                        lease_expires_at = now() + interval '1 hour'
-                    WHERE id = {id}
-                    """,
-                    RunWorld.Token);
-                return true;
-            });
+            return Task.CompletedTask;
         };
+        var host = world.StartHost(
+            options => options.WatchInterval = TimeSpan.FromHours(1),
+            services => services.ConfigureDbContext<DroverDbContext>(options => options.AddInterceptors(steal)));
+        var threadId = await world.NewThread();
         var runId = await world.Post(threadId, "Hello.");
         await tools.Paused.WaitAsync(patience, RunWorld.Token);
         var steer = await world.PostRaw(threadId, "Also this.", host);
@@ -952,6 +941,74 @@ public sealed class RunConversationTests(PostgresServer postgres)
         again.Should().NotBe(runId, "the thread is free for its next message");
         (await world.WaitForStatus(again, RunStatus.Completed, RunStatus.Failed)).Status
             .Should().Be(RunStatus.Completed);
+    }
+
+    #endregion
+
+    #region Lease Steal
+
+    /// <summary>
+    /// Gives the run to another worker on the save that follows a finished model call, after that call has read the lease.
+    /// </summary>
+    private sealed class StealAfterModel : SaveChangesInterceptor
+    {
+        #region Private Fields
+
+        private int armed;
+
+        #endregion
+
+        #region Public Methods
+
+        public void Arm() => Volatile.Write(ref armed, 1);
+
+        public override InterceptionResult<int> SavingChanges(
+            DbContextEventData eventData,
+            InterceptionResult<int> result)
+        {
+            Steal(eventData.Context);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Steal(eventData.Context);
+            return ValueTask.FromResult(result);
+        }
+
+        #endregion
+
+        #region Private Methods
+
+        private void Steal(DbContext? context)
+        {
+            if (Interlocked.Exchange(ref armed, 0) != 1 || context is null)
+            {
+                return;
+            }
+
+            var held = context.ChangeTracker.Entries<Run>().SingleOrDefault();
+            if (held is null)
+            {
+                Volatile.Write(ref armed, 1);
+                return;
+            }
+
+            var owner = held.Property(run => run.LeaseOwner);
+            owner.CurrentValue = "other-worker";
+            owner.IsModified = true;
+            var attempt = held.Property(run => run.Attempt);
+            attempt.CurrentValue += 1;
+            attempt.IsModified = true;
+            var expires = held.Property(run => run.LeaseExpiresAt);
+            expires.CurrentValue = DateTimeOffset.UtcNow.AddHours(1);
+            expires.IsModified = true;
+        }
+
+        #endregion
     }
 
     #endregion
