@@ -6,7 +6,7 @@ temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 ditto -x -k "$ipa" "$temp"
 app=$(find "$temp/Payload" -maxdepth 1 -name '*.app' -type d -print -quit)
-test -n "$app"
+scripts/check-ios-app.sh "$app"
 codesign --verify --deep --strict "$app"
 codesign -d --entitlements - "$app" > "$temp/signed.plist"
 security cms -D -i "$app/embedded.mobileprovision" > "$temp/profile.plist"

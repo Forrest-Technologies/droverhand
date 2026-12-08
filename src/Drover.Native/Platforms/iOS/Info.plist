@@ -6,6 +6,8 @@
     <string>DroverHand</string>
     <key>CFBundleIdentifier</key>
     <string>com.forresttechnologies.drover.client</string>
+    <key>XSAppIconAssets</key>
+    <string>Assets.xcassets/icon.appiconset</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
     <key>LSRequiresIPhoneOS</key>
