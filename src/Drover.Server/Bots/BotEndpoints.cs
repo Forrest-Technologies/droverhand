@@ -11,7 +11,7 @@ public static class BotEndpoints
         bots.MapGet("/", ListBots).WithName("ListBots");
         bots.MapPost("/", CreateBot).RequireSpaceRole(MembershipRole.Admin).WithName("CreateBot");
         bots.MapGet("/{botId:guid}", GetBot).WithName("GetBot");
-        bots.MapGet("/{botId:guid}/schedules/call-presets", ListCallPresets).WithName("ListRoutineCallPresets");
+        bots.MapGet("/{botId:guid}/schedules/call-presets", ListCallPresets).RequireSpaceRole(MembershipRole.Admin, hideFromOtherMembers: true).WithName("ListRoutineCallPresets");
         bots.MapGet("/{botId:guid}/threads", ListThreads).WithName("ListThreads");
         bots.MapGet("/{botId:guid}/side-chats", ListSideChats)
             .WithName("ListSideChats")

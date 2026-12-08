@@ -44,6 +44,9 @@ public sealed class Run : ISpaceOwned
 
     public bool Tainted { get; set; }
 
+    /// <summary>A call started this run or its parent, so tools that might act require a person.</summary>
+    public bool RequiresCallApproval { get; set; }
+
     public int Attempt { get; set; }
 
     public string? LeaseOwner { get; set; }

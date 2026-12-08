@@ -51,6 +51,8 @@ public sealed record SpaceSettings
     /// <summary>Lowers the deployment's <c>MaxCallsPerRoutinePerHour</c> for this space. It can never raise it.</summary>
     public int? MaxCallsPerRoutinePerHour { get; init; }
 
+    public int? MaxCallDeliveriesPerRoutinePerDay { get; init; }
+
     /// <summary>False forbids requests to private addresses from this space. True, or null, changes nothing.</summary>
     public bool? AllowPrivateAddresses { get; init; }
 

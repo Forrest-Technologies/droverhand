@@ -17,5 +17,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Drover.Domain\Drover.Domain.csproj" />
+    <InternalsVisibleTo Include="Drover.Data.Tests" />
   </ItemGroup>
 </Project>

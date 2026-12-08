@@ -378,6 +378,8 @@ public sealed partial class RunExecutor
             ParentToolCallId = callRowId,
             IsBotRequest = false,
             Depth = parent.Depth + 1,
+            Tainted = parent.RequiresCallApproval,
+            RequiresCallApproval = parent.RequiresCallApproval,
             Status = RunStatus.Running,
             StartedAt = now,
         };

@@ -184,6 +184,8 @@ public sealed partial class RunExecutor
             ParentToolCallId = callRowId,
             IsBotRequest = tool.Tool.Name == DelegateTool.MessageBotName,
             Depth = parent.Depth + 1,
+            Tainted = parent.RequiresCallApproval,
+            RequiresCallApproval = parent.RequiresCallApproval,
             Status = RunStatus.Running,
             StartedAt = now,
         };

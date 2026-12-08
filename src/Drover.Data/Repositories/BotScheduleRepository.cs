@@ -83,7 +83,7 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     /// the two differ. It reads no table, so it needs no tenant.
     /// </summary>
     public Task<DateTimeOffset> ReadDatabaseClock(CancellationToken cancellationToken) =>
-        db.Database.SqlQuery<DateTimeOffset>($"SELECT now() AS \"Value\"").SingleAsync(cancellationToken);
+        db.Database.SqlQuery<DateTimeOffset>($"SELECT clock_timestamp() AS \"Value\"").SingleAsync(cancellationToken);
 
     /// <summary>The schedule, tracked and locked until the transaction ends, so two firings of it take turns.</summary>
     public async Task<BotSchedule?> LockSchedule(Guid id, CancellationToken cancellationToken) =>
@@ -132,76 +132,70 @@ public sealed class BotScheduleRepository(DroverDbContext db)
             .SingleOrDefaultAsync(schedule => schedule.Id == id && schedule.Trigger == ScheduleTrigger.Call && schedule.Enabled,
                 cancellationToken);
 
-    /// <summary>
-    /// Counts one refused call on the routine <paramref name="id"/> in a single statement, with no row lock, starting
-    /// the day's counts again when <paramref name="today"/> is a new day.
-    /// </summary>
-    public Task CountRefusedCall(Guid id, DateOnly today, CancellationToken cancellationToken) =>
-        db.BotSchedules
-            .Where(schedule => schedule.Id == id)
-            .ExecuteUpdateAsync(
-                setters => setters
-                    .SetProperty(schedule => schedule.CallsToday, schedule => schedule.CallsDay == today ? schedule.CallsToday + 1 : 1)
-                    .SetProperty(schedule => schedule.CallsRefusedToday, schedule => schedule.CallsDay == today ? schedule.CallsRefusedToday + 1 : 1)
-                    .SetProperty(schedule => schedule.CallsStartedToday, schedule => schedule.CallsDay == today ? schedule.CallsStartedToday : 0)
-                    .SetProperty(schedule => schedule.CallsFilteredToday, schedule => schedule.CallsDay == today ? schedule.CallsFilteredToday : 0)
-                    .SetProperty(schedule => schedule.CallsRepeatedToday, schedule => schedule.CallsDay == today ? schedule.CallsRepeatedToday : 0)
-                    .SetProperty(schedule => schedule.CallsDay, (DateOnly?)today),
-                cancellationToken);
+    public Task<BotSchedule?> FindCallSchedule(Guid botId, Guid scheduleId, CancellationToken cancellationToken) =>
+        SchedulesOfLiveBots().SingleOrDefaultAsync(schedule => schedule.BotId == botId && schedule.Id == scheduleId
+            && schedule.Trigger == ScheduleTrigger.Call, cancellationToken);
 
-    public async Task<bool> TryCountRefusedSignedCall(
-        Guid spaceId, Guid id, Guid secretId, DateTimeOffset at, string refusalJson, CancellationToken cancellationToken)
+    public async Task<List<RoutineDelivery>> ListDeliveries(
+        Guid scheduleId, DateTimeOffset? before, Guid? beforeId, int count, DateTimeOffset notBefore,
+        CancellationToken cancellationToken)
     {
-        // An optional diagnostic must give way when a verified call or an edit already holds the routine.
-        await db.Database.ExecuteSqlAsync($"SET LOCAL lock_timeout = '1ms'", cancellationToken);
-        var today = DateOnly.FromDateTime(at.UtcDateTime);
-        try
+        var deliveries = db.RoutineDeliveries.AsNoTracking().Where(delivery => delivery.ScheduleId == scheduleId
+            && delivery.ReceivedAt >= notBefore);
+        if (before is { } at && beforeId is { } id)
         {
-            await db.BotSchedules
-                .Where(schedule => schedule.SpaceId == spaceId && schedule.Id == id && schedule.Enabled
-                    && schedule.CallSigningSecretId == secretId && (schedule.CallsDay == null || schedule.CallsDay <= today))
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(schedule => schedule.CallsToday, schedule => schedule.CallsDay == today ? schedule.CallsToday + 1 : 1)
-                    .SetProperty(schedule => schedule.CallsRefusedToday, schedule => schedule.CallsDay == today ? schedule.CallsRefusedToday + 1 : 1)
-                    .SetProperty(schedule => schedule.CallsStartedToday, schedule => schedule.CallsDay == today ? schedule.CallsStartedToday : 0)
-                    .SetProperty(schedule => schedule.CallsFilteredToday, schedule => schedule.CallsDay == today ? schedule.CallsFilteredToday : 0)
-                    .SetProperty(schedule => schedule.CallsRepeatedToday, schedule => schedule.CallsDay == today ? schedule.CallsRepeatedToday : 0)
-                    .SetProperty(schedule => schedule.LastCallRefusalJson, refusalJson)
-                    .SetProperty(schedule => schedule.CallsDay, today),
-                    cancellationToken);
-
-            return true;
+            deliveries = deliveries.Where(delivery => delivery.ReceivedAt < at
+                || (delivery.ReceivedAt == at && delivery.Id.CompareTo(id) < 0));
         }
-        catch (PostgresException failure)
-        {
-            if (failure.SqlState != PostgresErrorCodes.LockNotAvailable)
-            {
-                throw;
-            }
 
-            // PostgreSQL aborted the transaction. The caller disposes it without committing.
-            return false;
-        }
+        return await deliveries.OrderByDescending(delivery => delivery.ReceivedAt)
+            .ThenByDescending(delivery => delivery.Id).Take(count).ToListAsync(cancellationToken);
     }
 
     public Task PurgeDeliveries(Guid spaceId, Guid scheduleId, DateTimeOffset before, CancellationToken cancellationToken) =>
         db.RoutineDeliveries.Where(delivery => delivery.SpaceId == spaceId && delivery.ScheduleId == scheduleId
             && delivery.ReceivedAt < before).ExecuteDeleteAsync(cancellationToken);
 
-    public Task<bool> HasDelivery(
-        Guid spaceId,
-        Guid scheduleId,
-        string deliveryId,
-        string? signedBodyHash,
-        CancellationToken cancellationToken) =>
-        db.RoutineDeliveries.AnyAsync(
-            delivery => delivery.SpaceId == spaceId
-                && delivery.ScheduleId == scheduleId
-                && (delivery.DeliveryId == deliveryId
-                    || (signedBodyHash != null && delivery.SignedBodyHash == signedBodyHash)),
-            cancellationToken);
+    /// <summary>The replay key for this delivery, tracked so a repeat can update it. Log rows are not keys.</summary>
+    public async Task<RoutineDelivery?> FindKeyDelivery(
+        Guid spaceId, Guid scheduleId, string deliveryId, string? signedBodyHash, CancellationToken cancellationToken)
+    {
+        if (signedBodyHash is not null)
+        {
+            var byHash = await RoutineDeliveryKeys.BySignedBody(db.RoutineDeliveries, spaceId, scheduleId, signedBodyHash)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (byHash is not null)
+            {
+                return byHash;
+            }
+        }
+
+        return await RoutineDeliveryKeys.ByDeliveryId(db.RoutineDeliveries, spaceId, scheduleId, deliveryId)
+            .SingleOrDefaultAsync(cancellationToken);
+    }
 
     public void AddDelivery(RoutineDelivery delivery) => db.RoutineDeliveries.Add(delivery);
+
+    /// <summary>
+    /// When the log is already full, drops the oldest log rows so one more fits. Does nothing while there is room,
+    /// and never deletes a replay key. The new row is saved with the caller's commit.
+    /// </summary>
+    public async Task TrimLogDeliveries(Guid spaceId, Guid scheduleId, CancellationToken cancellationToken)
+    {
+        var logs = db.RoutineDeliveries.Where(row => row.SpaceId == spaceId && row.ScheduleId == scheduleId
+            && (row.Outcome == RoutineDeliveryOutcome.Refused
+                || row.Outcome == RoutineDeliveryOutcome.Capped
+                || row.Outcome == RoutineDeliveryOutcome.RateLimited));
+        var count = await logs.CountAsync(cancellationToken);
+        var overflow = count - (RoutineDelivery.MaxLogRows - 1);
+        if (overflow <= 0)
+        {
+            return;
+        }
+
+        var oldest = logs.OrderBy(row => row.ReceivedAt).ThenBy(row => row.Id).Take(overflow).Select(row => row.Id);
+        await db.RoutineDeliveries.Where(row => oldest.Contains(row.Id)).ExecuteDeleteAsync(cancellationToken);
+    }
 
     public void Add(BotSchedule schedule) => db.BotSchedules.Add(schedule);
 

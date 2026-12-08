@@ -518,6 +518,8 @@ public sealed class RunSession(
     /// </summary>
     public ApprovalLevel LoadedApprovalLevel { get; } = approvalLevel;
 
+    public bool RequiresCallApproval { get; private set; } = run.RequiresCallApproval;
+
     /// <summary>
     /// What the bot may do with the tool right now: the grant, except that "allow" on a built-in tool that always asks
     /// behaves as "ask", so it never runs on allow alone. A grant of "ask" then answers to <paramref name="level"/>, the
@@ -539,6 +541,11 @@ public sealed class RunSession(
             effect = GrantEffect.Allow;
         }
 
+        if (RequiresCallApproval && effect is GrantEffect.Allow && !tool.IsKnownToOnlyRead)
+        {
+            effect = GrantEffect.Ask;
+        }
+
         return passGate?.EffectFor(tool, effect, Tainted) ?? effect;
     }
 
@@ -548,6 +555,13 @@ public sealed class RunSession(
     /// and <see cref="RunGovernor.ClearsWithoutAPerson"/> then lets it go on at once while the run has read nothing untrusted.
     /// </summary>
     public bool MayAskLater(RunTool tool) => passGate?.MayAskLater(tool) ?? false;
+
+    public void MarkCallInputs()
+    {
+        RequiresCallApproval = true;
+        Tainted = true;
+    }
+
 
     /// <summary>
     /// Records that the run read untrusted text, on the row as well, so a later execution of the run still shows it.

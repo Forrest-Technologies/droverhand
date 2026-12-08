@@ -33,12 +33,12 @@ public static class BotEditorEndpoints
             .WithName("SetBotToolGrants")
             .WithSummary("Sets several tools at once. Every change is checked before any is made: all of them hold or none does.");
         bot.MapPut("/tools/{toolId:guid}", SetGrant).WithName("SetBotToolGrant");
-        bot.MapGet("/schedules", ListSchedules).WithName("ListBotSchedules");
-        bot.MapPost("/schedules", CreateSchedule).WithName("CreateBotSchedule");
+        bot.MapGet("/schedules", ListSchedules).RequireSpaceRole(MembershipRole.Admin, hideFromOtherMembers: true).WithName("ListBotSchedules");
+        bot.MapPost("/schedules", CreateSchedule).RequireSpaceRole(MembershipRole.Admin, hideFromOtherMembers: true).WithName("CreateBotSchedule");
         bot.MapPost("/schedules/check", CheckSchedule)
             .WithName("CheckBotSchedule")
             .WithSummary("Checks a time as saving a schedule would: the sentence it would be refused with, or its next times.");
-        bot.MapPut("/schedules/{scheduleId:guid}", UpdateSchedule).WithName("UpdateBotSchedule");
+        bot.MapPut("/schedules/{scheduleId:guid}", UpdateSchedule).RequireSpaceRole(MembershipRole.Admin, hideFromOtherMembers: true).WithName("UpdateBotSchedule");
         bot.MapDelete("/schedules/{scheduleId:guid}", RemoveSchedule).WithName("RemoveBotSchedule");
         bot.MapRoutineCallRoutes();
         bot.MapGet("/rules", ListRules).WithName("ListBotRules");
