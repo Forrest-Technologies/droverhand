@@ -798,6 +798,25 @@ public sealed partial class RunExecutor(
 
     #region Running
 
+    private static async Task<(IReadOnlyList<Message> Placed, DateTimeOffset? CancelRequestedAt)> PlaceStartingMessages(
+        RunSession session, Run loaded, ChatThread thread)
+    {
+        if (loaded.ParentRunId is not null)
+        {
+            return ([], loaded.CancelRequestedAt);
+        }
+
+        return await session.Tenant.Transact(
+            async services =>
+            {
+                var run = await LockHeldRun(services.GetRequiredService<RunRepository>(), session);
+                var placed = await services.GetRequiredService<ThreadLine>()
+                    .PlaceMessagesOf(run, thread, CancellationToken.None);
+                return (placed, run.CancelRequestedAt);
+            },
+            CancellationToken.None);
+    }
+
     /// <summary>
     /// Runs the agent and ends the run. Returns the status it ended or waits with, or null when it was left for
     /// another execution. <paramref name="stopping"/> stops the agent; <paramref name="serverStopping"/> is the server
@@ -816,9 +835,8 @@ public sealed partial class RunExecutor(
         }
 
         var thread = loaded.Thread;
-        var placed = await session.Tenant.Transact(
-            services => services.GetRequiredService<ThreadLine>().PlaceMessagesOf(loaded.Run, thread, CancellationToken.None),
-            CancellationToken.None);
+        var (placed, cancelRequestedAt) = await PlaceStartingMessages(session, loaded.Run, thread);
+        loaded.Run.CancelRequestedAt = cancelRequestedAt;
         IReadOnlyDictionary<Guid, ToolCall>? recovered = null;
         await session.Writer.Write(
             async (services, produced) =>
@@ -1631,7 +1649,7 @@ public sealed partial class RunExecutor(
         RunError? error)
     {
         var runs = services.GetRequiredService<RunRepository>();
-        var run = await LockForEnding(runs, session);
+        var run = await LockHeldRun(runs, session);
         var now = time.GetUtcNow();
         run.Status = status;
         run.StatusReason = reason;
@@ -1714,7 +1732,7 @@ public sealed partial class RunExecutor(
     /// The run row, locked, after checking this execution still holds the lease that covers it. A root holds its own;
     /// a child is covered by its root's, which is locked first, the order every writer of a tree takes its rows in.
     /// </summary>
-    private static async Task<Run> LockForEnding(RunRepository runs, RunSession session)
+    private static async Task<Run> LockHeldRun(RunRepository runs, RunSession session)
     {
         if (session.Parent is not null && !IsHeld(await runs.GetRunForUpdate(session.LeaseRunId, CancellationToken.None), session.Fence))
         {
