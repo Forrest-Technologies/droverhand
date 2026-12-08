@@ -39,6 +39,16 @@ app="$temp/DroverHand.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -R "$publish_dir"/. "$app/Contents/MacOS/"
 chmod 0755 "$app/Contents/MacOS/Drover.Native"
+
+# codesign reads a folder whose name has a dot (Uno.Fonts.OpenSans) as a nested bundle and refuses the app.
+# Keep such folders in Resources and leave a link, so the runtime still finds them next to the executable.
+for folder in "$app"/Contents/MacOS/*.*/; do
+  if [[ -d "$folder" && ! -L "${folder%/}" ]]; then
+    name=$(basename "$folder")
+    mv "${folder%/}" "$app/Contents/Resources/$name"
+    ln -s "../Resources/$name" "$app/Contents/MacOS/$name"
+  fi
+done
 install -m 0644 src/Shared/Web/icon-512.png "$app/Contents/Resources/drover.png"
 
 cat > "$app/Contents/Info.plist" <<EOF
