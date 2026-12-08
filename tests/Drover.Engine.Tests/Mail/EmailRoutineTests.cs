@@ -183,6 +183,26 @@ public sealed class EmailRoutineTests(PostgresServer postgres)
 
     #endregion
 
+    #region A Server Without A Mailbox
+
+    [Fact]
+    public async Task A_server_with_no_mailbox_refuses_an_email_routine_in_plain_words()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var change = await world.Transact(services => services.GetRequiredService<ScheduleService>().Create(
+            world.BotId,
+            new ScheduleEdit(string.Empty, string.Empty, Prompt, ScheduleThreadMode.SameThread, true,
+                Trigger: ScheduleTrigger.Email, EmailSenderRule: EmailSenderRule.Anyone),
+            world.UserId,
+            RunWorld.Token));
+
+        change.Schedule.Should().BeNull();
+        change.Problem.Should().Be(ScheduleService.MailNotSetUp);
+        (await world.Read(db => db.BotSchedules.AnyAsync(RunWorld.Token))).Should().BeFalse();
+    }
+
+    #endregion
+
     #region The Address
 
     [Fact]
