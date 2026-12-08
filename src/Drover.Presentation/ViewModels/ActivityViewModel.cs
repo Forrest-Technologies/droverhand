@@ -218,8 +218,6 @@ public sealed class ActivityViewModel(
 
     private string? waitingNext;
 
-    private int waitingPages;
-
     private bool ready;
 
     private bool schedulesLoaded;
@@ -454,7 +452,7 @@ public sealed class ActivityViewModel(
 
     public void ClearSelection()
     {
-        if (selected.Count == 0 || sending || confirmation is not null || answering.Count > 0)
+        if (selected.Count == 0 || sending || confirmation is not null || selected.Any(answering.Contains))
         {
             return;
         }
@@ -559,7 +557,6 @@ public sealed class ActivityViewModel(
         loadingWaiting = false;
         runsNext = null;
         waitingNext = null;
-        waitingPages = 0;
         presentedRuns = [];
         presentedWaiting = [];
         Publish();
@@ -609,7 +606,6 @@ public sealed class ActivityViewModel(
 
             waiting.AddRange(calls.Calls);
             waitingNext = calls.Next;
-            waitingPages = 1;
             ShowRuns();
             ShowWaiting();
         }
@@ -751,7 +747,6 @@ public sealed class ActivityViewModel(
             }
 
             waitingNext = page.Next;
-            waitingPages++;
             ShowWaiting();
             waitingWindow.ShowLater();
         }
@@ -900,6 +895,7 @@ public sealed class ActivityViewModel(
         List<WaitingOnCaller> merged = [];
         List<Guid> gone = [];
         var last = page.Calls.Count == 0 ? null : page.Calls[^1];
+        var keptLater = false;
 
         foreach (var call in waiting)
         {
@@ -916,6 +912,7 @@ public sealed class ActivityViewModel(
             else
             {
                 merged.Add(call);
+                keptLater = true;
             }
         }
 
@@ -930,7 +927,7 @@ public sealed class ActivityViewModel(
         waiting.Clear();
         waiting.AddRange(merged.OrderBy(call => call.Since ?? DateTimeOffset.MinValue).ThenBy(call => call.Id));
 
-        if (waitingPages <= 1 || page.Next is null)
+        if (!keptLater || page.Next is null)
         {
             waitingNext = page.Next;
         }

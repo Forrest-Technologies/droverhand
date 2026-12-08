@@ -923,6 +923,109 @@ public sealed class ActivityViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task A_refresh_after_the_last_waiting_page_still_reaches_the_next_page()
+    {
+        var first = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var second = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        var third = Call(3, "approval", "sandbox.run", """{"command":"true"}""");
+        var fourth = Call(4, "approval", "sandbox.run", """{"command":"echo"}""");
+        var fifth = Call(5, "approval", "sandbox.run", """{"command":"date"}""");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", runs, new RunPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            waiting,
+            new WaitingPage([first, second], "one"),
+            new WaitingPage([third, fourth], "two"));
+        Server.Answer("GET", $"{waiting}?after=one", new WaitingPage([third], null));
+        Server.Answer("GET", $"{waiting}?after=two", new WaitingPage([fifth], null));
+        using var screen = Screen();
+        await screen.Open();
+        await screen.ShowMoreWaiting();
+        screen.Waiting.Select(row => row.Id).Should().Equal(first.Id, second.Id, third.Id);
+
+        await screen.Refresh();
+
+        screen.Waiting.Select(row => row.Id).Should().Equal(third.Id, fourth.Id);
+        screen.CanShowMoreWaiting.Should().BeTrue("the refreshed first page has a new cursor");
+        await screen.ShowMoreWaiting();
+
+        Server.Addresses.Should().Contain($"GET {waiting}?after=two");
+        screen.Waiting.Select(row => row.Id).Should().Equal(third.Id, fourth.Id, fifth.Id);
+    }
+
+    [Fact]
+    public async Task A_waiting_list_that_drains_and_refills_keeps_paging()
+    {
+        var first = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
+        var second = Call(2, "approval", "sandbox.run", """{"command":"pwd"}""");
+        var third = Call(3, "approval", "sandbox.run", """{"command":"true"}""");
+        var fourth = Call(4, "approval", "sandbox.run", """{"command":"echo"}""");
+        var fifth = Call(5, "approval", "sandbox.run", """{"command":"date"}""");
+        var sixth = Call(6, "approval", "sandbox.run", """{"command":"whoami"}""");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", runs, new RunPage([], null));
+        Server.AnswerInTurn(
+            "GET",
+            waiting,
+            new WaitingPage([first, second], "one"),
+            new WaitingPage([], null),
+            new WaitingPage([fourth, fifth], "new"));
+        Server.Answer("GET", $"{waiting}?after=one", new WaitingPage([third], null));
+        Server.Answer("GET", $"{waiting}?after=new", new WaitingPage([sixth], null));
+        using var screen = Screen();
+        await screen.Open();
+        await screen.ShowMoreWaiting();
+        screen.Waiting.Select(row => row.Id).Should().Equal(first.Id, second.Id, third.Id);
+
+        await screen.Refresh();
+        screen.Waiting.Should().BeEmpty();
+
+        await screen.Refresh();
+        screen.Waiting.Select(row => row.Id).Should().Equal(fourth.Id, fifth.Id);
+        screen.CanShowMoreWaiting.Should().BeTrue("the refilled first page has a cursor");
+        await screen.ShowMoreWaiting();
+
+        Server.Addresses.Should().Contain($"GET {waiting}?after=new");
+        screen.Waiting.Select(row => row.Id).Should().Equal(fourth.Id, fifth.Id, sixth.Id);
+    }
+
+    [Fact]
+    public async Task An_old_refresh_does_not_release_a_new_one()
+    {
+        var run = Run(1, "completed", "message", "Run.");
+        SignedIn();
+        Server.Answer("GET", bots, (BotSummary[])[Bot()]);
+        Server.Answer("GET", waiting, new WaitingPage([], null));
+        Server.Answer("GET", runs, new RunPage([run], null));
+        Server.Answer("GET", $"{runs}?outcome=cancelled", new RunPage([], null));
+        using var screen = Screen();
+        await screen.Open();
+
+        var oldHold = Server.Hold("GET", runs, ignoreCancellation: true);
+        var oldRefresh = screen.Refresh();
+        await Eventually(() => Server.Addresses.Count(address => address == $"GET {runs}") == 2);
+
+        await screen.ChooseOutcome("cancelled");
+        var filtered = $"{runs}?outcome=cancelled";
+        var newHold = Server.Hold("GET", filtered, ignoreCancellation: true);
+        var newRefresh = screen.Refresh();
+        await Eventually(() => Server.Addresses.Count(address => address == $"GET {filtered}") == 2);
+
+        oldHold.TrySetResult();
+        await oldRefresh;
+        var third = screen.Refresh();
+
+        third.IsCompleted.Should().BeTrue("a refresh from the new generation is still in flight");
+        Server.Addresses.Count(address => address == $"GET {filtered}").Should().Be(2);
+
+        newHold.TrySetResult();
+        await newRefresh;
+    }
+
+    [Fact]
     public async Task Clear_selection_is_refused_while_a_confirmation_is_open_or_an_answer_is_sending()
     {
         var call = Call(1, "approval", "sandbox.run", """{"command":"ls"}""");
