@@ -56,7 +56,7 @@ Rules that hold for both:
 
 - **A run takes instructions only from the person it acts for.** A run uses its principal's authority, so in a shared thread another member's message never steers it: it is stored as `queue` whatever was asked, and is answered by a run that acts for its own author.
 - **A pending message always gets a run.** When a root run ends for any reason (completed, failed, cancelled), the transaction that ends it queues the next run for the oldest pending message, as that message's author. A steering message that arrived after the run's last step is answered this way. The ending run takes the thread lock, the same lock a post takes, so a message cannot slip between "the run ended" and "nothing was pending".
-- **A run that starts takes all of its person's pending messages**, in the order they were sent, and answers them together. Other members' messages wait for the run after it.
+- **A run that starts takes all of its person's pending messages**, in the order they were sent, and answers them together. Other members' messages wait for the run after it. Once a stop is requested, later messages wait for the next run. If the stopped run's triggering message is still pending, it gets its position and the remaining messages stay pending.
 - **A message a rule withheld is the exception.** It is marked `withheld`, gets its position when the run ends so people still read it where it was sent, and starts no run.
 - `message.delivered` in the run's log says a pending message has its position, so a client can move it from "waiting" into the conversation.
 - A steering message sent while the run waits for an approval stays pending until the approval is answered: the run has no step to take it at before then.
