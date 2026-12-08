@@ -478,7 +478,7 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
 
         // Make the original the oldest, then evict it while the log still holds the authenticated replay marker.
         await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.Where(row => row.DeliveryId == "started")
-            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.ReceivedAt, oldest), Token));
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.ReceivedAt, oldest.AddSeconds(-1)), Token));
         Time.Advance(TimeSpan.FromSeconds(1));
         (await owner.Put($"{path}/{routine.Id}/accepting-calls", new ScheduleAcceptingCallsBody(true)))
             .EnsureSuccessStatusCode();
