@@ -690,6 +690,12 @@ public sealed partial class RunExecutor(
 
         if (granted.Tool.SourceKind is ToolSourceKind.Builtin)
         {
+            if (granted.Tool.Name == ConversationReply.Name
+                && (loaded.Run.ParentRunId is not null || loaded.Run.Trigger is not RunTrigger.Message))
+            {
+                return null;
+            }
+
             if (granted.Tool.Name == DelegateTool.MessageBotName && loaded.Recipients.Count == 0)
             {
                 return null;
@@ -798,6 +804,25 @@ public sealed partial class RunExecutor(
 
     #region Running
 
+    private static async Task<(IReadOnlyList<Message> Placed, DateTimeOffset? CancelRequestedAt)> PlaceStartingMessages(
+        RunSession session, Run loaded, ChatThread thread)
+    {
+        if (loaded.ParentRunId is not null)
+        {
+            return ([], loaded.CancelRequestedAt);
+        }
+
+        return await session.Tenant.Transact(
+            async services =>
+            {
+                var run = await LockHeldRun(services.GetRequiredService<RunRepository>(), session);
+                var placed = await services.GetRequiredService<ThreadLine>()
+                    .PlaceMessagesOf(run, thread, CancellationToken.None);
+                return (placed, run.CancelRequestedAt);
+            },
+            CancellationToken.None);
+    }
+
     /// <summary>
     /// Runs the agent and ends the run. Returns the status it ended or waits with, or null when it was left for
     /// another execution. <paramref name="stopping"/> stops the agent; <paramref name="serverStopping"/> is the server
@@ -816,9 +841,8 @@ public sealed partial class RunExecutor(
         }
 
         var thread = loaded.Thread;
-        var placed = await session.Tenant.Transact(
-            services => services.GetRequiredService<ThreadLine>().PlaceMessagesOf(loaded.Run, thread, CancellationToken.None),
-            CancellationToken.None);
+        var (placed, cancelRequestedAt) = await PlaceStartingMessages(session, loaded.Run, thread);
+        loaded.Run.CancelRequestedAt = cancelRequestedAt;
         IReadOnlyDictionary<Guid, ToolCall>? recovered = null;
         await session.Writer.Write(
             async (services, produced) =>
@@ -1557,8 +1581,21 @@ public sealed partial class RunExecutor(
         QueuedRun? next = null;
         IReadOnlyList<RunEvent> swept = [];
         await session.Writer.Write(
-            async services => ended = await SetStatus(services, session, status, reason, error),
-            [.. closing, RunEventWriter.Event(session.RunId, EventTypeFor(status), changed)],
+            async (services, produced) =>
+            {
+                ended = await SetStatus(services, session, status, reason, error);
+                produced.AddRange(closing);
+
+                if (status is RunStatus.Completed && ended is { } over
+                    && await ApplyReplyQuote(services, session, over.Run, over.Thread) is { } quoted)
+                {
+                    produced.Add(RunEventWriter.Event(session.RunId, RunEventTypes.MessageCompleted,
+                        new MessageCompleted(quoted.ToResponse(runPrincipalUserId: session.Tenant.UserId))));
+                }
+
+                produced.Add(RunEventWriter.Event(session.RunId, EventTypeFor(status), changed));
+                return ended;
+            },
             async services =>
             {
                 if (ended is not { } over || status is RunStatus.Waiting)
@@ -1631,7 +1668,7 @@ public sealed partial class RunExecutor(
         RunError? error)
     {
         var runs = services.GetRequiredService<RunRepository>();
-        var run = await LockForEnding(runs, session);
+        var run = await LockHeldRun(runs, session);
         var now = time.GetUtcNow();
         run.Status = status;
         run.StatusReason = reason;
@@ -1675,6 +1712,51 @@ public sealed partial class RunExecutor(
         return (run, thread, handoff, outreach);
     }
 
+    private static async Task<Message?> ApplyReplyQuote(
+        IServiceProvider services, RunSession session, Run run, ChatThread thread)
+    {
+        var cancellationToken = CancellationToken.None;
+        if (session.Parent is not null || run.Trigger is not RunTrigger.Message)
+        {
+            return null;
+        }
+
+        var calls = services.GetRequiredService<ToolCallRepository>();
+        var choices = await calls.ListSuccessfulCalls(run.Id, ConversationReply.Name,
+            BuiltinTool.ModelName(ConversationReply.Name), cancellationToken);
+        var selected = choices.FirstOrDefault(call =>
+            call.Result is { } result && ConversationReply.SelectedMessage(result) is not null);
+
+        if (selected?.Result is not { } selection || ConversationReply.SelectedMessage(selection) is not { } id)
+        {
+            return null;
+        }
+
+        var messages = services.GetRequiredService<MessageRepository>();
+        var source = await messages.FindMessage(id, cancellationToken);
+        if (source is null || !ConversationQuotes.CanQuote(thread, source)
+            || source.Role is MessageRole.Assistant && source.RunId == run.Id)
+        {
+            return null;
+        }
+
+        var replies = await messages.ListRunReply(thread.Id, run.Id, cancellationToken);
+        var answer = replies.LastOrDefault(message =>
+            message.Role is MessageRole.Assistant && message.AuthorBotId == run.BotId
+            && message.DeletedAt is null && !message.Withheld && message.Position > source.Position
+            && message.Parts.OfType<TextPart>().Any(part => !string.IsNullOrWhiteSpace(part.Text)));
+
+        if (answer is null || await messages.GetMessageForUpdate(answer.Id, cancellationToken) is not { } stored)
+        {
+            return null;
+        }
+
+        var quote = await ConversationQuotes.Snapshot(thread, source, services.GetRequiredService<BotRepository>(),
+            services.GetRequiredService<AccountRepository>(), cancellationToken, session.Redactor.Redact);
+        stored.Parts = [quote, .. stored.Parts];
+        return stored;
+    }
+
     private static async Task FinishQuietRoutine(MessageRepository messages, Run run, ChatThread thread)
     {
         if (await messages.GetLastPlacedMessage(thread.Id, CancellationToken.None) is { } reply
@@ -1714,7 +1796,7 @@ public sealed partial class RunExecutor(
     /// The run row, locked, after checking this execution still holds the lease that covers it. A root holds its own;
     /// a child is covered by its root's, which is locked first, the order every writer of a tree takes its rows in.
     /// </summary>
-    private static async Task<Run> LockForEnding(RunRepository runs, RunSession session)
+    private static async Task<Run> LockHeldRun(RunRepository runs, RunSession session)
     {
         if (session.Parent is not null && !IsHeld(await runs.GetRunForUpdate(session.LeaseRunId, CancellationToken.None), session.Fence))
         {

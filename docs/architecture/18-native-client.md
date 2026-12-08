@@ -469,6 +469,22 @@ Unchanged from the clients this one replaces, because it compiles the same sourc
 - **On Android** a conversation file is saved by asking where it goes first (`DocumentDestination`, with a type taken from the file's name, since a stored type that disagrees with the name can make the picker add a second extension) and then streaming the download into the place chosen, so a person who cancels costs no download and nothing passes through the cache. The save can be cancelled. Only one save runs at a time, from the picker to the end of the clean-up (`SingleSave`), because the marker that recovers an interrupted save is one record: a second file card that asks meanwhile is told another file is being saved. The pressed button stays enabled while it works, so focus stays on it, and the card says why a save or share failed when the platform or the server gave a reason (`FileDeliveryException`: a fixed sentence, never a system error, which can name a path). If Android stops the app while its picker is open or while the file is being written, the document the picker made would stay empty or cut off, so the next start removes it and says so. A copy made for sharing is removed at sign-out and at every start of the app. A save shows no progress yet.
 - **On a desktop** a conversation or project file is saved through the system's save dialog (`DesktopFileDelivery`). Sharing puts a copy in a folder of the app's own and opens the folder: the file itself is never opened, because a bot can send a program.
 
+### Request time limits
+
+`DroverApi` gives requests 100 seconds by default. The app's HTTP clients have no separate time limit.
+Cancelling from a screen still cancels its request. For a stream or file download the limit ends when the response
+headers arrive, so the body can take longer. Sandbox requests use these limits.
+
+| Call | Limit |
+| --- | --- |
+| `RunBotSandboxCommand` | 5 minutes 30 seconds |
+| `GetBotSandboxScreen` with `wake: true` | 4 minutes |
+| `GetBotSandboxScreen` with `wake: false` | 100 seconds |
+| `SendBotSandboxInput` | 3 minutes |
+| `RebuildBotSandbox` | 4 minutes |
+| `ResumeBotSandbox`, `PauseBotSandbox`, `RestartBotSandbox`, `TurnOffBotSandbox` | 2 minutes |
+| `GetBotSandbox`, `GetBotSandboxOptions` | 100 seconds |
+
 ## How to add a screen
 
 Every screen of the retired web client has moved; the steps below were how, and are how a new screen is written. A screen is a view model, its tests, and a page.
@@ -793,7 +809,7 @@ keys of its two ends, and the view model hands that run to the control (`Message
 
 | What happens | What the window does |
 | --- | --- |
-| The list is opened | The last `Page` items (30) are on the page by default. Upcoming routines start at the beginning so the soonest runs show first. |
+| The list is opened | The last `Page` items (30) are on the page by default. Upcoming routines start and follow the beginning so the soonest runs stay first as pages arrive. |
 | Items arrive at the end | They are shown while the page ends with the newest; a page that left the end stays where it is |
 | The reader comes within one view of an end | `Step` more items (10) are shown on that side, before the reader gets there |
 | A link lands on an item | Near the page, the page grows to it. Far from it, the page moves to stand around it, so a landing costs the same anywhere in the list |
@@ -1223,4 +1239,4 @@ served as its Brotli copy.
 
 The conversation's job is to read messages and answer them. Reply is the first message-menu item for a placed message that is not streaming, pending or withheld. It uses the existing long press, right-click and Shift+F10 paths. Handed work has no menu, and editing hides Reply. Choosing it sets `ComposerViewModel.Quote` and focuses the field. The draft reuses `QuoteAbove` without the sent-bubble hook, with an author, two lines of excerpt and one Remove quote icon. Escape removes it from an empty field. A successful send clears it, a failed send retains it, and opening another conversation clears it.
 
-The sent quote uses the same surface and hook as card answers. Its button is named `Show {author}'s message: {excerpt}` and lands on the source through `MessageList.ShowMoment`. A missing source leaves the snapshot as plain text with `From an earlier version` or `Not in this conversation any more`. The reader's own quoted messages say `You` even after the source disappears. The message's accessible name begins `Replying to {author}: {excerpt}.` and includes its state note.
+Sent quotes from people and bots use the same surface and hook as card answers, aligned to the side of the reply. The button is named `Show {author}'s message: {excerpt}` or `Show your message: {excerpt}` and lands on the source through `MessageList.ShowMoment`. A missing source leaves the snapshot as plain text with `From an earlier version` or `Not in this conversation any more`. The reader's own quoted messages say `You` even after the source disappears. The message's accessible name begins `Replying to {author}: {excerpt}.` and includes its state note.

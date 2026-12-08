@@ -64,8 +64,8 @@ public sealed class ThreadLine(
     /// <summary>
     /// Gives the run's pending messages their place in the conversation: the one that started it and every other
     /// pending message of the same person, in the order they were sent. A run acts for one person, so it takes that
-    /// person's messages only; another member's wait for a run of their own. Does nothing once the run's own message
-    /// has a position.
+    /// person's messages only; another member's wait for a run of their own. Once cancellation is requested, only
+    /// the triggering message is placed. The caller locks the run so placement and cancellation take turns.
     /// </summary>
     public async Task<IReadOnlyList<Message>> PlaceMessagesOf(Run run, ChatThread thread, CancellationToken cancellationToken)
     {
@@ -76,7 +76,12 @@ public sealed class ThreadLine(
             return [];
         }
 
-        List<Message> taken = [.. pending.Where(message => message.AuthorUserId == run.PrincipalUserId)];
+        var stopping = run.CancelRequestedAt is not null || run.Status is RunStatus.Cancelled;
+        List<Message> taken =
+        [
+            .. pending.Where(message => message.AuthorUserId == run.PrincipalUserId
+                && (!stopping || message.Id == run.TriggerMessageId)),
+        ];
 
         foreach (var message in taken)
         {

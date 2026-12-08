@@ -6,7 +6,7 @@ public sealed partial class DroverApi
 
     public async Task<AppearanceSetting?> GetAppearance(CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync("api/account/appearance", cancellationToken);
+        using var response = await Get("api/account/appearance", cancellationToken);
         return await response.ReadValueUnless<AppearanceSetting>(HttpStatusCode.NotFound, cancellationToken);
     }
 

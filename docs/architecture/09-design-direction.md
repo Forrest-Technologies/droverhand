@@ -366,7 +366,7 @@ Its job: write a rule once for every bot in the space, lock the ones no bot may 
 
 ### 3c. Routines
 
-Its job: see what the bots in the space will do on their own and when, and get to the bot that does it. It opens from the account menu ("Routines", `/routines`), like Rules and Approvals. An owner or admin reads every routine, grouped by the day each runs next in the zone of the device, with the ones that are off in a closed section after them; a row opens the bot editor at its Routines section. A member reads only the routines that run as them, with a note saying so, and can turn one off there. Adding or changing a routine stays in the bot editor.
+Its job: see what the bots in the space will do on their own and when, and get to the bot that does it. It opens from the account menu ("Routines", `/routines`), like Rules and Approvals. An owner or admin reads every routine, grouped by the day each runs next in the zone of the device, with the ones that are off in a closed section after them. The screen shows routines as it reads successive pages. It shows a loading message while more pages arrive and waits for the last page before showing the total of the routines that are off. A failed page can be retried while earlier rows stay visible. A row opens the bot editor at its Routines section. A member reads only the routines that run as them, with a note saying so, and can turn one off there. Adding or changing a routine stays in the bot editor.
 
 In the routine form the time is two choices (hour and minute), and the time zone is a button showing the zone and its offset that opens a sheet with a search, the device's own zone first. A zone list that cannot be loaded gives a typed field and a sentence saying why.
 

@@ -1,6 +1,6 @@
 // Smoke-test the trimmed publish under the server's exact CSP, served at the root as Drover's server serves it. Build
 // Drover.Presentation.Tests first for its Playwright runtime, or name another copy of the same Playwright version in
-// DROVER_PLAYWRIGHT.
+// DROVER_PLAYWRIGHT. DROVER_BROWSER_FORMS_ONLY=1 runs just the form scenes at both widths in both themes.
 //
 // With DROVER_LIVE_ORIGIN set to a running Drover server, it instead captures each scene of the JSON file
 // DROVER_LIVE_SCENES against that server's real data, signed in as DROVER_LIVE_EMAIL / DROVER_LIVE_PASSWORD when given:
@@ -17,6 +17,7 @@ const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const published = path.resolve(process.argv[2] ?? 'artifacts/native/wwwroot');
 const pictures = path.resolve(process.argv[3] ?? 'artifacts/native-smoke');
 const webRoot = published;
+const formsOnly = process.env.DROVER_BROWSER_FORMS_ONLY === '1';
 const { chromium } = await import(process.env.DROVER_PLAYWRIGHT ?? path.join(repository, 'tests/Drover.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs'));
 if (process.env.DROVER_LIVE_ORIGIN) {
     await captureLive(process.env.DROVER_LIVE_ORIGIN, published);
@@ -659,7 +660,13 @@ const replySources = [
     { id: '0196f1a0-0000-7000-8000-000000000802', threadId: thread.id, position: 2, role: 'assistant',
         parts: [{ kind: 'text', text: 'Sample earlier answer' }], createdAt: thread.lastActivityAt },
 ];
-let replyMessages = structuredClone(replySources);
+const botReplyWithQuote = {
+    id: '0196f1a0-0000-7000-8000-000000000803', threadId: thread.id, position: 3, role: 'assistant',
+    parts: [{ kind: 'quote', quotedMessageId: replySources[0].id, author: person.displayName,
+        quotedAuthorUserId: person.userId, text: replySources[0].parts[0].text },
+    { kind: 'text', text: 'Sample bot reply with a quote' }], createdAt: thread.lastActivityAt,
+};
+let replyMessages = structuredClone([...replySources, botReplyWithQuote]);
 const pickerCall = cardFixture[0].parts[2].toolCallId;
 const quickReplyCall = cardFixture[0].parts[1].toolCallId;
 const formCall = cardFixture[0].parts[3].toolCallId;
@@ -671,6 +678,13 @@ formCard.fields.push(
     { name: 'remarks', label: 'Remarks', type: 'text', required: false },
 );
 formResult.result = JSON.stringify(formCard);
+const longForm = {
+    ...formCard,
+    title: 'A sample form with 20 fields',
+    fields: Array.from({ length: 20 }, (_, index) => ({
+        name: `field${index + 1}`, label: `Field ${index + 1}`, type: 'text', required: true,
+    })),
+};
 const pickerResult = cardFixture[1].parts.find(part => part.toolCallId === pickerCall);
 const pickerCard = JSON.parse(pickerResult.result);
 const firstPickerChoice = 'Sales';
@@ -719,6 +733,17 @@ const cardConversation = (id, result) => cardFixture.slice(0, 2).map(message => 
     parts: message.parts.filter(part => part.kind === 'text' || part.toolCallId === id)
         .map(part => result && part.kind === 'tool_result' ? { ...part, result } : part),
 }));
+const formValues = { day: '2026-12-12', people: '6', room: 'Outside' };
+const formResponse = {
+    ...cardFixture[2],
+    threadId: thread.id,
+    parts: [
+        { kind: 'text', text: 'Submitted the sample form' },
+        { kind: 'answer', answer: { toolCallId: formCall, values: formValues, otherFields: ['room'] } },
+    ],
+};
+const formScenes = ['form', 'form-long', 'form-closed', 'form-read-only', 'form-answered-by-someone-else', 'form-answered-elsewhere']
+    .map(state => `conversation-${state}`);
 const headerNames = {
     'conversation-header-short': 'Hammer',
     'conversation-header-long': 'Hammerhallsamplebots',
@@ -780,7 +805,7 @@ const screens = [
     ...Object.entries(headerNames).map(([scene, name]) => [scene, `/talk/${botId}`, name]),
     ['conversation-approval', `/talk/${botId}`, 'Sample bot'],
     ['conversation-picker', `/talk/${botId}`, 'Sample bot'],
-    ['conversation-form', `/talk/${botId}`, 'Sample bot'],
+    ...formScenes.map(name => [name, `/talk/${botId}`, 'Sample bot']),
     ...Object.keys(displayCalls).map(name => [name, `/talk/${botId}`, 'Sample bot']),
     ['conversation-picker-answered-elsewhere', `/talk/${botId}`, 'Sample bot'],
     ['conversation-quick-replies', `/talk/${botId}`, 'Sample bot'],
@@ -974,13 +999,14 @@ try {
                     && message.text().includes('500 (Internal Server Error)')) {
                     // The reaction save fails on purpose, so the rollback and its toast can be checked.
                     return;
-                } else if (current === 'conversation-picker-answered-elsewhere'
-                    && message.location().url === `${origin}/api/spaces/${spaceId}/threads/${thread.id}/messages`
-                    && message.text().includes('409 (Conflict)')) {
+                } else if (message.location().url === `${origin}/api/spaces/${spaceId}/threads/${thread.id}/messages`
+                    && ((['conversation-picker-answered-elsewhere', 'conversation-form-answered-elsewhere'].includes(current)
+                        && message.text().includes('409 (Conflict)'))
+                        || (current === 'conversation-form' && message.text().includes('500 (Internal Server Error)')))) {
                     return;
                 } else if ((current === 'routine-zones-failed' || current === 'routines-failed')
                     && message.text().includes('500 (Internal Server Error)')
-                    && /\/(time-zones|schedules(\/check|\/mine)?)$/.test(new URL(message.location().url).pathname)) {
+                    && /\/(time-zones|schedules(\/check|\/mine|\/page)?)$/.test(new URL(message.location().url).pathname)) {
                     // The zone list, the time check and the list of routines fail on purpose, so their failed states can be checked.
                     return;
                 } else { errors.push(`${message.location().url}: ${message.text()}`); }
@@ -988,7 +1014,10 @@ try {
             // The account already keeps the look this device runs, as a second device would find it.
             let accountAppearance = { themeId: 'front-office', mode: theme, accent: 'theme' };
             let current;
+            let releaseRoutinesPage;
+            const routinesPageReady = new Promise(resolve => { releaseRoutinesPage = resolve; });
             let cardAnsweredElsewhere = false;
+            let formRefusal;
             let reactionState = new Map();
             let reactionFailed = false;
             let outreachAnswers = [];
@@ -1539,7 +1568,7 @@ try {
                         return;
                     }
 
-                    if (current === 'conversation-picker-answered-elsewhere' && sent.answer) {
+                    if (sent.answer && ['conversation-picker-answered-elsewhere', 'conversation-form-answered-elsewhere'].includes(current)) {
                         cardAnsweredElsewhere = true;
                         await route.fulfill({
                             status: 409,
@@ -1548,6 +1577,15 @@ try {
                         return;
                     }
 
+                    if (current === 'conversation-form' && formRefusal && sent.answer) {
+                        await formRefusal;
+                        formRefusal = null;
+                        await route.fulfill({
+                            status: 500,
+                            json: { title: 'The connection was interrupted.', status: 500 },
+                        });
+                        return;
+                    }
                     const parts = sent.answer ? [
                         { kind: 'text', text: current === 'conversation-picker' ? lastPickerChoice
                             : current === 'conversation-form' ? 'Submitted the sample form' : 'Continue' },
@@ -1672,7 +1710,17 @@ try {
                     body = current === 'conversation-reply' ? replyMessages
                         : current === 'conversation-card-answer-quote' ? quoteFixture
                         : current === 'conversation-picker' ? cardConversation(pickerCall)
-                        : current === 'conversation-form' ? cardConversation(formCall)
+                        : current === 'conversation-form-long' ? cardConversation(formCall, JSON.stringify(longForm))
+                        : current === 'conversation-form-closed' ? [...cardConversation(formCall), {
+                            ...formResponse, parts: [{ kind: 'text', text: 'Use the usual meeting room.' }],
+                        }]
+                        : current === 'conversation-form-read-only' || current === 'conversation-form-answered-by-someone-else'
+                            ? [
+                                ...cardConversation(formCall).map(message => ({ ...message, runPrincipalUserId: botId })),
+                                ...(current === 'conversation-form-answered-by-someone-else' ? [formResponse] : []),
+                            ]
+                        : formScenes.includes(current)
+                            ? [...cardConversation(formCall), ...(cardAnsweredElsewhere ? [formResponse] : [])]
                         : Object.hasOwn(displayCalls, current)
                             ? cardConversation(displayCalls[current], current === 'conversation-unknown-card' ? unknownCard : null)
                         : current === 'conversation-picker-answered-elsewhere'
@@ -1734,14 +1782,27 @@ try {
                     }
                     body = timeZoneSample;
                 }
-                // Every routine of the space for an owner, the person's own for a member; each relative to now, so the days read true.
-                else if ((address === `/api/spaces/${spaceId}/schedules` || address === `/api/spaces/${spaceId}/schedules/mine`)
+                // A page of the space's routines for an owner, the person's own for a member.
+                else if ((address === `/api/spaces/${spaceId}/schedules/page` || address === `/api/spaces/${spaceId}/schedules/mine`)
                     && method === 'GET' && current?.startsWith('routines')) {
                     if (current === 'routines-failed') {
                         await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
                         return;
                     }
-                    body = current === 'routines-empty' ? [] : routinesSample;
+                    const after = new URL(route.request().url()).searchParams.get('after');
+                    if (address.endsWith('/mine')) {
+                        body = routinesSample;
+                    } else if (current === 'routines-empty') {
+                        body = { schedules: [], next: null };
+                    } else if (after === routinesSample.at(-1).id) {
+                        await routinesPageReady;
+                        body = {
+                            schedules: [sampleRoutine(5, '0 7 * * *', 'Sample weekly briefing, switched off.', false, null)],
+                            next: null,
+                        };
+                    } else {
+                        body = { schedules: routinesSample, next: routinesSample.at(-1).id };
+                    }
                 }
                 else if (address.endsWith('/schedules/check') && current === 'routine-zones-failed') {
                     await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
@@ -1916,23 +1977,26 @@ try {
                 else { await route.fulfill({ status: 404, body: '' }); return; }
                 await route.fulfill({ json: pagedMessages ? { messages: body, hasEarlier: false } : body });
             });
-            current = 'bot-editor-scroll-tools';
-            const visibleTools = page.getByRole('group', { name: 'Every tool in Built in for Sample bot', exact: true });
-            await checkBotSectionKeepsPosition(page, 'Tools', 'Tools, 1 allowed · 1 ask first', visibleTools);
-            await page.screenshot({ path: path.join(pictures, `bot-editor-tools-first-open-${width}-${theme}.png`) });
-            current = 'bot-editor-scroll-routines';
-            const routineResult = page.getByText('and finished quietly', { exact: false });
-            await checkBotSectionKeepsPosition(page, 'Routines', 'Routines, 1 routine', routineResult);
-            await page.screenshot({ path: path.join(pictures, `bot-editor-routines-first-open-${width}-${theme}.png`) });
-            progress(`bot editor disclosure position ${width} ${theme}`);
-            current = 'quiet-routine';
-            await checkQuietRoutine(page, width, theme);
-            await checkDailyReview(page, width, theme);
-            await checkRoutineFallback(page, width, theme, name => { current = name; });
-            progress(`quiet routine ${width} ${theme}`);
-            const activeScreens = [...screens, ...nativeProjectScreens];
+            if (!formsOnly) {
+                current = 'bot-editor-scroll-tools';
+                const visibleTools = page.getByRole('group', { name: 'Every tool in Built in for Sample bot', exact: true });
+                await checkBotSectionKeepsPosition(page, 'Tools', 'Tools, 1 allowed · 1 ask first', visibleTools);
+                await page.screenshot({ path: path.join(pictures, `bot-editor-tools-first-open-${width}-${theme}.png`) });
+                current = 'bot-editor-scroll-routines';
+                const routineResult = page.getByText('and finished quietly', { exact: false });
+                await checkBotSectionKeepsPosition(page, 'Routines', 'Routines, 1 routine', routineResult);
+                await page.screenshot({ path: path.join(pictures, `bot-editor-routines-first-open-${width}-${theme}.png`) });
+                progress(`bot editor disclosure position ${width} ${theme}`);
+                current = 'quiet-routine';
+                await checkQuietRoutine(page, width, theme);
+                await checkDailyReview(page, width, theme);
+                await checkRoutineFallback(page, width, theme, name => { current = name; });
+                progress(`quiet routine ${width} ${theme}`);
+            }
+            const activeScreens = formsOnly ? screens.filter(([name]) => formScenes.includes(name)) : [...screens, ...nativeProjectScreens];
             for (const [name, address, title, heading = title] of activeScreens) {
                 current = name;
+                cardAnsweredElsewhere = false;
                 savedModel = {};
                 const rulesBefore = rulesSeen.length;
                 const titleBefore = await page.title();
@@ -1951,7 +2015,7 @@ try {
                     reactionState = new Map();
                     reactionFailed = false;
                 }
-                if (name === 'conversation-reply') { replyMessages = structuredClone(replySources); }
+                if (name === 'conversation-reply') { replyMessages = structuredClone([...replySources, botReplyWithQuote]); }
                 if (name === 'conversation-approval') {
                     approvalDecisions = [];
                     approvalAnswerEvents = [];
@@ -1978,7 +2042,7 @@ try {
                     || Object.hasOwn(headerNames, name)
                     || name === 'conversation-picker' || name === 'conversation-quick-replies'
                     || name === 'conversation-reactions' || name === 'conversation-outreach' || name === 'conversation-card-answer-quote' || name === 'conversation-reply'
-                    || name === 'conversation-picker-answered-elsewhere' || name === 'conversation-approval' || name === 'conversation-form'
+                    || name === 'conversation-picker-answered-elsewhere' || name === 'conversation-approval' || formScenes.includes(name)
                     || Object.hasOwn(displayCalls, name)) {
                     // A fresh runtime, so the conversation reads from the start and meets the failed answer.
                     await page.goto(`${origin}${target}`);
@@ -2450,7 +2514,12 @@ try {
                         await page.getByRole('heading', { name: 'Today', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                         await page.getByRole('heading', { name: 'Tomorrow', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                         await waitForShown(page, 'Sample check for overdue invoices.');
-                        await waitForShown(page, 'Turned off');
+                        await waitForShown(page, 'Loading more routines.');
+                        assert.equal(await page.getByRole('button', { name: 'Load more routines', exact: true }).count(), 0);
+                        await page.getByRole('button', { name: 'Turned off', exact: true }).waitFor({ state: 'attached' });
+                        releaseRoutinesPage();
+                        await page.getByRole('button', { name: 'Turned off, 2 routines', exact: true }).waitFor({ state: 'attached' });
+                        await waitForShown(page, 'Sample check for overdue invoices.');
                         assert.equal(await page.getByRole('button', { name: 'Turn off', exact: true }).count(), 0, 'an owner changes routines in the bot editor');
                     } else if (name === 'routines-member') {
                         await waitForShown(page, 'These routines run as you. You can turn one off.');
@@ -2668,8 +2737,15 @@ try {
                 if (name === 'conversation-card-answer-quote') {
                     await checkCardAnswerQuote(page, width);
                 }
-                if (name === 'conversation-form') {
-                    await checkCardForm(page, width, theme);
+                if (formScenes.includes(name)) {
+                    try {
+                        await checkCardFormScene(page, name, width, theme, refusal => { formRefusal = refusal; });
+                    } catch (cause) {
+                        const diagnostic = path.join(pictures, `${name}-check-error-${width}-${theme}`);
+                        await page.screenshot({ path: `${diagnostic}.png` });
+                        await fs.writeFile(`${diagnostic}.txt`, await page.locator('body').ariaSnapshot());
+                        throw cause;
+                    }
                 }
                 if (Object.hasOwn(displayCalls, name)) {
                     await checkCardDisplay(page, name, width, theme);
@@ -2840,6 +2916,10 @@ try {
                     }
                     heldRoute = null;
                 }
+            }
+            if (formsOnly) {
+                await context.close();
+                continue;
             }
             current = 'conversation-search';
             await checkConversationSearch(page, width);
@@ -4484,14 +4564,18 @@ async function checkMessageReply(page, width, theme) {
         await remove.waitFor({ state: 'attached' });
         const words = `Sample reply ${index + 1}`;
         await focusWhenSettled(page, field, 'Message to Sample bot');
-        await field.pressSequentially(words);
+        await field.fill(words);
         assert.equal(await field.inputValue(), words);
         const posted = page.waitForRequest(request => request.method() === 'POST'
             && new URL(request.url()).pathname === `/api/spaces/${spaceId}/threads/${thread.id}/messages`);
         await page.getByRole('button', { name: 'Send', exact: true }).press('Enter');
-        assert.deepEqual((await posted).postDataJSON().quote, { threadId: thread.id, messageId: source.id });
+        const sent = (await posted).postDataJSON();
+        assert.equal(sent.text, words);
+        assert.deepEqual(sent.quote, { threadId: thread.id, messageId: source.id });
         await remove.waitFor({ state: 'detached' });
-        const quote = page.getByRole('button', { name: `Show ${author}'s message: ${source.parts[0].text}`, exact: true });
+        const sentReply = page.getByText(words, { exact: true }).locator('xpath=ancestor::*[@elementtype="ChatEntry"][1]');
+        const quoteName = author === 'You' ? 'your' : `${author}'s`;
+        const quote = sentReply.getByRole('button', { name: `Show ${quoteName} message: ${source.parts[0].text}`, exact: true });
         await quote.waitFor({ state: 'attached' });
         await page.screenshot({ path: path.join(pictures, `reply-sent-${index}-${width}-${theme}.png`) });
         await focusWhenSettled(page, quote, 'The sent reply quote');
@@ -4513,6 +4597,16 @@ async function checkMessageReply(page, width, theme) {
         await quote.waitFor({ state: 'attached', timeout: 15000 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
     }
+
+    const botReply = page.getByText(botReplyWithQuote.parts[1].text, { exact: true })
+        .locator('xpath=ancestor::*[@elementtype="ChatEntry"][1]');
+    const botQuote = botReply.getByRole('button', { name: "Show your message: Sample earlier question", exact: true });
+    const botSource = page.getByRole('group', { name: 'You said', exact: true })
+        .filter({ hasText: replySources[0].parts[0].text });
+    await focusWhenSettled(page, botQuote, 'The quote above the bot reply');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(id => document.activeElement?.id === id, await botSource.getAttribute('id'));
+    await page.screenshot({ path: path.join(pictures, `bot-quoted-reply-${width}-${theme}.png`) });
 }
 
 async function checkCardAnswerQuote(page, width) {
@@ -4563,60 +4657,124 @@ async function checkCardAnswerQuote(page, width) {
         'Card-answer quotes must not make the conversation scroll sideways.');
 }
 
-async function checkCardForm(page, width, theme) {
+async function checkCardFormScene(page, name, width, theme, holdRefusal) {
     const field = name => page.getByRole('textbox', { name, exact: true });
     const send = page.getByRole('button', { name: 'Send answer', exact: true });
-    const day = field('Day');
-    await send.press('Enter');
-    await waitForShown(page, 'Day is needed.');
-    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Day');
+    const room = page.getByRole('combobox', { name: 'Room', exact: true });
+    const capture = state => page.screenshot({ path: path.join(pictures, `card-form-${state}-${width}-${theme}.png`) });
+    const postedAnswer = async action => {
+        const posted = page.waitForRequest(request => request.method() === 'POST'
+            && new URL(request.url()).pathname === `/api/spaces/${spaceId}/threads/${thread.id}/messages`);
+        await action();
+        const answer = (await posted).postDataJSON().answer;
+        assert.equal(answer.toolCallId, formCall);
+        return answer;
+    };
 
-    async function enter(field, text) {
-        await focusWhenSettled(page, field, await field.getAttribute('aria-label'));
-        await page.keyboard.type(text);
-        const inputDeadline = Date.now() + 5000;
-        while (await field.inputValue() !== text) {
-            assert(Date.now() < inputDeadline, `${await field.getAttribute('aria-label')} did not retain "${text}".`);
-            await page.waitForTimeout(50);
+    if (name === 'conversation-form-long') {
+        const values = {};
+        for (const spec of longForm.fields) {
+            const box = field(spec.label);
+            await box.waitFor({ state: 'attached' });
+            await focusWhenSettled(page, box, spec.label);
+            await fillInto(page, box, spec.label);
+            values[spec.name] = spec.label;
+            const bounds = await box.boundingBox();
+            assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, `${spec.label} fits at ${width}px.`);
         }
+        await capture('20-fields');
+        const answer = await postedAnswer(() => page.keyboard.press('Enter'));
+        assert.deepEqual(answer.values, values);
+        await waitForShown(page, 'You sent this form.');
+        await waitForShown(page, 'Field 20: Field 20');
+        return;
     }
 
-    await enter(day, '2026-12-12');
-    const people = field('People');
-    await enter(people, '9');
-    await waitForShown(page, 'People is between 2 and 8.');
-    await people.press('Backspace');
-    await enter(people, '6');
+    if (name === 'conversation-form-read-only' || name === 'conversation-form-closed') {
+        const closed = name === 'conversation-form-closed';
+        await waitForShown(page, closed ? 'Closed. The conversation went on.' : 'Only the person who received this card can answer this.');
+        await send.waitFor({ state: 'hidden' });
+        await capture(closed ? 'closed' : 'read-only');
+        return;
+    }
 
+    if (name === 'conversation-form-answered-by-someone-else') {
+        await waitForShown(page, 'The person who received this card sent this form.');
+        await waitForShown(page, 'Room: Outside');
+        await send.waitFor({ state: 'hidden' });
+        await capture('answered-by-someone-else');
+        return;
+    }
+
+    const day = field('Day');
+    const people = field('People');
+    const remarks = field('Remarks (optional)');
     const other = field('Your answer');
+    await waitForShown(page, 'Waiting for you');
+    for (const control of [day, people, room, remarks, send]) {
+        const bounds = await boxOf(page, control);
+        assert(bounds.x >= 0 && bounds.x + bounds.width <= width + 1, `A form control extends past the ${width}px viewport.`);
+    }
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        'The form must not scroll the conversation sideways.');
+
+    if (name === 'conversation-form') {
+        await capture('waiting');
+        await send.press('Enter');
+        await waitForShown(page, 'Day is needed.');
+        await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Day');
+        await fillInto(page, day, '2026-02-31');
+        await waitForShown(page, 'Day is a date such as 2026-12-31.');
+        await fillInto(page, people, '9');
+        await waitForShown(page, 'People is between 2 and 8.');
+        await capture('invalid');
+    }
+
+    await fillInto(page, day, formValues.day);
+    await fillInto(page, people, formValues.people);
     await other.waitFor({ state: 'hidden' });
-    const room = page.getByRole('combobox', { name: 'Room', exact: true });
     await room.press('Enter');
     const chooseOther = page.getByRole('option', { name: 'Something else', exact: true });
-    await chooseOther.waitFor({ state: 'attached' });
+    await chooseOther.waitFor({ state: 'attached', timeout: 10000 });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.keyboard.press('End');
     await chooseOther.press('Enter');
     await room.and(page.getByRole('combobox', { expanded: false })).waitFor({ state: 'attached' });
     await other.waitFor({ state: 'visible' });
-    await enter(other, 'Outside');
-    await page.waitForFunction(() => document.activeElement?.value === 'Outside');
-    await page.screenshot({ path: path.join(pictures, `card-form-alternative-${width}-${theme}.png`) });
+    await fillInto(page, other, formValues.room);
+    if (name === 'conversation-form') {
+        await capture('alternative');
+        let releaseRefusal;
+        holdRefusal(new Promise(resolve => { releaseRefusal = resolve; }));
+        try {
+            const answer = await postedAnswer(() => send.press('Enter'));
+            assert.deepEqual(answer.values, formValues);
+            await waitForShown(page, 'Sending your answer.');
+            await capture('sending');
+        } finally {
+            releaseRefusal();
+        }
+        await waitForShown(page,
+            'DroverHand could not send your answer. The server could not answer. Try again. If it keeps happening, check the server log.');
+        assert.equal(await other.inputValue(), formValues.room, 'The form keeps the draft after a failed send.');
+        await capture('failed');
+    }
 
-    const posted = page.waitForRequest(request => request.method() === 'POST'
-        && new URL(request.url()).pathname === `/api/spaces/${spaceId}/threads/${thread.id}/messages`);
-    const remarks = field('Remarks (optional)');
-    await remarks.focus();
-    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Remarks (optional)');
-    await focusSettled(page);
-    await page.keyboard.press('Enter');
-    const answer = (await posted).postDataJSON().answer;
-    assert.equal(answer.toolCallId, formCall);
-    assert.deepEqual(answer.values, { day: '2026-12-12', people: '6', room: 'Outside' });
+    const retry = page.getByRole('button', { name: 'Try again', exact: true });
+    if (name !== 'conversation-form') {
+        await focusWhenSettled(page, remarks, 'Remarks (optional)');
+    }
+    const answer = await postedAnswer(() => name === 'conversation-form' ? retry.press('Enter') : page.keyboard.press('Enter'));
+    assert.deepEqual(answer.values, formValues);
     assert.deepEqual(answer.otherFields, ['room']);
     await waitForShown(page, 'You sent this form.');
     await waitForShown(page, 'Room: Outside');
-    await page.screenshot({ path: path.join(pictures, `card-form-answered-${width}-${theme}.png`) });
+    if (name === 'conversation-form-answered-elsewhere') {
+        await waitForShown(page, 'Answered on another device.');
+        await capture('answered-elsewhere');
+    } else {
+        await capture('answered');
+    }
 }
 
 async function checkCardDisplay(page, name, width, theme) {

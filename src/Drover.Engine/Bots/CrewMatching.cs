@@ -130,14 +130,16 @@ public static class CrewMatching
 
     /// <summary>
     /// Resolves requested tool names or capability group names against the space's catalog. Returns a plain-worded
-    /// problem naming closest available tools if any requested entry is unknown or ambiguous.
+    /// problem naming closest available tools if any requested entry is unknown or ambiguous. When
+    /// <paramref name="includeMatchesOnError"/> is set, returns the valid matches alongside the first problem.
     /// </summary>
     public static CrewToolsResolution ResolveTools(
         IReadOnlyList<string> requested,
         IReadOnlyList<Tool> allTools,
         IReadOnlyDictionary<Guid, ToolConnection> connectionsById,
         IReadOnlyDictionary<Guid, string> mcpModelNames,
-        IReadOnlySet<Guid> grantableToolIds)
+        IReadOnlySet<Guid> grantableToolIds,
+        bool includeMatchesOnError = false)
     {
         List<Tool> available =
         [
@@ -149,6 +151,7 @@ public static class CrewMatching
 
         List<Tool> resolved = [];
         HashSet<Guid> seen = [];
+        var firstProblem = (string?)null;
 
         foreach (var raw in requested)
         {
@@ -163,7 +166,13 @@ public static class CrewMatching
 
             if (problem is not null)
             {
-                return new([], problem);
+                if (!includeMatchesOnError)
+                {
+                    return new([], problem);
+                }
+
+                firstProblem ??= problem;
+                continue;
             }
 
             foreach (var tool in matched)
@@ -175,7 +184,7 @@ public static class CrewMatching
             }
         }
 
-        return new(resolved, null);
+        return new(resolved, firstProblem);
     }
 
     #endregion

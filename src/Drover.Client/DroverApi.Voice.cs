@@ -63,7 +63,7 @@ public sealed partial class DroverApi
             request.Headers.Add(AntiforgeryHeader, token);
         }
 
-        using var response = await http.SendAsync(request, cancellationToken);
+        using var response = await Send(request, cancellationToken);
         return (await Read<TranscriptResponse>(response, cancellationToken)).Text;
     }
 
@@ -88,7 +88,7 @@ public sealed partial class DroverApi
             request.Headers.Add(AntiforgeryHeader, token);
         }
 
-        var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var response = await Send(request, cancellationToken, HttpCompletionOption.ResponseHeadersRead);
 
         try
         {
@@ -136,7 +136,7 @@ public sealed partial class DroverApi
     {
         var path = $"{Space(spaceId)}/threads/{threadId}/call";
 
-        using (var asked = await http.GetAsync(path, cancellationToken))
+        using (var asked = await Get(path, cancellationToken))
         {
             if (asked.StatusCode is not HttpStatusCode.UpgradeRequired)
             {

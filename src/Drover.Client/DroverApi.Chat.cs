@@ -204,7 +204,7 @@ public sealed partial class DroverApi
         string format,
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync(
+        using var response = await Get(
             $"{Space(spaceId)}/threads/{threadId}/export?format={Uri.EscapeDataString(format)}",
             cancellationToken);
         await response.ThrowIfRefused(cancellationToken);
@@ -403,7 +403,8 @@ public sealed partial class DroverApi
         Action<Exception>? dropped = null,
         Action? connected = null,
         CancellationToken cancellationToken = default) =>
-        new RunEventReader(http, $"{Space(spaceId)}/runs/{runId}", runId, presence, dropped, connected).Read(afterSeq, cancellationToken);
+        new RunEventReader(http, $"{Space(spaceId)}/runs/{runId}", runId, presence, dropped, connected, timeProvider)
+            .Read(afterSeq, cancellationToken);
 
     /// <summary>
     /// Signals for the signed-in person in one space: a thread changed, a run finished, an approval is waiting.
@@ -411,7 +412,8 @@ public sealed partial class DroverApi
     /// until cancelled.
     /// </summary>
     public IAsyncEnumerable<UserSignal> WatchSignals(Guid spaceId, Action<Exception>? dropped = null, CancellationToken cancellationToken = default) =>
-        new SignalReader(http, $"{Space(spaceId)}/stream", presence, dropped).Read(cancellationToken);
+        new SignalReader(http, $"{Space(spaceId)}/stream", presence, dropped, timeProvider)
+            .Read(cancellationToken);
 
     #endregion
 }

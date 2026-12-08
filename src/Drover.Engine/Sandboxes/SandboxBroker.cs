@@ -513,54 +513,59 @@ public sealed class SandboxBroker(
         var arguments = ComputerTools.ReadSecret(call.Arguments);
         var caller = SandboxCaller.Of(call);
         var lease = await AcquireScreen(caller, create: true, cancellationToken) ?? throw MadeSandboxMissing();
-        string windowId;
-        string title;
-        string? origin;
-
-        await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+        var details = await Using<IReadOnlyList<ToolApprovalDetail>>(caller, lease, async () =>
         {
-            windowId = (await ReadOnScreen(
-                lease,
-                DesktopCommands.ActiveWindow(),
-                "read the active window",
-                cancellationToken)).Trim();
-            title = ClipWindowTitle(await ReadOnScreen(
-                lease,
-                DesktopCommands.ActiveWindowTitle(),
-                "read the active window title",
-                cancellationToken));
-            origin = ReadOrigin(await ReadOnScreen(
-                lease,
-                DesktopCommands.BrowserOrigin(),
-                "read the browser address",
-                cancellationToken));
-        }
+            string windowId;
+            string title;
+            string? origin;
 
-        if (windowId.Length is 0 or > 40 || !windowId.All(char.IsDigit))
-        {
-            throw new BuiltinToolException("The active window could not be identified, so this request was not shown.");
-        }
+            await using (await HoldCommands(caller, lease.SandboxId, cancellationToken))
+            {
+                windowId = (await ReadOnScreen(
+                    lease,
+                    DesktopCommands.ActiveWindow(),
+                    "read the active window",
+                    cancellationToken)).Trim();
+                title = ClipWindowTitle(await ReadOnScreen(
+                    lease,
+                    DesktopCommands.ActiveWindowTitle(),
+                    "read the active window title",
+                    cancellationToken));
+                origin = ReadOrigin(await ReadOnScreen(
+                    lease,
+                    DesktopCommands.BrowserOrigin(),
+                    "read the browser address",
+                    cancellationToken));
+            }
 
-        await caller.Tenant.Transact(
-            services => services.GetRequiredService<ToolCallRepository>().SetSecretWindow(
-                call.ToolCallId,
-                lease.SandboxId,
-                windowId,
-                title,
-                origin,
-                cancellationToken),
-            cancellationToken);
-        await Finish(caller, lease, readsSandbox: true, cancellationToken);
+            if (windowId.Length is 0 or > 40 || !windowId.All(char.IsDigit))
+            {
+                throw new BuiltinToolException("The active window could not be identified, so this request was not shown.");
+            }
 
-        List<ToolApprovalDetail> details =
-        [
-            new(ToolApprovalRequested.SecretWindowTitleDetail, title),
-        ];
-        if (origin is not null)
-        {
-            details.Add(new ToolApprovalDetail(ToolApprovalRequested.SecretOriginDetail, origin));
-        }
+            await caller.Tenant.Transact(
+                services => services.GetRequiredService<ToolCallRepository>().SetSecretWindow(
+                    call.ToolCallId,
+                    lease.SandboxId,
+                    windowId,
+                    title,
+                    origin,
+                    cancellationToken),
+                cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
 
+            List<ToolApprovalDetail> windowDetails =
+            [
+                new(ToolApprovalRequested.SecretWindowTitleDetail, title),
+            ];
+            if (origin is not null)
+            {
+                windowDetails.Add(new ToolApprovalDetail(ToolApprovalRequested.SecretOriginDetail, origin));
+            }
+
+            return windowDetails;
+        });
+        await TaintIfRead(caller, readsSandbox: true, lease);
         return details;
     }
 
@@ -571,17 +576,19 @@ public sealed class SandboxBroker(
     {
         var lease = await AcquireScreen(caller, create: false, cancellationToken, sandboxId)
             ?? throw new BuiltinToolException(MovedSentence);
-        byte[] png;
-
-        await using (await HoldCommands(caller, sandboxId, cancellationToken))
+        return await Using(caller, lease, async () =>
         {
-            png = await Capture(lease, cancellationToken);
-        }
+            byte[] png;
+            await using (await HoldCommands(caller, sandboxId, cancellationToken))
+            {
+                png = await Capture(lease, cancellationToken);
+            }
 
-        var (width, height) = DesktopCommands.ReadPngSize(png)
-            ?? throw new BuiltinToolException("The screenshot did not come out as a PNG image.");
-        await Finish(caller, lease, readsSandbox: false, cancellationToken);
-        return new SandboxScreenshot(png, width, height, lease.NewSandbox);
+            var (width, height) = DesktopCommands.ReadPngSize(png)
+                ?? throw new BuiltinToolException("The screenshot did not come out as a PNG image.");
+            cancellationToken.ThrowIfCancellationRequested();
+            return new SandboxScreenshot(png, width, height, lease.NewSandbox);
+        });
     }
 
     /// <summary>Takes the picture on the screen of the leased sandbox and reads it, removing the file after.</summary>
@@ -664,9 +671,8 @@ public sealed class SandboxBroker(
     /// sandbox is made ready before the command lock is taken, so the network lock never stacks on the command lock's
     /// place in the space's bound. Preparation that can resume first passes the power fence. <paramref name="around"/> then
     /// runs under that physical sandbox's gate: it is handed the lease of that row (never another sandbox), the action
-    /// runs with the use recorded, and the buttons are let go of on the exact sandbox acquired. The admission checks
-    /// inside <paramref name="around"/> still decide whether anything is sent; a refused action may already have woken
-    /// the sandbox, which the provider pauses again once its idle time runs out.
+    /// runs, and the buttons are let go of on the exact sandbox acquired. The admission checks inside
+    /// <paramref name="around"/> still decide whether anything is sent. The lease is released after that work unwinds.
     /// </summary>
     internal async Task<bool?> Act(
         SandboxCaller caller,
@@ -698,10 +704,11 @@ public sealed class SandboxBroker(
         CancellationToken cancellationToken)
     {
         var sandboxId = lease.SandboxId;
-        LeaseHeld?.Invoke();
-
-        await using (await HoldCommands(caller, sandboxId, cancellationToken))
+        var gate = default(SandboxCommandGate?);
+        try
         {
+            LeaseHeld?.Invoke();
+            gate = await HoldCommands(caller, sandboxId, cancellationToken);
             await around(new ScreenUse(
                 sandboxId,
                 () => Task.FromResult(lease.Handle.ProviderSandboxId),
@@ -709,9 +716,16 @@ public sealed class SandboxBroker(
                 {
                     await AuthorizeLiveWrite(caller, cancellationToken);
                     await RunOnScreen(lease, action, doing, cancellationToken, retry: true);
-                    await Finish(caller, lease, readsSandbox: false, cancellationToken, holdsCommandLock: true);
+                    cancellationToken.ThrowIfCancellationRequested();
                 },
                 (buttons, _) => LetGo(lease, buttons)));
+        }
+        finally
+        {
+            await using (gate)
+            {
+                await Release(caller, lease, holdsCommandLock: gate is not null);
+            }
         }
 
         return lease.NewSandbox;
@@ -737,61 +751,76 @@ public sealed class SandboxBroker(
             return "This secret request's sandbox is no longer here, so nothing was typed.";
         }
 
-        string? note = null;
-        try
+        return await Using(caller, lease, async () =>
         {
-            await using (await HoldCommands(caller, sandboxId, cancellationToken))
+            string? note = null;
+            var finished = false;
+            try
             {
-                if (await authorize() is { } refusal)
+                await using (await HoldCommands(caller, sandboxId, cancellationToken))
                 {
-                    note = refusal;
-                }
-                else
-                {
-                    await RunOnScreen(
-                        lease,
-                        DesktopCommands.Click(arguments.X, arguments.Y, MouseButton.Left, twice: false),
-                        "click the chosen point",
-                        cancellationToken);
-                    var active = (await ReadOnScreen(
-                        lease,
-                        DesktopCommands.ActiveWindow(),
-                        "check the active window",
-                        cancellationToken)).Trim();
-
-                    if (!string.Equals(active, windowId, StringComparison.Ordinal))
+                    if (await authorize() is { } refusal)
                     {
-                        note = "The window changed at that point, so nothing was typed.";
+                        note = refusal;
                     }
                     else
                     {
                         await RunOnScreen(
                             lease,
-                            DesktopCommands.TypePassword(value),
-                            "type the value",
+                            DesktopCommands.Click(arguments.X, arguments.Y, MouseButton.Left, twice: false),
+                            "click the chosen point",
                             cancellationToken);
-                        if (arguments.Submit)
+                        var active = (await ReadOnScreen(
+                            lease,
+                            DesktopCommands.ActiveWindow(),
+                            "check the active window",
+                            cancellationToken)).Trim();
+
+                        if (!string.Equals(active, windowId, StringComparison.Ordinal))
+                        {
+                            note = "The window changed at that point, so nothing was typed.";
+                        }
+                        else
                         {
                             await RunOnScreen(
                                 lease,
-                                DesktopCommands.Key(["enter"]),
-                                "press Enter",
+                                DesktopCommands.TypePassword(value),
+                                "type the value",
                                 cancellationToken);
+                            if (arguments.Submit)
+                            {
+                                await RunOnScreen(
+                                    lease,
+                                    DesktopCommands.Key(["enter"]),
+                                    "press Enter",
+                                    cancellationToken);
+                            }
                         }
                     }
                 }
-            }
-        }
-        finally
-        {
-            if (holds is { } held)
-            {
-                await held.ReleaseAll(caller.Tenant.SpaceId, sandboxId, cancellationToken);
-            }
-        }
 
-        await Finish(caller, lease, readsSandbox: false, cancellationToken);
-        return note;
+                finished = true;
+            }
+            finally
+            {
+                if (holds is { } held)
+                {
+                    try
+                    {
+                        await held.ReleaseAll(caller.Tenant.SpaceId, sandboxId, cancellationToken);
+                    }
+                    catch (Exception failure) when (!finished)
+                    {
+                        logger.LogWarning(
+                            "Held buttons on sandbox {SandboxId} could not be released after secret input: {Failure}",
+                            sandboxId, failure.GetType().Name);
+                    }
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return note;
+        });
     }
 
     /// <summary>
@@ -994,8 +1023,22 @@ public sealed class SandboxBroker(
             return null;
         }
 
-        await EnsureDisplay(lease, cancellationToken);
+        await EnsureLeasedDisplay(caller, lease, cancellationToken);
         return lease;
+    }
+
+    private async Task EnsureLeasedDisplay(
+        SandboxCaller caller, SandboxLease lease, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await EnsureDisplay(lease, cancellationToken);
+        }
+        catch (Exception)
+        {
+            await Release(caller, lease);
+            throw;
+        }
     }
 
     private async Task<SandboxLease> FindRunningScreen(SandboxCaller caller, CancellationToken cancellationToken)
@@ -1033,6 +1076,12 @@ public sealed class SandboxBroker(
 
         if (await RunQuietly(lease, DesktopCommands.StartDisplay(), cancellationToken, retry: true) is not 0 and var exitCode)
         {
+            if (exitCode is DesktopCommands.MissingDesktopSoftware)
+            {
+                throw new BuiltinToolException(
+                    "This sandbox lacks screen software. Rebuild it to add a screen. Rebuilding removes its files.");
+            }
+
             // 3: the display never answered. 4: no desktop session came up. -1: the start ran out of time.
             logger.LogWarning("The screen of sandbox {SandboxId} did not start: its start script ended with {ExitCode}", lease.SandboxId, exitCode);
             throw new BuiltinToolException(
@@ -1696,7 +1745,7 @@ public sealed class SandboxBroker(
         {
             if (screen)
             {
-                await EnsureDisplay(ready, cancellationToken);
+                await EnsureLeasedDisplay(caller, ready, cancellationToken);
             }
 
             return await work(ready);
@@ -1889,6 +1938,7 @@ public sealed class SandboxBroker(
         DateTimeOffset resumedAt,
         CancellationToken cancellationToken)
     {
+        NetworkFor(target.Owner);
         var keptUntil = resumedAt + keepFor;
         var before = await KeepRowUntil(caller, target.Row.Id, keptUntil, cancellationToken);
 
@@ -2201,6 +2251,13 @@ public sealed class SandboxBroker(
         await tenant.Transact(
             async services =>
             {
+                await services.GetRequiredService<BotService>().LockSpaceAndTree(CancellationToken.None);
+                var bots = services.GetRequiredService<BotRepository>();
+                var owner = await bots.FindBot(bot.Id, CancellationToken.None);
+                var stillOwns = owner is { Status: not BotStatus.Removed }
+                    && SandboxGroups.StillOwns(owner.Id, owner.SandboxPolicy,
+                        await bots.ListSandboxPath(owner.Id, CancellationToken.None));
+
                 var fresh = await services.GetRequiredService<SandboxRepository>()
                     .GetSandboxForUpdate(targetRowId, CancellationToken.None)
                     ?? throw new BuiltinToolException("The sandbox was removed while it was being made.");
@@ -2220,11 +2277,15 @@ public sealed class SandboxBroker(
                 fresh.ProviderSandboxId = created.ProviderSandboxId;
                 fresh.ExpiresAt = keptFrom + keepFor;
 
-                // A row taken out of use while the provider made the sandbox (its bot stopped owning it, was removed,
-                // or changed its screen) stays out of use: it keeps the provider's id and token so the sweep can pause
-                // and destroy what was made, and this use carries on in it as any use already under way does. One the
-                // sweep cleared as a creation left behind is retired again, due now, for the same reason.
-                if (fresh.State is SandboxState.Creating)
+                // A policy save can miss a first row inserted while the save is still in progress.
+                // Keep the provider's id and token on retired rows so the sweep can pause and destroy them.
+                if (fresh.State is SandboxState.Creating && !stillOwns)
+                {
+                    fresh.State = SandboxState.Retiring;
+                    fresh.RetireAfter = time.GetUtcNow()
+                        + services.GetRequiredService<PolicyService>().SandboxRetention();
+                }
+                else if (fresh.State is SandboxState.Creating)
                 {
                     fresh.State = SandboxState.Running;
                 }
@@ -2540,18 +2601,16 @@ public sealed class SandboxBroker(
 
     /// <summary>
     /// Records a use that succeeded and, for text read from a sandbox that can reach the network, that the run read it.
-    /// See <see cref="Release(SandboxCaller, SandboxLease, bool)"/> and <see cref="TaintIfRead"/>. A caller that was cancelled
-    /// before this point records nothing and gets the cancellation, so a person's action that was stopped is let go of.
+    /// A caller cancelled before this point gets the cancellation before recording the successful use.
     /// </summary>
     private async Task Finish(
         SandboxCaller caller,
         SandboxLease lease,
         bool readsSandbox,
-        CancellationToken cancellationToken,
-        bool holdsCommandLock = false)
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await Release(caller, lease, holdsCommandLock);
+        await Release(caller, lease);
         await TaintIfRead(caller, readsSandbox, lease);
     }
 

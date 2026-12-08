@@ -150,6 +150,65 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_first_sandbox_inserted_during_a_subtree_save_is_retired_paused_and_destroyed()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        var saveReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        provider.BeforeCreate = async (_, _) =>
+            (await world.CountOpenTransactions()).Should().Be(1, "only the policy save has an open transaction");
+        provider.BeforePause = async (_, _) => (await world.CountOpenTransactions()).Should().Be(0);
+
+        var saving = SetPolicy(world, world.BotId, SandboxPolicy.Subtree, beforeCommit: () =>
+        {
+            saveReady.SetResult();
+            return allowCommit.Task.WaitAsync(TimeSpan.FromMinutes(1), RunWorld.Token);
+        });
+        await saveReady.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        var creating = broker.WriteFile(Call(world, child), null, "/w/own.txt", "made", RunWorld.Token);
+
+        try
+        {
+            await world.WaitForALockWait();
+            provider.Only().State.Should().Be(ProviderSandboxState.Running);
+            creating.IsCompleted.Should().BeFalse("finalizing creation must wait for the policy save");
+            (await ReadSandbox(world, child)).State.Should().Be(SandboxState.Creating);
+        }
+        finally
+        {
+            allowCommit.SetResult();
+            await Task.WhenAll(saving, creating);
+        }
+
+        (await saving).Problem.Should().BeNull();
+        (await Retired(world, "bot.updated", world.BotId)).Should().BeEmpty("the save missed the new row");
+        var made = await ReadSandbox(world, child);
+        var paused = await Sweep(world, provider, TimeSpan.Zero);
+        var stateAfterPause = provider.Only().State;
+        var beforeDue = await Sweep(world, provider, retention - TimeSpan.FromMinutes(1));
+        var destroyed = await Sweep(world, provider, retention + TimeSpan.FromMinutes(1));
+
+        made.State.Should().Be(SandboxState.Retiring);
+        made.ProviderSandboxId.Should().Be(provider.Only().Id);
+        made.AccessSecretId.Should().NotBeNull();
+        paused.Should().Be(1);
+        stateAfterPause.Should().Be(ProviderSandboxState.Paused);
+        provider.Pauses.Should().ContainSingle().Which.ProviderSandboxId.Should().Be(made.ProviderSandboxId);
+        beforeDue.Should().Be(0);
+        destroyed.Should().Be(1);
+        provider.Destroys.Should().ContainSingle().Which.ProviderSandboxId.Should().Be(made.ProviderSandboxId);
+        provider.Only().State.Should().Be(ProviderSandboxState.Gone);
+        var after = await ReadSandbox(world, child);
+        after.State.Should().Be(SandboxState.Destroyed);
+        after.AccessSecretId.Should().BeNull();
+    }
+
+    [Fact]
     public async Task A_subtree_owner_set_to_private_keeps_its_sandbox()
     {
         var provider = new FakeSandboxProvider();
@@ -564,7 +623,8 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
         });
 
     /// <summary>Saves the bot with a new sandbox policy, and the screen when given, through the engine's own service, as the editor does.</summary>
-    private static Task<BotChange> SetPolicy(RunWorld world, Guid botId, SandboxPolicy policy, bool? desktop = null) =>
+    private static Task<BotChange> SetPolicy(
+        RunWorld world, Guid botId, SandboxPolicy policy, bool? desktop = null, Func<Task>? beforeCommit = null) =>
         world.Transact(async services =>
         {
             var bot = (await services.GetRequiredService<BotRepository>().FindBot(botId, RunWorld.Token))!;
@@ -583,7 +643,15 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
                 [],
                 bot.BuildLimits,
                 bot.RunLimits);
-            return await services.GetRequiredService<BotService>().Update(botId, edit, AuditActor.Person(world.UserId), RunWorld.Token);
+            var saved = await services.GetRequiredService<BotService>()
+                .Update(botId, edit, AuditActor.Person(world.UserId), RunWorld.Token);
+
+            if (beforeCommit is not null)
+            {
+                await beforeCommit();
+            }
+
+            return saved;
         });
 
     /// <summary>The bots an audit row of this action on this bot names as having had their sandbox retired.</summary>

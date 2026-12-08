@@ -38,9 +38,12 @@ public static class DesktopCommands
     /// new one from starting, so the lock and socket are removed when no display is running. Exit code 3:
     /// the display never answered. Exit code 4: no session came up at all.
     /// </summary>
-    private const string StartDisplayScript =
-        """
+    private static readonly string startDisplayScript =
+        $$"""
         export DISPLAY=:0
+        for desktop_tool in Xvfb startxfce4 xdotool scrot xdpyinfo setsid pgrep; do
+          command -v "$desktop_tool" >/dev/null 2>&1 || exit {{MissingDesktopSoftware}}
+        done
         if ! xdpyinfo -display :0 >/dev/null 2>&1; then
           pgrep -x Xvfb >/dev/null || rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
           setsid -f Xvfb :0 -ac -screen 0 1024x768x24 -retro -dpi 96 -nolisten tcp -nolisten unix </dev/null >/dev/null 2>&1
@@ -68,6 +71,8 @@ public static class DesktopCommands
     #endregion
 
     #region Properties
+
+    internal const int MissingDesktopSoftware = 5;
 
     public const int ScreenWidth = 1024;
 
@@ -97,7 +102,7 @@ public static class DesktopCommands
 
     /// <summary>Starts the display and the desktop session when either is not running. Exit code 0 means both run.</summary>
     public static CommandRequest StartDisplay() =>
-        CommandRequest.Shell(StartDisplayScript) with { Environment = Environment, Timeout = TimeSpan.FromSeconds(90) };
+        CommandRequest.Shell(startDisplayScript) with { Environment = Environment, Timeout = TimeSpan.FromSeconds(90) };
 
     /// <summary>Opens a desktop terminal whose process can outlive the launch request.</summary>
     public static CommandRequest OpenTerminal() => CommandRequest.Shell(

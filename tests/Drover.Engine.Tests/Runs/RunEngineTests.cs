@@ -427,6 +427,60 @@ public sealed class RunEngineTests(PostgresServer postgres)
         script.Requests.Should().ContainSingle("the stopped run never asked the model anything");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stopping_a_run_started_from_the_queue_leaves_the_next_message_its_own_run(bool claimed)
+    {
+        var script = new ScriptedModel([new TextOutput("Here are the cards.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        var idle = world.IdleHost();
+        var threadId = await world.NewThread();
+        var first = await world.Post(threadId, "first run", idle);
+        var waiting = await world.PostRaw(threadId, "hold this run", idle, steer: false);
+        waiting.Message!.Position.Should().BeNull();
+        (await world.Cancel(first, idle)).Run!.Status.Should().Be(RunStatus.Cancelled);
+        var stopped = (await world.ReadRuns(threadId)).Single(run => run.Id != first);
+        stopped.TriggerMessageId.Should().Be(waiting.Message.Id);
+
+        MessagePost sent;
+        if (claimed)
+        {
+            var lease = (await idle.Services.GetRequiredService<RunScopes>().WithoutTenant(
+                services => services.GetRequiredService<RunRepository>().Claim(idle.WorkerId, 1, RunWorld.Token),
+                RunWorld.Token)).Single();
+            lease.RunId.Should().Be(stopped.Id);
+            (await world.Cancel(stopped.Id, idle)).Run!.Status.Should().Be(RunStatus.Running);
+            sent = await world.PostRaw(threadId, "Show the sample cards.", idle, steer: true);
+            await idle.Services.GetRequiredService<RunExecutor>().Execute(lease, idle.WorkerId, RunWorld.Token);
+        }
+        else
+        {
+            sent = await world.PostRaw(threadId, "Show the sample cards.", idle, steer: true);
+            (await world.Cancel(stopped.Id, idle)).Run!.Status.Should().Be(RunStatus.Cancelled);
+        }
+
+        sent.Run!.Id.Should().Be(stopped.Id);
+        (await world.ReadRun(stopped.Id)).Status.Should().Be(RunStatus.Cancelled);
+        (await world.ReadEvents(stopped.Id)).Should().ContainSingle(stored => stored.Type == RunEventTypes.RunCancelled);
+        script.Requests.Should().BeEmpty();
+        var next = (await world.ReadRuns(threadId)).Should().ContainSingle(run => run.Status == RunStatus.Queued)
+            .Which;
+        next.TriggerMessageId.Should().Be(sent.Message!.Id);
+        if (claimed)
+        {
+            sent.Message.Steers.Should().BeFalse("the stop was already requested when the message was sent");
+        }
+
+        world.StartHost();
+
+        (await world.WaitForStatus(next.Id, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        RunWorld.Summaries(await world.ReadMessages(threadId))
+            .Should().Equal("user: first run", "user: hold this run", "user: Show the sample cards.",
+                "assistant: Here are the cards.");
+        script.Requests.Should().ContainSingle();
+    }
+
     #endregion
 
     #region One Run Per Thread
@@ -536,7 +590,7 @@ public sealed class RunEngineTests(PostgresServer postgres)
         var automationTools = AutomationTools.AllowedByDefault.Concat(AutomationTools.AskedByDefault)
             .Select(BuiltinTool.ModelName);
         world.Model.ToolsOffered[0].Should().BeEquivalentTo(
-            ["test_lookup", "time_now", "conversation_show", "crew_list", "crew_add", "crew_change", "crew_remove",
+            ["test_lookup", "time_now", "conversation_show", "conversation_reply_to", "crew_list", "crew_add", "crew_change", "crew_remove",
                 "plan_read", "plan_update", .. automationTools],
             "only the granted tools are sent to the model: the read-only test tool, and the tools a new bot at the top starts with");
         tools.Count("test.write").Should().Be(0, "a tool the model was never given does not run when the model names it anyway");

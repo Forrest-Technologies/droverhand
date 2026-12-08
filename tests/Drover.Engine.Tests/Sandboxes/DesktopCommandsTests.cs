@@ -71,6 +71,19 @@ public sealed class DesktopCommandsTests
     }
 
     [Fact]
+    public void The_display_checks_for_all_screen_tools_before_starting()
+    {
+        var script = DesktopCommands.StartDisplay().Arguments[^1];
+
+        script.Should().Contain("""
+            for desktop_tool in Xvfb startxfce4 xdotool scrot xdpyinfo setsid pgrep; do
+              command -v "$desktop_tool" >/dev/null 2>&1 || exit 5
+            done
+            if ! xdpyinfo -display :0
+            """);
+    }
+
+    [Fact]
     public void A_session_that_has_been_up_a_while_is_not_waited_for_or_refused_while_a_part_of_it_restarts()
     {
         var script = DesktopCommands.StartDisplay().Arguments[^1];

@@ -57,16 +57,21 @@ public sealed class BotScheduleRepository(DroverDbContext db)
             .ToListAsync(cancellationToken);
 
     /// <summary>
-    /// Every schedule in the transaction's space, leaving out those of removed bots: the ones that are on first, then by
-    /// the next time each is due, soonest first, with those that have no next time last, then by id. PostgreSQL puts
-    /// an unknown time after every known one when sorting up.
+    /// All routines of live bots, ordered by enabled status, next run, and id, with unknown times last in each status.
     /// </summary>
     public Task<List<BotSchedule>> ListSchedulesOfLiveBots(CancellationToken cancellationToken) =>
-        db.BotSchedules.AsNoTracking()
-            .Where(schedule => db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed))
+        SchedulesOfLiveBots()
             .OrderByDescending(schedule => schedule.Enabled)
             .ThenBy(schedule => schedule.NextRunAt)
             .ThenBy(schedule => schedule.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>A page ordered by immutable id, so an edit or run cannot move its cursor.</summary>
+    public Task<List<BotSchedule>> ListSchedulePage(Guid? after, int limit, CancellationToken cancellationToken) =>
+        SchedulesOfLiveBots()
+            .Where(schedule => after == null || schedule.Id.CompareTo(after.Value) > 0)
+            .OrderBy(schedule => schedule.Id)
+            .Take(limit)
             .ToListAsync(cancellationToken);
 
     /// <summary>The schedule, tracked, when it runs as <paramref name="ownerUserId"/> and its bot is not removed.</summary>
@@ -205,6 +210,10 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     #endregion
 
     #region Private Methods
+
+    private IQueryable<BotSchedule> SchedulesOfLiveBots() =>
+        db.BotSchedules.AsNoTracking()
+            .Where(schedule => db.Bots.Any(bot => bot.Id == schedule.BotId && bot.Status != BotStatus.Removed));
 
     private IQueryable<BotSchedule> OwnedBy(IQueryable<BotSchedule> schedules, Guid ownerUserId) =>
         schedules.Where(schedule => schedule.OwnerUserId == ownerUserId

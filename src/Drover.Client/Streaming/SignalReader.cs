@@ -7,7 +7,12 @@ namespace Drover.Client.Streaming;
 /// <see cref="StreamPresence"/> says the app is off screen it holds no connection, so the server sees nobody watching
 /// and wakes the person's devices instead; it connects again, and says so, the moment the app is back.
 /// </summary>
-public sealed class SignalReader(HttpClient http, string path, StreamPresence? presence = null, Action<Exception>? dropped = null)
+public sealed class SignalReader(
+    HttpClient http,
+    string path,
+    StreamPresence? presence = null,
+    Action<Exception>? dropped = null,
+    TimeProvider? timeProvider = null)
 {
     #region Private Fields
 
@@ -20,7 +25,7 @@ public sealed class SignalReader(HttpClient http, string path, StreamPresence? p
     public async IAsyncEnumerable<UserSignal> Read([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var backoff = new Backoff();
-        var connection = new SseConnection(http, path, presence, dropped);
+        var connection = new SseConnection(http, path, presence, dropped, timeProvider: timeProvider);
 
         while (true)
         {

@@ -545,10 +545,17 @@ public sealed partial class BotSandboxViewModel(
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
             logger.LogInformation(exception, "A command in the sandbox was refused");
-            entry.Problem = Failures.Sentence(exception, "Check that the server is running.");
+            entry.Problem = Failures.IsTimeout(exception)
+                ? "DroverHand's server did not answer in time, so this command was stopped."
+                : Failures.Sentence(exception, "Check that the server is running.");
         }
 
         Running = false;
+        if (!stop.IsCancellationRequested)
+        {
+            Changed();
+        }
+
         await RefreshStatus(stop);
     }
 

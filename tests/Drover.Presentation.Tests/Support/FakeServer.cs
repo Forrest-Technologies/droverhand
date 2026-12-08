@@ -16,7 +16,8 @@ public sealed class FakeServer : HttpMessageHandler
 
     private readonly Dictionary<string, Func<HttpResponseMessage>> answers = [];
 
-    private readonly Dictionary<string, TaskCompletionSource> holds = [];
+    private readonly Dictionary<string, (TaskCompletionSource Gate, TaskCompletionSource<CancellationToken>? Arrived)>
+        holds = [];
 
     private readonly HashSet<string> uncancellable = [];
 
@@ -88,11 +89,16 @@ public sealed class FakeServer : HttpMessageHandler
     /// Holds every request to the address until the test completes what this returns, so a screen can be seen while it
     /// waits for the server. A held request ends at once when its caller cancels it, unless
     /// <paramref name="ignoreCancellation"/> says the answer is already on its way and cannot be called back.
+    /// If given, <paramref name="arrived"/> receives the cancellation token when the first request reaches the hold.
     /// </summary>
-    public TaskCompletionSource Hold(string method, string path, bool ignoreCancellation = false)
+    public TaskCompletionSource Hold(
+        string method,
+        string path,
+        bool ignoreCancellation = false,
+        TaskCompletionSource<CancellationToken>? arrived = null)
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        holds[$"{method} {path}"] = gate;
+        holds[$"{method} {path}"] = (gate, arrived);
 
         if (ignoreCancellation)
         {
@@ -157,7 +163,7 @@ public sealed class FakeServer : HttpMessageHandler
     /// A client whose every request lands here. It comes from the client factory, as every client in Drover
     /// does, with this fake as the one handler behind it.
     /// </summary>
-    public DroverApi CreateApi(StreamPresence? presence = null)
+    public DroverApi CreateApi(StreamPresence? presence = null, TimeProvider? timeProvider = null)
     {
         clients ??= new ServiceCollection()
             .AddHttpClient(ClientName)
@@ -166,7 +172,12 @@ public sealed class FakeServer : HttpMessageHandler
             .BuildServiceProvider();
         var client = clients.GetRequiredService<IHttpClientFactory>().CreateClient(ClientName);
         client.BaseAddress = new("https://drover.test/");
-        return new(client, presence);
+        if (timeProvider is not null)
+        {
+            client.Timeout = Timeout.InfiniteTimeSpan;
+        }
+
+        return new(client, presence, timeProvider);
     }
 
     #endregion
@@ -195,13 +206,16 @@ public sealed class FakeServer : HttpMessageHandler
             throw new HttpRequestException("The server cannot be reached.");
         }
 
-        var asked = $"{request.Method.Method} {request.RequestUri.AbsolutePath}";
+        var exact = $"{request.Method.Method} {request.RequestUri.PathAndQuery}";
+        var asked = answers.ContainsKey(exact) || holds.ContainsKey(exact)
+            ? exact : $"{request.Method.Method} {request.RequestUri.AbsolutePath}";
         var paged = !answers.ContainsKey(asked) && asked.EndsWith(PageSuffix, StringComparison.Ordinal);
         var held = paged ? asked[..^"/page".Length] : asked;
 
-        if (holds.TryGetValue(held, out var gate))
+        if (holds.TryGetValue(held, out var hold))
         {
-            await (uncancellable.Contains(held) ? gate.Task : gate.Task.WaitAsync(cancellationToken));
+            hold.Arrived?.TrySetResult(cancellationToken);
+            await (uncancellable.Contains(held) ? hold.Gate.Task : hold.Gate.Task.WaitAsync(cancellationToken));
         }
 
         if (!answers.TryGetValue(held, out var answer))

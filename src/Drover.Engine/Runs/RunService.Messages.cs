@@ -312,20 +312,9 @@ public sealed partial class RunService
         var source = quote.ThreadId == thread.Id
             ? await messages.FindMessage(quote.MessageId, cancellationToken)
             : null;
-        if (source is not { Position: not null, ShelvedAt: null, DeletedAt: null, Withheld: false }
-            || source.ThreadId != thread.Id
-            || source.Role is not (MessageRole.User or MessageRole.Assistant))
-        {
-            return null;
-        }
-
-        var author = source.Role is MessageRole.Assistant
-            ? (await bots.FindBot(thread.BotId, cancellationToken))?.Name ?? "Bot"
-            : source.AuthorUserId is { } userId
-                ? await accounts.FindDisplayName(userId, cancellationToken) ?? "Unknown person"
-                : "Unknown person";
-        return new(source.Id, author, QuoteExcerpt.Of(source.ToResponse()),
-            source.Role is MessageRole.User ? source.AuthorUserId : null);
+        return source is not null && ConversationQuotes.CanQuote(thread, source)
+            ? await ConversationQuotes.Snapshot(thread, source, bots, accounts, cancellationToken)
+            : null;
     }
 
     /// <summary>The text parts become one, where the first stood; every other part stays.</summary>

@@ -204,7 +204,7 @@ public sealed partial class RunService(
 
             if (await runs.FindActiveRun(threadId, cancellationToken) is { } active)
             {
-                message.Steers = steer && active.PrincipalUserId == userId;
+                message.Steers = steer && active.PrincipalUserId == userId && active.CancelRequestedAt is null;
                 messages.AddPending(thread, message);
                 run = active;
             }
