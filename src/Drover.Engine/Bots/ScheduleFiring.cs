@@ -318,13 +318,23 @@ public sealed class ScheduleFiring(
             ReceivedAt = now,
             BodyBytes = body.Bytes,
         };
-        var result = await DecideDelivery(schedule, delivery, signature, auth, secret, body, limits, now, cancellationToken);
-        await schedules.RecordAndTrimDelivery(delivery, cancellationToken);
+        var (result, insert) = await DecideDelivery(
+            schedule, delivery, signature, auth, secret, body, limits, now, cancellationToken);
+        if (insert)
+        {
+            schedules.AddDelivery(delivery);
+            if (delivery.Outcome is RoutineDeliveryOutcome.Refused or RoutineDeliveryOutcome.Capped
+                or RoutineDeliveryOutcome.RateLimited)
+            {
+                await schedules.TrimLogDeliveries(delivery.SpaceId, delivery.ScheduleId, cancellationToken);
+            }
+        }
+
         return result;
     }
 
 
-    private async Task<CallResult> DecideDelivery(
+    private async Task<(CallResult Result, bool Insert)> DecideDelivery(
         BotSchedule schedule, RoutineDelivery delivery, CallSignatureResult? signature, RoutineCallAuth? auth,
         string secret, CallBody body, CallLimits limits, DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -336,16 +346,17 @@ public sealed class ScheduleFiring(
             Refuse(schedule, new CallRefusal(null, TurnOff: false), now);
             delivery.Outcome = RoutineDeliveryOutcome.Refused;
             delivery.Reason = "This routine has stopped accepting calls.";
-            return new(false);
+            return (new(false), true);
         }
 
         if (auth is not null && deliveryId is not null
-            && await schedules.HasDelivery(schedule.SpaceId, schedule.Id, deliveryId, signedBodyHash, cancellationToken))
+            && await schedules.FindKeyDelivery(
+                schedule.SpaceId, schedule.Id, deliveryId, signedBodyHash, cancellationToken) is { } key)
         {
+            key.RepeatCount += 1;
+            key.LastRepeatedAt = now;
             schedule.CallsRepeatedToday += 1;
-            delivery.Outcome = RoutineDeliveryOutcome.Repeated;
-            delivery.SignedBodyHash = signedBodyHash;
-            return new(true);
+            return (new(true), false);
         }
 
         if (auth is not null && !EventFilter.Matches(CallSettings.Read<RoutineEventFilter>(schedule.EventFilterJson),
@@ -354,7 +365,7 @@ public sealed class ScheduleFiring(
             schedule.CallsFilteredToday += 1;
             delivery.SignedBodyHash = signedBodyHash;
             delivery.Outcome = RoutineDeliveryOutcome.Filtered;
-            return new(true);
+            return (new(true), true);
         }
 
         if (await Judge(schedule, body, limits, cancellationToken) is { } refusal)
@@ -369,22 +380,21 @@ public sealed class ScheduleFiring(
                 ScheduleOutcome.BotPaused => "The bot is paused.",
                 _ => "The routine could not accept the call.",
             };
-            return new(false);
+            return (new(false), true);
         }
 
-        delivery.SignedBodyHash = signedBodyHash;
         if (JudgeRate(schedule, limits, now) is { } rateRefusal)
         {
             Refuse(schedule, rateRefusal, now);
             delivery.Outcome = RoutineDeliveryOutcome.RateLimited;
-            return new(false);
+            return (new(false), true);
         }
 
         var cap = limits.DailyCap(schedule.MaxCallsPerDay);
         if (cap < int.MaxValue && schedule.CallsStartedToday >= cap)
         {
             delivery.Outcome = RoutineDeliveryOutcome.Capped;
-            return new(true);
+            return (new(true), true);
         }
 
         var text = RedactCallValues(body.Text, schedule.CallKey!, secret);
@@ -394,18 +404,19 @@ public sealed class ScheduleFiring(
 
             {text}
             """;
+        delivery.SignedBodyHash = signedBodyHash;
         var result = await StartCall(schedule, material, now, cancellationToken);
         if (!result.Accepted)
         {
             delivery.SignedBodyHash = null;
             delivery.Outcome = RoutineDeliveryOutcome.Refused;
             delivery.Reason = "An earlier call is still waiting.";
-            return result;
+            return (result, true);
         }
 
         delivery.Outcome = RoutineDeliveryOutcome.Started;
         delivery.RunId = result.Fire?.Queued?.Run.Id;
-        return result;
+        return (result, true);
     }
 
 

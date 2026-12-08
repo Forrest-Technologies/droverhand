@@ -911,6 +911,10 @@ partial class _20261208130000_RoutineTriggerControls
                     .HasColumnType("character varying(128)")
                     .HasColumnName("event_kind");
 
+                b.Property<DateTimeOffset?>("LastRepeatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("last_repeated_at");
+
                 b.Property<string>("Outcome")
                     .IsRequired()
                     .HasMaxLength(32)
@@ -926,6 +930,10 @@ partial class _20261208130000_RoutineTriggerControls
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("received_at")
                     .HasDefaultValueSql("now()");
+
+                b.Property<int>("RepeatCount")
+                    .HasColumnType("integer")
+                    .HasColumnName("repeat_count");
 
                 b.Property<Guid?>("RunId")
                     .HasColumnType("uuid")
@@ -950,19 +958,19 @@ partial class _20261208130000_RoutineTriggerControls
                 b.HasIndex("SpaceId", "ScheduleId", "DeliveryId")
                     .IsUnique()
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_delivery_id")
-                    .HasFilter("delivery_id IS NOT NULL AND outcome NOT IN ('repeated', 'refused')");
+                    .HasFilter("delivery_id IS NOT NULL AND outcome IN ('started', 'filtered')");
 
                 b.HasIndex("SpaceId", "ScheduleId", "SignedBodyHash")
                     .IsUnique()
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_signed_body_hash")
-                    .HasFilter("signed_body_hash IS NOT NULL AND outcome <> 'repeated'");
+                    .HasFilter("signed_body_hash IS NOT NULL AND outcome IN ('started', 'filtered')");
 
                 b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt", "Id")
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_received_at_id");
 
                 b.ToTable("routine_deliveries", t =>
                     {
-                        t.HasCheckConstraint("ck_routine_deliveries_outcome", "outcome IN ('started', 'filtered', 'rate_limited', 'capped', 'repeated', 'refused')");
+                        t.HasCheckConstraint("ck_routine_deliveries_outcome", "outcome IN ('started', 'filtered', 'rate_limited', 'capped', 'refused')");
                     });
             });
 

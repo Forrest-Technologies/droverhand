@@ -137,9 +137,11 @@ public sealed class BotScheduleRepository(DroverDbContext db)
             && schedule.Trigger == ScheduleTrigger.Call, cancellationToken);
 
     public async Task<List<RoutineDelivery>> ListDeliveries(
-        Guid scheduleId, DateTimeOffset? before, Guid? beforeId, int count, CancellationToken cancellationToken)
+        Guid scheduleId, DateTimeOffset? before, Guid? beforeId, int count, DateTimeOffset notBefore,
+        CancellationToken cancellationToken)
     {
-        var deliveries = db.RoutineDeliveries.AsNoTracking().Where(delivery => delivery.ScheduleId == scheduleId);
+        var deliveries = db.RoutineDeliveries.AsNoTracking().Where(delivery => delivery.ScheduleId == scheduleId
+            && delivery.ReceivedAt >= notBefore);
         if (before is { } at && beforeId is { } id)
         {
             deliveries = deliveries.Where(delivery => delivery.ReceivedAt < at
@@ -154,30 +156,45 @@ public sealed class BotScheduleRepository(DroverDbContext db)
         db.RoutineDeliveries.Where(delivery => delivery.SpaceId == spaceId && delivery.ScheduleId == scheduleId
             && delivery.ReceivedAt < before).ExecuteDeleteAsync(cancellationToken);
 
-    public Task<bool> HasDelivery(
-        Guid spaceId,
-        Guid scheduleId,
-        string deliveryId,
-        string? signedBodyHash,
-        CancellationToken cancellationToken) =>
-        db.RoutineDeliveries.AnyAsync(
-            delivery => delivery.SpaceId == spaceId
-                && delivery.ScheduleId == scheduleId
-                && delivery.Outcome != RoutineDeliveryOutcome.Refused
-                && ((delivery.DeliveryId == deliveryId
-                        && (delivery.Outcome != RoutineDeliveryOutcome.Repeated || signedBodyHash == null))
-                    || (signedBodyHash != null && delivery.SignedBodyHash == signedBodyHash)),
-            cancellationToken);
-
-    public async Task RecordAndTrimDelivery(RoutineDelivery delivery, CancellationToken cancellationToken)
+    /// <summary>The replay key for this delivery, tracked so a repeat can update it. Log rows are not keys.</summary>
+    public async Task<RoutineDelivery?> FindKeyDelivery(
+        Guid spaceId, Guid scheduleId, string deliveryId, string? signedBodyHash, CancellationToken cancellationToken)
     {
-        db.RoutineDeliveries.Add(delivery);
-        await db.SaveChangesAsync(cancellationToken);
+        if (signedBodyHash is not null)
+        {
+            var byHash = await RoutineDeliveryKeys.BySignedBody(db.RoutineDeliveries, spaceId, scheduleId, signedBodyHash)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (byHash is not null)
+            {
+                return byHash;
+            }
+        }
 
-        var rows = db.RoutineDeliveries.Where(row => row.SpaceId == delivery.SpaceId && row.ScheduleId == delivery.ScheduleId);
-        var excess = rows.OrderByDescending(row => row.ReceivedAt).ThenByDescending(row => row.Id)
-            .Skip(RoutineDelivery.MaxRowsPerRoutine).Select(row => row.Id);
-        await rows.Where(row => excess.Contains(row.Id)).ExecuteDeleteAsync(cancellationToken);
+        return await RoutineDeliveryKeys.ByDeliveryId(db.RoutineDeliveries, spaceId, scheduleId, deliveryId)
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public void AddDelivery(RoutineDelivery delivery) => db.RoutineDeliveries.Add(delivery);
+
+    /// <summary>
+    /// When the log is already full, drops the oldest log rows so one more fits. Does nothing while there is room,
+    /// and never deletes a replay key. The new row is saved with the caller's commit.
+    /// </summary>
+    public async Task TrimLogDeliveries(Guid spaceId, Guid scheduleId, CancellationToken cancellationToken)
+    {
+        var logs = db.RoutineDeliveries.Where(row => row.SpaceId == spaceId && row.ScheduleId == scheduleId
+            && (row.Outcome == RoutineDeliveryOutcome.Refused
+                || row.Outcome == RoutineDeliveryOutcome.Capped
+                || row.Outcome == RoutineDeliveryOutcome.RateLimited));
+        var count = await logs.CountAsync(cancellationToken);
+        var overflow = count - (RoutineDelivery.MaxLogRows - 1);
+        if (overflow <= 0)
+        {
+            return;
+        }
+
+        var oldest = logs.OrderBy(row => row.ReceivedAt).ThenBy(row => row.Id).Take(overflow).Select(row => row.Id);
+        await db.RoutineDeliveries.Where(row => oldest.Contains(row.Id)).ExecuteDeleteAsync(cancellationToken);
     }
 
     public void Add(BotSchedule schedule) => db.BotSchedules.Add(schedule);

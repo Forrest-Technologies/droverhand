@@ -39,6 +39,31 @@ public sealed class RoutineDeliveryTests(PostgresFixture postgres, IsolationFixt
     }
 
     [Fact]
+    public async Task A_key_lookup_uses_the_partial_delivery_index()
+    {
+        await using var scratch = await postgres.CreateScratchDatabase();
+        await using var provider = scratch.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var scheduleId = await SaveSchedule(provider, world.SpaceA, world.UserA1);
+        await SaveDelivery(provider, world.SpaceA, world.UserA1, scheduleId, "delivery-one", new string('a', 64));
+
+        await using var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        var indexes = session.Db.Model.FindEntityType(typeof(RoutineDelivery))!.GetIndexes();
+        indexes.Single(index => index.GetDatabaseName() == "ix_routine_deliveries_space_id_schedule_id_delivery_id")
+            .GetFilter().Should().Be($"delivery_id IS NOT NULL AND {RoutineDelivery.KeyOutcomes}");
+        indexes.Single(index => index.GetDatabaseName() == "ix_routine_deliveries_space_id_schedule_id_signed_body_hash")
+            .GetFilter().Should().Be($"signed_body_hash IS NOT NULL AND {RoutineDelivery.KeyOutcomes}");
+
+        var query = RoutineDeliveryKeys.ByDeliveryId(
+            session.Db.RoutineDeliveries, world.SpaceA, scheduleId, "delivery-one");
+        (await query.SingleAsync(TestContext.Current.CancellationToken)).DeliveryId.Should().Be("delivery-one");
+        var sql = query.ToQueryString();
+        sql.Should().Contain("delivery_id IS NOT NULL").And.Contain("'started'").And.Contain("'filtered'");
+        (await Explain(session.Db, WithLiteralParameters(sql)))
+            .Should().Contain("ix_routine_deliveries_space_id_schedule_id_delivery_id");
+    }
+
+    [Fact]
     public async Task Downgrade_keeps_stopped_routines_disabled_and_preserves_capped_replay_keys()
     {
         await using var scratch = await postgres.CreateScratchDatabase();
@@ -58,7 +83,7 @@ public sealed class RoutineDeliveryTests(PostgresFixture postgres, IsolationFixt
             schedule.AcceptingCalls = false;
             session.Db.RoutineDeliveries.AddRange([
                 new RoutineDelivery { ScheduleId = scheduleId, DeliveryId = "capped", Outcome = RoutineDeliveryOutcome.Capped },
-                new RoutineDelivery { ScheduleId = scheduleId, DeliveryId = "capped", Outcome = RoutineDeliveryOutcome.Repeated },
+                new RoutineDelivery { ScheduleId = scheduleId, DeliveryId = "capped", Outcome = RoutineDeliveryOutcome.Capped },
                 new RoutineDelivery { ScheduleId = scheduleId, Outcome = RoutineDeliveryOutcome.Refused },
             ]);
             await session.Commit();
@@ -141,6 +166,56 @@ public sealed class RoutineDeliveryTests(PostgresFixture postgres, IsolationFixt
     #endregion
 
     #region Private Methods
+
+    private static string WithLiteralParameters(string sql)
+    {
+        var lines = sql.Split('\n');
+        var parameters = new List<(string Name, string Value)>();
+        var query = new System.Text.StringBuilder();
+        foreach (var line in lines)
+        {
+            if (line.StartsWith("-- @", StringComparison.Ordinal))
+            {
+                var eq = line.IndexOf('=', StringComparison.Ordinal);
+                var open = line.IndexOf('\'', StringComparison.Ordinal);
+                var close = line.LastIndexOf('\'');
+                parameters.Add((line[3..eq], line[(open + 1)..close]));
+            }
+            else
+            {
+                query.AppendLine(line);
+            }
+        }
+
+        var text = query.ToString();
+        foreach (var (name, value) in parameters.OrderByDescending(parameter => parameter.Name.Length))
+        {
+            text = text.Replace(name, $"'{value.Replace("'", "''", StringComparison.Ordinal)}'", StringComparison.Ordinal);
+        }
+
+        return text;
+    }
+
+    private static async Task<string> Explain(DroverDbContext db, string sql)
+    {
+        var connection = db.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open)
+        {
+            await connection.OpenAsync();
+        }
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"EXPLAIN {sql}";
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+        await using var reader = await command.ExecuteReaderAsync();
+        var plan = new System.Text.StringBuilder();
+        while (await reader.ReadAsync())
+        {
+            plan.AppendLine(reader.GetString(0));
+        }
+
+        return plan.ToString();
+    }
 
     private static async Task<Guid> SaveSchedule(IServiceProvider provider, Guid spaceId, Guid userId, Guid? signingSecretId = null)
     {

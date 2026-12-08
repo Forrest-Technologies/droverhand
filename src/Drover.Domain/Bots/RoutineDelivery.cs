@@ -6,19 +6,24 @@ public enum RoutineDeliveryOutcome
     Filtered,
     RateLimited,
     Capped,
-    Repeated,
     Refused,
 }
 
 
-/// <summary>A verified attempt to deliver a call to a routine.</summary>
+/// <summary>
+/// One verified delivery. A started or filtered row is the replay key for that delivery. Refused, capped, and rate
+/// limited rows are a log only, and a later try of the same delivery can still be accepted.
+/// </summary>
 public sealed class RoutineDelivery : ISpaceOwned
 {
     #region Constants
 
     public const int MaxEventKindLength = 128;
 
-    public const int MaxRowsPerRoutine = 1_000;
+    /// <summary>How many log rows one routine keeps. Replay keys are not part of this count.</summary>
+    public const int MaxLogRows = 200;
+
+    public const string KeyOutcomes = "outcome IN ('started', 'filtered')";
 
     #endregion
 
@@ -44,6 +49,10 @@ public sealed class RoutineDelivery : ISpaceOwned
     public string? SignedBodyHash { get; set; }
 
     public DateTimeOffset ReceivedAt { get; set; }
+
+    public int RepeatCount { get; set; }
+
+    public DateTimeOffset? LastRepeatedAt { get; set; }
 
     public RoutineDeliveryOutcome Outcome { get; set; }
 

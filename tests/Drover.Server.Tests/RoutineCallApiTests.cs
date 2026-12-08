@@ -355,7 +355,7 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
 
 
     [Fact]
-    public async Task The_delivery_log_pages_stably_with_no_body_and_purges_expired_rows_on_read()
+    public async Task The_delivery_log_pages_stably_with_no_body_and_a_read_does_not_delete_rows()
     {
         var (owner, ownerId, spaceId, botId) = await SignedInOwner();
         var path = Schedules(spaceId, botId);
@@ -385,7 +385,7 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
                 ScheduleId = routine.Id,
                 ReceivedAt = at.AddDays(-8),
                 DeliveryId = "expired",
-                Outcome = RoutineDeliveryOutcome.Repeated,
+                Outcome = RoutineDeliveryOutcome.Refused,
             });
             return true;
         });
@@ -404,7 +404,7 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         var rows = first.Deliveries.Concat(second.Deliveries).ToList();
         rows.Select(row => row.Id).Should().OnlyHaveUniqueItems();
         rows.Select(row => row.DeliveryId).Should().NotContain("expired");
-        (await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.CountAsync(Token))).Should().Be(32);
+        (await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.CountAsync(Token))).Should().Be(33, "reading the log does not delete the expired row");
         JsonSerializer.Serialize(rows).Should().NotContain("webhook_delivery_content_proof");
         var (other, _, otherSpace, otherBot) = await SignedInAdditionalOwner();
         (await other.Get($"{Schedules(otherSpace, otherBot)}/{routine.Id}/deliveries")).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -412,84 +412,139 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
 
 
     [Fact]
-    public async Task Every_verified_outcome_counts_toward_the_delivery_log_bound()
+    public async Task Replaying_one_delivery_many_times_keeps_one_key_and_an_earlier_delivery()
     {
+        callsPerAddress = 4_000;
+        await RestartServer();
+        script.Then([new TextOutput("Second delivery.")]);
         var (owner, ownerId, spaceId, botId) = await SignedInOwner();
         var path = Schedules(spaceId, botId);
-        var routine = await PostFor<BotScheduleResponse>(owner, path,
-            new BotScheduleBody(null, null, Prompt, "same_thread", true, "call",
-                new RoutineCallAuthRequest
-                {
-                    SignatureHeader = "X-Call-Signature",
-                    Prefix = "sha256=",
-                    EventHeader = "X-Call-Event",
-                    DeliveryIdHeader = "X-Call-Delivery",
-                }, MaxCallsPerDay: 1), HttpStatusCode.Created);
-        var oldest = Time.GetUtcNow().AddHours(-1);
-        await InSpace(spaceId, ownerId, async db =>
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest
         {
-            for (var index = 0; index < RoutineDelivery.MaxRowsPerRoutine; index++)
-            {
-                db.RoutineDeliveries.Add(new RoutineDelivery
-                {
-                    ScheduleId = routine.Id,
-                    DeliveryId = $"seed-{index}",
-                    Outcome = RoutineDeliveryOutcome.Repeated,
-                    ReceivedAt = oldest.AddSeconds(index),
-                });
-            }
-
-            await db.SaveChangesAsync(Token);
-            return true;
+            SignatureHeader = "X-Call-Signature",
+            Prefix = "sha256=",
+            EventHeader = "X-Call-Event",
+            DeliveryIdHeader = "X-Call-Delivery",
         });
-
         using var client = NewOutsideClient();
+        var early = """{"n":"early"}""";
+        var burst = """{"n":"burst"}""";
         var longKind = new string('x', RoutineDelivery.MaxEventKindLength + 15);
-        using var started = await CallSigned(client, routine, Body, "started", Time.GetUtcNow(), eventKind: longKind);
-        started.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        using (var started = await CallSigned(client, routine, early, "early", Time.GetUtcNow()))
+        {
+            started.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        }
+
         await WaitForCompleted(owner, spaceId, (await LastOf(owner, path)).LastRunId!.Value);
-        using var repeated = await CallSigned(client, routine, Body, "repeated", Time.GetUtcNow());
-        repeated.StatusCode.Should().Be(HttpStatusCode.Accepted);
-        using var capped = await CallSigned(client, routine, "cap", "capped", Time.GetUtcNow());
-        capped.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        using (var started = await CallSigned(client, routine, burst, "burst", Time.GetUtcNow(), eventKind: longKind))
+        {
+            started.StatusCode.Should().Be(HttpStatusCode.Accepted);
+            (await started.Content.ReadAsByteArrayAsync(Token)).Should().BeEmpty();
+        }
 
-        await InSpace(spaceId, ownerId, db => db.BotSchedules.Where(row => row.Id == routine.Id)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.CallsThisHour, MaxCallsPerHour), Token));
-        using var limited = await CallSigned(client, routine, "rate", "rate", Time.GetUtcNow());
-        limited.StatusCode.Should().Be(HttpStatusCode.NotFound);
-
-        (await owner.Put($"{path}/{routine.Id}/accepting-calls", new ScheduleAcceptingCallsBody(false)))
-            .EnsureSuccessStatusCode();
-        using var stopped = await CallSigned(client, routine, Body, "stopped", Time.GetUtcNow());
-        stopped.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        using var unverified = await CallSigned(client, routine, Body, "unverified", Time.GetUtcNow(), signedBody: "wrong");
-        unverified.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await WaitForCompleted(owner, spaceId, (await LastOf(owner, path)).LastRunId!.Value);
+        await DeliverMany(client, routine, burst, "burst", 1_500, HttpStatusCode.Accepted);
+        using (var again = await CallSigned(client, routine, early, "early", Time.GetUtcNow()))
+        {
+            again.StatusCode.Should().Be(HttpStatusCode.Accepted);
+            (await again.Content.ReadAsByteArrayAsync(Token)).Should().BeEmpty();
+        }
 
         var rows = await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.AsNoTracking().ToListAsync(Token));
-        rows.Should().HaveCount(RoutineDelivery.MaxRowsPerRoutine);
-        rows.Should().NotContain(row => row.DeliveryId == "seed-4" || row.DeliveryId == "unverified");
-        rows.Should().ContainSingle(row => row.DeliveryId == "seed-5");
-        rows.Should().ContainSingle(row => row.DeliveryId == "started" && row.Outcome == RoutineDeliveryOutcome.Started
+        rows.Should().HaveCount(2);
+        rows.Should().ContainSingle(row => row.DeliveryId == "burst" && row.Outcome == RoutineDeliveryOutcome.Started
+            && row.RepeatCount == 1_500
             && row.EventKind == new string('x', RoutineDelivery.MaxEventKindLength));
-        rows.Should().ContainSingle(row => row.DeliveryId == "repeated" && row.Outcome == RoutineDeliveryOutcome.Repeated);
-        rows.Should().ContainSingle(row => row.DeliveryId == "capped" && row.Outcome == RoutineDeliveryOutcome.Capped);
-        rows.Should().ContainSingle(row => row.DeliveryId == "rate" && row.Outcome == RoutineDeliveryOutcome.RateLimited);
-        rows.Should().ContainSingle(row => row.DeliveryId == "stopped" && row.Outcome == RoutineDeliveryOutcome.Refused);
+        rows.Should().ContainSingle(row => row.DeliveryId == "early" && row.RepeatCount == 1);
+        (await InSpace(spaceId, ownerId, db => db.Runs.CountAsync(Token))).Should().Be(2);
+    }
 
-        // Make the original the oldest, then evict it while the log still holds the authenticated replay marker.
-        await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.Where(row => row.DeliveryId == "started")
-            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.ReceivedAt, oldest.AddSeconds(-1)), Token));
-        Time.Advance(TimeSpan.FromSeconds(1));
+
+    [Fact]
+    public async Task Refused_calls_while_stopped_stay_in_the_log_bound_and_keep_earlier_keys()
+    {
+        callsPerAddress = 4_000;
+        await RestartServer();
+        script.Then([new TextOutput("After the stop.")]);
+        var (owner, ownerId, spaceId, botId) = await SignedInOwner();
+        var path = Schedules(spaceId, botId);
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { PresetId = CallPresets.Standard });
+        using var client = NewOutsideClient();
+        using (var started = await CallSigned(client, routine, Body, "kept", Time.GetUtcNow()))
+        {
+            started.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        }
+
+        await WaitForCompleted(owner, spaceId, (await LastOf(owner, path)).LastRunId!.Value);
+        (await owner.Put($"{path}/{routine.Id}/accepting-calls", new ScheduleAcceptingCallsBody(false)))
+            .EnsureSuccessStatusCode();
+        await DeliverMany(client, routine, Body, "blocked", 1_500, HttpStatusCode.NotFound);
+        var whileStopped = await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.AsNoTracking().ToListAsync(Token));
+        whileStopped.Count(row => row.Outcome == RoutineDeliveryOutcome.Refused).Should().Be(RoutineDelivery.MaxLogRows);
+        whileStopped.Should().ContainSingle(row => row.DeliveryId == "kept" && row.Outcome == RoutineDeliveryOutcome.Started
+            && row.RepeatCount == 0);
+
         (await owner.Put($"{path}/{routine.Id}/accepting-calls", new ScheduleAcceptingCallsBody(true)))
             .EnsureSuccessStatusCode();
-        using var afterEviction = await CallSigned(client, routine, Body, "eviction", Time.GetUtcNow());
-        using var afterReplay = await CallSigned(client, routine, Body, "after-replay", Time.GetUtcNow());
-        afterEviction.StatusCode.Should().Be(HttpStatusCode.Accepted);
-        afterReplay.StatusCode.Should().Be(HttpStatusCode.Accepted);
-        var retained = await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.AsNoTracking().ToListAsync(Token));
-        retained.Should().HaveCount(RoutineDelivery.MaxRowsPerRoutine);
-        retained.Should().NotContain(row => row.DeliveryId == "started");
-        retained.Should().ContainSingle(row => row.DeliveryId == "after-replay" && row.Outcome == RoutineDeliveryOutcome.Repeated);
+        using (var replay = await CallSigned(client, routine, Body, "kept", Time.GetUtcNow()))
+        {
+            replay.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        }
+
+        using (var later = await CallSigned(client, routine, Body, "blocked", Time.GetUtcNow()))
+        {
+            later.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        }
+
+        await WaitForCompleted(owner, spaceId, (await LastOf(owner, path)).LastRunId!.Value);
+        var rows = await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.AsNoTracking().ToListAsync(Token));
+        rows.Count(row => row.Outcome == RoutineDeliveryOutcome.Refused).Should().Be(RoutineDelivery.MaxLogRows);
+        rows.Should().ContainSingle(row => row.DeliveryId == "kept" && row.RepeatCount == 1
+            && row.Outcome == RoutineDeliveryOutcome.Started);
+        rows.Should().ContainSingle(row => row.DeliveryId == "blocked" && row.Outcome == RoutineDeliveryOutcome.Started
+            && row.RepeatCount == 0);
+        (await InSpace(spaceId, ownerId, db => db.Runs.CountAsync(Token))).Should().Be(2);
+    }
+
+
+    [Fact]
+    public async Task Reading_the_delivery_log_does_not_wait_on_a_delivery()
+    {
+        var (owner, userId, spaceId, botId) = await SignedInOwner();
+        var path = Schedules(spaceId, botId);
+        var routine = await MakeSignedRoutine(owner, path, new RoutineCallAuthRequest { PresetId = CallPresets.Standard });
+        var log = $"{path}/{routine.Id}/deliveries";
+        using var client = NewOutsideClient();
+        using (var started = await CallSigned(client, routine, Body, "live", Time.GetUtcNow()))
+        {
+            started.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        }
+
+        var readFinished = false;
+        await using (var requestScope = Services.CreateAsyncScope())
+        {
+            var services = requestScope.ServiceProvider;
+            services.GetRequiredService<TenantContext>().Set(spaceId, userId);
+            await using var work = await services.GetRequiredService<TenantScope>().Begin(Token);
+            (await services.GetRequiredService<BotScheduleRepository>().LockSchedule(routine.Id, Token)).Should().NotBeNull();
+            var read = owner.Get(log);
+            readFinished = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(5), Token)) == read;
+            if (readFinished)
+            {
+                (await read).EnsureSuccessStatusCode();
+            }
+        }
+
+        readFinished.Should().BeTrue("reading the log takes no lock on the routine");
+        for (var index = 0; index < 8; index++)
+        {
+            var list = owner.Get(log);
+            var call = CallSigned(client, routine, $"{{\"n\":{index}}}", $"side-{index}", Time.GetUtcNow());
+            await Task.WhenAll(list, call);
+            (await list).EnsureSuccessStatusCode();
+            using var response = await call;
+            response.StatusCode.Should().BeOneOf(HttpStatusCode.Accepted, HttpStatusCode.NotFound);
+        }
     }
 
 
@@ -538,8 +593,8 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         after.CallsRepeatedToday.Should().Be(1);
         var received = await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.AsNoTracking().ToListAsync(Token));
         received.Should().ContainSingle(row => row.SpaceId == spaceId && row.ScheduleId == routine.Id
-            && row.DeliveryId == "first" && row.Outcome == RoutineDeliveryOutcome.Started && row.RunId == run.Id);
-        received.Should().ContainSingle(row => row.Outcome == RoutineDeliveryOutcome.Repeated && row.RunId == null);
+            && row.DeliveryId == "first" && row.Outcome == RoutineDeliveryOutcome.Started && row.RunId == run.Id
+            && row.RepeatCount == 1);
 
         var (other, otherId, otherSpace, otherBot) = await SignedInAdditionalOwner();
         (await other.Get($"{Schedules(otherSpace, botId)}/call-presets")).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -687,7 +742,8 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         read.CallsRepeatedToday.Should().Be(1);
         read.CallsStartedToday.Should().Be(1);
         var rows = await InSpace(spaceId, ownerId, db => db.RoutineDeliveries.AsNoTracking().ToListAsync(Token));
-        rows.Select(row => row.Outcome).Should().BeEquivalentTo([RoutineDeliveryOutcome.Filtered, RoutineDeliveryOutcome.Started, RoutineDeliveryOutcome.Repeated]);
+        rows.Select(row => row.Outcome).Should().BeEquivalentTo([RoutineDeliveryOutcome.Filtered, RoutineDeliveryOutcome.Started]);
+        rows.Single(row => row.Outcome == RoutineDeliveryOutcome.Filtered).RepeatCount.Should().Be(1);
     }
 
     [Fact]
@@ -1181,6 +1237,17 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         ApiClient owner, string path, RoutineCallAuthRequest auth, RoutineEventFilter? filter = null) =>
         PostFor<BotScheduleResponse>(owner, path, new BotScheduleBody(null, null, Prompt, "same_thread", true, "call", auth, filter),
             HttpStatusCode.Created);
+
+    private async Task DeliverMany(
+        HttpClient client, BotScheduleResponse routine, string body, string deliveryId, int times, HttpStatusCode expected)
+    {
+        for (var index = 0; index < times; index++)
+        {
+            using var response = await CallSigned(client, routine, body, deliveryId, Time.GetUtcNow());
+            response.StatusCode.Should().Be(expected);
+            (await response.Content.ReadAsByteArrayAsync(Token)).Should().BeEmpty();
+        }
+    }
 
     private static async Task<HttpResponseMessage> CallSigned(
         HttpClient client, BotScheduleResponse routine, string body, string deliveryId, DateTimeOffset at,

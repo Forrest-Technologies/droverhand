@@ -95,19 +95,32 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
             type: "integer",
             nullable: true);
 
+        migrationBuilder.AddColumn<int>(
+            name: "repeat_count",
+            table: "routine_deliveries",
+            type: "integer",
+            nullable: false,
+            defaultValue: 0);
+
+        migrationBuilder.AddColumn<DateTimeOffset>(
+            name: "last_repeated_at",
+            table: "routine_deliveries",
+            type: "timestamp with time zone",
+            nullable: true);
+
         migrationBuilder.CreateIndex(
             name: "ix_routine_deliveries_space_id_schedule_id_signed_body_hash",
             table: "routine_deliveries",
             columns: ["space_id", "schedule_id", "signed_body_hash"],
             unique: true,
-            filter: "signed_body_hash IS NOT NULL AND outcome <> 'repeated'");
+            filter: "signed_body_hash IS NOT NULL AND outcome IN ('started', 'filtered')");
 
         migrationBuilder.CreateIndex(
             name: "ix_routine_deliveries_space_id_schedule_id_delivery_id",
             table: "routine_deliveries",
             columns: ["space_id", "schedule_id", "delivery_id"],
             unique: true,
-            filter: "delivery_id IS NOT NULL AND outcome NOT IN ('repeated', 'refused')");
+            filter: "delivery_id IS NOT NULL AND outcome IN ('started', 'filtered')");
 
         migrationBuilder.CreateIndex(
             name: "ix_routine_deliveries_space_id_schedule_id_received_at_id",
@@ -120,10 +133,12 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
 
             DELETE FROM routine_deliveries AS delivery
             USING (
-                SELECT id, row_number() OVER (PARTITION BY space_id, schedule_id ORDER BY received_at DESC, id DESC) AS position
+                SELECT id, row_number() OVER (
+                    PARTITION BY space_id, schedule_id ORDER BY received_at DESC, id DESC) AS position
                 FROM routine_deliveries
+                WHERE outcome IN ('rate_limited', 'capped', 'refused')
             ) AS ranked
-            WHERE delivery.id = ranked.id AND ranked.position > 1000;
+            WHERE delivery.id = ranked.id AND ranked.position > 200;
 
             ALTER TABLE routine_deliveries FORCE ROW LEVEL SECURITY;
             """);
@@ -131,7 +146,7 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
         migrationBuilder.AddCheckConstraint(
             name: "ck_routine_deliveries_outcome",
             table: "routine_deliveries",
-            sql: "outcome IN ('started', 'filtered', 'rate_limited', 'capped', 'repeated', 'refused')");
+            sql: "outcome IN ('started', 'filtered', 'rate_limited', 'capped', 'refused')");
     }
 
     /// <inheritdoc />
@@ -153,14 +168,27 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
             name: "ck_routine_deliveries_outcome",
             table: "routine_deliveries");
 
-        // The old schema cannot represent these outcomes or unsigned deliveries. Preserve replay keys for capped
-        // deliveries, and keep routines that were stopped disabled when the stop column is removed.
+        // The old schema cannot represent these outcomes or unsigned deliveries, and its delivery id is unique.
+        // Keep one row per delivery, preferring a replay key, preserve a capped delivery as rate limited, and keep
+        // routines that were stopped disabled when the stop column is removed.
         migrationBuilder.Sql(
             """
             ALTER TABLE routine_deliveries NO FORCE ROW LEVEL SECURITY;
             ALTER TABLE bot_schedules NO FORCE ROW LEVEL SECURITY;
 
             DELETE FROM routine_deliveries WHERE outcome IN ('repeated', 'refused') OR delivery_id IS NULL;
+
+            DELETE FROM routine_deliveries AS delivery
+            USING (
+                SELECT id, row_number() OVER (
+                    PARTITION BY space_id, schedule_id, delivery_id
+                    ORDER BY CASE WHEN outcome IN ('started', 'filtered') THEN 0 ELSE 1 END, received_at DESC, id DESC
+                ) AS position
+                FROM routine_deliveries
+                WHERE delivery_id IS NOT NULL
+            ) AS ranked
+            WHERE delivery.id = ranked.id AND ranked.position > 1;
+
             UPDATE routine_deliveries SET outcome = 'rate_limited' WHERE outcome = 'capped';
             UPDATE bot_schedules SET enabled = false WHERE trigger = 'call' AND NOT accepting_calls;
 
@@ -182,6 +210,14 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
 
         migrationBuilder.DropColumn(
             name: "reason",
+            table: "routine_deliveries");
+
+        migrationBuilder.DropColumn(
+            name: "repeat_count",
+            table: "routine_deliveries");
+
+        migrationBuilder.DropColumn(
+            name: "last_repeated_at",
             table: "routine_deliveries");
 
         migrationBuilder.DropColumn(

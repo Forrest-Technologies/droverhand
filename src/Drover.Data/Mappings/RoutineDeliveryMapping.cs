@@ -15,10 +15,10 @@ public sealed class RoutineDeliveryMapping : IEntityTypeConfiguration<RoutineDel
         builder.HasEnumColumn(delivery => delivery.Outcome);
         builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.DeliveryId })
             .IsUnique()
-            .HasFilter("delivery_id IS NOT NULL AND outcome NOT IN ('repeated', 'refused')");
+            .HasFilter($"delivery_id IS NOT NULL AND {RoutineDelivery.KeyOutcomes}");
         builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.SignedBodyHash })
             .IsUnique()
-            .HasFilter("signed_body_hash IS NOT NULL AND outcome <> 'repeated'");
+            .HasFilter($"signed_body_hash IS NOT NULL AND {RoutineDelivery.KeyOutcomes}");
         builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.ReceivedAt, delivery.Id });
         builder.WithinSpace<RoutineDelivery, BotSchedule>(nameof(RoutineDelivery.ScheduleId), onDelete: DeleteBehavior.Cascade);
     }

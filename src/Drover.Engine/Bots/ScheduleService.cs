@@ -395,16 +395,16 @@ public sealed class ScheduleService(
         }
 
         var cutoff = policies.RoutineDeliveryCutoff(time.GetUtcNow());
-        await schedules.PurgeDeliveries(schedule.SpaceId, scheduleId, cutoff, cancellationToken);
         var rows = await schedules.ListDeliveries(scheduleId, before?.ReceivedAt, before?.Id,
-            DeliveryPageSize + 1, cancellationToken);
+            DeliveryPageSize + 1, cutoff, cancellationToken);
         var hasMore = rows.Count > DeliveryPageSize;
         var page = hasMore ? rows[..DeliveryPageSize] : rows;
         var visibleRuns = await runs.ListVisibleGlances([.. page.Select(row => row.RunId).OfType<Guid>()],
             cancellationToken);
         var result = page.Select(row => new RoutineDeliveryResponse(
             row.Id, row.ReceivedAt, row.EventKind, row.DeliveryId, Words.Of(row.Outcome), row.Reason, row.BodyBytes,
-            row.RunId is { } runId && visibleRuns.ContainsKey(runId) ? runId : null)).ToList();
+            row.RunId is { } runId && visibleRuns.ContainsKey(runId) ? runId : null,
+            row.RepeatCount, row.LastRepeatedAt)).ToList();
         var next = hasMore ? new RoutineDeliveryCursor(page[^1].ReceivedAt, page[^1].Id) : null;
         return new RoutineDeliveryPage(result, policies.Deployment.RoutineDeliveryLogDays, next);
     }

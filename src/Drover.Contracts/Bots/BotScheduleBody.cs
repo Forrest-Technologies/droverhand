@@ -117,7 +117,9 @@ public sealed record RoutineDeliveryResponse(
     string Outcome,
     string? Reason,
     long BodyBytes,
-    Guid? RunId);
+    Guid? RunId,
+    int RepeatCount,
+    DateTimeOffset? LastRepeatedAt);
 
 public sealed record RoutineDeliveryCursor(DateTimeOffset ReceivedAt, Guid Id);
 
