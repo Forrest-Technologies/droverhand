@@ -510,6 +510,155 @@ public sealed class RunEngineTests(PostgresServer postgres)
             .Should().Equal("user: First", "user: Second, while the first is answered", "assistant: Second answer.");
     }
 
+    [Fact]
+    public async Task A_queued_runs_message_is_placed_after_a_concurrent_thread_write()
+    {
+        var script = new ScriptedModel([new TextOutput("Answer.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        var idle = world.IdleHost();
+        var threadId = await world.NewThread();
+        var first = await world.Post(threadId, "First.", idle);
+        await world.PostRaw(threadId, "Next.", idle, steer: false);
+        await world.Cancel(first, idle);
+        var queued = (await world.ReadRuns(threadId)).Single(run => run.Id != first);
+        var threadLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var append = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var modelCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Model.BeforeCall = _ =>
+        {
+            modelCalled.TrySetResult();
+            return Task.CompletedTask;
+        };
+        var writing = world.Transact(async services =>
+        {
+            var threads = services.GetRequiredService<ThreadRepository>();
+            var thread = await threads.GetThreadForFileChange(threadId, RunWorld.Token);
+            threadLocked.SetResult();
+            await append.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+            var note = new Message
+            {
+                Role = MessageRole.Assistant,
+                AuthorBotId = world.BotId,
+                Parts = [new TextPart("A note arrived.")],
+            };
+            await services.GetRequiredService<MessageRepository>().AppendMessages(thread!, [note], RunWorld.Token);
+            return true;
+        });
+        await threadLocked.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        using var checking = CancellationTokenSource.CreateLinkedTokenSource(RunWorld.Token);
+        world.StartHost();
+        var blocked = world.WaitForLockWait(checking.Token);
+        try
+        {
+            (await Task.WhenAny(blocked, modelCalled.Task)).Should().Be(blocked);
+            await blocked;
+        }
+        finally
+        {
+            await checking.CancelAsync();
+            append.TrySetResult();
+            await writing;
+            await blocked.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        }
+
+        (await world.WaitForStatus(queued.Id, RunStatus.Completed, RunStatus.Failed)).Status
+            .Should().Be(RunStatus.Completed);
+        RunWorld.Summaries(await world.ReadMessages(threadId))
+            .Should().Equal("user: First.", "assistant: A note arrived.", "user: Next.", "assistant: Answer.");
+    }
+
+    [Fact]
+    public async Task A_repaired_tool_result_is_placed_after_a_concurrent_handoff_note()
+    {
+        var firstPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var again = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseTool = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        var tools = new TestTools().Add("test.lookup", ToolSensitivity.Read, async (_, cancellationToken) =>
+        {
+            if (Interlocked.Increment(ref started) == 1)
+            {
+                firstPaused.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            again.TrySetResult();
+            await releaseTool.Task.WaitAsync(cancellationToken);
+            return JsonElement.Parse("""{"answer":42}""");
+        });
+        var script = new ScriptedModel([new ToolCallOutput("c1", "test_lookup")], [new TextOutput("It is 42.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        var first = world.StartHost();
+        var threadId = await world.NewThread();
+        var runId = await world.Post(threadId, "Look it up");
+        await firstPaused.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        var deadWorker = first.WorkerId;
+        await first.Kill();
+
+        var modelCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Model.BeforeCall = _ =>
+        {
+            modelCalled.TrySetResult();
+            return Task.CompletedTask;
+        };
+        world.StartHost();
+        await world.ExpireLeaseOf(deadWorker, runId);
+        await again.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        var append = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writing = world.Transact(async services =>
+        {
+            var thread = await services.GetRequiredService<ThreadRepository>()
+                .GetThreadForFileChange(threadId, RunWorld.Token);
+            releaseTool.TrySetResult();
+            await append.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+            var note = new Message
+            {
+                Role = MessageRole.Assistant,
+                AuthorBotId = world.BotId,
+                Parts =
+                [
+                    new HandoffPart(
+                        Guid.CreateVersion7(),
+                        world.BotId,
+                        "Helper",
+                        world.BotId,
+                        threadId,
+                        "A task",
+                        HandoffOutcome.Done,
+                        "Done"),
+                ],
+            };
+            await services.GetRequiredService<MessageRepository>().AppendMessages(thread!, [note], RunWorld.Token);
+            return true;
+        });
+
+        using var checking = CancellationTokenSource.CreateLinkedTokenSource(RunWorld.Token);
+        var blocked = world.WaitForLockWait(checking.Token);
+        try
+        {
+            (await Task.WhenAny(blocked, modelCalled.Task)).Should().Be(blocked);
+            await blocked;
+        }
+        finally
+        {
+            await checking.CancelAsync();
+            append.TrySetResult();
+            releaseTool.TrySetResult();
+            await writing;
+            await blocked.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        }
+
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        RunWorld.Summaries(await world.ReadMessages(threadId)).Should().Equal(
+            "user: Look it up",
+            "assistant: call c1 test_lookup",
+            "assistant: HandoffPart",
+            """tool: result c1 {"answer":42}""",
+            "assistant: It is 42.");
+    }
+
     #endregion
 
     #region Events

@@ -12,27 +12,17 @@ public sealed class TakeoverCard : Grid
 
     private readonly Batch batch;
 
-    private readonly Facet frame = new();
-
-    private readonly TextBlock title = Styles.Text(null);
-
-    private readonly Badge state = new() { Wraps = true };
+    private readonly CardFrame frame = new(bare: false);
 
     private readonly TextBlock reason = Styles.Text(null);
 
     private readonly TextBlock note = Pieces.Quiet(null);
-
-    private readonly FlowPanel actions = new() { Gap = Tokens.Number("DvSpace2") };
-
-    private readonly StackPanel decline = new() { Spacing = Tokens.Number("DvSpace2") };
 
     private readonly TextArea declineNote = new() { Rows = 2 };
 
     private readonly Button tell = new();
 
     private readonly Button back = new() { Content = TakeoverCardViewModel.Back };
-
-    private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
 
     private readonly List<Button> buttons = [];
 
@@ -46,33 +36,19 @@ public sealed class TakeoverCard : Grid
     {
         batch = new(this, Apply, Draw);
 
-        title.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
-        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level3);
-        var head = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
-        head.Children.Add(title);
-        head.Children.Add(state);
-
         declineNote.RegisterPropertyChangedCallback(TextArea.ValueProperty, (_, _) => model.Note = declineNote.Value);
         tell.Click += (_, _) => model.Decline();
         back.Click += (_, _) => model.GoBack();
-        var declineActions = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
-        declineActions.Children.Add(tell);
-        declineActions.Children.Add(back);
-        decline.Children.Add(declineNote);
-        decline.Children.Add(declineActions);
 
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
-        column.Children.Add(head);
-        column.Children.Add(reason);
-        column.Children.Add(note);
-        column.Children.Add(actions);
-        column.Children.Add(decline);
-        column.Children.Add(problem);
-
-        frame.Role = FacetRole.Frame;
-        frame.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace3"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace4"));
-        frame.Children.Add(column);
-        AutomationProperties.SetLabeledBy(frame, title);
+        frame.Body.Content = new StackPanel
+        {
+            Spacing = Tokens.Number("DvSpace3"),
+            Children = { reason, note },
+        };
+        FlowPanel.SetFullRow(declineNote, true);
+        frame.Actions.Children.Add(declineNote);
+        frame.Actions.Children.Add(tell);
+        frame.Actions.Children.Add(back);
         Children.Add(frame);
 
         model.OpenScreen += () => OpenScreen?.Invoke(this, EventArgs.Empty);
@@ -189,16 +165,13 @@ public sealed class TakeoverCard : Grid
 
     private void Draw()
     {
-        frame.Edge = model.Edge is { } edge ? Tokens.Brush(this, edge) : null;
-        title.Text = model.Title;
-        AutomationProperties.SetName(frame, model.Title);
-        state.Text = model.State;
-        state.Kind = model.StateKind;
-        reason.Text = model.Reason;
+        frame.Show(model.Title, model.Title, null, model.State, model.StateKind, model.Problem, NoteKind.Danger);
+        frame.SetEdge(model.Edge);
         DrawNote();
         DrawActions();
 
-        decline.Visibility = model.ShowsDecline ? Visibility.Visible : Visibility.Collapsed;
+        declineNote.Visibility = model.ShowsDecline ? Visibility.Visible : Visibility.Collapsed;
+        reason.Text = model.Reason;
         declineNote.Label = model.DeclineLabel;
         if (declineNote.Value != model.Note)
         {
@@ -207,7 +180,6 @@ public sealed class TakeoverCard : Grid
 
         tell.Content = model.DeclineSubmit;
         tell.IsEnabled = back.IsEnabled = !model.Sending;
-        problem.Text = model.Problem;
     }
 
     private void DrawNote()
@@ -237,18 +209,24 @@ public sealed class TakeoverCard : Grid
         if (!offered.SequenceEqual(drawnActions))
         {
             drawnActions = offered;
-            actions.Children.Clear();
+            frame.Actions.Children.Clear();
             buttons.Clear();
             foreach (var action in offered)
             {
                 var button = new Button { Content = action.Label, Kind = action.Primary ? ButtonKind.Primary : ButtonKind.Quiet };
                 button.Click += (_, _) => model.Press(action.Step);
                 buttons.Add(button);
-                actions.Children.Add(button);
+                frame.Actions.Children.Add(button);
             }
+
+            frame.Actions.Children.Add(declineNote);
+            frame.Actions.Children.Add(tell);
+            frame.Actions.Children.Add(back);
         }
 
-        actions.Visibility = offered.Count is 0 ? Visibility.Collapsed : Visibility.Visible;
+        var declineVisibility = model.ShowsDecline ? Visibility.Visible : Visibility.Collapsed;
+        tell.Visibility = back.Visibility = declineVisibility;
+        frame.Actions.Visibility = offered.Count > 0 || model.ShowsDecline ? Visibility.Visible : Visibility.Collapsed;
         foreach (var button in buttons)
         {
             // Each answer is described by the title, so it is never just "It is done" out of context.

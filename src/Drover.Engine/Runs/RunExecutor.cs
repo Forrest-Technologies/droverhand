@@ -153,23 +153,36 @@ public sealed partial class RunExecutor(
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
             logger.LogError(failure, "Run {RunId} could not be loaded", runId);
-            var ended = await tenant.Transact(services => GiveUpIfDue(services, runId, workerId), CancellationToken.None);
-            if (ended is { } over)
-            {
-                signals.Publish(over.Run.SpaceId, over.Run.PrincipalUserId, new UserSignal(UserSignalKinds.RunFinished, over.Run.ThreadId, over.Run.Id));
-                push.RunEnded(over.Run.SpaceId, over.Run.PrincipalUserId, over.Run.BotId, over.Run.ThreadId, over.Run.Status);
-                ScreenStarted(over.Next);
-            }
-
+            await EndAfterLoadFailure(tenant, runId, workerId);
             throw;
         }
     }
 
-    private async Task<(Run Run, QueuedRun? Next)?> GiveUpIfDue(IServiceProvider services, Guid runId, string workerId)
+    private async Task EndAfterLoadFailure(RunTenant tenant, Guid runId, string workerId)
+    {
+        var run = await tenant.Transact(
+            services => services.GetRequiredService<RunRepository>().FindRun(runId, CancellationToken.None),
+            CancellationToken.None);
+        if (run is not { Status: RunStatus.Running } || run.LeaseOwner != workerId)
+        {
+            return;
+        }
+
+        var fence = new RunFence(workerId, run.Attempt);
+        var ended = await tenant.Transact(
+            services => GiveUpIfDue(services, runId, fence), CancellationToken.None);
+        if (ended is { } over)
+        {
+            AnnounceRunEnd(over.Run);
+            ScreenStarted(over.Next);
+        }
+    }
+
+    private async Task<(Run Run, QueuedRun? Next)?> GiveUpIfDue(IServiceProvider services, Guid runId, RunFence fence)
     {
         var run = await services.GetRequiredService<RunRepository>().GetRunForUpdate(runId, CancellationToken.None);
 
-        if (run is not { Status: RunStatus.Running } || run.LeaseOwner != workerId)
+        if (run is null || !IsHeld(run, fence))
         {
             return null;
         }
@@ -194,17 +207,13 @@ public sealed partial class RunExecutor(
     /// </summary>
     private async Task<QueuedRun?> End(IServiceProvider services, Run run, RunStatus status, string? reason, RunError? error)
     {
-        run.Status = status;
-        run.StatusReason = reason;
-        run.Error = error;
-        run.LeaseOwner = null;
-        run.LeaseExpiresAt = null;
-        run.FinishedAt = time.GetUtcNow();
+        var threads = services.GetRequiredService<ThreadRepository>();
+        SetEndedRow(run, status, reason, error);
         await services.GetRequiredService<RunRepository>().AddToSubtreeUsage(run.Id, run.Usage, CancellationToken.None);
 
         QueuedRun? next = null;
 
-        if (await services.GetRequiredService<ThreadRepository>().GetThreadForUpdate(run.ThreadId, CancellationToken.None) is { } thread)
+        if (await threads.GetThreadForUpdate(run.ThreadId, CancellationToken.None) is { } thread)
         {
             if (run.Trigger is RunTrigger.Schedule && thread.Origin is ThreadOrigin.RoutineCheck or ThreadOrigin.DailyReview)
             {
@@ -815,9 +824,12 @@ public sealed partial class RunExecutor(
         return await session.Tenant.Transact(
             async services =>
             {
+                var threads = services.GetRequiredService<ThreadRepository>();
                 var run = await LockHeldRun(services.GetRequiredService<RunRepository>(), session);
-                var placed = await services.GetRequiredService<ThreadLine>()
-                    .PlaceMessagesOf(run, thread, CancellationToken.None);
+                var locked = await threads.GetThreadForUpdate(thread.Id, CancellationToken.None);
+                var placed = locked is null
+                    ? []
+                    : await services.GetRequiredService<ThreadLine>().PlaceMessagesOf(run, locked, CancellationToken.None);
                 return (placed, run.CancelRequestedAt);
             },
             CancellationToken.None);
@@ -834,7 +846,8 @@ public sealed partial class RunExecutor(
         if (loaded.Thread is null)
         {
             await session.Tenant.Transact(
-                services => SetStatus(services, session, RunStatus.Failed, null, new RunError("thread_not_visible", "The run's thread is no longer visible to the person it acts for.")),
+                services => SetStatus(services, session, RunStatus.Failed, null,
+                    new RunError("thread_not_visible", "The run's thread is no longer visible to the person it acts for.")),
                 CancellationToken.None);
             logger.LogWarning("Run {RunId} failed: its thread is not visible to its person", session.RunId);
             return RunStatus.Failed;
@@ -1136,6 +1149,8 @@ public sealed partial class RunExecutor(
             ThreadId = loaded.Run.ThreadId,
             TriggerMessageId = loaded.Run.TriggerMessageId,
             PrincipalUserId = loaded.Run.PrincipalUserId,
+            LeaseWorker = session.Fence.Worker,
+            LeaseAttempt = session.Fence.Attempt,
             Bot = new BotDefinition
             {
                 BotId = loaded.Bot!.Id,
@@ -1481,6 +1496,23 @@ public sealed partial class RunExecutor(
 
     #region Finishing
 
+    private void SetEndedRow(Run run, RunStatus status, string? reason, RunError? error)
+    {
+        run.Status = status;
+        run.StatusReason = reason;
+        run.Error = error;
+        run.LeaseOwner = null;
+        run.LeaseExpiresAt = null;
+        run.FinishedAt = time.GetUtcNow();
+    }
+
+    private void AnnounceRunEnd(Run run)
+    {
+        signals.Publish(run.SpaceId, run.PrincipalUserId,
+            new UserSignal(UserSignalKinds.RunFinished, run.ThreadId, run.Id));
+        push.RunEnded(run.SpaceId, run.PrincipalUserId, run.BotId, run.ThreadId, run.Status);
+    }
+
     /// <summary>
     /// Ends a run the agent did not finish, with the status the reason calls for, and returns it. Null when the run
     /// is left as it is for another execution: the server is stopping. A run whose lease another claim holds now
@@ -1507,7 +1539,7 @@ public sealed partial class RunExecutor(
 
     private (RunStatus? Status, string? Reason, RunError? Error) WhyItStopped(RunSession session, Exception failure, CancellationToken stopping)
     {
-        if (session.CancelledByUser)
+        if (session.CancelledByUser || Find<RunStopRequestedException>(failure) is not null)
         {
             return (RunStatus.Cancelled, IsCancelledAbove(session) ? RunReasons.CancelledByParent : RunReasons.CancelledByUser, null);
         }
@@ -1672,6 +1704,7 @@ public sealed partial class RunExecutor(
         string? reason,
         RunError? error)
     {
+        var threads = services.GetRequiredService<ThreadRepository>();
         var runs = services.GetRequiredService<RunRepository>();
         var run = await LockHeldRun(runs, session);
         var now = time.GetUtcNow();
@@ -1694,7 +1727,7 @@ public sealed partial class RunExecutor(
             await runs.AddToSubtreeUsage(run.Id, run.Usage, CancellationToken.None);
         }
 
-        if (await services.GetRequiredService<ThreadRepository>().GetThreadForUpdate(run.ThreadId, CancellationToken.None) is not { } thread)
+        if (await threads.GetThreadForUpdate(run.ThreadId, CancellationToken.None) is not { } thread)
         {
             return null;
         }

@@ -154,19 +154,21 @@ public sealed class RunWorld : IAsyncDisposable
     }
 
     /// <summary>Waits until a connection to this world's database waits for a row lock, for a test that orders a lock race.</summary>
-    public async Task WaitForALockWait()
+    public Task WaitForALockWait() => WaitForLockWait(Token);
+
+    public async Task WaitForLockWait(CancellationToken stopping)
     {
         await using var connection = new NpgsqlConnection(database.AdminConnectionString);
-        await connection.OpenAsync(Token);
+        await connection.OpenAsync(stopping);
         await using var command = new NpgsqlCommand(
             "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
             connection);
         var watch = Stopwatch.StartNew();
 
-        while ((long)(await command.ExecuteScalarAsync(Token))! == 0)
+        while ((long)(await command.ExecuteScalarAsync(stopping))! == 0)
         {
             (watch.Elapsed < patience).Should().BeTrue("a connection should come to wait for a lock");
-            await Task.Delay(10, Token);
+            await Task.Delay(10, stopping);
         }
     }
 
