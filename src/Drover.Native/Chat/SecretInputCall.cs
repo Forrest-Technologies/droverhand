@@ -12,9 +12,7 @@ public sealed class SecretInputCall : Grid
 
     private readonly Batch batch;
 
-    private readonly Facet frame = new();
-
-    private readonly TextBlock title = Styles.Text(null);
+    private readonly CardFrame frame = new(bare: false);
 
     private readonly TextBlock botLabel = Styles.Text(null);
 
@@ -36,8 +34,6 @@ public sealed class SecretInputCall : Grid
 
     private readonly Button cancel = new() { Content = "Cancel", Kind = ButtonKind.Quiet };
 
-    private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
-
     private int targetX;
 
     private int targetY;
@@ -55,9 +51,6 @@ public sealed class SecretInputCall : Grid
     public SecretInputCall()
     {
         batch = new(this, Apply, Draw);
-        title.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
-        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level3);
-
         window.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
         picture.TargetChanged += (x, y) =>
         {
@@ -74,12 +67,7 @@ public sealed class SecretInputCall : Grid
         SetInputName();
         UpdateReveal();
 
-        var actions = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
-        actions.Children.Add(reveal);
-        actions.Children.Add(send);
-        actions.Children.Add(cancel);
         var column = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
-        column.Children.Add(title);
         column.Children.Add(botLabel);
         column.Children.Add(window);
         column.Children.Add(origin);
@@ -87,13 +75,10 @@ public sealed class SecretInputCall : Grid
         column.Children.Add(picture);
         column.Children.Add(input);
         column.Children.Add(warning);
-        column.Children.Add(actions);
-        column.Children.Add(problem);
-
-        frame.Role = FacetRole.Frame;
-        frame.Padding = new(Tokens.Number("DvSpace4"));
-        frame.Children.Add(column);
-        AutomationProperties.SetLabeledBy(frame, title);
+        frame.Body.Content = column;
+        frame.Actions.Children.Add(reveal);
+        frame.Actions.Children.Add(send);
+        frame.Actions.Children.Add(cancel);
         Children.Add(frame);
 
         Loaded += async (_, _) =>
@@ -179,13 +164,13 @@ public sealed class SecretInputCall : Grid
         }
 
         Visibility = Visibility.Visible;
-        title.Text = model.Secret.Phase switch
+        var heading = model.Secret.Phase switch
         {
             SecretInputPhase.Typed => "The value was typed on the screen",
             SecretInputPhase.NotTyped => "The value was not typed",
             _ => $"{model.BotName} needs a value typed on the screen",
         };
-        AutomationProperties.SetName(frame, title.Text);
+        frame.Show(heading, heading, null, null, BadgeKind.Warn, model.Problem, NoteKind.Danger);
         botLabel.Text = $"{model.BotName}: {model.Secret.Label}";
         botLabel.Visibility = input.Visibility = warning.Visibility =
             model.Secret.Phase is SecretInputPhase.Asked ? Visibility.Visible : Visibility.Collapsed;
@@ -193,7 +178,6 @@ public sealed class SecretInputCall : Grid
         origin.Text = model.SiteOrigin;
         siteNotice.Text = SecretInputCallViewModel.Unchecked;
         warning.Text = model.Warning;
-        problem.Text = model.Problem;
         send.IsEnabled = cancel.IsEnabled = !model.Sending && model.Card is not null;
         reveal.IsEnabled = send.IsEnabled;
         reveal.Visibility = input.Visibility;

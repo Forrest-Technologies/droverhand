@@ -161,13 +161,30 @@ public sealed partial class NativeInterfaceRuleTests
     [Fact]
     public void Every_card_in_a_conversation_uses_the_card_frame()
     {
+        // A conversation card is a Chat file named *Card.cs or a slot named *Call.cs. These are not drawn as their own frame.
+        (string Path, string Reason)[] excluded =
+        [
+            ("Chat/UnusableToolRequestCard.cs", "the error shown in place of an unusable reply, not a card from a tool call"),
+            ("Chat/TakeoverCall.cs", "hosts TakeoverCard, which already draws in CardFrame, so a second frame would nest two"),
+        ];
+
         var cards = Repository.NativeFiles(".cs").Where(file =>
             file.Path.StartsWith("Chat/", StringComparison.Ordinal)
-            && (file.Path.EndsWith("Card.cs", StringComparison.Ordinal) || file.Path is "Chat/CardCall.cs")
-            // This is the error shown in place of an unusable reply, not a card from a tool call.
-            && file.Path is not "Chat/UnusableToolRequestCard.cs").ToList();
+            && (file.Path.EndsWith("Card.cs", StringComparison.Ordinal) || file.Path.EndsWith("Call.cs", StringComparison.Ordinal))
+            && !excluded.Any(item => item.Path == file.Path)).ToList();
         cards.Select(file => file.Path).Should().Contain(
-            ["Chat/ToolCallCard.cs", "Chat/TakeoverCard.cs", "Chat/FileCard.cs", "Chat/DelegationCard.cs", "Chat/CardCall.cs"]);
+        [
+            "Chat/ToolCallCard.cs",
+            "Chat/TakeoverCard.cs",
+            "Chat/FileCard.cs",
+            "Chat/DelegationCard.cs",
+            "Chat/CardCall.cs",
+            "Chat/SecretInputCall.cs",
+        ]);
+        foreach (var (path, reason) in excluded)
+        {
+            Repository.NativeFiles(".cs").Select(file => file.Path).Should().Contain(path, reason);
+        }
 
         foreach (var (path, source) in cards)
         {
