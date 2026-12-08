@@ -190,40 +190,48 @@ public sealed class ToolCallRepository(DroverDbContext db)
     }
 
     /// <summary>
-    /// Calls waiting for <paramref name="userId"/> to answer, oldest id first. Pending only, on a run that is waiting
-    /// and not being cancelled. The run's person may answer any of them. A space admin may answer one they can see,
-    /// except a secret, which stays with the run's person. Row-level security already hides a call in a conversation
-    /// the caller cannot read.
+    /// One page of calls waiting for <paramref name="userId"/> to answer, oldest id first, at most
+    /// <paramref name="limit"/> of them. <paramref name="after"/> is the previous page's last call id. Pending only.
+    /// The root run must be waiting and not being cancelled, the same gate as an answer. The root's conversation is
+    /// joined, so a call on a delegated child stays hidden when that conversation is private. The run's person may
+    /// answer any call. A space admin may answer one they can see, except a secret, which stays with the run's person.
     /// </summary>
     public async Task<List<AnswerableCall>> ListAnswerable(
         Guid userId,
         bool isSpaceAdmin,
         IReadOnlyCollection<string> secretToolNames,
+        Guid? after,
+        int limit,
         CancellationToken cancellationToken)
     {
         var secrets = secretToolNames.ToArray();
         return await (
             from call in db.ToolCalls.AsNoTracking()
             join run in db.Runs.AsNoTracking() on call.RunId equals run.Id
+            join root in db.Runs.AsNoTracking() on run.RootRunId equals root.Id
+            join thread in db.Threads.AsNoTracking() on root.ThreadId equals thread.Id
             join bot in db.Bots.AsNoTracking() on run.BotId equals bot.Id
             join tool in db.Tools.AsNoTracking() on call.ToolId equals tool.Id
             where call.Status == ToolCallStatus.PendingApproval
-                && run.Status == RunStatus.Waiting
-                && run.CancelRequestedAt == null
+                && root.Status == RunStatus.Waiting
+                && root.CancelRequestedAt == null
+                && thread.Id == root.ThreadId
+                && (after == null || call.Id.CompareTo(after.Value) > 0)
                 && (run.PrincipalUserId == userId || (isSpaceAdmin && !secrets.Contains(call.ToolName)))
             orderby call.Id
             select new AnswerableCall(
                 call.Id,
                 run.Id,
-                run.RootRunId,
+                root.Id,
                 call.ThreadId,
                 bot.Id,
                 bot.Name,
                 call.ToolName,
                 tool.Title,
                 call.Arguments,
-                run.WaitingSince,
+                root.WaitingSince,
                 call.StartedAt))
+            .Take(limit)
             .ToListAsync(cancellationToken);
     }
 

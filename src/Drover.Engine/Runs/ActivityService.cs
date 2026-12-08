@@ -18,8 +18,11 @@ public sealed class ActivityService(RunRepository runs, MessageRepository messag
 
     #region Constants
 
-    /// <summary>How many root runs one page returns. The cursor is the last run's id.</summary>
+    /// <summary>How many rows one page returns. The cursor is the last row's id.</summary>
     public const int PageSize = 30;
+
+    /// <summary>The longest first line kept on a run row, cut on a character boundary.</summary>
+    public const int AskedLength = 200;
 
     #endregion
 
@@ -84,25 +87,33 @@ public sealed class ActivityService(RunRepository runs, MessageRepository messag
         return new RunPage(rows, hasMore ? page[^1].Run.Id : null);
     }
 
-    /// <summary>Tool calls and takeovers waiting for this person to answer, oldest first.</summary>
-    public async Task<IReadOnlyList<WaitingOnCaller>> ListWaiting(
+    /// <summary>
+    /// One page of calls waiting for this person, oldest first. <paramref name="after"/> is the previous page's last
+    /// call id.
+    /// </summary>
+    public async Task<WaitingPage> ListWaiting(
         Guid userId,
         bool isSpaceAdmin,
+        Guid? after,
         CancellationToken cancellationToken)
     {
-        var calls = await toolCalls.ListAnswerable(userId, isSpaceAdmin, secretToolNames, cancellationToken);
-        return [.. calls.Select(call => new WaitingOnCaller(
-            call.Id,
-            call.RunId,
-            call.RootRunId,
-            call.ThreadId,
-            call.BotId,
-            call.BotName,
-            call.ToolName,
-            call.ToolTitle,
-            ArgumentsOf(call.Arguments),
-            ComputerTools.IsHandover(call.ToolName),
-            call.WaitingSince ?? call.StartedAt))];
+        var found = await toolCalls.ListAnswerable(userId, isSpaceAdmin, secretToolNames, after, PageSize + 1, cancellationToken);
+        var hasMore = found.Count > PageSize;
+        var page = hasMore ? found[..PageSize] : found;
+        return new WaitingPage(
+            [.. page.Select(call => new WaitingOnCaller(
+                call.Id,
+                call.RunId,
+                call.RootRunId,
+                call.ThreadId,
+                call.BotId,
+                call.BotName,
+                call.ToolName,
+                call.ToolTitle,
+                ArgumentsOf(call.Arguments),
+                KindOf(call.ToolName),
+                call.WaitingSince ?? call.StartedAt))],
+            hasMore ? page[^1].Id : null);
     }
 
     #endregion
@@ -121,7 +132,42 @@ public sealed class ActivityService(RunRepository runs, MessageRepository messag
         }
 
         var line = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
-        return string.IsNullOrEmpty(line) ? null : line;
+        return string.IsNullOrEmpty(line) ? null : Cut(line);
+    }
+
+    /// <summary>The first <see cref="AskedLength"/> characters, never splitting one.</summary>
+    private static string Cut(string line)
+    {
+        var kept = 0;
+        var index = 0;
+
+        foreach (var rune in line.EnumerateRunes())
+        {
+            if (kept == AskedLength)
+            {
+                return line[..index];
+            }
+
+            kept++;
+            index += rune.Utf16SequenceLength;
+        }
+
+        return line;
+    }
+
+    private static string KindOf(string toolName)
+    {
+        if (ComputerTools.IsHandover(toolName))
+        {
+            return "takeover";
+        }
+
+        if (ComputerTools.IsAskSecret(toolName))
+        {
+            return "secret";
+        }
+
+        return "approval";
     }
 
     private static string ArgumentsOf(JsonElement arguments) =>

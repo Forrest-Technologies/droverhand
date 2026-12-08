@@ -28,6 +28,7 @@ public sealed class RunViewsTests(PostgresServer postgres)
         var childThread = Guid.CreateVersion7();
         var otherThread = Guid.CreateVersion7();
         var toolId = Guid.CreateVersion7();
+        var wide = $"{new string('a', 199)}😀{new string('b', 40)}";
         await AddPerson(world, other);
 
         await world.Transact(services =>
@@ -41,6 +42,11 @@ public sealed class RunViewsTests(PostgresServer postgres)
 
             for (var number = 1; number <= 31; number++)
             {
+                if (number == 3)
+                {
+                    continue;
+                }
+
                 var runId = RunId(number);
                 var messageId = MessageId(number);
                 db.Messages.Add(Note(messageId, ownThread, world.UserId, number, $"Ask {number}"));
@@ -80,7 +86,7 @@ public sealed class RunViewsTests(PostgresServer postgres)
             });
 
             var sharedMessage = MessageId(44);
-            db.Messages.Add(Note(sharedMessage, sharedThread, Audience.Everyone, 1, "Shared ask"));
+            db.Messages.Add(Note(sharedMessage, sharedThread, Audience.Everyone, 1, wide));
             db.Runs.Add(Root(RunId(44), sharedThread, world.BotId, world.UserId, sharedMessage, RunTrigger.Message, RunStatus.Waiting, waitingSince: started));
             db.ToolCalls.Add(Call(RunId(70), RunId(41), ownThread, world.UserId, toolId, "shell.run"));
             db.ToolCalls.Add(Call(RunId(71), RunId(44), sharedThread, Audience.Everyone, toolId, "shell.run"));
@@ -90,13 +96,17 @@ public sealed class RunViewsTests(PostgresServer postgres)
         await world.TransactAs(world.SpaceId, other, services =>
         {
             var db = services.GetRequiredService<DroverDbContext>();
-            db.Threads.Add(Conversation(otherThread, other, other, world.BotId));
-            db.Messages.Add(Note(MessageId(46), otherThread, other, 1, "Bob's ask"));
-            db.Runs.Add(Root(RunId(46), otherThread, world.BotId, other, MessageId(46), RunTrigger.Message, RunStatus.Completed));
+            db.Threads.Add(Conversation(otherThread, other, other, scout));
+            db.Messages.Add(Note(MessageId(3), otherThread, other, 1, "Hidden ask"));
+            db.Runs.Add(Root(RunId(3), otherThread, scout, other, MessageId(3), RunTrigger.Message, RunStatus.Completed));
+            db.ToolCalls.Add(Call(RunId(73), RunId(3), otherThread, other, toolId, "shell.run"));
             return Task.FromResult(true);
         });
 
-        var visible = specialRunNumbers.Concat(Enumerable.Range(1, 31).Reverse()).Select(RunId).ToArray();
+        var visible = specialRunNumbers
+            .Concat(Enumerable.Range(1, 31).Where(number => number != 3).Reverse())
+            .Select(RunId)
+            .ToArray();
         var first = await List(world, world.UserId, admin: true);
         var byBot = await List(world, world.UserId, admin: true, botId: scout);
         var failed = await List(world, world.UserId, admin: true, outcome: RunStatus.Failed);
@@ -111,7 +121,8 @@ public sealed class RunViewsTests(PostgresServer postgres)
 
         first.Runs.Select(run => run.Id).Should().Equal(visible.Take(ActivityService.PageSize));
         first.Next.Should().Be(visible[ActivityService.PageSize - 1]);
-        first.Runs.Should().NotContain(run => run.Id == RunId(45) || run.Id == RunId(46));
+        first.Runs.Should().NotContain(run => run.Id == RunId(45) || run.Id == RunId(3));
+        first.Runs.Single(run => run.Id == RunId(44)).Asked.Should().Be($"{new string('a', 199)}😀");
         byBot.Runs.Should().ContainSingle().Which.Should().Match<RunRow>(run =>
             run.Id == RunId(40)
             && run.BotName == "Scout"
@@ -132,9 +143,51 @@ public sealed class RunViewsTests(PostgresServer postgres)
         asked.Next.Should().Be(messageIds[ActivityService.PageSize - 1]);
         waiting.Runs.Select(run => run.Id).Should().Equal(RunId(44), RunId(41));
         waiting.Runs.Should().OnlyContain(run => run.WaitingForCaller);
-        asMember.Runs.Select(run => run.Id).Should().Equal(RunId(46), RunId(44));
+        asMember.Runs.Select(run => run.Id).Should().Equal(RunId(44), RunId(3));
         asMember.Runs.Single(run => run.Id == RunId(44)).WaitingForCaller.Should().BeFalse();
         memberWaiting.Runs.Should().BeEmpty();
+
+        var forged = await List(world, world.UserId, admin: true, after: RunId(3));
+        forged.Runs.Should().NotContain(run => run.Id == RunId(3));
+        forged.Runs.Select(run => run.Id).Should().Equal(RunId(2), RunId(1));
+
+        foreach (var status in Enum.GetValues<RunStatus>())
+        {
+            await SetHidden(world, run =>
+            {
+                run.Status = status;
+                run.Trigger = RunTrigger.Message;
+                run.BotId = scout;
+            });
+            var matched = await Every(world, world.UserId, admin: true, outcome: status);
+            matched.Should().NotContain(run => run.Id == RunId(3));
+        }
+
+        foreach (var trigger in Enum.GetValues<RunTrigger>())
+        {
+            await SetHidden(world, run =>
+            {
+                run.Status = RunStatus.Completed;
+                run.Trigger = trigger;
+                run.BotId = scout;
+            });
+            var matched = await Every(world, world.UserId, admin: true, started: trigger);
+            matched.Should().NotContain(run => run.Id == RunId(3));
+        }
+
+        var scoutRuns = await Every(world, world.UserId, admin: true, botId: scout);
+        scoutRuns.Should().Contain(run => run.Id == RunId(40));
+        scoutRuns.Should().NotContain(run => run.Id == RunId(3));
+
+        await SetHidden(world, run =>
+        {
+            run.Status = RunStatus.Waiting;
+            run.Trigger = RunTrigger.Message;
+            run.BotId = scout;
+        });
+        var waitingOnCaller = await Every(world, world.UserId, admin: true, waitingForCaller: true);
+        waitingOnCaller.Should().Contain(run => run.Id == RunId(41));
+        waitingOnCaller.Should().NotContain(run => run.Id == RunId(3));
 
         await world.Transact(services => services.GetRequiredService<DroverDbContext>().Runs
             .Where(run => run.Id == RunId(31) || run.Id == RunId(41))
@@ -179,6 +232,11 @@ public sealed class RunViewsTests(PostgresServer postgres)
             AddWaiting(db, 3, sharedThread, Audience.Everyone, world.BotId, world.UserId, toolId, "shell.run");
             AddWaiting(db, 4, sharedThread, Audience.Everyone, world.BotId, world.UserId, toolId, "computer.ask_secret");
             AddWaiting(db, 6, sharedThread, Audience.Everyone, world.BotId, other, toolId, "shell.run");
+
+            for (var number = 100; number <= 125; number++)
+            {
+                AddWaiting(db, number, ownThread, world.UserId, world.BotId, world.UserId, toolId, "shell.run");
+            }
             db.Runs.Add(Root(RunId(8), ownThread, world.BotId, world.UserId, null, RunTrigger.Message, RunStatus.Completed));
             db.ToolCalls.Add(Call(RunId(80), RunId(8), ownThread, world.UserId, toolId, "shell.run"));
             db.Runs.Add(Root(RunId(9), ownThread, world.BotId, world.UserId, null, RunTrigger.Message, RunStatus.Waiting, waitingSince: started, cancelRequested: true));
@@ -197,19 +255,115 @@ public sealed class RunViewsTests(PostgresServer postgres)
         var owner = await Waiting(world, world.UserId, admin: true);
         var asMember = await Waiting(world, world.UserId, admin: false);
         var otherPerson = await Waiting(world, other, admin: false);
+        var otherAdmin = await Waiting(world, other, admin: true);
+        int[] ownerNumbers = [1, 2, 3, 4, 6, .. Enumerable.Range(100, 26)];
+        var ownerIds = ownerNumbers.Select(RunId).ToArray();
 
-        owner.Select(call => call.Id).Should().Equal(RunId(1), RunId(2), RunId(3), RunId(4), RunId(6));
-        owner.Single(call => call.Id == RunId(2)).Takeover.Should().BeTrue();
-        owner.Where(call => call.Id != RunId(2)).Should().OnlyContain(call => !call.Takeover);
-        owner.Should().OnlyContain(call => call.Since == started && call.BotName == "Helper");
-        JsonElement.Parse(owner[0].Arguments).GetProperty("command").GetString().Should().Be("ls");
-        asMember.Select(call => call.Id).Should().Equal(RunId(1), RunId(2), RunId(3), RunId(4));
-        otherPerson.Select(call => call.Id).Should().Equal(RunId(5), RunId(6));
+        owner.Calls.Select(call => call.Id).Should().Equal(ownerIds.Take(ActivityService.PageSize));
+        owner.Next.Should().Be(ownerIds[ActivityService.PageSize - 1]);
+        owner.Calls.Single(call => call.Id == RunId(1)).Kind.Should().Be("approval");
+        owner.Calls.Single(call => call.Id == RunId(2)).Kind.Should().Be("takeover");
+        owner.Calls.Single(call => call.Id == RunId(4)).Kind.Should().Be("secret");
+        owner.Calls.Should().OnlyContain(call => call.Since == started && call.BotName == "Helper");
+        JsonElement.Parse(owner.Calls[0].Arguments).GetProperty("command").GetString().Should().Be("ls");
+        (await Waiting(world, world.UserId, admin: true, after: owner.Next)).Calls.Select(call => call.Id)
+            .Should().Equal(ownerIds.Skip(ActivityService.PageSize));
+        asMember.Calls.Select(call => call.Id).Should().Equal(ownerIds.Where(id => id != RunId(6)));
+        otherPerson.Calls.Select(call => call.Id).Should().Equal(RunId(5), RunId(6));
+        otherAdmin.Calls.Select(call => call.Id).Should().Equal(RunId(3), RunId(5), RunId(6));
+        otherAdmin.Calls.Should().NotContain(call => call.Kind == "secret");
+    }
+
+    [Fact]
+    public async Task A_call_on_a_child_run_follows_the_root()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var other = Guid.CreateVersion7();
+        var rootThread = Guid.CreateVersion7();
+        var childThread = Guid.CreateVersion7();
+        var toolId = Guid.CreateVersion7();
+        await AddPerson(world, other);
+
+        await world.Transact(services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            db.Threads.Add(Conversation(rootThread, world.UserId, world.UserId, world.BotId));
+            db.Threads.Add(Conversation(childThread, world.UserId, Audience.Everyone, world.BotId));
+            db.Tools.Add(Tool(toolId));
+            db.Runs.Add(Root(RunId(50), rootThread, world.BotId, world.UserId, null, RunTrigger.Message, RunStatus.Waiting, waitingSince: started));
+            db.Runs.Add(new Run
+            {
+                Id = RunId(51),
+                ThreadId = childThread,
+                BotId = world.BotId,
+                PrincipalUserId = world.UserId,
+                RootRunId = RunId(50),
+                ParentRunId = RunId(50),
+                Depth = 1,
+                Trigger = RunTrigger.Delegation,
+                Status = RunStatus.Running,
+            });
+            db.ToolCalls.Add(Call(RunId(52), RunId(51), childThread, Audience.Everyone, toolId, "shell.run"));
+            return Task.FromResult(true);
+        });
+
+        var ownerCalls = await Waiting(world, world.UserId, admin: true);
+        var adminCalls = await Waiting(world, other, admin: true);
+        var ownerRuns = await List(world, world.UserId, admin: true, waitingForCaller: true);
+        var adminRuns = await List(world, other, admin: true, waitingForCaller: true);
+
+        ownerCalls.Calls.Select(call => call.Id).Should().Equal(RunId(52));
+        adminCalls.Calls.Should().BeEmpty();
+        ownerRuns.Runs.Select(run => run.Id).Should().Equal(RunId(50));
+        adminRuns.Runs.Should().BeEmpty();
+
+        await world.Transact(async services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            (await db.Runs.SingleAsync(run => run.Id == RunId(50), Token)).Status = RunStatus.Running;
+            (await db.Runs.SingleAsync(run => run.Id == RunId(51), Token)).Status = RunStatus.Waiting;
+            return true;
+        });
+
+        (await Waiting(world, world.UserId, admin: true)).Calls.Should().BeEmpty();
+        (await Waiting(world, other, admin: true)).Calls.Should().BeEmpty();
+        (await List(world, world.UserId, admin: true, waitingForCaller: true)).Runs.Should().BeEmpty();
     }
 
     #endregion
 
     #region Private Methods
+
+    private static async Task<List<RunRow>> Every(
+        RunWorld world,
+        Guid userId,
+        bool admin,
+        Guid? botId = null,
+        RunStatus? outcome = null,
+        RunTrigger? started = null,
+        bool waitingForCaller = false)
+    {
+        List<RunRow> rows = [];
+        Guid? after = null;
+
+        do
+        {
+            var page = await List(world, userId, admin, after, botId, outcome, started, waitingForCaller);
+            rows.AddRange(page.Runs);
+            after = page.Next;
+        }
+        while (after is not null);
+
+        return rows;
+    }
+
+    private static Task<bool> SetHidden(RunWorld world, Action<Run> edit) =>
+        world.Transact(async services =>
+        {
+            var run = await services.GetRequiredService<DroverDbContext>().Runs.SingleAsync(row => row.Id == RunId(3), Token);
+            edit(run);
+            return true;
+        });
 
     private static async Task<RunPage> List(
         RunWorld world,
@@ -230,8 +384,11 @@ public sealed class RunViewsTests(PostgresServer postgres)
             waitingForCaller,
             Token));
 
-    private static Task<IReadOnlyList<WaitingOnCaller>> Waiting(RunWorld world, Guid userId, bool admin) =>
-        world.TransactAs(world.SpaceId, userId, services => services.GetRequiredService<ActivityService>().ListWaiting(userId, admin, Token));
+    private static Task<WaitingPage> Waiting(RunWorld world, Guid userId, bool admin, Guid? after = null) =>
+        world.TransactAs(
+            world.SpaceId,
+            userId,
+            services => services.GetRequiredService<ActivityService>().ListWaiting(userId, admin, after, Token));
 
     private static Task<bool> AddPerson(RunWorld world, Guid userId) =>
         world.TransactAs(world.SpaceId, userId, services =>

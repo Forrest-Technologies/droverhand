@@ -27,7 +27,7 @@ public static class RunEndpoints
             .WithSummary("Root runs the caller may see, newest first. Pass the next cursor as after.");
         runs.MapGet("/waiting", ListWaiting)
             .WithName("ListWaitingOnCaller")
-            .WithSummary("Tool calls and takeovers waiting for the caller, oldest first.");
+            .WithSummary("Calls waiting for the caller, oldest first. Pass the next cursor as after.");
         runs.MapGet("/{runId:guid}", GetRun).WithName("GetRun");
         space.MapPost("/runs/{runId:guid}/cancel", CancelRun)
             .WithName("CancelRun")
@@ -87,12 +87,13 @@ public static class RunEndpoints
         return TypedResults.Ok(page);
     }
 
-    private static async Task<Ok<IReadOnlyList<WaitingOnCaller>>> ListWaiting(HttpContext context, ActivityService activity)
+    private static async Task<Ok<WaitingPage>> ListWaiting(Guid? after, HttpContext context, ActivityService activity)
     {
         var access = context.GetSpaceAccess();
         var waiting = await activity.ListWaiting(
             access.UserId,
             access.Role <= MembershipRole.Admin,
+            after,
             context.RequestAborted);
         return TypedResults.Ok(waiting);
     }

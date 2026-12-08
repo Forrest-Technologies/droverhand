@@ -95,13 +95,16 @@ public sealed class ActivityApiTests(PostgresServer postgres) : ServerTestBase(p
         var visible = leadingRunNumbers.Concat(Enumerable.Range(1, 31).Reverse()).Select(RunId).ToArray();
         var path = $"{Space(alice.SpaceId)}/runs";
         var unknown = await asAlice.Get($"{path}?outcome=nope");
+        var unknownStart = await asAlice.Get($"{path}?started=nope");
         var first = await GetFor<RunPage>(asAlice, path);
         var byBot = await GetFor<RunPage>(asAlice, $"{path}?botId={scout}&outcome=failed&started=schedule");
         var waiting = await GetFor<RunPage>(asAlice, $"{path}?waitingForMe=true");
         var bobSees = await GetFor<RunPage>(asBob, path);
 
         unknown.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        unknownStart.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Title(unknown)).Should().Be("Outcome is queued, running, waiting, completed, failed, or cancelled.");
+        (await Title(unknownStart)).Should().Be("Started is message, schedule, delegation, or initiative.");
         first.Runs.Select(run => run.Id).Should().Equal(visible.Take(ActivityService.PageSize));
         first.Runs.Should().NotContain(run => run.Id == RunId(45) || run.Id == RunId(46));
         first.Next.Should().Be(visible[ActivityService.PageSize - 1]);
@@ -110,13 +113,15 @@ public sealed class ActivityApiTests(PostgresServer postgres) : ServerTestBase(p
         waiting.Runs.Select(run => run.Id).Should().Equal(RunId(41));
         bobSees.Runs.Select(run => run.Id).Should().Equal(RunId(46), RunId(44));
 
-        var approved = await asAlice.Post($"{Space(alice.SpaceId)}/tool-calls/{callId}/decision", new ToolDecisionRequest(true));
-        var again = await asAlice.Post($"{Space(alice.SpaceId)}/tool-calls/{callId}/decision", new ToolDecisionRequest(false));
+        var againClient = NewClient();
+        againClient.TakeCookiesOf(asAlice);
+        var decisions = await Task.WhenAll(
+            asAlice.Post($"{Space(alice.SpaceId)}/tool-calls/{callId}/decision", new ToolDecisionRequest(true)),
+            againClient.Post($"{Space(alice.SpaceId)}/tool-calls/{callId}/decision", new ToolDecisionRequest(false)));
         var second = await GetFor<RunPage>(asAlice, $"{path}?after={first.Next}");
         var stillWaiting = await GetFor<RunPage>(asAlice, $"{path}?waitingForMe=true");
 
-        approved.StatusCode.Should().Be(HttpStatusCode.OK);
-        again.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        decisions.Select(response => response.StatusCode).Should().BeEquivalentTo([HttpStatusCode.OK, HttpStatusCode.Conflict]);
         second.Runs.Select(run => run.Id).Should().Equal(visible.Skip(ActivityService.PageSize));
         second.Runs.Select(run => run.Id).Intersect(first.Runs.Select(run => run.Id)).Should().BeEmpty();
         stillWaiting.Runs.Should().BeEmpty();
@@ -186,15 +191,43 @@ public sealed class ActivityApiTests(PostgresServer postgres) : ServerTestBase(p
         });
 
         var path = $"{Space(alice.SpaceId)}/runs/waiting";
-        var owner = await GetFor<List<WaitingOnCaller>>(asAlice, path);
-        var member = await GetFor<List<WaitingOnCaller>>(asBob, path);
-        var asSpaceAdmin = await GetFor<List<WaitingOnCaller>>(asAdmin, path);
+        var owner = await GetFor<WaitingPage>(asAlice, path);
+        var member = await GetFor<WaitingPage>(asBob, path);
+        var asSpaceAdmin = await GetFor<WaitingPage>(asAdmin, path);
 
-        owner.Select(call => call.Id).Should().Equal(RunId(1), RunId(2), RunId(3), RunId(4), RunId(6));
-        owner.Single(call => call.Id == RunId(2)).Takeover.Should().BeTrue();
-        JsonElement.Parse(owner[0].Arguments).GetProperty("command").GetString().Should().Be("ls");
-        member.Select(call => call.Id).Should().Equal(RunId(5), RunId(6));
-        asSpaceAdmin.Select(call => call.Id).Should().Equal(RunId(3), RunId(6));
+        owner.Calls.Select(call => call.Id).Should().Equal(RunId(1), RunId(2), RunId(3), RunId(4), RunId(6));
+        owner.Calls.Single(call => call.Id == RunId(1)).Kind.Should().Be("approval");
+        owner.Calls.Single(call => call.Id == RunId(2)).Kind.Should().Be("takeover");
+        owner.Calls.Single(call => call.Id == RunId(4)).Kind.Should().Be("secret");
+        owner.Next.Should().BeNull();
+        JsonElement.Parse(owner.Calls[0].Arguments).GetProperty("command").GetString().Should().Be("ls");
+        member.Calls.Select(call => call.Id).Should().Equal(RunId(5), RunId(6));
+        asSpaceAdmin.Calls.Select(call => call.Id).Should().Equal(RunId(3), RunId(6));
+        asSpaceAdmin.Calls.Should().NotContain(call => call.Kind == "secret");
+    }
+
+    [Fact]
+    public async Task A_stranger_is_refused_and_a_bad_filter_is_refused()
+    {
+        var alice = await SeedPerson("alice");
+        var eve = await SeedPerson("eve");
+        var asAlice = await SignIn(alice);
+        var asEve = await SignIn(eve);
+        var runs = $"{Space(alice.SpaceId)}/runs";
+        var waiting = $"{runs}/waiting";
+
+        (await NewClient().Get(runs)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await NewClient().Get(waiting)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await asEve.Get(runs)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await asEve.Get(waiting)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var badOutcome = await asAlice.Get($"{runs}?outcome=nope");
+        var badStarted = await asAlice.Get($"{runs}?started=nope");
+
+        badOutcome.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        badStarted.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Title(badOutcome)).Should().Be("Outcome is queued, running, waiting, completed, failed, or cancelled.");
+        (await Title(badStarted)).Should().Be("Started is message, schedule, delegation, or initiative.");
     }
 
     #endregion

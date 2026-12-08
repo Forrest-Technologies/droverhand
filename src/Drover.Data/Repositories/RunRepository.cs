@@ -430,8 +430,10 @@ public sealed class RunRepository(DroverDbContext db)
     #region Answerable Calls
 
     /// <summary>
-    /// Root ids of runs that are waiting, not being cancelled, and hold a pending call this person may answer: the
-    /// run's own person, or a space admin, except a secret, which only the run's person may answer.
+    /// Root ids with a pending call this person may answer. The root must be waiting and not being cancelled, the
+    /// same gate as an answer: a child run's own status does not count. The root's conversation is joined, so a call
+    /// on a delegated child stays hidden when that conversation is private. The run's own person may answer any call.
+    /// A space admin may answer one they can see, except a secret, which stays with the run's person.
     /// </summary>
     private IQueryable<Guid> RootsWithAnAnswerableCall(
         Guid userId,
@@ -442,11 +444,14 @@ public sealed class RunRepository(DroverDbContext db)
         return
             from call in db.ToolCalls.AsNoTracking()
             join run in db.Runs.AsNoTracking() on call.RunId equals run.Id
+            join root in db.Runs.AsNoTracking() on run.RootRunId equals root.Id
+            join thread in db.Threads.AsNoTracking() on root.ThreadId equals thread.Id
             where call.Status == ToolCallStatus.PendingApproval
-                && run.Status == RunStatus.Waiting
-                && run.CancelRequestedAt == null
+                && root.Status == RunStatus.Waiting
+                && root.CancelRequestedAt == null
+                && thread.Id == root.ThreadId
                 && (run.PrincipalUserId == userId || (isSpaceAdmin && !secrets.Contains(call.ToolName)))
-            select run.RootRunId;
+            select root.Id;
     }
 
     #endregion

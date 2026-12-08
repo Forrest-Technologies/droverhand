@@ -366,9 +366,15 @@ public sealed partial class DroverApi
         return Get<RunPage>(query.Count == 0 ? path : $"{path}?{string.Join('&', query)}", cancellationToken);
     }
 
-    /// <summary>Tool calls and takeovers waiting for the signed-in person, oldest first. Only calls they may answer.</summary>
-    public Task<List<WaitingOnCaller>> ListWaiting(Guid spaceId, CancellationToken cancellationToken = default) =>
-        Get<List<WaitingOnCaller>>($"{Space(spaceId)}/runs/waiting", cancellationToken);
+    /// <summary>
+    /// A page of calls waiting for the signed-in person, oldest first. Pass the previous page's
+    /// <see cref="WaitingPage.Next"/> as <paramref name="after"/>. Only calls they may answer.
+    /// </summary>
+    public Task<WaitingPage> ListWaiting(Guid spaceId, Guid? after = null, CancellationToken cancellationToken = default)
+    {
+        var path = $"{Space(spaceId)}/runs/waiting";
+        return Get<WaitingPage>(after is { } cursor ? $"{path}?after={cursor}" : path, cancellationToken);
+    }
 
     public Task<RunSummary> CancelRun(Guid spaceId, Guid runId, CancellationToken cancellationToken = default) =>
         Post<RunSummary>($"{Space(spaceId)}/runs/{runId}/cancel", null, cancellationToken);
