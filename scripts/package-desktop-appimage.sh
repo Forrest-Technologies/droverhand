@@ -26,6 +26,8 @@ SUMS
 app="$temp/DroverHand.AppDir"
 mkdir -p "$app/usr/bin"
 cp -a "$publish_dir"/. "$app/usr/bin/"
+mkdir -p "$app/usr/share/licenses/appimage"
+install -m 0644 licenses/appimage/*.txt "$app/usr/share/licenses/appimage/"
 install -m 0644 src/Shared/Web/icon-512.png "$app/drover.png"
 cat > "$app/drover.desktop" <<'DESKTOP'
 [Desktop Entry]

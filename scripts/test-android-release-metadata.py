@@ -50,8 +50,12 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn("environment: android-preview", workflow)
         self.assertIn("flags=(--latest=false)", workflow)
         self.assertIn("flags+=(--target \"$GITHUB_SHA\")", workflow)
-        self.assertIn("if: github.event_name == 'pull_request'", workflow)
+        build = (Path(__file__).parent.parent / ".github/workflows/android-build.yml").read_text()
+        self.assertIn("uses: ./.github/workflows/android-build.yml", workflow)
+        self.assertIn("if: github.event_name == 'pull_request'", build)
         self.assertNotIn("pull_request_target", workflow)
+        self.assertNotIn("secrets.", build)
+        self.assertNotIn("contents: write", build)
 
 
 

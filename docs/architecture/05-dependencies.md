@@ -117,6 +117,9 @@ No library is used for E2B or for Apple's push service. Neither has an official 
 
 ## Test and build dependencies
 
+The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/tree/1.9.1) (MIT) to package the existing Linux publish output. Both the tool and the [20251108 type-2 launcher](https://github.com/AppImage/type2-runtime/tree/20251108) are checksum-pinned. The launcher is a separate executable outside the DroverHand app. Its upstream license and notices, including libfuse's LGPL 2.1 terms, ship inside the AppImage under `usr/share/licenses/appimage`. The [launcher source and build instructions](https://github.com/AppImage/type2-runtime/blob/20251108/BUILD.md) identify the code needed to build a replacement runtime. Extract the DroverHand AppDir with `--appimage-extract` and use the replacement with appimagetool's `--runtime-file`.
+
+
 | Dependency | License | Standing | Use |
 | --- | --- | --- | --- |
 | xUnit v3 | Apache-2.0 | xUnit project, active | Test framework |
