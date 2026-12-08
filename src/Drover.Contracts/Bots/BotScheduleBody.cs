@@ -87,8 +87,8 @@ public sealed record BotScheduleResponse(
     /// <summary>"listed_senders" or "anyone". A routine that is not started by an email leaves it at the first.</summary>
     public string EmailSenderRule { get; init; } = "listed_senders";
 
-    /// <summary>The addresses and domains allowed to start an email routine. Never a credential.</summary>
-    public IReadOnlyList<string> EmailSenders { get; init; } = [];
+    /// <summary>The addresses and domains allowed to start an email routine, or null when it lists none. Never a credential.</summary>
+    public IReadOnlyList<string>? EmailSenders { get; init; }
 
     /// <summary>
     /// An email routine's address, set only in the answer that made it or replaced it. The address is the secret, so it

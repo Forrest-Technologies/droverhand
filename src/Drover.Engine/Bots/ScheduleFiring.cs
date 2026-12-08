@@ -290,8 +290,8 @@ public sealed class ScheduleFiring(
     /// this routine's earlier message, the body would be dropped.</item>
     /// </list>
     /// </remarks>
-    public async Task<bool> ReceiveMail(
-        Guid scheduleId, string addressHash, InboundMessage message, CancellationToken cancellationToken)
+    public async Task<MailOutcome> ReceiveMail(
+        Guid scheduleId, string addressHash, MailMessage message, CancellationToken cancellationToken)
     {
         Guid threadId;
         Guid spaceId;
@@ -304,16 +304,16 @@ public sealed class ScheduleFiring(
                 { Trigger: ScheduleTrigger.Email, Enabled: true } schedule
                 || !MailAddress.Matches(schedule.EmailKeyHash, presented))
             {
-                return false;
+                return MailOutcome.Handled;
             }
 
             spaceId = schedule.SpaceId;
             ownerUserId = schedule.OwnerUserId;
 
-            if (await DecideMail(schedule, message, time.GetUtcNow(), count: true, cancellationToken) is { } decided)
+            if (await DecideMail(schedule, message, time.GetUtcNow(), count: true, cancellationToken) is not null)
             {
                 await work.Commit(cancellationToken);
-                return decided;
+                return MailOutcome.Handled;
             }
 
             threadId = (await OpenThread(schedule, ownerUserId, time.GetUtcNow(), automatic: true, cancellationToken)).Id;
@@ -330,16 +330,16 @@ public sealed class ScheduleFiring(
                 { Trigger: ScheduleTrigger.Email, Enabled: true } schedule
                 || !MailAddress.Matches(schedule.EmailKeyHash, presented))
             {
-                return false;
+                return MailOutcome.Handled;
             }
 
             var now = time.GetUtcNow();
             quiet = schedule.ThreadMode is ScheduleThreadMode.OnlyWhenNeeded or ScheduleThreadMode.DailyReview;
 
-            if (await DecideMail(schedule, message, now, count: false, cancellationToken) is { } decided)
+            if (await DecideMail(schedule, message, now, count: false, cancellationToken) is not null)
             {
                 await work.Commit(cancellationToken);
-                return decided;
+                return MailOutcome.Handled;
             }
 
             var delivery = new RoutineDelivery
@@ -360,7 +360,7 @@ public sealed class ScheduleFiring(
                 schedule.LastRunId = null;
                 schedule.LastOutcome = ScheduleOutcome.StillWaiting;
                 await work.Commit(cancellationToken);
-                return false;
+                return MailOutcome.Transient;
             }
 
             delivery.Outcome = RoutineDeliveryOutcome.Started;
@@ -386,7 +386,7 @@ public sealed class ScheduleFiring(
                 started.Queued?.Run.Id);
         }
 
-        return true;
+        return MailOutcome.Handled;
     }
 
     #endregion
@@ -399,7 +399,7 @@ public sealed class ScheduleFiring(
     /// between; only the first counts the delivery for the day.
     /// </summary>
     private async Task<bool?> DecideMail(
-        BotSchedule schedule, InboundMessage message, DateTimeOffset now, bool count, CancellationToken cancellationToken)
+        BotSchedule schedule, MailMessage message, DateTimeOffset now, bool count, CancellationToken cancellationToken)
     {
         var limits = await policies.GetMail(schedule.SpaceId, cancellationToken);
 
@@ -422,6 +422,12 @@ public sealed class ScheduleFiring(
         if (await Repeated(schedule, delivery, now, cancellationToken))
         {
             return true;
+        }
+
+        if (MailAddress.LocalPartOf(message.From) is null)
+        {
+            return await LogMail(schedule, delivery, RoutineDeliveryOutcome.Dropped,
+                "The sender is not one usable address.", cancellationToken);
         }
 
         if (schedule.EmailSenderRule is EmailSenderRule.ListedSenders
@@ -471,7 +477,7 @@ public sealed class ScheduleFiring(
         return true;
     }
 
-    private static RoutineDelivery Delivery(BotSchedule schedule, InboundMessage message, DateTimeOffset now) => new()
+    private static RoutineDelivery Delivery(BotSchedule schedule, MailMessage message, DateTimeOffset now) => new()
     {
         SpaceId = schedule.SpaceId,
         ScheduleId = schedule.Id,
@@ -487,7 +493,7 @@ public sealed class ScheduleFiring(
     /// on. Each of those is written as the last outcome, so the space's admins see why email stopped.
     /// </summary>
     private async Task<MailRefusal?> JudgeMail(
-        BotSchedule schedule, InboundMessage message, MailLimits limits, CancellationToken cancellationToken)
+        BotSchedule schedule, MailMessage message, MailLimits limits, CancellationToken cancellationToken)
     {
         if (message.SizeBytes > limits.MaxMessageBytes)
         {
@@ -547,7 +553,7 @@ public sealed class ScheduleFiring(
     /// attachment the path refuses is left out of the message, which still starts.
     /// </summary>
     private async Task<List<FilePart>> SaveAttachments(
-        Guid threadId, InboundMessage message, Guid ownerUserId, CancellationToken cancellationToken)
+        Guid threadId, MailMessage message, Guid ownerUserId, CancellationToken cancellationToken)
     {
         List<FilePart> attached = [];
 
@@ -575,18 +581,15 @@ public sealed class ScheduleFiring(
         return attached;
     }
 
-    private static string SenderLabel(InboundMessage message) =>
+    private static string SenderLabel(MailMessage message) =>
         string.IsNullOrWhiteSpace(message.FromName) ? message.From : $"{message.FromName} <{message.From}>";
-
-    private static string MailText(InboundMessage message) =>
-        !string.IsNullOrWhiteSpace(message.Text) ? message.Text : HtmlText.ToText(message.Html) ?? string.Empty;
 
     /// <summary>
     /// Sends the routine's message with the email attached as quoted outside material, and queues the run that answers
     /// it, unless one is already under way in that conversation.
     /// </summary>
     private async Task<ScheduleFire> SendMail(
-        BotSchedule schedule, Guid threadId, InboundMessage message, IReadOnlyList<FilePart> attachments,
+        BotSchedule schedule, Guid threadId, MailMessage message, IReadOnlyList<FilePart> attachments,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
         var thread = await threads.GetThreadForUpdate(threadId, cancellationToken)
@@ -601,7 +604,7 @@ public sealed class ScheduleFiring(
         var body = new EmailBodyPart(
             SenderLabel(message),
             message.Subject,
-            MailText(message),
+            message.Text,
             [.. attachments.Select(file => file.Name)]);
         List<MessagePart> parts = [new TextPart(schedule.Prompt), body, .. attachments];
         var sent = new Message

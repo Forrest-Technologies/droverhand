@@ -42,9 +42,15 @@ public sealed class EmailRoutineApiTests(PostgresServer postgres) : ServerTestBa
         var schedules = Schedules(spaceId, botId);
 
         var options = await GetFor<RoutineOptionsResponse>(client, $"{schedules}/options");
-        var made = await PostFor<BotScheduleResponse>(client, schedules, EmailBody("listed_senders", ["example.test"]), HttpStatusCode.Created);
+        var created = await client.Post(schedules, EmailBody("listed_senders", ["example.test"]));
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync(Token));
+        created.Headers.CacheControl?.NoStore.Should().BeTrue("the address is a secret and must not be kept");
+        var made = (await created.Content.ReadFromJsonAsync<BotScheduleResponse>(Token))!;
         var listed = await GetFor<List<BotScheduleResponse>>(client, schedules);
-        var replaced = await PostFor<BotScheduleResponse>(client, $"{schedules}/{made.Id}/email-address", null, HttpStatusCode.OK);
+        var rotated = await client.Post($"{schedules}/{made.Id}/email-address", null);
+        rotated.StatusCode.Should().Be(HttpStatusCode.OK, await rotated.Content.ReadAsStringAsync(Token));
+        rotated.Headers.CacheControl?.NoStore.Should().BeTrue("the new address is a secret and must not be kept");
+        var replaced = (await rotated.Content.ReadFromJsonAsync<BotScheduleResponse>(Token))!;
 
         options.EmailDomain.Should().Be("mail.example.test");
         made.Trigger.Should().Be("email");

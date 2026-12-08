@@ -27,6 +27,15 @@ public sealed class InboundMailOptions
     /// <summary>The most messages one read takes, so one pass cannot run on without end.</summary>
     public int BatchSize { get; set; } = 20;
 
+    /// <summary>
+    /// How many times one message is tried before it is let go. A message that is never finished cannot stop the
+    /// mailbox: after this many tries it is acknowledged and a warning names a hash of its key.
+    /// </summary>
+    public int MaxAttempts { get; set; } = 5;
+
+    /// <summary>How many messages the reader remembers an attempt count for, so the map cannot grow without end.</summary>
+    public int RememberedMessages { get; set; } = 500;
+
     #endregion
 
     #region Public Methods
@@ -36,6 +45,12 @@ public sealed class InboundMailOptions
 
     /// <summary>The time between two reads, never shorter than <see cref="MinimumPollSeconds"/>.</summary>
     public TimeSpan Interval => TimeSpan.FromSeconds(Math.Max(MinimumPollSeconds, PollSeconds));
+
+    /// <summary>The tries one message gets, never fewer than one.</summary>
+    public int Tries => Math.Max(1, MaxAttempts);
+
+    /// <summary>The attempt counts kept in memory, never fewer than one.</summary>
+    public int Remembered => Math.Max(1, RememberedMessages);
 
     #endregion
 }

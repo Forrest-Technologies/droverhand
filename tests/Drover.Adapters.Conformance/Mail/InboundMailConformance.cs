@@ -91,6 +91,17 @@ public abstract class InboundMailConformance
     }
 
     [Fact]
+    public async Task A_message_with_no_id_is_handed_over_as_it_arrived()
+    {
+        var (mail, deliver) = CreateMailbox();
+        deliver(Message(string.Empty));
+
+        var read = (await mail.Read(10, Token)).Should().ContainSingle().Which;
+
+        read.MessageId.Should().BeEmpty("the adapter does not invent an id; the server derives a key from the content");
+    }
+
+    [Fact]
     public async Task A_message_delivered_twice_is_handed_over_twice()
     {
         var (mail, deliver) = CreateMailbox();

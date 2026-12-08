@@ -211,7 +211,7 @@ public static class BotViews
             CallsRepeatedToday = schedule.CallsRepeatedToday,
             LastRefusal = CallSettings.Read<RoutineCallRefusal>(schedule.LastCallRefusalJson),
             EmailSenderRule = Words.Of(schedule.EmailSenderRule),
-            EmailSenders = schedule.EmailSenders,
+            EmailSenders = schedule.EmailSenders.Length == 0 ? null : schedule.EmailSenders,
         };
 
     public static BotScheduleResponse ToResponse(this ScheduleView view) => view.Schedule.ToResponse(view.LastRun) with { CallsADayCap = view.CallsADayCap };

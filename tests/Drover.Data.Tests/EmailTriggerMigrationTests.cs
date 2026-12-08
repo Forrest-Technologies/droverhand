@@ -39,6 +39,8 @@ public sealed class EmailTriggerMigrationTests(PostgresFixture postgres)
 
         (await ReadTriggers(scratch)).Should().BeEquivalentTo(["time", "call"],
             "going back removes the email routine the old shape cannot hold");
+        (await Scalar(scratch, "SELECT count(*)::int FROM routine_deliveries")).Should().Be(0,
+            "its delivery rows go with it");
         (await ReadColumns(scratch)).Should().NotContain(["email_key_hash", "email_sender_rule", "email_senders"]);
         email.Should().NotBe(Guid.Empty);
     }
@@ -105,6 +107,13 @@ public sealed class EmailTriggerMigrationTests(PostgresFixture postgres)
             EmailSenders = ["example.test"],
         };
         session.Db.BotSchedules.Add(email);
+        session.Db.RoutineDeliveries.Add(new RoutineDelivery
+        {
+            ScheduleId = email.Id,
+            DeliveryId = "delivered",
+            Outcome = RoutineDeliveryOutcome.Started,
+            ReceivedAt = DateTimeOffset.UtcNow,
+        });
         await session.Commit();
         return email.Id;
     }
@@ -125,6 +134,9 @@ public sealed class EmailTriggerMigrationTests(PostgresFixture postgres)
 
         return shapes;
     }
+
+    private async Task<int> Scalar(ScratchDatabase scratch, string sql) =>
+        (int)(await Query(AdminFor(scratch), sql)).Single()[0]!;
 
     private async Task<List<string>> ReadTriggers(ScratchDatabase scratch) =>
         [.. (await Query(AdminFor(scratch), "SELECT trigger FROM bot_schedules ORDER BY trigger"))

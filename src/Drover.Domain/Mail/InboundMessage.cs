@@ -25,6 +25,12 @@ public sealed record InboundMessage(
     #region Properties
 
     /// <summary>
+    /// When the mailbox received the message, as the adapter read it. A message with no id gets a key from this and its
+    /// content, so it must be the same on every read of the same message.
+    /// </summary>
+    public DateTimeOffset ReceivedAt { get; init; }
+
+    /// <summary>
     /// The bytes the message counts against a routine's limit: its bodies and the attachment contents. Bounded by the
     /// adapter, so a message that is too large to hold is never returned in full.
     /// </summary>

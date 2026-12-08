@@ -104,6 +104,7 @@ public static class EngineServiceExtensions
         services.AddSingleton<ScheduleRunner>();
         services.AddSingleton<RoutineCalls>();
         services.AddSingleton<RoutineMail>();
+        services.AddSingleton<InboundMailRun>();
         services.AddScoped<RuleService>();
         services.AddSingleton<RuleSuggestions>();
         services.AddScoped<SandboxSecretService>();

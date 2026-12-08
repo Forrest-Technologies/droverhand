@@ -148,7 +148,7 @@ public static class ScheduleEndpoints
             MaxCallsPerDay = null,
             CallsADayCap = null,
             AcceptingCalls = false,
-            EmailSenders = [],
+            EmailSenders = null,
             EmailSenderRule = "listed_senders",
         };
 

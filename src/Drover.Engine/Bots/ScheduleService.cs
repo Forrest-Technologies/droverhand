@@ -251,8 +251,11 @@ public sealed class ScheduleService(
             return ScheduleChange.NotFound;
         }
 
-        // A bot never reaches a call routine: its address and secret are for people who may edit the bot.
-        if (actor.BotId is not null && (schedule.Trigger is ScheduleTrigger.Call || edit.Trigger is ScheduleTrigger.Call))
+        // A bot never reaches a call or email routine: its address, its secret, and its sender rule are for people who
+        // may edit the bot. A bot cannot turn one into a timed routine with its own prompt either.
+        if (actor.BotId is not null
+            && (schedule.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email
+                || edit.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email))
         {
             return ScheduleChange.NotFound;
         }
@@ -486,7 +489,8 @@ public sealed class ScheduleService(
             return false;
         }
 
-        if (actor.BotId is not null && schedule.OwnerUserId != actor.UserId)
+        if (actor.BotId is not null
+            && (schedule.OwnerUserId != actor.UserId || schedule.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email))
         {
             return false;
         }
@@ -522,11 +526,11 @@ public sealed class ScheduleService(
     /// </summary>
     private ScheduleChange TurnOffForOwner(BotSchedule schedule, ScheduleEdit edit, Guid actorUserId)
     {
-        var call = schedule.Trigger is ScheduleTrigger.Call;
+        var noTime = schedule.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email;
         var rewrites = ChangesCallSettings(schedule, edit) || ChangesEmailSettings(schedule, edit)
             || edit.Trigger != schedule.Trigger
-            || (!call && edit.Cron.Trim() != schedule.Cron)
-            || (!call && edit.TimeZone.Trim() != schedule.TimeZone)
+            || (!noTime && edit.Cron.Trim() != schedule.Cron)
+            || (!noTime && edit.TimeZone.Trim() != schedule.TimeZone)
             || edit.Prompt != schedule.Prompt
             || edit.ThreadMode != schedule.ThreadMode;
 

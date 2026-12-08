@@ -181,6 +181,7 @@ public sealed partial record EmailBodyPart(string From, string Subject, string T
     /// </summary>
     public string DescribeForModel()
     {
+        var fence = Fence(Text);
         var quoted = Quoted(Text.Length == 0 ? "(The email had no body.)" : Text);
         var attachmentNames = Attachments is { Count: > 0 } names ? string.Join(", ", names.Select(OneLine)) : "(none)";
         return $"""
@@ -189,9 +190,9 @@ public sealed partial record EmailBodyPart(string From, string Subject, string T
             > From: {OneLine(From)}
             > Subject: {OneLine(Subject)}
             > Attachments: {attachmentNames}
-            ```text
+            {fence}text
             {quoted}
-            ```
+            {fence}
             [End of what was received with the email]
             """;
     }
@@ -200,11 +201,33 @@ public sealed partial record EmailBodyPart(string From, string Subject, string T
 
     #region Private Methods
 
+    /// <summary>
+    /// Every line break counts as one, including the bare newline, so a sender, a subject, or an attachment name cannot
+    /// carry a line of its own outside the quote.
+    /// </summary>
     private static string Quoted(string text) => string.Join("\n", Lines().Replace(text, "\n").Split('\n').Select(line => $"> {line}"));
 
     private static string OneLine(string text) => Lines().Replace(text, " ");
 
-    [GeneratedRegex("\r\n|[\r\u2028\u2029\u0085\v\f]")]
+    /// <summary>
+    /// A fence longer than any run of backticks in the body, so no line of the body can close it. The quoted body is
+    /// inside it, and the end marker follows it, so neither can be forged from the body.
+    /// </summary>
+    private static string Fence(string text)
+    {
+        var longest = 0;
+        var run = 0;
+
+        foreach (var character in text)
+        {
+            run = character is '`' ? run + 1 : 0;
+            longest = Math.Max(longest, run);
+        }
+
+        return new string('`', Math.Max(3, longest + 1));
+    }
+
+    [GeneratedRegex("\r\n|[\r\n\u2028\u2029\u0085\v\f]")]
     private static partial Regex Lines();
 
     #endregion

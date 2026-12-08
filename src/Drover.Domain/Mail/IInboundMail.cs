@@ -6,6 +6,12 @@ namespace Drover.Domain.Mail;
 /// adapter never sees a space. An adapter reads at least once and may read a message again after a restart, which is
 /// why the server keys each delivery by the message id.
 /// </summary>
+/// <remarks>
+/// The server's sender rule trusts the <see cref="InboundMessage.From"/> the adapter supplies. An adapter must supply an
+/// authenticated or envelope sender address, not one a message can set for display, and must set
+/// <see cref="InboundMessage.ReceivedAt"/> to when the mailbox received the message. Tests with an in-memory adapter
+/// cannot prove either; only a real adapter can.
+/// </remarks>
 public interface IInboundMail
 {
     #region Properties

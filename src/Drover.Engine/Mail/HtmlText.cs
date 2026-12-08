@@ -9,6 +9,9 @@ public static class HtmlText
 {
     #region Private Fields
 
+    /// <summary>The longest character reference read, which bounds the look at each ampersand.</summary>
+    private const int MaxReferenceLength = 10;
+
     private static readonly string[] blocks =
     [
         "p", "div", "br", "li", "ul", "ol", "tr", "table", "blockquote", "pre", "hr",
@@ -109,31 +112,33 @@ public static class HtmlText
 
     private static bool Reference(ReadOnlySpan<char> text, out string decoded, out int length)
     {
-        var end = text.IndexOf(';');
+        decoded = string.Empty;
+        length = 0;
 
-        if (end is < 2 or > 10)
+        // The scan is bounded, so a body of ampersands costs one short look each rather than a walk to the end.
+        var window = text[..Math.Min(text.Length, MaxReferenceLength + 2)];
+        var end = window.IndexOf(';');
+
+        if (end is < 3 or > MaxReferenceLength)
         {
-            decoded = string.Empty;
-            length = 0;
             return false;
         }
 
-        var name = text[1..end];
-        length = end + 1;
+        var name = window[1..end];
 
         if (name.StartsWith('#'))
         {
-            var number = name[1] is 'x' or 'X'
-                ? int.TryParse(name[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hex) ? hex : -1
-                : int.TryParse(name[1..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : -1;
-            if (number is > 0 and <= 0x10FFFF)
+            var digits = name[1] is 'x' or 'X' ? name[2..] : name[1..];
+
+            if (digits.Length == 0 || !TryNumber(name[1] is 'x' or 'X', digits, out var number)
+                || number is <= 0 or > 0x10FFFF or (>= 0xD800 and <= 0xDFFF))
             {
-                decoded = char.ConvertFromUtf32(number);
-                return true;
+                return false;
             }
 
-            decoded = string.Empty;
-            return false;
+            decoded = char.ConvertFromUtf32(number);
+            length = end + 1;
+            return true;
         }
 
         decoded = name.ToString() switch
@@ -154,8 +159,14 @@ public static class HtmlText
             _ => string.Empty,
         };
 
+        length = decoded.Length > 0 ? end + 1 : 0;
         return decoded.Length > 0;
     }
+
+    private static bool TryNumber(bool hex, ReadOnlySpan<char> digits, out int number) =>
+        hex
+            ? int.TryParse(digits, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out number)
+            : int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
 
     private static void NewLine(StringBuilder text)
     {

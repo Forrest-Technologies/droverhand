@@ -7,22 +7,41 @@ namespace Drover.Engine.Mail;
 /// (<see cref="ScheduleFiring.ReceiveMail"/>). No tenant transaction is held while the mailbox is read.
 /// </summary>
 /// <remarks>
-/// The message is read by the receive loop before this is called. A message that names no routine is dropped without a
-/// trace: there is no routine to log it on, and a stranger must not be able to grow a log by writing to a mailbox. A
-/// failure after the routine is found is logged by kind only, since its text could hold the message.
+/// A message that names no routine, or cannot be read, is <see cref="MailOutcome.Handled"/>: there is no routine to log
+/// it on, and retrying it would never end. A database or storage failure is <see cref="MailOutcome.Transient"/>, so the
+/// mailbox keeps the message. A failure is logged by kind only, since its text could hold the message. The message is
+/// redacted with the routine's secret local part before anything reads it again.
 /// </remarks>
 public sealed class RoutineMail(RunScopes scopes, ILogger<RoutineMail> logger)
 {
     #region Public Methods
 
-    /// <summary>True when the message started, repeated, or was logged against a routine it names.</summary>
-    public async Task<bool> Receive(InboundMessage message, CancellationToken cancellationToken)
+    /// <summary>What the server came to for this message: handled, or kept for another try.</summary>
+    public async Task<MailOutcome> Receive(InboundMessage raw, CancellationToken cancellationToken)
     {
-        if (MailAddress.LocalPartOf(message.To) is not { } localPart)
+        if (MailAddress.LocalPartOf(raw.To) is not { } localPart || MailAddress.DomainOf(raw.To) is not { } domain)
         {
-            return false;
+            logger.LogDebug("A message from the mailbox names no routine address");
+            return MailOutcome.Handled;
         }
 
+        MailMessage message;
+
+        try
+        {
+            if (!MailMessageText.TryRead(raw, out message, out var problem))
+            {
+                logger.LogInformation("A message from the mailbox could not be read: {Problem}", problem);
+                return MailOutcome.Handled;
+            }
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            logger.LogWarning("A message from the mailbox could not be read: {Failure}", failure.GetType().Name);
+            return MailOutcome.Handled;
+        }
+
+        message = message.Redact(localPart, domain);
         var hash = MailAddress.Hash(localPart);
         EmailRoutine? found;
 
@@ -35,29 +54,27 @@ public sealed class RoutineMail(RunScopes scopes, ILogger<RoutineMail> logger)
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
             logger.LogWarning("Finding the routine an email names failed: {Failure}", failure.GetType().Name);
-            return false;
+            return MailOutcome.Transient;
         }
 
         if (found is null)
         {
-            return false;
+            return MailOutcome.Handled;
         }
-
-        var received = false;
 
         try
         {
+            var outcome = MailOutcome.Transient;
             await scopes.For(found.SpaceId, found.OwnerUserId).InScope(async services =>
-                received = await services.GetRequiredService<ScheduleFiring>().ReceiveMail(found.ScheduleId, hash, message, cancellationToken));
+                outcome = await services.GetRequiredService<ScheduleFiring>().ReceiveMail(found.ScheduleId, hash, message, cancellationToken));
+            return outcome;
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
             // The message, its subject, and its sender could all be in the text of a failure. Only its kind is logged.
             logger.LogWarning("Receiving an email for routine {ScheduleId} failed: {Failure}", found.ScheduleId, failure.GetType().Name);
-            return false;
+            return MailOutcome.Transient;
         }
-
-        return received;
     }
 
     #endregion
