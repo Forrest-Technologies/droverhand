@@ -27,5 +27,7 @@ public static class AuditTargets
 
     public const string PhoneCall = "phone_call";
 
+    public const string Connector = "connector";
+
     #endregion
 }

@@ -105,6 +105,7 @@ public static class EngineServiceExtensions
         services.AddScoped<RuleService>();
         services.AddSingleton<RuleSuggestions>();
         services.AddScoped<SandboxSecretService>();
+        services.AddScoped<ConnectorService>();
         services.AddScoped<GitAccountService>();
         services.AddSingleton<GitSignIns>();
         services.AddSingleton<GitHostAccess>();

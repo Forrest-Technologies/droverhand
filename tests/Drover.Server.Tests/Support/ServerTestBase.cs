@@ -129,6 +129,22 @@ public abstract class ServerTestBase(PostgresServer postgres) : IAsyncLifetime
     protected DroverFactory NewPeerServer(AdjustableTimeProvider? time = null) =>
         new(database, keyRing, Logs, time ?? Time, Hashes, Settings, configure: ConfigureServices, listsTestKinds: true);
 
+    protected DroverFactory NewPeerServer(
+        IReadOnlyDictionary<string, string?> settings,
+        AdjustableTimeProvider? time = null) =>
+        new(database, keyRing, Logs, time ?? Time, Hashes, settings, configure: ConfigureServices, listsTestKinds: true);
+
+    protected static ApiClient NewClient(DroverFactory peer, string? remoteIp = null, string scheme = "https")
+    {
+        var http = peer.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri($"{scheme}://localhost"),
+            HandleCookies = false,
+            AllowAutoRedirect = false,
+        });
+        return new ApiClient(http) { RemoteIp = remoteIp };
+    }
+
     /// <summary>A WebSocket client for the server under test. The caller adds the headers a browser or an app would send.</summary>
     protected Microsoft.AspNetCore.TestHost.WebSocketClient NewSocketClient() => factory.Server.CreateWebSocketClient();
 

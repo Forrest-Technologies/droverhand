@@ -14,7 +14,7 @@ public sealed class ContractsCarryNoSecretsTests
 
     private static readonly string[] allowedWords = ["hasvalue", "requirescode", "usercode"];
 
-    private static readonly string[] inboundCredentialForms = ["SignInRequest", "SetupRequest", "RegisterRequest", "CreateModelConnectionRequest", "UpdateModelKeyRequest", "CreateToolConnectionRequest", "ConnectExtensionRequest", "ReplaceToolHeaderRequest", "ChangePasswordRequest", "ResetPasswordRequest", "PushDeviceRequest", "MovePushDeviceRequest", "FinishToolSignInRequest", "CreateSandboxSecretRequest", "RotateSandboxSecretRequest", "SetDecisionModelRequest", "ReplaceDecisionKeyRequest", "SetPhoneConnectionRequest", "ReplacePhoneKeyRequest", "CheckGitTokenRequest", "SecretInputRequest", "SetSimliKeyRequest", "SetTalkingAvatarKeyRequest", "RoutineCallAuthRequest"];
+    private static readonly string[] inboundCredentialForms = ["SignInRequest", "SetupRequest", "RegisterRequest", "CreateModelConnectionRequest", "UpdateModelKeyRequest", "CreateToolConnectionRequest", "ConnectExtensionRequest", "ReplaceToolHeaderRequest", "ChangePasswordRequest", "ResetPasswordRequest", "PushDeviceRequest", "MovePushDeviceRequest", "FinishToolSignInRequest", "CreateSandboxSecretRequest", "RotateSandboxSecretRequest", "SetDecisionModelRequest", "ReplaceDecisionKeyRequest", "SetPhoneConnectionRequest", "ReplacePhoneKeyRequest", "CheckGitTokenRequest", "SecretInputRequest", "SetSimliKeyRequest", "SetTalkingAvatarKeyRequest", "RoutineCallAuthRequest", "PairConnectorRequest"];
 
     // A card's figure, row and answer values are the words shown on the card, not credentials. Their names are fixed
     // by the card contract; #880 refuses a field label that names a credential, and an answer is the person's message.
@@ -28,6 +28,11 @@ public sealed class ContractsCarryNoSecretsTests
         // finishes nothing without the device code, which the server holds and never sends (#526 layer 5). This one
         // property only: every other "code" in a contract is still refused.
         (typeof(Drover.Contracts.Models.ModelSignInStarted), nameof(Drover.Contracts.Models.ModelSignInStarted.Code)),
+
+        // A connector pairing code is shown once to the person so they can pair a computer, valid 10 minutes and
+        // single-use, stored only as a hash, and never a vault secret (#661 R5, AGENTS.md section 8). The record
+        // prints its name only. This one property only.
+        (typeof(Drover.Contracts.Connectors.ConnectorPairingResponse), nameof(Drover.Contracts.Connectors.ConnectorPairingResponse.Code)),
 
         // A routine started by a call has a secret the server makes, and the person who made it must copy it once to
         // give it to the other system (#159). It is set only in the answer to the save or the replacement that made
@@ -96,6 +101,10 @@ public sealed class ContractsCarryNoSecretsTests
         new Drover.Contracts.Sandboxes.CreateSandboxSecretRequest("DEPLOY_TOKEN", null, "a-sandbox-secret-value", "brokered", ["api.example.test"], false, false, "space", null, null)
             .ToString().Should().NotContain("a-sandbox-secret-value");
         new Drover.Contracts.Sandboxes.RotateSandboxSecretRequest("a-sandbox-secret-value").ToString().Should().NotContain("a-sandbox-secret-value");
+        new Drover.Contracts.Connectors.PairConnectorRequest("ABCD-EFGH-JKLM", "Laptop", "macos", "1.0.0")
+            .ToString().Should().NotContain("ABCD-EFGH-JKLM");
+        new Drover.Contracts.Connectors.ConnectorPairingResponse(Guid.NewGuid(), "ABCD-EFGH-JKLM", DateTimeOffset.UtcNow)
+            .ToString().Should().NotContain("ABCD-EFGH-JKLM");
         inboundCredentialForms.Should().OnlyContain(name => name.EndsWith("Request", StringComparison.Ordinal));
         sample.ToString().Should().NotContain("a-password-value");
         setup.ToString().Should().NotContain("a-password-value").And.NotContain("CODE");
@@ -154,6 +163,7 @@ public sealed class ContractsCarryNoSecretsTests
     public void The_only_code_a_contract_may_carry_is_the_user_code_a_sign_in_shows()
     {
         ReachableProperties(typeof(Drover.Contracts.Models.ModelSignInStarted)).Should().BeEmpty();
+        ReachableProperties(typeof(Drover.Contracts.Connectors.ConnectorPairingResponse)).Should().BeEmpty();
         ReachableProperties(typeof(Drover.Contracts.Models.FinishModelSignInRequest)).Should().BeEmpty("its query is input only, and is not named a code");
         ReachableProperties(typeof(HoldsACode)).Should().Equal("HoldsACode.Code");
     }

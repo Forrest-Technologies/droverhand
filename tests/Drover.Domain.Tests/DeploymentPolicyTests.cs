@@ -47,6 +47,7 @@ public sealed class DeploymentPolicyTests
         var allowed = DeploymentPolicy.Rules.Where(rule => rule.IsAllowedWhenHosted).ToList();
 
         allowed.Select(rule => rule.Name).Should().Equal(
+            nameof(DeploymentPolicy.AllowLocalConnectors),
             nameof(DeploymentPolicy.AllowBotsBuildingBots),
             nameof(DeploymentPolicy.AllowBotMessaging),
             nameof(DeploymentPolicy.AllowConversationSummaries),
@@ -54,6 +55,7 @@ public sealed class DeploymentPolicyTests
         allowed.Select(rule => $"{rule.IsLocked} {rule.ReadText(DeploymentPolicy.Hosted)}").Should().AllBe("True true", "each is locked and on in the hosted preset");
         (DeploymentPolicy.Hosted with
         {
+            AllowLocalConnectors = false,
             AllowBotsBuildingBots = false,
             AllowBotMessaging = false,
             AllowConversationSummaries = false,

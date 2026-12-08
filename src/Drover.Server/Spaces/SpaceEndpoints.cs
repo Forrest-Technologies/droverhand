@@ -23,6 +23,7 @@ public static class SpaceEndpoints
         space.MapSpaceRuleEndpoints();
         space.MapSpaceApprovalEndpoints();
         space.MapBotDefaultsEndpoints();
+        space.MapSpaceConnectorEndpoints();
 
         // Model connections choose their own filter: testing one waits on the provider and must not hold a scope.
         root.MapModelConnectionEndpoints();
