@@ -54,13 +54,118 @@ public sealed class RoutineDeliveryTests(PostgresFixture postgres, IsolationFixt
         indexes.Single(index => index.GetDatabaseName() == "ix_routine_deliveries_space_id_schedule_id_signed_body_hash")
             .GetFilter().Should().Be($"signed_body_hash IS NOT NULL AND {RoutineDelivery.KeyOutcomes}");
 
-        var query = RoutineDeliveryKeys.ByDeliveryId(
+        var byId = RoutineDeliveryKeys.ByDeliveryId(
             session.Db.RoutineDeliveries, world.SpaceA, scheduleId, "delivery-one");
-        (await query.SingleAsync(TestContext.Current.CancellationToken)).DeliveryId.Should().Be("delivery-one");
-        var sql = query.ToQueryString();
-        sql.Should().Contain("delivery_id IS NOT NULL").And.Contain("'started'").And.Contain("'filtered'");
-        (await Explain(session.Db, WithLiteralParameters(sql)))
+        (await byId.SingleAsync(TestContext.Current.CancellationToken)).DeliveryId.Should().Be("delivery-one");
+        var idSql = byId.ToQueryString();
+        idSql.Should().Contain("delivery_id IS NOT NULL").And.Contain("'started'").And.Contain("'filtered'");
+        (await Explain(session.Db, WithLiteralParameters(idSql)))
             .Should().Contain("ix_routine_deliveries_space_id_schedule_id_delivery_id");
+
+        var byHash = RoutineDeliveryKeys.BySignedBody(
+            session.Db.RoutineDeliveries, world.SpaceA, scheduleId, new string('a', 64));
+        (await byHash.SingleAsync(TestContext.Current.CancellationToken)).SignedBodyHash.Should().Be(new string('a', 64));
+        var hashSql = byHash.ToQueryString();
+        hashSql.Should().Contain("signed_body_hash IS NOT NULL").And.Contain("'started'").And.Contain("'filtered'");
+        (await Explain(session.Db, WithLiteralParameters(hashSql)))
+            .Should().Contain("ix_routine_deliveries_space_id_schedule_id_signed_body_hash");
+    }
+
+    [Fact]
+    public async Task A_log_trim_uses_the_partial_log_index()
+    {
+        await using var scratch = await postgres.CreateScratchDatabase();
+        await using var provider = scratch.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var scheduleId = await SaveSchedule(provider, world.SpaceA, world.UserA1);
+        await using (var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1))
+        {
+            session.Db.RoutineDeliveries.Add(new RoutineDelivery
+            {
+                ScheduleId = scheduleId,
+                DeliveryId = "refused",
+                Outcome = RoutineDeliveryOutcome.Refused,
+            });
+            await session.Commit();
+        }
+
+        await using var check = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        check.Db.Model.FindEntityType(typeof(RoutineDelivery))!.GetIndexes()
+            .Single(index => index.GetDatabaseName() == "ix_routine_deliveries_log")
+            .GetFilter().Should().Be(RoutineDelivery.LogOutcomes);
+        var logs = check.Db.RoutineDeliveries.Where(row => row.SpaceId == world.SpaceA && row.ScheduleId == scheduleId
+            && (row.Outcome == RoutineDeliveryOutcome.Refused
+                || row.Outcome == RoutineDeliveryOutcome.Capped
+                || row.Outcome == RoutineDeliveryOutcome.RateLimited))
+            .OrderBy(row => row.ReceivedAt).ThenBy(row => row.Id);
+        var sql = logs.ToQueryString();
+        sql.Should().Contain("'refused'").And.Contain("'capped'").And.Contain("'rate_limited'");
+        (await Explain(check.Db, WithLiteralParameters(sql)))
+            .Should().Contain("ix_routine_deliveries_log");
+    }
+
+    [Fact]
+    public async Task A_rate_limited_body_from_before_can_be_accepted_again_and_downgraded()
+    {
+        await using var scratch = await postgres.CreateScratchDatabase();
+        await using var provider = scratch.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var scheduleId = await SaveSchedule(provider, world.SpaceA, world.UserA1);
+        var hash = new string('c', 64);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var options = new DbContextOptionsBuilder<DroverDbContext>();
+        options.UseDroverNpgsql(scratch.OwnerConnectionString);
+
+        await using (var context = new DroverDbContext(options.Options))
+        {
+            var migrator = context.GetService<IMigrator>();
+            await migrator.MigrateAsync("20261208120000_RoutineSignedDeliveries", cancellationToken);
+            await context.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE routine_deliveries NO FORCE ROW LEVEL SECURITY",
+                cancellationToken);
+            await context.Database.ExecuteSqlRawAsync(
+                """
+                INSERT INTO routine_deliveries (id, space_id, schedule_id, delivery_id, signed_body_hash, outcome)
+                VALUES ({0}, {1}, {2}, 'old', {3}, 'rate_limited')
+                """,
+                [Guid.CreateVersion7(), world.SpaceA, scheduleId, hash],
+                cancellationToken);
+            await context.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE routine_deliveries FORCE ROW LEVEL SECURITY",
+                cancellationToken);
+            await migrator.MigrateAsync("20261208130000_RoutineTriggerControls", cancellationToken);
+        }
+
+        await using (var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1))
+        {
+            var limited = await session.Db.RoutineDeliveries.SingleAsync(row => row.DeliveryId == "old", cancellationToken);
+            limited.Outcome.Should().Be(RoutineDeliveryOutcome.RateLimited);
+            limited.SignedBodyHash.Should().BeNull();
+            session.Db.RoutineDeliveries.Add(new RoutineDelivery
+            {
+                ScheduleId = scheduleId,
+                DeliveryId = "retry",
+                SignedBodyHash = hash,
+                Outcome = RoutineDeliveryOutcome.Started,
+            });
+            await session.Commit();
+        }
+
+        await using (var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1))
+        {
+            (await RoutineDeliveryKeys.BySignedBody(session.Db.RoutineDeliveries, world.SpaceA, scheduleId, hash)
+                .SingleAsync(cancellationToken)).DeliveryId.Should().Be("retry");
+        }
+
+        await using (var context = new DroverDbContext(options.Options))
+        {
+            await context.GetService<IMigrator>().MigrateAsync("20261208120000_RoutineSignedDeliveries", cancellationToken);
+        }
+
+        await using var after = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        var rows = await ReadLegacyDeliveries(after.Db);
+        rows.Should().ContainSingle(row => row.DeliveryId == "retry" && row.Outcome == "started" && row.Hash == hash);
+        rows.Should().ContainSingle(row => row.DeliveryId == "old" && row.Outcome == "rate_limited" && row.Hash == null);
     }
 
     [Fact]
@@ -194,6 +299,28 @@ public sealed class RoutineDeliveryTests(PostgresFixture postgres, IsolationFixt
         }
 
         return text;
+    }
+
+    private static async Task<List<(string DeliveryId, string Outcome, string? Hash)>> ReadLegacyDeliveries(DroverDbContext db)
+    {
+        var connection = db.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open)
+        {
+            await connection.OpenAsync();
+        }
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT delivery_id, outcome, signed_body_hash FROM routine_deliveries";
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<(string DeliveryId, string Outcome, string? Hash)>();
+        while (await reader.ReadAsync())
+        {
+            var storedHash = await reader.IsDBNullAsync(2) ? null : reader.GetString(2);
+            rows.Add((reader.GetString(0), reader.GetString(1), storedHash));
+        }
+
+        return rows;
     }
 
     private static async Task<string> Explain(DroverDbContext db, string sql)

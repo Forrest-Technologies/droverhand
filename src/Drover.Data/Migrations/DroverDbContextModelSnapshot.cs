@@ -970,6 +970,10 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt", "Id")
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_received_at_id");
 
+                b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt", "Id")
+                    .HasDatabaseName("ix_routine_deliveries_log")
+                    .HasFilter("outcome IN ('refused', 'capped', 'rate_limited')");
+
                 b.ToTable("routine_deliveries", t =>
                     {
                         t.HasCheckConstraint("ck_routine_deliveries_outcome", "outcome IN ('started', 'filtered', 'rate_limited', 'capped', 'refused')");

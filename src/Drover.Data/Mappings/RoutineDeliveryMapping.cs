@@ -20,6 +20,9 @@ public sealed class RoutineDeliveryMapping : IEntityTypeConfiguration<RoutineDel
             .IsUnique()
             .HasFilter($"signed_body_hash IS NOT NULL AND {RoutineDelivery.KeyOutcomes}");
         builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.ReceivedAt, delivery.Id });
+        builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.ReceivedAt, delivery.Id })
+            .HasDatabaseName("ix_routine_deliveries_log")
+            .HasFilter(RoutineDelivery.LogOutcomes);
         builder.WithinSpace<RoutineDelivery, BotSchedule>(nameof(RoutineDelivery.ScheduleId), onDelete: DeleteBehavior.Cascade);
     }
 

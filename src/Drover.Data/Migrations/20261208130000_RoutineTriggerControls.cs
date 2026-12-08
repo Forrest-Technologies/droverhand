@@ -127,9 +127,19 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
             table: "routine_deliveries",
             columns: ["space_id", "schedule_id", "received_at", "id"]);
 
+        migrationBuilder.CreateIndex(
+            name: "ix_routine_deliveries_log",
+            table: "routine_deliveries",
+            columns: ["space_id", "schedule_id", "received_at", "id"],
+            filter: "outcome IN ('refused', 'capped', 'rate_limited')");
+
         migrationBuilder.Sql(
             """
             ALTER TABLE routine_deliveries NO FORCE ROW LEVEL SECURITY;
+
+            UPDATE routine_deliveries
+            SET signed_body_hash = NULL
+            WHERE outcome NOT IN ('started', 'filtered');
 
             DELETE FROM routine_deliveries AS delivery
             USING (
@@ -164,6 +174,10 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
             name: "ix_routine_deliveries_space_id_schedule_id_received_at_id",
             table: "routine_deliveries");
 
+        migrationBuilder.DropIndex(
+            name: "ix_routine_deliveries_log",
+            table: "routine_deliveries");
+
         migrationBuilder.DropCheckConstraint(
             name: "ck_routine_deliveries_outcome",
             table: "routine_deliveries");
@@ -186,6 +200,17 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
                 ) AS position
                 FROM routine_deliveries
                 WHERE delivery_id IS NOT NULL
+            ) AS ranked
+            WHERE delivery.id = ranked.id AND ranked.position > 1;
+
+            DELETE FROM routine_deliveries AS delivery
+            USING (
+                SELECT id, row_number() OVER (
+                    PARTITION BY space_id, schedule_id, signed_body_hash
+                    ORDER BY CASE WHEN outcome IN ('started', 'filtered') THEN 0 ELSE 1 END, received_at DESC, id DESC
+                ) AS position
+                FROM routine_deliveries
+                WHERE signed_body_hash IS NOT NULL
             ) AS ranked
             WHERE delivery.id = ranked.id AND ranked.position > 1;
 

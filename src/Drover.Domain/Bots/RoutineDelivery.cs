@@ -25,6 +25,8 @@ public sealed class RoutineDelivery : ISpaceOwned
 
     public const string KeyOutcomes = "outcome IN ('started', 'filtered')";
 
+    public const string LogOutcomes = "outcome IN ('refused', 'capped', 'rate_limited')";
+
     #endregion
 
     #region Properties
