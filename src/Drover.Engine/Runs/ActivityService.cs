@@ -88,18 +88,19 @@ public sealed class ActivityService(RunRepository runs, MessageRepository messag
     }
 
     /// <summary>
-    /// One page of calls waiting for this person, oldest first. <paramref name="after"/> is the previous page's last
-    /// call id.
+    /// One page of calls waiting for this person, oldest wait first. <paramref name="after"/> is the previous page's
+    /// cursor, when the run began to wait and then the call id.
     /// </summary>
     public async Task<WaitingPage> ListWaiting(
         Guid userId,
         bool isSpaceAdmin,
-        Guid? after,
+        WaitingPlace? after,
         CancellationToken cancellationToken)
     {
         var found = await toolCalls.ListAnswerable(userId, isSpaceAdmin, secretToolNames, after, PageSize + 1, cancellationToken);
         var hasMore = found.Count > PageSize;
         var page = hasMore ? found[..PageSize] : found;
+        var last = hasMore ? page[^1] : null;
         return new WaitingPage(
             [.. page.Select(call => new WaitingOnCaller(
                 call.Id,
@@ -113,7 +114,7 @@ public sealed class ActivityService(RunRepository runs, MessageRepository messag
                 ArgumentsOf(call.Arguments),
                 KindOf(call.ToolName),
                 call.WaitingSince ?? call.StartedAt))],
-            hasMore ? page[^1].Id : null);
+            last is null ? null : WaitingCursor.Write(last.WaitingAt, last.Id));
     }
 
     #endregion

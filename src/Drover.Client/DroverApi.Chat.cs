@@ -367,13 +367,13 @@ public sealed partial class DroverApi
     }
 
     /// <summary>
-    /// A page of calls waiting for the signed-in person, oldest first. Pass the previous page's
+    /// A page of calls waiting for the signed-in person, oldest wait first. Pass the previous page's
     /// <see cref="WaitingPage.Next"/> as <paramref name="after"/>. Only calls they may answer.
     /// </summary>
-    public Task<WaitingPage> ListWaiting(Guid spaceId, Guid? after = null, CancellationToken cancellationToken = default)
+    public Task<WaitingPage> ListWaiting(Guid spaceId, string? after = null, CancellationToken cancellationToken = default)
     {
         var path = $"{Space(spaceId)}/runs/waiting";
-        return Get<WaitingPage>(after is { } cursor ? $"{path}?after={cursor}" : path, cancellationToken);
+        return Get<WaitingPage>(after is { Length: > 0 } cursor ? $"{path}?after={Uri.EscapeDataString(cursor)}" : path, cancellationToken);
     }
 
     public Task<RunSummary> CancelRun(Guid spaceId, Guid runId, CancellationToken cancellationToken = default) =>

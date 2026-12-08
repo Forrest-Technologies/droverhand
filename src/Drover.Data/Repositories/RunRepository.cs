@@ -264,6 +264,7 @@ public sealed class RunRepository(DroverDbContext db)
 
         if (filter.After is { } after)
         {
+            // A run id is a version 7 UUID, so id order is the order the runs were created.
             roots = roots.Where(run => run.Id.CompareTo(after) < 0);
         }
 

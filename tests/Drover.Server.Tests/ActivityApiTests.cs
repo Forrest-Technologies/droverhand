@@ -204,6 +204,8 @@ public sealed class ActivityApiTests(PostgresServer postgres) : ServerTestBase(p
         member.Calls.Select(call => call.Id).Should().Equal(RunId(5), RunId(6));
         asSpaceAdmin.Calls.Select(call => call.Id).Should().Equal(RunId(3), RunId(6));
         asSpaceAdmin.Calls.Should().NotContain(call => call.Kind == "secret");
+        (await asAlice.Get($"{path}?after=not-a-cursor")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Title(await asAlice.Get($"{path}?after=not-a-cursor"))).Should().Be("The cursor is not one this list returned.");
     }
 
     [Fact]

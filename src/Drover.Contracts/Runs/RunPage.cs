@@ -29,10 +29,10 @@ public sealed record RunRow(
     bool WaitingForCaller);
 
 /// <summary>
-/// A page of calls waiting for the caller, oldest first. <see cref="Next"/> is the last call's id when another page
-/// can be read. Pass it as <c>after</c>.
+/// A page of calls waiting for the caller, oldest wait first. <see cref="Next"/> carries when the run began to wait
+/// and the call id. Pass it back as <c>after</c>. A call id alone is not a time.
 /// </summary>
-public sealed record WaitingPage(IReadOnlyList<WaitingOnCaller> Calls, Guid? Next);
+public sealed record WaitingPage(IReadOnlyList<WaitingOnCaller> Calls, string? Next);
 
 /// <summary>
 /// A call waiting for the caller. <see cref="Arguments"/> is the stored JSON, already redacted. <see cref="Kind"/> is

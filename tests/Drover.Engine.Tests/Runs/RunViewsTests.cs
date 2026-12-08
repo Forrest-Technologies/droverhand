@@ -260,7 +260,7 @@ public sealed class RunViewsTests(PostgresServer postgres)
         var ownerIds = ownerNumbers.Select(RunId).ToArray();
 
         owner.Calls.Select(call => call.Id).Should().Equal(ownerIds.Take(ActivityService.PageSize));
-        owner.Next.Should().Be(ownerIds[ActivityService.PageSize - 1]);
+        owner.Next.Should().NotBeNull();
         owner.Calls.Single(call => call.Id == RunId(1)).Kind.Should().Be("approval");
         owner.Calls.Single(call => call.Id == RunId(2)).Kind.Should().Be("takeover");
         owner.Calls.Single(call => call.Id == RunId(4)).Kind.Should().Be("secret");
@@ -272,6 +272,49 @@ public sealed class RunViewsTests(PostgresServer postgres)
         otherPerson.Calls.Select(call => call.Id).Should().Equal(RunId(5), RunId(6));
         otherAdmin.Calls.Select(call => call.Id).Should().Equal(RunId(3), RunId(5), RunId(6));
         otherAdmin.Calls.Should().NotContain(call => call.Kind == "secret");
+    }
+
+    [Fact]
+    public async Task Waiting_pages_by_when_the_run_began_waiting_not_by_call_id()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var threadId = Guid.CreateVersion7();
+        var toolId = Guid.CreateVersion7();
+        var oldest = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
+
+        await world.Transact(services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            db.Threads.Add(Conversation(threadId, world.UserId, world.UserId, world.BotId));
+            db.Tools.Add(Tool(toolId));
+
+            // Higher ids waited longer, so an id sort is the reverse of oldest first.
+            for (var number = 32; number >= 4; number--)
+            {
+                AddAt(db, RunId(number), threadId, world.BotId, world.UserId, toolId, oldest.AddMinutes(32 - number));
+            }
+
+            var tied = oldest.AddMinutes(29);
+            var pair = Guid.CreateVersion7();
+            db.Runs.Add(Root(pair, threadId, world.BotId, world.UserId, null, RunTrigger.Message, RunStatus.Waiting, waitingSince: tied));
+            db.ToolCalls.Add(Call(RunId(2), pair, threadId, world.UserId, toolId, "shell.run"));
+            db.ToolCalls.Add(Call(RunId(3), pair, threadId, world.UserId, toolId, "shell.run"));
+            AddAt(db, RunId(1), threadId, world.BotId, world.UserId, toolId, oldest.AddMinutes(30));
+            return Task.FromResult(true);
+        });
+
+        var expected = Enumerable.Range(4, 29).Reverse().Select(RunId).Append(RunId(2)).Append(RunId(3)).Append(RunId(1)).ToArray();
+        var first = await Waiting(world, world.UserId, admin: false);
+        var second = await Waiting(world, world.UserId, admin: false, first.Next);
+        var seen = first.Calls.Select(call => call.Id).Concat(second.Calls.Select(call => call.Id)).ToArray();
+
+        first.Calls.Should().HaveCount(ActivityService.PageSize);
+        second.Next.Should().BeNull();
+        seen.Should().Equal(expected);
+        seen.Should().OnlyHaveUniqueItems();
+        first.Calls[^1].Id.Should().Be(RunId(2));
+        second.Calls[0].Id.Should().Be(RunId(3));
+        first.Calls[^1].Since.Should().Be(second.Calls[0].Since);
     }
 
     [Fact]
@@ -384,11 +427,19 @@ public sealed class RunViewsTests(PostgresServer postgres)
             waitingForCaller,
             Token));
 
-    private static Task<WaitingPage> Waiting(RunWorld world, Guid userId, bool admin, Guid? after = null) =>
-        world.TransactAs(
-            world.SpaceId,
-            userId,
-            services => services.GetRequiredService<ActivityService>().ListWaiting(userId, admin, after, Token));
+    private static Task<WaitingPage> Waiting(RunWorld world, Guid userId, bool admin, string? after = null) =>
+        world.TransactAs(world.SpaceId, userId, services =>
+        {
+            WaitingPlace? place = null;
+
+            if (after is not null)
+            {
+                WaitingCursor.TryRead(after, out var read).Should().BeTrue();
+                place = read;
+            }
+
+            return services.GetRequiredService<ActivityService>().ListWaiting(userId, admin, place, Token);
+        });
 
     private static Task<bool> AddPerson(RunWorld world, Guid userId) =>
         world.TransactAs(world.SpaceId, userId, services =>
@@ -404,6 +455,19 @@ public sealed class RunViewsTests(PostgresServer postgres)
             });
             return Task.FromResult(true);
         });
+
+    private static void AddAt(
+        DroverDbContext db,
+        Guid id,
+        Guid threadId,
+        Guid botId,
+        Guid principal,
+        Guid toolId,
+        DateTimeOffset waitingSince)
+    {
+        db.Runs.Add(Root(id, threadId, botId, principal, null, RunTrigger.Message, RunStatus.Waiting, waitingSince: waitingSince));
+        db.ToolCalls.Add(Call(id, id, threadId, principal, toolId, "shell.run"));
+    }
 
     private static void AddWaiting(
         DroverDbContext db,

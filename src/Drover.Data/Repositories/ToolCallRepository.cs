@@ -11,6 +11,13 @@ public sealed record WaitingApproval(string ToolName, string? Title, DateTimeOff
 /// <summary>Stores tool calls as rows, for the activity view, the approval inbox, and restart recovery.</summary>
 public sealed class ToolCallRepository(DroverDbContext db)
 {
+    #region Private Fields
+
+    /// <summary>Sorts a call that has no waiting time before every real one, and the cursor uses the same instant.</summary>
+    private static readonly DateTimeOffset noWaitingTime = DateTimeOffset.MinValue;
+
+    #endregion
+
     #region Public Methods
 
     public async Task<ToolCall?> GetToolCall(Guid id, CancellationToken cancellationToken) =>
@@ -190,22 +197,25 @@ public sealed class ToolCallRepository(DroverDbContext db)
     }
 
     /// <summary>
-    /// One page of calls waiting for <paramref name="userId"/> to answer, oldest id first, at most
-    /// <paramref name="limit"/> of them. <paramref name="after"/> is the previous page's last call id. Pending only.
-    /// The root run must be waiting and not being cancelled, the same gate as an answer. The root's conversation is
-    /// joined, so a call on a delegated child stays hidden when that conversation is private. The run's person may
-    /// answer any call. A space admin may answer one they can see, except a secret, which stays with the run's person.
+    /// One page of calls waiting for <paramref name="userId"/> to answer, oldest wait first, at most
+    /// <paramref name="limit"/> of them. Pending only. The order is when the root run began to wait
+    /// (<see cref="Run.WaitingSince"/>), then the call id. A call id is a hash, so it is not a time.
+    /// <paramref name="after"/> is the previous page's last place. The root run must be waiting and not being
+    /// cancelled, the same gate as an answer. The root's conversation is joined, so a call on a delegated child stays
+    /// hidden when that conversation is private. The run's person may answer any call. A space admin may answer one
+    /// they can see, except a secret, which stays with the run's person.
     /// </summary>
     public async Task<List<AnswerableCall>> ListAnswerable(
         Guid userId,
         bool isSpaceAdmin,
         IReadOnlyCollection<string> secretToolNames,
-        Guid? after,
+        WaitingPlace? after,
         int limit,
         CancellationToken cancellationToken)
     {
         var secrets = secretToolNames.ToArray();
-        return await (
+        var missing = noWaitingTime;
+        var found =
             from call in db.ToolCalls.AsNoTracking()
             join run in db.Runs.AsNoTracking() on call.RunId equals run.Id
             join root in db.Runs.AsNoTracking() on run.RootRunId equals root.Id
@@ -216,23 +226,39 @@ public sealed class ToolCallRepository(DroverDbContext db)
                 && root.Status == RunStatus.Waiting
                 && root.CancelRequestedAt == null
                 && thread.Id == root.ThreadId
-                && (after == null || call.Id.CompareTo(after.Value) > 0)
                 && (run.PrincipalUserId == userId || (isSpaceAdmin && !secrets.Contains(call.ToolName)))
-            orderby call.Id
-            select new AnswerableCall(
+            select new
+            {
                 call.Id,
-                run.Id,
-                root.Id,
+                RunId = run.Id,
+                RootId = root.Id,
                 call.ThreadId,
-                bot.Id,
+                BotId = bot.Id,
                 bot.Name,
                 call.ToolName,
                 tool.Title,
                 call.Arguments,
                 root.WaitingSince,
-                call.StartedAt))
-            .Take(limit)
-            .ToListAsync(cancellationToken);
+                call.StartedAt,
+                At = root.WaitingSince ?? call.StartedAt ?? missing,
+            };
+        var filtered = after is { } place
+            ? found.Where(row => row.At > place.At || (row.At == place.At && row.Id.CompareTo(place.Id) > 0))
+            : found;
+        var page = await filtered.OrderBy(row => row.At).ThenBy(row => row.Id).Take(limit).ToListAsync(cancellationToken);
+        return [.. page.Select(row => new AnswerableCall(
+            row.Id,
+            row.RunId,
+            row.RootId,
+            row.ThreadId,
+            row.BotId,
+            row.Name,
+            row.ToolName,
+            row.Title,
+            row.Arguments,
+            row.WaitingSince,
+            row.StartedAt,
+            row.At))];
     }
 
     #endregion
@@ -257,4 +283,8 @@ public sealed record AnswerableCall(
     string? ToolTitle,
     JsonElement Arguments,
     DateTimeOffset? WaitingSince,
-    DateTimeOffset? StartedAt);
+    DateTimeOffset? StartedAt,
+    DateTimeOffset WaitingAt);
+
+/// <summary>One place in the waiting list: when the run began to wait, then the call id.</summary>
+public readonly record struct WaitingPlace(DateTimeOffset At, Guid Id);

@@ -87,13 +87,30 @@ public static class RunEndpoints
         return TypedResults.Ok(page);
     }
 
-    private static async Task<Ok<WaitingPage>> ListWaiting(Guid? after, HttpContext context, ActivityService activity)
+    private static async Task<Results<Ok<WaitingPage>, ProblemHttpResult>> ListWaiting(
+        string? after,
+        HttpContext context,
+        ActivityService activity)
     {
+        WaitingPlace? place = null;
+
+        if (!string.IsNullOrEmpty(after))
+        {
+            if (!WaitingCursor.TryRead(after, out var read))
+            {
+                return TypedResults.Problem(
+                    title: "The cursor is not one this list returned.",
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            place = read;
+        }
+
         var access = context.GetSpaceAccess();
         var waiting = await activity.ListWaiting(
             access.UserId,
             access.Role <= MembershipRole.Admin,
-            after,
+            place,
             context.RequestAborted);
         return TypedResults.Ok(waiting);
     }
