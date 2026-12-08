@@ -6,7 +6,7 @@ Run **Actions → release → Run workflow** on a branch to build the Apple Sili
 
 1. In Apple Developer, register the explicit App ID `com.forresttechnologies.drover.client`. Create the matching iOS app record in App Store Connect.
 2. Create an **Apple Distribution** certificate, export it with its private key as a password-protected `.p12`, and create an **App Store Connect** provisioning profile for the App ID and that certificate.
-3. Create an App Store Connect team API key with the **Developer** role for build uploads. Keep it separate from the Mac notarization key.
+3. Create an App Store Connect team API key with the **Developer** role for build uploads. Keep it separate from the Mac notarization key. A team key has Developer access across the team’s apps. Use the DroverHand developer team if separate app ownership is required.
 4. In **Settings → Environments → release**, add the six environment secrets below. To encode a file on a Mac, run `base64 -i /path/to/file | tr -d '\n' | pbcopy` and paste it into the GitHub secret.
 
 | Secret | Value |

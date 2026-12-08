@@ -641,7 +641,7 @@ jobs:
     name: Build Android APK
     if: github.event_name == 'workflow_dispatch'
     needs: metadata
-    uses: ./.github/workflows/android-preview.yml # zizmor: ignore[self-repository] relative reusable workflow syntax keeps the callee on the same commit
+    uses: ./.github/workflows/android-build.yml # zizmor: ignore[self-repository] relative reusable workflow syntax keeps the callee on the same commit
     permissions:
       contents: read
 

@@ -1,0 +1,109 @@
+name: Build Android APK
+
+on:
+  workflow_call:
+    outputs:
+      display:
+        value: ${{ jobs.build.outputs.display }}
+      code:
+        value: ${{ jobs.build.outputs.code }}
+      tag:
+        value: ${{ jobs.build.outputs.tag }}
+      channel:
+        value: ${{ jobs.build.outputs.channel }}
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build APK
+    outputs:
+      display: ${{ steps.version.outputs.display }}
+      code: ${{ steps.version.outputs.code }}
+      tag: ${{ steps.version.outputs.tag }}
+      channel: ${{ steps.version.outputs.channel }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Keep the key and paths exactly as in native.yml so both Android builds share one cache. The dependency
+      # declaration is in src/Drover.Native/Drover.Native.csproj, matched by **/*.csproj in the key below.
+      # The cache is only for pull request checks, never for a release build.
+      - name: Cache Android dependency downloads # zizmor: ignore[cache-poisoning] caches are ref-scoped and release jobs never restore this one
+        if: github.event_name == 'pull_request'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.NUGET_PACKAGES }}
+            ~/.m2/repository
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.cache/dotnet-android/MavenCacheDirectory
+            ~/.local/share/Xamarin/zips
+          key: android-downloads-${{ runner.os }}-${{ runner.arch }}-v1-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', 'global.json', '**/NuGet.Config', '**/nuget.config', '**/packages.lock.json', '**/*.gradle', '**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/gradle.lockfile', '**/pom.xml') }}
+          restore-keys: |
+            android-downloads-${{ runner.os }}-${{ runner.arch }}-v1-
+      - name: Check release source and version
+        id: version
+        shell: bash
+        run: |
+          python3 scripts/test-android-release-metadata.py
+          python3 scripts/test-android-release-notes.py
+          python3 scripts/android-release-metadata.py
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main || \
+              git merge-base --is-ancestor HEAD refs/remotes/origin/develop
+          fi
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platforms;android-37.0 platforms;android-37.2 build-tools;37.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Install .NET for Android
+        run: dotnet workload install android --version 11.0.100
+      - name: Build release APK
+        env:
+          DISPLAY_VERSION: ${{ steps.version.outputs.display }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          dotnet publish src/Drover.Native -f net11.0-android -c Release -warnaserror \
+            -p:DroverNativeTargetFrameworks=net11.0-android -p:AndroidPackageFormats=apk \
+            "-p:ApplicationDisplayVersion=$DISPLAY_VERSION" "-p:ApplicationVersion=$VERSION_CODE" \
+            -o artifacts/android
+      - name: Check the packaged Android app
+        env:
+          DISPLAY_VERSION: ${{ steps.version.outputs.display }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          apk=artifacts/android/com.forresttechnologies.drover.client.apk
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          badging=$("$aapt" dump badging "$apk")
+          grep -Fq "package: name='com.forresttechnologies.drover.client' versionCode='$VERSION_CODE' versionName='$DISPLAY_VERSION'" <<< "$badging"
+          grep -q '^launchable-activity:' <<< "$badging"
+          manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
+          grep -q 'A: android:icon(' <<< "$manifest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-android-apk
+          path: artifacts/android/com.forresttechnologies.drover.client.apk
+          if-no-files-found: error
+          retention-days: 1
+      - name: Check formatting and dependency licenses
+        run: |
+          dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared
+          dotnet tool restore
+          dotnet tool run nuget-license -- -i Drover.Native.slnx -t -a licenses/allowed.json -mapping licenses/url-mappings.json -override licenses/allowed-exceptions.json -err
+
