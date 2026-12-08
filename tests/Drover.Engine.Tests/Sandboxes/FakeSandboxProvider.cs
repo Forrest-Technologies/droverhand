@@ -35,6 +35,7 @@ public sealed class FakeSandboxProvider : ISandboxProvider
         Desktop = true,
         Networks = new HashSet<NetworkAccess> { NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open },
         PauseKeepsProcesses = true,
+        PausesOnItsOwn = true,
         HardBoundary = true,
     };
 

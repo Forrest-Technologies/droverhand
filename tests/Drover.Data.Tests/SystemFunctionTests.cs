@@ -382,15 +382,17 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
             (SandboxState.Running, now.AddMinutes(-30), now.AddMinutes(10), now.AddMinutes(-30)),
             (SandboxState.Paused, null, null, now.AddMinutes(-30)),
             (SandboxState.Destroyed, now.AddMinutes(-30), null, now.AddMinutes(-30)),
+            (SandboxState.Running, null, now.AddMinutes(-5), now.AddMinutes(-30)),
+            (SandboxState.Paused, null, now.AddMinutes(-5), now.AddMinutes(-30)),
         ]);
         var inB = await SaveSandboxes(provider, world.SpaceB, world.UserB1, now, [(SandboxState.Retiring, now.AddSeconds(-1), null, null)]);
         var randomCreating = await SaveSandboxes(provider, world.SpaceB, world.UserB1, now, [(SandboxState.Creating, null, null, null)], randomIds: true);
-        const string Sql = "SELECT space_id, sandbox_id FROM sys.sandboxes_to_sweep(@now, @stuck, @limit)";
-        (string, object?)[] at = [("now", now.UtcDateTime), ("stuck", now.AddMinutes(-10).UtcDateTime)];
+        const string Sql = "SELECT space_id, sandbox_id FROM sys.sandboxes_to_sweep(@now, @stuck, @limit, @pause)";
+        (string, object?)[] at = [("now", now.UtcDateTime), ("stuck", now.AddMinutes(-10).UtcDateTime), ("pause", false)];
 
         var found = await Query(scratch.AppConnectionString, Sql, [.. at, ("limit", 10)]);
         var two = await Query(scratch.AppConnectionString, Sql, [.. at, ("limit", 2)]);
-        var shape = await Query(scratch.AppConnectionString, "SELECT * FROM sys.sandboxes_to_sweep(@now, @stuck, @limit)", [.. at, ("limit", 1)]);
+        var shape = await Query(scratch.AppConnectionString, "SELECT * FROM sys.sandboxes_to_sweep(@now, @stuck, @limit, @pause)", [.. at, ("limit", 1)]);
         var inATransaction = await QueryAs(scratch.AppConnectionString, world.UserA1, Sql, [.. at, ("limit", 10)]);
 
         found.Select(row => ((Guid)row[0]!, (Guid)row[1]!)).Should().BeEquivalentTo(
@@ -401,6 +403,16 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
         two.Should().HaveCount(2);
         shape.Single().Should().HaveCount(2, "ids only: nothing that leads to a token or a provider's sandbox");
         inATransaction.Should().HaveCount(4, "a tenant transaction gets the same answer: the function is the only way across spaces");
+
+        var withIdle = await Query(
+            scratch.AppConnectionString,
+            Sql,
+            [("now", now.UtcDateTime), ("stuck", now.AddMinutes(-10).UtcDateTime), ("pause", true), ("limit", 10)]);
+
+        withIdle.Select(row => ((Guid)row[0]!, (Guid)row[1]!)).Should().BeEquivalentTo(
+            [(world.SpaceA, inA[0]), (world.SpaceA, inA[1]), (world.SpaceA, inA[4]), (world.SpaceA, inA[9]), (world.SpaceB, inB[0])],
+            "asked to pause expired ones, it also returns the running sandbox whose idle time has passed, "
+            + "but not one still inside its idle time and not one already paused");
     }
 
     #endregion
@@ -482,7 +494,7 @@ public sealed class SystemFunctionTests(PostgresFixture postgres)
             ("memory_forget_requests_due", "SELECT * FROM sys.memory_forget_requests_due(@since, @limit)", 0, [("since", DateTime.UtcNow), ("limit", 10)]),
             ("forget_tool_credentials", "SELECT sys.forget_tool_credentials(@connection)", 0, [("connection", Guid.CreateVersion7())]),
             ("clear_project_threads", "SELECT sys.clear_project_threads(@project)", 0, [("as_space", world.SpaceA), ("as_user", world.UserA1), ("project", Guid.CreateVersion7())]),
-            ("sandboxes_to_sweep", "SELECT * FROM sys.sandboxes_to_sweep(@now, @stuck, @limit)", 0, [("now", DateTime.UtcNow), ("stuck", DateTime.UtcNow.AddMinutes(-10)), ("limit", 10)]),
+            ("sandboxes_to_sweep", "SELECT * FROM sys.sandboxes_to_sweep(@now, @stuck, @limit, @pause)", 0, [("now", DateTime.UtcNow), ("stuck", DateTime.UtcNow.AddMinutes(-10)), ("limit", 10), ("pause", true)]),
             ("expired_uploads", "SELECT * FROM sys.expired_uploads(@limit, @older_than)", 0, [("limit", 10), ("older_than", TimeSpan.FromDays(7))]),
             ("claim_pending_upload_deletions", "SELECT * FROM sys.claim_pending_upload_deletions(@limit)", 0, [("limit", 10)]),
             ("claim_due_schedules", "SELECT * FROM sys.claim_due_schedules(@now, @until, @limit)", 0, [("now", DateTime.UtcNow), ("until", DateTime.UtcNow.AddMinutes(5)), ("limit", 10)]),

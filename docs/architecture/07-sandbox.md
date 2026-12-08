@@ -273,10 +273,11 @@ Proof, in `SandboxSweepTests`: `A_bot_set_to_no_sandbox_has_its_sandbox_retired_
 
 `SandboxSweep` in `Drover.Engine`, run by the `SandboxSweeper` hosted service once when the server starts and then every minute, only on a server with a sandbox provider. A pass:
 
-1. **Finds**, across spaces, through `sys.sandboxes_to_sweep(now, stuck_before, limit)` ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md)), at most 50 sandboxes as ids (space, sandbox): retiring ones that are due (`retire_after` passed), retiring ones that may still be running (`expires_at`, when the provider pauses it on its own, still ahead), and rows left `creating` for more than ten minutes. A creating row's age is read from its id, a version 7 UUID, so no column holds it.
+1. **Finds**, across spaces, through `sys.sandboxes_to_sweep(now, stuck_before, limit, pause_expired)` ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md)), at most 50 sandboxes as ids (space, sandbox): retiring ones that are due (`retire_after` passed), retiring ones that may still be running (`expires_at`, when the provider pauses it on its own, still ahead), rows left `creating` for more than ten minutes, and, only when the provider does not pause a sandbox by itself (`PausesOnItsOwn` false), running ones whose `expires_at` has passed. A creating row's age is read from its id, a version 7 UUID, so no column holds it.
 2. **Handles each** in that space's own tenant scope, as the space with no person, with no transaction open across a provider call:
    - due: `Destroy` at the provider, then delete the token from the vault and mark the row `destroyed`;
    - may still be running: `Pause`, then set `expires_at` to now so it is not paused again; one the provider no longer has is marked `destroyed`;
+   - running and past its idle time (a provider with no idle timer of its own): `Pause`, then mark the row `paused`, under the row's lock and only if `expires_at` is still in the past by then, so a sandbox kept alive in the meantime stays running;
    - left creating: retired, due now. That frees the bot's one live row at once, so its next use makes a new sandbox; the next pass clears the old row.
    - made by a provider this server no longer uses, and retiring: marked destroyed with its token deleted, no provider asked, and counted for the status page ([Operator key](#operator-key)).
 3. Pausing and destroying need only the provider's control plane, so the sweep's handle carries no token, and it never reveals one. Logs carry ids and the failure kind only.

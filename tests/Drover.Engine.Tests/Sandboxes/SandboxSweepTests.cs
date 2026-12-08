@@ -564,6 +564,80 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
 
     #endregion
 
+    #region A Provider With No Idle Timer
+
+    /// <summary>A provider with no idle timer of its own, and a bot whose sandbox idles out after one minute.</summary>
+    private async Task<(RunWorld World, SandboxBroker Broker)> IdleSandbox(FakeSandboxProvider provider)
+    {
+        var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.SandboxSettings = bot.SandboxSettings with { IdleTimeoutMinutes = 1 };
+            return true;
+        });
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, world.BotId), null, "/home/user/notes.txt", "keep me", RunWorld.Token);
+        return (world, broker);
+    }
+
+    [Fact]
+    public async Task A_running_sandbox_past_its_idle_time_is_paused_when_the_provider_does_not_pause_itself()
+    {
+        var provider = new FakeSandboxProvider { Capabilities = FakeSandboxProvider.Everything with { PausesOnItsOwn = false } };
+        var (world, broker) = await IdleSandbox(provider);
+        await using var _ = world;
+
+        var early = await Sweep(world, provider, TimeSpan.FromSeconds(30));
+        var late = await Sweep(world, provider, TimeSpan.FromMinutes(5));
+        var again = await Sweep(world, provider, TimeSpan.FromMinutes(6));
+        var paused = await ReadSandbox(world, world.BotId);
+        var read = await broker.ReadFile(Call(world, world.BotId), null, "/home/user/notes.txt", RunWorld.Token);
+
+        early.Should().Be(0, "the idle time is not over");
+        late.Should().Be(1);
+        again.Should().Be(0, "a paused sandbox is not paused again");
+        paused.State.Should().Be(SandboxState.Paused);
+        provider.Pauses.Should().ContainSingle().Which.AccessToken.Should().BeEmpty("pausing needs no token, so the sweep never reveals one");
+        read.Content.Should().Be("keep me", "its next use wakes it with its files");
+    }
+
+    [Fact]
+    public async Task A_sandbox_extended_while_the_sweep_looked_is_left_running()
+    {
+        var provider = new FakeSandboxProvider { Capabilities = FakeSandboxProvider.Everything with { PausesOnItsOwn = false } };
+        var (world, _) = await IdleSandbox(provider);
+        await using var _ = world;
+        provider.BeforePause = async (_, _) => await world.Read(async db =>
+        {
+            var row = await db.Sandboxes.SingleAsync(sandbox => sandbox.OwnerBotId == world.BotId, RunWorld.Token);
+            row.ExpiresAt = DateTimeOffset.UtcNow.AddHours(1);
+            return true;
+        });
+
+        var changed = await Sweep(world, provider, TimeSpan.FromMinutes(5));
+
+        changed.Should().Be(0);
+        (await ReadSandbox(world, world.BotId)).State.Should().Be(SandboxState.Running, "someone kept it alive after the sweep found it");
+    }
+
+    [Fact]
+    public async Task Nothing_is_paused_for_a_provider_that_pauses_itself()
+    {
+        var provider = new FakeSandboxProvider();
+        var (world, _) = await IdleSandbox(provider);
+        await using var _ = world;
+
+        var changed = await Sweep(world, provider, TimeSpan.FromMinutes(5));
+
+        changed.Should().Be(0);
+        provider.Pauses.Should().BeEmpty();
+        (await ReadSandbox(world, world.BotId)).State.Should().Be(SandboxState.Running);
+    }
+
+    #endregion
+
     #region Sandbox Fixtures
 
     private async Task<RunWorld> SandboxWorld(FakeSandboxProvider provider) =>
