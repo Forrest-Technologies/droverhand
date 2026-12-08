@@ -152,6 +152,7 @@ public static class RunViews
             ThreadReference = new(reference.ThreadId, reference.Title, reference.Cut),
         },
         CallBodyPart body => new("call_body") { Text = body.Text },
+        EmailBodyPart email => new("email_body") { Text = email.Text },
         ImagePart image => new("image")
         {
             FileId = image.FileId,

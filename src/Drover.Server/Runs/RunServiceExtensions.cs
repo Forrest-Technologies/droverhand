@@ -32,6 +32,8 @@ public static class RunServiceExtensions
             .Configure(options => configuration.GetSection(FilesOptions.Section).Bind(options))
             .ValidateOnStart();
         services.TryAddSingleton<IValidateOptions<FilesOptions>, FilesOptionsValidator>();
+        services.AddOptions<InboundMailOptions>()
+            .Configure(options => configuration.GetSection(InboundMailOptions.Section).Bind(options));
         services.AddDroverAgents(execution => new ModelChatClientBridge(
             execution.Model ?? throw new InvalidOperationException("The engine starts every run with its model client.")));
         services.AddAgentRuntime(
@@ -58,6 +60,14 @@ public static class RunServiceExtensions
         services.AddHostedService<RunWorker>();
         services.AddHostedService<ScheduleLoop>();
         services.AddHostedService<UploadSweeper>();
+
+        // The reader exists only where an operator has named the mailbox's domain: a server with none hands out no
+        // address and reads no mail.
+        if (!string.IsNullOrWhiteSpace(configuration.GetSection(InboundMailOptions.Section).GetValue<string>(nameof(InboundMailOptions.Domain))))
+        {
+            services.AddHostedService<InboundMailLoop>();
+        }
+
         return services;
     }
 

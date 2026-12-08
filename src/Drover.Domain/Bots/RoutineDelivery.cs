@@ -7,12 +7,15 @@ public enum RoutineDeliveryOutcome
     RateLimited,
     Capped,
     Refused,
+
+    /// <summary>The message came from a sender the routine does not list, so nothing was started.</summary>
+    Dropped,
 }
 
 
 /// <summary>
-/// One verified delivery. A started or filtered row is the replay key for that delivery. Refused, capped, and rate
-/// limited rows are a log only, and a later try of the same delivery can still be accepted.
+/// One verified delivery. A started or filtered row is the replay key for that delivery. Refused, capped, rate
+/// limited, and dropped rows are a log only, and a later try of the same delivery can still be accepted.
 /// </summary>
 public sealed class RoutineDelivery : ISpaceOwned
 {
@@ -25,7 +28,7 @@ public sealed class RoutineDelivery : ISpaceOwned
 
     public const string KeyOutcomes = "outcome IN ('started', 'filtered')";
 
-    public const string LogOutcomes = "outcome IN ('refused', 'capped', 'rate_limited')";
+    public const string LogOutcomes = "outcome IN ('refused', 'capped', 'rate_limited', 'dropped')";
 
     #endregion
 

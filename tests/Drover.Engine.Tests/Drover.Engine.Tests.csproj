@@ -37,6 +37,7 @@
     <Compile Include="..\Shared\FakeModelSignIn.cs" Link="Shared\FakeModelSignIn.cs" />
     <Compile Include="..\Shared\FakeMemoryProvider.cs" Link="Shared\FakeMemoryProvider.cs" />
     <Compile Include="..\Shared\FakePhoneCaller.cs" Link="Shared\FakePhoneCaller.cs" />
+    <Compile Include="..\Shared\FakeInboundMail.cs" Link="Shared\FakeInboundMail.cs" />
     <Compile Include="..\Shared\SampleThemes.cs" Link="Shared\SampleThemes.cs" />
   </ItemGroup>
 

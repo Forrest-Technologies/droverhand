@@ -684,9 +684,12 @@ public sealed class ChatEntry : ContentControl
         sendEdit.Content = editing is Editing.Text ? ChatRows.SaveTextLabel : ChatRows.SendEditLabel;
         sentBy.Text = message.SentBy ?? string.Empty;
         sentBy.Visibility = Shown(message.SentBy is not null);
-        received.Visibility = Shown(message.ReceivedWithCall is not null);
+        received.Visibility = Shown(message.ReceivedWithCall is not null || message.ReceivedFromMail is not null);
+        received.Title = message.ReceivedFromMail is not null ? ChatRows.ReceivedFromMail : ChatRows.ReceivedWithCall;
         received.Body ??= receivedBody;
-        receivedBody.Code = message.ReceivedWithCall is { Length: > 0 } body ? body : ChatRows.NothingReceived;
+        receivedBody.Code = (message.ReceivedFromMail ?? message.ReceivedWithCall) is { Length: > 0 } receivedText
+            ? receivedText
+            : ChatRows.NothingReceived;
         pending.Text = ChatRows.Pending(parameters.BotName);
         pending.Visibility = Shown(message.Pending);
 

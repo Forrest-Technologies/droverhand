@@ -64,6 +64,7 @@ public sealed class ScheduleFiring(
     RunEventHub hub,
     UserSignalHub signals,
     PolicyService policies,
+    FileService files,
     ISecretVault vault,
     TimeProvider time,
     ILogger<ScheduleFiring> logger)
@@ -272,6 +273,356 @@ public sealed class ScheduleFiring(
         }
 
         return result.Accepted;
+    }
+
+    /// <summary>
+    /// Handles one email to an email routine's address, inside the routine's own tenant scope as its owner. True when the
+    /// message started the routine, repeated an earlier one, or was logged against it. A message that names no routine
+    /// never reaches here.
+    /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>The address hash is checked again under the lock, so an address replaced since the lookup starts nothing
+    /// at once.</item>
+    /// <item>The attachments are stored between two short transactions, so no tenant transaction is held while bytes are
+    /// written, and a message that was dropped or is a repeat stores nothing.</item>
+    /// <item>A message that would queue nothing is refused, not answered as started: when the conversation already holds
+    /// this routine's earlier message, the body would be dropped.</item>
+    /// </list>
+    /// </remarks>
+    public async Task<bool> ReceiveMail(
+        Guid scheduleId, string addressHash, InboundMessage message, CancellationToken cancellationToken)
+    {
+        Guid threadId;
+        Guid spaceId;
+        Guid ownerUserId;
+        var presented = Convert.FromHexString(addressHash);
+
+        await using (var work = await scope.Begin(cancellationToken))
+        {
+            if (await schedules.LockSchedule(scheduleId, cancellationToken) is not
+                { Trigger: ScheduleTrigger.Email, Enabled: true } schedule
+                || !MailAddress.Matches(schedule.EmailKeyHash, presented))
+            {
+                return false;
+            }
+
+            spaceId = schedule.SpaceId;
+            ownerUserId = schedule.OwnerUserId;
+
+            if (await DecideMail(schedule, message, time.GetUtcNow(), count: true, cancellationToken) is { } decided)
+            {
+                await work.Commit(cancellationToken);
+                return decided;
+            }
+
+            threadId = (await OpenThread(schedule, ownerUserId, time.GetUtcNow(), automatic: true, cancellationToken)).Id;
+            await work.Commit(cancellationToken);
+        }
+
+        var attached = await SaveAttachments(threadId, message, ownerUserId, cancellationToken);
+        ScheduleFire? fire = null;
+        var quiet = false;
+
+        await using (var work = await scope.Begin(cancellationToken))
+        {
+            if (await schedules.LockSchedule(scheduleId, cancellationToken) is not
+                { Trigger: ScheduleTrigger.Email, Enabled: true } schedule
+                || !MailAddress.Matches(schedule.EmailKeyHash, presented))
+            {
+                return false;
+            }
+
+            var now = time.GetUtcNow();
+            quiet = schedule.ThreadMode is ScheduleThreadMode.OnlyWhenNeeded or ScheduleThreadMode.DailyReview;
+
+            if (await DecideMail(schedule, message, now, count: false, cancellationToken) is { } decided)
+            {
+                await work.Commit(cancellationToken);
+                return decided;
+            }
+
+            var delivery = new RoutineDelivery
+            {
+                SpaceId = schedule.SpaceId,
+                ScheduleId = schedule.Id,
+                DeliveryId = message.MessageId,
+                ReceivedAt = now,
+                BodyBytes = message.SizeBytes,
+            };
+            var sent = await SendMail(schedule, threadId, message, attached, now, cancellationToken);
+
+            if (sent.Outcome is ScheduleOutcome.StillWaiting)
+            {
+                await LogMail(schedule, delivery, RoutineDeliveryOutcome.Refused, "An earlier email is still waiting.", cancellationToken);
+                schedule.CallsRefusedToday += 1;
+                schedule.LastRunAt = now;
+                schedule.LastRunId = null;
+                schedule.LastOutcome = ScheduleOutcome.StillWaiting;
+                await work.Commit(cancellationToken);
+                return false;
+            }
+
+            delivery.Outcome = RoutineDeliveryOutcome.Started;
+            delivery.RunId = sent.Queued?.Run.Id;
+            schedules.AddDelivery(delivery);
+
+            schedule.LastRunAt = now;
+            schedule.LastOutcome = sent.Outcome;
+            schedule.LastRunId = sent.Queued?.Run.Id;
+            schedule.CallsThisHour += 1;
+            schedule.CallsStartedToday += 1;
+            fire = sent;
+            await work.Commit(cancellationToken);
+        }
+
+        if (fire is { } started)
+        {
+            Publish(spaceId, ownerUserId, started, quiet);
+            logger.LogInformation(
+                "Email routine {ScheduleId} was emailed: {Outcome}; run {RunId}",
+                scheduleId,
+                started.Outcome,
+                started.Queued?.Run.Id);
+        }
+
+        return true;
+    }
+
+    #endregion
+
+    #region Mail
+
+    /// <summary>
+    /// Writes what the message comes to before it starts: a delivery that was dropped, refused, capped, or repeated.
+    /// Null when the routine may start it. Both short transactions call this, so the second sees a change made in
+    /// between; only the first counts the delivery for the day.
+    /// </summary>
+    private async Task<bool?> DecideMail(
+        BotSchedule schedule, InboundMessage message, DateTimeOffset now, bool count, CancellationToken cancellationToken)
+    {
+        var limits = await policies.GetMail(schedule.SpaceId, cancellationToken);
+
+        if (count)
+        {
+            var databaseNow = await schedules.ReadDatabaseClock(cancellationToken);
+            Count(schedule, DateOnly.FromDateTime(databaseNow.UtcDateTime));
+            await schedules.PurgeDeliveries(
+                schedule.SpaceId, schedule.Id, policies.RoutineDeliveryCutoff(now), cancellationToken);
+        }
+
+        var delivery = Delivery(schedule, message, now);
+
+        if (!schedule.AcceptingCalls)
+        {
+            return await LogMail(schedule, delivery, RoutineDeliveryOutcome.Refused,
+                "This routine has stopped accepting email.", cancellationToken);
+        }
+
+        if (await Repeated(schedule, delivery, now, cancellationToken))
+        {
+            return true;
+        }
+
+        if (schedule.EmailSenderRule is EmailSenderRule.ListedSenders
+            && !MailAddress.Allows(schedule.EmailSenders, message.From))
+        {
+            return await LogMail(schedule, delivery, RoutineDeliveryOutcome.Dropped,
+                "The sender is not on this routine's list.", cancellationToken);
+        }
+
+        if (await JudgeMail(schedule, message, limits, cancellationToken) is { } refusal)
+        {
+            RefuseMail(schedule, refusal, now);
+            return await LogMail(schedule, delivery, RoutineDeliveryOutcome.Refused, refusal.Reason, cancellationToken);
+        }
+
+        var cap = limits.DailyCap(schedule.MaxCallsPerDay);
+        return cap < int.MaxValue && schedule.CallsStartedToday >= cap
+            ? await LogMail(schedule, delivery, RoutineDeliveryOutcome.Capped,
+                "This routine has reached its daily limit.", cancellationToken)
+            : null;
+    }
+
+    /// <summary>Counts a message the routine already started as a repeat, and returns true so it starts nothing again.</summary>
+    private async Task<bool> Repeated(BotSchedule schedule, RoutineDelivery delivery, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (delivery.DeliveryId is not { } messageId
+            || await schedules.FindKeyDelivery(schedule.SpaceId, schedule.Id, messageId, null, cancellationToken) is not { } key)
+        {
+            return false;
+        }
+
+        key.RepeatCount += 1;
+        key.LastRepeatedAt = now;
+        schedule.CallsRepeatedToday += 1;
+        return true;
+    }
+
+    /// <summary>Writes a delivery that started nothing, and trims the log. Always true, so it reads as a decision.</summary>
+    private async Task<bool> LogMail(
+        BotSchedule schedule, RoutineDelivery delivery, RoutineDeliveryOutcome outcome, string reason,
+        CancellationToken cancellationToken)
+    {
+        delivery.Outcome = outcome;
+        delivery.Reason = reason;
+        schedules.AddDelivery(delivery);
+        await schedules.TrimLogDeliveries(delivery.SpaceId, delivery.ScheduleId, cancellationToken);
+        return true;
+    }
+
+    private static RoutineDelivery Delivery(BotSchedule schedule, InboundMessage message, DateTimeOffset now) => new()
+    {
+        SpaceId = schedule.SpaceId,
+        ScheduleId = schedule.Id,
+        DeliveryId = message.MessageId,
+        ReceivedAt = now,
+        BodyBytes = message.SizeBytes,
+    };
+
+    /// <summary>
+    /// Why an email with a matching address does not start the routine, or null when it does. A message past the
+    /// server's size or attachment limit is refused with no outcome written. An owner who left, or a removed bot, turns
+    /// the routine off as it does a time routine; an owner who is no longer an owner or admin, and a paused bot, leave it
+    /// on. Each of those is written as the last outcome, so the space's admins see why email stopped.
+    /// </summary>
+    private async Task<MailRefusal?> JudgeMail(
+        BotSchedule schedule, InboundMessage message, MailLimits limits, CancellationToken cancellationToken)
+    {
+        if (message.SizeBytes > limits.MaxMessageBytes)
+        {
+            return new MailRefusal(null, TurnOff: false, "The email was larger than this server allows.");
+        }
+
+        if (message.Attachments.Count > limits.MaxAttachments)
+        {
+            return new MailRefusal(null, TurnOff: false, "The email carried more attachments than this server allows.");
+        }
+
+        if (await FindGone(schedule, cancellationToken) is { } gone)
+        {
+            return new MailRefusal(gone.Outcome, TurnOff: true, MailReason(gone.Outcome));
+        }
+
+        if (await accounts.FindRole(schedule.SpaceId, schedule.OwnerUserId, cancellationToken) is not (MembershipRole.Owner or MembershipRole.Admin))
+        {
+            return new MailRefusal(ScheduleOutcome.OwnerNotAdmin, TurnOff: false,
+                "The person who made this routine can no longer edit the bot.");
+        }
+
+        return await bots.FindBot(schedule.BotId, cancellationToken) is { Status: BotStatus.Paused }
+            ? new MailRefusal(ScheduleOutcome.BotPaused, TurnOff: false, "The bot is paused.")
+            : null;
+    }
+
+    private static string MailReason(ScheduleOutcome? outcome) => outcome switch
+    {
+        ScheduleOutcome.OwnerLeft => "The person who made this routine left the space.",
+        ScheduleOutcome.BotRemoved => "The bot was removed.",
+        _ => "The routine could not accept the email.",
+    };
+
+    private static void RefuseMail(BotSchedule schedule, MailRefusal refusal, DateTimeOffset now)
+    {
+        schedule.CallsRefusedToday += 1;
+
+        if (refusal.Outcome is not { } outcome)
+        {
+            return;
+        }
+
+        schedule.LastRunAt = now;
+        schedule.LastRunId = null;
+        schedule.LastOutcome = outcome;
+
+        if (refusal.TurnOff)
+        {
+            schedule.Enabled = false;
+        }
+    }
+
+    /// <summary>
+    /// Stores the message's attachments against the conversation its message goes to, outside any tenant transaction,
+    /// through the same upload path a person's attachment takes, so the size, quota, type, and bot checks all apply. An
+    /// attachment the path refuses is left out of the message, which still starts.
+    /// </summary>
+    private async Task<List<FilePart>> SaveAttachments(
+        Guid threadId, InboundMessage message, Guid ownerUserId, CancellationToken cancellationToken)
+    {
+        List<FilePart> attached = [];
+
+        foreach (var attachment in message.Attachments)
+        {
+            if (attachment.Content.Length == 0)
+            {
+                continue;
+            }
+
+            var upload = await files.Upload(
+                threadId,
+                attachment.FileName,
+                new MemoryStream(attachment.Content.ToArray(), writable: false),
+                attachment.Content.Length,
+                ownerUserId,
+                cancellationToken);
+
+            if (upload.File is { } stored)
+            {
+                attached.Add(new FilePart(stored.Id, stored.Name, stored.ContentType, stored.Size, stored.Preview));
+            }
+        }
+
+        return attached;
+    }
+
+    private static string SenderLabel(InboundMessage message) =>
+        string.IsNullOrWhiteSpace(message.FromName) ? message.From : $"{message.FromName} <{message.From}>";
+
+    private static string MailText(InboundMessage message) =>
+        !string.IsNullOrWhiteSpace(message.Text) ? message.Text : HtmlText.ToText(message.Html) ?? string.Empty;
+
+    /// <summary>
+    /// Sends the routine's message with the email attached as quoted outside material, and queues the run that answers
+    /// it, unless one is already under way in that conversation.
+    /// </summary>
+    private async Task<ScheduleFire> SendMail(
+        BotSchedule schedule, Guid threadId, InboundMessage message, IReadOnlyList<FilePart> attachments,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var thread = await threads.GetThreadForUpdate(threadId, cancellationToken)
+            ?? throw new InvalidOperationException($"The conversation of routine {schedule.Id} cannot be locked.");
+        var busy = await runs.FindActiveRun(thread.Id, cancellationToken) is not null;
+
+        if (busy && await messages.HasPendingFromSchedule(thread.Id, schedule.Id, cancellationToken))
+        {
+            return new ScheduleFire(ScheduleOutcome.StillWaiting, thread.Id, null);
+        }
+
+        var body = new EmailBodyPart(
+            SenderLabel(message),
+            message.Subject,
+            MailText(message),
+            [.. attachments.Select(file => file.Name)]);
+        List<MessagePart> parts = [new TextPart(schedule.Prompt), body, .. attachments];
+        var sent = new Message
+        {
+            Role = MessageRole.User,
+            AuthorUserId = schedule.OwnerUserId,
+            ScheduleId = schedule.Id,
+            Parts = parts,
+            CreatedAt = now,
+        };
+        thread.LastActivityAt = now;
+
+        if (busy)
+        {
+            messages.AddPending(thread, sent);
+            return new ScheduleFire(ScheduleOutcome.WaitingForReply, thread.Id, null);
+        }
+
+        await messages.AppendMessages(thread, [sent], cancellationToken);
+        return new ScheduleFire(ScheduleOutcome.Started, thread.Id,
+            await line.Queue(thread, sent, schedule.OwnerUserId, cancellationToken));
     }
 
     #endregion
@@ -722,6 +1073,9 @@ public sealed class ScheduleFiring(
 
     /// <summary>Why a call with the right secret was refused: the outcome to write, if any, and whether the routine is turned off.</summary>
     private readonly record struct CallRefusal(ScheduleOutcome? Outcome, bool TurnOff);
+
+    /// <summary>Why an email with the right address was refused: the outcome to write, if any, whether the routine is turned off, and the words its owner sees.</summary>
+    private readonly record struct MailRefusal(ScheduleOutcome? Outcome, bool TurnOff, string Reason);
 
     private sealed record CallResult(bool Accepted, ScheduleFire? Fire = null);
 

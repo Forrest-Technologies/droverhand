@@ -53,6 +53,8 @@ public static class PolicyMatrix
         new(nameof(DeploymentPolicy.MaxCallBodyBytes), "1048576", "262144"),
         new(nameof(DeploymentPolicy.MaxCallsPerRoutinePerHour), "60", "60"),
         new(nameof(DeploymentPolicy.MaxCallDeliveriesPerRoutinePerDay), "500", "100"),
+        new(nameof(DeploymentPolicy.MaxInboundMailBytes), "1048576", "262144"),
+        new(nameof(DeploymentPolicy.MaxInboundAttachments), "10", "5"),
         new(nameof(DeploymentPolicy.RoutineDeliveryLogDays), "7", "7"),
         new(nameof(DeploymentPolicy.MaxSandboxSecretsPerSpace), "100", "50"),
         new(nameof(DeploymentPolicy.MaxGitAccountsPerSpace), "50", "10"),

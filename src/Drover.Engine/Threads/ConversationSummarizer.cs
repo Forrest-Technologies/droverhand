@@ -281,6 +281,7 @@ public sealed class ConversationSummarizer(
         BotMentionPart mention => TokenEstimate.Text($"@{mention.BotName}"),
         ThreadReferencePart reference => TokenEstimate.Text(reference.Title),
         CallBodyPart body => TokenEstimate.Text(body.DescribeForModel()),
+        EmailBodyPart email => TokenEstimate.Text(email.DescribeForModel()),
         ImagePart => 1600,
         FilePart file => TokenEstimate.Text(file.Preview),
         _ => 0,

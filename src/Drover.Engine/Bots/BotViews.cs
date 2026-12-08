@@ -210,12 +210,19 @@ public static class BotViews
             CallsFilteredToday = schedule.CallsFilteredToday,
             CallsRepeatedToday = schedule.CallsRepeatedToday,
             LastRefusal = CallSettings.Read<RoutineCallRefusal>(schedule.LastCallRefusalJson),
+            EmailSenderRule = Words.Of(schedule.EmailSenderRule),
+            EmailSenders = schedule.EmailSenders,
         };
 
     public static BotScheduleResponse ToResponse(this ScheduleView view) => view.Schedule.ToResponse(view.LastRun) with { CallsADayCap = view.CallsADayCap };
 
     public static BotScheduleResponse ToResponse(this ScheduleChange change) =>
-        change.Schedule!.ToResponse(change.LastRun) with { CallSecret = change.CallSecret, CallsADayCap = change.CallsADayCap };
+        change.Schedule!.ToResponse(change.LastRun) with
+        {
+            CallSecret = change.CallSecret,
+            CallsADayCap = change.CallsADayCap,
+            EmailAddress = change.EmailAddress,
+        };
 
     public static ScheduleEdit ToEdit(this BotScheduleBody body) =>
         new(
@@ -228,7 +235,9 @@ public static class BotViews
             CallAuth: body.CallAuth,
             EventFilter: body.EventFilter,
             MaxCallsPerDay: body.MaxCallsPerDay,
-            ClearMaxCallsPerDay: body.ClearMaxCallsPerDay);
+            ClearMaxCallsPerDay: body.ClearMaxCallsPerDay,
+            EmailSenderRule: Words.Read<EmailSenderRule>(body.EmailSenderRule),
+            EmailSenders: body.EmailSenders);
 
     #endregion
 

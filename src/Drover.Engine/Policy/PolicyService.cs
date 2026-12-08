@@ -153,6 +153,17 @@ public sealed class PolicyService(IOptions<DeploymentPolicyOptions> options, Acc
             Lower(space.MaxCallsPerRoutinePerHour, Deployment.MaxCallsPerRoutinePerHour),
             Lower(space.MaxCallDeliveriesPerRoutinePerDay, Deployment.MaxCallDeliveriesPerRoutinePerDay));
 
+    /// <summary>The limits on email that starts the space's routines: the largest message, the most attachments, and the daily cap.</summary>
+    public MailLimits Mail(SpaceSettings space) =>
+        new(
+            Lower(space.MaxCallBodyBytes, Deployment.MaxInboundMailBytes),
+            Deployment.MaxInboundAttachments,
+            Lower(space.MaxCallDeliveriesPerRoutinePerDay, Deployment.MaxCallDeliveriesPerRoutinePerDay));
+
+    /// <summary>The space's limits on email to its routines, read from its settings. Runs in the tenant scope the caller opened.</summary>
+    public async Task<MailLimits> GetMail(Guid spaceId, CancellationToken cancellationToken) =>
+        Mail((await accounts.GetSpace(spaceId, cancellationToken))?.Settings ?? new SpaceSettings());
+
     public DateTimeOffset RoutineDeliveryCutoff(DateTimeOffset now) =>
         now.AddDays(-Math.Min(Deployment.RoutineDeliveryLogDays, (now - DateTimeOffset.MinValue).Days));
 

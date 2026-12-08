@@ -24,6 +24,7 @@ public static class DeploymentPolicyExtensions
             .WithAskKeptAsking()
             .WithBoundedSchedules()
             .WithoutCallRoutines()
+            .WithBoundedMailbox()
             .WithPacedInitiative()
             .WithBoundedFiles()
             .WithBoundedDelegation()
@@ -149,6 +150,13 @@ public static class DeploymentPolicyExtensions
             MaxCallsPerRoutinePerHour = DeploymentPolicy.HostedMaxCallsPerRoutinePerHour,
             MaxCallDeliveriesPerRoutinePerDay = DeploymentPolicy.HostedMaxCallDeliveriesPerRoutinePerDay,
             RoutineDeliveryLogDays = DeploymentPolicy.DefaultRoutineDeliveryLogDays,
+        };
+
+    public static DeploymentPolicy WithBoundedMailbox(this DeploymentPolicy policy) =>
+        policy with
+        {
+            MaxInboundMailBytes = DeploymentPolicy.HostedMaxInboundMailBytes,
+            MaxInboundAttachments = DeploymentPolicy.HostedMaxInboundAttachments,
         };
 
     public static DeploymentPolicy WithPacedInitiative(this DeploymentPolicy policy) =>

@@ -1,10 +1,11 @@
 namespace Drover.Domain.Bots;
 
 /// <summary>
-/// A prompt a bot is sent for its owner: on a cron schedule, or when another system calls the routine's address
-/// (<see cref="Trigger"/>). The scheduler sends a time routine when <see cref="NextRunAt"/> has passed, as an ordinary
-/// message that starts an ordinary run, and records what happened in the <c>Last</c> members. A call routine has no
-/// cron and no time zone (both are empty) and is never due: a call with the right secret sends it.
+/// A prompt a bot is sent for its owner: on a cron schedule, when another system calls the routine's address, or when
+/// an email reaches it (<see cref="Trigger"/>). The scheduler sends a time routine when <see cref="NextRunAt"/> has
+/// passed, as an ordinary message that starts an ordinary run, and records what happened in the <c>Last</c> members. A
+/// call routine and an email routine have no cron and no time zone (both are empty) and are never due: a call with the
+/// right secret or an email to the right address sends one.
 /// </summary>
 public sealed class BotSchedule : ISpaceOwned
 {
@@ -71,6 +72,22 @@ public sealed class BotSchedule : ISpaceOwned
     public bool AcceptingCalls { get; set; } = true;
 
     public int? MaxCallsPerDay { get; set; }
+
+    /// <summary>
+    /// The SHA-256 of an email routine's address local part. The full address is shown once when it is made and never
+    /// stored. The hash is the lookup key <c>sys.find_email_routine</c> matches, so the plain address never reaches SQL.
+    /// Null on a routine that is not started by email.
+    /// </summary>
+    public byte[]? EmailKeyHash { get; set; }
+
+    /// <summary>Who may start this email routine: the senders it lists, or anyone who writes to its address.</summary>
+    public EmailSenderRule EmailSenderRule { get; set; } = EmailSenderRule.ListedSenders;
+
+    /// <summary>
+    /// The addresses and domains allowed to start an email routine. An entry with an <c>@</c> is one address; anything
+    /// else is a domain. Read only while <see cref="EmailSenderRule"/> is <see cref="EmailSenderRule.ListedSenders"/>.
+    /// </summary>
+    public string[] EmailSenders { get; set; } = [];
 
     /// <summary>The day, in UTC, that <see cref="CallsToday"/> and <see cref="CallsRefusedToday"/> count.</summary>
     public DateOnly? CallsDay { get; set; }

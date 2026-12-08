@@ -201,6 +201,8 @@ public sealed class RoutineDeliveryTests(PostgresFixture postgres, IsolationFixt
             var migrator = context.GetService<IMigrator>();
             await migrator.MigrateAsync("20261208120000_RoutineSignedDeliveries", cancellationToken);
             await migrator.MigrateAsync("20261208130000_RoutineTriggerControls", cancellationToken);
+            // Back to the newest shape, which the model now reads, before the rows are read again.
+            await migrator.MigrateAsync(cancellationToken: cancellationToken);
         }
 
         await using var upgraded = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
