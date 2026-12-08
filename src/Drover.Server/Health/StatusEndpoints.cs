@@ -105,7 +105,7 @@ public static class StatusEndpoints
             rows.Add(PublicUrl(signIn.Value.PublicUrl));
             rows.Add(Workload(server.Workload));
             rows.Add(Scheduler(scheduler.LastPassAt, scheduler.ClockAhead, time.GetUtcNow()));
-            rows.Add(Sandboxes(sandboxes));
+            rows.Add(Sandboxes(sandboxes, await sandboxes.Problem(cancellationToken)));
             rows.Add(Notifications(push));
         }
 
@@ -187,7 +187,7 @@ public static class StatusEndpoints
                 $"{workload.QueuedRuns} queued, {workload.RunningRuns} running, {workload.WaitingRuns} waiting for an answer.");
 
     /// <summary>Whether bots can have sandboxes here. Only that: never which provider, and never anything of its key.</summary>
-    private static StatusRow Sandboxes(SandboxAvailability sandboxes)
+    private static StatusRow Sandboxes(SandboxAvailability sandboxes, string? problem)
     {
         if (sandboxes is { IsConfigured: true, LeftAtPreviousProvider: > 0 and var left })
         {
@@ -195,14 +195,19 @@ public static class StatusEndpoints
                 $"Configured. {left} {(left == 1 ? "sandbox" : "sandboxes")} made by a provider this server no longer uses {(left == 1 ? "was" : "were")} taken out of use. {(left == 1 ? "It" : "They")} may still exist at that provider: remove {(left == 1 ? "it" : "them")} there.");
         }
 
+        if (sandboxes.IsConfigured && problem is not null)
+        {
+            return Row(Server, "Sandboxes", Problem, $"Configured, but a sandbox cannot be made right now. {problem}");
+        }
+
         if (sandboxes.IsConfigured)
         {
             return Row(Server, "Sandboxes", Ok, "Configured. Bots given a sandbox can run code in it.");
         }
 
-        var setting = $"set E2B_API_KEY in .env (or {sandboxKeySetting})";
+        var setting = $"set E2B_API_KEY in .env (or {sandboxKeySetting}), or run the Docker sandbox service with docker compose up";
         var cause = "Not configured. Bots cannot run code.";
-        var action = $"To turn sandboxes on, {setting} and restart.";
+        var action = $"To turn sandboxes on, {setting}, and restart.";
         var steps = "Steps: Sandboxes in docs/self-hosting.md.";
         return Row(Server, "Sandboxes", Off, $"{cause} {action} {steps}");
     }

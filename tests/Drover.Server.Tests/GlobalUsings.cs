@@ -32,6 +32,7 @@ global using Drover.Adapters.Anthropic;
 global using Drover.Adapters.Conformance.Agents;
 global using Drover.Adapters.Conformance.Tools;
 global using Drover.Adapters.DataProtection;
+global using Drover.Adapters.Docker;
 global using Drover.Adapters.E2B;
 global using Drover.Adapters.Gemini;
 global using Drover.Adapters.LiveAvatars;
