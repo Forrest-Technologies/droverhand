@@ -9,6 +9,10 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
     protected override void Up(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.DropIndex(
+            name: "ix_routine_deliveries_space_id_schedule_id_signed_body_hash",
+            table: "routine_deliveries");
+
+        migrationBuilder.DropIndex(
             name: "ix_routine_deliveries_space_id_schedule_id_delivery_id",
             table: "routine_deliveries");
 
@@ -62,7 +66,8 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
         migrationBuilder.AddColumn<string>(
             name: "event_kind",
             table: "routine_deliveries",
-            type: "text",
+            type: "character varying(128)",
+            maxLength: 128,
             nullable: true);
 
         migrationBuilder.AddColumn<string>(
@@ -91,6 +96,13 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
             nullable: true);
 
         migrationBuilder.CreateIndex(
+            name: "ix_routine_deliveries_space_id_schedule_id_signed_body_hash",
+            table: "routine_deliveries",
+            columns: ["space_id", "schedule_id", "signed_body_hash"],
+            unique: true,
+            filter: "signed_body_hash IS NOT NULL AND outcome <> 'repeated'");
+
+        migrationBuilder.CreateIndex(
             name: "ix_routine_deliveries_space_id_schedule_id_delivery_id",
             table: "routine_deliveries",
             columns: ["space_id", "schedule_id", "delivery_id"],
@@ -102,6 +114,20 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
             table: "routine_deliveries",
             columns: ["space_id", "schedule_id", "received_at", "id"]);
 
+        migrationBuilder.Sql(
+            """
+            ALTER TABLE routine_deliveries NO FORCE ROW LEVEL SECURITY;
+
+            DELETE FROM routine_deliveries AS delivery
+            USING (
+                SELECT id, row_number() OVER (PARTITION BY space_id, schedule_id ORDER BY received_at DESC, id DESC) AS position
+                FROM routine_deliveries
+            ) AS ranked
+            WHERE delivery.id = ranked.id AND ranked.position > 1000;
+
+            ALTER TABLE routine_deliveries FORCE ROW LEVEL SECURITY;
+            """);
+
         migrationBuilder.AddCheckConstraint(
             name: "ck_routine_deliveries_outcome",
             table: "routine_deliveries",
@@ -111,6 +137,10 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropIndex(
+            name: "ix_routine_deliveries_space_id_schedule_id_signed_body_hash",
+            table: "routine_deliveries");
+
         migrationBuilder.DropIndex(
             name: "ix_routine_deliveries_space_id_schedule_id_delivery_id",
             table: "routine_deliveries");
@@ -175,6 +205,13 @@ public partial class _20261208130000_RoutineTriggerControls : Migration
             oldClrType: typeof(string),
             oldType: "text",
             oldNullable: true);
+
+        migrationBuilder.CreateIndex(
+            name: "ix_routine_deliveries_space_id_schedule_id_signed_body_hash",
+            table: "routine_deliveries",
+            columns: ["space_id", "schedule_id", "signed_body_hash"],
+            unique: true,
+            filter: "signed_body_hash IS NOT NULL");
 
         migrationBuilder.CreateIndex(
             name: "ix_routine_deliveries_space_id_schedule_id_delivery_id",

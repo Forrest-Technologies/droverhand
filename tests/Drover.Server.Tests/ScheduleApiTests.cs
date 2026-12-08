@@ -210,12 +210,14 @@ public sealed class ScheduleApiTests(PostgresServer postgres) : ServerTestBase(p
         var unknown = await bob.Post($"{Space(spaceId)}/schedules/mine/{Guid.CreateVersion7()}/turn-off", null);
         var removing = await bob.Delete($"{Space(spaceId)}/schedules/mine/{bobsOwn}");
         var turningOn = await bob.Put($"{Space(spaceId)}/schedules/mine/{bobsOwn}", new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true));
+        (await bob.Get(schedules)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await bob.Post(schedules, new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true)))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await bob.Put($"{schedules}/{bobsOwn}", new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true)))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
         List<HttpResponseMessage> botRoutes =
         [
-            await bob.Get(schedules),
-            await bob.Post(schedules, new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true)),
             await bob.Post($"{schedules}/check", new ScheduleCheckBody(Cron, "UTC")),
-            await bob.Put($"{schedules}/{bobsOwn}", new BotScheduleBody(Cron, "UTC", Prompt, "new_thread", true)),
             await bob.Delete($"{schedules}/{bobsOwn}"),
             await bob.Post($"{schedules}/{bobsOwn}/run-once", null),
         ];

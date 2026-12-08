@@ -907,7 +907,8 @@ partial class _20261208130000_RoutineTriggerControls
                     .HasColumnName("delivery_id");
 
                 b.Property<string>("EventKind")
-                    .HasColumnType("text")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
                     .HasColumnName("event_kind");
 
                 b.Property<string>("Outcome")
@@ -954,7 +955,7 @@ partial class _20261208130000_RoutineTriggerControls
                 b.HasIndex("SpaceId", "ScheduleId", "SignedBodyHash")
                     .IsUnique()
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_signed_body_hash")
-                    .HasFilter("signed_body_hash IS NOT NULL");
+                    .HasFilter("signed_body_hash IS NOT NULL AND outcome <> 'repeated'");
 
                 b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt", "Id")
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_received_at_id");

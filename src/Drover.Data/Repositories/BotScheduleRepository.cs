@@ -83,7 +83,7 @@ public sealed class BotScheduleRepository(DroverDbContext db)
     /// the two differ. It reads no table, so it needs no tenant.
     /// </summary>
     public Task<DateTimeOffset> ReadDatabaseClock(CancellationToken cancellationToken) =>
-        db.Database.SqlQuery<DateTimeOffset>($"SELECT now() AS \"Value\"").SingleAsync(cancellationToken);
+        db.Database.SqlQuery<DateTimeOffset>($"SELECT clock_timestamp() AS \"Value\"").SingleAsync(cancellationToken);
 
     /// <summary>The schedule, tracked and locked until the transaction ends, so two firings of it take turns.</summary>
     public async Task<BotSchedule?> LockSchedule(Guid id, CancellationToken cancellationToken) =>
@@ -163,12 +163,22 @@ public sealed class BotScheduleRepository(DroverDbContext db)
         db.RoutineDeliveries.AnyAsync(
             delivery => delivery.SpaceId == spaceId
                 && delivery.ScheduleId == scheduleId
-                && delivery.Outcome != RoutineDeliveryOutcome.Repeated && delivery.Outcome != RoutineDeliveryOutcome.Refused
-                && (delivery.DeliveryId == deliveryId
+                && delivery.Outcome != RoutineDeliveryOutcome.Refused
+                && ((delivery.DeliveryId == deliveryId
+                        && (delivery.Outcome != RoutineDeliveryOutcome.Repeated || signedBodyHash == null))
                     || (signedBodyHash != null && delivery.SignedBodyHash == signedBodyHash)),
             cancellationToken);
 
-    public void AddDelivery(RoutineDelivery delivery) => db.RoutineDeliveries.Add(delivery);
+    public async Task RecordAndTrimDelivery(RoutineDelivery delivery, CancellationToken cancellationToken)
+    {
+        db.RoutineDeliveries.Add(delivery);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var rows = db.RoutineDeliveries.Where(row => row.SpaceId == delivery.SpaceId && row.ScheduleId == delivery.ScheduleId);
+        var excess = rows.OrderByDescending(row => row.ReceivedAt).ThenByDescending(row => row.Id)
+            .Skip(RoutineDelivery.MaxRowsPerRoutine).Select(row => row.Id);
+        await rows.Where(row => excess.Contains(row.Id)).ExecuteDeleteAsync(cancellationToken);
+    }
 
     public void Add(BotSchedule schedule) => db.BotSchedules.Add(schedule);
 

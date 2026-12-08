@@ -118,7 +118,7 @@ public static class ScheduleEndpoints
 
     private static async Task<Ok<List<BotScheduleResponse>>> ListMine(HttpContext context, ScheduleService schedules) =>
         TypedResults.Ok((await schedules.ListMine(context.GetSpaceAccess().UserId, context.RequestAborted))
-            .Select(schedule => schedule.ToResponse())
+            .Select(schedule => HideCallSetup(schedule.ToResponse(), context.GetSpaceAccess().Role))
             .ToList());
 
     private static async Task<Results<Ok<BotScheduleResponse>, NotFound>> TurnOffMine(Guid scheduleId, HttpContext context, ScheduleService schedules)

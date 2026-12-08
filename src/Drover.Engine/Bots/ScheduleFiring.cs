@@ -299,15 +299,16 @@ public sealed class ScheduleFiring(
         BotSchedule schedule, CallSignatureResult? signature, string secret, CallBody body, CallLimits limits,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
-        Count(schedule, now);
+        var databaseNow = await schedules.ReadDatabaseClock(cancellationToken);
+        Count(schedule, DateOnly.FromDateTime(databaseNow.UtcDateTime));
         var cutoff = policies.RoutineDeliveryCutoff(now);
         await schedules.PurgeDeliveries(schedule.SpaceId, schedule.Id, cutoff, cancellationToken);
 
         var auth = CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson);
         var deliveryId = SafeDeliveryId(signature?.DeliveryId, schedule.CallKey!, secret);
-        var eventKind = signature?.EventKind is { } kind ? RedactCallValues(kind, schedule.CallKey!, secret) : null;
-        // Raw body signatures do not cover headers, so also match the authenticated bytes.
-        var signedBodyHash = auth?.SignedContent == "body" ? signature?.AuthenticatedContentId : null;
+        var eventKind = signature?.EventKind is { } kind
+            ? BoundEventKind(RedactCallValues(kind, schedule.CallKey!, secret))
+            : null;
         var delivery = new RoutineDelivery
         {
             SpaceId = schedule.SpaceId,
@@ -317,8 +318,19 @@ public sealed class ScheduleFiring(
             ReceivedAt = now,
             BodyBytes = body.Bytes,
         };
-        schedules.AddDelivery(delivery);
+        var result = await DecideDelivery(schedule, delivery, signature, auth, secret, body, limits, now, cancellationToken);
+        await schedules.RecordAndTrimDelivery(delivery, cancellationToken);
+        return result;
+    }
 
+
+    private async Task<CallResult> DecideDelivery(
+        BotSchedule schedule, RoutineDelivery delivery, CallSignatureResult? signature, RoutineCallAuth? auth,
+        string secret, CallBody body, CallLimits limits, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        // Raw body signatures do not cover headers, so also match the authenticated bytes.
+        var signedBodyHash = auth?.SignedContent == "body" ? signature?.AuthenticatedContentId : null;
+        var deliveryId = delivery.DeliveryId;
         if (!schedule.AcceptingCalls)
         {
             Refuse(schedule, new CallRefusal(null, TurnOff: false), now);
@@ -332,6 +344,7 @@ public sealed class ScheduleFiring(
         {
             schedule.CallsRepeatedToday += 1;
             delivery.Outcome = RoutineDeliveryOutcome.Repeated;
+            delivery.SignedBodyHash = signedBodyHash;
             return new(true);
         }
 
@@ -376,7 +389,7 @@ public sealed class ScheduleFiring(
 
         var text = RedactCallValues(body.Text, schedule.CallKey!, secret);
         var material = deliveryId is null ? text : $"""
-            Event kind: {eventKind ?? "Unspecified"}
+            Event kind: {delivery.EventKind ?? "Unspecified"}
             Delivery id: {deliveryId}
 
             {text}
@@ -393,6 +406,18 @@ public sealed class ScheduleFiring(
         delivery.Outcome = RoutineDeliveryOutcome.Started;
         delivery.RunId = result.Fire?.Queued?.Run.Id;
         return result;
+    }
+
+
+    private static string BoundEventKind(string kind)
+    {
+        var limit = RoutineDelivery.MaxEventKindLength;
+        if (kind.Length <= limit)
+        {
+            return kind;
+        }
+
+        return kind[..(char.IsHighSurrogate(kind[limit - 1]) ? limit - 1 : limit)];
     }
 
 
@@ -492,11 +517,9 @@ public sealed class ScheduleFiring(
     }
 
     /// <summary>Counts a call on the routine, starting the day's counts again on a new day in UTC.</summary>
-    private static void Count(BotSchedule schedule, DateTimeOffset now)
+    private static void Count(BotSchedule schedule, DateOnly today)
     {
-        var today = DateOnly.FromDateTime(now.UtcDateTime);
-
-        if (schedule.CallsDay != today)
+        if (schedule.CallsDay is not { } storedDay || today > storedDay)
         {
             schedule.CallsDay = today;
             schedule.CallsToday = 0;

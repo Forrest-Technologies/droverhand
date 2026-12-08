@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261208031946_RoutineTriggerControls";
+    public override string LastMigrationId => "20261208130000_RoutineTriggerControls";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -909,7 +909,8 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnName("delivery_id");
 
                 b.Property<string>("EventKind")
-                    .HasColumnType("text")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
                     .HasColumnName("event_kind");
 
                 b.Property<string>("Outcome")
@@ -956,7 +957,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("SpaceId", "ScheduleId", "SignedBodyHash")
                     .IsUnique()
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_signed_body_hash")
-                    .HasFilter("signed_body_hash IS NOT NULL");
+                    .HasFilter("signed_body_hash IS NOT NULL AND outcome <> 'repeated'");
 
                 b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt", "Id")
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_received_at_id");

@@ -14,6 +14,14 @@ public enum RoutineDeliveryOutcome
 /// <summary>A verified attempt to deliver a call to a routine.</summary>
 public sealed class RoutineDelivery : ISpaceOwned
 {
+    #region Constants
+
+    public const int MaxEventKindLength = 128;
+
+    public const int MaxRowsPerRoutine = 1_000;
+
+    #endregion
+
     #region Properties
 
     public Guid Id { get; set; } = Guid.CreateVersion7();
