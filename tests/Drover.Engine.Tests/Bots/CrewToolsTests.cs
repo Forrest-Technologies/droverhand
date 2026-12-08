@@ -721,9 +721,14 @@ public sealed class CrewToolsTests(PostgresServer postgres)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Crew_refuses_tools_that_need_an_unavailable_screen_before_approval(bool change)
+    [InlineData(false, GrantEffect.Ask, """["computer use"]""")]
+    [InlineData(false, GrantEffect.Ask, """["computer use","unknown_tool"]""")]
+    [InlineData(false, GrantEffect.Ask, """["unknown_tool","computer use"]""")]
+    [InlineData(true, GrantEffect.Ask, """["computer.screenshot"]""")]
+    [InlineData(true, GrantEffect.Ask, """["computer.screenshot","unknown_tool"]""")]
+    [InlineData(true, GrantEffect.Allow, """["computer.screenshot"]""")]
+    public async Task Crew_refuses_tools_that_need_an_unavailable_screen_before_approval(
+        bool change, GrantEffect changeGrant, string requested)
     {
         var provider = new FakeSandboxProvider { Capabilities = FakeSandboxProvider.Everything with { Desktop = false } };
         var script = new ScriptedModel();
@@ -735,17 +740,17 @@ public sealed class CrewToolsTests(PostgresServer postgres)
         await GrantSandboxAndComputer(world, world.BotId);
         await SetMaker(world, memory: false, SandboxPolicy.Private, NetworkAccess.Off, desktop: true, maxSteps: null);
         await SetGrant(world, world.BotId, "crew.add", GrantEffect.Allow);
-        await SetGrant(world, world.BotId, "crew.change", GrantEffect.Ask);
+        await SetGrant(world, world.BotId, "crew.change", changeGrant);
         var host = world.StartHost();
         var tool = change ? "crew_change" : "crew_add";
-        var arguments = """
-            {"name":"Operator","description":"Uses the screen.","instructions":"Take a picture.","tools":["computer use"]}
+        var arguments = $$"""
+            {"name":"Operator","description":"Uses the screen.","instructions":"Take a picture.","tools":{{requested}}}
             """;
 
         if (change)
         {
             var target = await Add(world, host, world.BotId, """{"name":"Worker"}""");
-            arguments = $$"""{"bot_id":"{{target}}","tools":["computer.screenshot"]}""";
+            arguments = $$"""{"bot_id":"{{target}}","tools":{{requested}}}""";
         }
 
         script.Then(
@@ -756,7 +761,13 @@ public sealed class CrewToolsTests(PostgresServer postgres)
         var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
 
         run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
-        (await world.ReadEvents(runId)).Should().NotContain(stored => stored.Type == RunEventTypes.ToolApprovalRequested);
+        var events = await world.ReadEvents(runId);
+        events.Should().NotContain(stored => stored.Type == RunEventTypes.ToolApprovalRequested);
+        if (change && changeGrant is GrantEffect.Allow)
+        {
+            events.Should().Contain(stored => stored.Type == RunEventTypes.ToolStarted);
+        }
+
         var call = (await world.ReadToolCalls(runId)).Should().ContainSingle().Subject;
         call.IsError.Should().BeTrue();
         call.Result!.Value.GetProperty("error").GetString().Should().Contain("This server has no sandboxes with a screen");

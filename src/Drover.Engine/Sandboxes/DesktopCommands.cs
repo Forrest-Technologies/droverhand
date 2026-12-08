@@ -41,7 +41,7 @@ public static class DesktopCommands
     private static readonly string startDisplayScript =
         $$"""
         export DISPLAY=:0
-        for desktop_tool in xdpyinfo Xvfb startxfce4; do
+        for desktop_tool in Xvfb startxfce4 xdotool scrot xdpyinfo setsid pgrep; do
           command -v "$desktop_tool" >/dev/null 2>&1 || exit {{MissingDesktopSoftware}}
         done
         if ! xdpyinfo -display :0 >/dev/null 2>&1; then

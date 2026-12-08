@@ -556,6 +556,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
         (await picture.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Be(
             "This sandbox lacks screen software. Rebuild it to add a screen. Rebuilding removes its files.");
+        provider.Commands.Skip(1).Should().ContainSingle().Which.Should()
+            .BeEquivalentTo(DesktopCommands.StartDisplay());
         provider.Created.Should().Be(1);
         provider.Destroys.Should().BeEmpty();
     }

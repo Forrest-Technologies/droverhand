@@ -84,7 +84,8 @@ public sealed class CrewService(
         var visibleParent = parentId is { } parent && await bots.IsBeneath(parent, botId, cancellationToken)
             ? parent
             : botId;
-        var resolved = await ResolveToolsForApproval(botId, visibleParent, requested, cancellationToken);
+        var resolved = await ResolveToolsForApproval(
+            botId, visibleParent, requested, cancellationToken, includeMatchesOnError: true);
         var computer = resolved.Tools.FirstOrDefault(tool =>
             tool.SourceKind is ToolSourceKind.Builtin && ComputerTools.IsComputerTool(tool.Name));
         return computer is not null
@@ -553,7 +554,11 @@ public sealed class CrewService(
 
 
     private async Task<CrewToolsResolution> ResolveToolsForApproval(
-        Guid callerId, Guid parentId, IReadOnlyList<string> requested, CancellationToken cancellationToken)
+        Guid callerId,
+        Guid parentId,
+        IReadOnlyList<string> requested,
+        CancellationToken cancellationToken,
+        bool includeMatchesOnError = false)
     {
         var loaded = await LoadToolCatalog(ensureBuiltins: false, cancellationToken);
         var callerCeilings = await tools.ListEffectiveGrants(callerId, cancellationToken);
@@ -562,7 +567,12 @@ public sealed class CrewService(
             : await tools.ListEffectiveGrants(parentId, cancellationToken);
         var grantableIds = GrantableIds(callerCeilings, parentCeilings);
         return CrewMatching.ResolveTools(
-            requested, loaded.AllTools, loaded.ConnectionsById, loaded.McpModelNames, grantableIds);
+            requested,
+            loaded.AllTools,
+            loaded.ConnectionsById,
+            loaded.McpModelNames,
+            grantableIds,
+            includeMatchesOnError);
     }
 
     private (GrantEffect? Effect, string? Problem) ValidateToolGrant(
