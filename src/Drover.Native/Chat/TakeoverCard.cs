@@ -14,6 +14,8 @@ public sealed class TakeoverCard : Grid
 
     private readonly CardFrame frame = new(bare: false);
 
+    private readonly TextBlock reason = Styles.Text(null);
+
     private readonly TextBlock note = Pieces.Quiet(null);
 
     private readonly TextArea declineNote = new() { Rows = 2 };
@@ -38,7 +40,11 @@ public sealed class TakeoverCard : Grid
         tell.Click += (_, _) => model.Decline();
         back.Click += (_, _) => model.GoBack();
 
-        frame.Body.Content = note;
+        frame.Body.Content = new StackPanel
+        {
+            Spacing = Tokens.Number("DvSpace3"),
+            Children = { reason, note },
+        };
         FlowPanel.SetFullRow(declineNote, true);
         frame.Actions.Children.Add(declineNote);
         frame.Actions.Children.Add(tell);
@@ -159,13 +165,13 @@ public sealed class TakeoverCard : Grid
 
     private void Draw()
     {
-        frame.Show(model.Title, model.Title, model.Reason, model.State, model.StateKind, model.Problem, NoteKind.Danger);
+        frame.Show(model.Title, model.Title, null, model.State, model.StateKind, model.Problem, NoteKind.Danger);
         frame.SetEdge(model.Edge);
         DrawNote();
         DrawActions();
 
         declineNote.Visibility = model.ShowsDecline ? Visibility.Visible : Visibility.Collapsed;
-        frame.Body.Visibility = note.Visibility;
+        reason.Text = model.Reason;
         declineNote.Label = model.DeclineLabel;
         if (declineNote.Value != model.Note)
         {

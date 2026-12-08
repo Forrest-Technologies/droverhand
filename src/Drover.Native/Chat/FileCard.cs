@@ -19,7 +19,7 @@ public sealed class FileCard : Grid
 
     private readonly DroverApi api;
 
-    private readonly CardFrame card = new(bare: false);
+    private readonly CardFrame card = new(bare: false, fileTitle: true);
 
     private readonly PlainButton picture = new() { HoverFill = null, Radius = null, HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left };
 
@@ -38,6 +38,8 @@ public sealed class FileCard : Grid
     private readonly Button showAll = new() { HorizontalAlignment = HorizontalAlignment.Left };
 
     private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
+
+    private readonly TextBlock inlineName = Styles.Text(null);
 
     private readonly TextBlock facts = Styles.Text(null, "DvTextCaption");
 
@@ -170,6 +172,11 @@ public sealed class FileCard : Grid
         body.Children.Add(picture);
         body.Children.Add(preview);
         body.Children.Add(cut);
+        inlineName.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
+        inlineName.MaxLines = 2;
+        inlineName.TextWrapping = TextWrapping.Wrap;
+        inlineName.TextTrimming = TextTrimming.CharacterEllipsis;
+        body.Children.Add(inlineName);
         body.Children.Add(facts);
         body.Children.Add(caption);
         card.Body.Content = body;
@@ -263,8 +270,22 @@ public sealed class FileCard : Grid
         DrawPicture();
         DrawText();
 
-        card.Show(model.File.Name, model.File.Name, null, waitsForAnswer: false, noteText: null, NoteKind.Info);
+        var inline = model.Kind is FileKind.Image;
+        card.SetInline(inline);
+        card.Show(
+            model.File.Name,
+            inline ? null : model.File.Name,
+            null,
+            waitsForAnswer: false,
+            noteText: null,
+            NoteKind.Info);
         card.SetTitleToolTip(model.File.Name);
+        inlineName.Text = inline ? model.File.Name : string.Empty;
+        inlineName.Visibility = inline ? Visibility.Visible : Visibility.Collapsed;
+        if (inline)
+        {
+            ToolTipService.SetToolTip(inlineName, model.File.Name);
+        }
         facts.Text = model.Facts;
         save.Visibility = share.Visibility = model.Delivers ? Visibility.Visible : Visibility.Collapsed;
         download.Visibility = model.Delivers ? Visibility.Collapsed : Visibility.Visible;
@@ -350,8 +371,7 @@ public sealed class FileCard : Grid
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        var framePadding = Tokens.Number("DvSpace4") * 2;
-        room = Math.Max(0, Math.Min(availableSize.Width, card.MaxWidth) - framePadding);
+        room = Math.Min(availableSize.Width, card.MaxWidth);
         KeepPictureShape();
         return base.MeasureOverride(availableSize);
     }

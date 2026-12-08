@@ -53,7 +53,7 @@ public sealed class DelegationCard : Grid
         workBox.BorderThickness = new(Tokens.Number("DvBorder"), 0, 0, 0);
 
         var frame = new CardFrame(bare: false);
-        section = new Disclosure(frame) { Visibility = Visibility.Collapsed };
+        section = new Disclosure(frame) { TitleWeight = "DvWeightLabel", Visibility = Visibility.Collapsed };
         section.Status = state;
         section.Body = body;
         section.RegisterPropertyChangedCallback(Disclosure.OpenProperty, (_, _) => model.Open = section.Open);

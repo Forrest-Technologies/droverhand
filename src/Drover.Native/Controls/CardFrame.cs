@@ -5,13 +5,15 @@ internal sealed class CardFrame : Grid
 {
     #region Private Fields
 
+    private readonly SolidColorBrush transparent = new(Microsoft.UI.Colors.Transparent);
+
     private readonly Facet frame = new() { Role = FacetRole.Frame };
 
     private readonly StackPanel parts = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly FlowPanel header = new() { Gap = Tokens.Number("DvSpace2") };
 
-    private readonly TextBlock title = Heading();
+    private readonly TextBlock title = Styles.Text(null);
 
     private readonly Badge state = new() { Kind = BadgeKind.Warn, Wraps = true };
 
@@ -23,13 +25,29 @@ internal sealed class CardFrame : Grid
 
     private string? edge;
 
+    private bool disclosure;
+
+    private bool inline;
+
     #endregion
 
     #region Constructors
 
-    public CardFrame(bool bare)
+    public CardFrame(bool bare, bool fileTitle = false)
     {
         this.bare = bare;
+        var weight = fileTitle ? "DvWeightLabel" : "DvWeightHeading";
+        title.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[weight];
+        if (fileTitle)
+        {
+            title.MaxLines = 2;
+            title.TextWrapping = TextWrapping.Wrap;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+        }
+        else
+        {
+            AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level2);
+        }
         header.Children.Add(title);
         header.Children.Add(state);
         parts.Children.Add(header);
@@ -64,19 +82,26 @@ internal sealed class CardFrame : Grid
 
     #region Public Methods
 
-    public void Show(string name, string heading, string? text, bool waitsForAnswer, string? noteText, NoteKind kind) =>
+    public void Show(
+        string name,
+        string? heading,
+        string? text,
+        bool waitsForAnswer,
+        string? noteText,
+        NoteKind kind) =>
         Show(name, heading, text, waitsForAnswer ? CardStates.Waiting : null, BadgeKind.Warn, noteText, kind);
 
     public void Show(
         string name,
-        string heading,
+        string? heading,
         string? text,
         string? stateText,
         BadgeKind stateKind,
         string? noteText,
         NoteKind kind)
     {
-        title.Text = heading;
+        title.Text = heading ?? string.Empty;
+        header.Visibility = bare || heading is null ? Visibility.Collapsed : Visibility.Visible;
         state.Kind = stateKind;
         state.Text = stateText ?? string.Empty;
         state.Visibility = string.IsNullOrEmpty(stateText) ? Visibility.Collapsed : Visibility.Visible;
@@ -85,10 +110,7 @@ internal sealed class CardFrame : Grid
         note.Kind = kind;
         note.Text = noteText;
         AutomationProperties.SetName(this, name);
-        if (header.Visibility is Visibility.Visible)
-        {
-            AutomationProperties.SetLabeledBy(this, title);
-        }
+        AutomationProperties.SetLabeledBy(this, header.Visibility is Visibility.Visible ? title : null);
 
         Paint();
     }
@@ -97,9 +119,21 @@ internal sealed class CardFrame : Grid
     public void UseDisclosureHeader(UIElement toggle)
     {
         parts.Children.Remove(header);
-        parts.Children.Insert(0, toggle);
+        disclosure = true;
+        frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        SetRow(parts, 1);
+        frame.Children.Add(toggle);
         detail.Visibility = Visibility.Collapsed;
         Actions.Visibility = Visibility.Collapsed;
+    }
+
+    public void ShowDisclosure(string name, bool open, string inset, string edge)
+    {
+        AutomationProperties.SetName(this, name);
+        parts.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        SetInset(inset);
+        SetEdge(edge);
     }
 
     public void UseNotes(params UIElement[] notes)
@@ -111,12 +145,6 @@ internal sealed class CardFrame : Grid
         }
     }
 
-    public void SetInset(string token)
-    {
-        var inset = Tokens.Number(token);
-        frame.Padding = new(inset, Tokens.Number("DvSpace3"), inset, Tokens.Number("DvSpace4"));
-    }
-
     public void SetEdge(string? token)
     {
         edge = token;
@@ -125,13 +153,13 @@ internal sealed class CardFrame : Grid
 
     public void SetTitleToolTip(string text) => ToolTipService.SetToolTip(title, text);
 
-    public static TextBlock Heading()
+    public void SetInline(bool value)
     {
-        var heading = Styles.Text(null, "DvTextLabel");
-        heading.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
-        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
-        return heading;
+        inline = value;
+        SetInset("DvSpace4");
     }
+
+    public void SetEdgeBrush(Brush brush) => frame.Edge = brush;
 
     #endregion
 
@@ -139,10 +167,18 @@ internal sealed class CardFrame : Grid
 
     protected override AutomationPeer OnCreateAutomationPeer() => new RolePeer(this, AutomationControlType.Group);
 
+    private void SetInset(string token)
+    {
+        var inset = Tokens.Number(token);
+        var bottom = Tokens.Number("DvSpace4");
+        frame.Padding = disclosure || inline ? new(0) : new(inset, Tokens.Number("DvSpace3"), inset, bottom);
+        parts.Margin = disclosure ? new(inset, Tokens.Number("DvSpace2"), inset, bottom) : new(0);
+    }
+
     private void Paint()
     {
-        frame.Fill = Tokens.Brush(this, "DvBg2");
-        frame.Edge = Tokens.Brush(this, edge ?? "DvLine");
+        frame.Fill = inline ? transparent : Tokens.Brush(this, "DvBg2");
+        frame.Edge = inline ? transparent : Tokens.Brush(this, edge ?? "DvLine");
     }
 
     #endregion

@@ -602,8 +602,21 @@ const takeoverPart = {
 const takeoverMessage = {
     ...approvalMessages.at(-1), position: 1, runId: null, parts: [takeoverPart],
 };
+const cardPicture = {
+    id: '0196f1a0-0000-7000-8000-000000000045', name: 'sample-chart.png',
+    contentType: 'image/png', kind: 'image', size: 80, width: 96, height: 96,
+    caption: 'Sample chart for the report.',
+};
+const cardText = {
+    id: '0196f1a0-0000-7000-8000-000000000046',
+    name: 'sample-quarterly-report-appendix-with-regional-totals-and-detailed-inventory-reconciliation-notes.txt',
+    contentType: 'text/plain', kind: 'text', size: 128,
+    preview: 'Sample report preview.', caption: 'Sample report notes.',
+};
+const wholeCardText = 'Sample report preview. The full report includes a sample reconciliation.';
 const fileCardMessage = {
-    ...takeoverMessage, parts: [{ kind: 'file', fileId: sampleAudio.id, file: sampleAudio }],
+    ...takeoverMessage,
+    parts: [cardPicture, cardText, sampleAudio].map(file => ({ kind: 'file', fileId: file.id, file })),
 };
 const delegationMessage = { ...unusableMessages.at(-1), position: 1 };
 const delegationEvents = handoffToolEvents.map(event => event.type === 'delegation.completed'
@@ -1470,7 +1483,7 @@ try {
                 else if (address.endsWith('/seen')) { await route.fulfill({ status: 204 }); return; }
                 else if (address.endsWith('/stream')) {
                     if (current === 'conversation-load-failed' || current === 'conversation-unusable-tool-request'
-                        || (sharedCardsOnly && sharedCardScenes.includes(current))
+                        || sharedCardScenes.includes(current)
                         || current === 'conversation-status' || current === 'side-chat-actions'
                         || current === 'side-chat-pages') {
                         // A stream that ends triggers a reconnect and redraw. Keep these scenes on the same frame
@@ -1485,6 +1498,13 @@ try {
                     if (address.endsWith(`/files/${sheetFileId}`)) { legacySheetReads++; }
                     const picture = address.endsWith(`/files/${sheetFileId}`) ? sampleSheetPng : Buffer.from(samplePng, 'base64');
                     await route.fulfill({ status: 200, contentType: 'image/png', body: picture });
+                    return;
+                }
+                else if (address.endsWith(`/files/${cardPicture.id}/native-preview`)) {
+                    body = { image: samplePng };
+                }
+                else if (address.endsWith(`/files/${cardText.id}`)) {
+                    await route.fulfill({ contentType: 'text/plain', body: wholeCardText });
                     return;
                 }
                 else if (address.endsWith(`/files/${sampleFile.id}/native-preview`)) {
@@ -5120,16 +5140,43 @@ async function checkSharedCard(page, name, width, theme) {
         await page.keyboard.press('Space');
         await open.waitFor({ state: 'visible' });
     } else if (name === 'conversation-file-card') {
+        const picture = button(`View ${cardPicture.caption}`);
+        const expand = button(`Show all of ${cardText.name}`);
         const download = page.getByRole('link', { name: `Download ${sampleAudio.name}`, exact: true });
         const play = button(`Play ${sampleAudio.name}`);
-        await checkCardFits(page, width, [download, play]);
+        await page.getByRole('img', { name: cardPicture.caption, exact: true }).waitFor({ state: 'attached' });
+        await page.getByText(cardPicture.caption, { exact: true }).waitFor({ state: 'attached' });
+        await page.getByText(cardText.caption, { exact: true }).waitFor({ state: 'attached' });
+        await checkCardFits(page, width, [picture, expand, download, play]);
+        for (const file of [cardPicture, cardText, sampleAudio]) {
+            assert.equal(await page.getByRole('heading', { name: file.name, exact: true }).count(), 0,
+                'The file name is not a heading.');
+        }
         await capture('ready');
+
+        await focusWhenSettled(page, picture, cardPicture.caption);
+        await page.keyboard.press('Enter');
+        const pictureDownload = button(`Download ${cardPicture.name}`);
+        await pictureDownload.waitFor({ state: 'attached' });
+        await page.keyboard.press('Escape');
+        await pictureDownload.waitFor({ state: 'detached' });
+
+        await focusWhenSettled(page, expand, 'Show all');
+        const read = page.waitForResponse(response => response.ok()
+            && response.request().method() === 'GET'
+            && new URL(response.url()).pathname.endsWith(`/files/${cardText.id}`));
+        await page.keyboard.press('Enter');
+        assert((await read).ok());
+        await expand.waitFor({ state: 'detached' });
+        await page.getByLabel(`All of ${cardText.name}`, { exact: true }).waitFor({ state: 'attached' });
+
         await focusWhenSettled(page, download, `Download ${sampleAudio.name}`);
         const saving = page.waitForEvent('download');
         await page.keyboard.press('Enter');
         const saved = await saving;
         assert.equal(saved.suggestedFilename(), sampleAudio.name);
         assert.deepEqual(await fs.readFile(await saved.path()), sampleAudioBytes);
+        await checkMediaDialog(page, width, theme);
     } else {
         const label = `Sample bot asked Sample helper: ${handoffTask}`;
         const closed = page.getByRole('button', { name: label, exact: true, expanded: false });
@@ -5141,12 +5188,16 @@ async function checkSharedCard(page, name, width, theme) {
         const opened = page.getByRole('button', { name: label, exact: true, expanded: true });
         await checkCardFits(page, width, [opened]);
         await capture('open');
+        await focusWhenSettled(page, opened, 'Handed work');
+        await page.keyboard.press('Space');
+        await closed.waitFor({ state: 'visible' });
     }
 }
 
 async function checkCardFits(page, width, controls) {
     for (const control of controls) {
         await control.waitFor({ state: 'visible' });
+        assert(await control.isEnabled(), 'The visible card action is enabled.');
         const box = await showOnCanvas(page, control, 0);
         assert(box.width > 0 && box.x >= -1 && box.x + box.width <= width + 1,
             `Card control exceeds the ${width}px viewport: ${JSON.stringify(box)}.`);
