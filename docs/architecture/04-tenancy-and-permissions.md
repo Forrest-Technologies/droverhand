@@ -52,7 +52,7 @@ CREATE POLICY space_isolation ON threads FOR ALL
 
 `FORCE` makes the policy apply to the table owner too. `USING` filters what can be read, updated, or deleted. `WITH CHECK` rejects inserting a row for another space or moving a row into one.
 
-Tables with an audience (`threads`, `messages`, `message_reactions`, `run_events`, `tool_calls`, `files`, `secrets`, `tool_connection_credentials`, `model_connection_credentials`, `oauth_flows`, `memories`, `rule_suggestions`) add a restrictive policy, which is combined with the first using AND. `sys.everyone()` returns the all-zero UUID.
+Tables with an audience (`threads`, `messages`, `message_reactions`, `run_events`, `tool_calls`, `files`, `secrets`, `tool_connection_credentials`, `model_connection_credentials`, `oauth_flows`, `memories`, `rule_suggestions`, `connectors`, `connector_jobs`, `connector_thread_approvals`) add a restrictive policy, which is combined with the first using AND. `sys.everyone()` returns the all-zero UUID.
 
 ```sql
 CREATE POLICY audience ON threads AS RESTRICTIVE FOR ALL
@@ -234,7 +234,7 @@ Rules for a `sys` function:
 1. Owned by `drover_system`, `SECURITY DEFINER`, with `SET search_path = pg_catalog, public, pg_temp` pinned (`pg_temp` last, so a temporary object cannot shadow a table), and every table name in the body schema-qualified.
 2. Does one narrow thing and returns the minimum: ids, not rows. `claim_runs` returns `(run_id, space_id, principal_user_id)`; the worker then opens a normal tenant scope and reads the run under row-level security.
 3. `EXECUTE` revoked from `PUBLIC`, granted to `drover_app`.
-4. Writes one row to `sys.audit`: function, caller, time, row count. The one exception is `find_call_routine`, which any stranger can reach through a call address; it writes its row only when it found a routine.
+4. Writes one row to `sys.audit`: function, caller, time, row count. The exceptions are `find_call_routine` and `connector_for_pairing_code`, which an unauthenticated caller can reach; each writes its row only when it found a match.
 5. Listed in `tests/Drover.Data.Tests/SystemFunctions.manifest`. A test compares the manifest with the catalog. Adding, removing, or changing the signature of a `sys` function without editing the manifest fails the build, which puts every change to the bypass surface in front of a reviewer.
 
 Initial set:
@@ -249,6 +249,7 @@ Initial set:
 | `sys.find_user_for_sign_in(email)` | Return the user id for one email, compared by its normalized form, and nothing else. The caller then reads the user row in a transaction with `drover.user_id` set to that id, which the `users` policy allows. |
 | `sys.memberships_for_user()` | Used once after sign-in, before a space is chosen. Takes no argument: it answers for `sys.current_user_id()` only, so it can never list another person's spaces. Returns each space's id, kind, name, slug, and the user's role, because a person cannot choose a space from ids. |
 | `sys.resolve_oauth_state(state_hash)` | Map an OAuth callback to its space and user |
+| `sys.connector_for_pairing_code(code_hash)` | Map the SHA-256 hash of a live, unused pairing code (`pairing_expires_at > now()` and `paired_at IS NULL`) to `(space_id, user_id, connector_id)` only, because pairing arrives with no space or session. The caller then consumes the code atomically inside the connector's own tenant scope. `drover_system` is granted column-level `SELECT` on six columns of `connectors` (`id`, `space_id`, `audience_user_id`, `pairing_code_hash`, `pairing_expires_at`, `paired_at`) and nothing else. Writes its `sys.audit` row only when a live code matched, so an unauthenticated caller cannot grow `sys.audit`. |
 | `sys.tool_sign_ins_running_out(before, not_tried_since, not_renewed_since, limit)` | Find active tool server sign-ins whose access token runs out before a moment, in every space. Background renewal has no tenant. Those tried and not renewed since `not_tried_since` are left out and those never tried come first, so the sign-ins of one tool server that is down cannot fill every pass. Those renewed since `not_renewed_since` are left out too, and the spaces take turns (one sign-in from each before a second from any), so one space with many short-lived sign-ins cannot fill every pass either. Returns the space, the audience, the connection, and the credential id; never a secret id. `drover_system` is granted `SELECT` on eight columns of `tool_connection_credentials` and four of `tool_connections` for it, none of them a secret's. |
 | `sys.model_sign_ins_due(not_renewed_since, not_tried_since, limit)` | Find people's active model sign-ins with an end, not renewed since a moment, in every space, so the hourly pass can renew the ones that sat unused for seven days. Background renewal has no tenant. One the pass took up and did not renew (it failed, or its kind is refused on this server) since `not_tried_since` is left out and those never taken up come first, so sign-ins that cannot be renewed cannot fill every pass. The spaces take turns (one from each before a second from any). Returns the space, the person, the connection, and the credential id; never a secret id. `drover_system` is granted `SELECT` on eight columns of `model_connection_credentials` for it, none of them a secret's. |
 | `sys.forget_tool_credentials(connection_id)` | Delete every credential of one tool connection and the secret of each, whoever they belong to, so removing a connection takes every sign-in to it. A person's own tokens are invisible to anybody else's transaction, so the remover cannot delete them; this crosses audiences inside one space and nothing else: it reads the space from the transaction, touches no row of another space, and returns a count. `drover_system` is granted `DELETE` on `tool_connection_credentials` and `secrets`, `SELECT` on `secrets (id, space_id)`, one more column of `tool_connection_credentials`, and `EXECUTE` on `sys.current_space()`. |
@@ -320,6 +321,7 @@ They run in pull request CI on hosted runners. The data test fixture appends its
 | Tool connection credential | Space, with an audience | Per-user rows are unreadable outside that user's transactions |
 | Model connection | Space | Its key is a space secret |
 | Sandbox | Space, owned by one bot | Access by other bots follows the sandbox policy |
+| Connector, connector job, connector thread approval | Space, with an audience (one person) | Refuses `sys.everyone()` via check constraint and `one_person` policy; removing a membership cascades to connectors, jobs, and approvals |
 | Secret | Space, with an audience | Ciphertext is also bound to space and secret id; see [08-auth-and-secrets.md](08-auth-and-secrets.md) |
 | Push subscription, session | User | Not tied to a space |
 

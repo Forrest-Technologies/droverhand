@@ -137,6 +137,19 @@ public static class AudienceChecks
     {
         var (table, world, mine, _) = await Arrange(harness, tableName);
         RequireAudienceParent(harness, table);
+        if (table.Seeder.ForOnePersonOnly)
+        {
+            // A one-person child cannot point at another member's private parent row: the composite audience FK refuses it.
+            await using var asA2 = await harness.Open(world.SpaceA, world.UserA2);
+            var anotherMembersChild = await harness.Compose(table, RowPlacement.Private(world.SpaceA, world.UserA2), mine.Parents);
+
+            await Expect.Refused(
+                $"A2 inserting a row into '{tableName}' under A1's private parent",
+                "23503",
+                () => harness.Insert(asA2, table, anotherMembersChild));
+            return;
+        }
+
         await using var asA1 = await harness.Open(world.SpaceA, world.UserA1);
         var wider = await harness.Compose(table, RowPlacement.Shared(world.SpaceA, world.UserA1), mine.Parents);
 
@@ -150,9 +163,9 @@ public static class AudienceChecks
     {
         var (table, world, mine, _) = await Arrange(harness, tableName);
         RequireAudienceParent(harness, table);
-        if (table.Grants is { AppendOnly: false, UpdateColumns.Count: 0 })
+        if (table.Grants is { AppendOnly: false, UpdateColumns.Count: 0 } || table.Seeder.ForOnePersonOnly)
         {
-            // The app role cannot update the table, so it cannot widen a row's audience either.
+            // Either the app role cannot update the table, or one_person refuses sharing it at all.
             await using var refused = await harness.Open(world.SpaceA, world.UserA1);
             await Expect.Refused(
                 $"Sharing a row of '{tableName}' while its parent stays private",
@@ -180,6 +193,24 @@ public static class AudienceChecks
         await using (var before = await harness.Open(world.SpaceA, world.UserA2))
         {
             Expect.That(await harness.CountRow(before, table, mine) == 0, $"Control: A2 can see A1's private row in '{tableName}'.");
+        }
+
+        if (rootTable.Seeder.ForOnePersonOnly)
+        {
+            // A one-person parent can never be shared, so the child stays private to A1.
+            await using (var refused = await harness.Open(world.SpaceA, world.UserA1))
+            {
+                await Expect.Refused(
+                    $"A1 sharing a one-person parent '{root.Table}'",
+                    "42501",
+                    () => harness.SetColumn(refused, rootTable, root, "audience_user_id", Audience.Everyone));
+            }
+
+            await using var stillHidden = await harness.Open(world.SpaceA, world.UserA2);
+            Expect.That(
+                await harness.CountRow(stillHidden, table, mine) == 0,
+                $"A2 can see A1's row in '{tableName}' after a refused share of '{root.Table}'.");
+            return;
         }
 
         await using (var asA1 = await harness.Open(world.SpaceA, world.UserA1))

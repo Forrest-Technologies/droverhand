@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261208130000_RoutineTriggerControls";
+    public override string LastMigrationId => "20261208134537_LocalConnectors";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -968,15 +968,274 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("signed_body_hash IS NOT NULL AND outcome IN ('started', 'filtered')");
 
                 b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt", "Id")
-                    .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_received_at_id");
-
-                b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt", "Id")
                     .HasDatabaseName("ix_routine_deliveries_log")
                     .HasFilter("outcome IN ('refused', 'capped', 'rate_limited')");
 
                 b.ToTable("routine_deliveries", t =>
                     {
                         t.HasCheckConstraint("ck_routine_deliveries_outcome", "outcome IN ('started', 'filtered', 'rate_limited', 'capped', 'refused')");
+                    });
+            });
+
+        modelBuilder.Entity("Drover.Domain.Connectors.Connector", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<string>("Agents")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("agents")
+                    .HasDefaultValueSql("'[]'::jsonb");
+
+                b.Property<bool>("AllowRoutines")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("allow_routines");
+
+                b.Property<bool>("AllowShared")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("allow_shared");
+
+                b.Property<Guid>("AudienceUserId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("audience_user_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at")
+                    .HasDefaultValueSql("now()");
+
+                b.Property<Guid>("CredentialStamp")
+                    .HasColumnType("uuid")
+                    .HasColumnName("credential_stamp");
+
+                b.Property<string>("Folders")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("folders")
+                    .HasDefaultValueSql("'[]'::jsonb");
+
+                b.Property<DateTimeOffset?>("LastSeenAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("last_seen_at");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasDefaultValue("")
+                    .HasColumnName("name");
+
+                b.Property<DateTimeOffset?>("PairedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("paired_at");
+
+                b.Property<string>("PairingCodeHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("pairing_code_hash");
+
+                b.Property<DateTimeOffset?>("PairingExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("pairing_expires_at");
+
+                b.Property<string>("Platform")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasDefaultValue("")
+                    .HasColumnName("platform");
+
+                b.Property<Guid>("SpaceId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("space_id");
+
+                b.Property<string>("Version")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("version");
+
+                b.HasKey("Id")
+                    .HasName("pk_connectors");
+
+                b.HasAlternateKey("SpaceId", "Id", "AudienceUserId")
+                    .HasName("ak_connectors_space_id_id_audience_user_id");
+
+                b.HasIndex("PairingCodeHash")
+                    .IsUnique()
+                    .HasDatabaseName("ux_connectors_pairing_code_hash")
+                    .HasFilter("pairing_code_hash IS NOT NULL");
+
+                b.HasIndex("SpaceId", "AudienceUserId")
+                    .HasDatabaseName("ix_connectors_space_id_audience_user_id");
+
+                b.ToTable("connectors", t =>
+                    {
+                        t.HasCheckConstraint("ck_connectors_agents", "jsonb_typeof(agents) = 'array' AND jsonb_array_length(agents) <= 16");
+
+                        t.HasCheckConstraint("ck_connectors_folders", "jsonb_typeof(folders) = 'array' AND jsonb_array_length(folders) <= 16");
+
+                        t.HasCheckConstraint("ck_connectors_name", "char_length(name) <= 64 AND name !~ '[[:cntrl:]]' AND (paired_at IS NULL OR char_length(name) >= 1)");
+
+                        t.HasCheckConstraint("ck_connectors_one_person", "audience_user_id <> sys.everyone()");
+                    });
+            });
+
+        modelBuilder.Entity("Drover.Domain.Connectors.ConnectorJob", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<Guid>("AudienceUserId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("audience_user_id");
+
+                b.Property<Guid?>("ClaimId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("claim_id");
+
+                b.Property<Guid>("ConnectorId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("connector_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at")
+                    .HasDefaultValueSql("now()");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasColumnName("kind");
+
+                b.Property<DateTimeOffset?>("LeaseExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("lease_expires_at");
+
+                b.Property<JsonElement>("Request")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("request")
+                    .HasDefaultValueSql("'{}'::jsonb");
+
+                b.Property<JsonElement?>("Result")
+                    .HasColumnType("jsonb")
+                    .HasColumnName("result");
+
+                b.Property<bool>("Shared")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("shared");
+
+                b.Property<Guid>("SpaceId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("space_id");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasColumnName("status");
+
+                b.Property<Guid>("ToolCallId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("tool_call_id");
+
+                b.Property<bool>("Unattended")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("unattended");
+
+                b.HasKey("Id")
+                    .HasName("pk_connector_jobs");
+
+                b.HasIndex("SpaceId", "ToolCallId")
+                    .HasDatabaseName("ix_connector_jobs_space_id_tool_call_id");
+
+                b.HasIndex("SpaceId", "ConnectorId", "AudienceUserId")
+                    .HasDatabaseName("ix_connector_jobs_space_id_connector_id_audience_user_id");
+
+                b.HasIndex("SpaceId", "ConnectorId", "Status", "Id")
+                    .HasDatabaseName("ix_connector_jobs_space_id_connector_id_status_id");
+
+                b.ToTable("connector_jobs", t =>
+                    {
+                        t.HasCheckConstraint("ck_connector_jobs_kind", "kind IN ('run', 'read_file', 'write_file', 'list_files', 'agent')");
+
+                        t.HasCheckConstraint("ck_connector_jobs_one_person", "audience_user_id <> sys.everyone()");
+
+                        t.HasCheckConstraint("ck_connector_jobs_status", "status IN ('queued', 'claimed', 'done')");
+                    });
+            });
+
+        modelBuilder.Entity("Drover.Domain.Connectors.ConnectorThreadApproval", b =>
+            {
+                b.Property<Guid>("SpaceId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("space_id");
+
+                b.Property<Guid>("ConnectorId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("connector_id");
+
+                b.Property<Guid>("ThreadId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("thread_id");
+
+                b.Property<Guid>("BotId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("bot_id");
+
+                b.Property<DateTimeOffset>("ApprovedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("approved_at")
+                    .HasDefaultValueSql("now()");
+
+                b.Property<Guid>("ApprovedBy")
+                    .HasColumnType("uuid")
+                    .HasColumnName("approved_by");
+
+                b.Property<bool>("ApprovedShared")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("approved_shared");
+
+                b.Property<Guid>("AudienceUserId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("audience_user_id");
+
+                b.HasKey("SpaceId", "ConnectorId", "ThreadId", "BotId")
+                    .HasName("pk_connector_thread_approvals");
+
+                b.HasIndex("ApprovedBy")
+                    .HasDatabaseName("ix_connector_thread_approvals_approved_by");
+
+                b.HasIndex("SpaceId", "ConnectorId", "AudienceUserId")
+                    .HasDatabaseName("ix_connector_thread_approvals_space_id_connector_id_audience_u");
+
+                b.HasIndex("SpaceId", "ConnectorId", "BotId")
+                    .HasDatabaseName("ix_connector_thread_approvals_space_id_connector_id_bot_id");
+
+                b.ToTable("connector_thread_approvals", t =>
+                    {
+                        t.HasCheckConstraint("ck_connector_thread_approvals_one_person", "audience_user_id <> sys.everyone()");
                     });
             });
 
@@ -3704,6 +3963,9 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id")
                     .HasName("pk_memberships");
 
+                b.HasAlternateKey("SpaceId", "UserId")
+                    .HasName("ak_memberships_space_id_user_id");
+
                 b.HasIndex("UserId")
                     .HasDatabaseName("ix_memberships_user_id");
 
@@ -4603,6 +4865,46 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
                     .HasConstraintName("fk_routine_deliveries_bot_schedules_space_id_schedule_id");
+            });
+
+        modelBuilder.Entity("Drover.Domain.Connectors.Connector", b =>
+            {
+                b.HasOne("Drover.Domain.Spaces.Membership", null)
+                    .WithMany()
+                    .HasForeignKey("SpaceId", "AudienceUserId")
+                    .HasPrincipalKey("SpaceId", "UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_connectors_memberships_space_id_audience_user_id");
+            });
+
+        modelBuilder.Entity("Drover.Domain.Connectors.ConnectorJob", b =>
+            {
+                b.HasOne("Drover.Domain.Connectors.Connector", null)
+                    .WithMany()
+                    .HasForeignKey("SpaceId", "ConnectorId", "AudienceUserId")
+                    .HasPrincipalKey("SpaceId", "Id", "AudienceUserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_connector_jobs_connectors");
+            });
+
+        modelBuilder.Entity("Drover.Domain.Connectors.ConnectorThreadApproval", b =>
+            {
+                b.HasOne("Drover.Data.Identity.User", null)
+                    .WithMany()
+                    .HasForeignKey("ApprovedBy")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired()
+                    .HasConstraintName("fk_connector_thread_approvals_users_approved_by");
+
+                b.HasOne("Drover.Domain.Connectors.Connector", null)
+                    .WithMany()
+                    .HasForeignKey("SpaceId", "ConnectorId", "AudienceUserId")
+                    .HasPrincipalKey("SpaceId", "Id", "AudienceUserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_connector_thread_approvals_connectors");
             });
 
         modelBuilder.Entity("Drover.Domain.Extensions.ExtensionInstall", b =>

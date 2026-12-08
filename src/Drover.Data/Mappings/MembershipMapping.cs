@@ -12,6 +12,7 @@ public sealed class MembershipMapping : IEntityTypeConfiguration<Membership>
         builder.Property(membership => membership.Role)
             .HasConversion<LowercaseEnumConverter<MembershipRole>>()
             .HasMaxLength(16);
+        builder.HasAlternateKey(membership => new { membership.SpaceId, membership.UserId });
         builder.HasIndex(membership => new { membership.SpaceId, membership.UserId }).IsUnique();
         builder.HasIndex(membership => membership.UserId);
         builder.HasOne<Space>().WithMany().HasForeignKey(membership => membership.SpaceId);
