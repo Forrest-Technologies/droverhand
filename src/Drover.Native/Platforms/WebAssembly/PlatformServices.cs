@@ -21,7 +21,12 @@ internal static class PlatformServices
             .AddSingleton<BrowserAudio>()
             .AddSingleton<IAudioCapture>(provider => provider.GetRequiredService<BrowserAudio>())
             .AddSingleton<IAudioPlayback>(provider => provider.GetRequiredService<BrowserAudio>())
-            .AddSingleton(_ => new DroverApi(new HttpClient(BrowserRequests()) { BaseAddress = new($"{Browser.Origin}/") }));
+            .AddSingleton(_ => new DroverApi(new HttpClient(BrowserRequests())
+            {
+                BaseAddress = new($"{Browser.Origin}/"),
+                // DroverApi applies the limit per request.
+                Timeout = Timeout.InfiniteTimeSpan,
+            }));
 
     /// <summary>Log lines go to the browser's console.</summary>
     public static ILoggingBuilder AddPlatformLog(this ILoggingBuilder logging) =>

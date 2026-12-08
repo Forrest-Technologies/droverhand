@@ -29,6 +29,8 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
 
     private readonly FakeTimeProvider time = new(now);
 
+    private readonly FakeTimeProvider requestTime = new(now);
+
     private readonly ToastService toasts;
 
     /// <summary>How far the screen's clock moves at a time while a test waits on it.</summary>
@@ -55,7 +57,7 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
         toasts = new(time);
         services = new ServiceCollection()
             .AddLogging()
-            .AddSingleton(server.CreateApi())
+            .AddSingleton(server.CreateApi(timeProvider: requestTime))
             .AddSingleton(new SessionState(server.CreateApi(), new ShareInbox()))
             .AddSingleton(navigator)
             .AddSingleton<TimeProvider>(time)
@@ -393,6 +395,39 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
         Page.StateWords.Should().Be("Running");
         Requests("GET", sandbox).Should().HaveCount(2, "the state is read again at once, not on its ten-second timer");
         Screen.WakeLabel.Should().BeNull("a running sandbox needs no start");
+    }
+
+    [Fact]
+    public async Task A_first_picture_can_arrive_after_a_hundred_and_fifty_seconds()
+    {
+        Answer(Status("none"));
+        var answer = server.Hold("POST", $"{sandbox}/screen");
+        await Open();
+        Answer(Status("running"));
+
+        Screen.Wake();
+        (await PicturesWithin(1)).Should().Be(1);
+        requestTime.Advance(TimeSpan.FromSeconds(150));
+        answer.SetResult();
+
+        await Eventually(() => Screen.Picture.Should().Equal(picture));
+    }
+
+    [Fact]
+    public async Task Leaving_the_screen_cancels_a_pending_first_picture_without_reporting_a_timeout()
+    {
+        Answer(Status("none"));
+        server.Hold("POST", $"{sandbox}/screen");
+        await Open();
+
+        var leaving = Screen;
+        leaving.Wake();
+        (await PicturesWithin(1)).Should().Be(1);
+        await leaving.Stop();
+        requestTime.Advance(TimeSpan.FromMinutes(4));
+
+        leaving.ScreenProblem.Should().BeNull();
+        Pictures().Should().Be(1);
     }
 
     [Fact]
@@ -1065,6 +1100,61 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
         Page.Command.Should().BeEmpty();
         Page.RunLabel.Should().Be("Run");
         Sent<SandboxCommandRequest>($"{sandbox}/commands").Should().Equal(new SandboxCommandRequest("echo hello"));
+    }
+
+    [Fact]
+    public async Task A_command_that_takes_longer_than_a_hundred_seconds_still_returns_its_output()
+    {
+        Answer(Status("running") with { Desktop = false });
+        server.Answer(
+            "POST", $"{sandbox}/commands", new SandboxCommandResponse(0, "done", string.Empty, false, false, false));
+        var arrived = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = server.Hold("POST", $"{sandbox}/commands", arrived: arrived);
+        await Open(BotSandboxViewModel.TerminalView);
+
+        Page.Command = "sleep 150; echo done";
+        var run = Page.RunCommand();
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        requestTime.Advance(TimeSpan.FromSeconds(150));
+        answer.SetResult();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var entry = Page.Entries.Should().ContainSingle().Which;
+        entry.Problem.Should().BeNull();
+        entry.Result!.Stdout.Should().Be("done");
+    }
+
+    [Fact]
+    public async Task A_command_the_server_never_answers_says_it_was_stopped()
+    {
+        Answer(Status("running") with { Desktop = false });
+        var arrived = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = server.Hold("POST", $"{sandbox}/commands", arrived: arrived);
+        await Open(BotSandboxViewModel.TerminalView);
+
+        Page.Command = "sleep 400";
+        var run = Page.RunCommand();
+        var request = await arrived.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        requestTime.Advance(TimeSpan.FromSeconds(329));
+        request.IsCancellationRequested.Should().BeFalse();
+        run.IsCompleted.Should().BeFalse();
+        Page.Running.Should().BeTrue();
+
+        requestTime.Advance(TimeSpan.FromSeconds(1));
+        await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        request.IsCancellationRequested.Should().BeTrue();
+        Page.Running.Should().BeFalse();
+
+        Page.Entries.Should().ContainSingle().Which.Problem.Should().Be(
+            "DroverHand's server did not answer in time, so this command was stopped.");
+        answer.SetResult();
+        server.Answer(
+            "POST", $"{sandbox}/commands", new SandboxCommandResponse(0, "again", string.Empty, false, false, false));
+        Page.Command = "echo again";
+        Page.CanRun.Should().BeTrue();
+        await Page.RunCommand();
+        Page.Entries.Should().HaveCount(2).And.Contain(entry => entry.Result != null && entry.Result.Stdout == "again");
     }
 
     [Fact]

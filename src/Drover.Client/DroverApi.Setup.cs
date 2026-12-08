@@ -10,25 +10,25 @@ public sealed partial class DroverApi
     /// <summary>What first-run setup needs, or nothing when this server already has its first account.</summary>
     public async Task<SetupStatus?> GetSetupStatus(CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync("api/setup", cancellationToken);
+        using var response = await Get("api/setup", cancellationToken);
         return await response.ReadValueUnless<SetupStatus>(HttpStatusCode.NotFound, cancellationToken);
     }
 
     public async Task<SessionResponse> CreateFirstAccount(SetupRequest request, CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsJsonAsync("api/setup", request, cancellationToken);
+        using var response = await Send(HttpMethod.Post, "api/setup", request, cancellationToken);
         return await response.ReadValue<SessionResponse>(cancellationToken);
     }
 
     public async Task<SessionResponse> SignIn(SignInRequest request, CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsJsonAsync("api/sign-in", request, cancellationToken);
+        using var response = await Send(HttpMethod.Post, "api/sign-in", request, cancellationToken);
         return await response.ReadValue<SessionResponse>(cancellationToken);
     }
 
     public async Task SignOut(CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsync("api/sign-out", null, cancellationToken);
+        using var response = await Send(HttpMethod.Post, "api/sign-out", null, cancellationToken);
         await response.ThrowIfRefused(cancellationToken);
     }
 
@@ -38,7 +38,7 @@ public sealed partial class DroverApi
     /// </summary>
     public async Task ChangePassword(ChangePasswordRequest request, CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsJsonAsync("api/account/password", request, cancellationToken);
+        using var response = await Send(HttpMethod.Post, "api/account/password", request, cancellationToken);
         await response.ThrowIfRefused(cancellationToken);
     }
 
@@ -48,14 +48,14 @@ public sealed partial class DroverApi
     /// </summary>
     public async Task ResetPassword(ResetPasswordRequest request, CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsJsonAsync("api/password-reset", request, cancellationToken);
+        using var response = await Send(HttpMethod.Post, "api/password-reset", request, cancellationToken);
         await response.ThrowIfRefused(cancellationToken);
     }
 
     /// <summary>The signed-in person and their spaces, or nothing when nobody is signed in.</summary>
     public async Task<SessionResponse?> GetSession(CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync("api/session", cancellationToken);
+        using var response = await Get("api/session", cancellationToken);
         return await response.ReadValueUnless<SessionResponse>(HttpStatusCode.Unauthorized, cancellationToken);
     }
 
@@ -65,7 +65,7 @@ public sealed partial class DroverApi
 
     public async Task<SpaceResponse> GetSpace(Guid spaceId, CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync($"api/spaces/{spaceId}", cancellationToken);
+        using var response = await Get($"api/spaces/{spaceId}", cancellationToken);
         return await response.ReadValue<SpaceResponse>(cancellationToken);
     }
 
@@ -77,7 +77,7 @@ public sealed partial class DroverApi
     public async Task<IReadOnlyList<ModelProviderKindResponse>> ListModelProviderKinds(
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync("api/model-provider-kinds", cancellationToken);
+        using var response = await Get("api/model-provider-kinds", cancellationToken);
         return await response.ReadValue<List<ModelProviderKindResponse>>(cancellationToken);
     }
 
@@ -85,7 +85,7 @@ public sealed partial class DroverApi
         Guid spaceId,
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync($"api/spaces/{spaceId}/model-connections", cancellationToken);
+        using var response = await Get($"api/spaces/{spaceId}/model-connections", cancellationToken);
         return await response.ReadValue<List<ModelConnectionSummary>>(cancellationToken);
     }
 
@@ -94,7 +94,7 @@ public sealed partial class DroverApi
         CreateModelConnectionRequest request,
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsJsonAsync($"api/spaces/{spaceId}/model-connections", request, cancellationToken);
+        using var response = await Send(HttpMethod.Post, $"api/spaces/{spaceId}/model-connections", request, cancellationToken);
         return await response.ReadValue<ModelConnectionSummary>(cancellationToken);
     }
 
@@ -104,7 +104,8 @@ public sealed partial class DroverApi
         UpdateModelKeyRequest request,
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.PutAsJsonAsync(
+        using var response = await Send(
+            HttpMethod.Put,
             $"api/spaces/{spaceId}/model-connections/{connectionId}/key",
             request,
             cancellationToken);
@@ -117,7 +118,8 @@ public sealed partial class DroverApi
         Guid connectionId,
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsync(
+        using var response = await Send(
+            HttpMethod.Post,
             $"api/spaces/{spaceId}/model-connections/{connectionId}/test",
             null,
             cancellationToken);
@@ -129,7 +131,7 @@ public sealed partial class DroverApi
         Guid connectionId,
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync(
+        using var response = await Get(
             $"api/spaces/{spaceId}/model-connections/{connectionId}/models",
             cancellationToken);
         return await response.ReadValue<List<ModelCatalogResponse>>(cancellationToken);
@@ -182,7 +184,7 @@ public sealed partial class DroverApi
         StartModelSignInRequest request,
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsJsonAsync($"api/spaces/{spaceId}/model-connections/sign-in", request, cancellationToken);
+        using var response = await Send(HttpMethod.Post, $"api/spaces/{spaceId}/model-connections/sign-in", request, cancellationToken);
         return await response.ReadValue<ModelSignInStarted>(cancellationToken);
     }
 
@@ -193,7 +195,8 @@ public sealed partial class DroverApi
         FinishModelSignInRequest request,
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsJsonAsync(
+        using var response = await Send(
+            HttpMethod.Post,
             $"api/spaces/{spaceId}/model-connections/sign-in/{attemptId}/finish",
             request,
             cancellationToken);
@@ -203,7 +206,7 @@ public sealed partial class DroverApi
     /// <summary>Where the caller's own sign-in stands, read while the server finishes a sign-in by code.</summary>
     public async Task<ModelSignInProgress> ReadModelSignIn(Guid spaceId, Guid attemptId, CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync($"api/spaces/{spaceId}/model-connections/sign-in/{attemptId}", cancellationToken);
+        using var response = await Get($"api/spaces/{spaceId}/model-connections/sign-in/{attemptId}", cancellationToken);
         return await response.ReadValue<ModelSignInProgress>(cancellationToken);
     }
 
@@ -214,7 +217,7 @@ public sealed partial class DroverApi
     /// <summary>Signs the caller out of their own sign-in to a connection.</summary>
     public async Task SignOutOfModelConnection(Guid spaceId, Guid connectionId, CancellationToken cancellationToken = default)
     {
-        using var response = await http.DeleteAsync($"api/spaces/{spaceId}/model-connections/{connectionId}/sign-in", cancellationToken);
+        using var response = await Send(HttpMethod.Delete, $"api/spaces/{spaceId}/model-connections/{connectionId}/sign-in", null, cancellationToken);
         await response.ThrowIfRefused(cancellationToken);
     }
 
@@ -223,7 +226,8 @@ public sealed partial class DroverApi
         Guid connectionId,
         CancellationToken cancellationToken = default)
     {
-        using var response = await http.PostAsync(
+        using var response = await Send(
+            HttpMethod.Post,
             $"api/spaces/{spaceId}/model-connections/{connectionId}/models/refresh",
             null,
             cancellationToken);

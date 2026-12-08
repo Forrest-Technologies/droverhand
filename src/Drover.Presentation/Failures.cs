@@ -17,6 +17,10 @@ public static class Failures
 
     #region Public Methods
 
+    /// <summary>Whether the client stopped waiting because its request limit expired.</summary>
+    public static bool IsTimeout(Exception exception) =>
+        exception is TaskCanceledException { InnerException: TimeoutException };
+
     /// <summary>
     /// True for the failures a screen reports in place: the server refused, could not be reached, did not answer
     /// before the client gave up, or answered with something that is not what was asked for, such as a page a proxy
@@ -59,9 +63,6 @@ public static class Failures
     #endregion
 
     #region Private Methods
-
-    // How the client's own time limit ends a request: cancelled, because of a timeout, and not by the screen.
-    private static bool IsTimeout(Exception exception) => exception is TaskCanceledException { InnerException: TimeoutException };
 
     // The client writes this when the server sent no sentence of its own.
     private static bool IsGeneric(DroverApiException refusal) =>

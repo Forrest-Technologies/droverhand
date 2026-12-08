@@ -102,7 +102,7 @@ public sealed partial class DroverApi
             throw new ArgumentException("A conversation or project file must be on the DroverHand server.", nameof(address));
         }
 
-        var response = await http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var response = await Get(path, cancellationToken, HttpCompletionOption.ResponseHeadersRead);
         try
         {
             await response.ThrowIfRefused(cancellationToken);
@@ -255,7 +255,7 @@ public sealed partial class DroverApi
     /// </summary>
     public async Task<FileText> ReadFileText(Guid spaceId, Guid fileId, int maxCharacters, CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync($"{Space(spaceId)}/files/{fileId}", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var response = await Get($"{Space(spaceId)}/files/{fileId}", cancellationToken, HttpCompletionOption.ResponseHeadersRead);
         await response.ThrowIfRefused(cancellationToken);
         await using var content = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(content, Encoding.UTF8);
@@ -307,7 +307,7 @@ public sealed partial class DroverApi
             request.Headers.Add(AntiforgeryHeader, token);
         }
 
-        using var response = await http.SendAsync(request, cancellationToken);
+        using var response = await Send(request, cancellationToken);
         return await Read<T>(response, cancellationToken);
     }
 

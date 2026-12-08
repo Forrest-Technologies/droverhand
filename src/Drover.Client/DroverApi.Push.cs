@@ -7,7 +7,7 @@ public sealed partial class DroverApi
 
     public async Task<PushWakeText?> ReadPushWake(string kind, Guid threadId, CancellationToken cancellationToken = default)
     {
-        using var response = await http.GetAsync($"api/push/wake?kind={Uri.EscapeDataString(kind)}&thread={threadId}", cancellationToken);
+        using var response = await Get($"api/push/wake?kind={Uri.EscapeDataString(kind)}&thread={threadId}", cancellationToken);
         return await response.ReadValueUnless<PushWakeText>(HttpStatusCode.NotFound, cancellationToken);
     }
 
@@ -26,7 +26,7 @@ public sealed partial class DroverApi
             HttpMethod.Get,
             $"api/push/wake?kind={Uri.EscapeDataString(kind)}&thread={threadId}&user={intendedUserId}");
         request.Headers.Add("Push-Endpoint", endpoint);
-        using var response = await http.SendAsync(request, cancellationToken);
+        using var response = await Send(request, cancellationToken);
         return await response.ReadValueUnless<PushWakeText>(HttpStatusCode.NotFound, cancellationToken);
     }
 

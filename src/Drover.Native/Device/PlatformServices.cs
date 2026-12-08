@@ -33,6 +33,8 @@ internal static class PlatformServices
                 new HttpClient(provider.GetRequiredService<AppRequests>(), disposeHandler: false)
                 {
                     BaseAddress = AppRequests.Placeholder,
+                    // DroverApi applies the limit per request.
+                    Timeout = Timeout.InfiniteTimeSpan,
                 },
                 provider.GetService<StreamPresence>()));
 

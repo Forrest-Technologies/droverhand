@@ -14,7 +14,8 @@ public sealed class RunEventReader(
     Guid rootRunId,
     StreamPresence? presence = null,
     Action<Exception>? dropped = null,
-    Action? connected = null)
+    Action? connected = null,
+    TimeProvider? timeProvider = null)
 {
     #region Private Fields
 
@@ -28,7 +29,7 @@ public sealed class RunEventReader(
     {
         var last = afterSeq;
         var backoff = new Backoff();
-        var connection = new SseConnection(http, $"{runPath}/events", presence, dropped, connected);
+        var connection = new SseConnection(http, $"{runPath}/events", presence, dropped, connected, timeProvider);
 
         while (true)
         {
@@ -94,7 +95,9 @@ public sealed class RunEventReader(
     {
         try
         {
-            using var response = await http.GetAsync(runPath, cancellationToken);
+            using var request = new HttpRequestMessage(HttpMethod.Get, runPath);
+            using var response = await DroverApi.SendWithLimit(
+                http, request, HttpCompletionOption.ResponseContentRead, timeProvider, null, cancellationToken);
             return response.IsSuccessStatusCode
                 ? new Attempt<RunSummary>(await response.Content.ReadFromJsonAsync<RunSummary>(json, cancellationToken), null)
                 : default;
