@@ -13,7 +13,9 @@ public sealed record ScheduleEdit(
     Guid? SourceThreadId = null,
     ScheduleTrigger? Trigger = ScheduleTrigger.Time,
     RoutineCallAuthRequest? CallAuth = null,
-    RoutineEventFilter? EventFilter = null);
+    RoutineEventFilter? EventFilter = null,
+    int? MaxCallsPerDay = null,
+    bool ClearMaxCallsPerDay = false);
 
 /// <summary>
 /// The result of a change to a schedule, with how its last run stands for the person who made the change. With
@@ -27,6 +29,8 @@ public sealed record ScheduleChange(BotSchedule? Schedule, string? Problem, RunG
     /// </summary>
     public string? CallSecret { get; init; }
 
+    public int? CallsADayCap { get; init; }
+
     public static ScheduleChange NotFound { get; } = new(null, null);
 }
 
@@ -37,7 +41,7 @@ public sealed record ScheduleCheck(string? Problem, IReadOnlyList<DateTimeOffset
 /// A schedule and, when the last time it was due started a run whose conversation the caller can see, how that run
 /// stands now. A run in another person's private conversation is left out: the caller learns only that it started.
 /// </summary>
-public sealed record ScheduleView(BotSchedule Schedule, RunGlance? LastRun);
+public sealed record ScheduleView(BotSchedule Schedule, RunGlance? LastRun, int? CallsADayCap = null);
 
 /// <summary>The routines and their visible last-run details for one page of the space list.</summary>
 public sealed record SchedulePageView(IReadOnlyList<ScheduleView> Schedules, bool HasMore);
@@ -50,10 +54,12 @@ public sealed record SchedulePageView(IReadOnlyList<ScheduleView> Schedules, boo
 public sealed class ScheduleService(
     BotRepository bots,
     BotScheduleRepository schedules,
+    AccountRepository accounts,
     ThreadRepository threads,
     RunRepository runs,
     AuditLog audit,
     ISecretVault vault,
+    PolicyService policies,
     TimeProvider time,
     IOptions<DeploymentPolicyOptions> deployment,
     ILogger<ScheduleService> logger)
@@ -61,6 +67,8 @@ public sealed class ScheduleService(
     #region Private Fields
 
     private const int SpaceSchedulePageSize = 30;
+
+    private const int DeliveryPageSize = 30;
 
     private const int MaxPromptLength = 8_000;
 
@@ -99,9 +107,7 @@ public sealed class ScheduleService(
             return null;
         }
 
-        var found = await schedules.ListSchedules(botId, cancellationToken);
-        var glances = await runs.ListVisibleGlances([.. found.Select(schedule => schedule.LastRunId).OfType<Guid>()], cancellationToken);
-        return [.. found.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
+        return await WithLastRuns(await schedules.ListSchedules(botId, cancellationToken), cancellationToken);
     }
 
     /// <summary>Every schedule of the space's live bots, in next-run order, for the legacy endpoint.</summary>
@@ -209,7 +215,7 @@ public sealed class ScheduleService(
         audit.Record(actor, "bot.schedule_added", AuditTargets.Bot, botId, null, Snapshot(schedule), About(schedule));
 
         logger.LogInformation("Schedule {ScheduleId} added to bot {BotId}", schedule.Id, botId);
-        return new ScheduleChange(schedule, null) { CallSecret = secret };
+        return await WithLastRun(schedule, cancellationToken) with { CallSecret = edit.CallAuth?.Secret is null ? secret : null };
     }
 
     public Task<ScheduleChange> Update(Guid botId, Guid scheduleId, ScheduleEdit edit, Guid actorUserId, CancellationToken cancellationToken) =>
@@ -272,7 +278,7 @@ public sealed class ScheduleService(
             logger.LogInformation("Schedule {ScheduleId} of bot {BotId} changed", schedule.Id, botId);
         }
 
-        return await WithLastRun(schedule, cancellationToken) with { CallSecret = secret };
+        return await WithLastRun(schedule, cancellationToken) with { CallSecret = edit.CallAuth?.Secret is null ? secret : null };
     }
 
     /// <summary>
@@ -282,9 +288,7 @@ public sealed class ScheduleService(
     /// </summary>
     public async Task<List<ScheduleView>> ListMine(Guid userId, CancellationToken cancellationToken)
     {
-        var found = await schedules.ListSchedulesOwnedBy(userId, cancellationToken);
-        var glances = await runs.ListVisibleGlances([.. found.Select(schedule => schedule.LastRunId).OfType<Guid>()], cancellationToken);
-        return [.. found.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
+        return await WithLastRuns(await schedules.ListSchedulesOwnedBy(userId, cancellationToken), cancellationToken);
     }
 
     /// <summary>
@@ -340,6 +344,71 @@ public sealed class ScheduleService(
         logger.LogInformation("The secret of call routine {ScheduleId} of bot {BotId} was replaced", schedule.Id, botId);
         return await WithLastRun(schedule, cancellationToken) with { CallSecret = secret };
     }
+
+    public async Task<bool> SetSpaceCallLimit(
+        Guid spaceId, int? limit, Guid userId, CancellationToken cancellationToken)
+    {
+        if (await accounts.GetSpaceForUpdate(spaceId, cancellationToken) is not { } space)
+        {
+            return false;
+        }
+
+        var before = space.Settings.MaxCallDeliveriesPerRoutinePerDay;
+        space.Settings = space.Settings with { MaxCallDeliveriesPerRoutinePerDay = limit };
+        if (audit.Record(userId, "space.routine_call_limit_changed", AuditTargets.Space, spaceId,
+                AuditLog.Snapshot(new { MaxCallsPerDay = before }), AuditLog.Snapshot(new { MaxCallsPerDay = limit })))
+        {
+            logger.LogInformation("Daily call limit changed for space {SpaceId}", spaceId);
+        }
+
+        return true;
+    }
+
+
+    public async Task<ScheduleChange> SetAcceptingCalls(
+        Guid botId, Guid scheduleId, bool acceptingCalls, Guid userId, CancellationToken cancellationToken)
+    {
+        if (await FindBot(botId, cancellationToken) is null
+            || await schedules.GetScheduleForUpdate(botId, scheduleId, cancellationToken) is not { Trigger: ScheduleTrigger.Call } schedule)
+        {
+            return ScheduleChange.NotFound;
+        }
+
+        var before = Snapshot(schedule);
+        schedule.AcceptingCalls = acceptingCalls;
+        if (audit.Record(AuditActor.Person(userId), "routine.accepting_calls_changed", AuditTargets.Bot, botId,
+                before, Snapshot(schedule), About(schedule)))
+        {
+            logger.LogInformation("Accept calls changed for routine {ScheduleId} of bot {BotId}", scheduleId, botId);
+        }
+
+        return await WithLastRun(schedule, cancellationToken);
+    }
+
+
+    public async Task<RoutineDeliveryPage?> ListDeliveries(
+        Guid botId, Guid scheduleId, RoutineDeliveryCursor? before, CancellationToken cancellationToken)
+    {
+        if (await schedules.FindCallSchedule(botId, scheduleId, cancellationToken) is not { } schedule)
+        {
+            return null;
+        }
+
+        var cutoff = policies.RoutineDeliveryCutoff(time.GetUtcNow());
+        var rows = await schedules.ListDeliveries(scheduleId, before?.ReceivedAt, before?.Id,
+            DeliveryPageSize + 1, cutoff, cancellationToken);
+        var hasMore = rows.Count > DeliveryPageSize;
+        var page = hasMore ? rows[..DeliveryPageSize] : rows;
+        var visibleRuns = await runs.ListVisibleGlances([.. page.Select(row => row.RunId).OfType<Guid>()],
+            cancellationToken);
+        var result = page.Select(row => new RoutineDeliveryResponse(
+            row.Id, row.ReceivedAt, row.EventKind, row.DeliveryId, Words.Of(row.Outcome), row.Reason, row.BodyBytes,
+            row.RunId is { } runId && visibleRuns.ContainsKey(runId) ? runId : null,
+            row.RepeatCount, row.LastRepeatedAt)).ToList();
+        var next = hasMore ? new RoutineDeliveryCursor(page[^1].ReceivedAt, page[^1].Id) : null;
+        return new RoutineDeliveryPage(result, policies.Deployment.RoutineDeliveryLogDays, next);
+    }
+
 
     /// <summary>The SHA-256 of a call routine's secret, as it is stored and compared.</summary>
     public static byte[] HashCallSecret(string secret) => SHA256.HashData(Encoding.UTF8.GetBytes(secret));
@@ -440,18 +509,39 @@ public sealed class ScheduleService(
     {
         var runIds = page.Select(schedule => schedule.LastRunId).OfType<Guid>().ToArray();
         var glances = await runs.ListVisibleGlances(runIds, cancellationToken);
-        return [.. page.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances)))];
+        var spaceLimits = page.FirstOrDefault(schedule => schedule.Trigger == ScheduleTrigger.Call) is { } call
+            ? await policies.GetCalls(call.SpaceId, cancellationToken)
+            : null;
+        return [.. page.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances), DailyCap(schedule, spaceLimits)))];
     }
 
     private static RunGlance? Glance(BotSchedule schedule, Dictionary<Guid, RunGlance> glances) =>
         schedule.LastRunId is { } runId && glances.TryGetValue(runId, out var glance) ? glance : null;
 
-    private async Task<ScheduleChange> WithLastRun(BotSchedule schedule, CancellationToken cancellationToken) =>
-        new(schedule, null, Glance(schedule, await runs.ListVisibleGlances(schedule.LastRunId is { } runId ? [runId] : [], cancellationToken)));
+    private async Task<ScheduleChange> WithLastRun(BotSchedule schedule, CancellationToken cancellationToken)
+    {
+        var view = (await WithLastRuns([schedule], cancellationToken))[0];
+        return new ScheduleChange(schedule, null, view.LastRun) { CallsADayCap = view.CallsADayCap };
+    }
+
+    private static int? DailyCap(BotSchedule schedule, CallLimits? spaceLimits) =>
+        schedule.Trigger == ScheduleTrigger.Call && spaceLimits?.DailyCap(schedule.MaxCallsPerDay) is < int.MaxValue and var cap
+            ? cap
+            : null;
 
     // Never the address or the secret's hash: the audit log is read by people who need neither.
     private static JsonObject Snapshot(BotSchedule schedule) =>
-        AuditLog.Snapshot(new { schedule.Trigger, schedule.Cron, schedule.TimeZone, schedule.Prompt, schedule.ThreadMode, schedule.Enabled });
+        AuditLog.Snapshot(new
+        {
+            schedule.Trigger,
+            schedule.Cron,
+            schedule.TimeZone,
+            schedule.Prompt,
+            schedule.ThreadMode,
+            schedule.Enabled,
+            schedule.AcceptingCalls,
+            schedule.MaxCallsPerDay,
+        });
 
     private async Task<string?> SetWhen(BotSchedule schedule, ScheduleEdit edit, CancellationToken cancellationToken)
     {
@@ -467,6 +557,7 @@ public sealed class ScheduleService(
             schedule.TimeZone = string.Empty;
             schedule.CallKey ??= Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(CallKeyBytes));
             schedule.CallAuthJson = CallSettings.Write(auth);
+            schedule.MaxCallsPerDay = edit.ClearMaxCallsPerDay ? null : edit.MaxCallsPerDay ?? schedule.MaxCallsPerDay;
             if (edit.EventFilter is { } filter)
             {
                 schedule.EventFilterJson = WriteFilter(filter);
@@ -477,6 +568,8 @@ public sealed class ScheduleService(
 
         await DeleteSigningSecret(schedule, cancellationToken);
         schedule.Trigger = ScheduleTrigger.Time;
+        schedule.AcceptingCalls = true;
+        schedule.MaxCallsPerDay = null;
         schedule.Cron = edit.Cron.Trim();
         schedule.TimeZone = edit.TimeZone.Trim();
         schedule.CallKey = null;
@@ -558,6 +651,11 @@ public sealed class ScheduleService(
             case ScheduleTrigger.Call when !deployment.Value.Rules.AllowCallRoutines:
                 return CallRoutinesOff;
             case ScheduleTrigger.Call:
+                if (edit.MaxCallsPerDay is <= 0 || (edit.MaxCallsPerDay is not null && edit.ClearMaxCallsPerDay))
+                {
+                    return "Set a positive number of calls a day or use the space's limit.";
+                }
+
                 var auth = edit.CallAuth is { } input ? CallPresets.Resolve(input) : CallSettings.Read<RoutineCallAuth>(schedule?.CallAuthJson);
                 if (edit.CallAuth is not null && auth is null)
                 {
@@ -567,9 +665,9 @@ public sealed class ScheduleService(
                 var filter = edit.EventFilter ?? CallSettings.Read<RoutineEventFilter>(schedule?.EventFilterJson);
                 return FindPromptProblem(edit) ?? CallSettings.Validate(auth, edit.CallAuth?.Secret, filter);
             default:
-                if (edit.CallAuth is not null || edit.EventFilter is not null)
+                if (edit.CallAuth is not null || edit.EventFilter is not null || edit.MaxCallsPerDay is not null || edit.ClearMaxCallsPerDay)
                 {
-                    return "Only a routine started by a call can verify or filter deliveries.";
+                    return "Only a routine started by a call can verify, filter, or limit deliveries.";
                 }
 
                 return FindWritingProblem(edit, time.GetUtcNow()) ?? await FindIntervalProblem(botId, scheduleId, edit, cancellationToken);

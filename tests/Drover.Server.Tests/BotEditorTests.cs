@@ -889,7 +889,10 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
 
         foreach (var (what, call) in routes)
         {
-            (await call(asMember, root)).StatusCode.Should().Be(HttpStatusCode.Forbidden, $"a member may not {what}");
+            var memberStatus = what is "list schedules" or "add a schedule" or "change a schedule"
+                ? HttpStatusCode.NotFound
+                : HttpStatusCode.Forbidden;
+            (await call(asMember, root)).StatusCode.Should().Be(memberStatus, $"a member may not {what}");
             (await call(asOutsider, root)).StatusCode.Should().Be(HttpStatusCode.NotFound, $"a person outside the space may not {what}");
             (await call(asOutsider, $"{Space(outsider.SpaceId)}/bots/{bot.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound, $"a bot id from another space finds nothing to {what}");
         }

@@ -45,7 +45,7 @@ public sealed class RoutineCalls(RunScopes scopes, IOptions<DeploymentPolicyOpti
     public async Task<bool> Receive(
         string key, string? secret, CallBody body, CancellationToken cancellationToken, Func<string, string?>? header = null)
     {
-        // A missing secret is hashed as empty text, which no made secret hashes to, so it is refused and counted like a wrong one.
+        // A missing secret is hashed as empty text, which no made secret hashes to.
         var presented = ScheduleService.HashCallSecret(secret ?? string.Empty);
 
         if (!deployment.Value.Rules.AllowCallRoutines || key.Length is 0 or > MaxKeyLength)
@@ -69,7 +69,7 @@ public sealed class RoutineCalls(RunScopes scopes, IOptions<DeploymentPolicyOpti
         try
         {
             await scopes.For(found.SpaceId, found.OwnerUserId).InScope(async services =>
-                started = await services.GetRequiredService<ScheduleFiring>().ReceiveCall(found.ScheduleId, presented, body, cancellationToken, header));
+                started = await services.GetRequiredService<ScheduleFiring>().ReceiveCall(found.ScheduleId, secret, body, cancellationToken, header));
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {

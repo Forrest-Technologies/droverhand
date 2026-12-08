@@ -246,9 +246,18 @@ public sealed class RunGovernor(
             return reason;
         }
 
-        return tool?.Builtin is { AlwaysAsks: true }
-            ? null
-            : (await DecideNow(call, cancellationToken)).Reason ?? ApprovalUnavailable;
+        if (tool?.Builtin is { AlwaysAsks: true })
+        {
+            return null;
+        }
+
+        if (session.RequiresCallApproval && tool is { IsKnownToOnlyRead: false })
+        {
+            var decision = await DecideNow(call, cancellationToken, beforeApproval: true);
+            return decision.Verdict is ToolGateVerdict.Refuse ? decision.Reason : null;
+        }
+
+        return (await DecideNow(call, cancellationToken)).Reason ?? ApprovalUnavailable;
     }
 
     /// <summary>
@@ -372,7 +381,8 @@ public sealed class RunGovernor(
         return prepared.Details;
     }
 
-    private async Task<ToolGateDecision> DecideNow(ToolCallRequest toolCall, CancellationToken cancellationToken)
+    private async Task<ToolGateDecision> DecideNow(
+        ToolCallRequest toolCall, CancellationToken cancellationToken, bool beforeApproval = false)
     {
         if (toolCall.ToolId is not { } toolId || session.FindTool(toolId) is not { } tool)
         {
@@ -398,8 +408,7 @@ public sealed class RunGovernor(
             return ToolGateDecision.Refuse($"The tool {toolCall.ToolName} changed after this call was approved, so the approval no longer covers it. Ask again.");
         }
 
-        // The grant as it stands now, read through the bot's approval level as it stands now. What the run read changes
-        // nothing: allow runs, ask asks, and no grant refuses.
+        // The live grant narrowed by the approval level and the run's restrictions.
         var granting = effect switch
         {
             GrantEffect.Allow => ToolGateDecision.Run,
@@ -418,7 +427,7 @@ public sealed class RunGovernor(
         var decision = granting.Verdict is ToolGateVerdict.Refuse
             ? granting
             : await RuleOnCall(toolCall, tool, granting, cancellationToken);
-        return decision.Verdict is ToolGateVerdict.Ask && tool.Builtin is not { AlwaysAsks: true } && !toolCall.Approved
+        return decision.Verdict is ToolGateVerdict.Ask && tool.Builtin is not { AlwaysAsks: true } && !toolCall.Approved && !beforeApproval
             ? ToolGateDecision.Refuse(ApprovalUnavailable)
             : decision;
     }

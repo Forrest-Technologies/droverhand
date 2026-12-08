@@ -37,7 +37,9 @@ public sealed class SpaceMembershipMiddleware(RequestDelegate next)
 
         if (endpoint.Metadata.GetMetadata<SpaceRoleMetadata>() is { } required && member > required.Minimum)
         {
-            await Refuse(context, StatusCodes.Status403Forbidden);
+            await Refuse(context, required.HideFromOtherMembers
+                ? StatusCodes.Status404NotFound
+                : StatusCodes.Status403Forbidden);
             return;
         }
 

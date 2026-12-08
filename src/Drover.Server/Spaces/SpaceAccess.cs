@@ -4,7 +4,7 @@ namespace Drover.Server.Spaces;
 public sealed record SpaceScopedMetadata;
 
 /// <summary>The least role an endpoint accepts. Owner is the strongest role, so a lower value is a stronger role.</summary>
-public sealed record SpaceRoleMetadata(MembershipRole Minimum);
+public sealed record SpaceRoleMetadata(MembershipRole Minimum, bool HideFromOtherMembers = false);
 
 /// <summary>Who is acting in which space, once the membership is confirmed.</summary>
 public sealed record SpaceAccess(Guid SpaceId, Guid UserId, MembershipRole Role);
@@ -21,9 +21,9 @@ public static class SpaceAccessExtensions
         Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : Guid.Empty;
 
     /// <summary>The endpoint is open only to members of the space whose role is at least <paramref name="minimum"/>.</summary>
-    public static TBuilder RequireSpaceRole<TBuilder>(this TBuilder builder, MembershipRole minimum)
+    public static TBuilder RequireSpaceRole<TBuilder>(this TBuilder builder, MembershipRole minimum, bool hideFromOtherMembers = false)
         where TBuilder : IEndpointConventionBuilder =>
-        builder.WithMetadata(new SpaceRoleMetadata(minimum));
+        builder.WithMetadata(new SpaceRoleMetadata(minimum, hideFromOtherMembers));
 
     #endregion
 }

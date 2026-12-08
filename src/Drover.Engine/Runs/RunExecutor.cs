@@ -856,6 +856,11 @@ public sealed partial class RunExecutor(
         var thread = loaded.Thread;
         var (placed, cancelRequestedAt) = await PlaceStartingMessages(session, loaded.Run, thread);
         loaded.Run.CancelRequestedAt = cancelRequestedAt;
+        if (placed.Any(message => message.Parts.Any(part => part is CallBodyPart)))
+        {
+            session.MarkCallInputs();
+        }
+
         IReadOnlyDictionary<Guid, ToolCall>? recovered = null;
         await session.Writer.Write(
             async (services, produced) =>

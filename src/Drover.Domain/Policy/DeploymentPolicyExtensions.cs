@@ -147,6 +147,8 @@ public static class DeploymentPolicyExtensions
             AllowCallRoutines = false,
             MaxCallBodyBytes = DeploymentPolicy.HostedMaxCallBodyBytes,
             MaxCallsPerRoutinePerHour = DeploymentPolicy.HostedMaxCallsPerRoutinePerHour,
+            MaxCallDeliveriesPerRoutinePerDay = DeploymentPolicy.HostedMaxCallDeliveriesPerRoutinePerDay,
+            RoutineDeliveryLogDays = DeploymentPolicy.DefaultRoutineDeliveryLogDays,
         };
 
     public static DeploymentPolicy WithPacedInitiative(this DeploymentPolicy policy) =>

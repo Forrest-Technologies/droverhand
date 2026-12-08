@@ -6,6 +6,7 @@ public sealed class BotScheduleMapping : IEntityTypeConfiguration<BotSchedule>
 
     public void Configure(EntityTypeBuilder<BotSchedule> builder)
     {
+        builder.Property(schedule => schedule.AcceptingCalls).HasDefaultValue(true);
         builder.ToTable("bot_schedules");
         builder.HasKey(schedule => schedule.Id);
         builder.Property(schedule => schedule.Id).ValueGeneratedNever();

@@ -104,6 +104,12 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxCallsPerRoutinePerHour = 60;
 
+    public const int SelfHostedMaxCallDeliveriesPerRoutinePerDay = 500;
+
+    public const int HostedMaxCallDeliveriesPerRoutinePerDay = 100;
+
+    public const int DefaultRoutineDeliveryLogDays = 7;
+
     public const int SelfHostedMaxSandboxSecretsPerSpace = 100;
 
     public const int HostedMaxSandboxSecretsPerSpace = 50;
@@ -437,6 +443,10 @@ public sealed record DeploymentPolicy
     /// and the space's model credit. A space's own <c>MaxCallsPerRoutinePerHour</c> may only lower it.
     /// </summary>
     public int MaxCallsPerRoutinePerHour { get; init; } = SelfHostedMaxCallsPerRoutinePerHour;
+
+    public int MaxCallDeliveriesPerRoutinePerDay { get; init; } = SelfHostedMaxCallDeliveriesPerRoutinePerDay;
+
+    public int RoutineDeliveryLogDays { get; init; } = DefaultRoutineDeliveryLogDays;
 
     /// <summary>The most sandbox secrets a space may hold. Each is a credential the operator's server keeps and hands out.</summary>
     public int MaxSandboxSecretsPerSpace { get; init; } = SelfHostedMaxSandboxSecretsPerSpace;
@@ -914,6 +924,16 @@ public sealed record DeploymentPolicy
             policy => policy.MaxCallsPerRoutinePerHour,
             HostedMaxCallsPerRoutinePerHour,
             Enforcement.Now("RoutineCalls, on every call, after the space's own value")),
+        PolicyRule.Limit(
+            nameof(MaxCallDeliveriesPerRoutinePerDay),
+            policy => policy.MaxCallDeliveriesPerRoutinePerDay,
+            HostedMaxCallDeliveriesPerRoutinePerDay,
+            Enforcement.Now("ScheduleFiring, before queuing a verified call")),
+        PolicyRule.Limit(
+            nameof(RoutineDeliveryLogDays),
+            policy => policy.RoutineDeliveryLogDays,
+            DefaultRoutineDeliveryLogDays,
+            Enforcement.Now("ScheduleFiring and ScheduleService, when a routine records or lists deliveries")),
         PolicyRule.Limit(
             nameof(MaxSchedulesPerBot),
             policy => policy.MaxSchedulesPerBot,

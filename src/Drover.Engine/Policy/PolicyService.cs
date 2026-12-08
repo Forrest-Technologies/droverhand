@@ -148,7 +148,13 @@ public sealed class PolicyService(IOptions<DeploymentPolicyOptions> options, Acc
     /// in an hour. Each is the deployment's, or the space's own if lower. <see cref="int.MaxValue"/> is no limit.
     /// </summary>
     public CallLimits Calls(SpaceSettings space) =>
-        new(Lower(space.MaxCallBodyBytes, Deployment.MaxCallBodyBytes), Lower(space.MaxCallsPerRoutinePerHour, Deployment.MaxCallsPerRoutinePerHour));
+        new(
+            Lower(space.MaxCallBodyBytes, Deployment.MaxCallBodyBytes),
+            Lower(space.MaxCallsPerRoutinePerHour, Deployment.MaxCallsPerRoutinePerHour),
+            Lower(space.MaxCallDeliveriesPerRoutinePerDay, Deployment.MaxCallDeliveriesPerRoutinePerDay));
+
+    public DateTimeOffset RoutineDeliveryCutoff(DateTimeOffset now) =>
+        now.AddDays(-Math.Min(Deployment.RoutineDeliveryLogDays, (now - DateTimeOffset.MinValue).Days));
 
     /// <summary>The space's limits on calls to its routines, read from its settings. Runs in the tenant scope the caller opened.</summary>
     public async Task<CallLimits> GetCalls(Guid spaceId, CancellationToken cancellationToken) =>

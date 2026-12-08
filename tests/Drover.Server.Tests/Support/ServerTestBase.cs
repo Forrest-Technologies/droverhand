@@ -126,8 +126,8 @@ public abstract class ServerTestBase(PostgresServer postgres) : IAsyncLifetime
             AllowAutoRedirect = false,
         });
 
-    protected DroverFactory NewPeerServer() =>
-        new(database, keyRing, Logs, Time, Hashes, Settings, configure: ConfigureServices, listsTestKinds: true);
+    protected DroverFactory NewPeerServer(AdjustableTimeProvider? time = null) =>
+        new(database, keyRing, Logs, time ?? Time, Hashes, Settings, configure: ConfigureServices, listsTestKinds: true);
 
     /// <summary>A WebSocket client for the server under test. The caller adds the headers a browser or an app would send.</summary>
     protected Microsoft.AspNetCore.TestHost.WebSocketClient NewSocketClient() => factory.Server.CreateWebSocketClient();
