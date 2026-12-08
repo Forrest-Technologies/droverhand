@@ -70,7 +70,8 @@ jobs:
     name: Source, SBOM and tests
     needs: metadata
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # The release runs the full suite on one runner. PR CI shards the server tests.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
