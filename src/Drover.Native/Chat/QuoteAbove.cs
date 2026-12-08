@@ -101,10 +101,13 @@ public sealed class QuoteAbove : Grid
 
     #region Public Methods
 
-    public void Show(QuoteView? shown, string botName)
+    public void Show(QuoteView? shown, string botName, bool alignRight = true)
     {
         quote = shown;
-        HorizontalAlignment = Draft ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        var side = alignRight ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        HorizontalAlignment = Draft ? HorizontalAlignment.Stretch : side;
+        hook.HorizontalAlignment = side;
+        DrawHook();
         hook.Visibility = Draft ? Visibility.Collapsed : Visibility.Visible;
         RowDefinitions[1].Height = new(Draft ? 0 : Tokens.Number("DvSpace2"));
         Visibility = shown is null ? Visibility.Collapsed : Visibility.Visible;
@@ -131,9 +134,12 @@ public sealed class QuoteAbove : Grid
             }
             AutomationProperties.SetName(
                 button,
-                value.Author is null
-                    ? $"Show the question: {words}"
-                    : $"Show {value.Author}'s message: {words}");
+                value.Author switch
+                {
+                    null => $"Show the question: {words}",
+                    "You" => $"Show your message: {words}",
+                    _ => $"Show {value.Author}'s message: {words}",
+                });
         }
         else if (!surface.Children.Contains(frame))
         {
@@ -153,13 +159,10 @@ public sealed class QuoteAbove : Grid
     {
         var height = Tokens.Number("DvSpace2");
         var cut = Tokens.Number("DvIconStroke");
-        hook.Points =
-        [
-            new(0, 0),
-            new(0, height - cut),
-            new(cut, height),
-            new(Tokens.Number("DvSpace3") + cut, height),
-        ];
+        var width = hook.Width;
+        hook.Points = hook.HorizontalAlignment is HorizontalAlignment.Right
+            ? [new(0, 0), new(0, height - cut), new(cut, height), new(width, height)]
+            : [new(width, 0), new(width, height - cut), new(width - cut, height), new(0, height)];
     }
 
     private void Paint()

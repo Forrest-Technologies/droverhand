@@ -118,6 +118,16 @@ public sealed class ToolCallRepository(DroverDbContext db)
         return latest;
     }
 
+    /// <summary>The most recent successful calls of one tool in the run, newest first.</summary>
+    public async Task<IReadOnlyList<ToolCall>> ListSuccessfulCalls(
+        Guid runId, string toolName, string modelName, CancellationToken cancellationToken) =>
+        await db.ToolCalls.AsNoTracking()
+            .Where(call => call.RunId == runId && call.Status == ToolCallStatus.Completed && !call.IsError
+                && (call.ToolName == toolName || call.ToolName == modelName))
+            .OrderByDescending(call => call.FinishedAt)
+            .ThenByDescending(call => call.Id)
+            .ToListAsync(cancellationToken);
+
     public void AddToolCall(ToolCall call) => db.ToolCalls.Add(call);
 
     /// <summary>Records which sandbox a call worked in. A call whose row is not there yet is left as it is.</summary>

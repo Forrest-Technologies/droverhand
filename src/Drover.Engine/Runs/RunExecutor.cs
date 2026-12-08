@@ -690,6 +690,12 @@ public sealed partial class RunExecutor(
 
         if (granted.Tool.SourceKind is ToolSourceKind.Builtin)
         {
+            if (granted.Tool.Name == ConversationReply.Name
+                && (loaded.Run.ParentRunId is not null || loaded.Run.Trigger is not RunTrigger.Message))
+            {
+                return null;
+            }
+
             if (granted.Tool.Name == DelegateTool.MessageBotName && loaded.Recipients.Count == 0)
             {
                 return null;
@@ -1557,8 +1563,21 @@ public sealed partial class RunExecutor(
         QueuedRun? next = null;
         IReadOnlyList<RunEvent> swept = [];
         await session.Writer.Write(
-            async services => ended = await SetStatus(services, session, status, reason, error),
-            [.. closing, RunEventWriter.Event(session.RunId, EventTypeFor(status), changed)],
+            async (services, produced) =>
+            {
+                ended = await SetStatus(services, session, status, reason, error);
+                produced.AddRange(closing);
+
+                if (status is RunStatus.Completed && ended is { } over
+                    && await ApplyReplyQuote(services, session, over.Run, over.Thread) is { } quoted)
+                {
+                    produced.Add(RunEventWriter.Event(session.RunId, RunEventTypes.MessageCompleted,
+                        new MessageCompleted(quoted.ToResponse(runPrincipalUserId: session.Tenant.UserId))));
+                }
+
+                produced.Add(RunEventWriter.Event(session.RunId, EventTypeFor(status), changed));
+                return ended;
+            },
             async services =>
             {
                 if (ended is not { } over || status is RunStatus.Waiting)
@@ -1673,6 +1692,51 @@ public sealed partial class RunExecutor(
         thread.LastActivityAt = now;
         var handoff = await services.GetRequiredService<HandoffNotes>().Append(run, CancellationToken.None);
         return (run, thread, handoff, outreach);
+    }
+
+    private static async Task<Message?> ApplyReplyQuote(
+        IServiceProvider services, RunSession session, Run run, ChatThread thread)
+    {
+        var cancellationToken = CancellationToken.None;
+        if (session.Parent is not null || run.Trigger is not RunTrigger.Message)
+        {
+            return null;
+        }
+
+        var calls = services.GetRequiredService<ToolCallRepository>();
+        var choices = await calls.ListSuccessfulCalls(run.Id, ConversationReply.Name,
+            BuiltinTool.ModelName(ConversationReply.Name), cancellationToken);
+        var selected = choices.FirstOrDefault(call =>
+            call.Result is { } result && ConversationReply.SelectedMessage(result) is not null);
+
+        if (selected?.Result is not { } selection || ConversationReply.SelectedMessage(selection) is not { } id)
+        {
+            return null;
+        }
+
+        var messages = services.GetRequiredService<MessageRepository>();
+        var source = await messages.FindMessage(id, cancellationToken);
+        if (source is null || !ConversationQuotes.CanQuote(thread, source)
+            || source.Role is MessageRole.Assistant && source.RunId == run.Id)
+        {
+            return null;
+        }
+
+        var replies = await messages.ListRunReply(thread.Id, run.Id, cancellationToken);
+        var answer = replies.LastOrDefault(message =>
+            message.Role is MessageRole.Assistant && message.AuthorBotId == run.BotId
+            && message.DeletedAt is null && !message.Withheld && message.Position > source.Position
+            && message.Parts.OfType<TextPart>().Any(part => !string.IsNullOrWhiteSpace(part.Text)));
+
+        if (answer is null || await messages.GetMessageForUpdate(answer.Id, cancellationToken) is not { } stored)
+        {
+            return null;
+        }
+
+        var quote = await ConversationQuotes.Snapshot(thread, source, services.GetRequiredService<BotRepository>(),
+            services.GetRequiredService<AccountRepository>(), cancellationToken, session.Redactor.Redact);
+        stored.Parts = [quote, .. stored.Parts];
+        return stored;
     }
 
     private static async Task FinishQuietRoutine(MessageRepository messages, Run run, ChatThread thread)

@@ -11,7 +11,7 @@ internal static class ReplyQuotes
         for (var index = 0; index < conversation.Count; index++)
         {
             var message = conversation[index];
-            if (!message.FromPerson || !sources.TryGetValue(message.Key, out var source)
+            if (!sources.TryGetValue(message.Key, out var source)
                 || source.Parts.FirstOrDefault(part => part.Kind is "quote") is not { QuotedMessageId: { } id } part)
             {
                 continue;
