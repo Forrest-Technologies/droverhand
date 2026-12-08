@@ -169,6 +169,8 @@ jobs:
         run: brew install postgresql@17
       - name: Check PostgreSQL binary discovery
         run: python3 scripts/check-dev-postgres.py
+      - name: Check the desktop template build
+        run: python3 scripts/test-e2b-build-desktop-template.py
       - name: Start, test, and stop PostgreSQL
         shell: bash
         run: |

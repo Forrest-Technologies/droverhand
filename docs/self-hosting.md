@@ -97,7 +97,7 @@ If you need more than that one line, these settings go beside it on the `drover`
 | `Drover__Sandbox__E2B__ApiKeyFile` | Use a file holding the key instead of the value above. Never set both; the server stops at start if you do. |
 | `Drover__Sandbox__E2B__Domain` | The provider's domain. Default `e2b.app`. |
 | `Drover__Sandbox__E2B__Template` | The machine a sandbox starts from. Default `base`. |
-| `Drover__Sandbox__E2B__DesktopTemplate` | The machine a sandbox with a screen starts from. Default `desktop`. |
+| `Drover__Sandbox__E2B__DesktopTemplate` | The machine a sandbox with a screen starts from. Default `drover-desktop`: the provider's desktop image at 2 vCPU and 2 GB, which you build once with `E2B_API_KEY=... python3 scripts/e2b-build-desktop-template.py`. Set `desktop` to use the provider's own 8 vCPU, 8 GB machine instead; it costs about four times as much for every second a sandbox runs. |
 
 The server stops at start, naming the setting, when a key does not start with `e2b_`, when both key settings are set, or when the key file is not readable. No key means no sandboxes, which is not an error.
 
