@@ -148,6 +148,26 @@ public sealed class DeploymentPolicyTests
     }
 
     [Fact]
+    public void Only_self_hosted_may_raise_the_delivery_cap_and_log_retention()
+    {
+        var selfHosted = DeploymentPolicy.SelfHosted with
+        {
+            MaxCallDeliveriesPerRoutinePerDay = int.MaxValue,
+            RoutineDeliveryLogDays = 365,
+        };
+        selfHosted.FindLoosenedRules(DeploymentPolicy.SelfHosted, limitsAreDefaults: true).Should().BeEmpty();
+        var hosted = DeploymentPolicy.Hosted with
+        {
+            MaxCallDeliveriesPerRoutinePerDay = int.MaxValue,
+            RoutineDeliveryLogDays = 365,
+        };
+        hosted.FindLoosenedRules(DeploymentPolicy.Hosted).Should().BeEquivalentTo([
+            nameof(DeploymentPolicy.MaxCallDeliveriesPerRoutinePerDay), nameof(DeploymentPolicy.RoutineDeliveryLogDays),
+        ]);
+    }
+
+
+    [Fact]
     public void Hosted_preset_disables_phone_calls_and_caps_call_duration()
     {
         DeploymentPolicy.SelfHosted.AllowPhoneCalls.Should().BeTrue();

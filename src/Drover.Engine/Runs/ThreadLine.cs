@@ -42,6 +42,7 @@ public sealed class ThreadLine(
                 "A delegation conversation takes no messages from people, so it starts no run.");
         }
 
+        var fromCall = trigger.Parts.Any(part => part is CallBodyPart);
         var run = new Run
         {
             ThreadId = thread.Id,
@@ -49,6 +50,8 @@ public sealed class ThreadLine(
             PrincipalUserId = principalUserId,
             Trigger = TriggerOf(thread, trigger),
             TriggerMessageId = trigger.Id,
+            Tainted = fromCall,
+            RequiresCallApproval = fromCall,
         };
         run.RootRunId = run.Id;
         runs.Add(run);
@@ -86,6 +89,12 @@ public sealed class ThreadLine(
         foreach (var message in taken)
         {
             message.RunId = run.Id;
+        }
+
+        if (taken.Any(message => message.Parts.Any(part => part is CallBodyPart)))
+        {
+            run.Tainted = true;
+            run.RequiresCallApproval = true;
         }
 
         await messages.AppendMessages(thread, taken, cancellationToken);

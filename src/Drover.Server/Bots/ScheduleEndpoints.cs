@@ -54,6 +54,9 @@ public static class ScheduleEndpoints
             .RequireSpaceRole(MembershipRole.Admin)
             .WithName("ListSpaceSchedulePage")
             .WithSummary("Up to 30 routines in id order. Pass the next cursor as after. For owners and admins.");
+        schedules.MapPut("/call-limit", SetSpaceCallLimit)
+            .RequireSpaceRole(MembershipRole.Admin, hideFromOtherMembers: true)
+            .WithName("SetSpaceRoutineCallLimit");
         schedules.MapGet("/mine", ListMine)
             .WithName("ListMySchedules")
             .WithSummary("The routines that run as the caller, across the space's bots, leaving out those of removed bots.");
@@ -66,10 +69,15 @@ public static class ScheduleEndpoints
     /// <summary>A call routine's routes on a bot's group, which holds them to the space's owners and admins.</summary>
     public static RouteGroupBuilder MapRoutineCallRoutes(this RouteGroupBuilder bot)
     {
-        bot.MapGet("/schedules/options", GetRoutineOptions)
+        var routines = bot.MapGroup("/schedules").RequireSpaceRole(MembershipRole.Admin, hideFromOtherMembers: true);
+        routines.MapGet("/options", GetRoutineOptions)
             .WithName("GetBotRoutineOptions")
             .WithSummary("Whether a routine may be started by a call on this server, and the limits on a call.");
-        bot.MapPost("/schedules/{scheduleId:guid}/call-secret", ReplaceCallSecret)
+        routines.MapPut("/{scheduleId:guid}/accepting-calls", SetAcceptingCalls)
+            .WithName("SetScheduleAcceptingCalls");
+        routines.MapGet("/{scheduleId:guid}/deliveries", ListDeliveries)
+            .WithName("ListScheduleDeliveries");
+        routines.MapPost("/{scheduleId:guid}/call-secret", ReplaceCallSecret)
             .WithName("ReplaceBotScheduleCallSecret")
             .WithSummary("Gives a call routine a new secret, which ends the old one at once. The answer holds the new secret; it is never given again.");
         return bot;
@@ -93,7 +101,7 @@ public static class ScheduleEndpoints
     private static async Task<Ok<List<BotScheduleResponse>>> ListSpace(
         HttpContext context, ScheduleService schedules) =>
         TypedResults.Ok((await schedules.ListSpaceSchedules(context.RequestAborted))
-            .Select(schedule => schedule.ToResponse())
+            .Select(schedule => HideCallSetup(schedule.ToResponse(), context.GetSpaceAccess().Role))
             .ToList());
 
     private static async Task<Ok<SchedulePage>> ListSpacePage(
@@ -116,8 +124,28 @@ public static class ScheduleEndpoints
     private static async Task<Results<Ok<BotScheduleResponse>, NotFound>> TurnOffMine(Guid scheduleId, HttpContext context, ScheduleService schedules)
     {
         var change = await schedules.TurnOffMine(scheduleId, context.GetSpaceAccess().UserId, context.RequestAborted);
-        return change.Schedule is null ? TypedResults.NotFound() : TypedResults.Ok(change.ToResponse());
+        return change.Schedule is null ? TypedResults.NotFound()
+            : TypedResults.Ok(HideCallSetup(change.ToResponse(), context.GetSpaceAccess().Role));
     }
+
+
+    private static BotScheduleResponse HideCallSetup(BotScheduleResponse schedule, MembershipRole role) =>
+        role <= MembershipRole.Admin ? schedule : schedule with
+        {
+            CallPath = null,
+            CallAuth = null,
+            EventFilter = null,
+            CallsDay = null,
+            CallsToday = 0,
+            CallsRefusedToday = 0,
+            CallsStartedToday = 0,
+            CallsFilteredToday = 0,
+            CallsRepeatedToday = 0,
+            LastRefusal = null,
+            MaxCallsPerDay = null,
+            CallsADayCap = null,
+            AcceptingCalls = false,
+        };
 
     private static async Task<Results<Ok<BotScheduleResponse>, NotFound, ProblemHttpResult>> ReplaceCallSecret(
         Guid botId,
@@ -142,8 +170,49 @@ public static class ScheduleEndpoints
         return TypedResults.Ok(new RoutineOptionsResponse(
             policies.Deployment.AllowCallRoutines,
             limits.MaxBodyBytes == int.MaxValue ? null : limits.MaxBodyBytes,
-            limits.MaxPerRoutinePerHour == int.MaxValue ? null : limits.MaxPerRoutinePerHour));
+            limits.MaxPerRoutinePerHour == int.MaxValue ? null : limits.MaxPerRoutinePerHour,
+            limits.MaxPerRoutinePerDay == int.MaxValue ? null : limits.MaxPerRoutinePerDay));
     }
+
+    private static async Task<Results<NoContent, NotFound, ProblemHttpResult>> SetSpaceCallLimit(
+        SpaceRoutineCallLimitBody body, HttpContext context, ScheduleService schedules)
+    {
+        if (body.MaxCallsPerDay is <= 0)
+        {
+            return TypedResults.Problem(title: "Set a positive number of calls a day or use the server's limit.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var access = context.GetSpaceAccess();
+        return await schedules.SetSpaceCallLimit(access.SpaceId, body.MaxCallsPerDay, access.UserId, context.RequestAborted)
+            ? TypedResults.NoContent()
+            : TypedResults.NotFound();
+    }
+
+
+    private static async Task<Results<Ok<BotScheduleResponse>, NotFound>> SetAcceptingCalls(
+        Guid botId, Guid scheduleId, ScheduleAcceptingCallsBody body, HttpContext context, ScheduleService schedules)
+    {
+        var change = await schedules.SetAcceptingCalls(botId, scheduleId, body.AcceptingCalls,
+            context.GetSpaceAccess().UserId, context.RequestAborted);
+        return change.Schedule is null ? TypedResults.NotFound() : TypedResults.Ok(change.ToResponse());
+    }
+
+
+    private static async Task<Results<Ok<RoutineDeliveryPage>, NotFound, ProblemHttpResult>> ListDeliveries(
+        Guid botId, Guid scheduleId, DateTimeOffset? before, Guid? beforeId, HttpContext context, ScheduleService schedules)
+    {
+        if (before.HasValue != beforeId.HasValue)
+        {
+            return TypedResults.Problem(title: "The delivery cursor needs both a time and an id.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var cursor = before is { } at && beforeId is { } id ? new RoutineDeliveryCursor(at.ToUniversalTime(), id) : null;
+        var page = await schedules.ListDeliveries(botId, scheduleId, cursor, context.RequestAborted);
+        return page is null ? TypedResults.NotFound() : TypedResults.Ok(page);
+    }
+
 
     private static async Task<IResult> Call(
         string routineKey,

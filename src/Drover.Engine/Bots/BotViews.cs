@@ -204,16 +204,18 @@ public static class BotViews
         {
             CallAuth = CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson),
             EventFilter = CallSettings.Read<RoutineEventFilter>(schedule.EventFilterJson),
+            AcceptingCalls = schedule.AcceptingCalls,
+            MaxCallsPerDay = schedule.MaxCallsPerDay,
             CallsStartedToday = schedule.CallsStartedToday,
             CallsFilteredToday = schedule.CallsFilteredToday,
             CallsRepeatedToday = schedule.CallsRepeatedToday,
             LastRefusal = CallSettings.Read<RoutineCallRefusal>(schedule.LastCallRefusalJson),
         };
 
-    public static BotScheduleResponse ToResponse(this ScheduleView view) => view.Schedule.ToResponse(view.LastRun);
+    public static BotScheduleResponse ToResponse(this ScheduleView view) => view.Schedule.ToResponse(view.LastRun) with { CallsADayCap = view.CallsADayCap };
 
     public static BotScheduleResponse ToResponse(this ScheduleChange change) =>
-        change.Schedule!.ToResponse(change.LastRun) with { CallSecret = change.CallSecret };
+        change.Schedule!.ToResponse(change.LastRun) with { CallSecret = change.CallSecret, CallsADayCap = change.CallsADayCap };
 
     public static ScheduleEdit ToEdit(this BotScheduleBody body) =>
         new(
@@ -224,7 +226,9 @@ public static class BotViews
             body.Enabled,
             Trigger: body.Trigger is null ? ScheduleTrigger.Time : Words.Read<ScheduleTrigger>(body.Trigger),
             CallAuth: body.CallAuth,
-            EventFilter: body.EventFilter);
+            EventFilter: body.EventFilter,
+            MaxCallsPerDay: body.MaxCallsPerDay,
+            ClearMaxCallsPerDay: body.ClearMaxCallsPerDay);
 
     #endregion
 

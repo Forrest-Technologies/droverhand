@@ -16,7 +16,9 @@ public sealed record BotScheduleBody(
     bool Enabled,
     string? Trigger = null,
     RoutineCallAuthRequest? CallAuth = null,
-    RoutineEventFilter? EventFilter = null)
+    RoutineEventFilter? EventFilter = null,
+    int? MaxCallsPerDay = null,
+    bool ClearMaxCallsPerDay = false)
 {
     #region Public Methods
 
@@ -69,6 +71,9 @@ public sealed record BotScheduleResponse(
     public string? CallSecret { get; init; }
     public RoutineCallAuth? CallAuth { get; init; }
     public RoutineEventFilter? EventFilter { get; init; }
+    public bool AcceptingCalls { get; init; } = true;
+    public int? MaxCallsPerDay { get; init; }
+    public int? CallsADayCap { get; init; }
     public int CallsStartedToday { get; init; }
     public int CallsFilteredToday { get; init; }
     public int CallsRepeatedToday { get; init; }
@@ -97,7 +102,27 @@ public sealed record ScheduleRunOnceResponse(Guid ThreadId, Guid? RunId);
 /// What the routine editor may offer on this server: whether a routine may be started by a call, and the limits on one
 /// (the largest body in bytes, and the most calls that start one routine in an hour), each null when there is none.
 /// </summary>
-public sealed record RoutineOptionsResponse(bool AllowCalls, int? MaxCallBodyBytes, int? MaxCallsPerHour);
+public sealed record RoutineOptionsResponse(
+    bool AllowCalls, int? MaxCallBodyBytes, int? MaxCallsPerHour, int? CallsADayCap = null);
+
+public sealed record ScheduleAcceptingCallsBody([property: JsonRequired] bool AcceptingCalls);
+
+public sealed record SpaceRoutineCallLimitBody([property: JsonRequired] int? MaxCallsPerDay);
+
+public sealed record RoutineDeliveryResponse(
+    Guid Id,
+    DateTimeOffset ReceivedAt,
+    string? EventKind,
+    string? DeliveryId,
+    string Outcome,
+    string? Reason,
+    long BodyBytes,
+    Guid? RunId);
+
+public sealed record RoutineDeliveryCursor(DateTimeOffset ReceivedAt, Guid Id);
+
+public sealed record RoutineDeliveryPage(
+    IReadOnlyList<RoutineDeliveryResponse> Deliveries, int RetentionDays, RoutineDeliveryCursor? Next);
 
 /// <summary>
 /// A time to check before it is saved: a five-field cron expression in an IANA time zone. <c>ScheduleId</c> names the

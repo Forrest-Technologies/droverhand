@@ -38,6 +38,50 @@ public sealed class RoutineDeliveryTests(PostgresFixture postgres, IsolationFixt
             .Which.ConstraintName.Should().Be("ix_routine_deliveries_space_id_schedule_id_signed_body_hash");
     }
 
+    [Fact]
+    public async Task Downgrade_keeps_stopped_routines_disabled_and_preserves_capped_replay_keys()
+    {
+        await using var scratch = await postgres.CreateScratchDatabase();
+        await using var provider = scratch.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var scheduleId = await SaveSchedule(provider, world.SpaceA, world.UserA1);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using (var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1))
+        {
+            var schedule = await session.Db.BotSchedules.SingleAsync(row => row.Id == scheduleId, cancellationToken);
+            schedule.Trigger = ScheduleTrigger.Call;
+            schedule.Cron = string.Empty;
+            schedule.TimeZone = string.Empty;
+            schedule.NextRunAt = null;
+            schedule.CallKey = Guid.NewGuid().ToString("N");
+            schedule.CallSecretHash = RandomNumberGenerator.GetBytes(32);
+            schedule.AcceptingCalls = false;
+            session.Db.RoutineDeliveries.AddRange([
+                new RoutineDelivery { ScheduleId = scheduleId, DeliveryId = "capped", Outcome = RoutineDeliveryOutcome.Capped },
+                new RoutineDelivery { ScheduleId = scheduleId, DeliveryId = "capped", Outcome = RoutineDeliveryOutcome.Repeated },
+                new RoutineDelivery { ScheduleId = scheduleId, Outcome = RoutineDeliveryOutcome.Refused },
+            ]);
+            await session.Commit();
+        }
+
+        var options = new DbContextOptionsBuilder<DroverDbContext>();
+        options.UseDroverNpgsql(scratch.OwnerConnectionString);
+        await using (var context = new DroverDbContext(options.Options))
+        {
+            var migrator = context.GetService<IMigrator>();
+            await migrator.MigrateAsync("20261208120000_RoutineSignedDeliveries", cancellationToken);
+            await migrator.MigrateAsync("20261208130000_RoutineTriggerControls", cancellationToken);
+        }
+
+        await using var upgraded = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        var after = await upgraded.Db.BotSchedules.AsNoTracking().SingleAsync(row => row.Id == scheduleId, cancellationToken);
+        after.Enabled.Should().BeFalse();
+        var retained = await upgraded.Db.RoutineDeliveries.AsNoTracking().ToListAsync(cancellationToken);
+        retained.Should().ContainSingle().Which.Should().Match<RoutineDelivery>(
+            row => row.DeliveryId == "capped" && row.Outcome == RoutineDeliveryOutcome.RateLimited);
+    }
+
+
     #endregion
 
     #region Space Boundary

@@ -86,6 +86,21 @@ public sealed partial class DroverApi
     public Task<BotScheduleResponse> ReplaceRoutineCallSecret(Guid spaceId, Guid botId, Guid scheduleId, CancellationToken cancellationToken = default) =>
         Post<BotScheduleResponse>($"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}/call-secret", null, cancellationToken);
 
+    public Task<BotScheduleResponse> SetScheduleAcceptingCalls(
+        Guid spaceId, Guid botId, Guid scheduleId, bool acceptingCalls, CancellationToken cancellationToken = default) =>
+        Send<BotScheduleResponse>(HttpMethod.Put, $"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}/accepting-calls",
+            new ScheduleAcceptingCallsBody(acceptingCalls), cancellationToken);
+
+    public Task<RoutineDeliveryPage> ListScheduleDeliveries(
+        Guid spaceId, Guid botId, Guid scheduleId, RoutineDeliveryCursor? before = null,
+        CancellationToken cancellationToken = default)
+    {
+        var path = $"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}/deliveries";
+        var query = before is null ? string.Empty
+            : $"?before={Uri.EscapeDataString($"{before.ReceivedAt:O}")}&beforeId={before.Id}";
+        return Get<RoutineDeliveryPage>($"{path}{query}", cancellationToken);
+    }
+
     public Task<ScheduleRunOnceResponse> RunBotScheduleOnce(Guid spaceId, Guid botId, Guid scheduleId, CancellationToken cancellationToken = default) =>
         Post<ScheduleRunOnceResponse>($"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}/run-once", null, cancellationToken);
 

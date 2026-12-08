@@ -12,11 +12,13 @@ public sealed class RoutineDeliveryMapping : IEntityTypeConfiguration<RoutineDel
         builder.Property(delivery => delivery.SignedBodyHash).HasMaxLength(64);
         builder.Property(delivery => delivery.ReceivedAt).HasDefaultValueSql("now()");
         builder.HasEnumColumn(delivery => delivery.Outcome);
-        builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.DeliveryId }).IsUnique();
+        builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.DeliveryId })
+            .IsUnique()
+            .HasFilter("delivery_id IS NOT NULL AND outcome NOT IN ('repeated', 'refused')");
         builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.SignedBodyHash })
             .IsUnique()
             .HasFilter("signed_body_hash IS NOT NULL");
-        builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.ReceivedAt });
+        builder.HasIndex(delivery => new { delivery.SpaceId, delivery.ScheduleId, delivery.ReceivedAt, delivery.Id });
         builder.WithinSpace<RoutineDelivery, BotSchedule>(nameof(RoutineDelivery.ScheduleId), onDelete: DeleteBehavior.Cascade);
     }
 

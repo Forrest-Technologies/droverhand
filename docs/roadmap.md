@@ -671,6 +671,7 @@ Milestones 13 to 20 complete the product. Their issues are assigned and carry th
 - #487 feat: a bot cannot send a stored secret out, and asks before sending a card number
 - #492 feat: a routine that watches something and only wakes the bot when it changes
 - #493 feat: a routine starts from a signed event from a code host or incident tool, set up from a preset
+- #962 feat: a daily cap, stop switch, editor permissions, and a delivery log for calls that start routines
 - #495 feat: a bot looks over its connected tools while idle, read-only, and suggests work
 - #496 feat: a morning brief: one switch, and a bot tells you each morning what needs you (superseded by #1257)
 - #1254 epic: bots take initiative with a game plan, planning passes, outreach, and dreaming

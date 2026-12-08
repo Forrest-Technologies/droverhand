@@ -5,10 +5,13 @@ public enum RoutineDeliveryOutcome
     Started,
     Filtered,
     RateLimited,
+    Capped,
+    Repeated,
+    Refused,
 }
 
 
-/// <summary>A verified signed delivery accepted by one call routine.</summary>
+/// <summary>A verified attempt to deliver a call to a routine.</summary>
 public sealed class RoutineDelivery : ISpaceOwned
 {
     #region Properties
@@ -19,7 +22,15 @@ public sealed class RoutineDelivery : ISpaceOwned
 
     public Guid ScheduleId { get; set; }
 
-    public required string DeliveryId { get; set; }
+    public string? DeliveryId { get; set; }
+
+    public string? EventKind { get; set; }
+
+    public string? Reason { get; set; }
+
+    public long BodyBytes { get; set; }
+
+    public Guid? RunId { get; set; }
 
     /// <summary>The hex SHA-256 of the signed bytes, when the delivery id is outside the signature.</summary>
     public string? SignedBodyHash { get; set; }

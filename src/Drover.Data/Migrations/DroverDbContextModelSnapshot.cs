@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261208120000_RoutineSignedDeliveries";
+    public override string LastMigrationId => "20261208031946_RoutineTriggerControls";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -600,6 +600,12 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid")
                     .HasColumnName("id");
 
+                b.Property<bool>("AcceptingCalls")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(true)
+                    .HasColumnName("accepting_calls");
+
                 b.Property<Guid>("AudienceUserId")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uuid")
@@ -707,6 +713,10 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid?>("LastRunId")
                     .HasColumnType("uuid")
                     .HasColumnName("last_run_id");
+
+                b.Property<int?>("MaxCallsPerDay")
+                    .HasColumnType("integer")
+                    .HasColumnName("max_calls_per_day");
 
                 b.Property<DateTimeOffset?>("NextRunAt")
                     .HasColumnType("timestamp with time zone")
@@ -890,10 +900,17 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid")
                     .HasColumnName("id");
 
+                b.Property<long>("BodyBytes")
+                    .HasColumnType("bigint")
+                    .HasColumnName("body_bytes");
+
                 b.Property<string>("DeliveryId")
-                    .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("delivery_id");
+
+                b.Property<string>("EventKind")
+                    .HasColumnType("text")
+                    .HasColumnName("event_kind");
 
                 b.Property<string>("Outcome")
                     .IsRequired()
@@ -901,11 +918,19 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("character varying(32)")
                     .HasColumnName("outcome");
 
+                b.Property<string>("Reason")
+                    .HasColumnType("text")
+                    .HasColumnName("reason");
+
                 b.Property<DateTimeOffset>("ReceivedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("received_at")
                     .HasDefaultValueSql("now()");
+
+                b.Property<Guid?>("RunId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("run_id");
 
                 b.Property<Guid>("ScheduleId")
                     .HasColumnType("uuid")
@@ -925,19 +950,20 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("SpaceId", "ScheduleId", "DeliveryId")
                     .IsUnique()
-                    .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_delivery_id");
-
-                b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt")
-                    .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_received_at");
+                    .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_delivery_id")
+                    .HasFilter("delivery_id IS NOT NULL AND outcome NOT IN ('repeated', 'refused')");
 
                 b.HasIndex("SpaceId", "ScheduleId", "SignedBodyHash")
                     .IsUnique()
                     .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_signed_body_hash")
                     .HasFilter("signed_body_hash IS NOT NULL");
 
+                b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt", "Id")
+                    .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_received_at_id");
+
                 b.ToTable("routine_deliveries", t =>
                     {
-                        t.HasCheckConstraint("ck_routine_deliveries_outcome", "outcome IN ('started', 'filtered', 'rate_limited')");
+                        t.HasCheckConstraint("ck_routine_deliveries_outcome", "outcome IN ('started', 'filtered', 'rate_limited', 'capped', 'repeated', 'refused')");
                     });
             });
 
@@ -2959,6 +2985,12 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("PrincipalUserId")
                     .HasColumnType("uuid")
                     .HasColumnName("principal_user_id");
+
+                b.Property<bool>("RequiresCallApproval")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("requires_call_approval");
 
                 b.Property<Guid>("RootRunId")
                     .HasColumnType("uuid")

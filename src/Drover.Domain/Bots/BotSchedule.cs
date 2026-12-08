@@ -68,10 +68,14 @@ public sealed class BotSchedule : ISpaceOwned
     /// <summary>The signed call's event filter as JSON. Null lets every verified delivery start the routine.</summary>
     public string? EventFilterJson { get; set; }
 
+    public bool AcceptingCalls { get; set; } = true;
+
+    public int? MaxCallsPerDay { get; set; }
+
     /// <summary>The day, in UTC, that <see cref="CallsToday"/> and <see cref="CallsRefusedToday"/> count.</summary>
     public DateOnly? CallsDay { get; set; }
 
-    /// <summary>How many calls reached the routine's address on <see cref="CallsDay"/>, refused ones included.</summary>
+    /// <summary>How many authenticated calls reached the routine on <see cref="CallsDay"/>, refused ones included.</summary>
     public int CallsToday { get; set; }
 
     /// <summary>How many of <see cref="CallsToday"/> were refused.</summary>
