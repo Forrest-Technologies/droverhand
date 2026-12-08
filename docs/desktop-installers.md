@@ -23,6 +23,25 @@ For AppImage, run `chmod +x ./drover-linux-x64-1.2.3-unsigned.AppImage` and open
 
 The installed `.deb` is available as `drover` and in the desktop application menu. An unsigned package is clearly named and can still be inspected and installed.
 
+## Preview builds
+
+Every merge to `develop` attaches unsigned desktop builds to the Android preview release, next to the signed APK. Each file has a matching `.sha256`.
+
+* `drover-windows-x64-<version>-unsigned.exe`
+* `drover-windows-arm64-<version>-unsigned.exe`
+* `drover-macos-arm64-<version>-unsigned.dmg`
+* `drover-linux-x64-<version>-unsigned.AppImage`
+
+A macOS x64 (Intel) DMG is not built. Only Apple silicon is covered.
+
+These files are unsigned and not notarized. macOS blocks the DMG's normal install, and Windows SmartScreen warns before it runs the exe. They carry no GitHub attestation either, so the checksum only proves the download matches the release asset. Verify it before you run anything.
+
+```bash
+sha256sum --check drover-linux-x64-0.1.2087-preview.2087-unsigned.AppImage.sha256
+```
+
+On macOS use `shasum -a 256 --check` with the same file. The desktop builds are uploaded after the APK release exists. If one fails, the APK release is unaffected, the other packages are still attached, and the workflow run is marked failed so the missing file is visible. That release then lacks the file for good, and the next merge publishes a new release.
+
 ## Verify provenance
 
 Each package has a GitHub artifact attestation from the release workflow on the version tag. Verify the repository, the signer workflow, and the tag.

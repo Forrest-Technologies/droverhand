@@ -3,6 +3,7 @@ import re
 
 
 workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+preview = Path(".github/workflows/android-preview.yml").read_text(encoding="utf-8")
 docs = Path("docs/desktop-installers.md").read_text(encoding="utf-8")
 tag_gate = "if: github.event_name == 'push' && github.ref_type == 'tag'"
 
@@ -161,6 +162,76 @@ for platform in ("linux", "windows", "macos"):
         raise SystemExit(f"The signed update feed must include {platform}.")
 if workflow.count("DroverReleaseVersion") != 3:
     raise SystemExit("Every packaged desktop build must carry the release channel version.")
+
+
+desktop_jobs = ("desktop-linux", "desktop-windows", "desktop-macos")
+push_guard = (
+    "github.event_name == 'push' && github.ref_protected && "
+    "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))"
+)
+
+
+def check_preview_desktop(text):
+    found = jobs(text)
+    for name in (*desktop_jobs, "publish-desktop", "publish"):
+        if name not in found:
+            raise SystemExit(f"android-preview.yml must define the {name} job.")
+    for name in desktop_jobs:
+        body = found[name]
+        if "secrets." in body or "environment:" in body:
+            raise SystemExit(f"{name} must not read secrets or enter an environment.")
+        if "contents: write" in body:
+            raise SystemExit(f"{name} must not hold write permission.")
+        if "gh release" in body:
+            raise SystemExit(f"{name} must not publish.")
+    writers = [name for name, body in found.items() if "contents: write" in body]
+    if writers != ["publish", "publish-desktop"]:
+        raise SystemExit(f"Only publish and publish-desktop may hold contents: write, found {writers}.")
+    if push_guard not in found["publish-desktop"]:
+        raise SystemExit("publish-desktop must require a push to a protected branch or version tag.")
+    needs = re.search(r"(?m)^    needs: (.*)$", found["publish"])
+    publish_needs = needs.group(1) if needs else ""
+    for name in (*desktop_jobs, "publish-desktop"):
+        if re.search(rf"(?<![\w-]){name}(?![\w-])", publish_needs):
+            raise SystemExit(f"The Android publish job must not depend on {name}.")
+    desktop_needs = re.search(r"(?m)^    needs: (.*)$", found["publish-desktop"])
+    desktop_list = desktop_needs.group(1) if desktop_needs else ""
+    for name in ("publish", *desktop_jobs):
+        if not re.search(rf"(?<![\w-]){name}(?![\w-])", desktop_list):
+            raise SystemExit(f"publish-desktop must wait for {name}.")
+    for name in desktop_jobs:
+        job_needs = re.search(r"(?m)^    needs: (.*)$", found[name])
+        if job_needs is None or re.search(r"(?<![\w-])(sign|publish)(?![\w-])", job_needs.group(1)):
+            raise SystemExit(f"{name} must need only the build job.")
+        if "if: github.ref_type != 'tag'" not in found[name]:
+            raise SystemExit(f"{name} must skip version tags, whose version names a stable release.")
+    for line in text.splitlines():
+        match = re.match(r"\s*(?:- )?uses: (\S+)", line)
+        if match is None or match.group(1).startswith("./"):
+            continue
+        if not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", match.group(1)):
+            raise SystemExit(f"Pin every action by a full commit SHA: {match.group(1)}")
+
+
+check_preview_desktop(preview)
+
+# Each rule must fail when broken.
+for label, broken in (
+    ("a secret in a desktop build", preview.replace("UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}", "UPDATE_PUBLIC_KEY: ${{ secrets.LEAK }}", 1)),
+    ("an environment on a desktop build", preview.replace("  desktop-macos:\n", "  desktop-macos:\n    environment: release\n", 1)),
+    ("write permission on a desktop build", preview.replace("  desktop-linux:\n", "  desktop-linux:\n    permissions:\n      contents: write\n", 1)),
+    ("a missing publish-desktop guard", preview.replace(push_guard, "always()")),
+    ("an APK publish that needs a desktop job", preview.replace("needs: [build, sign]", "needs: [build, sign, desktop-linux]", 1)),
+    ("a publish-desktop that skips waiting for a desktop job", preview.replace("needs: [build, publish, desktop-linux, desktop-windows, desktop-macos]", "needs: [build, publish, desktop-linux, desktop-macos]", 1)),
+    ("a desktop build that waits for the APK publish", preview.replace("  desktop-macos:\n    name: Build unsigned macOS arm64 DMG\n    needs: build", "  desktop-macos:\n    name: Build unsigned macOS arm64 DMG\n    needs: [build, publish]", 1)),
+    ("a desktop build that runs on version tags", preview.replace("    if: github.ref_type != 'tag'\n", "", 1)),
+    ("an unpinned action", preview.replace("actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73", "actions/setup-dotnet@v6", 1)),
+):
+    try:
+        check_preview_desktop(broken)
+    except SystemExit:
+        continue
+    raise SystemExit(f"The preview workflow check must reject {label}.")
 
 
 def glob_to_regex(pattern):
