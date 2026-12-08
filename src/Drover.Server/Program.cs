@@ -126,6 +126,7 @@ api.MapFallback(() => Results.NotFound());
 app.MapToolSignInCallback();
 app.MapModelSignInReturn();
 app.MapRoutineCalls();
+app.MapConnectorEndpoints();
 
 // The API description is for building Drover; a running server does not hand it to strangers.
 if (app.Environment.IsDevelopment())

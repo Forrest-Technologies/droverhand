@@ -10,6 +10,7 @@ global using System.Text.Json;
 global using System.Text.Json.Serialization;
 global using System.Text.RegularExpressions;
 global using Drover.Contracts.Cards;
+global using Drover.Contracts.Connectors;
 global using Drover.Contracts.Files;
 global using Drover.Contracts.Instructions;
 global using Drover.Contracts.Projects;

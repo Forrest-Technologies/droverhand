@@ -583,6 +583,21 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
     }
 
     [Fact]
+    public async Task AllowLocalConnectors_decides_whether_a_person_may_create_a_connector_pairing_code()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("connectorhost");
+        var client = NewClient();
+        (await client.SignIn(email, password)).EnsureSuccessStatusCode();
+
+        using var response = await client.Post($"/api/spaces/{spaceId}/connectors/pairing");
+
+        response.StatusCode.Should().Be(
+            Setting(nameof(DeploymentPolicy.AllowLocalConnectors)) == "true"
+                ? HttpStatusCode.Created
+                : HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task SubscriptionSignIn_decides_whether_a_personal_plan_may_be_signed_in_to_and_a_sign_in_open_to_any_app_stays_on()
     {
         var (email, password, _, spaceId) = await SeedPerson("planner");

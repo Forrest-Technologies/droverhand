@@ -364,6 +364,14 @@ public sealed record DeploymentPolicy
     public bool AllowDesktopSandboxes { get; init; } = true;
 
     /// <summary>
+    /// A person may pair their own computer with a space through a local connector. On in both presets, by the
+    /// owner's decision: the work runs on the person's own machine and each job is capped by
+    /// <see cref="MaxSandboxCommandSeconds"/>. An operator may still turn it off; off, pairing is refused and no
+    /// local tool is offered.
+    /// </summary>
+    public bool AllowLocalConnectors { get; init; } = true;
+
+    /// <summary>
     /// A bot granted the crew tools may make, change, pause, and remove bots beneath itself, inside the space's caps and
     /// its own build limits, acting with the authority of the person its run is for. On in both presets, by the
     /// owner's decision: what it could cost is bounded by <see cref="MaxBotsPerSpace"/> on every path that makes a bot,
@@ -866,6 +874,11 @@ public sealed record DeploymentPolicy
             nameof(AllowDesktopSandboxes),
             policy => policy.AllowDesktopSandboxes,
             Enforcement.Now("SandboxBroker, on every use of a sandbox; RunExecutor, which offers no computer tool; BotService, when a bot or the space's bot defaults are saved; the bot editor's sandbox options")),
+        PolicyRule.Permission(
+            nameof(AllowLocalConnectors),
+            policy => policy.AllowLocalConnectors,
+            Enforcement.Now("ConnectorService, when creating or redeeming a pairing code"),
+            allowedWhenHosted: true),
         PolicyRule.Permission(
             nameof(AllowBotsBuildingBots),
             policy => policy.AllowBotsBuildingBots,

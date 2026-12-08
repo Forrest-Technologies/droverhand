@@ -54,7 +54,10 @@ public static class SecurityServiceExtensions
         services.Configure<RoutineCallRateLimitOptions>(configuration.GetSection("Drover:RoutineCallRateLimit"));
         services.Configure<ConversationExportLimitOptions>(configuration.GetSection("Drover:ConversationExportLimit"));
         services.TryAddSingleton<ConversationExportLimiter>();
-        services.AddAuthentication(NativeBearer.SelectForApi).AddCookie(ConfigureSessionCookie).AddNativeBearer();
+        services.AddAuthentication(NativeBearer.SelectForApi)
+            .AddCookie(ConfigureSessionCookie)
+            .AddNativeBearer()
+            .AddConnectorBearer();
         services.AddAuthorization();
         services.TryAddSingleton(TimeProvider.System);
         services.AddAntiforgery(ConfigureAntiforgery);

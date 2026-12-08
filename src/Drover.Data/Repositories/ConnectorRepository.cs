@@ -16,6 +16,8 @@ public sealed class ConnectorRepository(DroverDbContext db)
     /// <summary>The partial unique index preventing duplicate paired names for one person in one space, ignoring case.</summary>
     public const string UniquePairedNameIndex = "ux_connectors_space_id_audience_user_id_lower_name";
 
+    private const long OwnerLockSeed = 0x434F4E4E;
+
     #endregion
 
     #region Connectors
@@ -23,6 +25,12 @@ public sealed class ConnectorRepository(DroverDbContext db)
     public void Add(Connector connector) => db.Connectors.Add(connector);
 
     public void Remove(Connector connector) => db.Connectors.Remove(connector);
+
+    /// <summary>Serializes pairing changes for one person in one space until the current transaction ends.</summary>
+    public Task LockForOwner(Guid spaceId, Guid userId, CancellationToken cancellationToken) =>
+        db.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({$"{spaceId:N}:{userId:N}"}, {OwnerLockSeed}))",
+            cancellationToken);
 
     public Task<Connector?> Find(Guid id, CancellationToken cancellationToken) =>
         db.Connectors.AsNoTracking().SingleOrDefaultAsync(connector => connector.Id == id, cancellationToken);
