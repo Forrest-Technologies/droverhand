@@ -264,8 +264,6 @@ const initiative = {
     kinds: { morningBrief: true, headsUp: true, readyDraft: true },
     dreamApply: 'review',
     plan: initiativePlan,
-    // Today's brief found nothing worth saying, so the card says so.
-    lastBriefAt: new Date().toISOString(),
     lastBriefSent: false,
 };
 const longBotInstructions = Array.from({ length: 45 }, (_, index) => `Sample instruction ${index + 1}.`).join('\n');
@@ -1258,7 +1256,10 @@ try {
                 }
                 else if (address.endsWith('/bots')) { body = current === 'meet-bot-empty' ? [] : current === 'conversation-unusable-tool-request' ? [bot, helperBot] : headerBot ? [headerBot] : [bot]; }
                 else if (address.endsWith(`/bots/${botId}`)) { body = headerBot ?? bot; }
-                else if (address.endsWith(`/bots/${botId}/initiative`)) { body = initiative; }
+                else if (address.endsWith(`/bots/${botId}/initiative`)) {
+                    // The card hides briefs from previous days. A run can cross midnight between scenes.
+                    body = { ...initiative, lastBriefAt: new Date().toISOString() };
+                }
                 else if (address.endsWith('/voice/talking-avatar') && method === 'GET') {
                     await avatarSettingsReady;
                     body = { available: true, connected: talkingAvatarConnected };
@@ -1804,6 +1805,10 @@ try {
                         body = { schedules: routinesSample, next: routinesSample.at(-1).id };
                     }
                 }
+                else if (address === `/api/spaces/${spaceId}/schedules/page` && method === 'GET') {
+                    // A routines read can reach the fixture after the next scene has begun.
+                    body = { schedules: [], next: null };
+                }
                 else if (address.endsWith('/schedules/check') && current === 'routine-zones-failed') {
                     await route.fulfill({ status: 500, json: { title: 'Sample failure.' } });
                     return;
@@ -2107,6 +2112,7 @@ try {
                     await page.keyboard.press('Escape');
                     const faceId = page.getByRole('textbox', { name: 'Simli face ID', exact: true });
                     const assigned = '0196f1a0-0000-7000-8000-0000000000c5';
+                    await focusWhenSettled(page, faceId, 'The face ID field');
                     await faceId.fill(assigned);
                     assert.equal(await faceId.inputValue(), assigned);
                     const provider = page.getByRole('combobox', { name: 'Live avatar provider', exact: true });
@@ -2118,6 +2124,7 @@ try {
                     await page.keyboard.press('End');
                     await talkingAvatar.press('Enter');
                     const avatarId = page.getByRole('textbox', { name: 'Talking Avatar ID', exact: true });
+                    await focusWhenSettled(page, avatarId, 'The avatar ID field');
                     await avatarId.fill('ava4');
                     assert.equal(await avatarId.inputValue(), 'ava4');
                     await avatarId.scrollIntoViewIfNeeded();
@@ -2948,24 +2955,8 @@ try {
             const handoffDisclosure = disclosures.last();
             await page.screenshot({ path: path.join(pictures, `conversation-unusable-tool-request-${width}-${theme}.png`) });
             assert.equal(await page.getByText('ls -la /handoff-sample', { exact: false }).count(), 0, 'The handoff original stays closed until asked.');
-            await focusSettled(page);
-            // Uno can move focus during the first layout or scroll after the card opens. Reacquire the
-            // button if that happens, then send one keypress once it owns settled focus.
-            const focusDeadline = Date.now() + 10000;
-            while (true) {
-                await handoffDisclosure.focus();
-                await focusSettled(page);
-                if (await handoffDisclosure.evaluate(button => document.activeElement === button)) {
-                    break;
-                }
-
-                if (Date.now() >= focusDeadline) {
-                    const focused = await page.evaluate(() =>
-                        document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName);
-                    throw new Error(`The handoff disclosure could not keep keyboard focus at ${width}px in ${theme}; focus stayed on ${focused}.`);
-                }
-            }
-            await page.keyboard.press('Enter');
+            await focusWhenSettled(page, handoffDisclosure, `The handoff disclosure at ${width}px in ${theme}`);
+            await handoffDisclosure.press('Enter');
             const handoffOriginal = page.getByText('ls -la /handoff-sample', { exact: false });
             await handoffOriginal.first().waitFor({ state: 'attached', timeout: 10000 });
             assert.equal(await handoffOriginal.count(), 1, 'The handoff disclosure opens by keyboard.');
@@ -3109,14 +3100,14 @@ try {
             await loadLinks('/memory');
             const removeNote = page.getByRole('button', { name: `Remove the note: ${sampleNote.text}`, exact: true });
             await removeNote.waitFor({ state: 'visible' });
+            const memoryHeading = page.getByRole('heading', { name: 'Memory', exact: true });
+            const { y: initialHeadingY } = await boxOf(page, memoryHeading);
             await removeNote.dispatchEvent('click');
             const undoNote = page.getByRole('button', { name: `Undo removing the note: ${sampleNote.text}`, exact: true });
-            await undoNote.waitFor({ state: 'visible' });
-            const memoryHeading = page.getByRole('heading', { name: 'Memory', exact: true });
-            await memoryHeading.waitFor({ state: 'visible' });
-            await focusSettled(page);
-            const [undoBounds, memoryBounds] = await Promise.all([undoNote.boundingBox(), memoryHeading.boundingBox()]);
-            assert.ok(undoBounds && memoryBounds && undoBounds.y + undoBounds.height <= memoryBounds.y,
+            // The action enters the browser tree before the new row pushes the screen down.
+            const memoryBounds = await boxOf(page, memoryHeading, box => box.y > initialHeadingY);
+            const undoBounds = await boxOf(page, undoNote);
+            assert.ok(undoBounds.y + undoBounds.height <= memoryBounds.y,
                 `Undo has its own space above the screen at ${width}px in ${theme}. Undo ${JSON.stringify(undoBounds)}, heading ${JSON.stringify(memoryBounds)}.`);
             await captureSideChats('toast-undo');
             await undoNote.dispatchEvent('click');
@@ -3887,23 +3878,52 @@ async function checkBotSectionState(page) {
 async function showOnCanvas(page, element, bottomInset = 40) {
     await element.waitFor({ state: 'attached', timeout: 12000 });
     const viewport = page.viewportSize();
+    const inViewport = box => {
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        return x >= 0 && x <= viewport.width && y >= 48 && y <= viewport.height - bottomInset;
+    };
     for (let index = 0; index < 12; index++) {
-        const box = await element.boundingBox();
+        let box = await element.boundingBox();
         if (!box) {
             await page.waitForTimeout(400);
             continue;
         }
+        if (inViewport(box)) {
+            box = await settledCanvasBounds(page, element);
+            if (inViewport(box)) {
+                return box;
+            }
+        }
 
         const x = box.x + box.width / 2;
         const y = box.y + box.height / 2;
-        if (x >= 0 && x <= viewport.width && y >= 48 && y <= viewport.height - bottomInset) {
-            return box;
-        }
         await page.mouse.move(Math.max(5, Math.min(viewport.width - 5, x)), viewport.height / 2);
         await page.mouse.wheel(0, y > viewport.height - bottomInset ? 250 : -250);
         await page.waitForTimeout(400);
     }
     throw new Error('Control did not scroll into view');
+}
+
+// Scroll and layout can still move a control after its first bounds enter the viewport.
+async function settledCanvasBounds(page, element) {
+    const deadline = Date.now() + 10000;
+    let previous;
+    let since = Date.now();
+    while (true) {
+        // Resolve the locator again because the browser accessibility tree can replace a node during layout.
+        const rectangle = await element.boundingBox();
+        const bounds = JSON.stringify(rectangle);
+        if (!rectangle || previous !== bounds) {
+            previous = bounds;
+            since = Date.now();
+        }
+        if (rectangle && Date.now() - since >= 300) {
+            return rectangle;
+        }
+        assert(Date.now() < deadline, `The control did not keep a stable position: ${element}.`);
+        await page.waitForTimeout(50);
+    }
 }
 
 async function checkBotSectionKeepsPosition(page, title, summary, body) {
@@ -4462,27 +4482,6 @@ async function checkMessageReply(page, width, theme) {
     const remove = page.getByRole('button', { name: 'Remove quote', exact: true });
     const reply = page.getByRole('menuitem', { name: 'Reply', exact: true });
 
-    // Adding or removing a composer quote moves the messages. Pointer input must use the settled canvas layout.
-    async function messageBounds(text) {
-        await showOnCanvas(page, text);
-        const deadline = Date.now() + 10000;
-        let previous;
-        let since = Date.now();
-        while (true) {
-            // Uno can replace a semantic text node while revealing the message's actions. Resolve the locator
-            // again on each check so a detached node cannot keep the waiter alive after the layout has settled.
-            const rectangle = await text.boundingBox();
-            const bounds = JSON.stringify(rectangle);
-            if (!rectangle || previous !== bounds) {
-                previous = bounds;
-                since = Date.now();
-            }
-            if (rectangle && Date.now() - since >= 300) { return rectangle; }
-            assert(Date.now() < deadline, 'The message text did not keep a stable position.');
-            await page.waitForTimeout(50);
-        }
-    }
-
     // Adding or removing a quote resizes the composer and moves the messages without arranging them again, so in a
     // browser their accessible boxes stay where they were (see "Where a node stands" in 18-native-client.md) and a
     // press at a box can miss its message. Opening a message's menu makes its icons, which builds that tree again
@@ -4519,7 +4518,7 @@ async function checkMessageReply(page, width, theme) {
         await remove.waitFor({ state: 'detached' });
 
         await placeBoxes(message, name);
-        const bounds = await messageBounds(text);
+        const bounds = await showOnCanvas(page, text);
         const x = bounds.x + bounds.width / 2;
         const y = bounds.y + bounds.height / 2;
         const cdp = await page.context().newCDPSession(page);
@@ -4536,7 +4535,7 @@ async function checkMessageReply(page, width, theme) {
         await page.reload();
         await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
         await placeBoxes(message, name);
-        const visible = await messageBounds(text);
+        const visible = await showOnCanvas(page, text);
         await page.mouse.click(visible.x + visible.width / 2, visible.y + visible.height / 2, { button: 'right' });
         await reply.waitFor({ state: 'attached' }).catch(async error => {
             await page.screenshot({ path: path.join(pictures, `reply-right-click-failed-${index}-${width}-${theme}.png`) });
@@ -4821,21 +4820,12 @@ async function checkCardDisplay(page, name, width, theme) {
     await page.screenshot({ path: path.join(pictures, `card-display-${name}-${width}-${theme}.png`) });
 }
 
-// Moves the focus to a control and lets the app take it. The app takes the focus on the next turn of its own loop, and a
-// key sent before that goes to the control that had it, where a space is a press.
-async function focusOn(page, locator) {
-    await locator.focus();
-    await page.waitForTimeout(500);
-}
-
-// Types words over what a box holds, with real key events, once the app has the focus in the box. The app takes the focus
-// on the next turn of its own loop, and a key sent before that goes to the control that had it. Words with a space are put
-// in with fillInto instead, because there a space is a press.
+// Type with key events once the input owns focus. Text with spaces goes through fillInto.
 async function typeInto(page, box, words) {
     assert(!words.includes(' '), 'Words with a space are put in with fillInto.');
-    await focusOn(page, box);
-    await page.keyboard.press('ControlOrMeta+A');
-    await page.keyboard.type(words);
+    await focusWhenSettled(page, box, 'Model search');
+    await box.press('ControlOrMeta+A');
+    await box.pressSequentially(words);
     await page.waitForFunction(({ label, value }) => [...document.querySelectorAll('input')].some(input => input.getAttribute('aria-label') === label && input.value === value),
         { label: await box.getAttribute('aria-label'), value: words }, { timeout: 5000 });
 }
@@ -4860,16 +4850,16 @@ async function attributesOf(locator) {
     return await locator.first().evaluate(element => [...element.attributes].map(attribute => `${attribute.name}=${attribute.value}`).join(' '));
 }
 
-// The box of a drawn control once it has one: a control that was just drawn has none for a moment.
-async function boxOf(page, locator) {
+// Wait for the browser tree to report the control's layout.
+async function boxOf(page, locator, hasLayout = () => true) {
     for (let tries = 0; tries < 50; tries++) {
         const box = await locator.boundingBox();
-        if (box) {
+        if (box && hasLayout(box)) {
             return box;
         }
         await page.waitForTimeout(100);
     }
-    throw new Error('The control has no box on the page.');
+    throw new Error(`The control did not reach the expected layout: ${locator}.`);
 }
 
 // A chip of the phone's row can be off to the side: the row is scrolled sideways, with the wheel, until the chip is whole.
