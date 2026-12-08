@@ -14,6 +14,9 @@ public sealed record RunFence(string Worker, int Attempt);
 /// <summary>The run is held by another claim now. The execution that learns this stops and writes nothing more.</summary>
 public sealed class LeaseLostException(Guid runId) : Exception($"The lease on run {runId} belongs to another claim now.");
 
+/// <summary>A stop was already recorded when this step tried to read or write the conversation.</summary>
+public sealed class RunStopRequestedException(Guid runId) : Exception($"A stop was requested for run {runId}.");
+
 /// <summary>How a run stands, for a person who can see its conversation: its status, the conversation, and why it failed.</summary>
 public sealed record RunGlance(RunStatus Status, Guid? ThreadId, string? Reason, bool Silent);
 
@@ -41,6 +44,15 @@ public sealed class RunRepository(DroverDbContext db)
     /// <summary>The tracked row, locked until the transaction ends, so a status change cannot race a claim or a cancel.</summary>
     public async Task<Run?> GetRunForUpdate(Guid id, CancellationToken cancellationToken) =>
         (await db.Runs.FromSql($"SELECT * FROM runs WHERE id = {id} FOR UPDATE").ToListAsync(cancellationToken)).SingleOrDefault();
+
+    /// <summary>Serializes a step with cancellation. The caller holds this lock through its tenant transaction.</summary>
+    public async Task RequireNotStopping(Guid id, CancellationToken cancellationToken)
+    {
+        if ((await GetRunForUpdate(id, cancellationToken))?.CancelRequestedAt is not null)
+        {
+            throw new RunStopRequestedException(id);
+        }
+    }
 
     /// <summary>The root run still working on a thread, if any. A thread runs one root run at a time.</summary>
     public Task<Run?> FindActiveRun(Guid threadId, CancellationToken cancellationToken) =>

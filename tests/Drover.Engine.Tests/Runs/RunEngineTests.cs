@@ -510,6 +510,111 @@ public sealed class RunEngineTests(PostgresServer postgres)
             .Should().Equal("user: First", "user: Second, while the first is answered", "assistant: Second answer.");
     }
 
+    [Fact]
+    public async Task A_queued_runs_message_is_placed_after_a_concurrent_thread_write()
+    {
+        var script = new ScriptedModel([new TextOutput("Answer.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        var idle = world.IdleHost();
+        var threadId = await world.NewThread();
+        var first = await world.Post(threadId, "First.", idle);
+        await world.PostRaw(threadId, "Next.", idle, steer: false);
+        await world.Cancel(first, idle);
+        var queued = (await world.ReadRuns(threadId)).Single(run => run.Id != first);
+        var threadLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var append = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var modelCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Model.BeforeCall = _ =>
+        {
+            modelCalled.TrySetResult();
+            return Task.CompletedTask;
+        };
+        var writing = world.Transact(async services =>
+        {
+            var threads = services.GetRequiredService<ThreadRepository>();
+            var thread = await threads.GetThreadForFileChange(threadId, RunWorld.Token);
+            threadLocked.SetResult();
+            await append.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+            var note = new Message
+            {
+                Role = MessageRole.Assistant,
+                AuthorBotId = world.BotId,
+                Parts = [new TextPart("A note arrived.")],
+            };
+            await services.GetRequiredService<MessageRepository>().AppendMessages(thread!, [note], RunWorld.Token);
+            return true;
+        });
+        await threadLocked.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        using var checking = CancellationTokenSource.CreateLinkedTokenSource(RunWorld.Token);
+        world.StartHost();
+        var blocked = world.WaitForLockWait(checking.Token);
+        try
+        {
+            (await Task.WhenAny(blocked, modelCalled.Task)).Should().Be(blocked);
+            await blocked;
+        }
+        finally
+        {
+            await checking.CancelAsync();
+            append.TrySetResult();
+            await writing;
+            await blocked.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        }
+
+        (await world.WaitForStatus(queued.Id, RunStatus.Completed, RunStatus.Failed)).Status
+            .Should().Be(RunStatus.Completed);
+        RunWorld.Summaries(await world.ReadMessages(threadId))
+            .Should().Equal("user: First.", "assistant: A note arrived.", "user: Next.", "assistant: Answer.");
+    }
+
+    [Fact]
+    public async Task A_held_thread_lock_ends_the_run_with_a_recorded_failure()
+    {
+        var script = new ScriptedModel([new TextOutput("Answer.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        var idle = world.IdleHost();
+        var threadId = await world.NewThread();
+        var runId = await world.Post(threadId, "First.", idle);
+        await idle.Services.GetRequiredService<RunScopes>().WithoutTenant(
+            services => services.GetRequiredService<RunRepository>().Claim(idle.WorkerId, 1, RunWorld.Token),
+            RunWorld.Token);
+        await world.Cancel(runId, idle);
+        var pending = await world.PostRaw(threadId, "Waiting.", idle, steer: false);
+        var threadLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = world.Transact(async services =>
+        {
+            await services.GetRequiredService<ThreadRepository>().GetThreadForUpdate(threadId, RunWorld.Token);
+            threadLocked.SetResult();
+            return await release.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        });
+        await threadLocked.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        world.StartHost(options => options.MaxAttempts = 2);
+
+        try
+        {
+            await world.ExpireLeaseOf(idle.WorkerId, runId);
+            var failed = await world.WaitForStatusWithin(runId, TimeSpan.FromSeconds(15), RunStatus.Failed);
+            failed.Attempt.Should().Be(2);
+            failed.FinishedAt.Should().NotBeNull();
+            failed.LeaseOwner.Should().BeNull();
+            failed.Error?.Code.Should().Be("thread_locked");
+            script.Requests.Should().BeEmpty();
+        }
+        finally
+        {
+            release.TrySetResult(true);
+            await hold;
+        }
+
+        var next = await world.Post(threadId, "Try again.");
+        var completed = await world.WaitForStatus(next, RunStatus.Completed, RunStatus.Failed);
+        completed.Status.Should().Be(RunStatus.Completed);
+        completed.TriggerMessageId.Should().Be(pending.Message!.Id);
+        (await world.ReadMessages(threadId)).Single(message => message.Id == pending.Message.Id).RunId.Should().Be(next);
+    }
+
     #endregion
 
     #region Events

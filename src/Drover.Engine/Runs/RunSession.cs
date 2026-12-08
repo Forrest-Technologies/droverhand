@@ -372,10 +372,21 @@ public sealed class RunSession(
                 limits.MaxUnmeteredModelCalls);
         }
 
-        var started = new StepChanged(++step, Guid.CreateVersion7(), estimatedInputTokens, shortened);
+        var started = new StepChanged(step + 1, Guid.CreateVersion7(), estimatedInputTokens, shortened);
+        await writer.Write(
+            async services =>
+            {
+                var runs = services.GetRequiredService<RunRepository>();
+                await runs.RequireNotStopping(RootRunId, CancellationToken.None);
+                if (RunId != RootRunId)
+                {
+                    await runs.RequireNotStopping(RunId, CancellationToken.None);
+                }
+            },
+            [RunEventWriter.Event(RunId, RunEventTypes.StepStarted, started)]);
+        step = started.Step;
         openStep = started;
         lastStep = started;
-        await writer.Append(RunId, RunEventTypes.StepStarted, started);
         return started.MessageId;
     }
 

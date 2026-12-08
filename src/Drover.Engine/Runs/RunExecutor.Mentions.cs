@@ -92,7 +92,13 @@ public sealed partial class RunExecutor
         var callRowId = ToolCallIds.For(parent.RunId, callId);
         return await parent.Writer.Write(async (services, produced) =>
         {
-            await services.GetRequiredService<RunRepository>().GetRunForUpdate(parent.RootRunId, cancellationToken);
+            var runs = services.GetRequiredService<RunRepository>();
+            await runs.RequireNotStopping(parent.RootRunId, cancellationToken);
+            if (parent.RunId != parent.RootRunId)
+            {
+                await runs.RequireNotStopping(parent.RunId, cancellationToken);
+            }
+
             var mentionSource = await PlaceMentionSource(
                 services,
                 produced,

@@ -258,6 +258,61 @@ public sealed class RunConversationTests(PostgresServer postgres)
         (await world.WaitForStatus(runs[1].Id, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_stop_on_another_server_preserves_a_steer_across_the_model_call(bool modelStarted)
+    {
+        var tools = new TestTools().AddGated("test.lookup", ToolSensitivity.Read, """{"answer":42}""");
+        var script = new ScriptedModel([new ToolCallOutput("c1", "test_lookup")], [new TextOutput("Answer.")],
+            [new TextOutput("Answer.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        var calling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var respond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Model.BeforeCall = async call =>
+        {
+            if (call == 1 && modelStarted)
+            {
+                calling.SetResult();
+                await respond.Task.WaitAsync(patience, RunWorld.Token);
+            }
+        };
+        world.StartHost(options => options.WatchInterval = TimeSpan.FromHours(1));
+        var other = world.IdleHost();
+        var threadId = await world.NewThread();
+        var first = await world.Post(threadId, "Look it up.");
+        await tools.Paused.WaitAsync(patience, RunWorld.Token);
+
+        var sent = await world.PostRaw(threadId, "Tell me more.", other);
+        sent.Message!.Steers.Should().BeTrue();
+
+        try
+        {
+            if (modelStarted)
+            {
+                tools.OpenGate();
+                await calling.Task.WaitAsync(patience, RunWorld.Token);
+            }
+
+            (await world.Cancel(first, other)).Run!.Status.Should().Be(RunStatus.Running);
+        }
+        finally
+        {
+            tools.OpenGate();
+            respond.TrySetResult();
+        }
+
+        (await world.WaitForStatus(first, RunStatus.Cancelled, RunStatus.Completed, RunStatus.Failed))
+            .Status.Should().Be(RunStatus.Cancelled);
+        var next = (await world.ReadRuns(threadId)).Should().ContainSingle(run => run.Id != first).Which;
+        next.TriggerMessageId.Should().Be(sent.Message.Id);
+        (await world.WaitForStatus(next.Id, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        (await world.ReadMessages(threadId)).Single(message => message.Id == sent.Message.Id).RunId.Should().Be(next.Id);
+        (await world.ReadMessages(threadId)).Should().ContainSingle(message => message.Role == MessageRole.Assistant
+            && message.Parts.Any(part => part is TextPart));
+        script.Requests.Should().HaveCount(modelStarted ? 3 : 2);
+    }
+
     #endregion
 
     #region Queueing
