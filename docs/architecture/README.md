@@ -27,6 +27,7 @@ This document answers the architecture handoff. It is split into one file per ha
 | 19 | [19-chat-channels.md](19-chat-channels.md) | Chat channels: one bot per channel, link codes, what crosses into the app, and operator control |
 | 20 | [20-git-hosts.md](20-git-hosts.md) | Git hosts: signing in at GitHub, connecting accounts, and a narrowed, expiring token per bot command |
 | 21 | [21-phone-calls.md](21-phone-calls.md) | Outbound phone calls: provider connections, tenant records, grants, and untrusted speech |
+| 22 | [22-your-own-computer.md](22-your-own-computer.md) | Your own computer: bots see and use a person's screen through the desktop app's connector, and the person always wins |
 
 Files that already sit at their final paths: [`/AGENTS.md`](../../AGENTS.md), [`/CODE_STYLE.md`](../../CODE_STYLE.md), [`/.editorconfig`](../../.editorconfig), [`/BannedSymbols.txt`](../../BannedSymbols.txt), and the CI and security workflows under `.github/`.
 

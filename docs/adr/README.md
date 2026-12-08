@@ -52,3 +52,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0035](0035-chat-interruptions-and-routine-destinations.md) | Chat waits for three kinds of human input | Proposed |
 | [0036](0036-surfaces-by-fill-and-a-derived-control-edge.md) | Surfaces are told apart by fill, and controls get a derived edge | Proposed in its pull request; supersedes the control radius of 0034 |
 | [0037](0037-external-agent-runtime-boundaries.md) | Govern external agent runtimes behind the run boundary | Accepted |
+| [0038](0038-bots-use-a-persons-own-screen-through-the-connector.md) | Bots use a person's own screen through the desktop app's connector | Proposed |
