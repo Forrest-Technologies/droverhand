@@ -7,3 +7,12 @@ condition = "AND"
 paths = ['''^src/Drover\.Native/Theme/Tokens\.xaml$''']
 regexTarget = "line"
 regexes = ['''^\s*<SolidColorBrush x:Key="DvHead(?:[0-9]|1[01])Brush" Color="\{StaticResource DvHead(?:[0-9]|1[01])\}" />\s*$''']
+
+[[allowlists]]
+description = "Docker adapter wire fixtures: recorded container ids, the sandbox label and a Guid constant, not credentials"
+condition = "AND"
+targetRules = ['''generic-api-key''']
+paths = [
+  '''^tests/Drover\.Adapters\.Tests/Fixtures/docker/[^/]+\.json$''',
+  '''^tests/Drover\.Adapters\.Tests/Support/DockerRig\.cs$''',
+]
