@@ -200,7 +200,15 @@ public static class BotViews
             schedule.CallKey is { } key ? $"{RoutineCallPaths.Prefix}{key}" : null,
             schedule.CallsDay,
             schedule.CallsToday,
-            schedule.CallsRefusedToday);
+            schedule.CallsRefusedToday)
+        {
+            CallAuth = CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson),
+            EventFilter = CallSettings.Read<RoutineEventFilter>(schedule.EventFilterJson),
+            CallsStartedToday = schedule.CallsStartedToday,
+            CallsFilteredToday = schedule.CallsFilteredToday,
+            CallsRepeatedToday = schedule.CallsRepeatedToday,
+            LastRefusal = CallSettings.Read<RoutineCallRefusal>(schedule.LastCallRefusalJson),
+        };
 
     public static BotScheduleResponse ToResponse(this ScheduleView view) => view.Schedule.ToResponse(view.LastRun);
 
@@ -214,7 +222,9 @@ public static class BotViews
             body.Prompt ?? string.Empty,
             Words.Read<ScheduleThreadMode>(body.ThreadMode),
             body.Enabled,
-            Trigger: body.Trigger is null ? ScheduleTrigger.Time : Words.Read<ScheduleTrigger>(body.Trigger));
+            Trigger: body.Trigger is null ? ScheduleTrigger.Time : Words.Read<ScheduleTrigger>(body.Trigger),
+            CallAuth: body.CallAuth,
+            EventFilter: body.EventFilter);
 
     #endregion
 

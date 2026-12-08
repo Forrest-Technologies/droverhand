@@ -11,7 +11,9 @@ public sealed record ScheduleEdit(
     ScheduleThreadMode? ThreadMode,
     bool Enabled,
     Guid? SourceThreadId = null,
-    ScheduleTrigger? Trigger = ScheduleTrigger.Time);
+    ScheduleTrigger? Trigger = ScheduleTrigger.Time,
+    RoutineCallAuthRequest? CallAuth = null,
+    RoutineEventFilter? EventFilter = null);
 
 /// <summary>
 /// The result of a change to a schedule, with how its last run stands for the person who made the change. With
@@ -21,7 +23,7 @@ public sealed record ScheduleChange(BotSchedule? Schedule, string? Problem, RunG
 {
     /// <summary>
     /// A call routine's new secret, set only by the change that made it: the routine was added as a call routine, made
-    /// one, or had its secret replaced. It is never stored and never given again.
+    /// one, or had its secret replaced. It is never given again.
     /// </summary>
     public string? CallSecret { get; init; }
 
@@ -51,6 +53,7 @@ public sealed class ScheduleService(
     ThreadRepository threads,
     RunRepository runs,
     AuditLog audit,
+    ISecretVault vault,
     TimeProvider time,
     IOptions<DeploymentPolicyOptions> deployment,
     ILogger<ScheduleService> logger)
@@ -199,9 +202,10 @@ public sealed class ScheduleService(
             SourceThreadId = await FindSourceThread(botId, edit.SourceThreadId, actor, cancellationToken),
             Enabled = edit.Enabled,
         };
-        var secret = SetWhen(schedule, edit);
+        var secret = await SetWhen(schedule, edit, cancellationToken);
         schedule.NextRunAt = NextRun(schedule);
         schedules.Add(schedule);
+        RecordFilterChange(schedule, actor, before: null);
         audit.Record(actor, "bot.schedule_added", AuditTargets.Bot, botId, null, Snapshot(schedule), About(schedule));
 
         logger.LogInformation("Schedule {ScheduleId} added to bot {BotId}", schedule.Id, botId);
@@ -242,13 +246,21 @@ public sealed class ScheduleService(
             await schedules.LockSpaceSchedules(cancellationToken);
         }
 
-        if (await FindProblem(botId, scheduleId, edit, actor, cancellationToken) is { } problem)
+        if (await FindProblem(botId, scheduleId, edit, actor, cancellationToken, schedule) is { } problem)
         {
             return new ScheduleChange(null, problem);
         }
 
         var before = Snapshot(schedule);
-        var secret = SetWhen(schedule, edit);
+        var beforeFilter = schedule.EventFilterJson;
+        var hadAddress = schedule.CallKey is not null;
+        var secret = await SetWhen(schedule, edit, cancellationToken);
+        RecordFilterChange(schedule, actor, beforeFilter);
+        if (hadAddress && secret is not null)
+        {
+            RecordSecretReplacement(schedule, actor);
+        }
+
         schedule.Prompt = edit.Prompt;
         schedule.ThreadMode = edit.ThreadMode!.Value;
         schedule.Enabled = edit.Enabled;
@@ -322,8 +334,9 @@ public sealed class ScheduleService(
             return new ScheduleChange(null, CallRoutinesOff);
         }
 
-        var secret = NewCallSecret(schedule);
-        audit.Record(actorUserId, "bot.schedule_secret_replaced", AuditTargets.Bot, botId, null, null, About(schedule));
+        var auth = CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson);
+        var secret = await SetCallSecret(schedule, auth, supplied: null, cancellationToken);
+        RecordSecretReplacement(schedule, AuditActor.Person(actorUserId));
         logger.LogInformation("The secret of call routine {ScheduleId} of bot {BotId} was replaced", schedule.Id, botId);
         return await WithLastRun(schedule, cancellationToken) with { CallSecret = secret };
     }
@@ -348,6 +361,7 @@ public sealed class ScheduleService(
             return false;
         }
 
+        await DeleteSigningSecret(schedule, cancellationToken);
         schedules.Remove(schedule);
         audit.Record(actor, "bot.schedule_removed", AuditTargets.Bot, botId, Snapshot(schedule), null, About(schedule));
 
@@ -379,7 +393,7 @@ public sealed class ScheduleService(
     private ScheduleChange TurnOffForOwner(BotSchedule schedule, ScheduleEdit edit, Guid actorUserId)
     {
         var call = schedule.Trigger is ScheduleTrigger.Call;
-        var rewrites = edit.Trigger != schedule.Trigger
+        var rewrites = ChangesCallSettings(schedule, edit) || edit.Trigger != schedule.Trigger
             || (!call && edit.Cron.Trim() != schedule.Cron)
             || (!call && edit.TimeZone.Trim() != schedule.TimeZone)
             || edit.Prompt != schedule.Prompt
@@ -403,6 +417,24 @@ public sealed class ScheduleService(
         return new ScheduleChange(schedule, null);
     }
 
+    private static bool ChangesCallSettings(BotSchedule schedule, ScheduleEdit edit)
+    {
+        if (edit.CallAuth is { } input && (input.Secret is not null
+            || CallPresets.Resolve(input) is not { } proposed
+            || proposed != CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson)))
+        {
+            return true;
+        }
+
+        return edit.EventFilter is { } filter && !SameFilter(schedule.EventFilterJson, WriteFilter(filter));
+    }
+
+    private static string? WriteFilter(RoutineEventFilter filter) =>
+        CallSettings.Write(filter == new RoutineEventFilter() ? null : filter);
+
+    private static bool SameFilter(string? previous, string? current) =>
+        JsonNode.DeepEquals(previous is null ? null : JsonNode.Parse(previous), current is null ? null : JsonNode.Parse(current));
+
     private async Task<List<ScheduleView>> WithLastRuns(
         IReadOnlyList<BotSchedule> page, CancellationToken cancellationToken)
     {
@@ -421,50 +453,101 @@ public sealed class ScheduleService(
     private static JsonObject Snapshot(BotSchedule schedule) =>
         AuditLog.Snapshot(new { schedule.Trigger, schedule.Cron, schedule.TimeZone, schedule.Prompt, schedule.ThreadMode, schedule.Enabled });
 
-    /// <summary>
-    /// Sets what starts the routine. A time routine takes the edit's time. A routine that becomes a call routine gets an
-    /// address and a secret, returned once; a call routine stays as it was; one that stops being a call routine loses its
-    /// address, its secret, and its counts.
-    /// </summary>
-    private static string? SetWhen(BotSchedule schedule, ScheduleEdit edit)
+    private async Task<string?> SetWhen(BotSchedule schedule, ScheduleEdit edit, CancellationToken cancellationToken)
     {
         if (edit.Trigger is ScheduleTrigger.Call)
         {
-            if (schedule.Trigger is ScheduleTrigger.Call && schedule.CallKey is not null)
-            {
-                return null;
-            }
+            var current = CallSettings.Read<RoutineCallAuth>(schedule.CallAuthJson);
+            var auth = edit.CallAuth is { } supplied ? CallPresets.Resolve(supplied) : current;
+            var needsSecret = schedule.CallKey is null || (current is null) != (auth is null)
+                || current?.KeyEncoding != auth?.KeyEncoding || edit.CallAuth?.Secret is not null;
 
             schedule.Trigger = ScheduleTrigger.Call;
             schedule.Cron = string.Empty;
             schedule.TimeZone = string.Empty;
-            schedule.CallKey = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(CallKeyBytes));
-            return NewCallSecret(schedule);
+            schedule.CallKey ??= Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(CallKeyBytes));
+            schedule.CallAuthJson = CallSettings.Write(auth);
+            if (edit.EventFilter is { } filter)
+            {
+                schedule.EventFilterJson = WriteFilter(filter);
+            }
+
+            return needsSecret ? await SetCallSecret(schedule, auth, edit.CallAuth?.Secret, cancellationToken) : null;
         }
 
+        await DeleteSigningSecret(schedule, cancellationToken);
         schedule.Trigger = ScheduleTrigger.Time;
         schedule.Cron = edit.Cron.Trim();
         schedule.TimeZone = edit.TimeZone.Trim();
         schedule.CallKey = null;
         schedule.CallSecretHash = null;
+        schedule.CallAuthJson = null;
+        schedule.EventFilterJson = null;
+        schedule.LastCallRefusalJson = null;
         schedule.CallsDay = null;
         schedule.CallsToday = 0;
+        schedule.CallsStartedToday = 0;
+        schedule.CallsFilteredToday = 0;
         schedule.CallsRefusedToday = 0;
+        schedule.CallsRepeatedToday = 0;
         schedule.CallHourStartedAt = null;
         schedule.CallsThisHour = 0;
         return null;
     }
 
-    private static string NewCallSecret(BotSchedule schedule)
+    private async Task<string> SetCallSecret(
+        BotSchedule schedule, RoutineCallAuth? auth, string? supplied, CancellationToken cancellationToken)
     {
-        var secret = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(CallSecretBytes));
-        schedule.CallSecretHash = HashCallSecret(secret);
+        var bytes = RandomNumberGenerator.GetBytes(CallSecretBytes);
+        var secret = supplied ?? (auth?.KeyEncoding == CallPresets.PrefixedBase64Key
+            ? $"whsec_{Convert.ToBase64String(bytes)}"
+            : Base64Url.EncodeToString(bytes));
+
+        if (auth is null)
+        {
+            schedule.CallSecretHash = HashCallSecret(secret);
+        }
+        else
+        {
+            var before = schedule.CallSigningSecretId;
+            schedule.CallSigningSecretId = await vault.Store(SecretKind.RoutineCallSigning, secret, null, cancellationToken);
+            if (before is { } id)
+            {
+                await vault.Delete(id, cancellationToken);
+            }
+
+            schedule.CallSecretHash = null;
+        }
+
         return secret;
+    }
+
+    private async Task DeleteSigningSecret(BotSchedule schedule, CancellationToken cancellationToken)
+    {
+        if (schedule.CallSigningSecretId is { } id)
+        {
+            schedule.CallSigningSecretId = null;
+            await vault.Delete(id, cancellationToken);
+        }
+    }
+
+    private void RecordSecretReplacement(BotSchedule schedule, AuditActor actor) =>
+        audit.Record(actor, schedule.CallSigningSecretId is null ? "bot.schedule_secret_replaced" : "routine.secret_replaced",
+            AuditTargets.Bot, schedule.BotId, null, null, About(schedule));
+
+    private void RecordFilterChange(BotSchedule schedule, AuditActor actor, string? before)
+    {
+        if (!SameFilter(before, schedule.EventFilterJson))
+        {
+            audit.Record(actor, "routine.filter_changed", AuditTargets.Bot, schedule.BotId, null, null, About(schedule));
+        }
     }
 
     private static JsonObject About(BotSchedule schedule) => new() { ["schedule_id"] = schedule.Id };
 
-    private async Task<string?> FindProblem(Guid botId, Guid? scheduleId, ScheduleEdit edit, AuditActor actor, CancellationToken cancellationToken)
+    private async Task<string?> FindProblem(
+        Guid botId, Guid? scheduleId, ScheduleEdit edit, AuditActor actor, CancellationToken cancellationToken,
+        BotSchedule? schedule = null)
     {
         switch (edit.Trigger)
         {
@@ -475,8 +558,20 @@ public sealed class ScheduleService(
             case ScheduleTrigger.Call when !deployment.Value.Rules.AllowCallRoutines:
                 return CallRoutinesOff;
             case ScheduleTrigger.Call:
-                return FindPromptProblem(edit);
+                var auth = edit.CallAuth is { } input ? CallPresets.Resolve(input) : CallSettings.Read<RoutineCallAuth>(schedule?.CallAuthJson);
+                if (edit.CallAuth is not null && auth is null)
+                {
+                    return "Choose a known call preset.";
+                }
+
+                var filter = edit.EventFilter ?? CallSettings.Read<RoutineEventFilter>(schedule?.EventFilterJson);
+                return FindPromptProblem(edit) ?? CallSettings.Validate(auth, edit.CallAuth?.Secret, filter);
             default:
+                if (edit.CallAuth is not null || edit.EventFilter is not null)
+                {
+                    return "Only a routine started by a call can verify or filter deliveries.";
+                }
+
                 return FindWritingProblem(edit, time.GetUtcNow()) ?? await FindIntervalProblem(botId, scheduleId, edit, cancellationToken);
         }
     }

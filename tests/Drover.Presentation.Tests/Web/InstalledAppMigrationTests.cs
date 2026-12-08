@@ -26,6 +26,8 @@ public sealed class InstalledAppMigrationTests : IAsyncLifetime
 
     private readonly string profile = Directory.CreateTempSubdirectory("drover-installed-app-").FullName;
 
+    private readonly ConcurrentDictionary<IPage, byte> windows = new();
+
     private WebApplication? server;
 
     private IPlaywright? playwright;
@@ -111,7 +113,9 @@ public sealed class InstalledAppMigrationTests : IAsyncLifetime
 
         playwright = await Playwright.CreateAsync();
         browser = await playwright.Chromium.LaunchPersistentContextAsync(profile, new() { ExecutablePath = ServiceWorkerScenarios.BrowserPath() });
+        browser.Page += TrackWindow;
         var page = browser.Pages is [var first, ..] ? first : await browser.NewPageAsync();
+        windows.TryAdd(page, 0);
         await page.GotoAsync(OldAppId);
         devTools = await browser.NewCDPSessionAsync(page);
         await devTools.SendAsync("PWA.install", new Dictionary<string, object> { ["manifestId"] = OldAppId });
@@ -157,6 +161,8 @@ public sealed class InstalledAppMigrationTests : IAsyncLifetime
         }
     }
 
+    private void TrackWindow(object? sender, IPage page) => windows.TryAdd(page, 0);
+
     /// <summary>Waits for a window showing the client at the root, and closes it so the next one can be told apart.</summary>
     private async Task<bool> WaitForRootPage()
     {
@@ -164,22 +170,18 @@ public sealed class InstalledAppMigrationTests : IAsyncLifetime
 
         while (TimeProvider.System.GetElapsedTime(started) < TimeSpan.FromSeconds(20))
         {
-            // Pages changes while a title is read, so the windows are copied before any await.
-            List<IPage> open = [];
-
-            foreach (var window in browser!.Pages)
+            foreach (var window in windows.Keys)
             {
-                if (window.Url == $"{Origin}/")
+                if (window.IsClosed)
                 {
-                    open.Add(window);
+                    windows.TryRemove(window, out _);
+                    continue;
                 }
-            }
 
-            foreach (var window in open)
-            {
-                if (await window.TitleAsync() == "Client at the root")
+                if (window.Url == $"{Origin}/" && await window.TitleAsync() == "Client at the root")
                 {
                     await window.CloseAsync();
+                    windows.TryRemove(window, out _);
                     return true;
                 }
             }

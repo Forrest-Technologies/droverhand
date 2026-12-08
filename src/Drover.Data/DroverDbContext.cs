@@ -32,6 +32,8 @@ public sealed class DroverDbContext : IdentityUserContext<User, Guid, UserClaim,
 
     public DbSet<BotSchedule> BotSchedules => Set<BotSchedule>();
 
+    public DbSet<RoutineDelivery> RoutineDeliveries => Set<RoutineDelivery>();
+
     public DbSet<BotInitiative> BotInitiative => Set<BotInitiative>();
 
     public DbSet<BotPlan> BotPlans => Set<BotPlan>();

@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261208090000_SandboxPausedByPerson";
+    public override string LastMigrationId => "20261208120000_RoutineSignedDeliveries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -600,9 +600,19 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid")
                     .HasColumnName("id");
 
+                b.Property<Guid>("AudienceUserId")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid")
+                    .HasDefaultValue(new Guid("00000000-0000-0000-0000-000000000000"))
+                    .HasColumnName("audience_user_id");
+
                 b.Property<Guid>("BotId")
                     .HasColumnType("uuid")
                     .HasColumnName("bot_id");
+
+                b.Property<string>("CallAuthJson")
+                    .HasColumnType("jsonb")
+                    .HasColumnName("call_auth");
 
                 b.Property<DateTimeOffset?>("CallHourStartedAt")
                     .HasColumnType("timestamp with time zone")
@@ -617,15 +627,37 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("bytea")
                     .HasColumnName("call_secret_hash");
 
+                b.Property<Guid?>("CallSigningSecretId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("call_signing_secret_id");
+
                 b.Property<DateOnly?>("CallsDay")
                     .HasColumnType("date")
                     .HasColumnName("calls_day");
+
+                b.Property<int>("CallsFilteredToday")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("calls_filtered_today");
 
                 b.Property<int>("CallsRefusedToday")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("integer")
                     .HasDefaultValue(0)
                     .HasColumnName("calls_refused_today");
+
+                b.Property<int>("CallsRepeatedToday")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("calls_repeated_today");
+
+                b.Property<int>("CallsStartedToday")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasDefaultValue(0)
+                    .HasColumnName("calls_started_today");
 
                 b.Property<int>("CallsThisHour")
                     .ValueGeneratedOnAdd()
@@ -649,11 +681,19 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("boolean")
                     .HasColumnName("enabled");
 
+                b.Property<string>("EventFilterJson")
+                    .HasColumnType("jsonb")
+                    .HasColumnName("event_filter");
+
                 b.Property<int>("FailedAttempts")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("integer")
                     .HasDefaultValue(0)
                     .HasColumnName("failed_attempts");
+
+                b.Property<string>("LastCallRefusalJson")
+                    .HasColumnType("jsonb")
+                    .HasColumnName("last_refusal");
 
                 b.Property<string>("LastOutcome")
                     .HasMaxLength(32)
@@ -712,6 +752,9 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id")
                     .HasName("pk_bot_schedules");
 
+                b.HasAlternateKey("SpaceId", "Id")
+                    .HasName("ak_bot_schedules_space_id_id");
+
                 b.HasIndex("CallKey")
                     .IsUnique()
                     .HasDatabaseName("ix_bot_schedules_call_key")
@@ -727,9 +770,14 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("SpaceId", "BotId")
                     .HasDatabaseName("ix_bot_schedules_space_id_bot_id");
 
+                b.HasIndex("SpaceId", "CallSigningSecretId", "AudienceUserId")
+                    .HasDatabaseName("ix_bot_schedules_call_signing_secret");
+
                 b.ToTable("bot_schedules", t =>
                     {
-                        t.HasCheckConstraint("ck_bot_schedules_call", "(trigger = 'call' AND call_key IS NOT NULL AND call_secret_hash IS NOT NULL AND cron = '' AND next_run_at IS NULL) OR (trigger = 'time' AND call_key IS NULL AND call_secret_hash IS NULL)");
+                        t.HasCheckConstraint("ck_bot_schedules_call", "(trigger = 'call' AND call_key IS NOT NULL AND cron = '' AND next_run_at IS NULL AND ((call_secret_hash IS NOT NULL AND call_signing_secret_id IS NULL AND call_auth IS NULL) OR (call_secret_hash IS NULL AND call_signing_secret_id IS NOT NULL AND call_auth IS NOT NULL))) OR (trigger = 'time' AND call_key IS NULL AND call_secret_hash IS NULL AND call_signing_secret_id IS NULL AND call_auth IS NULL AND event_filter IS NULL)");
+
+                        t.HasCheckConstraint("ck_bot_schedules_call_signing_audience", "audience_user_id = '00000000-0000-0000-0000-000000000000'::uuid");
 
                         t.HasCheckConstraint("ck_bot_schedules_last_outcome", "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left', 'send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time', 'calls_over_rate', 'owner_not_admin')");
 
@@ -834,6 +882,63 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_look_jobs_space_id_bot_id");
 
                 b.ToTable("look_jobs");
+            });
+
+        modelBuilder.Entity("Drover.Domain.Bots.RoutineDelivery", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<string>("DeliveryId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("delivery_id");
+
+                b.Property<string>("Outcome")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasColumnName("outcome");
+
+                b.Property<DateTimeOffset>("ReceivedAt")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("received_at")
+                    .HasDefaultValueSql("now()");
+
+                b.Property<Guid>("ScheduleId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("schedule_id");
+
+                b.Property<string>("SignedBodyHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("signed_body_hash");
+
+                b.Property<Guid>("SpaceId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("space_id");
+
+                b.HasKey("Id")
+                    .HasName("pk_routine_deliveries");
+
+                b.HasIndex("SpaceId", "ScheduleId", "DeliveryId")
+                    .IsUnique()
+                    .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_delivery_id");
+
+                b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt")
+                    .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_received_at");
+
+                b.HasIndex("SpaceId", "ScheduleId", "SignedBodyHash")
+                    .IsUnique()
+                    .HasDatabaseName("ix_routine_deliveries_space_id_schedule_id_signed_body_hash")
+                    .HasFilter("signed_body_hash IS NOT NULL");
+
+                b.ToTable("routine_deliveries", t =>
+                    {
+                        t.HasCheckConstraint("ck_routine_deliveries_outcome", "outcome IN ('started', 'filtered', 'rate_limited')");
+                    });
             });
 
         modelBuilder.Entity("Drover.Domain.Decisions.DecisionConnection", b =>
@@ -3527,7 +3632,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("secrets", t =>
                     {
-                        t.HasCheckConstraint("ck_secrets_kind", "kind IN ('model_key', 'tool_header', 'oauth_tokens', 'oauth_client_secret', 'sandbox_provider_key', 'sandbox_token', 'push_key', 'sandbox_environment', 'decision_key', 'git_token', 'phone_caller_key', 'simli_key', 'talking_avatar_key')");
+                        t.HasCheckConstraint("ck_secrets_kind", "kind IN ('model_key', 'tool_header', 'oauth_tokens', 'oauth_client_secret', 'sandbox_provider_key', 'sandbox_token', 'push_key', 'sandbox_environment', 'decision_key', 'git_token', 'phone_caller_key', 'simli_key', 'talking_avatar_key', 'routine_call_signing')");
                     });
             });
 
@@ -4424,6 +4529,13 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired()
                     .HasConstraintName("fk_bot_schedules_bots_space_id_bot_id");
+
+                b.HasOne("Drover.Domain.Secrets.Secret", null)
+                    .WithMany()
+                    .HasForeignKey("SpaceId", "CallSigningSecretId", "AudienceUserId")
+                    .HasPrincipalKey("SpaceId", "Id", "AudienceUserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .HasConstraintName("fk_bot_schedules_secrets_call_signing_secret");
             });
 
         modelBuilder.Entity("Drover.Domain.Bots.LookJob", b =>
@@ -4435,6 +4547,17 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
                     .HasConstraintName("fk_look_jobs_bots_space_id_bot_id");
+            });
+
+        modelBuilder.Entity("Drover.Domain.Bots.RoutineDelivery", b =>
+            {
+                b.HasOne("Drover.Domain.Bots.BotSchedule", null)
+                    .WithMany()
+                    .HasForeignKey("SpaceId", "ScheduleId")
+                    .HasPrincipalKey("SpaceId", "Id")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_routine_deliveries_bot_schedules_space_id_schedule_id");
             });
 
         modelBuilder.Entity("Drover.Domain.Extensions.ExtensionInstall", b =>

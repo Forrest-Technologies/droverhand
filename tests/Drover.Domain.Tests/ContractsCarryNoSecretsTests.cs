@@ -14,7 +14,7 @@ public sealed class ContractsCarryNoSecretsTests
 
     private static readonly string[] allowedWords = ["hasvalue", "requirescode", "usercode"];
 
-    private static readonly string[] inboundCredentialForms = ["SignInRequest", "SetupRequest", "RegisterRequest", "CreateModelConnectionRequest", "UpdateModelKeyRequest", "CreateToolConnectionRequest", "ConnectExtensionRequest", "ReplaceToolHeaderRequest", "ChangePasswordRequest", "ResetPasswordRequest", "PushDeviceRequest", "MovePushDeviceRequest", "FinishToolSignInRequest", "CreateSandboxSecretRequest", "RotateSandboxSecretRequest", "SetDecisionModelRequest", "ReplaceDecisionKeyRequest", "SetPhoneConnectionRequest", "ReplacePhoneKeyRequest", "CheckGitTokenRequest", "SecretInputRequest", "SetSimliKeyRequest", "SetTalkingAvatarKeyRequest"];
+    private static readonly string[] inboundCredentialForms = ["SignInRequest", "SetupRequest", "RegisterRequest", "CreateModelConnectionRequest", "UpdateModelKeyRequest", "CreateToolConnectionRequest", "ConnectExtensionRequest", "ReplaceToolHeaderRequest", "ChangePasswordRequest", "ResetPasswordRequest", "PushDeviceRequest", "MovePushDeviceRequest", "FinishToolSignInRequest", "CreateSandboxSecretRequest", "RotateSandboxSecretRequest", "SetDecisionModelRequest", "ReplaceDecisionKeyRequest", "SetPhoneConnectionRequest", "ReplacePhoneKeyRequest", "CheckGitTokenRequest", "SecretInputRequest", "SetSimliKeyRequest", "SetTalkingAvatarKeyRequest", "RoutineCallAuthRequest"];
 
     // A card's figure, row and answer values are the words shown on the card, not credentials. Their names are fixed
     // by the card contract; #880 refuses a field label that names a credential, and an answer is the person's message.
@@ -44,7 +44,7 @@ public sealed class ContractsCarryNoSecretsTests
     public void No_contract_type_has_a_property_that_can_carry_a_secret_value()
     {
         var offenders = ContractTypes()
-            .Where(type => !inboundCredentialForms.Contains(type.Name))
+            .Where(type => type != typeof(Drover.Contracts.Bots.BotScheduleBody) && !inboundCredentialForms.Contains(type.Name))
             .SelectMany(type => ReachableProperties(type).Select(property => $"{type.Name} reaches {property}"))
             .ToList();
 
@@ -99,6 +99,18 @@ public sealed class ContractsCarryNoSecretsTests
         inboundCredentialForms.Should().OnlyContain(name => name.EndsWith("Request", StringComparison.Ordinal));
         sample.ToString().Should().NotContain("a-password-value");
         setup.ToString().Should().NotContain("a-password-value").And.NotContain("CODE");
+    }
+
+    [Fact]
+    public void A_schedule_write_accepts_only_the_signing_secret_and_does_not_print_it()
+    {
+        var secret = Guid.NewGuid().ToString("N");
+        var auth = new Drover.Contracts.Bots.RoutineCallAuthRequest { Secret = secret };
+        var body = new Drover.Contracts.Bots.BotScheduleBody(null, null, null, null, true, "call", auth);
+        ReachableProperties(typeof(Drover.Contracts.Bots.BotScheduleBody)).Should().Equal("RoutineCallAuthRequest.Secret");
+        ReachableProperties(typeof(Drover.Contracts.Bots.BotScheduleResponse)).Should().BeEmpty();
+        auth.ToString().Should().NotContain(secret);
+        body.ToString().Should().NotContain(secret);
     }
 
     [Fact]

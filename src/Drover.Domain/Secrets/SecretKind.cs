@@ -15,4 +15,5 @@ public enum SecretKind
     PhoneCallerKey,
     SimliKey,
     TalkingAvatarKey,
+    RoutineCallSigning,
 }

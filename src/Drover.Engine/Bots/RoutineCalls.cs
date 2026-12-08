@@ -11,7 +11,7 @@ namespace Drover.Engine.Bots;
 /// routine off, the bot paused, the body past the limit or the call past the rate. How long it takes differs by path. The secret is hashed and compared in constant
 /// time on every path, against <see cref="UnmatchableHash"/> when there is nothing to compare it with.</item>
 /// <item>The body was read by the caller before this is called, so no tenant scope is held while it arrives.</item>
-/// <item>The secret is never logged, stored, or put in a run event. Only its hash is compared.</item>
+/// <item>Header secrets are compared by hash. Signing secrets are revealed from the vault solely for verification.</item>
 /// </list>
 /// </remarks>
 public sealed class RoutineCalls(RunScopes scopes, IOptions<DeploymentPolicyOptions> deployment, ILogger<RoutineCalls> logger)
@@ -41,8 +41,9 @@ public sealed class RoutineCalls(RunScopes scopes, IOptions<DeploymentPolicyOpti
 
     #region Public Methods
 
-    /// <summary>True when the call started the routine; false for every refusal.</summary>
-    public async Task<bool> Receive(string key, string? secret, CallBody body, CancellationToken cancellationToken)
+    /// <summary>True when a call was accepted, including verified repeats or filtered deliveries.</summary>
+    public async Task<bool> Receive(
+        string key, string? secret, CallBody body, CancellationToken cancellationToken, Func<string, string?>? header = null)
     {
         // A missing secret is hashed as empty text, which no made secret hashes to, so it is refused and counted like a wrong one.
         var presented = ScheduleService.HashCallSecret(secret ?? string.Empty);
@@ -68,7 +69,7 @@ public sealed class RoutineCalls(RunScopes scopes, IOptions<DeploymentPolicyOpti
         try
         {
             await scopes.For(found.SpaceId, found.OwnerUserId).InScope(async services =>
-                started = await services.GetRequiredService<ScheduleFiring>().ReceiveCall(found.ScheduleId, presented, body, cancellationToken));
+                started = await services.GetRequiredService<ScheduleFiring>().ReceiveCall(found.ScheduleId, presented, body, cancellationToken, header));
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {

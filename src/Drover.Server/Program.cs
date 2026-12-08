@@ -61,6 +61,7 @@ builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database")
 builder.Services.AddOpenApi();
 builder.Services.AddDroverData(connectionString);
 builder.Services.AddDroverEngine();
+builder.Services.Configure<RoutineDeliveryOptions>(builder.Configuration.GetSection("Drover:Routines"));
 builder.Services.AddDroverPolicy(builder.Configuration);
 builder.Services.AddDroverModels(builder.Configuration);
 builder.Services.AddDroverDecisionModels();
