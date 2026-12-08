@@ -17,6 +17,7 @@ RUN apt-get update \
         git \
         procps \
         python3 \
+        python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --home-dir /home/user --shell /bin/bash --uid 1000 user
 
