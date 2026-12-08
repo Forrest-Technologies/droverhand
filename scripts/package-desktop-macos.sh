@@ -87,7 +87,13 @@ EOF
 else
   # Apple silicon refuses an app whose signature is missing or no longer matches its files, and says it is
   # damaged. An ad-hoc signature fixes that. It is not an identity, so the first open still asks for approval.
-  codesign --force --deep --sign - "$app"
+  # Sign each file, then the app: --deep reads the folders inside Contents/MacOS as nested bundles and fails.
+  while IFS= read -r -d '' file; do
+    if [[ "$file" != "$app/Contents/MacOS/Drover.Native" ]] && file -b "$file" | grep -q 'Mach-O'; then
+      codesign --force --sign - "$file"
+    fi
+  done < <(find "$app/Contents/MacOS" -type f -print0)
+  codesign --force --sign - "$app"
   codesign --verify --deep --strict --verbose=2 "$app"
 fi
 
