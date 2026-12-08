@@ -338,7 +338,7 @@ jobs:
           hdiutil attach artifacts/package/*.dmg -readonly -nobrowse -mountpoint "$mount"
           trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
           test -L "$mount/Applications"
-          codesign --verify --deep --strict "$mount/Drover.app"
+          codesign --verify --deep --strict "$mount/DroverHand.app"
           cd artifacts/package
           for package in *.dmg; do
             shasum -a 256 "$package" > "$package.sha256"

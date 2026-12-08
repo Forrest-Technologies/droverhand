@@ -8,7 +8,7 @@ Download the x64 MSIX. Open the file and choose **Install**. Windows verifies a 
 
 ## macOS
 
-Download the DMG for the architecture named in its filename. Open it and drag Drover onto the Applications shortcut in the window, then open Drover from Applications. A production package is signed, notarized, and stapled. An unsigned package carries only an ad-hoc signature, so the first open is refused. Go to System Settings, Privacy & Security, and choose Open Anyway, or run `xattr -cr /Applications/Drover.app` once.
+Download the DMG for the architecture named in its filename. Open it and drag DroverHand onto the Applications shortcut in the window, then open DroverHand from Applications. A production package is signed, notarized, and stapled. An unsigned package carries only an ad-hoc signature, so the first open is refused. Go to System Settings, Privacy & Security, and choose Open Anyway, or run `xattr -cr /Applications/DroverHand.app` once.
 
 ## Linux
 

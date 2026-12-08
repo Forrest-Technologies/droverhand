@@ -35,7 +35,7 @@ esac
 
 temp=$(mktemp -d "${TMPDIR:-/tmp}/drover-macos-package.XXXXXX")
 trap 'rm -r "$temp"' EXIT
-app="$temp/Drover.app"
+app="$temp/DroverHand.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -R "$publish_dir"/. "$app/Contents/MacOS/"
 chmod 0755 "$app/Contents/MacOS/Drover.Native"
@@ -96,7 +96,7 @@ dmg="$output_dir/drover-macos-$architecture-$version-$status.dmg"
 # The disk image shows the app next to an Applications shortcut, so installing is a drag.
 stage="$temp/dmg"
 mkdir -p "$stage"
-cp -R "$app" "$stage/Drover.app"
+cp -R "$app" "$stage/DroverHand.app"
 ln -s /Applications "$stage/Applications"
 hdiutil create -quiet -volname DroverHand -srcfolder "$stage" -ov -format UDZO "$dmg"
 printf '%s\n' "$dmg"
