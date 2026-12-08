@@ -6,6 +6,8 @@
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
+# Packages come from the digest-pinned base's own release, so a version pin for each would only age.
+# hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bash \
@@ -18,7 +20,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --home-dir /home/user --shell /bin/bash --uid 1000 user
 
-USER user
+USER 1000:1000
 WORKDIR /home/user
 
 CMD ["sleep", "infinity"]

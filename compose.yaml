@@ -114,7 +114,10 @@ services:
       Files__Path: /var/lib/drover/files
       # The address people open Drover at. Tool server sign-ins need it. Empty is fine on this machine alone.
       DROVER_PUBLIC_URL: ${DROVER_PUBLIC_URL:-}
+      # Sandboxes on this machine's Docker engine, through the docker-proxy service below. Nothing to set.
+      Drover__Sandbox__Docker__Endpoint: tcp://docker-proxy:2375
       # Sandboxes at E2B (optional): put E2B_API_KEY=... in .env beside this file. Held in memory only.
+      # With a key, Drover uses E2B instead of Docker.
       Drover__Sandbox__E2B__ApiKey: ${E2B_API_KEY:-}
       # External memory (optional). Configure in .env or leave the provider empty.
       Drover__Memory__Provider: ${DROVER_MEMORY_PROVIDER:-}
@@ -134,6 +137,10 @@ services:
     depends_on:
       database-init:
         condition: service_completed_successfully
+      # So `up --wait` finishes, and so the first sandbox finds its image. The proxy is not waited for: Drover
+      # starts without Docker and its status page says when the engine does not answer.
+      sandbox-image:
+        condition: service_completed_successfully
     healthcheck:
       # The runtime image has no curl. This asks /health/ready over a plain socket with bash.
       test:
@@ -149,6 +156,43 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  # Runs once. Builds the image every Docker sandbox starts from (sandbox-images/base) and exits. The adapter never
+  # pulls an image, so this is what makes a first sandbox work with no step from you.
+  sandbox-image:
+    build:
+      context: sandbox-images/base
+    image: drover-sandbox:local
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    entrypoint: ["true"]
+
+  # The only way Drover reaches the Docker engine. It forwards the few calls the sandbox adapter makes, on
+  # containers and volumes named drover-<32 hex digits>, and answers 403 to everything else (images, networks,
+  # swarm, plugins, system). It refuses any bind mount. The socket is never mounted into drover or a sandbox.
+  # Only drover may connect, and no port is published. Runs as root with every capability dropped, because
+  # the host's socket belongs to root. The match covers the path, not the query string.
+  docker-proxy:
+    image: ghcr.io/wollomatic/socket-proxy:1.14.0@sha256:b9e5b7e320287ea329229c9cbe9c2f78492befe408c4510c6c76cd897696fa88
+    user: "0:0"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command:
+      - -loglevel=info
+      - -listenip=0.0.0.0
+      - -allowfrom=drover
+      - -allowbindmountfrom=/nonexistent
+      - -watchdoginterval=0
+      - -allowGET=(/v[0-9.]+)?/(_ping|version|images/.+/json|containers/json|containers/drover-[0-9a-f]{32}/json|volumes/drover-[0-9a-f]{32}|exec/[0-9a-f]{64}/json)
+      - -allowPOST=(/v[0-9.]+)?/(containers/create|containers/drover-[0-9a-f]{32}/(start|exec|stop)|exec/[0-9a-f]{64}/start|volumes/create)
+      - -allowDELETE=(/v[0-9.]+)?/(containers|volumes)/drover-[0-9a-f]{32}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 
   # Optional: a self-hosted notification server for phones, started with `docker compose --profile push up`.
   # Drover does not send to it yet; push arrives in Phase 1 (docs/architecture/13-deployment-and-push.md).
