@@ -53,8 +53,20 @@ public static class SandboxScenarios
 
     public const string ResolvesRelativePathsUnderHome = "resolves_relative_paths_under_home";
 
+    /// <summary>Listed only for an adapter that claims <see cref="SandboxCapabilities.CpuAtCreate"/>.</summary>
+    public const string CreatesWithTheAskedCpu = "creates_with_the_asked_cpu";
+
+    /// <summary>Listed only for an adapter that claims <see cref="SandboxCapabilities.MemoryAtCreate"/>.</summary>
+    public const string CreatesWithTheAskedMemory = "creates_with_the_asked_memory";
+
     /// <summary>Listed only for an adapter that claims <see cref="NetworkAccess.Allowlist"/>.</summary>
     public const string AllowsOnlyListedHosts = "allows_only_listed_hosts";
+
+    /// <summary>
+    /// A sandbox whose network is off, or limited to named hosts, reaches nothing over IPv6 either. Listed for every
+    /// adapter, and checks the limited setting too when the adapter claims it.
+    /// </summary>
+    public const string ClosesIpv6WithIpv4 = "closes_ipv6_with_ipv4";
 
     /// <summary>Listed only for an adapter that claims <see cref="NetworkAccess.Open"/>.</summary>
     public const string OpenDeniesPrivateRanges = "open_denies_private_ranges";

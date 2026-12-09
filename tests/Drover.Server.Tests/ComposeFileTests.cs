@@ -22,6 +22,9 @@ public sealed class ComposeFileTests
     /// <summary>The one service that holds the engine's socket, so the server and the sandboxes never do.</summary>
     private const string DockerProxy = "docker-proxy";
 
+    /// <summary>The service between the server and the proxy that reads the bodies of the calls that make things.</summary>
+    private const string DockerGate = "docker-gate";
+
     #endregion
 
     #region Public Methods
@@ -112,7 +115,49 @@ public sealed class ComposeFileTests
     {
         var required = main.ServiceNames.Where(name => ComposeFile.List(main.Service(name), "profiles").Count == 0);
 
-        required.Should().BeEquivalentTo(["init", "db", "database-init", "drover", "sandbox-image", DockerProxy]);
+        required.Should().BeEquivalentTo(["init", "db", "database-init", "drover", "sandbox-image", "sandbox-desktop-image", DockerProxy, DockerGate]);
+    }
+
+    [Fact]
+    public void The_desktop_image_is_a_closed_one_shot_the_server_waits_for()
+    {
+        var image = main.Service("sandbox-desktop-image");
+        var depends = ComposeFile.Map(ComposeFile.Map(main.Service("drover"), "depends_on"), "sandbox-desktop-image");
+
+        ComposeFile.Text(image, "network_mode").Should().Be("none");
+        ComposeFile.Text(image, "restart").Should().Be("no");
+        ComposeFile.Text(image, "image").Should().Be("drover-sandbox-desktop:local");
+        ComposeFile.Text(depends, "condition").Should().Be("service_completed_successfully");
+    }
+
+    [Fact]
+    public void The_server_reaches_docker_only_through_the_gate_and_the_gate_only_through_the_proxy()
+    {
+        var server = ComposeFile.Map(main.Service("drover"), "environment");
+        var gate = main.Service(DockerGate);
+        var proxyService = main.Service(DockerProxy);
+
+        ComposeFile.Text(server, "Drover__Sandbox__Docker__Endpoint").Should().Be("tcp://docker-gate:2375");
+        ComposeFile.Text(ComposeFile.Map(gate, "environment"), "DROVER_GATE_UPSTREAM").Should().Be("docker-proxy:2375");
+        ComposeFile.Text(ComposeFile.Map(gate, "environment"), "DROVER_GATE_ALLOW_FROM").Should().Be("drover");
+        ComposeFile.List(proxyService, "command").Should().Contain("-allowfrom=docker-gate");
+        ComposeFile.List(proxyService, "command").Should().NotContain("-allowfrom=drover");
+        ComposeFile.List(gate, "ports").Should().BeEmpty();
+        ComposeFile.List(gate, "volumes").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void The_proxy_lets_through_only_the_network_calls_for_sandbox_networks()
+    {
+        var command = ComposeFile.List(main.Service(DockerProxy), "command");
+        var post = command.Single(item => item.StartsWith("-allowPOST=", StringComparison.Ordinal));
+        var delete = command.Single(item => item.StartsWith("-allowDELETE=", StringComparison.Ordinal));
+        var get = command.Single(item => item.StartsWith("-allowGET=", StringComparison.Ordinal));
+
+        post.Should().Contain("networks/create").And.Contain("networks/drover-net-[0-9a-f]{32}/(connect|disconnect)").And.Contain("containers/drover-[0-9a-f]{32}/rename");
+        delete.Should().Contain("networks/drover-net-[0-9a-f]{32}");
+        get.Should().Contain("networks/drover-net-[0-9a-f]{32}");
+        new[] { post, delete, get }.Should().OnlyContain(item => !item.Contains("networks/.+", StringComparison.Ordinal) && !item.Contains("networks/.*", StringComparison.Ordinal));
     }
 
     [Fact]

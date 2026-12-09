@@ -17,6 +17,7 @@ public static class DeploymentPolicyExtensions
             .WithoutToolConnections()
             .WithBoundedSandboxes()
             .WithBoundedSandboxSecrets()
+            .WithBoundedBroker()
             .WithBoundedGitAccounts()
             .WithPersonalGitTokens()
             .WithBoundedBotsPerSpace()
@@ -95,6 +96,8 @@ public static class DeploymentPolicyExtensions
             MaxSandboxCommandSeconds = DeploymentPolicy.HostedMaxSandboxCommandSeconds,
             MaxSandboxFileBytes = DeploymentPolicy.HostedMaxSandboxFileBytes,
             MaxSandboxIdleMinutes = DeploymentPolicy.HostedMaxSandboxIdleMinutes,
+            MaxSandboxCpu = DeploymentPolicy.HostedMaxSandboxCpu,
+            MaxSandboxMemoryMb = DeploymentPolicy.HostedMaxSandboxMemoryMb,
             MaxSandboxRetentionDays = DeploymentPolicy.HostedMaxSandboxRetentionDays,
             AllowOpenSandboxNetwork = false,
             AllowDesktopSandboxes = false,
@@ -126,6 +129,13 @@ public static class DeploymentPolicyExtensions
 
     public static DeploymentPolicy WithBoundedSandboxSecrets(this DeploymentPolicy policy) =>
         policy with { MaxSandboxSecretsPerSpace = DeploymentPolicy.HostedMaxSandboxSecretsPerSpace };
+
+    public static DeploymentPolicy WithBoundedBroker(this DeploymentPolicy policy) =>
+        policy with
+        {
+            MaxBrokerConnectionsPerSandbox = DeploymentPolicy.HostedMaxBrokerConnectionsPerSandbox,
+            MaxBrokerMegabytesPerSandboxPerHour = DeploymentPolicy.HostedMaxBrokerMegabytesPerSandboxPerHour,
+        };
 
     public static DeploymentPolicy WithBoundedGitAccounts(this DeploymentPolicy policy) =>
         policy with { MaxGitAccountsPerSpace = DeploymentPolicy.HostedMaxGitAccountsPerSpace };

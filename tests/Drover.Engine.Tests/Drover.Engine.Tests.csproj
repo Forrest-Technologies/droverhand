@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\Drover.Adapters.Anthropic\Drover.Adapters.Anthropic.csproj" />
     <ProjectReference Include="..\..\src\Drover.Adapters.DataProtection\Drover.Adapters.DataProtection.csproj" />
     <!-- The explicit live test drives a real run against E2B. -->
+    <ProjectReference Include="..\..\src\Drover.Adapters.Docker\Drover.Adapters.Docker.csproj" />
     <ProjectReference Include="..\..\src\Drover.Adapters.E2B\Drover.Adapters.E2B.csproj" />
     <ProjectReference Include="..\..\src\Drover.Adapters.Honcho\Drover.Adapters.Honcho.csproj" />
     <ProjectReference Include="..\Drover.Adapters.Conformance\Drover.Adapters.Conformance.csproj" />

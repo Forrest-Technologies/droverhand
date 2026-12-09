@@ -9,11 +9,7 @@ internal static partial class NetworkRules
     #region Private Fields
 
     /// <summary>The SDK's <c>ALL_TRAFFIC</c>. Denying it is what <c>allow_internet_access: false</c> means.</summary>
-    public const string AllTraffic = "0.0.0.0/0";
-
-    /// <summary>Private, carrier-grade NAT, and link-local (cloud metadata) ranges, closed even when the network is open.</summary>
-    public static readonly IReadOnlyList<string> PrivateRanges =
-        ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"];
+    private const string AllTraffic = SandboxNetworkRanges.AllIPv4;
 
     #endregion
 
@@ -32,7 +28,7 @@ internal static partial class NetworkRules
         {
             NetworkAccess.Off => new(null, [AllTraffic], null),
             NetworkAccess.Allowlist => new(AllowedDomains(policy.AllowedHosts), [AllTraffic], null),
-            NetworkAccess.Open => new(null, PrivateRanges, null),
+            NetworkAccess.Open => new(null, [.. SandboxNetworkRanges.PrivateIPv4], null),
             _ => throw new SandboxProviderException(SandboxFailure.Rejected, "The sandbox network setting is not one DroverHand knows."),
         };
 

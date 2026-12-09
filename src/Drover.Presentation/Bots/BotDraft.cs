@@ -102,6 +102,13 @@ public sealed class BotDraft
     /// <summary>The model that reads the screen for the bot, or null for the bot's own model.</summary>
     public ScreenReaderBody? ScreenReader { get; set; }
 
+    /// <summary>The sandbox size (<c>small</c>, <c>standard</c>, <c>large</c>, <c>custom</c>), or null for the image's own. Kept as read until the size control lands.</summary>
+    public string? SandboxSize { get; set; }
+
+    public int? SandboxCpu { get; set; }
+
+    public int? SandboxMemoryMb { get; set; }
+
     public IReadOnlyList<Guid> SandboxSharedWith { get; set; } = [];
 
     public string MaxChildren { get; set; } = string.Empty;
@@ -180,6 +187,9 @@ public sealed class BotDraft
         IdleTimeoutMinutes = Text(bot.SandboxSettings.IdleTimeoutMinutes),
         Desktop = bot.SandboxSettings.Desktop,
         ScreenReader = bot.SandboxSettings.ScreenReader,
+        SandboxSize = bot.SandboxSettings.Size,
+        SandboxCpu = bot.SandboxSettings.Cpu,
+        SandboxMemoryMb = bot.SandboxSettings.MemoryMb,
         SandboxSharedWith = bot.SandboxSharedWith,
         MaxChildren = Text(bot.BuildLimits.MaxChildren),
         MaxDepthBelow = Text(bot.BuildLimits.MaxDepthBelow),
@@ -279,7 +289,7 @@ public sealed class BotDraft
                 MaxNotesCharacters,
                 CompactByTokens ? null : ReadWhole(CompactAtPercent)),
             SandboxPolicy,
-            new SandboxSettingsBody(Network, Hosts, ReadWhole(IdleTimeoutMinutes), Desktop, ScreenReader),
+            new SandboxSettingsBody(Network, Hosts, ReadWhole(IdleTimeoutMinutes), Desktop, ScreenReader, SandboxSize, SandboxCpu, SandboxMemoryMb),
             [.. SandboxSharedWith.Order()],
             new BuildLimitsBody(ReadWhole(MaxChildren), ReadWhole(MaxDepthBelow)),
             new RunLimitsBody(

@@ -136,6 +136,70 @@ internal sealed class EngineClient(IHttpClientFactory httpClients, string client
         }
     }
 
+    /// <summary>Renames the container, which keeps its volume and its place on any network.</summary>
+    public async Task RenameContainer(string name, string newName, CancellationToken cancellationToken) =>
+        (await Send(HttpMethod.Post, $"/containers/{Escape(name)}/rename?name={Uri.EscapeDataString(newName)}", null, cancellationToken)).EnsureSuccess();
+
+    public async Task<NetworkReply?> InspectNetwork(string name, CancellationToken cancellationToken)
+    {
+        var answer = await Send(HttpMethod.Get, $"/networks/{Escape(name)}", null, cancellationToken);
+
+        return answer.Status == 404 ? null : answer.Read<NetworkReply>();
+    }
+
+    /// <summary>The networks the adapter made, by their label.</summary>
+    public async Task<IReadOnlyList<NetworkReply>> ListManagedNetworks(CancellationToken cancellationToken)
+    {
+        var filters = JsonSerializer.Serialize(new Dictionary<string, string[]> { ["label"] = [$"{SandboxLabels.Managed}=true"] });
+        var answer = await Send(HttpMethod.Get, $"/networks?filters={Uri.EscapeDataString(filters)}", null, cancellationToken);
+
+        return answer.Read<List<NetworkReply>>();
+    }
+
+    /// <summary>Makes the network. A 409 (the name is taken) returns false.</summary>
+    public async Task<bool> CreateNetwork(CreateNetworkRequest request, CancellationToken cancellationToken)
+    {
+        var answer = await Send(HttpMethod.Post, "/networks/create", request, cancellationToken);
+
+        if (answer.Status == 409)
+        {
+            return false;
+        }
+
+        answer.EnsureSuccess();
+
+        return true;
+    }
+
+    public async Task ConnectNetwork(string network, ConnectNetworkRequest request, CancellationToken cancellationToken) =>
+        (await Send(HttpMethod.Post, $"/networks/{Escape(network)}/connect", request, cancellationToken)).EnsureSuccess();
+
+    /// <summary>Disconnects a container, forced. One that is not connected, or a network that is gone, is as good.</summary>
+    public async Task DisconnectNetwork(string network, string container, CancellationToken cancellationToken)
+    {
+        var answer = await Send(
+            HttpMethod.Post,
+            $"/networks/{Escape(network)}/disconnect",
+            new DisconnectNetworkRequest(container, Force: true),
+            cancellationToken);
+
+        if (answer.Status is not (404 or 400 or 403))
+        {
+            answer.EnsureSuccess();
+        }
+    }
+
+    /// <summary>Removes the network. One already gone is as good.</summary>
+    public async Task RemoveNetwork(string name, CancellationToken cancellationToken)
+    {
+        var answer = await Send(HttpMethod.Delete, $"/networks/{Escape(name)}", null, cancellationToken);
+
+        if (answer.Status != 404)
+        {
+            answer.EnsureSuccess();
+        }
+    }
+
     public async Task<string> CreateExec(string container, ExecCreateRequest request, CancellationToken cancellationToken)
     {
         var answer = await Send(HttpMethod.Post, $"/containers/{Escape(container)}/exec", request, cancellationToken);

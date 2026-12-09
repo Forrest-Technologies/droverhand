@@ -34,7 +34,7 @@ internal sealed record DockerEndpoint(Uri BaseAddress, string? SocketPath)
     #region Private Methods
 
     private static InvalidOperationException Invalid() =>
-        new("The Docker endpoint must look like tcp://docker-proxy:2375 or unix:///var/run/docker.sock.");
+        new("The Docker endpoint must look like tcp://docker-gate:2375 or unix:///var/run/docker.sock.");
 
     #endregion
 }

@@ -1424,6 +1424,13 @@ public sealed class BotService(
             return providerProblem;
         }
 
+        // The size is a larger or smaller machine for the operator to pay for, so the same ceilings bind a custom one.
+        if (SandboxSizePolicy.FindProblem(
+                settings, sandboxProvider.Capabilities, policies.Deployment.MaxSandboxCpu, policies.Deployment.MaxSandboxMemoryMb) is { } sizeProblem)
+        {
+            return sizeProblem;
+        }
+
         if (settings.AllowedHosts.Count > MaxAllowedHosts)
         {
             return $"A sandbox may reach at most {MaxAllowedHosts} named hosts.";

@@ -87,6 +87,7 @@ global using Drover.Domain.Threads;
 global using Drover.Domain.Tools;
 global using Drover.Domain.Voice;
 global using Drover.Domain.Web;
+global using Drover.EngineGate;
 global using Drover.Tests.Common;
 global using Microsoft.Agents.AI;
 global using Microsoft.Agents.AI.Workflows;

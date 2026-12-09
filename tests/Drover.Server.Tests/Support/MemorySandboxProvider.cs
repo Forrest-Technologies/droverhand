@@ -20,7 +20,7 @@ public sealed class MemorySandboxProvider : ISandboxProvider
     /// <summary>What the provider says it can do. Everything, unless a test narrows it.</summary>
     public SandboxCapabilities Capabilities { get; set; } = Everything;
 
-    /// <summary>A screen, every network setting, programs kept over a pause, and a hard boundary.</summary>
+    /// <summary>A screen, every network setting, programs kept over a pause, a hard boundary, and a size set at creation.</summary>
     public static SandboxCapabilities Everything { get; } = new()
     {
         Desktop = true,
@@ -28,6 +28,8 @@ public sealed class MemorySandboxProvider : ISandboxProvider
         PauseKeepsProcesses = true,
         PausesOnItsOwn = true,
         HardBoundary = true,
+        CpuAtCreate = true,
+        MemoryAtCreate = true,
     };
 
     public ConcurrentQueue<CommandRequest> Commands { get; } = new();

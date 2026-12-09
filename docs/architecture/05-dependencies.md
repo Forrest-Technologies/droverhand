@@ -116,7 +116,7 @@ No library is used for E2B or for Apple's push service. Neither has an official 
 
 `Drover.Adapters.Docker` adds one package, `Microsoft.Extensions.Http`, which is already in the shared framework's reach and carries the client factory. It talks to the Docker Engine API with `System.Net.Http` and `System.Text.Json`, and opens the one hijacked connection per command itself, because `HttpClient` cannot half-close a stream. No Docker client library is used: the adapter calls about fifteen endpoints, and a library would bring the whole engine surface (and its dependency graph) into the one project that must never reach most of it.
 
-The `docker-proxy` service in `compose.yaml` runs a container image, not a library:
+The `docker-gate` service in `compose.yaml` is built from `src/Drover.EngineGate`, which references no package and no project: the shared framework only. The `docker-proxy` service in `compose.yaml` runs a container image, not a library:
 
 | Image | License | Standing | Use | Pinned |
 | --- | --- | --- | --- | --- |

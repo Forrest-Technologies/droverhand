@@ -24,8 +24,27 @@ public sealed record SandboxSpec
     /// </summary>
     public bool Desktop { get; init; }
 
+    /// <summary>
+    /// Whole cores the sandbox is made with, or null for the image's own size. Set only where
+    /// <see cref="SandboxCapabilities.CpuAtCreate"/> is true; a provider that cannot set it throws NotSupported.
+    /// </summary>
+    public int? Cpu { get; init; }
+
+    /// <summary>
+    /// Memory in MB the sandbox is made with, or null for the image's own size. Set only where
+    /// <see cref="SandboxCapabilities.MemoryAtCreate"/> is true; a provider that cannot set it throws NotSupported.
+    /// </summary>
+    public int? MemoryMb { get; init; }
+
     /// <summary>How long the sandbox runs without a keep-alive before the provider pauses it.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// The credential the sandbox presents to Drover's egress proxy, set only for a provider that locks egress
+    /// (<see cref="SandboxCapabilities.CanLockEgress"/>) and a network that is not off. A secret: never logged, and
+    /// never in a label or a response.
+    /// </summary>
+    public string? EgressToken { get; init; }
 
     public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
 

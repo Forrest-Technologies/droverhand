@@ -21,6 +21,7 @@
     <Project Path="src/Drover.Contracts/Drover.Contracts.csproj" />
     <Project Path="src/Drover.Data/Drover.Data.csproj" />
     <Project Path="src/Drover.Domain/Drover.Domain.csproj" />
+    <Project Path="src/Drover.EngineGate/Drover.EngineGate.csproj" />
     <Project Path="src/Drover.Engine/Drover.Engine.csproj" />
     <Project Path="src/Drover.Presentation/Drover.Presentation.csproj" />
     <Project Path="src/Drover.Server/Drover.Server.csproj" />

@@ -23,6 +23,8 @@ internal static class DockerRig
 
     public const string Image = "drover-sandbox:local";
 
+    public const string DesktopImage = "drover-sandbox-desktop:local";
+
     public static readonly Guid SpaceId = E2BRig.SpaceId;
 
     public static readonly Guid SharingGroupId = E2BRig.SharingGroupId;
@@ -44,6 +46,19 @@ internal static class DockerRig
             Network = new NetworkPolicy(NetworkAccess.Off, []),
             IdleTimeout = TimeSpan.FromMinutes(2),
         };
+
+    /// <summary>A spec with a screen, set up the way the engine asks for one (the display in the environment), or null when no desktop is claimed.</summary>
+    public static SandboxSpec? DesktopSpec(ISandboxProvider provider, SandboxSpec? spec = null) =>
+        provider.Capabilities.Desktop
+            ? (spec ?? Spec()) with { Desktop = true, Environment = new Dictionary<string, string> { ["DISPLAY"] = ":0" } }
+            : null;
+
+    /// <summary>
+    /// What a conformance scenario needs of the options. The refusal scenario runs without a desktop image, to have a
+    /// screen the adapter does not claim; its recorded answers were captured that way.
+    /// </summary>
+    public static Action<DockerOptions>? ForScenario(string scenario) =>
+        scenario == SandboxScenarios.RefusesWhatItDoesNotClaim ? options => options.DesktopImage = string.Empty : null;
 
     public static DockerRigged Start(
         string fixtureName,
@@ -67,7 +82,7 @@ internal static class DockerRig
         var provider = Provider(new EngineClients(new FixtureHttpClientFactory(handler)), connector, configure, time, logger);
 
         return new DockerRigged(
-            new SandboxUnderTest(provider, Spec(), null, WorkFolder, handler.Calls, E2BRig.NoWait),
+            new SandboxUnderTest(provider, Spec(), DesktopSpec(provider), WorkFolder, handler.Calls, E2BRig.NoWait),
             handler,
             connector);
     }
@@ -80,7 +95,7 @@ internal static class DockerRig
         ILogger<DockerSandboxProvider>? logger = null,
         Func<string>? newToken = null)
     {
-        var options = new DockerOptions { Endpoint = Endpoint, Image = Image };
+        var options = new DockerOptions { Endpoint = Endpoint, Image = Image, DesktopImage = DesktopImage };
         configure?.Invoke(options);
 
         return new(

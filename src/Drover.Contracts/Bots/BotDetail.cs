@@ -109,14 +109,19 @@ public sealed record MemorySettingsBody(
 
 /// <summary>
 /// What a bot's sandbox may reach, how long it keeps running after its last use, whether it has a screen, and which
-/// model reads that screen for the bot (null: the bot's own model).
+/// model reads that screen for the bot (null: the bot's own model). <see cref="Size"/> is <c>small</c>, <c>standard</c>,
+/// <c>large</c> or <c>custom</c>; null is the image's own size. <see cref="Cpu"/> and <see cref="MemoryMb"/> are read only
+/// for <c>custom</c>. A new size applies when the sandbox is next made.
 /// </summary>
 public sealed record SandboxSettingsBody(
     string Network,
     IReadOnlyList<string> AllowedHosts,
     int? IdleTimeoutMinutes,
     bool Desktop = false,
-    ScreenReaderBody? ScreenReader = null);
+    ScreenReaderBody? ScreenReader = null,
+    string? Size = null,
+    int? Cpu = null,
+    int? MemoryMb = null);
 
 /// <summary>A model of the space, by connection and name, that reads the sandbox's screen for the bot.</summary>
 public sealed record ScreenReaderBody(Guid ModelConnectionId, string Model);
@@ -152,7 +157,10 @@ public sealed record BotRunLimitOptions(int? MaxSteps, int MaxTokens, int MaxDel
 /// screen (AllowDesktopSandboxes, and a provider that has one). <see cref="Networks"/> holds the network settings that
 /// may be chosen, of <c>off</c>, <c>allowlist</c> and <c>open</c> in that order, already narrowed by the rule and the
 /// provider; null from an older server. <see cref="PauseKeepsProcesses"/> is whether programs running in a sandbox
-/// are still running after a pause; when false only its files are kept. Never which provider, and never its key.
+/// are still running after a pause; when false only its files are kept. <see cref="Sizes"/> holds the named sizes the
+/// server offers, already narrowed by the provider and by <see cref="MaxCpu"/> and <see cref="MaxMemoryMb"/> (null for
+/// no limit); empty when the provider can set neither cores nor memory, and null from an older server.
+/// <see cref="CustomSize"/> is whether a custom size can be typed. Never which provider, and never its key.
 /// </summary>
 public sealed record BotSandboxOptions(
     bool Available,
@@ -160,4 +168,14 @@ public sealed record BotSandboxOptions(
     int MaxIdleMinutes,
     bool Desktop,
     IReadOnlyList<string>? Networks = null,
-    bool PauseKeepsProcesses = true);
+    bool PauseKeepsProcesses = true,
+    IReadOnlyList<SandboxSizeOption>? Sizes = null,
+    int? MaxCpu = null,
+    int? MaxMemoryMb = null,
+    bool CustomSize = false);
+
+/// <summary>
+/// One sandbox size a person may choose. <see cref="MemoryMb"/> is null where the provider cannot set memory, and the
+/// <see cref="Label"/> then names the cores only: "Small (1 core)".
+/// </summary>
+public sealed record SandboxSizeOption(string Name, string Label, int Cpu, int? MemoryMb);

@@ -33,11 +33,29 @@ public abstract class SandboxProviderConformance
     /// <summary>The address cloud machines answer metadata on. Every open network denies it.</summary>
     public const string PrivateAddressCommand = "curl -sS -m 5 -o /dev/null http://169.254.169.254/";
 
+    /// <summary>A public IPv6 address, as a literal so no lookup is involved.</summary>
+    public const string ReachIpv6Command = "curl -6 -sS -m 5 -o /dev/null https://[2606:4700:4700::1111]/";
+
     /// <summary>A public host that is not <c>example.com</c>, for the allowlist scenario.</summary>
     public const string ReachUnlistedCommand = "curl -sS -m 5 -o /dev/null https://example.org";
 
+    /// <summary>
+    /// Prints how many cores the sandbox can use: what <c>nproc</c> says, lowered to the processor-time quota where the
+    /// sandbox is a container that shares the host's cores (<c>nproc</c> counts those, not the quota).
+    /// </summary>
+    public const string CoresCommand =
+        "n=$(nproc); if [ -r /sys/fs/cgroup/cpu.max ]; then read q p < /sys/fs/cgroup/cpu.max; " +
+        "if [ \"$q\" != max ] && [ \"${p:-0}\" -gt 0 ]; then c=$(( (q + p - 1) / p )); [ \"$c\" -lt \"$n\" ] && n=$c; fi; fi; echo $n";
+
+    /// <summary>Prints the memory the sandbox may use in bytes: the memory limit when there is one, else what the kernel reports.</summary>
+    public const string MemoryBytesCommand =
+        "m=max; [ -r /sys/fs/cgroup/memory.max ] && m=$(cat /sys/fs/cgroup/memory.max); " +
+        "if [ \"$m\" = max ]; then m=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) * 1024 )); fi; echo $m";
+
     /// <summary>Every program the desktop scripts call. <c>command -v</c> fails when any one is missing.</summary>
     public const string DesktopToolsCommand = "command -v Xvfb startxfce4 xdotool scrot xdpyinfo setsid pgrep";
+
+    private const long Megabyte = 1024 * 1024;
 
     /// <summary>Every scenario, in the order they run. Declared before <see cref="Scenarios"/>, which copies it.</summary>
     private static readonly string[] all =
@@ -68,7 +86,10 @@ public abstract class SandboxProviderConformance
         SandboxScenarios.ResolvesRelativePathsUnderHome,
         SandboxScenarios.AllowsOnlyListedHosts,
         SandboxScenarios.OpenDeniesPrivateRanges,
+        SandboxScenarios.ClosesIpv6WithIpv4,
         SandboxScenarios.HasTheDesktopTools,
+        SandboxScenarios.CreatesWithTheAskedCpu,
+        SandboxScenarios.CreatesWithTheAskedMemory,
     ];
 
     #endregion
@@ -104,6 +125,8 @@ public abstract class SandboxProviderConformance
             SandboxScenarios.AllowsOnlyListedHosts => capabilities.Networks.Contains(NetworkAccess.Allowlist),
             SandboxScenarios.OpenDeniesPrivateRanges => capabilities.Networks.Contains(NetworkAccess.Open),
             SandboxScenarios.HasTheDesktopTools => capabilities.Desktop,
+            SandboxScenarios.CreatesWithTheAskedCpu => capabilities.CpuAtCreate,
+            SandboxScenarios.CreatesWithTheAskedMemory => capabilities.MemoryAtCreate,
             SandboxScenarios.KeepsAlive => capabilities.PausesOnItsOwn,
             SandboxScenarios.PausesAtTheIdleTime => capabilities.PausesOnItsOwn,
             _ => true,
@@ -151,7 +174,10 @@ public abstract class SandboxProviderConformance
             SandboxScenarios.ResolvesRelativePathsUnderHome => ResolvesRelativePathsUnderHome(subject),
             SandboxScenarios.AllowsOnlyListedHosts => AllowsOnlyListedHosts(subject),
             SandboxScenarios.OpenDeniesPrivateRanges => OpenDeniesPrivateRanges(subject),
+            SandboxScenarios.ClosesIpv6WithIpv4 => ClosesIpv6WithIpv4(subject),
             SandboxScenarios.HasTheDesktopTools => HasTheDesktopTools(subject),
+            SandboxScenarios.CreatesWithTheAskedCpu => CreatesWithTheAskedCpu(subject),
+            SandboxScenarios.CreatesWithTheAskedMemory => CreatesWithTheAskedMemory(subject),
             _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "No such sandbox scenario."),
         };
     }
@@ -519,6 +545,28 @@ public abstract class SandboxProviderConformance
         inside[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().NotBe(0).And.NotBe(127);
     }
 
+    /// <summary>
+    /// A literal IPv6 address, so no name lookup is involved. The refusal, the timeout and "no route" are all the pass.
+    /// </summary>
+    private static async Task ClosesIpv6WithIpv4(SandboxUnderTest subject)
+    {
+        var handle = await Create(subject);
+        var capabilities = subject.Provider.Capabilities;
+
+        await subject.Provider.SetNetworkPolicy(handle, new NetworkPolicy(NetworkAccess.Off, []), Cancellation);
+        var closed = await RunToEnd(subject, handle, Reach(ReachIpv6Command));
+
+        closed[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().NotBe(0).And.NotBe(127, "a closed network reaches nothing over IPv6");
+
+        if (capabilities.Networks.Contains(NetworkAccess.Allowlist))
+        {
+            await subject.Provider.SetNetworkPolicy(handle, new NetworkPolicy(NetworkAccess.Allowlist, ["example.com"]), Cancellation);
+            var limited = await RunToEnd(subject, handle, Reach(ReachIpv6Command));
+
+            limited[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().NotBe(0).And.NotBe(127, "a limited network reaches nothing over IPv6");
+        }
+    }
+
     private static CommandRequest Reach(string command) =>
         CommandRequest.Shell(command) with { Timeout = TimeSpan.FromSeconds(30) };
 
@@ -539,6 +587,31 @@ public abstract class SandboxProviderConformance
         tools[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().Be(0, "every program the desktop scripts call is installed");
         display[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().Be(0);
         Text(display.OfType<CommandStdout>().Select(output => output.Data)).Should().Be($"{desktop.Environment["DISPLAY"]}\n");
+    }
+
+    #endregion
+
+    #region Size
+
+    private static async Task CreatesWithTheAskedCpu(SandboxUnderTest subject)
+    {
+        var handle = await subject.Provider.Create(subject.Spec with { Cpu = 1 }, Cancellation);
+
+        var cores = await RunToEnd(subject, handle, CommandRequest.Shell(CoresCommand));
+
+        cores[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().Be(0);
+        Text(cores.OfType<CommandStdout>().Select(output => output.Data)).Should().Be("1\n", "the sandbox was asked for one core");
+    }
+
+    private static async Task CreatesWithTheAskedMemory(SandboxUnderTest subject)
+    {
+        var handle = await subject.Provider.Create(subject.Spec with { MemoryMb = 1024 }, Cancellation);
+
+        var memory = await RunToEnd(subject, handle, CommandRequest.Shell(MemoryBytesCommand));
+
+        memory[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().Be(0);
+        var bytes = long.Parse(Text(memory.OfType<CommandStdout>().Select(output => output.Data)).Trim(), CultureInfo.InvariantCulture);
+        bytes.Should().BeInRange(1024 * Megabyte * 95 / 100, 1024 * Megabyte * 105 / 100, "the sandbox was asked for 1 GB, within 5 percent");
     }
 
     #endregion
@@ -581,6 +654,16 @@ public abstract class SandboxProviderConformance
             subject.Calls().Skip(callsBefore).Should().BeEmpty("a sandbox with a screen the provider cannot make is not asked for");
         }
 
+        if (!claimed.CpuAtCreate)
+        {
+            await RefuseASize(subject, subject.Spec with { Cpu = 1 }, "cores");
+        }
+
+        if (!claimed.MemoryAtCreate)
+        {
+            await RefuseASize(subject, subject.Spec with { MemoryMb = 1024 }, "memory");
+        }
+
         List<NetworkAccess> unclaimed = [.. Enum.GetValues<NetworkAccess>().Where(access => !claimed.Networks.Contains(access))];
 
         if (unclaimed.Count == 0)
@@ -602,6 +685,15 @@ public abstract class SandboxProviderConformance
                 call => !call.Changes,
                 "a network setting the provider cannot enforce is refused before anything changes");
         }
+    }
+
+    private static async Task RefuseASize(SandboxUnderTest subject, SandboxSpec spec, string what)
+    {
+        var callsBefore = subject.Calls().Count;
+        var create = () => subject.Provider.Create(spec, Cancellation);
+
+        (await create.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.NotSupported);
+        subject.Calls().Skip(callsBefore).Should().BeEmpty($"a sandbox with {what} the provider cannot set is not asked for");
     }
 
     #endregion

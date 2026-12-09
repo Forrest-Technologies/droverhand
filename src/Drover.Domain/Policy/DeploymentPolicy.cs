@@ -49,6 +49,16 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxSandboxIdleMinutes = 15;
 
+    /// <summary>No limit on the cores of a bot's sandbox on a self-hosted server; the hosted preset allows two.</summary>
+    public const int SelfHostedMaxSandboxCpu = int.MaxValue;
+
+    public const int HostedMaxSandboxCpu = 2;
+
+    /// <summary>No limit on the memory of a bot's sandbox on a self-hosted server; the hosted preset allows 2 GB.</summary>
+    public const int SelfHostedMaxSandboxMemoryMb = int.MaxValue;
+
+    public const int HostedMaxSandboxMemoryMb = 2048;
+
     /// <summary>
     /// No limit on how long a retired sandbox may be kept on a self-hosted server; the hosted preset keeps it short.
     /// </summary>
@@ -113,6 +123,14 @@ public sealed record DeploymentPolicy
     public const int SelfHostedMaxSandboxSecretsPerSpace = 100;
 
     public const int HostedMaxSandboxSecretsPerSpace = 50;
+
+    public const int SelfHostedMaxBrokerConnectionsPerSandbox = 64;
+
+    public const int HostedMaxBrokerConnectionsPerSandbox = 64;
+
+    public const int SelfHostedMaxBrokerMegabytesPerSandboxPerHour = 2048;
+
+    public const int HostedMaxBrokerMegabytesPerSandboxPerHour = 500;
 
     public const int SelfHostedMaxGitAccountsPerSpace = 50;
 
@@ -345,6 +363,16 @@ public sealed record DeploymentPolicy
     public int MaxSandboxIdleMinutes { get; init; } = SelfHostedMaxSandboxIdleMinutes;
 
     /// <summary>
+    /// The most cores a bot's sandbox may have. A size above it is not offered and cannot be saved, and a custom size above
+    /// it is refused. A larger machine is what the operator pays for, so the hosted preset allows two. On a self-hosted
+    /// server it is <see cref="int.MaxValue"/>, no limit, until the operator sets a number.
+    /// </summary>
+    public int MaxSandboxCpu { get; init; } = SelfHostedMaxSandboxCpu;
+
+    /// <summary>The most memory in MB a bot's sandbox may have, on the same terms as <see cref="MaxSandboxCpu"/>.</summary>
+    public int MaxSandboxMemoryMb { get; init; } = SelfHostedMaxSandboxMemoryMb;
+
+    /// <summary>
     /// The most days a retired sandbox is kept before the sweep destroys it. Counted from the day the sandbox was
     /// retired; the default a retired sandbox is kept is seven days, and never more than this. On a self-hosted
     /// server there is no cap; on the hosted service a sandbox is never kept longer than fourteen days.
@@ -455,6 +483,18 @@ public sealed record DeploymentPolicy
     public int MaxCallDeliveriesPerRoutinePerDay { get; init; } = SelfHostedMaxCallDeliveriesPerRoutinePerDay;
 
     public int RoutineDeliveryLogDays { get; init; } = DefaultRoutineDeliveryLogDays;
+
+    /// <summary>
+    /// The most connections one sandbox may hold open through the egress proxy at once. A connection past it is refused
+    /// with a status and a log line. <c>2147483647</c> is no limit.
+    /// </summary>
+    public int MaxBrokerConnectionsPerSandbox { get; init; } = SelfHostedMaxBrokerConnectionsPerSandbox;
+
+    /// <summary>
+    /// The most megabytes, both directions together, one sandbox may move through the egress proxy in an hour. A
+    /// connection past it is refused with a status and a log line. <c>2147483647</c> is no limit.
+    /// </summary>
+    public int MaxBrokerMegabytesPerSandboxPerHour { get; init; } = SelfHostedMaxBrokerMegabytesPerSandboxPerHour;
 
     /// <summary>The most sandbox secrets a space may hold. Each is a credential the operator's server keeps and hands out.</summary>
     public int MaxSandboxSecretsPerSpace { get; init; } = SelfHostedMaxSandboxSecretsPerSpace;
@@ -862,6 +902,16 @@ public sealed record DeploymentPolicy
             HostedMaxSandboxIdleMinutes,
             Enforcement.Now("SandboxBroker, on every use of a sandbox, and BotService, when a bot is saved")),
         PolicyRule.Limit(
+            nameof(MaxSandboxCpu),
+            policy => policy.MaxSandboxCpu,
+            HostedMaxSandboxCpu,
+            Enforcement.Now("SandboxBroker, when a sandbox is made, and BotService, when a bot is saved; the bot editor's sandbox options")),
+        PolicyRule.Limit(
+            nameof(MaxSandboxMemoryMb),
+            policy => policy.MaxSandboxMemoryMb,
+            HostedMaxSandboxMemoryMb,
+            Enforcement.Now("SandboxBroker, when a sandbox is made, and BotService, when a bot is saved; the bot editor's sandbox options")),
+        PolicyRule.Limit(
             nameof(MaxSandboxRetentionDays),
             policy => policy.MaxSandboxRetentionDays,
             HostedMaxSandboxRetentionDays,
@@ -957,6 +1007,16 @@ public sealed record DeploymentPolicy
             policy => policy.MaxSandboxSecretsPerSpace,
             HostedMaxSandboxSecretsPerSpace,
             Enforcement.Now("SandboxSecretService, when a secret is added")),
+        PolicyRule.Limit(
+            nameof(MaxBrokerConnectionsPerSandbox),
+            policy => policy.MaxBrokerConnectionsPerSandbox,
+            HostedMaxBrokerConnectionsPerSandbox,
+            Enforcement.Now("CredentialBrokerListener, when a sandbox opens a connection")),
+        PolicyRule.Limit(
+            nameof(MaxBrokerMegabytesPerSandboxPerHour),
+            policy => policy.MaxBrokerMegabytesPerSandboxPerHour,
+            HostedMaxBrokerMegabytesPerSandboxPerHour,
+            Enforcement.Now("CredentialBrokerListener, when a sandbox opens a connection and while a connection moves bytes")),
         PolicyRule.Limit(
             nameof(MaxGitAccountsPerSpace),
             policy => policy.MaxGitAccountsPerSpace,

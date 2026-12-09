@@ -31,6 +31,7 @@ public sealed class SolutionLayoutTests
         ["Drover.Adapters.GitHub"] = ["Drover.Domain"],
         ["Drover.Adapters.SystemOne"] = ["Drover.Domain"],
         ["Drover.Adapters.LiveAvatars"] = ["Drover.Domain"],
+        ["Drover.EngineGate"] = [],
         ["Drover.Client"] = ["Drover.Contracts"],
         ["Drover.Presentation"] = ["Drover.Client", "Drover.Contracts"],
         ["Drover.Native"] = ["Drover.Presentation", "Drover.Client", "Drover.Contracts"],

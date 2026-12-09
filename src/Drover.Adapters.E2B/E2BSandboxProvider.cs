@@ -50,6 +50,8 @@ public sealed partial class E2BSandboxProvider(
         PauseKeepsProcesses = true,
         PausesOnItsOwn = true,
         HardBoundary = HardBoundary,
+        CpuAtCreate = true,
+        MemoryAtCreate = false,
     };
 
     #endregion
@@ -71,6 +73,14 @@ public sealed partial class E2BSandboxProvider(
             throw NoDesktop();
         }
 
+        // Memory is fixed when a template is built, and creation has no field for it.
+        if (spec.MemoryMb is not null)
+        {
+            throw new SandboxProviderException(
+                SandboxFailure.NotSupported,
+                "E2B sets a sandbox's memory in the template, not when the sandbox is made, so a memory size cannot be asked for.");
+        }
+
         var template = spec.Image ?? (spec.Desktop ? options.Value.DesktopTemplate : options.Value.Template);
         var request = new NewSandboxRequest(
             template,
@@ -79,7 +89,8 @@ public sealed partial class E2BSandboxProvider(
             AutoPauseMemory: true,
             Metadata(spec.SpaceId, spec.SharingGroupId),
             spec.Environment.Count > 0 ? spec.Environment : null,
-            NetworkRules.ForCreate(spec.Network));
+            NetworkRules.ForCreate(spec.Network),
+            spec.Cpu);
 
         var created = await CreateFrom(template, request, spec.IdempotencyKey.ToString("D"), cancellationToken);
 
