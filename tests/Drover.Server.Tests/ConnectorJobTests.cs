@@ -535,7 +535,12 @@ public sealed class ConnectorJobTests(PostgresServer postgres) : ConnectorTestBa
         var member = await SignIn(owner.Email, owner.Password);
         var paired = await PairConnector(member, owner.SpaceId, name: "Shutdown Mac");
 
-        await using var peer = NewPeerServer();
+        // A real host drains requests in flight before it disposes its services. The in-process server does not, so
+        // the peer holds its stop, as Kestrel would, until the claim's answer has arrived.
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = NewPeerServer();
+        await using var peer = server.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<IHostedService>(new DrainRequestsInFlight(answered.Task))));
         var peerHub = peer.Services.GetRequiredService<ConnectorHub>();
         var peerClient = peer.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -551,9 +556,16 @@ public sealed class ConnectorJobTests(PostgresServer postgres) : ConnectorTestBa
         // Trigger ApplicationStopping without advancing the clock: open claims must end immediately.
         peer.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
 
-        using var response = await claimTask.WaitAsync(TimeSpan.FromSeconds(30), Token);
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        peerHub.HasOpenClaim(paired.ConnectorId).Should().BeFalse();
+        try
+        {
+            using var response = await claimTask.WaitAsync(TimeSpan.FromSeconds(30), Token);
+            response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+            peerHub.HasOpenClaim(paired.ConnectorId).Should().BeFalse();
+        }
+        finally
+        {
+            answered.TrySetResult();
+        }
     }
 
     [Fact]
@@ -780,6 +792,20 @@ public sealed class ConnectorJobTests(PostgresServer postgres) : ConnectorTestBa
         }
 
         predicate().Should().BeTrue("the expected concurrent state was not reached in time");
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    /// <summary>
+    /// Holds a host's stop until <paramref name="drained"/> completes, as Kestrel holds it for requests in flight.
+    /// </summary>
+    private sealed class DrainRequestsInFlight(Task drained) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => drained.WaitAsync(cancellationToken);
     }
 
     #endregion
