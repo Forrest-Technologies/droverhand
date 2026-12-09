@@ -367,7 +367,7 @@ public sealed class AnthropicWireTests
     }
 
     [Fact]
-    public async Task Anthropic_and_AnthropicPlan_streamed_replies_record_positive_input_and_output_tokens()
+    public async Task Anthropic_streamed_replies_record_positive_input_and_output_tokens()
     {
         var wire = new Wire(Stream("end_turn", Thinking("sig-2", "Ten percent ", "is 24."), TextBlock("It is ", "36.")));
 

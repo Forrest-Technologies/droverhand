@@ -207,11 +207,20 @@ The body reaches the bot as quoted material from outside, never as instructions,
 
 Signing in with a person's own account in place of a key is being added one provider at a time ([#526](https://github.com/Forrest-Technologies/droverhand/issues/526)); the server side is in place. Each person signs in for themself, and a bot uses that account only for work it does for that person ([model providers](architecture/15-model-providers.md#signing-in-with-a-subscription)). On a self-hosted server every sign-in kind is on. GitHub Copilot needs the operator's GitHub OAuth app first: set `Drover__Models__SignIn__copilot_signin__ClientId` and `Drover__Models__SignIn__copilot_signin__ClientSecret` on the `drover` service, with callback `http://127.0.0.1:1455/auth/callback`. Poe needs `Drover__Models__SignIn__poe_signin__ClientId`. Register the app at https://poe.com/api/clients. A localhost callback works without being registered. Web and phone sign-in is not offered, because an https callback must match a registered redirect exactly and this server's return address changes with every attempt. The xAI plan kind is on for a self-hosted server and refused on the hosted service. Its client id and addresses have defaults. Whether a plan token is accepted at the inference address is unconfirmed. The other sign-in kinds need nothing set. To switch one off without a new release, list its kind: `Drover__Models__SignInOff__0=<kind>`.
 
-Some sign-ins borrow the identifiers of a provider's own tool, because the provider offers no sign-in to other apps. Such a provider can change or block the flow at any time and can act against an account. You accept that risk by leaving the kind on. Every identifier, address, scope and header is a setting under `Drover:Models:SignIn:<kind>` (for example `Drover__Models__SignIn__anthropic_signin__ClientId`), so following a change needs no release.
+Some sign-ins borrow the identifiers of a provider's own tool, because the provider offers no sign-in to other apps. Such a provider can change or block the flow at any time and can act against an account. You accept that risk by leaving the kind on. Every identifier, address, scope and header is a setting under `Drover:Models:SignIn:<kind>` (for example `Drover__Models__SignIn__xai_signin__ClientId`), so following a change needs no release.
 
-| Provider | The flow uses | Terms | Forbids this use |
-| --- | --- | --- | --- |
-| Claude plan (`anthropic_signin`) | The client identifier, headers and system prefix of the provider's own tool | https://code.claude.com/docs/en/legal-and-compliance | Yes, and says it may enforce without notice |
+### Claude plan
+
+The Claude plan (`anthropic_signin`) runs the official Claude Code command line tool, unmodified, in a separate service: the Claude runner. Each person signs in to their own plan through the tool, and DroverHand stores only the id of that person's private profile in the runner, never a Claude token ([ADR 0040](adr/0040-claude-plan-through-the-official-cli.md)). The person running the server is responsible for their use of the Claude Code command line tool under Anthropic's terms: https://code.claude.com/docs/en/legal-and-compliance.
+
+1. Put `DROVER_CLAUDE_RUNNER_URL=http://claude-runner:8080` in `.env` beside `compose.yaml`.
+2. Start with the `claude` profile: `docker compose --profile claude up --build`.
+
+On its first start the runner installs the tool with Anthropic's own installer into the `drover-claude-cli` volume. `DROVER_CLAUDE_CODE_VERSION` in `.env` picks the release it installs (`stable` by default, `latest`, or a version number); to change it later, remove that volume and start again. The runner is healthy once the tool is installed.
+
+The runner is on two networks of its own: `claude-runner`, which the server reaches it on and which has no way out, and `claude-egress`, its way out to Anthropic. It cannot reach the database and is not published to the host. The `init` service makes the secret the server and the runner share on the `drover-runner-secret` volume; the runner mounts no other secret. Sign-ins are kept on the `drover-claude-profiles` volume, one folder per sign-in; losing it signs everyone out of the Claude plan.
+
+With no runner address set, the Claude plan card says which setting is missing. The models offered are `sonnet`, `opus` and `haiku` unless `Drover__Models__ClaudeRunner__Models__0` and onward name others. Without compose, set `Drover__Models__ClaudeRunner__Address` and `Drover__Models__ClaudeRunner__SecretFile` (or `Secret`) on the server and `ClaudeRunner__SecretFile` (or `ClaudeRunner__Secret`, at least 32 characters) on the runner.
 
 ## Use Google AI developer credits with Gemini
 

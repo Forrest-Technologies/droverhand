@@ -12,6 +12,7 @@
     <Project Path="src/Drover.Adapters.Honcho/Drover.Adapters.Honcho.csproj" />
     <Project Path="src/Drover.Adapters.GitHub/Drover.Adapters.GitHub.csproj" />
     <Project Path="src/Drover.Adapters.SearXng/Drover.Adapters.SearXng.csproj" />
+    <Project Path="src/Drover.ClaudeRunner/Drover.ClaudeRunner.csproj" />
     <Project Path="src/Drover.Adapters.Gemini/Drover.Adapters.Gemini.csproj" />
     <Project Path="src/Drover.Adapters.SystemOne/Drover.Adapters.SystemOne.csproj" />
     <Project Path="src/Drover.Adapters.Venice/Drover.Adapters.Venice.csproj" />
@@ -29,6 +30,7 @@
     <Project Path="tests/Drover.Adapters.Conformance/Drover.Adapters.Conformance.csproj" />
     <Project Path="tests/Drover.Adapters.Tests/Drover.Adapters.Tests.csproj" />
     <Project Path="tests/Drover.Analyzers.Tests/Drover.Analyzers.Tests.csproj" />
+    <Project Path="tests/Drover.ClaudeRunner.Tests/Drover.ClaudeRunner.Tests.csproj" />
     <Project Path="tests/Drover.Client.Tests/Drover.Client.Tests.csproj" />
     <Project Path="tests/Drover.Data.Tests/Drover.Data.Tests.csproj" />
     <Project Path="tests/Drover.Domain.Tests/Drover.Domain.Tests.csproj" />

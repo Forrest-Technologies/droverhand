@@ -18,8 +18,6 @@ public sealed class AnthropicProvider(IHttpClientFactory httpClients) : IModelCl
 
     public static readonly Uri BaseAddress = new("https://api.anthropic.com/");
 
-    private static readonly IReadOnlyDictionary<string, string> noHeaders = new Dictionary<string, string>();
-
     #endregion
 
     #region Properties
@@ -89,7 +87,7 @@ public sealed class AnthropicProvider(IHttpClientFactory httpClients) : IModelCl
     #region Private Methods
 
     /// <summary>Always the fixed address: the connection's own address is never used for this kind.</summary>
-    private static AnthropicDestination KeyDestination(string apiKey) => new(BaseAddress, apiKey, noHeaders);
+    private static AnthropicDestination KeyDestination(string apiKey) => new(BaseAddress, apiKey);
 
     #endregion
 }

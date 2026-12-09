@@ -27,9 +27,14 @@ public static class ModelServiceExtensions
             OpenAIPlanProvider.HttpClientName,
             OpenAIPlanSignIn.HttpClientName);
         services.Configure<OpenAIPlanOptions>(configuration.GetSection(OpenAIPlanOptions.Section));
-        // The plan's calls share the key kind's client, which already has the outbound handler; only its sign-in client is new.
-        services.Configure<AnthropicPlanSignInOptions>(configuration.GetSection(AnthropicPlanSignInOptions.Section));
-        services.AddModelProvider<AnthropicPlanProvider>(adapter => adapter.AddAnthropicPlan(), AnthropicPlanSignIn.HttpClientName);
+        // The Claude plan calls only the Claude runner, a service the operator set up beside the server on a private
+        // network, so its client takes the handler for an operator's address, not the space's outbound rule.
+        services.Configure<ClaudeRunnerOptions>(configuration.GetSection(ClaudeRunnerOptions.Section));
+        services.AddModelProvider<ClaudeCodeProvider>(adapter => adapter.AddClaudePlan());
+        services.TryAddTransient<OperatorAddressHandler>();
+        services.AddHttpClient(ClaudeCodeProvider.RunnerClientName)
+            .ConfigurePrimaryHttpMessageHandler(OutboundHttp.CreateOperatorHandler)
+            .AddHttpMessageHandler<OperatorAddressHandler>();
         services.Configure<OpenRouterSignInOptions>(configuration.GetSection(OpenRouterSignInOptions.Section));
         services.AddModelProvider<OpenRouterProvider>(
             adapter => adapter.AddOpenRouterSignIn(),

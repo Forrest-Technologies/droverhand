@@ -1,0 +1,161 @@
+namespace Drover.ClaudeRunner.Tests;
+
+/// <summary>
+/// The runner in process, with a stand-in for the provider's command line tool: a shell script that answers the
+/// commands the runner gives as version 2.1.330 of the tool does, and records what it was given in <see cref="Log"/>.
+/// The stand-in accepts the code <see cref="GoodCode"/> and no other.
+/// </summary>
+[UnsupportedOSPlatform("windows")]
+public sealed class RunnerRig : IAsyncDisposable
+{
+    #region Private Fields
+
+    public const string GoodCode = "good-code#good-state";
+
+    private const string Script = """
+        #!/bin/bash
+        LOG='{log}'
+        printf '%s\n' "$*" >> "$LOG/calls"
+        env > "$LOG/env"
+        case "$1 $2" in
+          "auth login")
+            echo "Opening browser to sign in..."
+            echo "If the browser didn't open, visit:"
+            echo "https://claude.ai/oauth/authorize?fake$$"
+            printf 'Paste code here if prompted > '
+            read -r code
+            if [ "$code" = "{code}" ]; then echo signed-in > "$CLAUDE_CONFIG_DIR/.credentials.json"; echo "Login successful."; exit 0; fi
+            echo "Couldn't log in: That code wasn't accepted." >&2
+            exit 1;;
+          "auth status")
+            if [ -f "$CLAUDE_CONFIG_DIR/.credentials.json" ]; then echo '{"loggedIn": true}'; exit 0; fi
+            echo '{"loggedIn": false}'
+            exit 1;;
+          "auth logout")
+            rm -f "$CLAUDE_CONFIG_DIR/.credentials.json"
+            echo "Successfully logged out from your Anthropic account."
+            exit 0;;
+        esac
+        read -r message
+        printf '%s\n' "$message" > "$LOG/message"
+        rm -rf "$LOG/work"
+        cp -R "$PWD" "$LOG/work"
+        echo '{"type":"system","subtype":"init","tools":[],"apiKeySource":"none"}'
+        if grep -q SLEEP "$LOG/message"; then
+          (sleep 3; touch "$LOG/child-finished") &
+          sleep 3
+          touch "$LOG/finished"
+          exit 0
+        fi
+        echo '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m","model":"x","usage":{"input_tokens":3,"output_tokens":1}}}}'
+        echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}}'
+        echo '{"type":"stream_event","event":{"type":"message_stop"}}'
+        echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Hi"}]}}'
+        echo '{"type":"assistant","error":"rate_limit","message":{"content":[]}}'
+        echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}'
+        echo 'not json'
+        echo '{"type":"result","subtype":"success"}'
+        exit 0
+        """;
+
+    private readonly WebApplicationFactory<Program> factory;
+
+    #endregion
+
+    #region Constructors
+
+    public RunnerRig(Action<Dictionary<string, string?>>? adjust = null)
+    {
+        Root = Path.Join(Path.GetTempPath(), $"claude-runner-tests-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6))}");
+        Log = Path.Join(Root, "log");
+        Directory.CreateDirectory(Log);
+        var cli = Path.Join(Root, "claude");
+        File.WriteAllText(cli, Script.Replace("{log}", Log, StringComparison.Ordinal).Replace("{code}", GoodCode, StringComparison.Ordinal));
+        File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        Settings = new Dictionary<string, string?>
+        {
+            ["ClaudeRunner:CliPath"] = cli,
+            ["ClaudeRunner:ProfilesPath"] = Path.Join(Root, "profiles"),
+            ["ClaudeRunner:WorkPath"] = Path.Join(Root, "work"),
+            ["ClaudeRunner:Secret"] = Secret,
+            ["ClaudeRunner:CommandTimeout"] = "00:00:10",
+        };
+        adjust?.Invoke(Settings);
+
+        factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            foreach (var (key, value) in Settings)
+            {
+                builder.UseSetting(key, value);
+            }
+        });
+    }
+
+    #endregion
+
+    #region Properties
+
+    public string Secret { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
+
+    public string Root { get; }
+
+    /// <summary>Where the stand-in records its calls, its environment, the message it read and its turn's folder.</summary>
+    public string Log { get; }
+
+    public Dictionary<string, string?> Settings { get; }
+
+    public string ProfilesPath => Settings["ClaudeRunner:ProfilesPath"]!;
+
+    #endregion
+
+    #region Public Methods
+
+    public HttpClient Client(bool withSecret = true)
+    {
+        var client = factory.CreateClient();
+
+        if (withSecret)
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Secret);
+        }
+
+        return client;
+    }
+
+    /// <summary>Starts a sign-in and returns its profile.</summary>
+    public async Task<string> Begin(HttpClient client)
+    {
+        var started = await client.PostAsync("/v1/sign-ins", null, TestContext.Current.CancellationToken);
+        started.StatusCode.Should().Be(HttpStatusCode.OK);
+        var answer = (await started.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        return answer["profile"]!.GetValue<string>();
+    }
+
+    /// <summary>Starts a sign-in and finishes it with the good code.</summary>
+    public async Task<string> SignedIn(HttpClient client)
+    {
+        var profile = await Begin(client);
+        var finished = await client.PostAsJsonAsync($"/v1/sign-ins/{profile}/code", new { code = GoodCode }, TestContext.Current.CancellationToken);
+        finished.StatusCode.Should().Be(HttpStatusCode.OK);
+        return profile;
+    }
+
+    public string Read(string name) => File.ReadAllText(Path.Join(Log, name));
+
+    #endregion
+
+    #region Interface Implementations
+
+    public async ValueTask DisposeAsync()
+    {
+        await factory.DisposeAsync();
+
+        if (Directory.Exists(Root))
+        {
+            Directory.Delete(Root, recursive: true);
+        }
+    }
+
+    #endregion
+}

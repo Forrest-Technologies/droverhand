@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- A service of its own, in its own container. It references no DroverHand project and no package, so the code that
+       runs beside the provider's command line tool is this project and nothing else (docs/adr/0040). -->
+  <PropertyGroup>
+    <JSModulesEnabled>false</JSModulesEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Drover.ClaudeRunner.Tests" />
+  </ItemGroup>
+
+</Project>

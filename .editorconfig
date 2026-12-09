@@ -274,3 +274,12 @@ dotnet_diagnostic.RS0030.severity = none
 # that build's framework name (browserwasm) as "browser", so it would flag every call into the browser.
 [src/Drover.Native/Platforms/WebAssembly/*.cs]
 dotnet_diagnostic.CA1416.severity = none
+
+# The Claude runner is a separate service in its own container whose one job is to start the provider's command line
+# tool, so this file may start a process. It never runs in the server (docs/adr/0040).
+[src/Drover.ClaudeRunner/ClaudeCli.cs]
+dotnet_diagnostic.RS0030.severity = none
+
+# The runner's tool server for the command line tool speaks over its own standard input and output.
+[src/Drover.ClaudeRunner/StubToolServer.cs]
+dotnet_diagnostic.RS0030.severity = none

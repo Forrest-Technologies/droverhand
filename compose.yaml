@@ -36,9 +36,18 @@ services:
         cp /secrets/app_password /app-secrets/app_password
         chown 1654:1654 /app-secrets/app_password
         chmod 0400 /app-secrets/app_password
+        # The secret the server and the Claude runner share. It is on a volume of its own, so the runner never
+        # mounts the database password.
+        if [ ! -s /runner-secret/secret ]; then
+          tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 48 > /runner-secret/.secret.new
+          mv /runner-secret/.secret.new /runner-secret/secret
+        fi
+        chown 1654:1654 /runner-secret/secret
+        chmod 0400 /runner-secret/secret
     volumes:
       - drover-secrets:/secrets
       - drover-app-secrets:/app-secrets
+      - drover-runner-secret:/runner-secret
 
   db:
     image: *postgres-image
@@ -130,10 +139,18 @@ services:
       Drover__Git__GitHub__ClientId: ${DROVER_GITHUB_CLIENT_ID:-}
       Drover__Git__GitHub__AppSlug: ${DROVER_GITHUB_APP_SLUG:-}
       Drover__Git__GitHub__PrivateKey: ${DROVER_GITHUB_PRIVATE_KEY:-}
+      # The Claude plan (optional): put DROVER_CLAUDE_RUNNER_URL=http://claude-runner:8080 in .env and start with
+      # `docker compose --profile claude up`. docs/self-hosting.md#claude-plan explains it.
+      Drover__Models__ClaudeRunner__Address: ${DROVER_CLAUDE_RUNNER_URL:-}
+      Drover__Models__ClaudeRunner__SecretFile: /run/claude-runner/secret
     volumes:
       - drover-app-secrets:/run/secrets:ro
+      - drover-runner-secret:/run/claude-runner:ro
       - drover-keys:/var/lib/drover/keys
       - drover-files:/var/lib/drover/files
+    networks:
+      - default
+      - claude-runner
     depends_on:
       database-init:
         condition: service_completed_successfully
@@ -156,6 +173,45 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  # Optional: runs the official Claude Code command line tool for the Claude plan (docs/adr/0040), started with
+  # `docker compose --profile claude up`. It is on its own networks: one the server reaches it on, which has no way
+  # out, and one with a way out to the provider. It cannot reach the database, and nothing is published to the host.
+  claude-runner:
+    profiles: [claude]
+    build:
+      context: .
+      target: claude-runner
+    image: drover-claude-runner:local
+    user: "1654:1654"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
+    environment:
+      ClaudeRunner__SecretFile: /run/claude-runner/secret
+      # Which release of the tool the first start installs: stable, latest, or a version number.
+      CLAUDE_CODE_VERSION: ${DROVER_CLAUDE_CODE_VERSION:-stable}
+    volumes:
+      - drover-runner-secret:/run/claude-runner:ro
+      # The tool, as the provider's installer left it.
+      - drover-claude-cli:/opt/claude
+      # One private folder for each sign-in. Back it up only if you want sign-ins to survive a lost volume.
+      - drover-claude-profiles:/var/lib/claude-runner/profiles
+    networks:
+      - claude-runner
+      - claude-egress
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health | grep -q '\"installed\":true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
 
   # Runs once. Builds the image every Docker sandbox starts from (sandbox-images/base) and exits. The adapter never
   # pulls an image, so this is what makes a first sandbox work with no step from you.
@@ -213,6 +269,14 @@ services:
     volumes:
       - drover-ntfy:/var/cache/ntfy
 
+networks:
+  default:
+  # The server and the Claude runner, and nothing else. No way out.
+  claude-runner:
+    internal: true
+  # The Claude runner's way out to the provider.
+  claude-egress:
+
 volumes:
   drover-db:
   drover-secrets:
@@ -220,3 +284,6 @@ volumes:
   drover-keys:
   drover-files:
   drover-ntfy:
+  drover-runner-secret:
+  drover-claude-cli:
+  drover-claude-profiles:
