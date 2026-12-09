@@ -81,20 +81,20 @@ A sandbox is an isolated computer in which a bot can run code, keep files and dr
 
 ### Docker
 
-Docker sandboxes need no account and no steps. `docker compose up --build` builds the sandbox image and starts a small proxy that gives the server the few Docker calls it needs on this machine's engine, and nothing else: the Docker socket is never given to the server or to a sandbox. Turn Sandbox on in a bot and it gets a container with its own work volume.
+Docker sandboxes need no account and no steps. `docker compose up --build` builds the sandbox image and starts a small gate and a socket proxy that give the server the few Docker calls it needs on this machine's engine, and nothing else: the Docker socket is never given to the server or to a sandbox. Turn Sandbox on in a bot and it gets a container with its own work volume.
 
 What to know:
 
-- Each sandbox is a plain container, not a virtual machine. It runs as a non-root user with every capability dropped, a read-only root, 2 GB of memory, 2 CPUs and no network. Use it on a server for people you trust. A server set to hard-boundary-only sandboxes does not offer it.
-- Network access is off. A bot set to named hosts or open access is told that this sandbox has no network.
+- Each sandbox is a plain container, not a virtual machine. It runs as a non-root user with every capability dropped, a read-only root, 2 GB of memory and 2 CPUs. Use it on a server for people you trust. A server set to hard-boundary-only sandboxes does not offer it.
+- Network access works with no setup. A bot set to named hosts or open access gets a private network of its own with no route out. Its traffic goes through the server's egress proxy (port 8081, reachable only from sandbox networks), which checks the bot's setting on every connection and never connects to a private address. A bot set to off has no network at all, IPv6 included. Tools in a sandbox that ignore the standard proxy variables cannot reach the internet. Docker sandboxes offer network access only when the server itself runs in a container, which compose does.
 - A sandbox with a screen is not available.
 - When a sandbox goes idle the server stops its container. Files in the home folder stay; anything that was running does not.
-- The proxy mounts the host's Docker socket and runs as root with all capabilities dropped, because that socket belongs to root. It only answers the drover service. If Docker on this host does not use `/var/run/docker.sock` (a rootless engine, for example), put `DOCKER_SOCKET=/path/to/docker.sock` in `.env` beside `compose.yaml`.
+- The proxy mounts the host's Docker socket and runs as root with all capabilities dropped, because that socket belongs to root. It only answers the docker-gate service, which reads each request that makes a container, network or volume and refuses any it does not recognise exactly. The gate answers only the drover service. If Docker on this host does not use `/var/run/docker.sock` (a rootless engine, for example), put `DOCKER_SOCKET=/path/to/docker.sock` in `.env` beside `compose.yaml`.
 - The status page says when the engine does not answer or the sandbox image is missing (`docker compose build sandbox-image`).
 
 | Setting | What it does |
 | --- | --- |
-| `Drover__Sandbox__Docker__Endpoint` | The engine's proxy. Compose sets `tcp://docker-proxy:2375`. Removing it turns Docker sandboxes off |
+| `Drover__Sandbox__Docker__Endpoint` | The engine's proxy. Compose sets `tcp://docker-gate:2375`. Removing it turns Docker sandboxes off |
 | `Drover__Sandbox__Docker__Image` | The image a sandbox starts from. Default `drover-sandbox:local`, which compose builds. The server never pulls one |
 | `Drover__Sandbox__Docker__Runtime` | A stronger container runtime the host has, for example `runsc`. Default empty, the engine's own |
 | `Drover__Sandbox__Docker__MemoryMb`, `Cpus`, `PidsLimit` | What each sandbox may use. Defaults 2048, 2 and 1024 |
