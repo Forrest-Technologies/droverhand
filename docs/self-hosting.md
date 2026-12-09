@@ -87,16 +87,19 @@ What to know:
 
 - Each sandbox is a plain container, not a virtual machine. It runs as a non-root user with every capability dropped, a read-only root, 2 GB of memory, 2 CPUs and no network. Use it on a server for people you trust. A server set to hard-boundary-only sandboxes does not offer it.
 - Network access is off. A bot set to named hosts or open access is told that this sandbox has no network.
-- A sandbox with a screen is not available.
+- A sandbox with a screen uses a second image, `drover-sandbox-desktop:local`, which `docker compose up --build` builds too (about 341 MB; the build time is below). It adds a desktop session and Firefox. It runs with the same restrictions as any sandbox, so the screen has no network and Firefox can show only local files. A sandbox with a screen gets at least 4 GB of memory, however small a size the bot is set to. To turn screens off, set `Drover__Sandbox__Docker__DesktopImage` to an empty value; the editor then does not offer Desktop.
+- A bot's sandbox size (Small, Standard, Large or a custom number of cores and memory) is passed to the container. A server set to the hosted rules limits a sandbox to 2 cores and 2 GB; a self-hosted server has no limit unless you set `MaxSandboxCpu` or `MaxSandboxMemoryMb` ([deployment policies](architecture/16-deployment-policies.md)).
 - When a sandbox goes idle the server stops its container. Files in the home folder stay; anything that was running does not.
 - The proxy mounts the host's Docker socket and runs as root with all capabilities dropped, because that socket belongs to root. It only answers the drover service. If Docker on this host does not use `/var/run/docker.sock` (a rootless engine, for example), put `DOCKER_SOCKET=/path/to/docker.sock` in `.env` beside `compose.yaml`.
-- The status page says when the engine does not answer or the sandbox image is missing (`docker compose build sandbox-image`).
+- The status page says when the engine does not answer or the sandbox image is missing (`docker compose build sandbox-image`). A missing desktop image shows only when a sandbox with a screen is asked for (`docker compose build sandbox-desktop-image`).
 
 | Setting | What it does |
 | --- | --- |
 | `Drover__Sandbox__Docker__Endpoint` | The engine's proxy. Compose sets `tcp://docker-proxy:2375`. Removing it turns Docker sandboxes off |
 | `Drover__Sandbox__Docker__Image` | The image a sandbox starts from. Default `drover-sandbox:local`, which compose builds. The server never pulls one |
 | `Drover__Sandbox__Docker__Runtime` | A stronger container runtime the host has, for example `runsc`. Default empty, the engine's own |
+| `Drover__Sandbox__Docker__DesktopImage` | The image a sandbox with a screen starts from. Default `drover-sandbox-desktop:local`, which compose builds. Empty means no sandbox has a screen |
+| `Drover__Sandbox__Docker__DesktopMemoryMb`, `DesktopSharedMemoryMb` | The least memory and the shared memory (`/dev/shm`) of a sandbox with a screen. Defaults 4096 and 512 |
 | `Drover__Sandbox__Docker__MemoryMb`, `Cpus`, `PidsLimit` | What each sandbox may use. Defaults 2048, 2 and 1024 |
 
 With an E2B key set as well, the server uses E2B; set `Drover__Sandbox__Provider` to `docker` to use Docker anyway.

@@ -24,6 +24,7 @@ global using AwesomeAssertions;
 global using Drover.Adapters.Anthropic;
 global using Drover.Adapters.Conformance.Agents;
 global using Drover.Adapters.DataProtection;
+global using Drover.Adapters.Docker;
 global using Drover.Adapters.E2B;
 global using Drover.Adapters.Honcho;
 global using Drover.Adapters.SystemOne;
