@@ -1,0 +1,148 @@
+namespace Drover.Engine.Tests.Sandboxes;
+
+/// <summary>
+/// The computer tools against a real Docker desktop sandbox: a scripted model takes a screenshot, clicks the terminal
+/// in the panel, types <c>echo drover-$((6*7))</c>, presses Enter and takes another. Then the sandbox is paused
+/// and resumed through the person's controls and a third screenshot is taken, which shows the display comes back after
+/// the container's programs ended. The container has the same hardening as any other sandbox: read-only root, no
+/// capabilities, no-new-privileges.
+/// <para>
+/// Explicit and marked Live, so the normal run and pull request CI never execute it. It needs DROVER_TEST_DOCKER=1, an
+/// engine at DROVER_TEST_DOCKER_ENDPOINT (default <c>unix:///var/run/docker.sock</c>), and both images built:
+/// <c>docker compose build sandbox-image sandbox-desktop-image</c> (names in DROVER_TEST_DOCKER_IMAGE and
+/// DROVER_TEST_DOCKER_DESKTOP_IMAGE). The sandbox is destroyed at the end, pass or fail. Set DROVER_TEST_SCREENSHOT_DIR
+/// to keep the three screenshots for a look. Run it with:
+/// <c>DROVER_TEST_DOCKER=1 dotnet test --project tests/Drover.Engine.Tests -- --explicit only --filter-trait "Live=true" --filter-class Drover.Engine.Tests.Sandboxes.DockerComputerLiveTests</c>.
+/// </para>
+/// </summary>
+[Trait("Live", "true")]
+public sealed class DockerComputerLiveTests(PostgresServer postgres)
+{
+    #region Private Fields
+
+    private const string EnableVariable = "DROVER_TEST_DOCKER";
+
+    private const string EndpointVariable = "DROVER_TEST_DOCKER_ENDPOINT";
+
+    private const string ImageVariable = "DROVER_TEST_DOCKER_IMAGE";
+
+    private const string DesktopImageVariable = "DROVER_TEST_DOCKER_DESKTOP_IMAGE";
+
+    private const string ScreenshotFolderVariable = "DROVER_TEST_SCREENSHOT_DIR";
+
+    #endregion
+
+    #region Public Methods
+
+    [Fact(Explicit = true)]
+    public async Task A_bot_sees_and_drives_its_docker_desktop_and_the_display_returns_after_pause_and_resume()
+    {
+        Environment.GetEnvironmentVariable(EnableVariable).Should().Be("1", $"set {EnableVariable}=1 to run against a real Docker engine");
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "computer_screenshot")],
+            [new ToolCallOutput("c2", "computer_click", """{"x":440,"y":744}""")],
+            [new ToolCallOutput("c3", "computer_type", """{"text":"echo drover-$((6*7))"}""")],
+            [new ToolCallOutput("c4", "computer_key", """{"keys":["enter"]}""")],
+            [new ToolCallOutput("c5", "computer_screenshot")],
+            [new TextOutput("The terminal printed drover-42.")]);
+        await using var world = await RunWorld.Create(
+            postgres,
+            script,
+            everyHost: services =>
+            {
+                services.AddDockerSandboxProvider(
+                    options =>
+                    {
+                        options.Endpoint = Environment.GetEnvironmentVariable(EndpointVariable) ?? "unix:///var/run/docker.sock";
+                        options.Image = Environment.GetEnvironmentVariable(ImageVariable) ?? options.Image;
+                        options.DesktopImage = Environment.GetEnvironmentVariable(DesktopImageVariable) ?? options.DesktopImage;
+                    },
+                    _ => LocalEngineHandler());
+                services.AddSandboxTools();
+            });
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.SandboxPolicy = SandboxPolicy.Private;
+            bot.SandboxSettings = new SandboxSettings { Network = NetworkAccess.Off, IdleTimeoutMinutes = 5, Desktop = true };
+            var model = await db.ModelCatalog.SingleAsync(RunWorld.Token);
+            model.Capabilities = new ModelCapabilities { Vision = true };
+            return true;
+        });
+
+        foreach (var tool in ComputerTools.Names)
+        {
+            await world.Grant(tool, GrantEffect.Allow);
+        }
+
+        var host = world.StartHost();
+        var control = host.Services.GetRequiredService<SandboxControlService>();
+        var (space, person, botId) = (world.SpaceId, world.UserId, world.BotId);
+
+        try
+        {
+            var runId = await world.Post(await world.NewThread(), "Open a terminal on the desktop and run a command in it.");
+            var run = await ComputerLiveTests.WaitLong(world, runId);
+
+            run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+            var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
+            calls.Select(call => call.ToolName).Should().Equal(
+                "computer_screenshot", "computer_click", "computer_type", "computer_key", "computer_screenshot");
+            calls.Should().OnlyContain(call => !call.IsError, string.Join("\n", calls.Select(call => call.Result?.GetRawText())));
+
+            var images = world.Model.ImagesSeen;
+            var first = images.First(seen => seen.Count == 1).Single();
+            var second = images.Last(seen => seen.Count == 1).Single();
+            DesktopCommands.ReadPngSize(first.Data.Span).Should().Be((1024, 768));
+            DesktopCommands.ReadPngSize(second.Data.Span).Should().Be((1024, 768));
+            first.Data.Span.SequenceEqual(second.Data.Span).Should().BeFalse("a terminal opened and printed what was typed");
+
+            var row = await LiveRow(world);
+            Note($"Run {runId} completed; docker desktop sandbox {row.ProviderSandboxId}");
+
+            (await control.Pause(space, person, botId, RunWorld.Token)).Value!.State.Should().Be("paused");
+            (await control.Resume(space, person, botId, RunWorld.Token)).Value!.State.Should().Be("running");
+
+            var third = await control.Screen(space, person, botId, RunWorld.Token);
+            third.Problem.Should().BeNull("the display starts again after the container's programs ended");
+            DesktopCommands.ReadPngSize(third.Value!.Png).Should().Be((1024, 768));
+            third.Value.Png.AsSpan().SequenceEqual(second.Data.Span).Should().BeFalse("the terminal that was open is gone after a stop");
+            Keep(first, second, third.Value.Png);
+            Note($"After pause and resume the display answered with a screenshot of {third.Value.Png.Length} bytes");
+        }
+        finally
+        {
+            await ComputerLiveTests.DestroyCreated(world, host);
+        }
+    }
+
+    #endregion
+
+    #region Test Setup
+
+    private static async Task<Sandbox> LiveRow(RunWorld world) =>
+        await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(sandbox => sandbox.ProviderSandboxId != string.Empty, RunWorld.Token));
+
+    private static void Keep(ModelData first, ModelData second, byte[] third)
+    {
+        if (Environment.GetEnvironmentVariable(ScreenshotFolderVariable) is not { Length: > 0 } folder)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "docker-computer-live-1.png"), first.Data.ToArray());
+        File.WriteAllBytes(Path.Combine(folder, "docker-computer-live-2.png"), second.Data.ToArray());
+        File.WriteAllBytes(Path.Combine(folder, "docker-computer-live-3.png"), third);
+        Note($"Screenshots kept in {folder}");
+    }
+
+    /// <summary>The live run reaches a local engine, so its handler is not the server's outbound-checked one.</summary>
+#pragma warning disable RS0030
+    private static HttpClientHandler LocalEngineHandler() => new();
+#pragma warning restore RS0030
+
+    private static void Note(string message) => TestContext.Current.SendDiagnosticMessage(message);
+
+    #endregion
+}

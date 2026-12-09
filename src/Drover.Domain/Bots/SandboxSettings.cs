@@ -22,5 +22,18 @@ public sealed record SandboxSettings
     /// </summary>
     public ScreenReader? ScreenReader { get; init; }
 
+    /// <summary>
+    /// The size of the bot's sandbox: <c>small</c>, <c>standard</c>, <c>large</c> or <c>custom</c> (see
+    /// <see cref="Sandboxes.SandboxSizes"/>). Null is the image's own size. It applies when the sandbox is next made,
+    /// so saving a new size leaves the running sandbox and its files alone.
+    /// </summary>
+    public string? Size { get; init; }
+
+    /// <summary>The cores of a <c>custom</c> size, a whole number of at least 1. Null for any other size.</summary>
+    public int? Cpu { get; init; }
+
+    /// <summary>The memory in MB of a <c>custom</c> size, at least 256, where the provider can set memory. Null otherwise.</summary>
+    public int? MemoryMb { get; init; }
+
     #endregion
 }

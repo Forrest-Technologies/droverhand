@@ -1,0 +1,545 @@
+{
+  "provenance": "captured",
+  "note": "Captured from Docker Engine 27.5.1 (API 1.47, linux/arm64; Kiri 0.2.1) on 2026-12-09 by running the has_the_desktop_tools scenario of the live conformance suite against a local engine with DROVER_TEST_DOCKER_CAPTURE set. Scrubbed: container, exec and image ids are replaced by made-up ones (the same id keeps the same replacement, and the short form follows it), and the access token\u0027s hash label by a placeholder (0...01) that the replay swaps for the hash of the rig\u0027s token. Everything else, including times and the order of answers, is as returned.",
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/images/drover-sandbox-desktop:local/json",
+      "status": 200,
+      "body": {
+        "Architecture": "arm64",
+        "Config": {
+          "Cmd": [
+            "sleep",
+            "infinity"
+          ],
+          "Entrypoint": null,
+          "Env": [
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "NO_AT_BRIDGE=1"
+          ],
+          "Healthcheck": null,
+          "User": "1000:1000",
+          "WorkingDir": "/home/user"
+        },
+        "Created": "2026-12-09T03:05:55.304846339Z",
+        "Id": "sha256:0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
+        "Os": "linux",
+        "RepoDigests": [],
+        "RepoTags": [
+          "drover-sandbox-desktop:local"
+        ],
+        "RootFS": {
+          "Layers": [
+            "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
+            "sha256:8171cb7ab6586ea5d31ae2fc97a95bbb4073d5679d3958cbca38d361dbcc367f",
+            "sha256:ed39329e5be62263e2f0efd37fa087505e4b5ee0a3542ee24a209f1a05ec6861"
+          ],
+          "Type": "layers"
+        },
+        "Size": 340710923
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/containers/json",
+      "status": 200,
+      "body": []
+    },
+    {
+      "method": "POST",
+      "path": "/volumes/create",
+      "status": 201,
+      "body": {
+        "CreatedAt": "2026-12-09T03:11:54.333003000Z",
+        "Driver": "local",
+        "Labels": {
+          "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+          "drover.key": "0193a8f0-0000-7000-8000-000000000003",
+          "drover.managed": "true",
+          "drover.space": "0193a8f0-0000-7000-8000-000000000001"
+        },
+        "Mountpoint": "/var/lib/kiri/volumes/drover-0193a8f0000070008000000000000003/_data",
+        "Name": "drover-0193a8f0000070008000000000000003",
+        "Options": {},
+        "Scope": "local"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/containers/create",
+      "status": 201,
+      "body": {
+        "Id": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "Warnings": []
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/containers/drover-0193a8f0000070008000000000000003/start",
+      "status": 204
+    },
+    {
+      "method": "GET",
+      "path": "/containers/drover-0193a8f0000070008000000000000003/json",
+      "status": 200,
+      "body": {
+        "Args": [
+          "-f",
+          "/dev/null"
+        ],
+        "Config": {
+          "AttachStderr": true,
+          "AttachStdout": true,
+          "Cmd": [
+            "tail",
+            "-f",
+            "/dev/null"
+          ],
+          "Domainname": "",
+          "Entrypoint": null,
+          "Env": [
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "NO_AT_BRIDGE=1",
+            "HOME=/home/user",
+            "DISPLAY=:0"
+          ],
+          "Hostname": "3bf869026ffb",
+          "Image": "drover-sandbox-desktop:local",
+          "Labels": {
+            "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+            "drover.key": "0193a8f0-0000-7000-8000-000000000003",
+            "drover.managed": "true",
+            "drover.space": "0193a8f0-0000-7000-8000-000000000001",
+            "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
+          },
+          "OpenStdin": false,
+          "Tty": false,
+          "User": "user",
+          "WorkingDir": "/home/user"
+        },
+        "Created": "2026-12-09T03:11:54.334642000Z",
+        "Driver": "overlayfs",
+        "HostConfig": {
+          "AutoRemove": false,
+          "CapAdd": [],
+          "CapDrop": [
+            "ALL"
+          ],
+          "CpuPeriod": 100000,
+          "CpuQuota": 200000,
+          "CpuShares": 0,
+          "DeviceCgroupRules": null,
+          "Devices": [],
+          "Dns": [],
+          "DnsOptions": [],
+          "DnsSearch": [],
+          "GroupAdd": null,
+          "Init": true,
+          "Links": null,
+          "LogConfig": {
+            "Config": {},
+            "Type": "json-file"
+          },
+          "Memory": 4294967296,
+          "NanoCpus": 2000000000,
+          "NetworkMode": "none",
+          "PidsLimit": 1024,
+          "Privileged": false,
+          "ReadonlyRootfs": true,
+          "RestartPolicy": {
+            "MaximumRetryCount": 0,
+            "Name": "no"
+          },
+          "SecurityOpt": [
+            "no-new-privileges"
+          ],
+          "ShmSize": 536870912,
+          "Sysctls": null,
+          "Ulimits": []
+        },
+        "Id": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "Image": "sha256:0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
+        "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84/container.log",
+        "Mounts": [
+          {
+            "Destination": "/home/user",
+            "Driver": "local",
+            "Mode": "z",
+            "Name": "drover-0193a8f0000070008000000000000003",
+            "Propagation": "",
+            "RW": true,
+            "Source": "/var/lib/kiri/volumes/drover-0193a8f0000070008000000000000003/_data",
+            "Type": "volume"
+          },
+          {
+            "Destination": "/run",
+            "Mode": "",
+            "Propagation": "",
+            "RW": true,
+            "Source": "",
+            "Type": "tmpfs"
+          },
+          {
+            "Destination": "/tmp",
+            "Mode": "",
+            "Propagation": "",
+            "RW": true,
+            "Source": "",
+            "Type": "tmpfs"
+          }
+        ],
+        "Name": "/drover-0193a8f0000070008000000000000003",
+        "NetworkSettings": {
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "IPAddress": "",
+          "IPPrefixLen": 0,
+          "IPv6Gateway": "",
+          "MacAddress": "",
+          "Networks": {
+            "none": {
+              "Aliases": null,
+              "DNSNames": null,
+              "DriverOpts": null,
+              "EndpointID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+              "Gateway": "",
+              "GlobalIPv6Address": "",
+              "GlobalIPv6PrefixLen": 0,
+              "IPAMConfig": null,
+              "IPAddress": "",
+              "IPPrefixLen": 0,
+              "IPv6Gateway": "",
+              "Links": null,
+              "MacAddress": "",
+              "NetworkID": "abd0bdc839ab6fcd4ea58f86d2ca2e1248a1cc557478bee7770d095fe4954ab2"
+            }
+          },
+          "Ports": {}
+        },
+        "Path": "tail",
+        "Platform": "linux",
+        "RestartCount": 0,
+        "State": {
+          "Dead": false,
+          "Error": "",
+          "ExitCode": 0,
+          "FinishedAt": "0001-01-01T00:00:00Z",
+          "OOMKilled": false,
+          "Paused": false,
+          "Pid": 10662,
+          "Restarting": false,
+          "Running": true,
+          "StartedAt": "2026-12-09T03:11:54.335188000Z",
+          "Status": "running"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/containers/drover-0193a8f0000070008000000000000003/exec",
+      "status": 201,
+      "body": {
+        "Id": "b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/exec/b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a/json",
+      "status": 200,
+      "body": {
+        "ContainerID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ExitCode": null,
+        "ID": "b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a",
+        "OpenStderr": true,
+        "OpenStdin": false,
+        "OpenStdout": true,
+        "Pid": 10663,
+        "ProcessConfig": {
+          "arguments": [
+            "-w",
+            "bash",
+            "-c",
+            "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
+            "74a0c2472f654c26b62c21b069ca60e0",
+            "/bin/bash",
+            "-l",
+            "-c",
+            "command -v Xvfb startxfce4 xdotool scrot xdpyinfo setsid pgrep"
+          ],
+          "entrypoint": "setsid",
+          "privileged": false,
+          "tty": false,
+          "user": "user"
+        },
+        "Running": true
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/exec/b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a/json",
+      "status": 200,
+      "body": {
+        "ContainerID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ExitCode": 0,
+        "ID": "b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a",
+        "OpenStderr": true,
+        "OpenStdin": false,
+        "OpenStdout": true,
+        "Pid": 0,
+        "ProcessConfig": {
+          "arguments": [
+            "-w",
+            "bash",
+            "-c",
+            "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
+            "74a0c2472f654c26b62c21b069ca60e0",
+            "/bin/bash",
+            "-l",
+            "-c",
+            "command -v Xvfb startxfce4 xdotool scrot xdpyinfo setsid pgrep"
+          ],
+          "entrypoint": "setsid",
+          "privileged": false,
+          "tty": false,
+          "user": "user"
+        },
+        "Running": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/containers/drover-0193a8f0000070008000000000000003/json",
+      "status": 200,
+      "body": {
+        "Args": [
+          "-f",
+          "/dev/null"
+        ],
+        "Config": {
+          "AttachStderr": true,
+          "AttachStdout": true,
+          "Cmd": [
+            "tail",
+            "-f",
+            "/dev/null"
+          ],
+          "Domainname": "",
+          "Entrypoint": null,
+          "Env": [
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "NO_AT_BRIDGE=1",
+            "HOME=/home/user",
+            "DISPLAY=:0"
+          ],
+          "Hostname": "3bf869026ffb",
+          "Image": "drover-sandbox-desktop:local",
+          "Labels": {
+            "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+            "drover.key": "0193a8f0-0000-7000-8000-000000000003",
+            "drover.managed": "true",
+            "drover.space": "0193a8f0-0000-7000-8000-000000000001",
+            "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
+          },
+          "OpenStdin": false,
+          "Tty": false,
+          "User": "user",
+          "WorkingDir": "/home/user"
+        },
+        "Created": "2026-12-09T03:11:54.334642000Z",
+        "Driver": "overlayfs",
+        "HostConfig": {
+          "AutoRemove": false,
+          "CapAdd": [],
+          "CapDrop": [
+            "ALL"
+          ],
+          "CpuPeriod": 100000,
+          "CpuQuota": 200000,
+          "CpuShares": 0,
+          "DeviceCgroupRules": null,
+          "Devices": [],
+          "Dns": [],
+          "DnsOptions": [],
+          "DnsSearch": [],
+          "GroupAdd": null,
+          "Init": true,
+          "Links": null,
+          "LogConfig": {
+            "Config": {},
+            "Type": "json-file"
+          },
+          "Memory": 4294967296,
+          "NanoCpus": 2000000000,
+          "NetworkMode": "none",
+          "PidsLimit": 1024,
+          "Privileged": false,
+          "ReadonlyRootfs": true,
+          "RestartPolicy": {
+            "MaximumRetryCount": 0,
+            "Name": "no"
+          },
+          "SecurityOpt": [
+            "no-new-privileges"
+          ],
+          "ShmSize": 536870912,
+          "Sysctls": null,
+          "Ulimits": []
+        },
+        "Id": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "Image": "sha256:0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
+        "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84/container.log",
+        "Mounts": [
+          {
+            "Destination": "/home/user",
+            "Driver": "local",
+            "Mode": "z",
+            "Name": "drover-0193a8f0000070008000000000000003",
+            "Propagation": "",
+            "RW": true,
+            "Source": "/var/lib/kiri/volumes/drover-0193a8f0000070008000000000000003/_data",
+            "Type": "volume"
+          },
+          {
+            "Destination": "/run",
+            "Mode": "",
+            "Propagation": "",
+            "RW": true,
+            "Source": "",
+            "Type": "tmpfs"
+          },
+          {
+            "Destination": "/tmp",
+            "Mode": "",
+            "Propagation": "",
+            "RW": true,
+            "Source": "",
+            "Type": "tmpfs"
+          }
+        ],
+        "Name": "/drover-0193a8f0000070008000000000000003",
+        "NetworkSettings": {
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "IPAddress": "",
+          "IPPrefixLen": 0,
+          "IPv6Gateway": "",
+          "MacAddress": "",
+          "Networks": {
+            "none": {
+              "Aliases": null,
+              "DNSNames": null,
+              "DriverOpts": null,
+              "EndpointID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+              "Gateway": "",
+              "GlobalIPv6Address": "",
+              "GlobalIPv6PrefixLen": 0,
+              "IPAMConfig": null,
+              "IPAddress": "",
+              "IPPrefixLen": 0,
+              "IPv6Gateway": "",
+              "Links": null,
+              "MacAddress": "",
+              "NetworkID": "abd0bdc839ab6fcd4ea58f86d2ca2e1248a1cc557478bee7770d095fe4954ab2"
+            }
+          },
+          "Ports": {}
+        },
+        "Path": "tail",
+        "Platform": "linux",
+        "RestartCount": 0,
+        "State": {
+          "Dead": false,
+          "Error": "",
+          "ExitCode": 0,
+          "FinishedAt": "0001-01-01T00:00:00Z",
+          "OOMKilled": false,
+          "Paused": false,
+          "Pid": 10662,
+          "Restarting": false,
+          "Running": true,
+          "StartedAt": "2026-12-09T03:11:54.335188000Z",
+          "Status": "running"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/containers/drover-0193a8f0000070008000000000000003/exec",
+      "status": 201,
+      "body": {
+        "Id": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/json",
+      "status": 200,
+      "body": {
+        "ContainerID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ExitCode": null,
+        "ID": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
+        "OpenStderr": true,
+        "OpenStdin": false,
+        "OpenStdout": true,
+        "Pid": 10670,
+        "ProcessConfig": {
+          "arguments": [
+            "-w",
+            "bash",
+            "-c",
+            "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
+            "6197b83445914b5b81b31ddbcf26d8e3",
+            "/usr/bin/printenv",
+            "DISPLAY"
+          ],
+          "entrypoint": "setsid",
+          "privileged": false,
+          "tty": false,
+          "user": "user"
+        },
+        "Running": true
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/json",
+      "status": 200,
+      "body": {
+        "ContainerID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ExitCode": 0,
+        "ID": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
+        "OpenStderr": true,
+        "OpenStdin": false,
+        "OpenStdout": true,
+        "Pid": 0,
+        "ProcessConfig": {
+          "arguments": [
+            "-w",
+            "bash",
+            "-c",
+            "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
+            "6197b83445914b5b81b31ddbcf26d8e3",
+            "/usr/bin/printenv",
+            "DISPLAY"
+          ],
+          "entrypoint": "setsid",
+          "privileged": false,
+          "tty": false,
+          "user": "user"
+        },
+        "Running": false
+      }
+    }
+  ],
+  "streams": [
+    {
+      "path": "/exec/b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a/start",
+      "output_base64": "AQAAAAAAAFQvdXNyL2Jpbi9YdmZiCi91c3IvYmluL3N0YXJ0eGZjZTQKL3Vzci9iaW4veGRvdG9vbAovdXNyL2Jpbi9zY3JvdAovdXNyL2Jpbi94ZHB5aW5mbwoBAAAAAAAAHy91c3IvYmluL3NldHNpZAovdXNyL2Jpbi9wZ3JlcAo="
+    },
+    {
+      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/start",
+      "output_base64": "AQAAAAAAAAM6MAo="
+    }
+  ]
+}

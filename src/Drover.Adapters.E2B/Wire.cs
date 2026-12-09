@@ -12,7 +12,8 @@ internal sealed record NewSandboxRequest(
     bool AutoPauseMemory,
     IReadOnlyDictionary<string, string> Metadata,
     IReadOnlyDictionary<string, string>? EnvVars,
-    NetworkConfig Network);
+    NetworkConfig Network,
+    int? CpuCount = null);
 
 /// <summary>SandboxNetworkConfig on create, SandboxNetworkUpdateConfig on PUT /sandboxes/{id}/network.</summary>
 internal sealed record NetworkConfig(

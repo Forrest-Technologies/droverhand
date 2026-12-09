@@ -8,6 +8,8 @@ public sealed class SandboxAvailability(IEnumerable<ISandboxProvider> providers,
 {
     #region Private Fields
 
+    private readonly ISandboxProvider? provider = OnlyProvider(providers);
+
     private int leftAtPreviousProvider;
 
     #endregion
@@ -23,8 +25,11 @@ public sealed class SandboxAvailability(IEnumerable<ISandboxProvider> providers,
 
     public bool IsConfigured => Capabilities is not null;
 
-    /// <summary>What the server's provider can do, or null when the server has none.</summary>
-    public SandboxCapabilities? Capabilities { get; } = OnlyProvider(providers)?.Capabilities;
+    /// <summary>
+    /// What the server's provider can do, or null when the server has none. Read from the provider each time: one that
+    /// learns what it can do after the server starts, such as the Docker adapter finding its own container, says so here.
+    /// </summary>
+    public SandboxCapabilities? Capabilities => provider?.Capabilities;
 
     /// <summary>
     /// How many sandboxes made by a provider this server no longer uses were taken out of use since the server started.
@@ -67,6 +72,9 @@ public sealed class SandboxAvailability(IEnumerable<ISandboxProvider> providers,
 
         return null;
     }
+
+    /// <summary>A sentence from the provider about what it cannot do on this server and why, or null.</summary>
+    public string? Note => (readiness ?? []).Select(check => check.Note).FirstOrDefault(note => note is not null);
 
     /// <summary>Notes one more sandbox of a previous provider taken out of use.</summary>
     public void CountLeftAtPreviousProvider() => Interlocked.Increment(ref leftAtPreviousProvider);

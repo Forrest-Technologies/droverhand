@@ -96,6 +96,7 @@ catch (Exception exception) when (exception is IOException or UnauthorizedAccess
     app.Logger.LogError("Files directory not writable: {Path}", Path.GetFullPath(filesPath));
 }
 
+app.UseSandboxNetworkGuard();
 app.UseTrustedProxies();
 app.UseSecurityHeaders();
 app.UseCookiePolicy();

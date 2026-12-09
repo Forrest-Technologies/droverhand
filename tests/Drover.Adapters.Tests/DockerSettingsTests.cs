@@ -28,7 +28,7 @@ public sealed class DockerSettingsTests
     {
         var parse = () => DockerEndpoint.Parse(text);
 
-        parse.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("tcp://docker-proxy:2375");
+        parse.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("tcp://docker-gate:2375");
     }
 
     [Fact]

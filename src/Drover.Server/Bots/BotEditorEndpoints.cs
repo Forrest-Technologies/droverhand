@@ -332,14 +332,32 @@ public static class BotEditorEndpoints
                 .Select(Words.Of),
         ];
 
+        var deployment = policies.Deployment;
+        var capabilities = sandboxes.Capabilities;
+        IReadOnlyList<SandboxSizeOption> sizes =
+        [
+            .. SandboxSizePolicy.Offered(capabilities, deployment.MaxSandboxCpu, deployment.MaxSandboxMemoryMb)
+                .Select(size => new SandboxSizeOption(
+                    size.Name,
+                    SandboxSizes.LabelFor(size, capabilities!),
+                    size.Cpu,
+                    capabilities!.MemoryAtCreate ? size.MemoryMb : null)),
+        ];
+
         return TypedResults.Ok(new BotSandboxOptions(
             sandboxes.IsConfigured,
             openAllowed && sandboxes.OffersNetwork(NetworkAccess.Open),
-            policies.Deployment.MaxSandboxIdleMinutes,
-            policies.Deployment.AllowDesktopSandboxes && sandboxes.OffersDesktop,
+            deployment.MaxSandboxIdleMinutes,
+            deployment.AllowDesktopSandboxes && sandboxes.OffersDesktop,
             networks,
-            sandboxes.PauseKeepsProcesses));
+            sandboxes.PauseKeepsProcesses,
+            sizes,
+            NoLimitAsNull(deployment.MaxSandboxCpu),
+            NoLimitAsNull(deployment.MaxSandboxMemoryMb),
+            capabilities is { CpuAtCreate: true } or { MemoryAtCreate: true }));
     }
+
+    private static int? NoLimitAsNull(int limit) => limit == int.MaxValue ? null : limit;
 
     #endregion
 

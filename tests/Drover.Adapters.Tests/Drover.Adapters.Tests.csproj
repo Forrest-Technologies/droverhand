@@ -20,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Drover.EngineGate\Drover.EngineGate.csproj" />
     <ProjectReference Include="..\..\src\Drover.Adapters.Anthropic\Drover.Adapters.Anthropic.csproj" />
     <ProjectReference Include="..\..\src\Drover.Adapters.OpenAICompatible\Drover.Adapters.OpenAICompatible.csproj" />
     <ProjectReference Include="..\..\src\Drover.Adapters.Gemini\Drover.Adapters.Gemini.csproj" />

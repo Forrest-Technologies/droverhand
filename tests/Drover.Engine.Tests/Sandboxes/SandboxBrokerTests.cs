@@ -248,6 +248,76 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_new_sandbox_is_made_at_its_owners_size()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        await SetSize(world, world.BotId, new SandboxSettings { Network = NetworkAccess.Off, Size = "large" });
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        await broker.WriteFile(Call(world, world.BotId), null, "/w/a.txt", "a", RunWorld.Token);
+
+        provider.Specs.Single().Should().Match<SandboxSpec>(spec => spec.Cpu == 4 && spec.MemoryMb == 8192);
+    }
+
+    [Fact]
+    public async Task A_custom_size_is_sent_as_asked_and_no_size_sends_nothing()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, world.BotId), null, "/w/a.txt", "a", RunWorld.Token);
+        var other = await AddBot(world, "other", null, SandboxPolicy.Private);
+        await SetSize(world, other, new SandboxSettings { Network = NetworkAccess.Off, Size = SandboxSizes.Custom, Cpu = 3, MemoryMb = 3000 });
+
+        await broker.WriteFile(Call(world, other), null, "/w/b.txt", "b", RunWorld.Token);
+
+        provider.Specs.First().Should().Match<SandboxSpec>(spec => spec.Cpu == null && spec.MemoryMb == null);
+        provider.Specs.Last().Should().Match<SandboxSpec>(spec => spec.Cpu == 3 && spec.MemoryMb == 3000);
+    }
+
+    [Fact]
+    public async Task A_member_of_a_shared_sandbox_uses_the_owners_size()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Named);
+        await SetSize(world, world.BotId, new SandboxSettings { Network = NetworkAccess.Off, Size = "small" });
+        var member = await AddBot(world, "member", null, SandboxPolicy.Private);
+        await SetSize(world, member, new SandboxSettings { Network = NetworkAccess.Off, Size = "large" });
+        await world.Read(db =>
+        {
+            db.BotSandboxShares.Add(new BotSandboxShare { BotId = world.BotId, SharedWithBotId = member });
+            return Task.FromResult(true);
+        });
+        var ownerHandle = await world.Read(db => db.Bots.Where(bot => bot.Id == world.BotId).Select(bot => bot.Handle).SingleAsync(RunWorld.Token));
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        await broker.WriteFile(Call(world, member), ownerHandle, "/w/shared.txt", "ours", RunWorld.Token);
+
+        provider.Specs.Single().Should().Match<SandboxSpec>(spec => spec.Cpu == 1 && spec.MemoryMb == 1024, "the owner's size applies to the shared sandbox");
+    }
+
+    [Fact]
+    public async Task Memory_is_not_sent_to_a_provider_that_cannot_set_it()
+    {
+        var provider = new FakeSandboxProvider
+        {
+            Capabilities = FakeSandboxProvider.Everything with { MemoryAtCreate = false },
+        };
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        await SetSize(world, world.BotId, new SandboxSettings { Network = NetworkAccess.Off, Size = "standard" });
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        await broker.WriteFile(Call(world, world.BotId), null, "/w/a.txt", "a", RunWorld.Token);
+
+        provider.Specs.Single().Should().Match<SandboxSpec>(spec => spec.Cpu == 2 && spec.MemoryMb == null);
+    }
+
+    [Fact]
     public async Task A_named_member_has_its_own_sandbox_and_reaches_the_shared_one_only_by_naming_it()
     {
         var provider = new FakeSandboxProvider();
@@ -2164,6 +2234,15 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
                 AllowedHosts = network is NetworkAccess.Allowlist ? ["example.com"] : [],
                 IdleTimeoutMinutes = idleMinutes,
             };
+            return true;
+        });
+
+    /// <summary>Sets the bot's sandbox settings as a person would in the editor.</summary>
+    private static Task<bool> SetSize(RunWorld world, Guid botId, SandboxSettings settings) =>
+        world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == botId, RunWorld.Token);
+            bot.SandboxSettings = settings;
             return true;
         });
 

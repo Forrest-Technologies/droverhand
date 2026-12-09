@@ -24,7 +24,7 @@ public sealed class DockerConformanceTests : SandboxProviderConformance
 
     #region Adapter Hooks
 
-    protected override SandboxUnderTest Start(string scenario) => DockerRig.Start(scenario).Subject;
+    protected override SandboxUnderTest Start(string scenario) => DockerRig.Start(scenario, DockerRig.ForScenario(scenario)).Subject;
 
     #endregion
 }
