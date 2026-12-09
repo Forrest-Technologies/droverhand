@@ -710,6 +710,60 @@ public sealed class BotEditorTests(PostgresServer postgres) : ServerTestBase(pos
     }
 
     [Fact]
+    public async Task The_sandbox_options_list_the_sizes_the_provider_can_make()
+    {
+        sandboxes = new MemorySandboxProvider();
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var bot = await CreateBot(client, alice.SpaceId);
+
+        var options = await GetFor<BotSandboxOptions>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/sandbox/options");
+
+        options.Sizes!.Select(size => size.Name).Should().Equal("small", "standard", "large");
+        options.Sizes!.Select(size => size.Label).Should().Equal("Small (1 core, 1 GB)", "Standard (2 cores, 2 GB)", "Large (4 cores, 8 GB)");
+        options.CustomSize.Should().BeTrue();
+        options.MaxCpu.Should().BeNull("a self-hosted server has no ceiling");
+        options.MaxMemoryMb.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_provider_that_sets_neither_offers_no_sizes()
+    {
+        sandboxes = new MemorySandboxProvider
+        {
+            Capabilities = MemorySandboxProvider.Everything with { CpuAtCreate = false, MemoryAtCreate = false },
+        };
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var bot = await CreateBot(client, alice.SpaceId);
+
+        var options = await GetFor<BotSandboxOptions>(client, $"{Space(alice.SpaceId)}/bots/{bot.Id}/sandbox/options");
+
+        options.Sizes.Should().BeNullOrEmpty();
+        options.CustomSize.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_size_that_is_not_offered_is_refused_and_a_size_change_keeps_the_sandbox_settings()
+    {
+        sandboxes = new MemorySandboxProvider();
+        var alice = await SeedPerson("alice");
+        var client = await SignIn(alice);
+        var bot = await CreateBot(client, alice.SpaceId);
+        var at = $"{Space(alice.SpaceId)}/bots/{bot.Id}/definition";
+
+        var refused = await client.Put(at, Nothing() with { SandboxPolicy = "private", SandboxSettings = new SandboxSettingsBody("off", [], null, Size: "huge") });
+        var cores = await client.Put(at, Nothing() with { SandboxPolicy = "private", SandboxSettings = new SandboxSettingsBody("off", [], null, Cpu: 2) });
+        var saved = await PutFor<BotDetail>(client, at, Nothing() with { SandboxPolicy = "private", SandboxSettings = new SandboxSettingsBody("off", [], null, Size: "large") });
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Title(refused)).Should().Be("This server does not offer that sandbox size. Choose one from the list.");
+        cores.StatusCode.Should().Be(HttpStatusCode.BadRequest, "cores need a custom size");
+        saved.SandboxSettings.Size.Should().Be("large");
+        (await GetFor<BotDetail>(client, at)).SandboxSettings.Size.Should().Be("large");
+    }
+
+    [Fact]
     public async Task Saving_a_setting_the_provider_cannot_do_is_refused_in_words()
     {
         sandboxes = new MemorySandboxProvider

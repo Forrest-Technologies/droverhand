@@ -49,6 +49,16 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxSandboxIdleMinutes = 15;
 
+    /// <summary>No limit on the cores of a bot's sandbox on a self-hosted server; the hosted preset allows two.</summary>
+    public const int SelfHostedMaxSandboxCpu = int.MaxValue;
+
+    public const int HostedMaxSandboxCpu = 2;
+
+    /// <summary>No limit on the memory of a bot's sandbox on a self-hosted server; the hosted preset allows 2 GB.</summary>
+    public const int SelfHostedMaxSandboxMemoryMb = int.MaxValue;
+
+    public const int HostedMaxSandboxMemoryMb = 2048;
+
     /// <summary>
     /// No limit on how long a retired sandbox may be kept on a self-hosted server; the hosted preset keeps it short.
     /// </summary>
@@ -343,6 +353,16 @@ public sealed record DeploymentPolicy
     /// own setting: a running sandbox costs the operator money whether it is used or not.
     /// </summary>
     public int MaxSandboxIdleMinutes { get; init; } = SelfHostedMaxSandboxIdleMinutes;
+
+    /// <summary>
+    /// The most cores a bot's sandbox may have. A size above it is not offered and cannot be saved, and a custom size above
+    /// it is refused. A larger machine is what the operator pays for, so the hosted preset allows two. On a self-hosted
+    /// server it is <see cref="int.MaxValue"/>, no limit, until the operator sets a number.
+    /// </summary>
+    public int MaxSandboxCpu { get; init; } = SelfHostedMaxSandboxCpu;
+
+    /// <summary>The most memory in MB a bot's sandbox may have, on the same terms as <see cref="MaxSandboxCpu"/>.</summary>
+    public int MaxSandboxMemoryMb { get; init; } = SelfHostedMaxSandboxMemoryMb;
 
     /// <summary>
     /// The most days a retired sandbox is kept before the sweep destroys it. Counted from the day the sandbox was
@@ -861,6 +881,16 @@ public sealed record DeploymentPolicy
             policy => policy.MaxSandboxIdleMinutes,
             HostedMaxSandboxIdleMinutes,
             Enforcement.Now("SandboxBroker, on every use of a sandbox, and BotService, when a bot is saved")),
+        PolicyRule.Limit(
+            nameof(MaxSandboxCpu),
+            policy => policy.MaxSandboxCpu,
+            HostedMaxSandboxCpu,
+            Enforcement.Now("SandboxBroker, when a sandbox is made, and BotService, when a bot is saved; the bot editor's sandbox options")),
+        PolicyRule.Limit(
+            nameof(MaxSandboxMemoryMb),
+            policy => policy.MaxSandboxMemoryMb,
+            HostedMaxSandboxMemoryMb,
+            Enforcement.Now("SandboxBroker, when a sandbox is made, and BotService, when a bot is saved; the bot editor's sandbox options")),
         PolicyRule.Limit(
             nameof(MaxSandboxRetentionDays),
             policy => policy.MaxSandboxRetentionDays,

@@ -41,7 +41,10 @@ public static class BotViews
                 bot.SandboxSettings.AllowedHosts,
                 bot.SandboxSettings.IdleTimeoutMinutes,
                 bot.SandboxSettings.Desktop,
-                bot.SandboxSettings.ScreenReader is { } reader ? new ScreenReaderBody(reader.ModelConnectionId, reader.Model) : null),
+                bot.SandboxSettings.ScreenReader is { } reader ? new ScreenReaderBody(reader.ModelConnectionId, reader.Model) : null,
+                bot.SandboxSettings.Size,
+                bot.SandboxSettings.Cpu,
+                bot.SandboxSettings.MemoryMb),
             view.SandboxSharedWith,
             Words.Of(bot.Status),
             bot.ParentBotId,
@@ -299,6 +302,9 @@ public static class BotViews
                 IdleTimeoutMinutes = body.IdleTimeoutMinutes,
                 Desktop = body.Desktop,
                 ScreenReader = body.ScreenReader is { } reader ? new ScreenReader(reader.ModelConnectionId, reader.Model ?? string.Empty) : null,
+                Size = string.IsNullOrWhiteSpace(body.Size) ? null : body.Size.Trim(),
+                Cpu = body.Cpu,
+                MemoryMb = body.MemoryMb,
             }
             : null;
 

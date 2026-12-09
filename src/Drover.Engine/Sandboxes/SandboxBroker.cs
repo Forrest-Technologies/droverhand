@@ -98,6 +98,8 @@ public sealed class SandboxBroker(
 
     private const string ResetUnchangedSentence = "The sandbox this bot has was not changed.";
 
+    private const string OneSizeSentence = "This server's sandbox image comes in one size. In the bot's Sandbox settings, set Size to Default.";
+
     private const string ResetAtQuotaSentence = "To start fresh anyway, turn it off and then start it.";
 
     private const string HeldForBotWhat =
@@ -1461,6 +1463,7 @@ public sealed class SandboxBroker(
         var idle = IdleFor(owner);
         var network = NetworkFor(owner).Normalized();
         var desktop = DesktopFor(owner);
+        var size = SizeFor(owner);
         var createdAt = time.GetUtcNow();
         SandboxHandle created;
 
@@ -1475,13 +1478,15 @@ public sealed class SandboxBroker(
                     Network = network,
                     IdleTimeout = idle,
                     Desktop = desktop,
+                    Cpu = size?.Cpu,
+                    MemoryMb = size?.MemoryMb,
                     Environment = desktop ? DesktopCommands.Environment : new Dictionary<string, string>(),
                 },
                 cancellationToken);
         }
         catch (SandboxProviderException failure)
         {
-            var refused = Refusal(failure).Message;
+            var refused = Refusal(failure, size: size).Message;
             throw new BuiltinToolException(failure.Failure is SandboxFailure.QuotaExceeded
                 ? $"{refused} {ResetUnchangedSentence} {ResetAtQuotaSentence}"
                 : $"{refused} {ResetUnchangedSentence}");
@@ -2226,6 +2231,7 @@ public sealed class SandboxBroker(
 
         var network = NetworkFor(bot).Normalized();
         var desktop = DesktopFor(bot);
+        var size = SizeFor(bot);
         SandboxHandle created;
 
         try
@@ -2239,13 +2245,15 @@ public sealed class SandboxBroker(
                     Network = network,
                     IdleTimeout = keepFor,
                     Desktop = desktop,
+                    Cpu = size?.Cpu,
+                    MemoryMb = size?.MemoryMb,
                     Environment = desktop ? DesktopCommands.Environment : new Dictionary<string, string>(),
                 },
                 cancellationToken);
         }
         catch (SandboxProviderException failure)
         {
-            throw Refusal(failure);
+            throw Refusal(failure, size: size);
         }
 
         await tenant.Transact(
@@ -3170,6 +3178,20 @@ public sealed class SandboxBroker(
         && deployment.Value.Rules.AllowDesktopSandboxes
         && provider.Capabilities.Desktop;
 
+    /// <summary>
+    /// The cores and memory to make the owner's sandbox with, or null for the image's own size. The bot's size is
+    /// checked again here against the provider and the deployment's ceilings, so a size saved before a ceiling was
+    /// lowered gets the image's own size, and memory is never sent to a provider that cannot set it.
+    /// </summary>
+    private SandboxSizeRequest? SizeFor(Bot owner) =>
+        SandboxSizePolicy.Resolve(
+            owner.SandboxSettings,
+            provider.Capabilities,
+            deployment.Value.Rules.MaxSandboxCpu,
+            deployment.Value.Rules.MaxSandboxMemoryMb) is { } size && (size.Cpu is not null || size.MemoryMb is not null)
+            ? size
+            : null;
+
     /// <summary>Why the owner's sandbox has no screen, in words for a screen request.</summary>
     private BuiltinToolException NoScreen(Bot owner)
     {
@@ -3250,10 +3272,16 @@ public sealed class SandboxBroker(
             : null;
 
     /// <summary>A provider failure in plain words for the model. The provider's own message is never passed on.</summary>
-    private BuiltinToolException Refusal(SandboxProviderException failure, string? path = null)
+    private BuiltinToolException Refusal(SandboxProviderException failure, string? path = null, SandboxSizeRequest? size = null)
     {
         logger.LogWarning("A sandbox call failed: {Failure}", failure.Failure);
         var wait = SandboxWaits.Words(failure.RetryAfter);
+
+        // A fixed-size image refuses a size at creation. The provider's own words can name templates, so they are not repeated.
+        if (size is not null && failure.Failure is SandboxFailure.Rejected or SandboxFailure.NotSupported)
+        {
+            return new BuiltinToolException(OneSizeSentence);
+        }
 
         return new BuiltinToolException(failure.Failure switch
         {

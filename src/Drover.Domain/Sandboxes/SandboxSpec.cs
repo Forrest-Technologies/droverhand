@@ -24,6 +24,18 @@ public sealed record SandboxSpec
     /// </summary>
     public bool Desktop { get; init; }
 
+    /// <summary>
+    /// Whole cores the sandbox is made with, or null for the image's own size. Set only where
+    /// <see cref="SandboxCapabilities.CpuAtCreate"/> is true; a provider that cannot set it throws NotSupported.
+    /// </summary>
+    public int? Cpu { get; init; }
+
+    /// <summary>
+    /// Memory in MB the sandbox is made with, or null for the image's own size. Set only where
+    /// <see cref="SandboxCapabilities.MemoryAtCreate"/> is true; a provider that cannot set it throws NotSupported.
+    /// </summary>
+    public int? MemoryMb { get; init; }
+
     /// <summary>How long the sandbox runs without a keep-alive before the provider pauses it.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(15);
 

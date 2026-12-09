@@ -36,6 +36,8 @@ public static class PolicyMatrix
         new(nameof(DeploymentPolicy.MaxSandboxCommandSeconds), "3600", "600"),
         new(nameof(DeploymentPolicy.MaxSandboxFileBytes), "52428800", "10485760"),
         new(nameof(DeploymentPolicy.MaxSandboxIdleMinutes), "60", "15"),
+        new(nameof(DeploymentPolicy.MaxSandboxCpu), "No limit", "2"),
+        new(nameof(DeploymentPolicy.MaxSandboxMemoryMb), "No limit", "2048"),
         new(nameof(DeploymentPolicy.MaxSandboxRetentionDays), "No limit", "14"),
         new(nameof(DeploymentPolicy.AllowOpenSandboxNetwork), "true", "false"),
         new(nameof(DeploymentPolicy.AllowDesktopSandboxes), "true", "false"),

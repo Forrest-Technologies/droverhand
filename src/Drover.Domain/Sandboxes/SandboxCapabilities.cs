@@ -26,5 +26,11 @@ public sealed record SandboxCapabilities
     /// </summary>
     public required bool HardBoundary { get; init; }
 
+    /// <summary>A spec with <see cref="SandboxSpec.Cpu"/> gives a sandbox with that many cores. Defaults to false.</summary>
+    public bool CpuAtCreate { get; init; }
+
+    /// <summary>A spec with <see cref="SandboxSpec.MemoryMb"/> gives a sandbox with that much memory. Defaults to false.</summary>
+    public bool MemoryAtCreate { get; init; }
+
     #endregion
 }

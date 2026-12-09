@@ -95,6 +95,8 @@ public static class DeploymentPolicyExtensions
             MaxSandboxCommandSeconds = DeploymentPolicy.HostedMaxSandboxCommandSeconds,
             MaxSandboxFileBytes = DeploymentPolicy.HostedMaxSandboxFileBytes,
             MaxSandboxIdleMinutes = DeploymentPolicy.HostedMaxSandboxIdleMinutes,
+            MaxSandboxCpu = DeploymentPolicy.HostedMaxSandboxCpu,
+            MaxSandboxMemoryMb = DeploymentPolicy.HostedMaxSandboxMemoryMb,
             MaxSandboxRetentionDays = DeploymentPolicy.HostedMaxSandboxRetentionDays,
             AllowOpenSandboxNetwork = false,
             AllowDesktopSandboxes = false,

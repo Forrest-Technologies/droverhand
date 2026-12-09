@@ -323,6 +323,8 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
         options.OpenNetwork.Should().Be(Setting(nameof(DeploymentPolicy.AllowOpenSandboxNetwork)) == "true");
         options.Desktop.Should().Be(Setting(nameof(DeploymentPolicy.AllowDesktopSandboxes)) == "true");
         options.MaxIdleMinutes.Should().Be(int.Parse(Setting(nameof(DeploymentPolicy.MaxSandboxIdleMinutes)), CultureInfo.InvariantCulture));
+        options.MaxCpu.Should().Be(Setting(nameof(DeploymentPolicy.MaxSandboxCpu)) == "No limit" ? null : int.Parse(Setting(nameof(DeploymentPolicy.MaxSandboxCpu)), CultureInfo.InvariantCulture));
+        options.MaxMemoryMb.Should().Be(Setting(nameof(DeploymentPolicy.MaxSandboxMemoryMb)) == "No limit" ? null : int.Parse(Setting(nameof(DeploymentPolicy.MaxSandboxMemoryMb)), CultureInfo.InvariantCulture));
         var rules = Services.GetRequiredService<IOptions<DeploymentPolicyOptions>>().Value.Rules;
         rules.MaxSandboxCommandSeconds.ToString(CultureInfo.InvariantCulture).Should().Be(Setting(nameof(DeploymentPolicy.MaxSandboxCommandSeconds)));
         rules.MaxSandboxFileBytes.ToString(CultureInfo.InvariantCulture).Should().Be(Setting(nameof(DeploymentPolicy.MaxSandboxFileBytes)));
