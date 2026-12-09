@@ -155,11 +155,14 @@ RUN case "$(dpkg --print-architecture)" in \
 
 # The root is read-only at run time, so per-user state goes to the home folder. Every tool is pointed at the
 # system's CA bundle, so a certificate the operator adds to the image is trusted everywhere at once.
+# PIP_BREAK_SYSTEM_PACKAGES lets `pip install --user` write to ~/.local past Debian's externally-managed marker. The
+# system's own packages stay read-only either way, so it can only change the user's folder.
 ENV DOTNET_ROOT=/usr/share/dotnet \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
     DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
     DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
     NPM_CONFIG_PREFIX=/home/user/.npm-global \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \

@@ -20,8 +20,8 @@
 #
 # At run time only the home folder is writable, so the settings below send every per-user cache and global install
 # there: NuGet and the .NET first-run files go to ~/.dotnet and ~/.nuget, `npm install -g` to ~/.npm-global, cargo's
-# registry and `cargo install` to ~/.cargo, `pip` in a venv, and `pipx` to ~/.local. The Rust toolchain itself is
-# read-only, so `rustup target add` and `rustup update` do not work in a sandbox.
+# registry and `cargo install` to ~/.cargo, and `pip install --user` and `pipx` to ~/.local. The Rust toolchain
+# itself is read-only, so `rustup target add` and `rustup update` do not work in a sandbox.
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
@@ -148,11 +148,14 @@ RUN case "$(dpkg --print-architecture)" in \
 
 # The root is read-only at run time, so per-user state goes to the home folder. Every tool is pointed at the
 # system's CA bundle, so a certificate the operator adds to the image is trusted everywhere at once.
+# PIP_BREAK_SYSTEM_PACKAGES lets `pip install --user` write to ~/.local past Debian's externally-managed marker. The
+# system's own packages stay read-only either way, so it can only change the user's folder.
 ENV DOTNET_ROOT=/usr/share/dotnet \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
     DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
     DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
     NPM_CONFIG_PREFIX=/home/user/.npm-global \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
