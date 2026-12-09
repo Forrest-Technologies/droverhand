@@ -59,7 +59,7 @@ internal sealed class AndroidProof(ILogger logger, string artifacts)
         var runId = settings["DROVER_UI_CHECK_RUN"];
         var local = Path.Combine(artifacts, PictureName);
         await File.WriteAllBytesAsync(local, attachment);
-        await AndroidApp.Adb(serial, "reverse", $"tcp:{port}", $"tcp:{port}");
+        await AndroidApp.Reverse(serial, port);
         await AndroidApp.Adb(serial, "push", local, $"/sdcard/Download/{PictureName}");
         await AndroidApp.Adb(
             serial,
@@ -82,7 +82,7 @@ internal sealed class AndroidProof(ILogger logger, string artifacts)
         {
             await Collect(serial, runId, recording);
             await AndroidApp.Adb(serial, "shell", "am", "force-stop", AndroidApp.Package);
-            await AndroidApp.Adb(serial, "reverse", "--remove", $"tcp:{port}");
+            await AndroidApp.RemoveReverse(serial, port);
         }
 
         await File.WriteAllLinesAsync(

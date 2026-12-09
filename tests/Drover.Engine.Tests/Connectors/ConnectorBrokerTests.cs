@@ -167,17 +167,17 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
         var connector = await SeedConnector(world, clock.GetUtcNow(), name: "Sam's laptop");
         var seededCall = await SeedCall(world);
 
-        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
-
+        var parked = NextArmedWait(broker);
         var runTask = broker.RunJob(
             seededCall,
             connector.Id,
             ConnectorJobKind.Run,
             JsonElement.Parse("""{"command":"sleep 999"}"""),
             RunWorld.Token);
-        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        await parked.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
 
+        // The call must see the claim and arm its timer for the lease before the clock moves.
+        parked = NextArmedWait(broker);
         var claimed = await broker.Claim(
             world.SpaceId,
             world.UserId,
@@ -185,6 +185,7 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
             connector.CredentialStamp,
             RunWorld.Token);
         claimed.Outcome.Should().Be(ClaimJobOutcome.Assigned);
+        await parked.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
 
         // No heartbeat arrives for 45 seconds; lease runs out and broker confirms on re-read.
         clock.Advance(ConnectorBroker.LeaseDuration);
@@ -207,20 +208,19 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
         var connector = await SeedConnector(world, clock.GetUtcNow(), name: "Sam's laptop");
         var seededCall = await SeedCall(world);
 
-        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
-
+        var parked = NextArmedWait(broker);
         var runTask = broker.RunJob(
             seededCall,
             connector.Id,
             ConnectorJobKind.Run,
             JsonElement.Parse("""{"command":"echo nobody"}"""),
             RunWorld.Token);
-        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        await parked.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
 
-        // Advance 29 seconds: still waiting.
+        // Advance 29 seconds: still waiting. The call wakes on its fallback timer and arms for the last second.
+        parked = NextArmedWait(broker);
         clock.Advance(TimeSpan.FromSeconds(29));
-        await Task.Delay(50, RunWorld.Token);
+        await parked.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
         runTask.IsCompleted.Should().BeFalse();
 
         // Advance the final second to hit 30 seconds unclaimed.
@@ -586,15 +586,14 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
         // 2. Unclaimed timeout (30s)
         {
             await TouchConnector(world, connector.Id, clock.GetUtcNow());
-            var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
+            var parked = NextArmedWait(broker);
             var runTask = broker.RunJob(
                 await SeedCall(world),
                 connector.Id,
                 ConnectorJobKind.Run,
                 JsonElement.Parse("""{"command":"echo timeout"}"""),
                 RunWorld.Token);
-            await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+            await parked.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
 
             clock.Advance(ConnectorBroker.UnclaimedTimeout);
             await FluentActions.Awaiting(() => runTask.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token))
@@ -605,16 +604,16 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
         // 3. Lease loss (45s)
         {
             await TouchConnector(world, connector.Id, clock.GetUtcNow());
-            var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
+            var parked = NextArmedWait(broker);
             var runTask = broker.RunJob(
                 await SeedCall(world),
                 connector.Id,
                 ConnectorJobKind.Run,
                 JsonElement.Parse("""{"command":"echo lost"}"""),
                 RunWorld.Token);
-            await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+            await parked.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
 
+            parked = NextArmedWait(broker);
             var claimed = await broker.Claim(
                 world.SpaceId,
                 world.UserId,
@@ -622,6 +621,7 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
                 connector.CredentialStamp,
                 RunWorld.Token);
             claimed.Outcome.Should().Be(ClaimJobOutcome.Assigned);
+            await parked.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
 
             clock.Advance(ConnectorBroker.LeaseDuration);
             await FluentActions.Awaiting(() => runTask.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token))
@@ -805,6 +805,17 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
 
     private static Task<int> CountAllJobs(RunWorld world) =>
         world.Read(db => db.ConnectorJobs.AsNoTracking().CountAsync(RunWorld.Token));
+
+    /// <summary>
+    /// Completes when the broker next arms a wait's timer. The timer is sized from a read of the clock, so moving a
+    /// fake clock before then can land between that read and the timer, which then never fires.
+    /// </summary>
+    private static Task NextArmedWait(ConnectorBroker broker)
+    {
+        var armed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.OnWaitArmed = () => armed.TrySetResult();
+        return armed.Task;
+    }
 
     #endregion
 }

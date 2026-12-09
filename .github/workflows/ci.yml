@@ -17,11 +17,13 @@ env:
   DOTNET_NOLOGO: "true"
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
 
+# The build, the format check, the tests outside Drover.Server.Tests and each server test shard run as parallel jobs,
+# so the slowest of them, not their sum, sets how long a pull request waits. "Build, format, test" gathers them all.
 jobs:
   build:
-    name: Build, format, other tests
+    name: Build, packages, upgrade
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -40,11 +42,6 @@ jobs:
           dotnet build tests/Drover.Native.UITests --no-restore -c Debug -warnaserror
       - name: Build, warnings are errors
         run: dotnet build Drover.slnx --no-restore -c Release -warnaserror
-      - name: Format check
-        run: dotnet format Drover.slnx --no-restore --verify-no-changes
-      # Drover.Server.Tests runs in the server-tests shards; here it matches no tests, which is exit code 8.
-      - name: Test everything except Drover.Server.Tests
-        run: dotnet test --solution Drover.slnx --no-build -c Release -- --filter-not-class 'Drover.Server.Tests.*' --ignore-exit-code 8
       - name: Vulnerable packages
         run: dotnet list Drover.slnx package --vulnerable --include-transitive
       - name: License check
@@ -76,6 +73,48 @@ jobs:
           timeout 90 bash -c 'until docker exec upgrade-postgres pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
           python3 scripts/check-native-session-redeploy.py --upgrade \
             "$RUNNER_TEMP/base-server/Drover.Server.dll" "$RUNNER_TEMP/candidate-server/Drover.Server.dll"
+
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore Drover.slnx
+      # The format check loads the solution's own analyzers and code fixes, so they are built first.
+      - name: Build the analyzers
+        run: dotnet build tools/Drover.Analyzers.CodeFixes --no-restore
+      - name: Format check
+        run: dotnet format Drover.slnx --no-restore --verify-no-changes
+
+  other-tests:
+    name: Tests outside Drover.Server.Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore Drover.slnx
+      - name: Build
+        run: dotnet build Drover.slnx --no-restore -c Release
+      # Drover.Server.Tests runs in the server-tests shards; here it matches no tests, which is exit code 8.
+      - name: Test everything except Drover.Server.Tests
+        run: dotnet test --solution Drover.slnx --no-build -c Release -- --filter-not-class 'Drover.Server.Tests.*' --ignore-exit-code 8
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -127,11 +166,11 @@ jobs:
           path: "**/TestResults/**"
           if-no-files-found: ignore
 
-  # The required check. It passes only when the build and every shard passed.
+  # The required check. It passes only when the build, the format check, and every test job passed.
   build-test:
     name: Build, format, test
     if: always()
-    needs: [build, server-tests]
+    needs: [build, format, other-tests, server-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
