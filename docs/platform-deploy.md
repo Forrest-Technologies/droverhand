@@ -268,6 +268,43 @@ recent version, with a schedule such as `15 * * * *` (every hour). It keeps each
 never touches volumes, so an app scaled to 0 keeps its image and its data. Leave room for two builds of each image at
 once, about 12 GB, besides the rest of the host.
 
+## 7. The Claude plan
+
+The Claude plan (`anthropic_signin`) needs the Claude runner, a service of its own that `docker compose` starts for you
+and a platform does not. Without it, the Models screen says the runner is not set up
+([self-hosting](self-hosting.md#claude-plan)). It is one more app built from this repository, so a push to the tracked
+branch updates it like the others.
+
+| App | How it is built | Instances | What it does |
+| --- | --- | --- | --- |
+| `drover-claude-runner` | `captain-definition-claude-runner` | 1 | Runs the Claude Code command line tool for each person who signs in with a Claude plan |
+
+On the app, set the captain definition path to its file, connect the repository and branch the serving app uses, and
+add its webhook URL to the repository's push webhooks. Do not expose it to the internet: leave the HTTP setting off and
+give it no domain. The serving app reaches it on the platform's private network.
+
+Persistent directories, both writable by the image's user (uid 1654, which owns them in the image, so a new volume
+starts out writable):
+
+| Path | Holds |
+| --- | --- |
+| `/var/lib/claude-runner/profiles` | One private folder for each Claude sign-in. Losing it signs everyone out of the Claude plan. Reuse the same volume on every deploy. |
+| `/opt/claude` | The command line tool, which the runner installs at the first sign-in. Losing it only makes the next sign-in install it again. |
+
+Make one long random secret (at least 32 characters) and give it to both apps. Never set it in more than those two
+places:
+
+| App | Variable | Value |
+| --- | --- | --- |
+| `drover-claude-runner` | `ClaudeRunner__Secret` | The secret |
+| `drover` (serving app) | `Drover__Models__ClaudeRunner__Secret` | The same secret |
+| `drover` (serving app) | `Drover__Models__ClaudeRunner__Address` | `http://srv-captain--drover-claude-runner:8080` |
+
+The runner holds no database password, and the serving app holds no runner login. Optionally set `CLAUDE_CODE_VERSION`
+on the runner to pick the release it installs (see self-hosting). The runner answers `GET /health` for the
+platform's health check. Its way out to the internet is the platform's ordinary network, so block your private
+addresses from it with the host's firewall if that matters (see self-hosting).
+
 ## Checking it
 
 1. The serving app becomes ready, and its log shows no error about the database role.

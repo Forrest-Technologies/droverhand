@@ -247,7 +247,7 @@ jobs:
       - name: Build the engine gate image
         run: docker build --tag drover-gate:local --file src/Drover.EngineGate/Dockerfile .
       - name: Build the Claude runner image
-        run: docker build --target claude-runner --tag drover-claude-runner:local .
+        run: docker build --tag drover-claude-runner:local --file src/Drover.ClaudeRunner/Dockerfile .
       - name: Check the image default for uploaded files
         run: |
           docker run --rm --network none --entrypoint sh drover:local -ec '

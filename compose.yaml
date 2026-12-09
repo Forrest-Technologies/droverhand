@@ -185,7 +185,7 @@ services:
   claude-runner:
     build:
       context: .
-      target: claude-runner
+      dockerfile: src/Drover.ClaudeRunner/Dockerfile
     image: drover-claude-runner:local
     user: "1654:1654"
     restart: unless-stopped
