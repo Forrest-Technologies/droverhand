@@ -23,7 +23,9 @@ internal static class ContainerProfile
 
     private static readonly string[] proxyVariables = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy"];
 
-    private const string TmpOptions = "rw,nosuid,nodev,size=512m,mode=1777";
+    // /tmp runs programs: build tools, test runners and installers run what they unpack there, and the home folder runs
+    // programs anyway, so leaving it out would only break them. It never honors setuid or device files.
+    private const string TmpOptions = "rw,exec,nosuid,nodev,size=512m,mode=1777";
 
     private const string RunOptions = "rw,nosuid,nodev,size=16m,mode=1777";
 

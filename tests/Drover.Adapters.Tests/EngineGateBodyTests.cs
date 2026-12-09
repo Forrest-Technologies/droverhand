@@ -26,6 +26,14 @@ public sealed class EngineGateBodyTests
     public void The_adapters_container_body_passes(NetworkAccess access) =>
         BodyRules.ContainerCreate(Create(access), name, settings).Should().BeNull();
 
+    [Fact]
+    public void The_adapter_lets_tmp_run_programs_and_never_honor_setuid_or_devices()
+    {
+        var tmp = Host(JsonNode.Parse(Create(NetworkAccess.Off))!.AsObject())["Tmpfs"]!["/tmp"]!.GetValue<string>().Split(',');
+
+        tmp.Should().Contain(["exec", "nosuid", "nodev"]);
+    }
+
     [Theory]
     [InlineData(NetworkAccess.Off)]
     [InlineData(NetworkAccess.Allowlist)]
@@ -195,7 +203,8 @@ public sealed class EngineGateBodyTests
             { "process limit above the ceiling", body => Host(body)["PidsLimit"] = settings.MaxPids + 1 },
             { "memory as text", body => Host(body)["Memory"] = "1000" },
             { "memory as a fraction", body => Host(body)["Memory"] = 1.5 },
-            { "tmpfs that runs programs", body => Host(body)["Tmpfs"] = new JsonObject { ["/tmp"] = "rw,exec,nosuid,nodev" } },
+            { "run that runs programs", body => Host(body)["Tmpfs"] = new JsonObject { ["/tmp"] = "rw,exec,nosuid,nodev", ["/run"] = "rw,exec,nosuid,nodev" } },
+            { "tmp that honors setuid", body => Host(body)["Tmpfs"] = new JsonObject { ["/tmp"] = "rw,exec,suid,nodev" } },
             { "tmpfs with suid", body => Host(body)["Tmpfs"] = new JsonObject { ["/tmp"] = "rw,suid,nodev" } },
             { "tmpfs somewhere else", body => Host(body)["Tmpfs"] = new JsonObject { ["/etc"] = "rw,nosuid,nodev" } },
             { "restart always", body => Host(body)["RestartPolicy"] = new JsonObject { ["Name"] = "always" } },
