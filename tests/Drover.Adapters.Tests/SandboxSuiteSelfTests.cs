@@ -96,7 +96,7 @@ public sealed class SandboxSuiteSelfTests : SandboxProviderConformance
 
         public Task<SandboxHandle> Create(SandboxSpec spec, CancellationToken cancellationToken)
         {
-            if (spec.Desktop)
+            if (spec.Desktop || spec.Cpu is not null || spec.MemoryMb is not null)
             {
                 throw Refused();
             }

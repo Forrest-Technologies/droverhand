@@ -256,6 +256,47 @@ public sealed class E2BWireTests
     }
 
     [Fact]
+    public async Task A_size_sends_its_core_count()
+    {
+        var rig = E2BRig.Start(SandboxScenarios.CreatesWithMetadata);
+
+        await rig.Subject.Provider.Create(rig.Subject.Spec with { Cpu = 1 }, CancellationToken.None);
+
+        var create = rig.Handler.Requests.Single();
+        create.Json.GetProperty("cpuCount").GetInt32().Should().Be(1);
+        create.Json.TryGetProperty("memoryMB", out _).Should().BeFalse("creation has no memory field");
+        create.Json.TryGetProperty("memoryMb", out _).Should().BeFalse("creation has no memory field");
+    }
+
+    [Fact]
+    public async Task No_size_sends_no_core_count()
+    {
+        var rig = E2BRig.Start(SandboxScenarios.CreatesWithMetadata);
+
+        await rig.Subject.Provider.Create(rig.Subject.Spec, CancellationToken.None);
+
+        rig.Handler.Requests.Single().Json.TryGetProperty("cpuCount", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_memory_size_is_refused()
+    {
+        var rig = E2BRig.Start(SandboxScenarios.CreatesWithMetadata);
+
+        var failure = await FluentActions.Awaiting(() => rig.Subject.Provider.Create(rig.Subject.Spec with { MemoryMb = 1024 }, CancellationToken.None))
+            .Should().ThrowAsync<SandboxProviderException>();
+
+        failure.Which.Failure.Should().Be(SandboxFailure.NotSupported);
+        rig.Handler.Requests.Should().BeEmpty("nothing is sent for a memory size the provider cannot set");
+    }
+
+    [Fact]
+    public void E2B_claims_cores_at_creation_and_not_memory()
+    {
+        E2BRig.Claims().Should().Match<SandboxCapabilities>(claims => claims.CpuAtCreate && !claims.MemoryAtCreate);
+    }
+
+    [Fact]
     public async Task The_first_operation_reads_the_providers_record_and_the_next_within_the_fresh_time_does_not()
     {
         var rig = E2BRig.Start(SandboxScenarios.RoundTripsBinary);
