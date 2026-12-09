@@ -17,6 +17,9 @@ public static class ModelConnectionKinds
     /// </summary>
     public const string ServerSpeech = "server_speech";
 
+    /// <summary>The operator's own Haru live-call service.</summary>
+    public const string ServerHaru = "server_haru";
+
     /// <summary>
     /// A person's own GitHub Copilot plan. Each person signs in with the operator's registered GitHub OAuth app;
     /// there is no key and no address to paste.

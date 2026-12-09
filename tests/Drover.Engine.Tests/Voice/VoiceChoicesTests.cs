@@ -45,7 +45,7 @@ public sealed class VoiceChoicesTests
     }
 
     [Fact]
-    public void The_servers_own_service_is_the_last_resort_for_listening_and_speaking_and_never_for_live_calls()
+    public void The_servers_own_service_is_the_last_resort_for_listening_and_speaking_when_no_live_service_is_configured()
     {
         var failed = Source("Broken", ConnectionStatus.Failed, ("tts-1", Speaks));
 
@@ -58,6 +58,21 @@ public sealed class VoiceChoicesTests
         VoiceChoices.Resolve(VoiceSlot.Live, null, [], server).Should().BeNull();
         VoiceChoices.Resolve(VoiceSlot.Speak, null, [Source("Works", ConnectionStatus.Ready, ("tts-1", Speaks))], server)!.Candidate.IsServer
             .Should().BeFalse("the space's own model comes first");
+    }
+
+    [Fact]
+    public void Haru_is_a_live_call_fallback_when_its_address_is_configured()
+    {
+        var own = noServer with { HaruAddress = new Uri("http://haru:8000/v1") };
+        var working = Source("Working", ConnectionStatus.Ready, ("live-model", new ModelCapabilities { RealtimeVoice = true }));
+
+        var fallback = VoiceChoices.Resolve(VoiceSlot.Live, null, [], own);
+        fallback.Should().Match<VoicePick>(pick => pick.Automatic
+            && pick.Candidate.IsServer && pick.Candidate.Kind == ModelConnectionKinds.ServerHaru
+            && pick.Candidate.Model == ServerVoiceOptions.HaruModel && pick.Candidate.Address == own.HaruAddress);
+        VoiceChoices.Resolve(VoiceSlot.Live, null, [working], own)!.Candidate.ConnectionId.Should().Be(working.Connection.Id);
+        VoiceChoices.Candidates(VoiceSlot.Speak, [], own).Should().BeEmpty();
+        VoiceChoices.Candidates(VoiceSlot.Listen, [], own).Should().BeEmpty();
     }
 
     #endregion

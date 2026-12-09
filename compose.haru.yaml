@@ -1,0 +1,37 @@
+# docker compose -f compose.yaml -f compose.haru.yaml up -d --build
+# Optional live calls on a Linux host with an NVIDIA GPU and NVIDIA Container Toolkit.
+services:
+  droverhand:
+    environment:
+      Drover__Voice__Haru__BaseUrl: http://haru:8000/v1
+
+  haru:
+    image: vllm/vllm-omni:v0.34.0@sha256:9ebe23bf849e2cc2c0d474db6fbb964ca81ba0cee912b8c21b4bd38b5d1c0791
+    command:
+      - vllm
+      - serve
+      - higurashi-ai/Haru-4B
+      - --omni
+      - --deploy-config
+      - /app/vllm-omni/vllm_omni/deploy/haru.yaml
+      - --revision
+      - 8d6e83bcd3701a76fc27a764965665da1df7da78
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    gpus:
+      - driver: nvidia
+        count: 1
+    shm_size: 2g
+    environment:
+      HF_HOME: /models
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    volumes:
+      - haru-models:/models
+
+volumes:
+  haru-models:

@@ -165,3 +165,11 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 - Everything else fails the license check in CI, including LGPL, GPL, MPL, any source-available license, and any package with no license expression.
 - Adding a package means: add it to `Directory.Packages.props`, add a row to this file with license, maintainer, and wrapped-or-direct reason, and let the license check pass. `AGENTS.md` states this.
 - Transitive packages are checked too. An exception needs an entry in `licenses/allowed-exceptions.json` with a reason, which a reviewer sees.
+
+
+### Optional live-call container
+
+| Dependency | License | Maintainer | Use |
+| --- | --- | --- | --- |
+| [vLLM-Omni](https://github.com/vllm-project/vllm-omni/tree/v0.34.0) | Apache-2.0 | vLLM Project | Separate, opt-in inference container. DroverHand wraps its duplex WebSocket behind the live-call adapter. |
+| [Haru-4B](https://huggingface.co/higurashi-ai/Haru-4B/tree/8d6e83bcd3701a76fc27a764965665da1df7da78) | Apache-2.0 | Higurashi AI | Model downloaded by the optional inference service. |

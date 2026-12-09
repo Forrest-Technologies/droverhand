@@ -130,6 +130,7 @@ public static class ServiceCollectionExtensions
     /// </summary>
     public static IHttpClientBuilder AddOperatorSpeech(this IServiceCollection services)
     {
+        services.AddSingleton<IRealtimeVoice, HaruVoice>();
         services.AddSingleton<OperatorSpeech>();
         services.AddSingleton<ISpeechToText>(provider => provider.GetRequiredService<OperatorSpeech>());
         services.AddSingleton<ITextToSpeech>(provider => provider.GetRequiredService<OperatorSpeech>());
