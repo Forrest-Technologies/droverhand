@@ -36,7 +36,7 @@ internal sealed class SandboxNetworks(EngineClient engine, DockerOptions options
     /// </summary>
     public async Task<bool> FindServer(CancellationToken cancellationToken)
     {
-        var found = await engine.InspectContainer(options.ServerContainer, cancellationToken);
+        var found = await engine.FindContainer(options.ServerContainer, cancellationToken);
         Volatile.Write(ref serverId, found?.Id);
 
         return found is not null;

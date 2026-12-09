@@ -32,6 +32,17 @@ public sealed class DockerNetworkTests
     }
 
     [Fact]
+    public async Task Finds_the_server_by_the_short_id_its_host_name_carries_without_reading_its_settings()
+    {
+        var (provider, engine) = Start(options => options.ServerContainer = FakeDockerEngine.ServerId[..12]);
+
+        await provider.Settle(cancel);
+
+        provider.Capabilities.CanLockEgress.Should().BeTrue();
+        engine.Calls.Should().NotContain(call => call.Contains("/containers/server", StringComparison.Ordinal), "the engine proxy describes no container but a sandbox");
+    }
+
+    [Fact]
     public async Task Claims_only_a_closed_network_and_says_why_when_the_server_is_not_in_a_container()
     {
         var (provider, engine) = Start();
