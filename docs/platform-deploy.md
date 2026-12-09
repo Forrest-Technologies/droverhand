@@ -184,8 +184,34 @@ This is not supported yet. Until it is, let people reach the platform's proxy di
 
 ## 6. Docker sandboxes
 
-Bots get a computer of their own from Docker on the same host. Four more apps make that work, each built from this
-repository so a push to the tracked branch updates it like the serving app:
+Bots get a computer of their own from Docker on the same host. Each sandbox is a container the server makes through the
+host's Docker engine, with its own home volume and, when its network is on, its own private network.
+
+### How the pieces fit
+
+```
+drover (serving app) --tcp 2375--> drover-docker-gate --tcp 2375--> drover-docker-proxy --socket--> Docker engine
+       ^                                                                                                   |
+       +------ egress proxy, port 8081 <------ sandbox container (drover-<id>) <------ made by the engine ---+
+```
+
+- **The serving app never holds the Docker socket.** It sends its engine calls to the gate. The gate reads every call
+  that makes something (a container, an exec, a volume, a network) and passes only the exact sandbox profile: a
+  read-only root, every capability dropped, no host mounts, limits on memory, CPU and processes, and one of the two
+  sandbox images. The proxy is the only app that mounts the socket, and it forwards only the calls the server needs, on
+  names that start with `drover-`. Each of the three answers only the one before it.
+- **A sandbox reaches the internet only through the serving app.** A sandbox with its network on sits on its own
+  internal Docker network with no route out. The serving app joins that network under the name `drover-egress`, and
+  the sandbox's `HTTP_PROXY` and `HTTPS_PROXY` point at the egress proxy on port 8081 with a login made for that
+  sandbox. The egress proxy checks the bot's network setting on every connection and refuses private addresses. A
+  sandbox with its network off has no network at all.
+- **Idle sandboxes stop, and their files stay.** A stopped sandbox starts again on the bot's next command, from the
+  same home volume.
+
+### The apps
+
+Four apps besides the serving app, each built from this repository so a push to the tracked branch updates it like
+the serving app:
 
 | App | How it is built | Instances | What it does |
 | --- | --- | --- | --- |
@@ -195,11 +221,16 @@ repository so a push to the tracked branch updates it like the serving app:
 | `drover-docker-proxy` | The pinned `socket-proxy` image named in `compose.yaml` | 1 | The only app that holds the Docker socket |
 
 On each built app, set the captain definition path to its file and connect the repository and branch the serving app
-uses, with its webhook. An app with 0 instances only builds; its image stays as `img-captain-<app>:latest`.
+uses. Then add the app's webhook URL (from its deployment settings) to the repository's webhooks for push events,
+alongside the serving app's: without it, a push rebuilds the serving app and leaves the sandbox images and the gate as
+they were. An app with 0 instances only builds; its image stays as `img-captain-<app>:latest`, and the cleanup below
+keeps it because it is the app's deployed version.
 
 The gate and the proxy must see each caller's own address, so give both the service update override
-`EndpointSpec: {Mode: dnsrr}`. The proxy takes the arguments of the `docker-proxy` service in `compose.yaml`, with
-`-allowfrom=tasks.drover-docker-gate`, and the host path `/var/run/docker.sock` mounted at the same path. Give the gate:
+`EndpointSpec: {Mode: dnsrr}`. Run both read-only with every capability dropped and `NoNewPrivileges`. The proxy takes
+the arguments of the `docker-proxy` service in `compose.yaml`, with `-allowfrom=tasks.drover-docker-gate` in place of
+`-allowfrom=docker-gate`, runs as `0:0` (the socket belongs to root), and has the host path `/var/run/docker.sock`
+mounted at the same path. Give the gate:
 
 | Variable | Value |
 | --- | --- |
@@ -218,6 +249,24 @@ And the serving app:
 The engine address is the operator's own setting, so it is reached even where `AllowPrivateAddresses` is `false`. The
 server joins each sandbox's private network itself; its subnet, `10.213.0.0/16` by default
 (`Drover__Sandbox__Docker__Subnet`), must not overlap a network already on the host.
+
+### Updates reach sandboxes by themselves
+
+A push rebuilds both sandbox images under the same `:latest` names. The server compares the image a stopped sandbox
+was made from with the one its name stands for now; when they differ, it makes the sandbox again from the new image
+when it resumes, with the same home folder, settings and network login. A sandbox that is running keeps its image until
+it next goes idle, so a rebuild never cuts off work in progress. When a new version of the server changes how the desktop starts, a
+sandbox whose session is already up restarts that session the next time its screen is used. Nothing needs restarting
+by hand.
+
+### Disk
+
+The images are large because they carry the developer toolchains: about 2.6 GB on disk for the plain one and 3.2 GB for
+the one with a screen, and every push builds them again. Each build leaves the previous image behind. Turn on the
+platform's cleanup of old images and run it often, not nightly: on CapRover, the dashboard's disk cleanup settings: keep 1
+recent version, with a schedule such as `15 * * * *` (every hour). It keeps each app's deployed image and one before it, and
+never touches volumes, so an app scaled to 0 keeps its image and its data. Leave room for two builds of each image at
+once, about 12 GB, besides the rest of the host.
 
 ## Checking it
 
