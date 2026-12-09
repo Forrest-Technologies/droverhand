@@ -23,6 +23,24 @@ public sealed class DockerOptions
 
     public int PidsLimit { get; set; } = 1024;
 
+    /// <summary>
+    /// The port Drover's egress proxy listens on in the server's own container, or 0 when no proxy runs. A sandbox with
+    /// a network reaches it as <c>drover-egress</c> on its own network. With 0, only a closed network is offered.
+    /// </summary>
+    public int EgressPort { get; set; }
+
+    /// <summary>
+    /// The address block each sandbox's network takes a /29 from, so the sandboxes of one engine can number in the
+    /// thousands and not the few dozen an engine's default pools allow. It must not overlap a network the host uses.
+    /// </summary>
+    public string Subnet { get; set; } = "10.213.0.0/16";
+
+    /// <summary>
+    /// The name or id of the server's own container, which the adapter attaches to each sandbox network. A container
+    /// engine sets a container's host name to its id, so the default is this machine's name.
+    /// </summary>
+    public string ServerContainer { get; set; } = Environment.MachineName;
+
     #endregion
 
     #region Public Methods
@@ -35,6 +53,12 @@ public sealed class DockerOptions
         if (string.IsNullOrWhiteSpace(Image))
         {
             throw new InvalidOperationException("Drover:Sandbox:Docker:Image must name the sandbox image.");
+        }
+
+        if (EgressPort is < 0 or > 65535 || !SubnetPool.TryParse(Subnet, out _))
+        {
+            throw new InvalidOperationException(
+                "Drover:Sandbox:Docker:Subnet must be an IPv4 block such as 10.213.0.0/16, between /8 and /24, and the egress port must be between 0 and 65535.");
         }
 
         if (MemoryMb < 64 || Cpus <= 0 || PidsLimit < 16)

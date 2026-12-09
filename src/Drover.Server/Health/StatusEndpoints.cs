@@ -202,7 +202,9 @@ public static class StatusEndpoints
 
         if (sandboxes.IsConfigured)
         {
-            return Row(Server, "Sandboxes", Ok, "Configured. Bots given a sandbox can run code in it.");
+            return Row(Server, "Sandboxes", Ok, sandboxes.Note is { } note
+                ? $"Configured. Bots given a sandbox can run code in it. {note}"
+                : "Configured. Bots given a sandbox can run code in it.");
         }
 
         var setting = $"set E2B_API_KEY in .env (or {sandboxKeySetting}), or run the Docker sandbox service with docker compose up";

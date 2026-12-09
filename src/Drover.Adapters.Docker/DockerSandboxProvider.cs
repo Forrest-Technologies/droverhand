@@ -47,14 +47,11 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
     private (string? Problem, DateTimeOffset At)? readiness;
 
-    private readonly SandboxCapabilities capabilities = new()
-    {
-        Desktop = false,
-        Networks = new HashSet<NetworkAccess> { NetworkAccess.Off },
-        PauseKeepsProcesses = false,
-        PausesOnItsOwn = false,
-        HardBoundary = HardBoundary,
-    };
+    private readonly SandboxNetworks networks;
+
+    private SandboxCapabilities capabilities = Claims(networked: false);
+
+    private string? note;
 
     #endregion
 
@@ -75,6 +72,8 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
         engine = new EngineClient(httpClients, ClientName, logger);
         runner = new ExecRunner(engine, connector);
         files = new SandboxFiles(runner);
+        networks = new SandboxNetworks(engine, this.options, logger);
+        note = this.options.EgressPort > 0 ? null : DockerFailures.NoProxyText;
     }
 
     #endregion
@@ -83,7 +82,13 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
     public string Kind => ProviderKind;
 
-    public SandboxCapabilities Capabilities => capabilities;
+    /// <summary>
+    /// Off alone until the server has found its own container (<see cref="Settle"/>), which a deployment from
+    /// <c>compose.yaml</c> always can. Then every setting, with egress locked to Drover's proxy.
+    /// </summary>
+    public SandboxCapabilities Capabilities => Volatile.Read(ref capabilities);
+
+    public string? Note => Volatile.Read(ref note);
 
     #endregion
 
@@ -100,7 +105,7 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
         if (spec.Network.Access is not NetworkAccess.Off)
         {
-            throw DockerFailures.NotSupported("Docker sandboxes have no network yet, so only a closed network can be set.");
+            RequireNetwork(spec.EgressToken);
         }
 
         await creating.WaitAsync(cancellationToken);
@@ -159,17 +164,28 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
             logger.LogInformation("Started sandbox container {Container}", sandbox.ProviderSandboxId);
         }
 
+        await KeepNetworkAttached(container, cancellationToken);
+
         return sandbox with { WasPaused = wasPaused };
     }
 
     public async Task Destroy(SandboxHandle sandbox, CancellationToken cancellationToken)
     {
-        if (await Find(sandbox, cancellationToken) is not null)
+        var existing = await Find(sandbox, cancellationToken);
+
+        if (existing is not null)
         {
             await engine.RemoveContainer(sandbox.ProviderSandboxId, cancellationToken);
         }
 
         await RemoveVolumeOf(sandbox, cancellationToken);
+
+        // A container that is gone may have had a network, so one is looked for whenever the adapter manages them.
+        if (existing is null ? networks.Ready : IsNetworked(existing))
+        {
+            await networks.Remove(sandbox.ProviderSandboxId, cancellationToken);
+        }
+
         recentTokens.TryRemove(sandbox.ProviderSandboxId, out _);
         logger.LogInformation("Destroyed sandbox container {Container}", sandbox.ProviderSandboxId);
     }
@@ -210,15 +226,38 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
         return await files.List(sandbox.ProviderSandboxId, path, cancellationToken);
     }
 
-    /// <summary>A closed network is the only setting, and the container already has it. Anything else is refused after the check.</summary>
-    public async Task SetNetworkPolicy(SandboxHandle sandbox, NetworkPolicy policy, CancellationToken cancellationToken)
-    {
-        _ = await FindExisting(sandbox, cancellationToken);
+    public Task SetNetworkPolicy(SandboxHandle sandbox, NetworkPolicy policy, CancellationToken cancellationToken) =>
+        SetNetworkPolicy(sandbox, policy, null, cancellationToken);
 
-        if (policy.Access is not NetworkAccess.Off)
+    /// <summary>
+    /// Off and any other setting differ by the container's network, which cannot change on a live container, so it is
+    /// made again around the same volume: files stay, running programs end, as on a pause. Named hosts and open differ
+    /// only in what the proxy allows, which it reads from the bot's setting on every connection, so nothing changes here.
+    /// </summary>
+    public async Task SetNetworkPolicy(SandboxHandle sandbox, NetworkPolicy policy, string? egressToken, CancellationToken cancellationToken)
+    {
+        var container = await FindExisting(sandbox, cancellationToken);
+        var networked = IsNetworked(container);
+
+        if (policy.Access is NetworkAccess.Off)
         {
-            throw DockerFailures.NotSupported("Docker sandboxes have no network yet, so only a closed network can be set.");
+            if (networked)
+            {
+                await Recreate(sandbox, container, egressToken: null, cancellationToken);
+            }
+
+            return;
         }
+
+        RequireNetwork(egressToken);
+
+        if (networked)
+        {
+            _ = await networks.Ensure(sandbox.ProviderSandboxId, KeyOf(container), cancellationToken);
+            return;
+        }
+
+        await Recreate(sandbox, container, egressToken, cancellationToken);
     }
 
     public async Task<string?> Problem(CancellationToken cancellationToken)
@@ -266,14 +305,33 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
             var token = tokenSource();
             var request = ContainerProfile.Build(spec, options, name, HashOf(token));
+            var networked = request.HostConfig.NetworkMode != "none";
             await engine.CreateVolume(ContainerProfile.BuildVolume(spec, name), cancellationToken);
 
-            if (await engine.CreateContainer(name, request, cancellationToken) is null)
+            if (networked)
             {
-                continue;
+                _ = await networks.Ensure(name, spec.IdempotencyKey, cancellationToken);
             }
 
-            await StartOrRemove(name, cancellationToken);
+            try
+            {
+                if (await engine.CreateContainer(name, request, cancellationToken) is null)
+                {
+                    continue;
+                }
+
+                await StartOrRemove(name, cancellationToken);
+            }
+            catch
+            {
+                if (networked)
+                {
+                    await networks.Remove(name, CancellationToken.None);
+                }
+
+                throw;
+            }
+
             Remember(name, token);
             logger.LogInformation("Created sandbox container {Container} for sharing group {SharingGroupId}", name, spec.SharingGroupId);
 
@@ -322,6 +380,205 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
         }
 
         recentTokens[name] = (token, now);
+    }
+
+    #endregion
+
+    #region Networks
+
+    private static SandboxCapabilities Claims(bool networked)
+    {
+        HashSet<NetworkAccess> offered = [NetworkAccess.Off];
+
+        if (networked)
+        {
+            offered.Add(NetworkAccess.Allowlist);
+            offered.Add(NetworkAccess.Open);
+        }
+
+        return new SandboxCapabilities
+        {
+            Desktop = false,
+            Networks = offered,
+            CanLockEgress = networked,
+            PauseKeepsProcesses = false,
+            PausesOnItsOwn = false,
+            HardBoundary = HardBoundary,
+        };
+    }
+
+    /// <summary>
+    /// Finds the server's own container and, when it is there, offers every network setting. Runs at start and then
+    /// every few minutes: it also removes the networks of sandboxes that are gone and gives the server back to the
+    /// networks of those that are not, which a server made again has lost. A server outside a container keeps Off
+    /// alone and says why. Takes the creation gate, so it never removes a network a creation has just made.
+    /// </summary>
+    public async Task Settle(CancellationToken cancellationToken)
+    {
+        if (options.EgressPort <= 0)
+        {
+            return;
+        }
+
+        await creating.WaitAsync(cancellationToken);
+
+        try
+        {
+            if (!await networks.FindServer(cancellationToken))
+            {
+                if (Volatile.Read(ref note) != DockerFailures.NoNetworkText)
+                {
+                    logger.LogInformation("The server is not running in a container on this Docker host, so Docker sandboxes have no network");
+                }
+
+                Volatile.Write(ref capabilities, Claims(networked: false));
+                Volatile.Write(ref note, DockerFailures.NoNetworkText);
+
+                return;
+            }
+
+            await networks.Settle(cancellationToken);
+            Volatile.Write(ref capabilities, Claims(networked: true));
+            Volatile.Write(ref note, null);
+        }
+        finally
+        {
+            creating.Release();
+        }
+    }
+
+    /// <summary>Refuses a network the adapter cannot give: the server was not found in a container, or no egress credential came with the request.</summary>
+    private void RequireNetwork(string? egressToken)
+    {
+        if (!networks.Ready)
+        {
+            throw DockerFailures.NotSupported(options.EgressPort > 0 ? DockerFailures.NoNetworkText : DockerFailures.NoProxyText);
+        }
+
+        if (egressToken is null)
+        {
+            throw new SandboxProviderException(SandboxFailure.Rejected, "A sandbox with a network needs the credential for Drover's egress proxy.");
+        }
+    }
+
+    private static bool IsNetworked(ContainerReply container) =>
+        container.HostConfig?.NetworkMode is { } mode && mode.StartsWith("drover-net-", StringComparison.Ordinal);
+
+    private static Guid KeyOf(ContainerReply container) =>
+        Guid.TryParse(container.Config?.Labels?.GetValueOrDefault(SandboxLabels.Key), out var key)
+            ? key
+            : throw DockerFailures.HandleMismatch();
+
+    /// <summary>
+    /// Makes the container again with the other network mode, around the same volume. The old one is stopped and
+    /// renamed first and removed only after the new one is running. If the new one fails, it is removed and the old one
+    /// is named and started again, so a failed change leaves the sandbox as it was.
+    /// </summary>
+    private async Task Recreate(SandboxHandle sandbox, ContainerReply old, string? egressToken, CancellationToken cancellationToken)
+    {
+        await creating.WaitAsync(cancellationToken);
+
+        try
+        {
+            var name = sandbox.ProviderSandboxId;
+            var key = KeyOf(old);
+            var wasRunning = old.State is { Running: true };
+            var request = ContainerProfile.Rebuild(old, options, name, key, egressToken);
+
+            if (egressToken is not null)
+            {
+                _ = await networks.Ensure(name, key, cancellationToken);
+            }
+
+            var parked = $"drover-{Guid.NewGuid():N}";
+
+            if (wasRunning)
+            {
+                await engine.StopContainer(name, stopGrace, cancellationToken);
+            }
+
+            await engine.RenameContainer(name, parked, cancellationToken);
+
+            try
+            {
+                if (await engine.CreateContainer(name, request, cancellationToken) is null)
+                {
+                    throw DockerFailures.NetworkSetup();
+                }
+
+                if (wasRunning)
+                {
+                    await engine.StartContainer(name, cancellationToken);
+                }
+            }
+            catch (SandboxProviderException failure)
+            {
+                logger.LogWarning("Making sandbox {Container} again failed: {Failure}. The old one is put back", name, failure.Failure);
+                await PutBack(name, parked, wasRunning);
+                throw DockerFailures.NetworkSetup();
+            }
+
+            await RemoveParked(parked);
+
+            if (egressToken is null)
+            {
+                await networks.Remove(name, cancellationToken);
+            }
+
+            logger.LogInformation("Made sandbox container {Container} again with its network {Mode}", name, egressToken is null ? "closed" : "open to the proxy");
+        }
+        finally
+        {
+            creating.Release();
+        }
+    }
+
+    private async Task PutBack(string name, string parked, bool wasRunning)
+    {
+        try
+        {
+            await engine.RemoveContainer(name, CancellationToken.None);
+            await engine.RenameContainer(parked, name, CancellationToken.None);
+
+            if (wasRunning)
+            {
+                await engine.StartContainer(name, CancellationToken.None);
+            }
+        }
+        catch (SandboxProviderException failure)
+        {
+            logger.LogError("Sandbox {Container} could not be put back after a failed change: {Failure}", name, failure.Failure);
+        }
+    }
+
+    private async Task RemoveParked(string parked)
+    {
+        try
+        {
+            await engine.RemoveContainer(parked, CancellationToken.None);
+        }
+        catch (SandboxProviderException failure)
+        {
+            logger.LogWarning("A stopped copy of a sandbox container could not be removed: {Failure}", failure.Failure);
+        }
+    }
+
+    /// <summary>A resumed sandbox on its own network gets the server back, which a server made again has lost. A failure leaves it with no route.</summary>
+    private async Task KeepNetworkAttached(ContainerReply container, CancellationToken cancellationToken)
+    {
+        if (!IsNetworked(container) || !networks.Ready)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = await networks.Ensure(container.Name?.TrimStart('/') ?? string.Empty, KeyOf(container), cancellationToken);
+        }
+        catch (SandboxProviderException failure)
+        {
+            logger.LogWarning("The network of a resumed sandbox is not attached: {Failure}", failure.Failure);
+        }
     }
 
     #endregion

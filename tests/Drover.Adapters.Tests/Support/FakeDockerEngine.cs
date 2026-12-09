@@ -1,0 +1,368 @@
+namespace Drover.Adapters.Tests.Support;
+
+/// <summary>
+/// A small in-memory Docker engine for the checks the recorded fixtures cannot make: what the adapter does across
+/// several calls (a network made, a container made again, a failure half way). It keeps containers, volumes and
+/// networks, answers the calls the adapter makes, and records every request.
+/// </summary>
+internal sealed class FakeDockerEngine : HttpMessageHandler
+{
+    #region Private Fields
+
+    private readonly Lock gate = new();
+
+    private readonly Dictionary<string, FakeContainer> containers = [];
+
+    private readonly Dictionary<string, FakeNetwork> networks = [];
+
+    private readonly List<string> volumes = [];
+
+    private readonly List<string> calls = [];
+
+    private readonly List<(string Path, string Body)> bodies = [];
+
+    private int nextId;
+
+    #endregion
+
+    #region Constants
+
+    /// <summary>The id the engine gives the server's own container, which the adapter attaches to each network.</summary>
+    public const string ServerId = "server-container-id";
+
+    public const string ServerName = "drover-server";
+
+    #endregion
+
+    #region Properties
+
+    /// <summary>When set, a container whose create carries this network mode fails with a server error, once.</summary>
+    public string? FailCreateWithNetworkMode { get; set; }
+
+    /// <summary>When true, making a network fails with a server error.</summary>
+    public bool FailNetworkCreate { get; set; }
+
+    /// <summary>True when the engine has no container for the server, as when the server runs outside Docker.</summary>
+    public bool ServerAbsent { get; set; }
+
+    #endregion
+
+    #region Public Methods
+
+    public IReadOnlyList<string> Calls
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. calls];
+            }
+        }
+    }
+
+    public IReadOnlyList<(string Path, string Body)> Bodies
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. bodies];
+            }
+        }
+    }
+
+    public IReadOnlyDictionary<string, FakeNetwork> Networks
+    {
+        get
+        {
+            lock (gate)
+            {
+                return new Dictionary<string, FakeNetwork>(networks);
+            }
+        }
+    }
+
+    public IReadOnlyDictionary<string, FakeContainer> Containers
+    {
+        get
+        {
+            lock (gate)
+            {
+                return new Dictionary<string, FakeContainer>(containers);
+            }
+        }
+    }
+
+    /// <summary>Adds a network the adapter did not make this run, as one left by a server that stopped.</summary>
+    public void AddNetwork(string name, string subnet, params string[] members)
+    {
+        lock (gate)
+        {
+            networks[name] = new FakeNetwork(name, subnet, [.. members]);
+        }
+    }
+
+    #endregion
+
+    #region Overrides
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
+        var path = request.RequestUri!.AbsolutePath;
+        var query = request.RequestUri.Query;
+
+        lock (gate)
+        {
+            calls.Add($"{request.Method.Method} {path}");
+            bodies.Add(($"{request.Method.Method} {path}", body));
+
+            return Answer(request.Method.Method, path, query, body);
+        }
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private HttpResponseMessage Answer(string method, string path, string query, string body)
+    {
+        var parts = path.Trim('/').Split('/').Select(Uri.UnescapeDataString).ToArray();
+
+        return (method, parts) switch
+        {
+            ("GET", ["_ping"]) => Status(200),
+            ("GET", ["images", _, "json"]) => Json(200, """{"Id":"image"}"""),
+            ("POST", ["volumes", "create"]) => CreateVolume(body),
+            ("GET", ["volumes", var name]) => volumes.Contains(name) ? Json(200, JsonSerializer.Serialize(new { Name = name, Labels = VolumeLabels(name) })) : Status(404),
+            ("DELETE", ["volumes", var name]) => volumes.Remove(name) ? Status(204) : Status(404),
+            ("GET", ["containers", "json"]) => ListContainers(query),
+            ("POST", ["containers", "create"]) => CreateContainer(query, body),
+            ("GET", ["containers", var name, "json"]) => InspectContainer(name),
+            ("POST", ["containers", var name, "start"]) => Change(name, container => container.Running = true),
+            ("POST", ["containers", var name, "stop"]) => Change(name, container => container.Running = false),
+            ("POST", ["containers", var name, "rename"]) => Rename(name, query),
+            ("DELETE", ["containers", var name]) => RemoveContainer(name),
+            ("GET", ["networks"]) => Json(200, JsonSerializer.Serialize(networks.Values.Select(Describe))),
+            ("POST", ["networks", "create"]) => CreateNetwork(body),
+            ("GET", ["networks", var name]) => networks.TryGetValue(name, out var network) ? Json(200, JsonSerializer.Serialize(Describe(network))) : Status(404),
+            ("POST", ["networks", var name, "connect"]) => Connect(name, body),
+            ("POST", ["networks", var name, "disconnect"]) => Disconnect(name, body),
+            ("DELETE", ["networks", var name]) => networks.Remove(name) ? Status(204) : Status(404),
+            _ => Json(500, """{"message":"The fake engine does not know this call."}"""),
+        };
+    }
+
+    private Dictionary<string, string> VolumeLabels(string name) =>
+        containers.Values.FirstOrDefault(container => container.Name == name)?.Labels
+        ?? labelsOfVolume.GetValueOrDefault(name) ?? [];
+
+    private readonly Dictionary<string, Dictionary<string, string>> labelsOfVolume = [];
+
+    private HttpResponseMessage CreateVolume(string body)
+    {
+        using var document = JsonDocument.Parse(body);
+        var name = document.RootElement.GetProperty("Name").GetString()!;
+        volumes.Add(name);
+        labelsOfVolume[name] = document.RootElement.GetProperty("Labels").EnumerateObject().ToDictionary(label => label.Name, label => label.Value.GetString()!);
+
+        return Json(201, JsonSerializer.Serialize(new { Name = name }));
+    }
+
+    private HttpResponseMessage CreateContainer(string query, string body)
+    {
+        var name = Uri.UnescapeDataString(query.Split("name=")[1]);
+        using var document = JsonDocument.Parse(body);
+        var host = document.RootElement.GetProperty("HostConfig");
+        var mode = host.GetProperty("NetworkMode").GetString()!;
+
+        if (containers.ContainsKey(name))
+        {
+            return Json(409, """{"message":"Conflict. The container name is already in use."}""");
+        }
+
+        if (FailCreateWithNetworkMode is not null && mode == FailCreateWithNetworkMode)
+        {
+            FailCreateWithNetworkMode = null;
+
+            return Json(500, """{"message":"engine trouble"}""");
+        }
+
+        var config = document.RootElement;
+        containers[name] = new FakeContainer(
+            name,
+            $"container-{++nextId}",
+            config.GetProperty("Image").GetString()!,
+            [.. config.GetProperty("Env").EnumerateArray().Select(entry => entry.GetString()!)],
+            config.GetProperty("Labels").EnumerateObject().ToDictionary(label => label.Name, label => label.Value.GetString()!),
+            mode);
+
+        if (networks.TryGetValue(mode, out var joined))
+        {
+            joined.Members.Add(containers[name].Id);
+        }
+
+        return Json(201, JsonSerializer.Serialize(new { Id = containers[name].Id }));
+    }
+
+    private HttpResponseMessage InspectContainer(string name)
+    {
+        if (name == ServerName)
+        {
+            return ServerAbsent ? Status(404) : Json(200, JsonSerializer.Serialize(new { Id = ServerId, Name = $"/{ServerName}", State = new { Status = "running", Running = true }, Config = new { Labels = new Dictionary<string, string>() } }));
+        }
+
+        if (!containers.TryGetValue(name, out var container))
+        {
+            return Status(404);
+        }
+
+        return Json(
+            200,
+            JsonSerializer.Serialize(new
+            {
+                Id = container.Id,
+                Name = $"/{container.Name}",
+                State = new { Status = container.Running ? "running" : "exited", Running = container.Running },
+                Config = new { container.Labels, container.Env, container.Image },
+                HostConfig = new { NetworkMode = container.NetworkMode },
+            }));
+    }
+
+    private HttpResponseMessage ListContainers(string query)
+    {
+        var filter = Uri.UnescapeDataString(query);
+        var matching = containers.Values.Where(container => container.Labels.Any(label => filter.Contains($"{label.Key}={label.Value}", StringComparison.Ordinal) && label.Key == "drover.key"));
+
+        return Json(200, JsonSerializer.Serialize(matching.Select(container => new { container.Id, Names = new[] { $"/{container.Name}" }, container.Labels })));
+    }
+
+    private HttpResponseMessage Change(string name, Action<FakeContainer> change)
+    {
+        if (!containers.TryGetValue(name, out var container))
+        {
+            return Status(404);
+        }
+
+        change(container);
+
+        return Status(204);
+    }
+
+    private HttpResponseMessage Rename(string name, string query)
+    {
+        if (!containers.Remove(name, out var container))
+        {
+            return Status(404);
+        }
+
+        var newName = Uri.UnescapeDataString(query.Split("name=")[1]);
+        containers[newName] = container with { Name = newName };
+
+        return Status(204);
+    }
+
+    private HttpResponseMessage RemoveContainer(string name)
+    {
+        if (!containers.Remove(name, out var container))
+        {
+            return Status(404);
+        }
+
+        foreach (var network in networks.Values)
+        {
+            network.Members.Remove(container.Id);
+        }
+
+        return Status(204);
+    }
+
+    private HttpResponseMessage CreateNetwork(string body)
+    {
+        using var document = JsonDocument.Parse(body);
+        var name = document.RootElement.GetProperty("Name").GetString()!;
+
+        if (FailNetworkCreate)
+        {
+            return Json(500, """{"message":"no address pool left"}""");
+        }
+
+        if (networks.ContainsKey(name))
+        {
+            return Json(409, """{"message":"network already exists"}""");
+        }
+
+        var subnet = document.RootElement.GetProperty("IPAM").GetProperty("Config")[0].GetProperty("Subnet").GetString()!;
+        networks[name] = new FakeNetwork(name, subnet, []) { Internal = document.RootElement.GetProperty("Internal").GetBoolean() };
+
+        return Json(201, JsonSerializer.Serialize(new { Id = $"network-{name}" }));
+    }
+
+    private HttpResponseMessage Connect(string name, string body)
+    {
+        using var document = JsonDocument.Parse(body);
+
+        if (!networks.TryGetValue(name, out var network))
+        {
+            return Status(404);
+        }
+
+        network.Members.Add(document.RootElement.GetProperty("Container").GetString()!);
+        network.Aliases.AddRange(document.RootElement.GetProperty("EndpointConfig").GetProperty("Aliases").EnumerateArray().Select(alias => alias.GetString()!));
+
+        return Status(200);
+    }
+
+    private HttpResponseMessage Disconnect(string name, string body)
+    {
+        using var document = JsonDocument.Parse(body);
+
+        if (!networks.TryGetValue(name, out var network))
+        {
+            return Status(404);
+        }
+
+        network.Members.Remove(document.RootElement.GetProperty("Container").GetString()!);
+
+        return Status(200);
+    }
+
+    private static object Describe(FakeNetwork network) =>
+        new
+        {
+            Id = $"network-{network.Name}",
+            network.Name,
+            Labels = new Dictionary<string, string> { ["drover.managed"] = "true" },
+            Containers = network.Members.ToDictionary(member => member, member => new { Name = member }),
+            IPAM = new { Config = new[] { new { network.Subnet } } },
+        };
+
+    private static HttpResponseMessage Status(int status) => new((HttpStatusCode)status);
+
+    private static HttpResponseMessage Json(int status, string text) =>
+        new((HttpStatusCode)status) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
+
+    #endregion
+}
+
+internal sealed record FakeContainer(string Name, string Id, string Image, List<string> Env, Dictionary<string, string> Labels, string NetworkMode)
+{
+    public bool Running { get; set; }
+}
+
+internal sealed class FakeNetwork(string name, string subnet, List<string> members)
+{
+    #region Properties
+
+    public string Name { get; } = name;
+
+    public string Subnet { get; } = subnet;
+
+    public List<string> Members { get; } = members;
+
+    public List<string> Aliases { get; } = [];
+
+    public bool Internal { get; set; }
+
+    #endregion
+}

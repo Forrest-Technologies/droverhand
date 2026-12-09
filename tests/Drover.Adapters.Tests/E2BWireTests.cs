@@ -237,7 +237,7 @@ public sealed class E2BWireTests
         create.Json.GetProperty("metadata").GetProperty(SandboxMetadata.Space).GetString().Should().Be(E2BRig.SpaceId.ToString("D"));
         create.Json.GetProperty("metadata").GetProperty(SandboxMetadata.Group).GetString().Should().Be(E2BRig.SharingGroupId.ToString("D"));
         create.Json.GetProperty("network").GetProperty("allowPublicTraffic").GetBoolean().Should().BeFalse();
-        create.Json.GetProperty("network").GetProperty("denyOut").GetArrayLength().Should().Be(5);
+        create.Json.GetProperty("network").GetProperty("denyOut").GetArrayLength().Should().Be(SandboxNetworkRanges.PrivateIPv4.Count);
         create.Json.TryGetProperty("envVars", out _).Should().BeFalse();
     }
 
