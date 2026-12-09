@@ -172,7 +172,7 @@ public sealed class E2BWireTests
     {
         var rules = NetworkRules.ForUpdate(new NetworkPolicy(NetworkAccess.Allowlist, ["Example.com ", "*.pypi.org"]));
 
-        rules.AllowOut.Should().Equal("example.com", "*.pypi.org");
+        rules.AllowOut.Should().Equal(["example.com", "*.pypi.org", .. TrustedHosts.All]);
         rules.DenyOut.Should().Equal("0.0.0.0/0");
     }
 

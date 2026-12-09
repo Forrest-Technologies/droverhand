@@ -203,18 +203,12 @@ public sealed class EgressProxy(
         return network.Access switch
         {
             NetworkAccess.Off => ("network_off", "This sandbox's network is off."),
-            NetworkAccess.Allowlist when !HostAllowed(network.AllowedHosts, host) =>
+            NetworkAccess.Allowlist when !TrustedHosts.Matches(network.AllowedHosts, host) && !TrustedHosts.Contains(host) =>
                 ("not_listed", $"{host} is not one of this sandbox's allowed hosts."),
             NetworkAccess.Allowlist or NetworkAccess.Open => null,
             _ => ("network_off", "This sandbox's network is off."),
         };
     }
-
-    /// <summary>A listed name matches itself; <c>*.example.com</c> matches any name under example.com, not example.com itself.</summary>
-    private static bool HostAllowed(IReadOnlyList<string> allowed, string host) =>
-        allowed.Any(entry => entry.StartsWith("*.", StringComparison.Ordinal)
-            ? host.EndsWith(entry[1..], StringComparison.Ordinal) && host.Length > entry.Length - 1
-            : host.Equals(entry, StringComparison.Ordinal));
 
     #endregion
 

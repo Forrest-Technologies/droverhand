@@ -55,7 +55,9 @@ public sealed class SandboxSectionViewModel(BotEditorViewModel editor)
 
     public static string HostsLabel => "Hosts it may reach";
 
-    public static string HostsHint => "One host name to a line, such as example.com.";
+    public static string HostsHint => "One host name to a line, such as example.com. Code hosts, package registries and model provider APIs are always allowed.";
+
+    public static string OpenNetworkWarning => "Open lets this bot's computer reach any public website. A page it reads can try to steer it, so choose Open only for a bot you trust with what it can reach.";
 
     public static string IdleLabel => "Stop after idle minutes";
 
@@ -121,6 +123,8 @@ public sealed class SandboxSectionViewModel(BotEditorViewModel editor)
     public bool NoOpenNetworkShown => !editor.SandboxOptions.OpenNetwork;
 
     public bool HostsShown => Draft.Network is "allowlist";
+
+    public bool OpenNetworkWarningShown => Draft.Network is "open";
 
     public string IdlePlaceholder => editor.SandboxOptions.MaxIdleMinutes > 0 ? $"Up to {editor.SandboxOptions.MaxIdleMinutes}" : "The server's own limit";
 

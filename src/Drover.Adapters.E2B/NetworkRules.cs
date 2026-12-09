@@ -27,7 +27,7 @@ internal static partial class NetworkRules
         policy.Access switch
         {
             NetworkAccess.Off => new(null, [AllTraffic], null),
-            NetworkAccess.Allowlist => new(AllowedDomains(policy.AllowedHosts), [AllTraffic], null),
+            NetworkAccess.Allowlist => new([.. AllowedDomains(policy.AllowedHosts).Union(TrustedHosts.All, StringComparer.Ordinal)], [AllTraffic], null),
             NetworkAccess.Open => new(null, [.. SandboxNetworkRanges.PrivateIPv4], null),
             _ => throw new SandboxProviderException(SandboxFailure.Rejected, "The sandbox network setting is not one DroverHand knows."),
         };

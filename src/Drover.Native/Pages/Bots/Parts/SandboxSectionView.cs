@@ -39,6 +39,8 @@ public sealed class SandboxSectionView : EditorPart
 
     private readonly TextBlock noOpenNetwork = BotParts.Hint(SandboxSectionViewModel.NoOpenNetwork);
 
+    private readonly TextBlock openNetworkWarning = BotParts.Hint(SandboxSectionViewModel.OpenNetworkWarning);
+
     private readonly TextArea hosts;
 
     private readonly Field idle;
@@ -111,7 +113,7 @@ public sealed class SandboxSectionView : EditorPart
 
         foreach (var child in new UIElement[]
         {
-            BotParts.Column("DvSpace1", BotParts.ChoiceLabel(SandboxSectionViewModel.NetworkWord), network), noOpenNetwork, hosts, idle, desktop, desktopHint,
+            BotParts.Column("DvSpace1", BotParts.ChoiceLabel(SandboxSectionViewModel.NetworkWord), network), noOpenNetwork, openNetworkWarning, hosts, idle, desktop, desktopHint,
             readBy, noDesktop, sandboxGrant, screenGrant, cannotSee,
         })
         {
@@ -147,6 +149,7 @@ public sealed class SandboxSectionView : EditorPart
         settings.Shown(part.SettingsShown);
         network.Show(part.Networks, Draft.Network);
         noOpenNetwork.Shown(part.NoOpenNetworkShown);
+        openNetworkWarning.Shown(part.OpenNetworkWarningShown);
         hosts.Shown(part.HostsShown).Show(Draft.AllowedHosts);
         idle.Placeholder = part.IdlePlaceholder;
         idle.Show(Draft.IdleTimeoutMinutes);
