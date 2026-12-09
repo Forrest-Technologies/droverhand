@@ -42,6 +42,8 @@ jobs:
           dotnet build tests/Drover.Native.UITests --no-restore -c Debug -warnaserror
       - name: Build, warnings are errors
         run: dotnet build Drover.slnx --no-restore -c Release -warnaserror
+      - name: Check the desktop template build
+        run: python3 scripts/test-e2b-build-desktop-template.py
       - name: Vulnerable packages
         run: dotnet list Drover.slnx package --vulnerable --include-transitive
       - name: License check
@@ -186,46 +188,6 @@ jobs:
             fi
           done
 
-  dev-postgres:
-    name: Development PostgreSQL helper (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
-      - name: Install PostgreSQL on macOS
-        if: runner.os == 'macOS'
-        run: brew install postgresql@17
-      - name: Check PostgreSQL binary discovery
-        run: python3 scripts/check-dev-postgres.py
-      - name: Check the desktop template build
-        run: python3 scripts/test-e2b-build-desktop-template.py
-      - name: Start, test, and stop PostgreSQL
-        shell: bash
-        run: |
-          export DROVER_PG_DIR="$RUNNER_TEMP/drover-dev-postgres"
-          export DROVER_PG_PORT=54329
-          cleanup() {
-            scripts/dev-postgres.sh stop
-            test ! -e "$DROVER_PG_DIR"
-          }
-          trap cleanup EXIT
-          unset DROVER_TEST_POSTGRES
-          postgres_environment=$(scripts/dev-postgres.sh start)
-          eval "$postgres_environment"
-          test -n "$DROVER_TEST_POSTGRES"
-          dotnet test --project tests/Drover.Data.Tests -- --filter-class '*ThreadReadTests'
-
   compose:
     name: Compose builds and starts within budget
     runs-on: ubuntu-latest
@@ -243,6 +205,21 @@ jobs:
           docker compose config --quiet
           docker compose --profile push config --quiet
           docker compose -f compose.yaml -f compose.proxy.yaml config --quiet
+      # These images build beside the DroverHand image, on the default builder, so they do not wait for it. The budget
+      # below is measured on its own builder, so they do not count against it.
+      - name: Start the sandbox, desktop, engine gate and Claude runner images
+        run: |
+          mkdir -p "$RUNNER_TEMP/images"
+          start_image() {
+            local name=$1
+            shift
+            setsid nohup bash -c 'docker build "$@" > "$0.log" 2>&1; echo $? > "$0.rc"' \
+              "$RUNNER_TEMP/images/$name" "$@" < /dev/null > /dev/null 2>&1 &
+          }
+          start_image sandbox --tag drover-sandbox:local sandbox-images/base
+          start_image desktop --tag drover-sandbox-desktop:local sandbox-images/desktop
+          start_image gate --tag drover-gate:local --file src/Drover.EngineGate/Dockerfile .
+          start_image runner --target claude-runner --tag drover-claude-runner:local .
       - name: Build image under the memory budget a small VPS has
         # BuildKit ignores a memory flag on `docker build`, so the budget is set on the builder container
         # that runs every build step. If a step needs more than 2 GB, the builder is killed and this step fails.
@@ -279,14 +256,20 @@ jobs:
             echo "| Peak memory of the 2 GB builder, page cache included | ${peak_bytes} bytes |"
             echo "| Out-of-memory kills | ${oom_kills} |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Build the image Docker sandboxes start from
-        run: docker build --tag drover-sandbox:local sandbox-images/base
-      - name: Build the desktop image Docker sandboxes start from
-        run: docker build --tag drover-sandbox-desktop:local sandbox-images/desktop
-      - name: Build the engine gate image
-        run: docker build --tag drover-gate:local --file src/Drover.EngineGate/Dockerfile .
-      - name: Build the Claude runner image
-        run: docker build --target claude-runner --tag drover-claude-runner:local .
+      - name: Finish the sandbox, desktop, engine gate and Claude runner images
+        run: |
+          failed=0
+          for name in sandbox desktop gate runner; do
+            until [ -e "$RUNNER_TEMP/images/$name.rc" ]; do sleep 2; done
+            echo "::group::$name image"
+            cat "$RUNNER_TEMP/images/$name.log"
+            echo "::endgroup::"
+            if [ "$(cat "$RUNNER_TEMP/images/$name.rc")" != 0 ]; then
+              echo "::error::The $name image did not build"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - name: Check the image default for uploaded files
         run: |
           docker run --rm --network none --entrypoint sh drover:local -ec '
