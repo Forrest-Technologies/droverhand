@@ -30,6 +30,9 @@ public sealed class DockerComputerLiveTests(PostgresServer postgres)
 
     private const string ScreenshotFolderVariable = "DROVER_TEST_SCREENSHOT_DIR";
 
+    /// <summary>A command that prints the sandbox's display, or <c>none</c> in a sandbox without a screen.</summary>
+    private const string Display = "echo \"${DISPLAY:-none}\"";
+
     #endregion
 
     #region Public Methods
@@ -116,9 +119,104 @@ public sealed class DockerComputerLiveTests(PostgresServer postgres)
         }
     }
 
+    [Fact(Explicit = true)]
+    public async Task Shared_docker_sandboxes_take_their_screen_from_the_owner_and_a_named_members_own_from_the_member()
+    {
+        Environment.GetEnvironmentVariable(EnableVariable).Should().Be("1", $"set {EnableVariable}=1 to run against a real Docker engine");
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel([new TextOutput("Unused.")]),
+            everyHost: services =>
+            {
+                services.AddDockerSandboxProvider(
+                    options =>
+                    {
+                        options.Endpoint = Environment.GetEnvironmentVariable(EndpointVariable) ?? "unix:///var/run/docker.sock";
+                        options.Image = Environment.GetEnvironmentVariable(ImageVariable) ?? options.Image;
+                        options.DesktopImage = Environment.GetEnvironmentVariable(DesktopImageVariable) ?? options.DesktopImage;
+                    },
+                    _ => LocalEngineHandler());
+                services.AddSandboxTools();
+            });
+        var (subtreeMember, lender, borrower) = await ShareTwoWays(world);
+        var host = world.StartHost();
+        var broker = host.Services.GetRequiredService<SandboxBroker>();
+
+        try
+        {
+            var shot = await broker.Screenshot(Call(world, host, subtreeMember), RunWorld.Token);
+            var inShared = await broker.Run(Call(world, host, borrower), "lender", Display, null, null, RunWorld.Token);
+            var inOwn = await broker.Run(Call(world, host, borrower), null, Display, null, null, RunWorld.Token);
+            var ownShot = await broker.Screenshot(Call(world, host, borrower), RunWorld.Token);
+            var lendersScreen = () => broker.Screenshot(Call(world, host, lender), RunWorld.Token);
+
+            DesktopCommands.ReadPngSize(shot.Png).Should().Be((1024, 768), "a member with Desktop off sees its subtree owner's screen");
+            inShared.Stdout.Trim().Should().Be("none", "the lender's Desktop is off, whatever the borrower says");
+            inOwn.Stdout.Trim().Should().Be(":0", "the borrower's own sandbox follows its own Desktop");
+            DesktopCommands.ReadPngSize(ownShot.Png).Should().Be((1024, 768));
+            (await lendersScreen.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Contain("has no screen");
+            (await world.Read(db => db.Sandboxes.CountAsync(sandbox => sandbox.ProviderSandboxId != string.Empty, RunWorld.Token)))
+                .Should().Be(3, "one container for the subtree share, one for the lender and one for the borrower");
+            Note($"Subtree member screenshot {shot.Png.Length} bytes; lender DISPLAY={inShared.Stdout.Trim()}; borrower DISPLAY={inOwn.Stdout.Trim()}");
+        }
+        finally
+        {
+            await ComputerLiveTests.DestroyCreated(world, host);
+        }
+    }
+
     #endregion
 
     #region Test Setup
+
+    /// <summary>
+    /// The world's bot shares its sandbox with its subtree and has Desktop on, with a member beneath it whose Desktop is
+    /// off; a top bot @lender shares by name with Desktop off, with @borrower, whose Desktop is on. Returns the member,
+    /// the lender and the borrower.
+    /// </summary>
+    private static Task<(Guid Member, Guid Lender, Guid Borrower)> ShareTwoWays(RunWorld world) =>
+        world.Read(async db =>
+        {
+            var owner = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            owner.SandboxPolicy = SandboxPolicy.Subtree;
+            owner.SandboxSettings = new SandboxSettings { Network = NetworkAccess.Off, IdleTimeoutMinutes = 5, Desktop = true };
+            var member = LiveBot(world, "member", SandboxPolicy.Private, desktop: false, owner.Id);
+            var lender = LiveBot(world, "lender", SandboxPolicy.Named, desktop: false, parentId: null);
+            var borrower = LiveBot(world, "borrower", SandboxPolicy.Private, desktop: true, parentId: null);
+            db.Bots.AddRange(member, lender, borrower);
+            db.BotAncestors.AddRange(
+                new BotAncestor { AncestorBotId = member.Id, DescendantBotId = member.Id, Distance = 0 },
+                new BotAncestor { AncestorBotId = owner.Id, DescendantBotId = member.Id, Distance = 1 },
+                new BotAncestor { AncestorBotId = lender.Id, DescendantBotId = lender.Id, Distance = 0 },
+                new BotAncestor { AncestorBotId = borrower.Id, DescendantBotId = borrower.Id, Distance = 0 });
+            db.BotSandboxShares.Add(new BotSandboxShare { BotId = lender.Id, SharedWithBotId = borrower.Id });
+            return (member.Id, lender.Id, borrower.Id);
+        });
+
+    private static Bot LiveBot(RunWorld world, string handle, SandboxPolicy policy, bool desktop, Guid? parentId) =>
+        new()
+        {
+            Name = handle,
+            Handle = handle,
+            ModelConnectionId = world.ConnectionId,
+            Model = "scripted",
+            ParentBotId = parentId,
+            Depth = parentId is null ? 0 : 1,
+            SandboxPolicy = policy,
+            SandboxSettings = new SandboxSettings { Network = NetworkAccess.Off, IdleTimeoutMinutes = 5, Desktop = desktop },
+        };
+
+    /// <summary>A tool call of the bot in a run of the world's person, made directly, outside any model step.</summary>
+    private static BuiltinToolCall Call(RunWorld world, EngineHost host, Guid botId) =>
+        new(
+            JsonElement.Parse("{}"),
+            botId,
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            host.Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId),
+            _ => Task.CompletedTask,
+            () => Task.CompletedTask,
+            _ => { });
 
     private static async Task<Sandbox> LiveRow(RunWorld world) =>
         await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(sandbox => sandbox.ProviderSandboxId != string.Empty, RunWorld.Token));

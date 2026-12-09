@@ -345,6 +345,90 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
             .Should().BeEquivalentTo([world.BotId, member]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_subtree_member_works_on_the_owners_screen_whatever_its_own_desktop_says(bool memberDesktop)
+    {
+        var provider = ComputerToolsTests.DesktopProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveScreenAndPolicy(world, world.BotId, SandboxPolicy.Subtree, desktop: true);
+        var member = await AddBot(world, "member", world.BotId, SandboxPolicy.Private);
+        await GiveScreenAndPolicy(world, member, SandboxPolicy.Private, memberDesktop);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        var shot = await broker.Screenshot(Call(world, member), RunWorld.Token);
+        await broker.WriteFile(Call(world, member), null, "/w/seen.txt", "from the member", RunWorld.Token);
+        var fromOwner = await broker.ReadFile(Call(world, world.BotId), null, "/w/seen.txt", RunWorld.Token);
+
+        shot.Png.Should().NotBeEmpty();
+        provider.Specs.Should().ContainSingle().Which.Desktop.Should().BeTrue("the owner's Desktop decides the shared sandbox");
+        fromOwner.Content.Should().Be("from the member");
+        (await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token))).OwnerBotId.Should().Be(world.BotId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_subtree_member_of_an_owner_without_a_screen_runs_commands_but_is_refused_the_screen(bool memberDesktop)
+    {
+        var provider = ComputerToolsTests.DesktopProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveScreenAndPolicy(world, world.BotId, SandboxPolicy.Subtree, desktop: false);
+        var member = await AddBot(world, "member", world.BotId, SandboxPolicy.Private);
+        await GiveScreenAndPolicy(world, member, SandboxPolicy.Private, memberDesktop);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        var result = await broker.Run(Call(world, member), null, "echo hi", null, null, RunWorld.Token);
+        var screen = () => broker.Screenshot(Call(world, member), RunWorld.Token);
+
+        result.ExitCode.Should().Be(0);
+        provider.Specs.Should().ContainSingle().Which.Desktop.Should().BeFalse("the owner's Desktop is off, whatever the member says");
+        (await screen.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Contain("has no screen");
+        provider.Commands.Should().ContainSingle("the screen request ran nothing");
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_named_member_gets_the_owners_desktop_in_the_shared_sandbox_and_its_own_in_its_own(bool ownerDesktop, bool memberDesktop)
+    {
+        var provider = ComputerToolsTests.DesktopProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveScreenAndPolicy(world, world.BotId, SandboxPolicy.Named, ownerDesktop);
+        var member = await AddBot(world, "member", null, SandboxPolicy.Private);
+        await GiveScreenAndPolicy(world, member, SandboxPolicy.Private, memberDesktop);
+        await world.Read(db =>
+        {
+            db.BotSandboxShares.Add(new BotSandboxShare { BotId = world.BotId, SharedWithBotId = member });
+            return Task.FromResult(true);
+        });
+        var ownerHandle = await world.Read(db => db.Bots.Where(bot => bot.Id == world.BotId).Select(bot => bot.Handle).SingleAsync(RunWorld.Token));
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        await broker.WriteFile(Call(world, member), ownerHandle, "/w/shared.txt", "ours", RunWorld.Token);
+        await broker.WriteFile(Call(world, member), null, "/w/mine.txt", "mine", RunWorld.Token);
+        var screen = () => broker.Screenshot(Call(world, member), RunWorld.Token);
+
+        provider.Specs.Select(spec => spec.Desktop).Should().Equal(
+            [ownerDesktop, memberDesktop], "the shared sandbox follows its owner and the member's own sandbox follows the member");
+        var rows = await world.Read(db => db.Sandboxes.AsNoTracking().OrderBy(sandbox => sandbox.Id).Select(sandbox => sandbox.OwnerBotId).ToListAsync(RunWorld.Token));
+        rows.Should().Equal(world.BotId, member);
+
+        if (memberDesktop)
+        {
+            (await screen()).Png.Should().NotBeEmpty("the computer tools work on the member's own sandbox");
+        }
+        else
+        {
+            (await screen.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Contain("has no screen");
+        }
+
+        provider.Created.Should().Be(2, "a screen request never reaches the shared sandbox it did not name");
+    }
+
     #endregion
 
     #region Secrets
@@ -2267,6 +2351,16 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
                 AllowedHosts = network is NetworkAccess.Allowlist ? ["example.com"] : [],
                 Desktop = true,
             };
+            return true;
+        });
+
+    /// <summary>Sets the bot's sandbox policy and Desktop switch, with the network off, as the editor would.</summary>
+    private static Task<bool> GiveScreenAndPolicy(RunWorld world, Guid botId, SandboxPolicy policy, bool desktop) =>
+        world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == botId, RunWorld.Token);
+            bot.SandboxPolicy = policy;
+            bot.SandboxSettings = new SandboxSettings { Network = NetworkAccess.Off, Desktop = desktop };
             return true;
         });
 
