@@ -82,6 +82,14 @@ public sealed class SandboxBroker(
 
     private readonly SandboxMemo<bool> displays = new(time, TimeSpan.FromSeconds(30));
 
+    /// <summary>
+    /// Sandboxes whose screen was started, or tried, since they last came up, so a use that is not a screen action
+    /// starts it once and not on every command. Forgotten with the other memos whenever the sandbox may have lost its
+    /// programs: a pause, a resume from a pause, a restart, a change of network rules, or a provider that says it is
+    /// not running.
+    /// </summary>
+    private readonly SandboxMemo<bool> screensStarted = new(time, TimeSpan.FromDays(1));
+
     private const string HeldSentence =
         "A person has this sandbox's screen right now, because a bot that shares it asked them to take it over. Nothing was done in the sandbox. Try again once they hand it back; an owner or admin can see who holds it, and stop that run, on the bot's sandbox page.";
 
@@ -130,6 +138,9 @@ public sealed class SandboxBroker(
     #endregion
 
     #region Properties
+
+    /// <summary>The folder, under the sandbox's home folder, where a screenshot the screen reader could not describe is kept.</summary>
+    public const string ScreenshotFolder = "screenshots";
 
     /// <summary>
     /// Runs after a bot write has passed its audience check and before the sandbox is acquired. A test holds the
@@ -328,11 +339,26 @@ public sealed class SandboxBroker(
         return new SandboxFileResult(ReadText(bytes, lease.Handle.AccessToken), bytes.Length, lease.NewSandbox);
     }
 
-    public async Task<bool> WriteFile(BuiltinToolCall call, string? environment, string path, string content, CancellationToken cancellationToken)
+    public Task<bool> WriteFile(BuiltinToolCall call, string? environment, string path, string content, CancellationToken cancellationToken) =>
+        WriteBytes(call, environment, path, Encoding.UTF8.GetBytes(content), cancellationToken);
+
+    /// <summary>
+    /// Keeps a screenshot the screen reader could not describe in the bot's sandbox, in <see cref="ScreenshotFolder"/>
+    /// under the home folder, named for the call, so the bot can share it with the person. The picture is the
+    /// sandbox's own screen, so nothing from outside the sandbox goes in; it is still a write, refused from a
+    /// conversation not everyone who can reach the sandbox can see. Returns the path, relative to the home folder.
+    /// </summary>
+    public async Task<string> KeepScreenshot(BuiltinToolCall call, SandboxScreenshot shot, CancellationToken cancellationToken)
+    {
+        var path = $"{ScreenshotFolder}/screen-{call.ToolCallId:N}.png";
+        await WriteBytes(call, null, path, shot.Png, cancellationToken);
+        return path;
+    }
+
+    private async Task<bool> WriteBytes(BuiltinToolCall call, string? environment, string path, byte[] bytes, CancellationToken cancellationToken)
     {
         var caller = SandboxCaller.Of(call);
         await RefuseWriteFromAClosedConversation(caller, cancellationToken);
-        var bytes = Encoding.UTF8.GetBytes(content);
         var maxBytes = deployment.Value.Rules.MaxSandboxFileBytes;
 
         if (bytes.Length > maxBytes)
@@ -1092,6 +1118,53 @@ public sealed class SandboxBroker(
         }
 
         displays.Remember(spaceId, lease.SandboxId, true, time.GetTimestamp());
+        screensStarted.Remember(spaceId, lease.SandboxId, true, time.GetTimestamp());
+    }
+
+    /// <summary>
+    /// Starts the screen of the leased sandbox when it has one and it was not started, or tried, since the sandbox
+    /// last came up, so a command that uses the display (<c>DISPLAY=:0</c>, <c>scrot</c>, a browser) finds it running
+    /// without a screen action first. Best effort: a start that fails is logged and the use goes on,
+    /// and the next screen action starts it as before. A start that is cancelled lets go of the lease and is thrown.
+    /// </summary>
+    private async Task StartScreenQuietly(SandboxCaller caller, SandboxLease lease, CancellationToken cancellationToken)
+    {
+        var spaceId = lease.Handle.SpaceId;
+        if (!lease.Screen || screensStarted.Find(spaceId, lease.SandboxId) is not null)
+        {
+            return;
+        }
+
+        var started = false;
+
+        try
+        {
+            var exitCode = await RunQuietly(lease, DesktopCommands.StartDisplay(), cancellationToken);
+            started = exitCode is 0;
+            if (!started)
+            {
+                logger.LogWarning("The screen of sandbox {SandboxId} did not start with it: its start script ended with {ExitCode}", lease.SandboxId, exitCode);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await Release(caller, lease);
+            throw;
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning(
+                "The screen of sandbox {SandboxId} did not start with it: {Failure}",
+                lease.SandboxId,
+                failure is SandboxProviderException refused ? refused.Failure.ToString() : failure.GetType().Name);
+        }
+
+        if (started)
+        {
+            displays.Remember(spaceId, lease.SandboxId, true, time.GetTimestamp());
+        }
+
+        screensStarted.Remember(spaceId, lease.SandboxId, started, time.GetTimestamp());
     }
 
     private async Task RunOnScreen(
@@ -1421,6 +1494,11 @@ public sealed class SandboxBroker(
             throw;
         }
 
+        // The stop ended the screen with everything else, so it is started again as after a resume.
+        displays.Forget(person.Tenant.SpaceId, lease.SandboxId);
+        screensStarted.Forget(person.Tenant.SpaceId, lease.SandboxId);
+        await StartScreenQuietly(person, lease, cancellationToken);
+
         await Finish(person, lease, readsSandbox: false, cancellationToken);
         return true;
     }
@@ -1584,6 +1662,7 @@ public sealed class SandboxBroker(
         }
 
         var lease = await PrepareLocated(person, fresh, null, screen: false, bound: true, cancellationToken);
+        await StartScreenQuietly(person, lease, cancellationToken);
         await Finish(person, lease, readsSandbox: false, cancellationToken);
     }
 
@@ -1785,7 +1864,7 @@ public sealed class SandboxBroker(
         }
 
         RefuseWhenMoved(target, only);
-        return await PrepareLocated(
+        var lease = await PrepareLocated(
             caller,
             target,
             keepAtLeast,
@@ -1796,6 +1875,14 @@ public sealed class SandboxBroker(
             reuseExtension,
             inputEpoch,
             authorize);
+
+        // A screen action starts the screen itself, and refuses in words when it cannot.
+        if (!screen)
+        {
+            await StartScreenQuietly(caller, lease, cancellationToken);
+        }
+
+        return lease;
     }
 
     /// <summary>
@@ -1833,7 +1920,7 @@ public sealed class SandboxBroker(
                 cancellationToken);
             return new SandboxLease(
                 target.Row.Id, extended.Handle, appliedBefore, idle, keepFor, newSandbox, extended.Deadline,
-                ReusedExtension: true);
+                ReusedExtension: true, Screen: DesktopFor(target.Owner));
         }
 
         if (inputEpoch is { } epoch)
@@ -1908,7 +1995,7 @@ public sealed class SandboxBroker(
                 target.SpaceId, target.Row.Id, new Extension(handle.ProviderSandboxId, keepFor, keptUntil), resumeStarted);
         }
 
-        return new SandboxLease(target.Row.Id, handle, applied, idle, keepFor, newSandbox, keptUntil);
+        return new SandboxLease(target.Row.Id, handle, applied, idle, keepFor, newSandbox, keptUntil, Screen: DesktopFor(target.Owner));
     }
 
     private (SandboxHandle Handle, DateTimeOffset Deadline)? ReuseExtension(
@@ -2381,6 +2468,7 @@ public sealed class SandboxBroker(
     {
         extensions.Forget(spaceId, sandboxId);
         displays.Forget(spaceId, sandboxId);
+        screensStarted.Forget(spaceId, sandboxId);
     }
 
     /// <summary>
@@ -2523,6 +2611,10 @@ public sealed class SandboxBroker(
         {
             throw Refusal(failure);
         }
+
+        // A provider may make the sandbox again to change its rules, ending its programs, the screen among them.
+        displays.Forget(handle.SpaceId, sandboxId);
+        screensStarted.Forget(handle.SpaceId, sandboxId);
 
         await caller.Tenant.Transact(
             async services =>
@@ -3340,8 +3432,8 @@ public sealed class SandboxBroker(
     private sealed record RetiredSandbox(Guid Id, string Provider, string ProviderSandboxId, string? Token);
 
     /// <summary>
-    /// A sandbox ready for one operation, when the provider's own idle time on it runs out, and what to record when
-    /// the operation is done.
+    /// A sandbox ready for one operation, when the provider's own idle time on it runs out, what to record when the
+    /// operation is done, and whether its owner's sandbox has a screen.
     /// </summary>
     private sealed record SandboxLease(
         Guid SandboxId,
@@ -3351,7 +3443,8 @@ public sealed class SandboxBroker(
         TimeSpan KeptFor,
         bool NewSandbox,
         DateTimeOffset ProviderDeadline,
-        bool ReusedExtension = false);
+        bool ReusedExtension = false,
+        bool Screen = false);
 
     private readonly record struct Extension(string ProviderSandboxId, TimeSpan KeptFor, DateTimeOffset Deadline);
 

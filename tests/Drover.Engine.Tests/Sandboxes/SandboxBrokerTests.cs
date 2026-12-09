@@ -2216,6 +2216,134 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
 
     #endregion
 
+    #region The Screen Starts With The Sandbox
+
+    [Fact]
+    public async Task A_command_in_a_new_desktop_sandbox_finds_the_screen_already_started_and_the_display_named()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        var first = await broker.Run(Call(world, world.BotId), null, "scrot /tmp/a.png", null, null, RunWorld.Token);
+        var second = await broker.Run(Call(world, world.BotId), null, "xdotool getdisplaygeometry", null, null, RunWorld.Token);
+
+        first.ExitCode.Should().Be(0);
+        second.ExitCode.Should().Be(0);
+        provider.Specs.Should().ContainSingle().Which.Environment.Should().Contain("DISPLAY", ":0", "every command in the sandbox inherits it");
+        provider.Commands.Select(Described).Should().Equal(
+            "start the screen",
+            "/bin/bash -l -c scrot /tmp/a.png",
+            "/bin/bash -l -c xdotool getdisplaygeometry");
+    }
+
+    [Fact]
+    public async Task A_resume_starts_the_screen_again_before_anything_else_runs()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        var person = Person(world);
+
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        (await broker.Pause(person, RunWorld.Token)).Should().BeTrue();
+        (await broker.Resume(person, RunWorld.Token)).Should().BeTrue();
+        await broker.Run(Call(world, world.BotId), null, "scrot /tmp/b.png", null, null, RunWorld.Token);
+
+        provider.Commands.Select(Described).Should().Equal(
+            "start the screen",
+            "/bin/bash -l -c true",
+            "start the screen",
+            "/bin/bash -l -c scrot /tmp/b.png");
+    }
+
+    [Fact]
+    public async Task A_sandbox_the_provider_stopped_on_its_own_gets_its_screen_back_with_the_next_command()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        provider.PauseAll();
+        await broker.Run(Call(world, world.BotId), null, "scrot /tmp/c.png", null, null, RunWorld.Token);
+
+        provider.Commands.Select(Described).Should().Equal(
+            "start the screen",
+            "/bin/bash -l -c true",
+            "start the screen",
+            "/bin/bash -l -c scrot /tmp/c.png");
+    }
+
+    [Fact]
+    public async Task A_restart_starts_the_screen_again_after_it_stops_everything()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        await broker.Run(Call(world, world.BotId), null, "true", null, null, RunWorld.Token);
+        (await broker.Restart(Person(world), RunWorld.Token)).Should().BeTrue();
+
+        provider.Commands.Select(Described).Should().Equal(
+            "start the screen",
+            "/bin/bash -l -c true",
+            "/bin/bash -c kill -KILL -1",
+            "start the screen");
+    }
+
+    [Fact]
+    public async Task A_screen_that_does_not_start_leaves_the_command_alone_and_the_next_screen_action_tries_again()
+    {
+        var provider = new FakeSandboxProvider();
+        provider.Behaviour = (command, _, cancellationToken) => Described(command) == "start the screen" ? ExitWith(4) : Printing(command);
+        await using var world = await SandboxWorld(provider);
+        await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        var result = await broker.Run(Call(world, world.BotId), null, "echo hi", null, null, RunWorld.Token);
+        await broker.Run(Call(world, world.BotId), null, "echo again", null, null, RunWorld.Token);
+        var screen = () => broker.Screenshot(Call(world, world.BotId), RunWorld.Token);
+
+        result.ExitCode.Should().Be(0, "the bot asked for a command, not a screen");
+        result.Stdout.Should().Contain("echo hi");
+        (await screen.Should().ThrowAsync<BuiltinToolException>()).Which.Message.Should().Contain("screen did not start");
+        provider.Commands.Select(Described).Should().Equal(
+            "start the screen",
+            "/bin/bash -l -c echo hi",
+            "/bin/bash -l -c echo again",
+            "start the screen");
+    }
+
+    [Fact]
+    public async Task A_screen_whose_start_the_provider_refuses_leaves_the_command_alone()
+    {
+        var provider = new FakeSandboxProvider();
+        provider.Behaviour = (command, _, _) => Described(command) == "start the screen"
+            ? FailWith(new SandboxProviderException(SandboxFailure.Unavailable, "The provider is busy."))
+            : Printing(command);
+        await using var world = await SandboxWorld(provider);
+        await GiveDesktopSandbox(world, world.BotId, NetworkAccess.Off);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+
+        var result = await broker.Run(Call(world, world.BotId), null, "echo hi", null, null, RunWorld.Token);
+
+        result.ExitCode.Should().Be(0);
+        provider.Commands.Select(Described).Should().Equal("start the screen", "/bin/bash -l -c echo hi");
+    }
+
+    /// <summary>A command as a line, with the screen's start script named instead of written out.</summary>
+    private static string Described(CommandRequest command) =>
+        command.Arguments.SequenceEqual(DesktopCommands.StartDisplay().Arguments)
+            ? "start the screen"
+            : string.Join(' ', [command.Program, .. command.Arguments]);
+
+    #endregion
+
     #region Sandbox Fixtures
 
     private static async IAsyncEnumerable<CommandOutput> PauseWithoutPreflight(bool sawStart)
