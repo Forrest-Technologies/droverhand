@@ -4,8 +4,9 @@ namespace Drover.Engine.Tests.Sandboxes;
 /// A bot whose model cannot read images uses the screen through a second model that reads it for it, over PostgreSQL
 /// and the real run engine, with a sandbox in memory and two scripted models: the bot's and the reader's. The picture
 /// goes to the reader alone, with Drover's fixed instruction and the bot's question as data; the bot gets words. A
-/// reader that fails or is gone is an error in words and nothing falls back. The reader's call is limited, tainted,
-/// redacted, and charged like the run's own.
+/// reader that fails or is gone is said in words and nothing falls back to another model. The reader's call is limited, tainted,
+/// redacted, and charged like the run's own. A screenshot the reader could not describe is kept in the sandbox for the
+/// bot to share, and the bot is told why and where.
 /// </summary>
 public sealed class ScreenReaderTests(PostgresServer postgres)
 {
@@ -127,7 +128,7 @@ public sealed class ScreenReaderTests(PostgresServer postgres)
     #region Failure Never Falls Back
 
     [Fact]
-    public async Task A_reader_that_fails_is_an_error_in_words_and_the_picture_goes_nowhere_else()
+    public async Task A_reader_that_fails_says_why_and_keeps_the_picture_in_the_sandbox_and_no_other_model_sees_it()
     {
         var bot = new ScriptedModel([new ToolCallOutput("c1", "computer_screenshot")], [new TextOutput("It failed.")]);
         await using var setup = await ReaderWorld(bot, new ScriptedModel([new TextOutput("never")]), vision: true);
@@ -138,15 +139,28 @@ public sealed class ScreenReaderTests(PostgresServer postgres)
         (await setup.World.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
 
         var call = (await setup.World.ReadToolCalls(runId)).Single();
-        call.IsError.Should().BeTrue();
-        call.Result!.Value.GetProperty("error").GetString().Should().Be(
-            "The model that reads this bot's screen could not answer. The provider says the account is out of credit.");
+        call.IsError.Should().BeFalse("the screenshot was taken and kept, only its description is missing");
+        var saved = $"{SandboxBroker.ScreenshotFolder}/screen-{call.Id:N}.png";
+        var expected = JsonElement.Parse(
+            $$"""
+            {
+              "screenshot": "not described",
+              "width": 1024,
+              "height": 768,
+              "reader": "The model that reads this bot's screen could not answer. The provider says the account is out of credit.",
+              "saved": "{{saved}}",
+              "next": "The picture is saved in the sandbox at {{saved}}, under the home folder. To show it to the person, share it with sandbox_share_file."
+            }
+            """);
+        JsonElement.DeepEquals(call.Result!.Value, expected).Should().BeTrue(call.Result.Value.GetRawText());
+        setup.Provider.Only().Files[saved].Should().Equal(png);
+        setup.Provider.Only().Files.Keys.Should().ContainSingle("the picture Drover took to read is removed as before");
         setup.World.Model.ImagesSeen.Should().OnlyContain(images => images.Count == 0, "a model that sees is not asked in the reader's place");
         (await setup.World.ReadUsage(runId)).Should().OnlyContain(usage => usage.Model == "scripted", "a failed call reported no usage");
     }
 
     [Fact]
-    public async Task A_reader_that_does_not_answer_in_time_is_an_error_in_words()
+    public async Task A_reader_that_does_not_answer_in_time_says_so_and_keeps_the_picture()
     {
         var bot = new ScriptedModel([new ToolCallOutput("c1", "computer_screenshot")], [new TextOutput("Too slow.")]);
         await using var setup = await ReaderWorld(bot, new ScriptedModel([new PauseOutput()]), vision: false);
@@ -155,8 +169,30 @@ public sealed class ScreenReaderTests(PostgresServer postgres)
         var runId = await setup.World.Post(await setup.World.NewThread(), "Look");
         (await setup.World.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
 
-        (await setup.World.ReadToolCalls(runId)).Single().Result!.Value.GetProperty("error").GetString()
-            .Should().Be("The model that reads this bot's screen did not answer within 2 seconds.");
+        var call = (await setup.World.ReadToolCalls(runId)).Single();
+        call.IsError.Should().BeFalse();
+        call.Result!.Value.GetProperty("reader").GetString().Should().Be("The model that reads this bot's screen did not answer within 2 seconds.");
+        setup.Provider.Only().Files[call.Result.Value.GetProperty("saved").GetString()!].Should().Equal(png);
+        setup.World.Model.ImagesSeen.Should().OnlyContain(images => images.Count == 0);
+    }
+
+    [Fact]
+    public async Task A_reader_that_fails_on_a_picture_that_cannot_be_kept_is_an_error_that_says_both()
+    {
+        var bot = new ScriptedModel([new ToolCallOutput("c1", "computer_screenshot")], [new TextOutput("It failed.")]);
+        await using var setup = await ReaderWorld(bot, new ScriptedModel([new TextOutput("never")]), vision: false);
+        setup.Reader.FailNext = new ModelProviderException(ModelFailure.Rejected, "The provider refused the request.");
+        setup.Provider.BeforeWrite = (_, _) => throw new SandboxProviderException(SandboxFailure.QuotaExceeded, "The disk is full.");
+        setup.World.StartHost();
+
+        var runId = await setup.World.Post(await setup.World.NewThread(), "Look");
+        (await setup.World.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        var call = (await setup.World.ReadToolCalls(runId)).Single();
+        call.IsError.Should().BeTrue();
+        call.Result!.Value.GetProperty("error").GetString().Should()
+            .StartWith("The model that reads this bot's screen could not answer. The provider refused the request. The screenshot could not be kept in the sandbox either: ");
+        setup.Provider.Only().Files.Should().BeEmpty();
         setup.World.Model.ImagesSeen.Should().OnlyContain(images => images.Count == 0);
     }
 

@@ -120,6 +120,57 @@ public sealed class DockerComputerLiveTests(PostgresServer postgres)
     }
 
     [Fact(Explicit = true)]
+    public async Task A_plain_command_finds_the_screen_running_in_a_new_docker_desktop_sandbox_and_after_a_resume()
+    {
+        Environment.GetEnvironmentVariable(EnableVariable).Should().Be("1", $"set {EnableVariable}=1 to run against a real Docker engine");
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel([new TextOutput("Unused.")]),
+            everyHost: services =>
+            {
+                services.AddDockerSandboxProvider(
+                    options =>
+                    {
+                        options.Endpoint = Environment.GetEnvironmentVariable(EndpointVariable) ?? "unix:///var/run/docker.sock";
+                        options.Image = Environment.GetEnvironmentVariable(ImageVariable) ?? options.Image;
+                        options.DesktopImage = Environment.GetEnvironmentVariable(DesktopImageVariable) ?? options.DesktopImage;
+                    },
+                    _ => LocalEngineHandler());
+                services.AddSandboxTools();
+            });
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.SandboxPolicy = SandboxPolicy.Private;
+            bot.SandboxSettings = new SandboxSettings { Network = NetworkAccess.Off, IdleTimeoutMinutes = 5, Desktop = true };
+            return true;
+        });
+        var host = world.StartHost();
+        var broker = host.Services.GetRequiredService<SandboxBroker>();
+        var control = host.Services.GetRequiredService<SandboxControlService>();
+        const string ScreenCheck = "echo \"DISPLAY=$DISPLAY\"; DISPLAY=:0 xdotool getdisplaygeometry; xdotool getdisplaygeometry; pgrep -x xfce4-session >/dev/null && echo session-running";
+
+        try
+        {
+            var made = await broker.Run(Call(world, host, world.BotId), null, ScreenCheck, null, null, RunWorld.Token);
+            Note($"Right after the sandbox was made, with no screen action: exit {made.ExitCode}, stdout:\n{made.Stdout}stderr:\n{made.Stderr}");
+            made.ExitCode.Should().Be(0, made.Stderr);
+            made.Stdout.Should().Be("DISPLAY=:0\n1024 768\n1024 768\nsession-running\n", "the screen started with the sandbox");
+
+            (await control.Pause(world.SpaceId, world.UserId, world.BotId, RunWorld.Token)).Value!.State.Should().Be("paused");
+            (await control.Resume(world.SpaceId, world.UserId, world.BotId, RunWorld.Token)).Value!.State.Should().Be("running");
+            var resumed = await broker.Run(Call(world, host, world.BotId), null, ScreenCheck, null, null, RunWorld.Token);
+            Note($"After a pause and a resume, with no screen action: exit {resumed.ExitCode}, stdout:\n{resumed.Stdout}stderr:\n{resumed.Stderr}");
+            resumed.ExitCode.Should().Be(0, resumed.Stderr);
+            resumed.Stdout.Should().Be("DISPLAY=:0\n1024 768\n1024 768\nsession-running\n", "the screen started again with the resume");
+        }
+        finally
+        {
+            await ComputerLiveTests.DestroyCreated(world, host);
+        }
+    }
+
+    [Fact(Explicit = true)]
     public async Task Shared_docker_sandboxes_take_their_screen_from_the_owner_and_a_named_members_own_from_the_member()
     {
         Environment.GetEnvironmentVariable(EnableVariable).Should().Be("1", $"set {EnableVariable}=1 to run against a real Docker engine");

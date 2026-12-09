@@ -65,7 +65,10 @@ public sealed class SandboxControlApiTests(PostgresServer postgres) : ServerTest
         restarted.State.Should().Be("running");
         restarted.PausedByPersonAt.Should().BeNull();
         provider.Ids.Should().Equal([first], "a restart keeps the sandbox and its files");
-        provider.Commands.Last().Arguments.Should().Equal(SandboxCommands.StopEverything().Arguments);
+        provider.Commands.TakeLast(2).Select(command => command.Arguments).Should().BeEquivalentTo(
+            [SandboxCommands.StopEverything().Arguments, DesktopCommands.StartDisplay().Arguments],
+            options => options.WithStrictOrdering(),
+            "a restart stops everything and then starts the screen again");
         (await Read<BotSandboxStatus>(await client.Post($"{sandbox}/rebuild"), bodies)).State.Should().Be("running");
         provider.StateOf(first).Should().Be(ProviderSandboxState.Gone);
         provider.Live.Should().Be(1);

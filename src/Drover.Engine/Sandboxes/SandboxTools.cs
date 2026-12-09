@@ -16,7 +16,7 @@ public static class SandboxTools
 
     private static readonly JsonSerializerOptions resultJson = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    private const string ShareFileName = "sandbox.share_file";
+    internal const string ShareFileName = "sandbox.share_file";
 
     private const string NewSandboxNote = "This is a new sandbox: the one this bot used before was lost at the provider, and its files with it.";
 

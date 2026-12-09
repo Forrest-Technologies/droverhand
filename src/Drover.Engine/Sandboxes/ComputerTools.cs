@@ -73,7 +73,8 @@ public static class ComputerTools
     /// <summary>
     /// The screenshot. Read by the bot's own model, the picture is attached for its next call. With a model set to read
     /// the screen for the bot, that model describes it and the bot gets the description in words: the picture never
-    /// reaches the bot's model, and if the reader cannot answer the bot is told so and nothing else sees the picture.
+    /// reaches the bot's model. If the reader cannot answer, the bot is told why, no other model sees the picture, and
+    /// the picture is kept in the sandbox for the bot to share with the person.
     /// </summary>
     public static BuiltinTool Screenshot(SandboxBroker broker, ScreenDescriber describer) =>
         new(
@@ -103,7 +104,17 @@ public static class ComputerTools
                     return Result(new { screenshot = "attached", width = shot.Width, height = shot.Height, note = Note(shot.NewSandbox) });
                 }
 
-                var description = await describer.Describe(call, reader, shot, question, cancellationToken);
+                string description;
+
+                try
+                {
+                    description = await describer.Describe(call, reader, shot, question, cancellationToken);
+                }
+                catch (BuiltinToolException unread)
+                {
+                    return await Undescribed(broker, call, shot, unread, cancellationToken);
+                }
+
                 return Result(new { screenshot = "described", width = shot.Width, height = shot.Height, description, note = Note(shot.NewSandbox) });
             })
         {
@@ -301,6 +312,36 @@ public static class ComputerTools
     #endregion
 
     #region Arguments
+
+    /// <summary>
+    /// The result of a screenshot the reader could not describe: why, in the reader's words, and where the picture is
+    /// kept in the sandbox, so the bot can share it with the person. When it cannot be kept either, an error that says both.
+    /// </summary>
+    private static async Task<JsonElement> Undescribed(
+        SandboxBroker broker, BuiltinToolCall call, SandboxScreenshot shot, BuiltinToolException unread, CancellationToken cancellationToken)
+    {
+        string saved;
+
+        try
+        {
+            saved = await broker.KeepScreenshot(call, shot, cancellationToken);
+        }
+        catch (BuiltinToolException unkept)
+        {
+            throw new BuiltinToolException($"{unread.Message} The screenshot could not be kept in the sandbox either: {unkept.Message}");
+        }
+
+        return Result(new
+        {
+            screenshot = "not described",
+            width = shot.Width,
+            height = shot.Height,
+            reader = unread.Message,
+            saved,
+            next = $"The picture is saved in the sandbox at {saved}, under the home folder. To show it to the person, share it with {BuiltinTool.ModelName(SandboxTools.ShareFileName)}.",
+            note = Note(shot.NewSandbox),
+        });
+    }
 
     private static JsonElement Done(bool newSandbox) => Result(new { done = true, note = Note(newSandbox) });
 
