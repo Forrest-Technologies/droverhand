@@ -12,6 +12,8 @@ public sealed class SandboxKeySettingTests
 
     internal const string TestKeySetting = "Drover:Sandbox:Test:ApiKey";
 
+    private const string DockerEndpoint = "tcp://docker-proxy:2375";
+
     #endregion
 
     #region Public Methods
@@ -213,7 +215,7 @@ public sealed class SandboxKeySettingTests
         var tooLong = () => Build(new() { [SandboxServiceExtensions.ProviderSetting] = new string('x', 33) });
 
         named.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should()
-            .Contain(SandboxServiceExtensions.ProviderSetting).And.Contain("\"elsewhere\"").And.Contain("e2b, none").And.NotContain(key);
+            .Contain(SandboxServiceExtensions.ProviderSetting).And.Contain("\"elsewhere\"").And.Contain("e2b, docker, none").And.NotContain(key);
         pasted.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should()
             .Contain(SandboxServiceExtensions.ProviderSetting).And.NotContain(key).And.NotContain(key[..8], "a key pasted into the setting is not repeated");
         tooLong.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should()
@@ -249,6 +251,144 @@ public sealed class SandboxKeySettingTests
         failure.Which.Message.Should().Be(
             $"More than one sandbox provider is registered. A server uses exactly one. Check {SandboxServiceExtensions.ProviderSetting}.");
     }
+
+    #region Docker
+
+    [Fact]
+    public void A_docker_endpoint_alone_registers_the_docker_provider_with_its_settings()
+    {
+        using var services = Build(new()
+        {
+            [SandboxServiceExtensions.DockerEndpointSetting] = DockerEndpoint,
+            ["Drover:Sandbox:Docker:Image"] = "my-sandbox:1",
+            ["Drover:Sandbox:Docker:Runtime"] = "runsc",
+            ["Drover:Sandbox:Docker:MemoryMb"] = "512",
+            ["Drover:Sandbox:Docker:Cpus"] = "1.5",
+            ["Drover:Sandbox:Docker:PidsLimit"] = "300",
+        });
+
+        var provider = services.GetRequiredService<ISandboxProvider>();
+        var options = services.GetRequiredService<IOptions<DockerOptions>>().Value;
+
+        provider.Kind.Should().Be("docker");
+        provider.Capabilities.HardBoundary.Should().BeFalse("containers share the host's kernel");
+        provider.Capabilities.Desktop.Should().BeFalse();
+        provider.Capabilities.Networks.Should().BeEquivalentTo([NetworkAccess.Off]);
+        provider.Capabilities.PausesOnItsOwn.Should().BeFalse("the sweep stops idle containers");
+        services.GetRequiredService<SandboxAvailability>().IsConfigured.Should().BeTrue();
+        services.GetServices<BuiltinTool>().Select(tool => tool.Name).Should().Contain(SandboxTools.Names);
+        options.Endpoint.Should().Be(DockerEndpoint);
+        options.Image.Should().Be("my-sandbox:1");
+        options.Runtime.Should().Be("runsc");
+        options.MemoryMb.Should().Be(512);
+        options.Cpus.Should().Be(1.5);
+        options.PidsLimit.Should().Be(300);
+    }
+
+    [Fact]
+    public void The_docker_defaults_apply_when_only_the_endpoint_is_set()
+    {
+        using var services = Build(new() { [SandboxServiceExtensions.DockerEndpointSetting] = DockerEndpoint });
+
+        var options = services.GetRequiredService<IOptions<DockerOptions>>().Value;
+
+        options.Image.Should().Be("drover-sandbox:local");
+        options.Runtime.Should().BeEmpty();
+        options.MemoryMb.Should().Be(2048);
+    }
+
+    [Fact]
+    public void An_e2b_key_wins_over_the_docker_endpoint_that_a_default_install_sets()
+    {
+        using var services = Build(new() { [SandboxServiceExtensions.KeySetting] = NewKey(), [SandboxServiceExtensions.DockerEndpointSetting] = DockerEndpoint });
+
+        services.GetRequiredService<ISandboxProvider>().Kind.Should().Be("e2b");
+    }
+
+    [Fact]
+    public void Naming_docker_uses_it_even_with_an_e2b_key_present()
+    {
+        using var services = Build(new()
+        {
+            [SandboxServiceExtensions.ProviderSetting] = "docker",
+            [SandboxServiceExtensions.KeySetting] = NewKey(),
+            [SandboxServiceExtensions.DockerEndpointSetting] = DockerEndpoint,
+        });
+
+        services.GetServices<ISandboxProvider>().Should().ContainSingle().Which.Kind.Should().Be("docker");
+    }
+
+    [Fact]
+    public void Naming_docker_without_an_endpoint_stops_the_server_naming_the_setting()
+    {
+        var build = () => Build(new() { [SandboxServiceExtensions.ProviderSetting] = "docker" });
+
+        build.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should().Be(
+            $"{SandboxServiceExtensions.ProviderSetting} is docker, but {SandboxServiceExtensions.DockerEndpointSetting} is not set.");
+    }
+
+    [Theory]
+    [InlineData("elsewhere:2375")]
+    [InlineData("ftp://elsewhere:21")]
+    public void An_endpoint_that_cannot_be_read_stops_the_server_without_repeating_it(string endpoint)
+    {
+        var build = () => Build(new() { [SandboxServiceExtensions.DockerEndpointSetting] = endpoint });
+
+        build.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should().Contain("tcp://docker-proxy:2375").And.NotContain(endpoint);
+    }
+
+    [Fact]
+    public void A_limit_that_is_not_a_number_stops_the_server_naming_the_setting()
+    {
+        var build = () => Build(new() { [SandboxServiceExtensions.DockerEndpointSetting] = DockerEndpoint, ["Drover:Sandbox:Docker:MemoryMb"] = "lots" });
+
+        build.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should().Contain("Drover:Sandbox:Docker:MemoryMb");
+    }
+
+    [Fact]
+    public void The_strict_adapter_rule_leaves_a_detected_docker_out_and_stops_the_server_when_it_is_named()
+    {
+        var strict = DeploymentPolicy.SelfHosted with { SandboxAdapters = SandboxAdapterSet.HardBoundaryOnly };
+        using var detected = Build(new() { [SandboxServiceExtensions.DockerEndpointSetting] = DockerEndpoint }, strict);
+        var named = () => Build(
+            new() { [SandboxServiceExtensions.ProviderSetting] = "docker", [SandboxServiceExtensions.DockerEndpointSetting] = DockerEndpoint },
+            strict);
+
+        detected.GetServices<ISandboxProvider>().Should().BeEmpty("the hosted rule allows hard boundaries only");
+        detected.GetRequiredService<SandboxAvailability>().IsConfigured.Should().BeFalse();
+        named.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should().Contain("docker").And.Contain(nameof(DeploymentPolicy.SandboxAdapters));
+        DockerSandboxProvider.HardBoundary.Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_hosted_preset_does_not_register_docker()
+    {
+        DeploymentPolicy.TryGetPreset(DeploymentPolicy.HostedName, out var hosted);
+
+        using var services = Build(new() { [SandboxServiceExtensions.DockerEndpointSetting] = DockerEndpoint }, hosted);
+
+        services.GetServices<ISandboxProvider>().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_docker_provider_that_cannot_be_reached_is_a_sentence_and_not_a_server_that_will_not_start()
+    {
+        using var services = Build(new() { [SandboxServiceExtensions.DockerEndpointSetting] = "tcp://127.0.0.1:1" });
+
+        var problem = await services.GetRequiredService<SandboxAvailability>().Problem(TestContext.Current.CancellationToken);
+
+        problem.Should().StartWith("Docker could not be reached").And.Contain("docker-proxy");
+    }
+
+    [Fact]
+    public async Task No_provider_has_no_problem_to_report()
+    {
+        using var services = Build([]);
+
+        (await services.GetRequiredService<SandboxAvailability>().Problem(TestContext.Current.CancellationToken)).Should().BeNull();
+    }
+
+    #endregion
 
     public static string NewKey() => $"e2b_{Convert.ToHexString(RandomNumberGenerator.GetBytes(20)).ToLowerInvariant()}";
 
@@ -430,6 +570,42 @@ public sealed class NoSandboxServerTests(PostgresServer postgres) : ServerTestBa
         (await SandboxServerTests.SweepsLogged(AdminConnectionString)).Should().Be(0);
         status.Rows.Should().ContainSingle(row => row.Name == "Sandboxes").Which.State.Should().Be("off");
         options.Available.Should().BeFalse();
+    }
+
+    #endregion
+}
+
+/// <summary>
+/// A server whose Docker engine cannot be reached still starts. The status page says sandboxes are configured but
+/// cannot be made right now, in words that say what to check, and the editor still offers them.
+/// </summary>
+public sealed class UnreachableDockerServerTests(PostgresServer postgres) : ServerTestBase(postgres)
+{
+    #region Overrides
+
+    protected override IReadOnlyDictionary<string, string?> Settings =>
+        new Dictionary<string, string?>(base.Settings)
+        {
+            [SandboxServiceExtensions.DockerEndpointSetting] = "tcp://127.0.0.1:1",
+        };
+
+    #endregion
+
+    #region Public Methods
+
+    [Fact]
+    public async Task The_status_page_says_a_sandbox_cannot_be_made_and_what_to_check()
+    {
+        var (email, password, _, spaceId) = await SeedPerson("dockerdown");
+        var client = NewClient();
+        (await client.SignIn(email, password)).EnsureSuccessStatusCode();
+
+        var status = (await (await client.Get($"/api/spaces/{spaceId}/status")).Content.ReadFromJsonAsync<StatusReport>(Token))!;
+
+        Services.GetServices<ISandboxProvider>().Should().ContainSingle().Which.Kind.Should().Be("docker");
+        var row = status.Rows.Should().ContainSingle(found => found.Name == "Sandboxes").Which;
+        row.State.Should().Be("problem");
+        row.Summary.Should().StartWith("Configured, but a sandbox cannot be made right now.").And.Contain("docker compose ps");
     }
 
     #endregion

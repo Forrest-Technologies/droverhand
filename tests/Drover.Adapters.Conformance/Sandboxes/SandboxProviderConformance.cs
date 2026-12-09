@@ -104,6 +104,8 @@ public abstract class SandboxProviderConformance
             SandboxScenarios.AllowsOnlyListedHosts => capabilities.Networks.Contains(NetworkAccess.Allowlist),
             SandboxScenarios.OpenDeniesPrivateRanges => capabilities.Networks.Contains(NetworkAccess.Open),
             SandboxScenarios.HasTheDesktopTools => capabilities.Desktop,
+            SandboxScenarios.KeepsAlive => capabilities.PausesOnItsOwn,
+            SandboxScenarios.PausesAtTheIdleTime => capabilities.PausesOnItsOwn,
             _ => true,
         };
 
@@ -276,8 +278,14 @@ public abstract class SandboxProviderConformance
 
         resumed.ProviderSandboxId.Should().Be(handle.ProviderSandboxId);
         after.State.Should().Be(ProviderSandboxState.Running);
-        before.EndsAt.Should().NotBeNull();
-        after.EndsAt.Should().BeAfter(before.EndsAt!.Value, "resuming a running sandbox keeps it longer");
+
+        // Only a provider with its own idle timer holds a deadline. For the others Drover's row holds it.
+        if (subject.Provider.Capabilities.PausesOnItsOwn)
+        {
+            before.EndsAt.Should().NotBeNull();
+            after.EndsAt.Should().BeAfter(before.EndsAt!.Value, "resuming a running sandbox keeps it longer");
+        }
+
         (await ReadAll(subject, resumed, path)).Should().Equal(FileContent, "resuming a running sandbox leaves it as it was");
     }
 
@@ -478,7 +486,11 @@ public abstract class SandboxProviderConformance
         await subject.Provider.SetNetworkPolicy(handle, new NetworkPolicy(NetworkAccess.Off, []), Cancellation);
         var closed = await RunToEnd(subject, handle, reach);
 
-        open[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().Be(0, "the network starts open");
+        if (subject.Spec.Network.Access is not NetworkAccess.Off)
+        {
+            open[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().Be(0, "the network starts open");
+        }
+
         closed[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().NotBe(0).And.NotBe(127);
     }
 

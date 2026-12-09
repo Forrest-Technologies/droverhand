@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Drover.Engine.Tests" />
+    <InternalsVisibleTo Include="Drover.Server.Tests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -4,7 +4,7 @@ Decision: [ADR 0039](../adr/0039-a-connector-on-a-persons-own-computer.md). Trac
 
 A person pairs their own computer with a space so bots they talk to can work in folders they offer on that machine. The connector makes outbound HTTPS requests only: the server never opens a connection to the person's computer.
 
-## Built today (layers 1a, 1b, and 2c)
+## Built today (layers 1a, 1b, 1c, and 2c)
 
 ### Data and tenancy (layer 1a)
 
@@ -20,7 +20,18 @@ A person pairs their own computer with a space so bots they talk to can work in 
 | `POST /api/connector/pair` | Pairing code (`SignInRateLimit`, `RequestLimits.Account`, no antiforgery) | Resolves the code hash through `sys.connector_for_pairing_code` (ids only), consumes the code atomically inside the connector's own tenant scope, disambiguates duplicate names case-insensitively (`" 2"`, `" 3"`, …), audits `connector.paired`, and returns `ConnectorBearer` tokens via `TypedResults.SignIn` together with `connectorId`, `connectorName`, `accountName`, and `spaceName`. |
 | `POST /api/connector/refresh` | Refresh token (`SignInRateLimit`, `RequestLimits.Account`, no antiforgery) | Unprotects under `ConnectorBearer` only, verifies membership and `connectors.credential_stamp` in its own scope, and renews the 10-minute access token and 30-day refresh token via `TypedResults.SignIn`. |
 | `PUT /api/connector/state` | `ConnectorBearer` only (no antiforgery) | Validates and stores `folders` (<= 16, name <= 64, path <= 1024, no control chars), `agents` (<= 16, name <= 64, no control chars), `version` (<= 64, no control chars), and the two per-computer switches `allowRoutines` and `allowShared`. Writes `last_seen_at` at most once per 20 seconds. |
-| `DELETE /api/connector` | `ConnectorBearer` only (no antiforgery) | Removes the authenticated connector's own row (used when the person declines pairing confirmation on the machine) and audits `connector.removed`. |
+| `DELETE /api/connector` | `ConnectorBearer` only (no antiforgery) | Removes the authenticated connector's own row (used when the person declines pairing confirmation on the machine), audits `connector.removed`, and ends any open claims and live jobs after commit. |
+
+### Job channel and broker (layer 1c)
+
+| Route | Auth and limits | Purpose |
+| --- | --- | --- |
+| `POST /api/connector/jobs/claim` | `ConnectorBearer` only (`RequestLimits.Account`, no antiforgery, no open `TenantScope` across the wait) | Long-polls up to 25 seconds for the oldest `queued` job for this connector (`FOR UPDATE SKIP LOCKED`, 45-second lease, new `claim_id`). Answers 200 with `ConnectorJobAssignment` (`id`, `claimId`, `kind`, `request`, `unattended`, `shared`, `leaseExpiresAt`), 204 after 25 seconds or on `ApplicationStopping`, or 401 within 1 second (with no job) if the connector or member is removed. An open claim counts as connected. |
+| `POST /api/connector/jobs/{jobId}/heartbeat` | `ConnectorBearer` only (`RequestLimits.Account`, no antiforgery) | Matches `(id, connector_id, claim_id, status = 'claimed', lease_expires_at > now())` in the same check (409 otherwise, changing nothing). Renews the 45-second lease and wakes the waiting call after commit (`cancel: false`). Returns `cancel: true` when the job row is gone, or deletes the row and returns `cancel: true` when its `tool_calls` row is no longer `running`. |
+| `POST /api/connector/jobs/{jobId}/output` | `ConnectorBearer` only (256 KiB body limit, per-connector `ConnectorOutputRateLimit`, no antiforgery) | Validates the active claim (409 on wrong claim/connector/expired lease, 410 if row is gone), publishes the chunk in arrival order to `ConnectorHub` after commit, and answers 204. Output past `MaxToolResultCharacters / 2` is dropped while still answering 204, and the job's outcome marks `truncated`. |
+| `POST /api/connector/jobs/{jobId}/result` | `ConnectorBearer` only (2 MiB body limit, no antiforgery) | Atomically stores the final result when `(id, connector_id, claim_id, status = 'claimed', lease_expires_at > now())` matches (409 otherwise, 410 if row is gone), wakes the waiting call after commit, and answers 204. |
+
+**`ConnectorBroker` and `ConnectorHub` (in-process wakes and leases).** `ConnectorBroker` inserts each job inside a short `TenantScope` (locking per connector to enforce at most 8 queued or claimed jobs, refusing the ninth with `"{name} is busy."`, refusing a connector not seen within 60 seconds with no open claim at once, and copying `unattended` and `shared` from the root run's trigger and root thread's audience). After the insert commits, `ConnectorHub` wakes waiting claims without polling; waiters arm before reading PostgreSQL so a signal between read and wait is never lost, with a 5-second database re-read as fallback only. The broker holds no `TenantScope` while waiting, streams output to `BuiltinToolCall.Output` in order and redacted, fails unclaimed jobs after 30 seconds (`"{name} is not connected. Start the connector there and try again."`), fails lost leases after 45 seconds confirmed by one database re-read (`"{name} stopped answering. Check the connector is running there, then ask again."`), cancels immediately on run cancellation, and deletes the `connector_jobs` row on every exit (result, timeout, lease loss, or cancel). Removing a connector or member commits first and then ends open claims with 401 and fails live jobs immediately. The server makes no outbound HTTP requests during a job.
 
 **Scheme isolation (`ConnectorBearer`).** `ConnectorBearer` is a separate ASP.NET Core bearer token scheme from `NativeBearer`, with its own Data Protection purpose. A `ConnectorBearer` token fails with 401 on every `/api/spaces/*` route; a `NativeBearer` token or session cookie fails with 401 on every authenticated `/api/connector/*` route; and a refresh token of one scheme fails at the other's refresh endpoint. `ConnectorTenantFilter` confirms membership, sets `TenantContext` from the ticket's claims, and opens the tenant transaction for authenticated connector routes. Removing the connector, removing the member, or changing `credential_stamp` makes the next request and refresh fail with 401 at once.
 
@@ -45,7 +56,6 @@ A person pairs their own computer with a space so bots they talk to can work in 
 
 ## Remaining layers (planned in #661)
 
-- **Layer 1c (#1534):** job channel (`claim`, `heartbeat`, `output`, `result`), `ConnectorBroker`, in-process wakes, leases, and per-connector output rate limiting.
 - **Layer 1d (#1535):** `local.run`, `local.read_file`, `local.write_file`, `local.list_files`, `HoldsForAPerson` once-per-conversation approval, taint recording, and D1/D2 gating.
 - **Layers 2a–2b (#1536–#1537):** `Drover.Connector`, `Drover.Connector.Cli`, `FolderGuard`, and unsigned CLI release packaging.
 - **Layers 3–5 (#1539–#1541):** `local.agent` over ACP, desktop app hosting of `ConnectorLoop`, and bundled registry discovery with `session/load`.

@@ -17,6 +17,13 @@ public sealed class ComposeFileTests
 
     #endregion
 
+    #region Constants
+
+    /// <summary>The one service that holds the engine's socket, so the server and the sandboxes never do.</summary>
+    private const string DockerProxy = "docker-proxy";
+
+    #endregion
+
     #region Public Methods
 
     public static TheoryData<string, string> Services() =>
@@ -36,11 +43,14 @@ public sealed class ComposeFileTests
         ComposeFile.List(service, "cap_add").Should().OnlyContain(capability => allowedCapabilities.Contains(capability));
         ComposeFile.List(service, "security_opt").Should().Contain("no-new-privileges:true");
         ComposeFile.Text(service, "read_only").Should().Be("true");
-        ComposeFile.Text(service, "network_mode").Should().BeNull();
+        ComposeFile.Text(service, "network_mode").Should().BeOneOf([null, "none"]);
         ComposeFile.Text(service, "pid").Should().BeNull();
         ComposeFile.Text(service, "ipc").Should().BeNull();
         ComposeFile.List(service, "devices").Should().BeEmpty();
-        ComposeFile.List(service, "volumes").Should().NotContain(volume => volume.Contains("docker.sock", StringComparison.Ordinal));
+        if (name != DockerProxy)
+        {
+            ComposeFile.List(service, "volumes").Should().NotContain(volume => volume.Contains("docker.sock", StringComparison.Ordinal));
+        }
     }
 
     [Theory]
@@ -102,7 +112,7 @@ public sealed class ComposeFileTests
     {
         var required = main.ServiceNames.Where(name => ComposeFile.List(main.Service(name), "profiles").Count == 0);
 
-        required.Should().BeEquivalentTo(["init", "db", "database-init", "drover"]);
+        required.Should().BeEquivalentTo(["init", "db", "database-init", "drover", "sandbox-image", DockerProxy]);
     }
 
     [Fact]

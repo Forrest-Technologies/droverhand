@@ -1,0 +1,799 @@
+namespace Drover.Engine.Connectors;
+
+/// <summary>
+/// Server-side broker for the connector job channel. Inserts a job in a short tenant scope, waits outside any tenant
+/// scope using in-process wakes from <see cref="ConnectorHub"/> with a 5-second database fallback, forwards streamed
+/// output in arrival order up to the per-job cap, enforces unclaimed (30 s) and lease (45 s) deadlines, and deletes
+/// the <c>connector_jobs</c> row on every exit.
+/// </summary>
+public sealed class ConnectorBroker(
+    ConnectorHub hub,
+    RunScopes scopes,
+    IOptions<RunOptions> runOptions,
+    TimeProvider time,
+    ILogger<ConnectorBroker> logger)
+{
+    #region Constants
+
+    public const int MaxActiveJobsPerConnector = 8;
+
+    public const long MaxOutputBodyBytes = 256 * 1024;
+
+    public const long MaxResultBodyBytes = 2 * 1024 * 1024;
+
+    private const int MaxStreamNameLength = 32;
+
+    #endregion
+
+    #region Properties
+
+    public static TimeSpan ClaimLongPollTimeout { get; } = TimeSpan.FromSeconds(25);
+
+    public static TimeSpan LeaseDuration { get; } = TimeSpan.FromSeconds(45);
+
+    public static TimeSpan UnclaimedTimeout { get; } = TimeSpan.FromSeconds(30);
+
+    public static TimeSpan FallbackPollInterval { get; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Runs between a claim's empty database read and its wait. Not used outside tests.</summary>
+    internal Func<CancellationToken, Task>? BeforeClaimWait { get; set; }
+
+    /// <summary>Runs as a tool call enters its post-insert wait loop. Not used outside tests.</summary>
+    internal Action? OnJobWaitEntered { get; set; }
+
+    #endregion
+
+    #region Public Methods
+
+    /// <summary>
+    /// Queues one job for <paramref name="connectorId"/> in a short tenant scope, signals waiting claims after commit,
+    /// then waits outside any tenant scope for output and the final result. Always deletes the job row before exit.
+    /// </summary>
+    public async Task<ConnectorJobOutcome> RunJob(
+        BuiltinToolCall call,
+        Guid connectorId,
+        ConnectorJobKind kind,
+        JsonElement request,
+        CancellationToken cancellationToken)
+    {
+        var jobId = Guid.CreateVersion7();
+        var maxOutputChars = Math.Max(1, runOptions.Value.MaxToolResultCharacters / 2);
+        using var liveJob = hub.RegisterJob(jobId, connectorId, call.Tenant.SpaceId, call.Tenant.UserId, maxOutputChars);
+
+        var (connectorName, insertedAt) = await InsertJob(call, jobId, connectorId, kind, request, cancellationToken);
+        var rowDeleted = false;
+        var outputPump = PumpOutput(liveJob, call);
+
+        // Signal waiting claims only after the job insert transaction has committed.
+        hub.NotifyJobQueued(connectorId);
+
+        try
+        {
+            var unclaimedDeadline = insertedAt + UnclaimedTimeout;
+            OnJobWaitEntered?.Invoke();
+
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var state = liveJob.ReadState();
+
+                if (state.ConnectorRemoved)
+                {
+                    throw new BuiltinToolException(RemovedSentence(connectorName));
+                }
+
+                if (state.Cancelled)
+                {
+                    throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
+                }
+
+                if (state.Completed)
+                {
+                    var row = await TakeCompletedRow(call.Tenant, jobId);
+                    rowDeleted = true;
+                    liveJob.CompleteOutput();
+                    await outputPump;
+                    return BuildOutcome(row, connectorName, call, liveJob.OutputTruncated);
+                }
+
+                var now = time.GetUtcNow();
+
+                if (!state.Claimed)
+                {
+                    if (now >= unclaimedDeadline)
+                    {
+                        var synced = await SyncFromDatabase(call.Tenant, jobId, cancellationToken);
+
+                        if (synced is not null)
+                        {
+                            ApplyRowState(liveJob, synced, now);
+
+                            if (synced.Status != ConnectorJobStatus.Queued)
+                            {
+                                continue;
+                            }
+                        }
+
+                        throw new BuiltinToolException(NotConnectedSentence(connectorName));
+                    }
+                }
+                else
+                {
+                    var leaseDeadline = state.LeaseExpiresAt ?? (insertedAt + LeaseDuration);
+
+                    if (now >= leaseDeadline)
+                    {
+                        // Confirm lease loss with one database re-read before failing the call.
+                        var synced = await SyncFromDatabase(call.Tenant, jobId, cancellationToken);
+
+                        if (synced is not null)
+                        {
+                            if (synced.Status == ConnectorJobStatus.Done)
+                            {
+                                liveJob.SyncCompleted();
+                                continue;
+                            }
+
+                            if (synced.Status == ConnectorJobStatus.Claimed
+                                && synced.LeaseExpiresAt is { } freshLease
+                                && freshLease > time.GetUtcNow())
+                            {
+                                liveJob.SyncClaimed(freshLease);
+                                continue;
+                            }
+                        }
+
+                        throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
+                    }
+                }
+
+                var waitTask = liveJob.PrepareWait();
+                var nextDeadline = state.Claimed
+                    ? state.LeaseExpiresAt ?? (insertedAt + LeaseDuration)
+                    : unclaimedDeadline;
+                var remaining = nextDeadline - time.GetUtcNow();
+                var waitFor = remaining < FallbackPollInterval ? remaining : FallbackPollInterval;
+
+                if (waitFor > TimeSpan.Zero)
+                {
+                    var woken = await WaitForSignalOrDelay(waitTask, waitFor, time, cancellationToken);
+
+                    if (!woken)
+                    {
+                        var synced = await SyncFromDatabase(call.Tenant, jobId, cancellationToken)
+                            ?? throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
+
+                        ApplyRowState(liveJob, synced, time.GetUtcNow());
+                    }
+                }
+            }
+        }
+        finally
+        {
+            liveJob.CompleteOutput();
+
+            try
+            {
+                await outputPump;
+            }
+            catch (OperationCanceledException)
+            {
+                logger.LogDebug("Stopped output pump for cancelled connector job {JobId}", jobId);
+            }
+
+            if (!rowDeleted)
+            {
+                await DeleteRowQuietly(call.Tenant, jobId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Long-polls up to <see cref="ClaimLongPollTimeout"/> for the oldest queued job for
+    /// <paramref name="connectorId"/>. Never holds a tenant scope across the wait. Ends immediately with
+    /// <see cref="ClaimJobOutcome.Unauthorized"/> when the connector is removed.
+    /// </summary>
+    public async Task<ClaimJobResult> Claim(
+        Guid spaceId,
+        Guid userId,
+        Guid connectorId,
+        Guid credentialStamp,
+        CancellationToken cancellationToken)
+    {
+        var tenant = scopes.For(spaceId, userId);
+        using var waiter = hub.EnterClaim(spaceId, userId, connectorId);
+        var deadline = time.GetUtcNow() + ClaimLongPollTimeout;
+
+        while (true)
+        {
+            // Arm the waiter before reading the database so an insert between read and wait is never lost.
+            var signal = waiter.PrepareWait();
+
+            var (exists, claimed) = await TryClaimOnce(tenant, connectorId, credentialStamp, cancellationToken);
+
+            if (!exists)
+            {
+                return ClaimJobResult.Unauthorized();
+            }
+
+            if (claimed is not null)
+            {
+                hub.NotifyJobClaimed(claimed.Id, claimed.LeaseExpiresAt!.Value);
+                return ClaimJobResult.Assigned(ToAssignment(claimed));
+            }
+
+            if (BeforeClaimWait is { } hook)
+            {
+                await hook(cancellationToken);
+            }
+
+            if (waiter.IsRemoved)
+            {
+                return ClaimJobResult.Unauthorized();
+            }
+
+            var remaining = deadline - time.GetUtcNow();
+
+            if (remaining <= TimeSpan.Zero)
+            {
+                return ClaimJobResult.Empty();
+            }
+
+            var waitFor = remaining < FallbackPollInterval ? remaining : FallbackPollInterval;
+
+            waiter.MarkWaiting(true);
+
+            try
+            {
+                await WaitForSignalOrDelay(signal, waitFor, time, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                logger.LogDebug("Ended open claim for connector {ConnectorId} on cancellation", connectorId);
+                return waiter.IsRemoved ? ClaimJobResult.Unauthorized() : ClaimJobResult.Empty();
+            }
+            finally
+            {
+                waiter.MarkWaiting(false);
+            }
+
+            if (waiter.IsRemoved)
+            {
+                return ClaimJobResult.Unauthorized();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Renews a claimed job's lease by <see cref="LeaseDuration"/> and signals the waiting call after commit. Returns
+    /// <see cref="HeartbeatJobOutcome.Cancel"/> when the job row is gone or its <c>tool_calls</c> row is no longer
+    /// <c>running</c> (deleting the job row in the latter case), and <see cref="HeartbeatJobOutcome.Conflict"/> when
+    /// the claim id, connector, status, or lease does not match.
+    /// </summary>
+    public async Task<HeartbeatJobOutcome> Heartbeat(
+        Guid spaceId,
+        Guid userId,
+        Guid connectorId,
+        Guid jobId,
+        Guid claimId,
+        CancellationToken cancellationToken)
+    {
+        var tenant = scopes.For(spaceId, userId);
+        DateTimeOffset? renewedLease = null;
+        var cancelledRow = false;
+
+        var outcome = await tenant.Transact(
+            async services =>
+            {
+                var now = time.GetUtcNow();
+                var connectorRepo = services.GetRequiredService<ConnectorRepository>();
+                var jobRepo = services.GetRequiredService<ConnectorJobRepository>();
+                var toolCallRepo = services.GetRequiredService<ToolCallRepository>();
+
+                await connectorRepo.TryTouchLastSeen(
+                    connectorId,
+                    now,
+                    now - ConnectorService.LastSeenWriteInterval,
+                    cancellationToken);
+
+                var job = await jobRepo.Find(jobId, cancellationToken);
+
+                if (job is null)
+                {
+                    return HeartbeatJobOutcome.Cancel;
+                }
+
+                if (job.ConnectorId != connectorId
+                    || job.ClaimId != claimId
+                    || job.Status != ConnectorJobStatus.Claimed
+                    || job.LeaseExpiresAt is not { } currentLease
+                    || currentLease <= now)
+                {
+                    return HeartbeatJobOutcome.Conflict;
+                }
+
+                var toolCallStatus = await toolCallRepo.FindStatus(job.ToolCallId, cancellationToken);
+
+                if (toolCallStatus != ToolCallStatus.Running)
+                {
+                    if (await jobRepo.TryDeleteClaimed(jobId, connectorId, claimId, now, cancellationToken))
+                    {
+                        cancelledRow = true;
+                        return HeartbeatJobOutcome.Cancel;
+                    }
+
+                    return await jobRepo.Find(jobId, cancellationToken) is null
+                        ? HeartbeatJobOutcome.Cancel
+                        : HeartbeatJobOutcome.Conflict;
+                }
+
+                var nextLease = now + LeaseDuration;
+
+                if (await jobRepo.TryRenewLease(jobId, connectorId, claimId, now, nextLease, cancellationToken))
+                {
+                    renewedLease = nextLease;
+                    return HeartbeatJobOutcome.Renewed;
+                }
+
+                return await jobRepo.Find(jobId, cancellationToken) is null
+                    ? HeartbeatJobOutcome.Cancel
+                    : HeartbeatJobOutcome.Conflict;
+            },
+            cancellationToken);
+
+        // Signal the waiting call only after the database transaction has committed.
+        if (outcome == HeartbeatJobOutcome.Renewed && renewedLease is { } lease)
+        {
+            hub.NotifyHeartbeat(jobId, lease);
+        }
+        else if (cancelledRow)
+        {
+            hub.NotifyJobCancelled(jobId);
+        }
+
+        return outcome;
+    }
+
+    /// <summary>
+    /// Validates the active claim for <paramref name="jobId"/> in a short scope and publishes one output chunk in
+    /// arrival order after commit. Past the per-job output cap, text is dropped and the call's result marks truncated.
+    /// </summary>
+    public async Task<JobWriteResult> SubmitOutput(
+        Guid spaceId,
+        Guid userId,
+        Guid connectorId,
+        Guid jobId,
+        ConnectorJobOutputRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (ValidateOutput(request, out var stream) is { } problem)
+        {
+            return JobWriteResult.Invalid(problem);
+        }
+
+        var tenant = scopes.For(spaceId, userId);
+
+        var outcome = await tenant.Transact(
+            async services =>
+            {
+                var now = time.GetUtcNow();
+                var connectorRepo = services.GetRequiredService<ConnectorRepository>();
+                var jobRepo = services.GetRequiredService<ConnectorJobRepository>();
+
+                await connectorRepo.TryTouchLastSeen(
+                    connectorId,
+                    now,
+                    now - ConnectorService.LastSeenWriteInterval,
+                    cancellationToken);
+
+                if (await jobRepo.IsClaimActive(jobId, connectorId, request.ClaimId, now, cancellationToken))
+                {
+                    return JobWriteOutcome.Accepted;
+                }
+
+                return await jobRepo.Find(jobId, cancellationToken) is null
+                    ? JobWriteOutcome.Gone
+                    : JobWriteOutcome.Conflict;
+            },
+            cancellationToken);
+
+        if (outcome == JobWriteOutcome.Accepted)
+        {
+            hub.PublishOutput(jobId, stream, request.Text);
+            return JobWriteResult.Accepted();
+        }
+
+        return outcome == JobWriteOutcome.Gone ? JobWriteResult.Gone() : JobWriteResult.Conflict();
+    }
+
+    /// <summary>
+    /// Stores the final result for <paramref name="jobId"/> when the claim is still active, commits, and wakes the
+    /// waiting tool call after commit.
+    /// </summary>
+    public async Task<JobWriteResult> SubmitResult(
+        Guid spaceId,
+        Guid userId,
+        Guid connectorId,
+        Guid jobId,
+        ConnectorJobResultRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Result.ValueKind == JsonValueKind.Undefined)
+        {
+            return JobWriteResult.Invalid("A job result payload is required.");
+        }
+
+        var sanitized = SanitizeJson(request.Result);
+        var stored = JsonSerializer.SerializeToElement(new StoredJobResult(sanitized, request.IsError));
+        var tenant = scopes.For(spaceId, userId);
+
+        var outcome = await tenant.Transact(
+            async services =>
+            {
+                var now = time.GetUtcNow();
+                var connectorRepo = services.GetRequiredService<ConnectorRepository>();
+                var jobRepo = services.GetRequiredService<ConnectorJobRepository>();
+
+                await connectorRepo.TryTouchLastSeen(
+                    connectorId,
+                    now,
+                    now - ConnectorService.LastSeenWriteInterval,
+                    cancellationToken);
+
+                if (await jobRepo.TryComplete(jobId, connectorId, request.ClaimId, now, stored, cancellationToken))
+                {
+                    return JobWriteOutcome.Accepted;
+                }
+
+                return await jobRepo.Find(jobId, cancellationToken) is null
+                    ? JobWriteOutcome.Gone
+                    : JobWriteOutcome.Conflict;
+            },
+            cancellationToken);
+
+        if (outcome == JobWriteOutcome.Accepted)
+        {
+            hub.NotifyJobCompleted(jobId);
+            return JobWriteResult.Accepted();
+        }
+
+        return outcome == JobWriteOutcome.Gone ? JobWriteResult.Gone() : JobWriteResult.Conflict();
+    }
+
+    public static string NotConnectedSentence(string connectorName) =>
+        $"{connectorName} is not connected. Start the connector there and try again.";
+
+    public static string StoppedAnsweringSentence(string connectorName) =>
+        $"{connectorName} stopped answering. Check the connector is running there, then ask again.";
+
+    public static string BusySentence(string connectorName) => $"{connectorName} is busy.";
+
+    public static string RemovedSentence(string connectorName) =>
+        $"{connectorName} was removed. Pair it again to use it.";
+
+    #endregion
+
+    #region Private Methods
+
+    private async Task<(string ConnectorName, DateTimeOffset InsertedAt)> InsertJob(
+        BuiltinToolCall call,
+        Guid jobId,
+        Guid connectorId,
+        ConnectorJobKind kind,
+        JsonElement request,
+        CancellationToken cancellationToken) =>
+        await call.Tenant.Transact(
+            async services =>
+            {
+                var connectorRepo = services.GetRequiredService<ConnectorRepository>();
+                var jobRepo = services.GetRequiredService<ConnectorJobRepository>();
+                var runRepo = services.GetRequiredService<RunRepository>();
+                var threadRepo = services.GetRequiredService<ThreadRepository>();
+
+                await jobRepo.LockForConnector(connectorId, cancellationToken);
+
+                var connector = await connectorRepo.Find(connectorId, cancellationToken);
+
+                if (connector is null || connector.PairedAt is null)
+                {
+                    throw new BuiltinToolException("That computer is no longer paired.");
+                }
+
+                var now = time.GetUtcNow();
+                var connected = hub.HasOpenClaim(connectorId)
+                    || (connector.LastSeenAt is { } seen && now - seen < ConnectorService.ConnectedWindow);
+
+                if (!connected)
+                {
+                    throw new BuiltinToolException(NotConnectedSentence(connector.Name));
+                }
+
+                if (await jobRepo.CountActive(connectorId, cancellationToken) >= MaxActiveJobsPerConnector)
+                {
+                    throw new BuiltinToolException(BusySentence(connector.Name));
+                }
+
+                var (unattended, shared) = await ResolveRootFlags(call, runRepo, threadRepo, cancellationToken);
+
+                jobRepo.Add(new ConnectorJob
+                {
+                    Id = jobId,
+                    AudienceUserId = call.Tenant.UserId,
+                    ConnectorId = connectorId,
+                    ToolCallId = call.ToolCallId,
+                    Kind = kind,
+                    Request = SanitizeJson(request),
+                    Status = ConnectorJobStatus.Queued,
+                    Unattended = unattended,
+                    Shared = shared,
+                    CreatedAt = now,
+                });
+
+                return (connector.Name, now);
+            },
+            cancellationToken);
+
+    private static async Task<(bool Unattended, bool Shared)> ResolveRootFlags(
+        BuiltinToolCall call,
+        RunRepository runs,
+        ThreadRepository threads,
+        CancellationToken cancellationToken)
+    {
+        var run = await runs.FindRun(call.RunId, cancellationToken);
+
+        if (run is null)
+        {
+            var fallbackShared = call.AudienceUserId != Guid.Empty && call.AudienceUserId != call.Tenant.UserId;
+            return (false, fallbackShared);
+        }
+
+        var rootRun = run.RootRunId == run.Id
+            ? run
+            : await runs.FindRun(run.RootRunId, cancellationToken) ?? run;
+        var rootThread = await threads.FindThread(rootRun.ThreadId, cancellationToken);
+
+        var unattended = rootRun.Trigger != RunTrigger.Message;
+        var shared = rootThread is null || rootThread.AudienceUserId != call.Tenant.UserId;
+        return (unattended, shared);
+    }
+
+    private async Task<(bool Exists, ConnectorJob? Job)> TryClaimOnce(
+        RunTenant tenant,
+        Guid connectorId,
+        Guid credentialStamp,
+        CancellationToken cancellationToken) =>
+        await tenant.Transact(
+            async services =>
+            {
+                var connectorRepo = services.GetRequiredService<ConnectorRepository>();
+                var jobRepo = services.GetRequiredService<ConnectorJobRepository>();
+                var connector = await connectorRepo.Find(connectorId, cancellationToken);
+
+                if (connector is null || connector.PairedAt is null || connector.CredentialStamp != credentialStamp)
+                {
+                    return (false, null);
+                }
+
+                var now = time.GetUtcNow();
+                await connectorRepo.TryTouchLastSeen(
+                    connectorId,
+                    now,
+                    now - ConnectorService.LastSeenWriteInterval,
+                    cancellationToken);
+
+                var claimed = await jobRepo.ClaimNext(
+                    connectorId,
+                    Guid.CreateVersion7(),
+                    now + LeaseDuration,
+                    cancellationToken);
+
+                return (true, claimed);
+            },
+            cancellationToken);
+
+    private static Task<ConnectorJob?> TakeCompletedRow(RunTenant tenant, Guid jobId) =>
+        tenant.Transact(
+            async services =>
+            {
+                var jobRepo = services.GetRequiredService<ConnectorJobRepository>();
+                var row = await jobRepo.Find(jobId, CancellationToken.None);
+                await jobRepo.Delete(jobId, CancellationToken.None);
+                return row;
+            },
+            CancellationToken.None);
+
+    private static Task<ConnectorJob?> SyncFromDatabase(
+        RunTenant tenant,
+        Guid jobId,
+        CancellationToken cancellationToken) =>
+        tenant.Transact(
+            services => services.GetRequiredService<ConnectorJobRepository>().Find(jobId, cancellationToken),
+            cancellationToken);
+
+    private static void ApplyRowState(ConnectorHub.LiveJob liveJob, ConnectorJob row, DateTimeOffset now)
+    {
+        if (row.Status == ConnectorJobStatus.Done)
+        {
+            liveJob.SyncCompleted();
+        }
+        else if (row.Status == ConnectorJobStatus.Claimed)
+        {
+            liveJob.SyncClaimed(row.LeaseExpiresAt ?? now + LeaseDuration);
+        }
+    }
+
+    private async Task DeleteRowQuietly(RunTenant tenant, Guid jobId)
+    {
+        try
+        {
+            await tenant.Transact(
+                services => services.GetRequiredService<ConnectorJobRepository>().Delete(jobId, CancellationToken.None),
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not delete finished connector job {JobId}", jobId);
+        }
+    }
+
+    private static async Task PumpOutput(ConnectorHub.LiveJob liveJob, BuiltinToolCall call)
+    {
+        await foreach (var chunk in liveJob.ReadOutput())
+        {
+            var text = call.Redact(chunk.Text);
+
+            if (text.Length > 0)
+            {
+                await call.Output(chunk with { Text = text });
+            }
+        }
+    }
+
+    private static ConnectorJobOutcome BuildOutcome(
+        ConnectorJob? row,
+        string connectorName,
+        BuiltinToolCall call,
+        bool outputTruncated)
+    {
+        if (row?.Result is not { } stored)
+        {
+            throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
+        }
+
+        var (payload, isError) = UnpackResult(stored);
+        var redacted = call.RedactJson(payload);
+        var truncated = outputTruncated || HasTruncatedTrue(redacted);
+        var finalPayload = outputTruncated ? WithTruncatedTrue(redacted) : redacted;
+        return new ConnectorJobOutcome(finalPayload, isError, truncated);
+    }
+
+    private static (JsonElement Payload, bool IsError) UnpackResult(JsonElement stored)
+    {
+        if (stored.ValueKind == JsonValueKind.Object
+            && stored.TryGetProperty("payload", out var payload)
+            && stored.TryGetProperty("isError", out var errorProp)
+            && errorProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return (payload.Clone(), errorProp.GetBoolean());
+        }
+
+        return (stored.Clone(), false);
+    }
+
+    private static bool HasTruncatedTrue(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty("truncated", out var value)
+        && value.ValueKind == JsonValueKind.True;
+
+    private static JsonElement WithTruncatedTrue(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return element;
+        }
+
+        if (JsonNode.Parse(element.GetRawText()) is not JsonObject node)
+        {
+            return element;
+        }
+
+        node["truncated"] = true;
+        return JsonSerializer.SerializeToElement(node);
+    }
+
+    private static JsonElement SanitizeJson(JsonElement element)
+    {
+        var raw = element.GetRawText();
+
+        if (!raw.Contains("\\u0000", StringComparison.OrdinalIgnoreCase))
+        {
+            return element;
+        }
+
+        return JsonElement.Parse(raw.Replace("\\u0000", "\\uFFFD", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? ValidateOutput(ConnectorJobOutputRequest request, out string stream)
+    {
+        stream = string.Empty;
+
+        if (request.Stream is null || request.Stream.Any(char.IsControl))
+        {
+            return "Output stream name must not contain control characters.";
+        }
+
+        var trimmed = request.Stream.Trim();
+
+        if (trimmed.Length is 0 or > MaxStreamNameLength)
+        {
+            return $"Output stream name must be between 1 and {MaxStreamNameLength} characters.";
+        }
+
+        if (request.Text is null)
+        {
+            return "Output text is required.";
+        }
+
+        stream = trimmed;
+        return null;
+    }
+
+    private static ConnectorJobAssignment ToAssignment(ConnectorJob job) => new(
+        job.Id,
+        job.ClaimId!.Value,
+        WireKind(job.Kind),
+        job.Request,
+        job.Unattended,
+        job.Shared,
+        job.LeaseExpiresAt!.Value);
+
+    private static string WireKind(ConnectorJobKind kind) => kind switch
+    {
+        ConnectorJobKind.Run => "run",
+        ConnectorJobKind.ReadFile => "read_file",
+        ConnectorJobKind.WriteFile => "write_file",
+        ConnectorJobKind.ListFiles => "list_files",
+        ConnectorJobKind.Agent => "agent",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown connector job kind."),
+    };
+
+    private static async Task<bool> WaitForSignalOrDelay(
+        Task signal,
+        TimeSpan delay,
+        TimeProvider time,
+        CancellationToken cancellationToken)
+    {
+        if (signal.IsCompleted)
+        {
+            return true;
+        }
+
+        if (delay <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var delayTask = Task.Delay(delay, time, delayCts.Token);
+        var winner = await Task.WhenAny(signal, delayTask);
+
+        if (winner == signal)
+        {
+            await delayCts.CancelAsync();
+            return true;
+        }
+
+        await delayTask;
+        return false;
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed record StoredJobResult(
+        [property: JsonPropertyName("payload")] JsonElement Payload,
+        [property: JsonPropertyName("isError")] bool IsError);
+
+    #endregion
+}

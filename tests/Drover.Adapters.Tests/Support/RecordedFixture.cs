@@ -14,15 +14,28 @@ public sealed class RecordedFixture
 
     public required IReadOnlyList<RecordedExchange> Exchanges { get; init; }
 
+    /// <summary>
+    /// The raw streams of started execs, for an adapter that holds a connection open after the HTTP headers (Docker).
+    /// Empty for every other adapter.
+    /// </summary>
+    public IReadOnlyList<RecordedExecOutput> Streams { get; init; } = [];
+
     #endregion
 
     #region Public Methods
 
-    public static RecordedFixture Load(string folder, string name)
+    /// <summary>Reads a fixture, swapping each key of <paramref name="replacements"/> in its text for the value.</summary>
+    public static RecordedFixture Load(string folder, string name, IReadOnlyDictionary<string, string>? replacements = null)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", folder, $"{name}.json");
+        var text = File.ReadAllText(path);
 
-        return Parse(File.ReadAllText(path));
+        foreach (var (placeholder, value) in replacements ?? new Dictionary<string, string>())
+        {
+            text = text.Replace(placeholder, value, StringComparison.Ordinal);
+        }
+
+        return Parse(text);
     }
 
     public static IEnumerable<string> AllFixturePaths() =>
@@ -38,6 +51,9 @@ public sealed class RecordedFixture
             Provenance = root.GetProperty("provenance").GetString()!,
             Note = root.GetProperty("note").GetString()!,
             Exchanges = [.. root.GetProperty("exchanges").EnumerateArray().Select(RecordedExchange.Parse)],
+            Streams = root.TryGetProperty("streams", out var streams)
+                ? [.. streams.EnumerateArray().Select(RecordedExecOutput.Parse)]
+                : [],
         };
     }
 

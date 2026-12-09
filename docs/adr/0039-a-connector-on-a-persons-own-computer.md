@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-08
-- Source: issue #661, issue #1533
+- Source: issue #661, issue #1533, issue #1534
 
 ## Context
 
@@ -13,7 +13,7 @@ People want bots they talk to in DroverHand to run commands, work with files, an
 A person's computer pairs with one space through a dedicated local connector ([23-local-connector.md](../architecture/23-local-connector.md)):
 
 - **Built-in tools, not a sandbox provider.** Local computer capabilities are exposed as `local.*` built-in tools private to the run's principal, never as an `ISandboxProvider` adapter.
-- **Outbound connections only.** The connector initiates every HTTPS request to the server (pair, refresh, state, self-delete, and later job polling). No inbound socket is opened on the computer.
+- **Outbound connections only.** The connector initiates every HTTPS request to the server (pair, refresh, state, self-delete, and the job channel `claim`, `heartbeat`, `output`, `result`). No inbound socket is opened on the computer.
 - **Isolated `ConnectorBearer` credential.** Connectors authenticate under their own ASP.NET Core opaque bearer scheme (`ConnectorBearer`), separate from `NativeBearer` and the session cookie, with 10-minute access tokens and 30-day refresh tokens renewed on refresh. Every request and refresh verifies space membership and `connectors.credential_stamp` in its own DI scope. No contract type in `Drover.Contracts` carries a token.
 - **Single-person ownership and connector-owned switches.** Every connector belongs to one person in one space (enforced by PostgreSQL RLS and `audience_user_id <> sys.everyone()`, cascading on membership removal). Per-computer settings (`allow_routines`, `allow_shared`) start `false` and can only be changed by the computer itself through `PUT /api/connector/state`, never by any `/api/spaces/*` route.
 - **ACP as the local agent leg.** Local coding agents are driven on the machine over Agent Client Protocol (ACP) stdio in layer 3 rather than coupling the server to individual agent CLIs.

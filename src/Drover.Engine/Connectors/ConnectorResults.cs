@@ -65,3 +65,59 @@ public sealed record UpdateConnectorStateResult(UpdateConnectorStateOutcome Outc
 
     public static UpdateConnectorStateResult Invalid(string problem) => new(UpdateConnectorStateOutcome.Invalid, problem);
 }
+
+
+/// <summary>The completed result returned by <see cref="ConnectorBroker.RunJob"/>.</summary>
+public sealed record ConnectorJobOutcome(JsonElement Result, bool IsError, bool Truncated);
+
+
+/// <summary>Outcome of a connector's long-poll claim request.</summary>
+public enum ClaimJobOutcome
+{
+    Assigned,
+    Empty,
+    Unauthorized,
+}
+
+
+/// <summary>Result of <see cref="ConnectorBroker.Claim"/>.</summary>
+public sealed record ClaimJobResult(ClaimJobOutcome Outcome, ConnectorJobAssignment? Job)
+{
+    public static ClaimJobResult Assigned(ConnectorJobAssignment job) => new(ClaimJobOutcome.Assigned, job);
+
+    public static ClaimJobResult Empty() => new(ClaimJobOutcome.Empty, null);
+
+    public static ClaimJobResult Unauthorized() => new(ClaimJobOutcome.Unauthorized, null);
+}
+
+
+/// <summary>Outcome of a connector's heartbeat request.</summary>
+public enum HeartbeatJobOutcome
+{
+    Renewed,
+    Cancel,
+    Conflict,
+}
+
+
+/// <summary>Outcome of posting streamed output or a final result for a claimed job.</summary>
+public enum JobWriteOutcome
+{
+    Accepted,
+    Invalid,
+    Conflict,
+    Gone,
+}
+
+
+/// <summary>Result of <see cref="ConnectorBroker.SubmitOutput"/> or <see cref="ConnectorBroker.SubmitResult"/>.</summary>
+public sealed record JobWriteResult(JobWriteOutcome Outcome, string? Problem = null)
+{
+    public static JobWriteResult Accepted() => new(JobWriteOutcome.Accepted);
+
+    public static JobWriteResult Invalid(string problem) => new(JobWriteOutcome.Invalid, problem);
+
+    public static JobWriteResult Conflict() => new(JobWriteOutcome.Conflict);
+
+    public static JobWriteResult Gone() => new(JobWriteOutcome.Gone);
+}

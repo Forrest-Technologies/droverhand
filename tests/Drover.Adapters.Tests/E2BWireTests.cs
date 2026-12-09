@@ -232,7 +232,7 @@ public sealed class E2BWireTests
     }
 
     [Fact]
-    public async Task A_sandbox_with_a_screen_starts_from_the_desktop_template_with_its_display_in_the_environment()
+    public async Task A_sandbox_with_a_screen_starts_from_the_small_desktop_template_with_its_display_in_the_environment()
     {
         var rig = E2BRig.Start(SandboxScenarios.CreatesWithMetadata);
         var spec = rig.Subject.Spec with { Desktop = true, Environment = new Dictionary<string, string> { ["DISPLAY"] = ":0" } };
@@ -240,8 +240,19 @@ public sealed class E2BWireTests
         await rig.Subject.Provider.Create(spec, CancellationToken.None);
 
         var create = rig.Handler.Requests.Single();
-        create.Json.GetProperty("templateID").GetString().Should().Be("desktop");
+        create.Json.GetProperty("templateID").GetString().Should().Be(E2BOptions.SmallDesktopTemplate);
         create.Json.GetProperty("envVars").GetProperty("DISPLAY").GetString().Should().Be(":0");
+    }
+
+    [Fact]
+    public async Task A_sandbox_with_a_screen_starts_from_the_large_template_only_when_the_operator_names_it()
+    {
+        var rig = E2BRig.Start(SandboxScenarios.CreatesWithMetadata, options => options.DesktopTemplate = E2BOptions.LargeDesktopTemplate);
+        var spec = rig.Subject.Spec with { Desktop = true, Environment = new Dictionary<string, string> { ["DISPLAY"] = ":0" } };
+
+        await rig.Subject.Provider.Create(spec, CancellationToken.None);
+
+        rig.Handler.Requests.Single().Json.GetProperty("templateID").GetString().Should().Be("desktop");
     }
 
     [Fact]
@@ -821,6 +832,39 @@ public sealed class E2BWireTests
     }
 
     [Fact]
+    public void A_desktop_starts_from_the_small_template_unless_the_operator_names_the_large_one()
+    {
+        var options = new E2BOptions();
+
+        options.DesktopTemplate.Should().Be(E2BOptions.SmallDesktopTemplate);
+        E2BOptions.SmallDesktopTemplate.Should().NotBe(E2BOptions.LargeDesktopTemplate);
+    }
+
+    [Fact]
+    public async Task A_missing_small_desktop_template_says_how_to_build_it()
+    {
+        var rig = E2BRig.Start(MissingTemplate());
+
+        var create = () => rig.Subject.Provider.Create(rig.Subject.Spec with { Desktop = true }, CancellationToken.None);
+
+        var failure = await create.Should().ThrowAsync<SandboxProviderException>();
+        failure.Which.Failure.Should().Be(SandboxFailure.NotSupported);
+        failure.Which.Message.Should().Contain("scripts/e2b-build-desktop-template.py").And.Contain(E2BOptions.LargeDesktopTemplate);
+    }
+
+    [Fact]
+    public async Task A_missing_named_template_points_at_the_settings()
+    {
+        var rig = E2BRig.Start(MissingTemplate(), options => options.DesktopTemplate = "my-desktop");
+
+        var create = () => rig.Subject.Provider.Create(rig.Subject.Spec with { Desktop = true }, CancellationToken.None);
+
+        var failure = await create.Should().ThrowAsync<SandboxProviderException>();
+        failure.Which.Failure.Should().Be(SandboxFailure.NotSupported);
+        failure.Which.Message.Should().Contain("my-desktop").And.NotContain("e2b-build-desktop-template");
+    }
+
+    [Fact]
     public async Task A_creation_answered_with_an_unreadable_id_is_logged()
     {
         var fixture = new RecordedFixture
@@ -1226,6 +1270,25 @@ public sealed class E2BWireTests
                 },
             ],
         });
+
+    private static RecordedFixture MissingTemplate() =>
+        new()
+        {
+            Provenance = "hand-written",
+            Note = "A creation naming a template the account does not have, written from E2B's documented not-found answer.",
+            Exchanges =
+            [
+                new RecordedExchange
+                {
+                    Method = "POST",
+                    Path = "/v2/sandboxes",
+                    Status = 404,
+                    Body = """{"code":404,"message":"template not found"}""",
+                    Headers = new Dictionary<string, string>(),
+                    ContentType = "application/json",
+                },
+            ],
+        };
 
     private sealed class InvalidationRaceHandler(bool checkIsInFlight) : HttpMessageHandler
     {

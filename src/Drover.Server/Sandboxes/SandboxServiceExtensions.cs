@@ -8,6 +8,7 @@ public static class SandboxServiceExtensions
     private static readonly SandboxAdapter[] adapters =
     [
         new("e2b", E2BSandboxProvider.HardBoundary, $"{KeySetting} (or ApiKeyFile)", HasE2BKey, AddE2B),
+        new("docker", DockerSandboxProvider.HardBoundary, DockerEndpointSetting, HasDockerEndpoint, AddDocker, IsFallback: true),
     ];
 
     #endregion
@@ -27,7 +28,12 @@ public static class SandboxServiceExtensions
 
     public const string KeyFileSetting = "Drover:Sandbox:E2B:ApiKeyFile";
 
+    /// <summary>The address of the Docker engine's socket proxy. compose.yaml sets it, so a default install has it.</summary>
+    public const string DockerEndpointSetting = "Drover:Sandbox:Docker:Endpoint";
+
     private const string Section = "Drover:Sandbox:E2B";
+
+    private const string DockerSection = "Drover:Sandbox:Docker";
 
     /// <summary>The longest value of <see cref="ProviderSetting"/> a start-up message repeats.</summary>
     private const int MaxShownLength = 32;
@@ -47,7 +53,8 @@ public static class SandboxServiceExtensions
     /// Registers the one sandbox provider the operator's settings describe, then the sandbox tools and the sweep, and
     /// nothing when there is none: a server without a provider has no sandboxes, which is not an error. Unless
     /// <see cref="ProviderSetting"/> names one, the provider is the one whose own settings are present; two present
-    /// stop the server and ask for the setting. A named provider whose settings are missing, an unknown name, or a
+    /// stop the server and ask for the setting, except that Docker, which a default install configures, gives way to a
+    /// provider with a key: with an E2B key and a Docker endpoint, the server uses E2B. A named provider whose settings are missing, an unknown name, or a
     /// named provider the deployment policy's <see cref="DeploymentPolicy.SandboxAdapters"/> leaves out stops the
     /// server, naming the setting and never a key. A detected provider the rule leaves out is not registered.
     /// </summary>
@@ -101,7 +108,7 @@ public static class SandboxServiceExtensions
 
         if (configuration[ProviderSetting]?.Trim() is not { Length: > 0 } named)
         {
-            return known.Where(adapter => adapter.IsSetUp(configuration)).ToList() switch
+            return Detected(known, configuration) switch
             {
                 [] => services,
                 [var only] => services.AddSandboxProvider(policy, only.HardBoundary, adapter => only.Register(adapter, configuration)),
@@ -128,6 +135,17 @@ public static class SandboxServiceExtensions
             ? services.AddSandboxProvider(policy, chosen.HardBoundary, adapter => chosen.Register(adapter, configuration))
             : throw new InvalidOperationException(
                 $"{ProviderSetting} is {chosen.Kind}, but this deployment's {nameof(DeploymentPolicy.SandboxAdapters)} rule is {policy.SandboxAdapters}, which leaves out a provider without a hard isolation boundary. Name a provider with one, or {NoProvider}.");
+    }
+
+    /// <summary>
+    /// The providers whose settings are present. A fallback provider counts only when no other one is set up, because
+    /// the install gives it its settings whether or not the operator chose it.
+    /// </summary>
+    private static List<SandboxAdapter> Detected(IReadOnlyList<SandboxAdapter> known, IConfiguration configuration)
+    {
+        var present = known.Where(adapter => adapter.IsSetUp(configuration)).ToList();
+
+        return present.Any(adapter => !adapter.IsFallback) ? [.. present.Where(adapter => !adapter.IsFallback)] : present;
     }
 
     /// <summary>
@@ -185,18 +203,53 @@ public static class SandboxServiceExtensions
 
     #endregion
 
+    #region Docker
+
+    private static bool HasDockerEndpoint(IConfiguration configuration) => !string.IsNullOrWhiteSpace(configuration[DockerEndpointSetting]);
+
+    private static void AddDocker(IServiceCollection services, IConfiguration configuration)
+    {
+        var section = configuration.GetSection(DockerSection);
+
+        void Configure(DockerOptions options)
+        {
+            options.Endpoint = section["Endpoint"]!.Trim();
+            options.Image = section["Image"] is { Length: > 0 } image ? image : options.Image;
+            options.Runtime = section["Runtime"] ?? options.Runtime;
+            options.MemoryMb = ReadNumber(section, "MemoryMb", options.MemoryMb, int.TryParse);
+            options.Cpus = ReadNumber(section, "Cpus", options.Cpus, double.TryParse);
+            options.PidsLimit = ReadNumber(section, "PidsLimit", options.PidsLimit, int.TryParse);
+        }
+
+        services.AddDockerSandboxProvider(Configure, _ => OutboundHttp.CreateOperatorHandler());
+    }
+
+    private static T ReadNumber<T>(IConfigurationSection section, string name, T fallback, TryParse<T> parse)
+        where T : struct =>
+        section[name] is not { Length: > 0 } text
+            ? fallback
+            : parse(text, CultureInfo.InvariantCulture, out var value)
+                ? value
+                : throw new InvalidOperationException($"{DockerSection}:{name} must be a number. Correct the setting, or remove it to use the default.");
+
+    private delegate bool TryParse<T>(string text, IFormatProvider provider, out T value);
+
+    #endregion
+
     #region Nested Types
 
     /// <summary>
     /// One sandbox adapter the server can use: its kind, whether it declares a hard isolation boundary, the setting
-    /// it cannot run without, whether its settings are present, and how it registers after checking them.
+    /// it cannot run without, whether its settings are present, and how it registers after checking them. A fallback is
+    /// used only when no other provider's settings are present.
     /// </summary>
     internal sealed record SandboxAdapter(
         string Kind,
         bool HardBoundary,
         string RequiredSetting,
         Func<IConfiguration, bool> IsSetUp,
-        Action<IServiceCollection, IConfiguration> Register);
+        Action<IServiceCollection, IConfiguration> Register,
+        bool IsFallback = false);
 
     #endregion
 }

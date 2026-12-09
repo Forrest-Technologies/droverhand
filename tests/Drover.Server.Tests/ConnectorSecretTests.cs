@@ -2,6 +2,12 @@ namespace Drover.Server.Tests;
 
 public sealed class ConnectorSecretTests(PostgresServer postgres) : ConnectorTestBase(postgres)
 {
+    #region Private Fields
+
+    private static readonly JsonSerializerOptions webJson = new(JsonSerializerDefaults.Web);
+
+    #endregion
+
     #region Public Methods
 
     [Fact]
@@ -36,6 +42,59 @@ public sealed class ConnectorSecretTests(PostgresServer postgres) : ConnectorTes
             listResponse.StatusCode.Should().Be(HttpStatusCode.OK);
             observedResponses.Add(await listResponse.Content.ReadAsStringAsync(Token));
         }
+
+        // Run one connector job to completion through claim, heartbeat, output, and result.
+        var broker = Services.GetRequiredService<ConnectorBroker>();
+        var call = await SeedConnectorCall(owner.SpaceId, owner.UserId);
+        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
+        var runTask = broker.RunJob(
+            call,
+            paired.ConnectorId,
+            ConnectorJobKind.Run,
+            JsonElement.Parse("""{"command":"echo secret-check"}"""),
+            Token);
+        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+
+        var jobClient = NewConnectorClient(refreshed.AccessToken);
+        ConnectorJobAssignment assignment;
+
+        using (var claimResponse = await jobClient.PostAsync("/api/connector/jobs/claim", content: null, Token))
+        {
+            claimResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            var claimBody = await claimResponse.Content.ReadAsStringAsync(Token);
+            observedResponses.Add(claimBody);
+            assignment = JsonSerializer.Deserialize<ConnectorJobAssignment>(claimBody, webJson)!;
+        }
+
+        using (var heartbeatResponse = await jobClient.PostAsJsonAsync(
+            $"/api/connector/jobs/{assignment.Id}/heartbeat",
+            new ConnectorJobHeartbeatRequest(assignment.ClaimId),
+            Token))
+        {
+            heartbeatResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            observedResponses.Add(await heartbeatResponse.Content.ReadAsStringAsync(Token));
+        }
+
+        using (var outputResponse = await jobClient.PostAsJsonAsync(
+            $"/api/connector/jobs/{assignment.Id}/output",
+            new ConnectorJobOutputRequest(assignment.ClaimId, ToolOutputChunk.Stdout, "ok\n"),
+            Token))
+        {
+            outputResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+            observedResponses.Add(await outputResponse.Content.ReadAsStringAsync(Token));
+        }
+
+        using (var resultResponse = await jobClient.PostAsJsonAsync(
+            $"/api/connector/jobs/{assignment.Id}/result",
+            new ConnectorJobResultRequest(assignment.ClaimId, JsonElement.Parse("""{"exitCode":0}""")),
+            Token))
+        {
+            resultResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+            observedResponses.Add(await resultResponse.Content.ReadAsStringAsync(Token));
+        }
+
+        await runTask.WaitAsync(TimeSpan.FromSeconds(5), Token);
 
         // Failed pair and refresh attempts must also keep codes and tokens out of logs and error bodies.
         using (var wrongPair = await NewOutsideClient().PostAsJsonAsync(
@@ -85,8 +144,6 @@ public sealed class ConnectorSecretTests(PostgresServer postgres) : ConnectorTes
         }
 
         // Check every audit_log row, run_events payload, and tool_calls row in PostgreSQL.
-        // Layer 1b has no job channel or local.* tools yet (those land in layers 1c and 1d); we still scan all three
-        // tables here and layers 1c/1d extend this test to run a job to completion.
         await AssertTableContainsNoSecret("SELECT data::text FROM audit_log", secrets);
         await AssertTableContainsNoSecret("SELECT data::text FROM run_events", secrets);
         await AssertTableContainsNoSecret("SELECT arguments::text || ' ' || coalesce(result::text, '') FROM tool_calls", secrets);

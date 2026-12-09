@@ -24,6 +24,7 @@ global using System.Threading.Tasks;
 global using Drover.Adapters.Anthropic;
 global using Drover.Adapters.Bland;
 global using Drover.Adapters.DataProtection;
+global using Drover.Adapters.Docker;
 global using Drover.Adapters.E2B;
 global using Drover.Adapters.Gemini;
 global using Drover.Adapters.GitHub;
