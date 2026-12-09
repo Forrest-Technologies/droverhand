@@ -224,7 +224,61 @@ public static class SandboxServiceExtensions
             options.PidsLimit = ReadNumber(section, "PidsLimit", options.PidsLimit, int.TryParse);
         }
 
-        services.AddDockerSandboxProvider(Configure, _ => OutboundHttp.CreateOperatorHandler());
+        var broker = BrokerOptions(configuration);
+        var listen = broker.Listen ?? true;
+
+        void ConfigureWithProxy(DockerOptions options)
+        {
+            Configure(options);
+            options.EgressPort = listen ? broker.Port : 0;
+            options.Subnet = section["Subnet"] is { Length: > 0 } subnet ? subnet : options.Subnet;
+            options.ServerContainer = section["ServerContainer"] is { Length: > 0 } server ? server : options.ServerContainer;
+        }
+
+        services.AddDockerSandboxProvider(ConfigureWithProxy, _ => OutboundHttp.CreateOperatorHandler());
+
+        // Docker reaches the proxy over a private network on the same host, so it needs no setting, certificate or address.
+        if (listen)
+        {
+            services.AddEgressProxy(configuration);
+            services.AddHostedService<DockerNetworkSettler>();
+            services.AddSingleton(new SandboxNetworkGuard.Range(ConfiguredSubnet(section)));
+        }
+    }
+
+    private static string ConfiguredSubnet(IConfigurationSection section) =>
+        section["Subnet"] is { Length: > 0 } subnet ? subnet : new DockerOptions().Subnet;
+
+    private static CredentialBrokerOptions BrokerOptions(IConfiguration configuration)
+    {
+        CredentialBrokerOptions options = new();
+        configuration.GetSection(CredentialBrokerOptions.Section).Bind(options);
+        options.Validate();
+
+        return options;
+    }
+
+    /// <summary>
+    /// The egress proxy sandboxes send their web traffic through: the token check, the lookup of the sandbox's network
+    /// rules, and the listener. It serves nothing else, and runs only where a provider locks egress to it.
+    /// </summary>
+    internal static IServiceCollection AddEgressProxy(this IServiceCollection services, IConfiguration configuration)
+    {
+        _ = BrokerOptions(configuration);
+        services.AddOptions<CredentialBrokerOptions>().Bind(configuration.GetSection(CredentialBrokerOptions.Section));
+        services.TryAddSingleton<IEgressTokens, EgressTokens>();
+        services.TryAddSingleton<SandboxEgressDirectory>();
+        services.TryAddSingleton<EgressUsage>();
+        services.TryAddSingleton(provider => new EgressProxy(
+            provider.GetRequiredService<SandboxEgressDirectory>().Find,
+            provider.GetRequiredService<IOptions<CredentialBrokerOptions>>(),
+            provider.GetRequiredService<IOptions<DeploymentPolicyOptions>>(),
+            provider.GetRequiredService<EgressUsage>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<EgressProxy>>()));
+        services.AddHostedService<CredentialBrokerListener>();
+
+        return services;
     }
 
     private static T ReadNumber<T>(IConfigurationSection section, string name, T fallback, TryParse<T> parse)

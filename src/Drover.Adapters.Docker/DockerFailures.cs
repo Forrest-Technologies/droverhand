@@ -8,12 +8,20 @@ internal static class DockerFailures
 {
     #region Constants
 
-    public const string UnreachableText = "Docker could not be reached. Check that the docker-proxy service is running: docker compose ps.";
+    public const string UnreachableText = "Docker could not be reached. Check that the docker-gate and docker-proxy services are running: docker compose ps.";
 
     public const string NoSocketText =
         "The Docker socket was not found. If Docker's socket is not at /var/run/docker.sock, set DOCKER_SOCKET in .env and run docker compose up again.";
 
     public const string NoDesktopImageText = "The desktop sandbox image is not built yet. Run docker compose up --build.";
+
+    public const string NetworkSetupText = "The sandbox's network could not be set up. Try again in a moment.";
+
+    /// <summary>Said on the status page when the adapter cannot offer a network: the server is not inside a container on this engine.</summary>
+    public const string NoNetworkText =
+        "Docker sandboxes have no network because the server is not running in a container on the same Docker host. Start it with docker compose.";
+
+    public const string NoProxyText = "Docker sandboxes have no network because Drover's egress proxy is turned off.";
 
     public const string NoImageText = "The sandbox image is not built yet. Run docker compose up --build.";
 
@@ -38,11 +46,13 @@ internal static class DockerFailures
             409 => new(SandboxFailure.Conflict, "The sandbox is changing state. Try again shortly."),
             403 => new(
                 SandboxFailure.Forbidden,
-                "The docker-proxy service refused this request. It only allows the calls the sandbox adapter makes."),
+                "The docker gate or docker-proxy refused this request. It only allows the calls the sandbox adapter makes."),
             502 or 504 => NoSocket(),
             <= 0 or >= 500 => new(SandboxFailure.Unavailable, "Docker failed on its side. Try again shortly."),
             _ => new(SandboxFailure.Rejected, $"Docker refused the request (HTTP {status})."),
         };
+
+    public static SandboxProviderException NetworkSetup() => new(SandboxFailure.Unavailable, NetworkSetupText);
 
     public static SandboxProviderException NotRunning() =>
         new(SandboxFailure.NotRunning, "The sandbox is stopped. Resuming it and trying again can work.");

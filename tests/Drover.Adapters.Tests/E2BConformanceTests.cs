@@ -16,6 +16,7 @@ public sealed class E2BConformanceTests : SandboxProviderConformance
         SandboxScenarios.AllowsOnlyListedHosts,
         SandboxScenarios.OpenDeniesPrivateRanges,
         SandboxScenarios.CreatesWithTheAskedCpu,
+        SandboxScenarios.ClosesIpv6WithIpv4,
     ];
 
     #endregion

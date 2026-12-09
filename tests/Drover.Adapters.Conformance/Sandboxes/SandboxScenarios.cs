@@ -62,6 +62,12 @@ public static class SandboxScenarios
     /// <summary>Listed only for an adapter that claims <see cref="NetworkAccess.Allowlist"/>.</summary>
     public const string AllowsOnlyListedHosts = "allows_only_listed_hosts";
 
+    /// <summary>
+    /// A sandbox whose network is off, or limited to named hosts, reaches nothing over IPv6 either. Listed for every
+    /// adapter, and checks the limited setting too when the adapter claims it.
+    /// </summary>
+    public const string ClosesIpv6WithIpv4 = "closes_ipv6_with_ipv4";
+
     /// <summary>Listed only for an adapter that claims <see cref="NetworkAccess.Open"/>.</summary>
     public const string OpenDeniesPrivateRanges = "open_denies_private_ranges";
 

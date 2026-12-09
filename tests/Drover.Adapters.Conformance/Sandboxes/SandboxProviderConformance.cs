@@ -33,6 +33,9 @@ public abstract class SandboxProviderConformance
     /// <summary>The address cloud machines answer metadata on. Every open network denies it.</summary>
     public const string PrivateAddressCommand = "curl -sS -m 5 -o /dev/null http://169.254.169.254/";
 
+    /// <summary>A public IPv6 address, as a literal so no lookup is involved.</summary>
+    public const string ReachIpv6Command = "curl -6 -sS -m 5 -o /dev/null https://[2606:4700:4700::1111]/";
+
     /// <summary>A public host that is not <c>example.com</c>, for the allowlist scenario.</summary>
     public const string ReachUnlistedCommand = "curl -sS -m 5 -o /dev/null https://example.org";
 
@@ -83,6 +86,7 @@ public abstract class SandboxProviderConformance
         SandboxScenarios.ResolvesRelativePathsUnderHome,
         SandboxScenarios.AllowsOnlyListedHosts,
         SandboxScenarios.OpenDeniesPrivateRanges,
+        SandboxScenarios.ClosesIpv6WithIpv4,
         SandboxScenarios.HasTheDesktopTools,
         SandboxScenarios.CreatesWithTheAskedCpu,
         SandboxScenarios.CreatesWithTheAskedMemory,
@@ -170,6 +174,7 @@ public abstract class SandboxProviderConformance
             SandboxScenarios.ResolvesRelativePathsUnderHome => ResolvesRelativePathsUnderHome(subject),
             SandboxScenarios.AllowsOnlyListedHosts => AllowsOnlyListedHosts(subject),
             SandboxScenarios.OpenDeniesPrivateRanges => OpenDeniesPrivateRanges(subject),
+            SandboxScenarios.ClosesIpv6WithIpv4 => ClosesIpv6WithIpv4(subject),
             SandboxScenarios.HasTheDesktopTools => HasTheDesktopTools(subject),
             SandboxScenarios.CreatesWithTheAskedCpu => CreatesWithTheAskedCpu(subject),
             SandboxScenarios.CreatesWithTheAskedMemory => CreatesWithTheAskedMemory(subject),
@@ -538,6 +543,28 @@ public abstract class SandboxProviderConformance
 
         outside[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().Be(0, "an open network reaches the internet");
         inside[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().NotBe(0).And.NotBe(127);
+    }
+
+    /// <summary>
+    /// A literal IPv6 address, so no name lookup is involved. The refusal, the timeout and "no route" are all the pass.
+    /// </summary>
+    private static async Task ClosesIpv6WithIpv4(SandboxUnderTest subject)
+    {
+        var handle = await Create(subject);
+        var capabilities = subject.Provider.Capabilities;
+
+        await subject.Provider.SetNetworkPolicy(handle, new NetworkPolicy(NetworkAccess.Off, []), Cancellation);
+        var closed = await RunToEnd(subject, handle, Reach(ReachIpv6Command));
+
+        closed[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().NotBe(0).And.NotBe(127, "a closed network reaches nothing over IPv6");
+
+        if (capabilities.Networks.Contains(NetworkAccess.Allowlist))
+        {
+            await subject.Provider.SetNetworkPolicy(handle, new NetworkPolicy(NetworkAccess.Allowlist, ["example.com"]), Cancellation);
+            var limited = await RunToEnd(subject, handle, Reach(ReachIpv6Command));
+
+            limited[^1].Should().BeOfType<CommandExited>().Which.ExitCode.Should().NotBe(0).And.NotBe(127, "a limited network reaches nothing over IPv6");
+        }
     }
 
     private static CommandRequest Reach(string command) =>
