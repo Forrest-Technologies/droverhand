@@ -43,7 +43,7 @@ public sealed class ComposeFileTests
         ComposeFile.List(service, "cap_add").Should().OnlyContain(capability => allowedCapabilities.Contains(capability));
         ComposeFile.List(service, "security_opt").Should().Contain("no-new-privileges:true");
         ComposeFile.Text(service, "read_only").Should().Be("true");
-        ComposeFile.Text(service, "network_mode").Should().BeOneOf(null, "none");
+        ComposeFile.Text(service, "network_mode").Should().BeOneOf([null, "none"]);
         ComposeFile.Text(service, "pid").Should().BeNull();
         ComposeFile.Text(service, "ipc").Should().BeNull();
         ComposeFile.List(service, "devices").Should().BeEmpty();
