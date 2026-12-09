@@ -51,6 +51,27 @@ internal sealed class EngineClient(IHttpClientFactory httpClients, string client
         return answer.Status == 404 ? null : answer.Read<ContainerReply>();
     }
 
+    /// <summary>
+    /// The container with this name, or whose id starts with this, read from the container list. The list carries no
+    /// container's settings, so the engine proxy allows it where it refuses to describe any container but a sandbox.
+    /// </summary>
+    public async Task<ContainerSummary?> FindContainer(string nameOrId, CancellationToken cancellationToken)
+    {
+        foreach (var (kind, value) in new[] { ("id", nameOrId), ("name", $"^/{Regex.Escape(nameOrId)}$") })
+        {
+            var filters = JsonSerializer.Serialize(new Dictionary<string, string[]> { [kind] = [value] });
+            var answer = await Send(HttpMethod.Get, $"/containers/json?filters={Uri.EscapeDataString(filters)}", null, cancellationToken);
+            var found = answer.Read<List<ContainerSummary>>();
+
+            if (found.Count == 1)
+            {
+                return found[0];
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The containers, running or not, whose <c>drover.key</c> label is this.</summary>
     public async Task<IReadOnlyList<ContainerSummary>> ListByKey(Guid key, CancellationToken cancellationToken)
     {

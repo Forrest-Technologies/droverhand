@@ -207,9 +207,10 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
 
     private HttpResponseMessage InspectContainer(string name)
     {
-        if (name == ServerName)
+        if (name == ServerName || name == ServerId)
         {
-            return ServerAbsent ? Status(404) : Json(200, JsonSerializer.Serialize(new { Id = ServerId, Name = $"/{ServerName}", State = new { Status = "running", Running = true }, Config = new { Labels = new Dictionary<string, string>() } }));
+            // The engine proxy describes no container but a sandbox, so the server cannot read its own this way.
+            return Status(403);
         }
 
         if (!containers.TryGetValue(name, out var container))
@@ -232,6 +233,14 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
     private HttpResponseMessage ListContainers(string query)
     {
         var filter = Uri.UnescapeDataString(query);
+
+        if (filter.Contains("\"id\"", StringComparison.Ordinal) || filter.Contains("\"name\"", StringComparison.Ordinal))
+        {
+            var server = !ServerAbsent && (filter.Contains($"\"{ServerId[..6]}", StringComparison.Ordinal) || filter.Contains($"^/{ServerName}$", StringComparison.Ordinal));
+
+            return Json(200, server ? JsonSerializer.Serialize(new[] { new { Id = ServerId, Names = new[] { $"/{ServerName}" }, Labels = new Dictionary<string, string>() } }) : "[]");
+        }
+
         var matching = containers.Values.Where(container => container.Labels.Any(label => filter.Contains($"{label.Key}={label.Value}", StringComparison.Ordinal) && label.Key == "drover.key"));
 
         return Json(200, JsonSerializer.Serialize(matching.Select(container => new { container.Id, Names = new[] { $"/{container.Name}" }, container.Labels })));
