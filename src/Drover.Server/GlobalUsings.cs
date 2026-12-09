@@ -1,6 +1,6 @@
-global using System.Collections.Concurrent;
 global using System;
 global using System.Buffers.Binary;
+global using System.Collections.Concurrent;
 global using System.Collections.Frozen;
 global using System.Collections.Generic;
 global using System.Globalization;

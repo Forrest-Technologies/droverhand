@@ -441,6 +441,9 @@ public sealed class SandboxKeySettingTests
         services.AddLogging();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<SandboxAvailability>();
+        // The server's own registration provides Data Protection; the egress tokens a networked sandbox is given need it.
+        services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
+            new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
         // The server always has a file store; sharing a sandbox file needs it. Nothing here writes to it.
         services.AddSingleton<IFileStore>(new LocalFileStore(Path.Combine(Path.GetTempPath(), $"drover-files-{Guid.NewGuid():N}")));
         // The server's data registration provides the command locks; nothing here opens a connection through them.

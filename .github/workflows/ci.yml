@@ -242,6 +242,10 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the image Docker sandboxes start from
         run: docker build --tag drover-sandbox:local sandbox-images/base
+      - name: Build the desktop image Docker sandboxes start from
+        run: docker build --tag drover-sandbox-desktop:local sandbox-images/desktop
+      - name: Build the engine gate image
+        run: docker build --tag drover-gate:local --file src/Drover.EngineGate/Dockerfile .
       - name: Check the image default for uploaded files
         run: |
           docker run --rm --network none --entrypoint sh drover:local -ec '
