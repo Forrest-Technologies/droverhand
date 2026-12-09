@@ -84,7 +84,7 @@ public sealed class SysBrokerSandboxTests(PostgresFixture postgres)
 
         while (await reader.ReadAsync(TestContext.Current.CancellationToken))
         {
-            var row = new object?[reader.FieldCount];
+            var row = new object[reader.FieldCount];
             reader.GetValues(row);
             rows.Add(row);
         }
