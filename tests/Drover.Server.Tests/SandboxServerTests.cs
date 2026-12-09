@@ -286,6 +286,21 @@ public sealed class SandboxKeySettingTests
     }
 
     [Fact]
+    public async Task The_docker_engine_is_reached_on_a_private_address_even_where_the_deployment_forbids_private_addresses()
+    {
+        using var engine = new TestWebServer(_ => TestWebServer.Ok("OK"));
+        using var services = Build(
+            new() { [SandboxServiceExtensions.DockerEndpointSetting] = $"tcp://127.0.0.1:{engine.Port}" },
+            DeploymentPolicy.SelfHosted with { AllowPrivateAddresses = false });
+        using var client = services.GetRequiredService<IHttpClientFactory>().CreateClient(DockerSandboxProvider.ClientName);
+
+        using var response = await client.GetAsync(new Uri("/_ping", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be("OK");
+        engine.Requests.Should().Be(1);
+    }
+
+    [Fact]
     public void The_docker_defaults_apply_when_only_the_endpoint_is_set()
     {
         using var services = Build(new() { [SandboxServiceExtensions.DockerEndpointSetting] = DockerEndpoint });

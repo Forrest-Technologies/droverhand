@@ -237,6 +237,11 @@ public static class SandboxServiceExtensions
 
         services.AddDockerSandboxProvider(ConfigureWithProxy, _ => OutboundHttp.CreateOperatorHandler());
 
+        // The engine's address is the operator's own setting, so it is reached on a private address (such as the gate
+        // beside the server) even where the deployment forbids private addresses for spaces and bots.
+        services.TryAddTransient<OperatorAddressHandler>();
+        services.AddHttpClient(DockerSandboxProvider.ClientName).AddHttpMessageHandler<OperatorAddressHandler>();
+
         // Docker reaches the proxy over a private network on the same host, so it needs no setting, certificate or address.
         if (listen)
         {
