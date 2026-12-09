@@ -309,7 +309,7 @@ public sealed class EngineGateServerTests
                     var (near, far) = await Ends.Pair();
                     upstreams.Enqueue(far);
 
-                    return near.Stream;
+                    return near.OwnedStream();
                 },
                 new Capture(logs));
             var (client, proxySide) = await Ends.Pair();
@@ -375,6 +375,9 @@ public sealed class EngineGateServerTests
 
             return (new Ends(connecting) { Stream = new NetworkStream(connecting, ownsSocket: false) }, new Ends(accepted) { Stream = new NetworkStream(accepted, ownsSocket: false) });
         }
+
+        /// <summary>A stream that closes the socket when the gate disposes it, as the real connection to the proxy does.</summary>
+        public NetworkStream OwnedStream() => new(Socket, ownsSocket: true);
 
         public async Task Write(byte[] bytes) => await Stream.WriteAsync(bytes, cancel);
 
