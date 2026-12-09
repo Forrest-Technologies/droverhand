@@ -37,10 +37,12 @@ public static class DesktopCommands
     /// resumed from disk comes back without its display and with the old display's lock file, which would stop a
     /// new one from starting, so the lock and socket are removed when no display is running. A browser started from
     /// the desktop reads the proxy address from the environment but not the login inside it, and asks the person for
-    /// one, so the session is started pointing at <see cref="ProxyLoginRelay"/>, which adds the login. Exit code 3:
+    /// one, so the session is started pointing at <see cref="ProxyLoginRelay"/>, which adds the login. The script
+    /// carries its own version, and a session started by another version (or by none) is ended and started again, so
+    /// a change to how the desktop starts reaches sandboxes made before it, the next time their screen is used. Exit code 3:
     /// the display never answered. Exit code 4: no session came up at all.
     /// </summary>
-    private static readonly string startDisplayScript =
+    private static readonly string startDisplayScript = Versioned(
         $$"""
         export DISPLAY=:0
         for desktop_tool in Xvfb startxfce4 xdotool scrot xdpyinfo setsid pgrep; do
@@ -51,6 +53,13 @@ public static class DesktopCommands
           setsid -f Xvfb :0 -ac -screen 0 1024x768x24 -retro -dpi 96 -nolisten tcp -nolisten unix </dev/null >/dev/null 2>&1
           for attempt in $(seq 1 40); do xdpyinfo -display :0 >/dev/null 2>&1 && break; sleep 0.25; done
           xdpyinfo -display :0 >/dev/null 2>&1 || exit 3
+        fi
+        desktop_version=DESKTOP_VERSION
+        if [ "$(cat /tmp/.drover-desktop 2>/dev/null)" != "$desktop_version" ] && pgrep -x xfce4-session >/dev/null; then
+          session_id=$(ps -o sid= -C xfce4-session | head -n 1 | tr -d ' ')
+          [ -n "$session_id" ] && pkill -s "$session_id"
+          pkill -x firefox-esr
+          for attempt in $(seq 1 20); do pgrep -x xfce4-session >/dev/null || break; sleep 0.25; done
         fi
         session_running() { pgrep -x xfce4-session >/dev/null && pgrep -x xfwm4 >/dev/null && pgrep -x xfdesktop >/dev/null; }
         session_running && exit 0
@@ -71,11 +80,12 @@ public static class DesktopCommands
             fi
             ;;
         esac
+        printf '%s' "$desktop_version" > /tmp/.drover-desktop
         pgrep -x xfce4-session >/dev/null || setsid -f startxfce4 </dev/null >/dev/null 2>&1
         for attempt in $(seq 1 120); do session_running && sleep 3 && exit 0; sleep 0.5; done
         pgrep -x xfce4-session >/dev/null && exit 0
         exit 4
-        """;
+        """);
 
     /// <summary>
     /// A relay on the sandbox's own loopback that passes each request to the proxy in <c>DROVER_UPSTREAM_PROXY</c> with
@@ -420,6 +430,10 @@ public static class DesktopCommands
     #endregion
 
     #region Private Methods
+
+    /// <summary>Puts a short hash of the script into it, so a sandbox can tell which version started its desktop.</summary>
+    private static string Versioned(string script) =>
+        script.Replace("DESKTOP_VERSION", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(script)))[..16], StringComparison.Ordinal);
 
     private static int Between(int from, int to, int step) => from + ((to - from) * step / (DragSteps + 1));
 

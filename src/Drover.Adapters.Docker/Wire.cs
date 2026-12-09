@@ -39,7 +39,9 @@ internal sealed record RestartPolicy(string Name);
 internal sealed record CreateContainerReply(string Id);
 
 /// <summary>GET /containers/{name}/json.</summary>
-internal sealed record ContainerReply(string Id, string? Name, ContainerState? State, ContainerConfig? Config, InspectedHostConfig? HostConfig = null);
+internal sealed record ContainerReply(string Id, string? Name, ContainerState? State, ContainerConfig? Config, InspectedHostConfig? HostConfig = null, string? Image = null);
+
+internal sealed record ImageReply(string Id);
 
 internal sealed record ContainerState(string? Status, bool Running);
 

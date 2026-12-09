@@ -117,6 +117,20 @@ public sealed class DesktopCommandsTests
     }
 
     [Fact]
+    public void A_desktop_started_by_another_version_of_the_script_is_started_again()
+    {
+        var script = DesktopCommands.StartDisplay().Arguments[^1];
+        var version = script.Split('\n').Single(line => line.StartsWith("desktop_version=", StringComparison.Ordinal))["desktop_version=".Length..];
+
+        version.Should().MatchRegex("^[0-9A-F]{16}$", "the version is the script's own hash");
+        script.Should().Contain("""[ "$(cat /tmp/.drover-desktop 2>/dev/null)" != "$desktop_version" ] && pgrep -x xfce4-session""")
+            .And.Contain("pkill -s \"$session_id\"");
+        script.IndexOf("pkill -s", StringComparison.Ordinal).Should().BeLessThan(script.IndexOf("session_running && exit 0", StringComparison.Ordinal), "an old session is ended before a running one counts");
+        script.IndexOf("""printf '%s' "$desktop_version" > /tmp/.drover-desktop""", StringComparison.Ordinal)
+            .Should().BeLessThan(script.IndexOf("setsid -f startxfce4", StringComparison.Ordinal), "the session it starts is marked with this version");
+    }
+
+    [Fact]
     public async Task The_login_relay_adds_the_proxy_login_a_browser_leaves_out()
     {
         var cancel = TestContext.Current.CancellationToken;

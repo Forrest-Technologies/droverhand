@@ -45,6 +45,9 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
     /// <summary>True when the engine has no container for the server, as when the server runs outside Docker.</summary>
     public bool ServerAbsent { get; set; }
 
+    /// <summary>The id every image name stands for now. Changing it is a rebuilt image.</summary>
+    public string ImageId { get; set; } = "image";
+
     #endregion
 
     #region Public Methods
@@ -132,7 +135,7 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
         return (method, parts) switch
         {
             ("GET", ["_ping"]) => Status(200),
-            ("GET", ["images", _, "json"]) => Json(200, """{"Id":"image"}"""),
+            ("GET", ["images", _, "json"]) => Json(200, JsonSerializer.Serialize(new { Id = ImageId })),
             ("POST", ["volumes", "create"]) => CreateVolume(body),
             ("GET", ["volumes", var name]) => volumes.Contains(name) ? Json(200, JsonSerializer.Serialize(new { Name = name, Labels = VolumeLabels(name) })) : Status(404),
             ("DELETE", ["volumes", var name]) => volumes.Remove(name) ? Status(204) : Status(404),
@@ -193,6 +196,7 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
             name,
             $"container-{++nextId}",
             config.GetProperty("Image").GetString()!,
+            ImageId,
             [.. config.GetProperty("Env").EnumerateArray().Select(entry => entry.GetString()!)],
             config.GetProperty("Labels").EnumerateObject().ToDictionary(label => label.Name, label => label.Value.GetString()!),
             mode);
@@ -227,6 +231,7 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
                 State = new { Status = container.Running ? "running" : "exited", Running = container.Running },
                 Config = new { container.Labels, container.Env, container.Image },
                 HostConfig = new { NetworkMode = container.NetworkMode },
+                Image = container.ImageId,
             }));
     }
 
@@ -354,7 +359,7 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
     #endregion
 }
 
-internal sealed record FakeContainer(string Name, string Id, string Image, List<string> Env, Dictionary<string, string> Labels, string NetworkMode)
+internal sealed record FakeContainer(string Name, string Id, string Image, string ImageId, List<string> Env, Dictionary<string, string> Labels, string NetworkMode)
 {
     public bool Running { get; set; }
 }

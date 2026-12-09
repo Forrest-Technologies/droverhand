@@ -31,6 +31,14 @@ internal sealed class EngineClient(IHttpClientFactory httpClients, string client
     public async Task Ping(CancellationToken cancellationToken) =>
         (await Send(HttpMethod.Get, "/_ping", null, cancellationToken)).EnsureSuccess();
 
+    /// <summary>The id of the image a name stands for now, or null when the host has no such image.</summary>
+    public async Task<string?> ImageId(string image, CancellationToken cancellationToken)
+    {
+        var answer = await Send(HttpMethod.Get, $"/images/{Escape(image)}/json", null, cancellationToken);
+
+        return answer.Status == 404 ? null : answer.Read<ImageReply>().Id;
+    }
+
     /// <summary>Whether the image is on the host. Anything but a clear yes or no is a failure.</summary>
     public async Task<bool> HasImage(string image, CancellationToken cancellationToken)
     {

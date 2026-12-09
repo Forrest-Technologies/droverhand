@@ -163,6 +163,7 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
         if (wasPaused)
         {
+            await Renew(container, sandbox.ProviderSandboxId, cancellationToken);
             await engine.StartContainer(sandbox.ProviderSandboxId, cancellationToken);
             logger.LogInformation("Started sandbox container {Container}", sandbox.ProviderSandboxId);
         }
@@ -543,6 +544,49 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
             }
 
             logger.LogInformation("Made sandbox container {Container} again with its network {Mode}", name, egressToken is null ? "closed" : "open to the proxy");
+        }
+        finally
+        {
+            creating.Release();
+        }
+    }
+
+    /// <summary>
+    /// Makes a stopped sandbox again when its image name now stands for a newer image than the one it was made from,
+    /// so a rebuilt image reaches sandboxes made before it. Its settings, network and home folder volume stay. A
+    /// failed renewal puts the old container back, and it starts as before.
+    /// </summary>
+    private async Task Renew(ContainerReply container, string name, CancellationToken cancellationToken)
+    {
+        if (container.Image is null || container.Config?.Image is not { } image || await engine.ImageId(image, cancellationToken) is not { } current || current == container.Image)
+        {
+            return;
+        }
+
+        await creating.WaitAsync(cancellationToken);
+
+        try
+        {
+            var parked = $"drover-{Guid.NewGuid():N}";
+            await engine.RenameContainer(name, parked, cancellationToken);
+
+            try
+            {
+                if (await engine.CreateContainer(name, ContainerProfile.Renew(container, options, name), cancellationToken) is null)
+                {
+                    throw DockerFailures.NetworkSetup();
+                }
+            }
+            catch (SandboxProviderException failure)
+            {
+                logger.LogWarning("Making sandbox {Container} again from a newer image failed: {Failure}. The old one is put back", name, failure.Failure);
+                await PutBack(name, parked, wasRunning: false);
+
+                return;
+            }
+
+            await RemoveParked(parked);
+            logger.LogInformation("Made sandbox container {Container} again from the newer {Image}", name, image);
         }
         finally
         {
