@@ -216,7 +216,10 @@ public static class SandboxServiceExtensions
             options.Endpoint = section["Endpoint"]!.Trim();
             options.Image = section["Image"] is { Length: > 0 } image ? image : options.Image;
             options.Runtime = section["Runtime"] ?? options.Runtime;
+            options.DesktopImage = section["DesktopImage"]?.Trim() ?? options.DesktopImage;
             options.MemoryMb = ReadNumber(section, "MemoryMb", options.MemoryMb, int.TryParse);
+            options.DesktopMemoryMb = ReadNumber(section, "DesktopMemoryMb", options.DesktopMemoryMb, int.TryParse);
+            options.DesktopSharedMemoryMb = ReadNumber(section, "DesktopSharedMemoryMb", options.DesktopSharedMemoryMb, int.TryParse);
             options.Cpus = ReadNumber(section, "Cpus", options.Cpus, double.TryParse);
             options.PidsLimit = ReadNumber(section, "PidsLimit", options.PidsLimit, int.TryParse);
         }

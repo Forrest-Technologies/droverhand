@@ -1,0 +1,277 @@
+{
+  "provenance": "captured",
+  "note": "Captured from Docker Engine 27.5.1 (API 1.47, linux/arm64; Kiri 0.2.1) on 2026-12-09 by running the creates_with_the_asked_memory scenario of the live conformance suite against a local engine with DROVER_TEST_DOCKER_CAPTURE set. Scrubbed: container, exec and image ids are replaced by made-up ones (the same id keeps the same replacement, and the short form follows it), and the access token\u0027s hash label by a placeholder (0...01) that the replay swaps for the hash of the rig\u0027s token. Everything else, including times and the order of answers, is as returned.",
+  "exchanges": [
+    {
+      "method": "GET",
+      "path": "/containers/json",
+      "status": 200,
+      "body": []
+    },
+    {
+      "method": "POST",
+      "path": "/volumes/create",
+      "status": 201,
+      "body": {
+        "CreatedAt": "2026-12-09T03:11:56.498385000Z",
+        "Driver": "local",
+        "Labels": {
+          "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+          "drover.key": "0193a8f0-0000-7000-8000-000000000003",
+          "drover.managed": "true",
+          "drover.space": "0193a8f0-0000-7000-8000-000000000001"
+        },
+        "Mountpoint": "/var/lib/kiri/volumes/drover-0193a8f0000070008000000000000003/_data",
+        "Name": "drover-0193a8f0000070008000000000000003",
+        "Options": {},
+        "Scope": "local"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/containers/create",
+      "status": 201,
+      "body": {
+        "Id": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
+        "Warnings": []
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/containers/drover-0193a8f0000070008000000000000003/start",
+      "status": 204
+    },
+    {
+      "method": "GET",
+      "path": "/containers/drover-0193a8f0000070008000000000000003/json",
+      "status": 200,
+      "body": {
+        "Args": [
+          "-f",
+          "/dev/null"
+        ],
+        "Config": {
+          "AttachStderr": true,
+          "AttachStdout": true,
+          "Cmd": [
+            "tail",
+            "-f",
+            "/dev/null"
+          ],
+          "Domainname": "",
+          "Entrypoint": null,
+          "Env": [
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "HOME=/home/user"
+          ],
+          "Hostname": "0edb3db45423",
+          "Image": "drover-sandbox:local",
+          "Labels": {
+            "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+            "drover.key": "0193a8f0-0000-7000-8000-000000000003",
+            "drover.managed": "true",
+            "drover.space": "0193a8f0-0000-7000-8000-000000000001",
+            "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
+          },
+          "OpenStdin": false,
+          "Tty": false,
+          "User": "user",
+          "WorkingDir": "/home/user"
+        },
+        "Created": "2026-12-09T03:11:56.499447000Z",
+        "Driver": "overlayfs",
+        "HostConfig": {
+          "AutoRemove": false,
+          "CapAdd": [],
+          "CapDrop": [
+            "ALL"
+          ],
+          "CpuPeriod": 100000,
+          "CpuQuota": 200000,
+          "CpuShares": 0,
+          "DeviceCgroupRules": null,
+          "Devices": [],
+          "Dns": [],
+          "DnsOptions": [],
+          "DnsSearch": [],
+          "GroupAdd": null,
+          "Init": true,
+          "Links": null,
+          "LogConfig": {
+            "Config": {},
+            "Type": "json-file"
+          },
+          "Memory": 1073741824,
+          "NanoCpus": 2000000000,
+          "NetworkMode": "none",
+          "PidsLimit": 1024,
+          "Privileged": false,
+          "ReadonlyRootfs": true,
+          "RestartPolicy": {
+            "MaximumRetryCount": 0,
+            "Name": "no"
+          },
+          "SecurityOpt": [
+            "no-new-privileges"
+          ],
+          "ShmSize": 67108864,
+          "Sysctls": null,
+          "Ulimits": []
+        },
+        "Id": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
+        "Image": "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
+        "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec/container.log",
+        "Mounts": [
+          {
+            "Destination": "/home/user",
+            "Driver": "local",
+            "Mode": "z",
+            "Name": "drover-0193a8f0000070008000000000000003",
+            "Propagation": "",
+            "RW": true,
+            "Source": "/var/lib/kiri/volumes/drover-0193a8f0000070008000000000000003/_data",
+            "Type": "volume"
+          },
+          {
+            "Destination": "/run",
+            "Mode": "",
+            "Propagation": "",
+            "RW": true,
+            "Source": "",
+            "Type": "tmpfs"
+          },
+          {
+            "Destination": "/tmp",
+            "Mode": "",
+            "Propagation": "",
+            "RW": true,
+            "Source": "",
+            "Type": "tmpfs"
+          }
+        ],
+        "Name": "/drover-0193a8f0000070008000000000000003",
+        "NetworkSettings": {
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "IPAddress": "",
+          "IPPrefixLen": 0,
+          "IPv6Gateway": "",
+          "MacAddress": "",
+          "Networks": {
+            "none": {
+              "Aliases": null,
+              "DNSNames": null,
+              "DriverOpts": null,
+              "EndpointID": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
+              "Gateway": "",
+              "GlobalIPv6Address": "",
+              "GlobalIPv6PrefixLen": 0,
+              "IPAMConfig": null,
+              "IPAddress": "",
+              "IPPrefixLen": 0,
+              "IPv6Gateway": "",
+              "Links": null,
+              "MacAddress": "",
+              "NetworkID": "8171cb7ab6586ea5d31ae2fc97a95bbb4073d5679d3958cbca38d361dbcc367f"
+            }
+          },
+          "Ports": {}
+        },
+        "Path": "tail",
+        "Platform": "linux",
+        "RestartCount": 0,
+        "State": {
+          "Dead": false,
+          "Error": "",
+          "ExitCode": 0,
+          "FinishedAt": "0001-01-01T00:00:00Z",
+          "OOMKilled": false,
+          "Paused": false,
+          "Pid": 10723,
+          "Restarting": false,
+          "Running": true,
+          "StartedAt": "2026-12-09T03:11:56.500013000Z",
+          "Status": "running"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/containers/drover-0193a8f0000070008000000000000003/exec",
+      "status": 201,
+      "body": {
+        "Id": "ed39329e5be62263e2f0efd37fa087505e4b5ee0a3542ee24a209f1a05ec6861"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/exec/ed39329e5be62263e2f0efd37fa087505e4b5ee0a3542ee24a209f1a05ec6861/json",
+      "status": 200,
+      "body": {
+        "ContainerID": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
+        "ExitCode": null,
+        "ID": "ed39329e5be62263e2f0efd37fa087505e4b5ee0a3542ee24a209f1a05ec6861",
+        "OpenStderr": true,
+        "OpenStdin": false,
+        "OpenStdout": true,
+        "Pid": 10725,
+        "ProcessConfig": {
+          "arguments": [
+            "-w",
+            "bash",
+            "-c",
+            "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
+            "b9224ae61f2a40088d190dfc483a08f4",
+            "/bin/bash",
+            "-l",
+            "-c",
+            "m=max; [ -r /sys/fs/cgroup/memory.max ] \u0026\u0026 m=$(cat /sys/fs/cgroup/memory.max); if [ \u0022$m\u0022 = max ]; then m=$(( $(awk \u0027/MemTotal/ {print $2}\u0027 /proc/meminfo) * 1024 )); fi; echo $m"
+          ],
+          "entrypoint": "setsid",
+          "privileged": false,
+          "tty": false,
+          "user": "user"
+        },
+        "Running": true
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/exec/ed39329e5be62263e2f0efd37fa087505e4b5ee0a3542ee24a209f1a05ec6861/json",
+      "status": 200,
+      "body": {
+        "ContainerID": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
+        "ExitCode": 0,
+        "ID": "ed39329e5be62263e2f0efd37fa087505e4b5ee0a3542ee24a209f1a05ec6861",
+        "OpenStderr": true,
+        "OpenStdin": false,
+        "OpenStdout": true,
+        "Pid": 0,
+        "ProcessConfig": {
+          "arguments": [
+            "-w",
+            "bash",
+            "-c",
+            "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
+            "b9224ae61f2a40088d190dfc483a08f4",
+            "/bin/bash",
+            "-l",
+            "-c",
+            "m=max; [ -r /sys/fs/cgroup/memory.max ] \u0026\u0026 m=$(cat /sys/fs/cgroup/memory.max); if [ \u0022$m\u0022 = max ]; then m=$(( $(awk \u0027/MemTotal/ {print $2}\u0027 /proc/meminfo) * 1024 )); fi; echo $m"
+          ],
+          "entrypoint": "setsid",
+          "privileged": false,
+          "tty": false,
+          "user": "user"
+        },
+        "Running": false
+      }
+    }
+  ],
+  "streams": [
+    {
+      "path": "/exec/ed39329e5be62263e2f0efd37fa087505e4b5ee0a3542ee24a209f1a05ec6861/start",
+      "output_base64": "AQAAAAAAAAsxMDczNzQxODI0Cg=="
+    }
+  ]
+}

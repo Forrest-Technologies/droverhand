@@ -13,6 +13,8 @@ internal static class DockerFailures
     public const string NoSocketText =
         "The Docker socket was not found. If Docker's socket is not at /var/run/docker.sock, set DOCKER_SOCKET in .env and run docker compose up again.";
 
+    public const string NoDesktopImageText = "The desktop sandbox image is not built yet. Run docker compose up --build.";
+
     public const string NoImageText = "The sandbox image is not built yet. Run docker compose up --build.";
 
     #endregion
@@ -22,6 +24,8 @@ internal static class DockerFailures
     public static SandboxProviderException Unreachable() => new(SandboxFailure.Unavailable, UnreachableText);
 
     public static SandboxProviderException NoSocket() => new(SandboxFailure.Unavailable, NoSocketText);
+
+    public static SandboxProviderException NoDesktopImage() => new(SandboxFailure.Rejected, NoDesktopImageText);
 
     public static SandboxProviderException NoImage() => new(SandboxFailure.Rejected, NoImageText);
 

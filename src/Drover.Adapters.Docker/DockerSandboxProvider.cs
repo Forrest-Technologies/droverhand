@@ -47,14 +47,7 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
     private (string? Problem, DateTimeOffset At)? readiness;
 
-    private readonly SandboxCapabilities capabilities = new()
-    {
-        Desktop = false,
-        Networks = new HashSet<NetworkAccess> { NetworkAccess.Off },
-        PauseKeepsProcesses = false,
-        PausesOnItsOwn = false,
-        HardBoundary = HardBoundary,
-    };
+    private readonly SandboxCapabilities capabilities;
 
     #endregion
 
@@ -70,6 +63,16 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
     {
         tokenSource = newToken ?? NewToken;
         this.options = options.Value;
+        capabilities = new()
+        {
+            Desktop = this.options.OffersDesktop,
+            Networks = new HashSet<NetworkAccess> { NetworkAccess.Off },
+            PauseKeepsProcesses = false,
+            PausesOnItsOwn = false,
+            HardBoundary = HardBoundary,
+            CpuAtCreate = true,
+            MemoryAtCreate = true,
+        };
         this.time = time;
         this.logger = logger;
         engine = new EngineClient(httpClients, ClientName, logger);
@@ -93,9 +96,9 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
     public async Task<SandboxHandle> Create(SandboxSpec spec, CancellationToken cancellationToken)
     {
-        if (spec.Desktop)
+        if (spec.Desktop && !capabilities.Desktop)
         {
-            throw DockerFailures.NotSupported("Docker sandboxes have no screen yet, so this server cannot make a sandbox with one.");
+            throw DockerFailures.NotSupported("No desktop image is set, so this server cannot make a sandbox with a screen.");
         }
 
         if (spec.Network.Access is not NetworkAccess.Off)
@@ -107,6 +110,8 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
         try
         {
+            await RequireDesktopImage(spec, cancellationToken);
+
             return await CreateOrFind(spec, cancellationToken);
         }
         finally
@@ -244,6 +249,18 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
     #endregion
 
     #region Creation
+
+    /// <summary>
+    /// A screen needs the desktop image, which only the operator builds. Looked for before the volume is made, so a
+    /// missing image leaves nothing behind and says what to run.
+    /// </summary>
+    private async Task RequireDesktopImage(SandboxSpec spec, CancellationToken cancellationToken)
+    {
+        if (spec.Desktop && spec.Image is null && !await engine.HasImage(options.DesktopImage, cancellationToken))
+        {
+            throw DockerFailures.NoDesktopImage();
+        }
+    }
 
     private async Task<SandboxHandle> CreateOrFind(SandboxSpec spec, CancellationToken cancellationToken)
     {

@@ -4,7 +4,9 @@ namespace Drover.Adapters.Tests;
 /// Runs the sandbox suite against a real Docker engine. The theory is explicit and carries the Live trait, so the
 /// normal run and pull request CI never execute it. The engine is the unix socket in DROVER_TEST_DOCKER_ENDPOINT
 /// (default <c>unix:///var/run/docker.sock</c>) and the image is DROVER_TEST_DOCKER_IMAGE (default
-/// <c>drover-sandbox:local</c>, built by <c>docker compose build sandbox-image</c>). Run it with:
+/// <c>drover-sandbox:local</c>, built by <c>docker compose build sandbox-image</c>); the desktop image is
+/// DROVER_TEST_DOCKER_DESKTOP_IMAGE (default <c>drover-sandbox-desktop:local</c>, built by
+/// <c>docker compose build sandbox-desktop-image</c>). Run it with:
 /// <c>dotnet test --project tests/Drover.Adapters.Tests -- --explicit only --filter-trait "Live=true" --filter-class
 /// "*DockerLiveConformanceTests"</c>. Each scenario makes one container and one volume and removes exactly those it
 /// made when it ends, pass or fail.
@@ -21,6 +23,8 @@ public sealed class DockerLiveConformanceTests : SandboxProviderConformance, IAs
     private const string EndpointVariable = "DROVER_TEST_DOCKER_ENDPOINT";
 
     private const string ImageVariable = "DROVER_TEST_DOCKER_IMAGE";
+
+    private const string DesktopImageVariable = "DROVER_TEST_DOCKER_DESKTOP_IMAGE";
 
     private const string CaptureVariable = "DROVER_TEST_DOCKER_CAPTURE";
 
@@ -62,6 +66,7 @@ public sealed class DockerLiveConformanceTests : SandboxProviderConformance, IAs
             {
                 options.Endpoint = Environment.GetEnvironmentVariable(EndpointVariable) ?? "unix:///var/run/docker.sock";
                 options.Image = Environment.GetEnvironmentVariable(ImageVariable) ?? DockerRig.Image;
+                options.DesktopImage = Environment.GetEnvironmentVariable(DesktopImageVariable) ?? DockerRig.DesktopImage;
             },
             _ => LocalEngineHandler());
         var client = collection.AddHttpClient(DockerSandboxProvider.ClientName).AddHttpMessageHandler(() => new CallTap(this));
@@ -141,10 +146,18 @@ public sealed class DockerLiveConformanceTests : SandboxProviderConformance, IAs
         keys.Add(spec.IdempotencyKey);
         Note($"Scenario {scenario}, container drover-{spec.IdempotencyKey:N}");
 
+        var provider = services!.GetRequiredService<ISandboxProvider>();
+        var desktop = DockerRig.DesktopSpec(provider, capture is not null ? spec : spec with { IdempotencyKey = Guid.NewGuid() });
+
+        if (desktop is not null)
+        {
+            keys.Add(desktop.IdempotencyKey);
+        }
+
         return new SandboxUnderTest(
-            services!.GetRequiredService<ISandboxProvider>(),
+            provider,
             spec,
-            null,
+            desktop,
             capture is not null ? DockerRig.WorkFolder : "/home/user/drover-conformance",
             Calls,
             duration => Task.Delay(duration, TestContext.Current.CancellationToken));

@@ -26,7 +26,8 @@ internal sealed record HostConfig(
     string? Runtime,
     IReadOnlyDictionary<string, string> Tmpfs,
     IReadOnlyList<MountRequest> Mounts,
-    RestartPolicy RestartPolicy);
+    RestartPolicy RestartPolicy,
+    long? ShmSize = null);
 
 internal sealed record MountRequest(string Type, string Source, string Target);
 

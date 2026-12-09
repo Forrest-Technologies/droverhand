@@ -47,10 +47,11 @@ internal static class ContainerProfile
             [SandboxLabels.Token] = tokenHash,
             [SandboxLabels.Managed] = "true",
         };
-        var memory = (long)options.MemoryMb * Mebibyte;
+        var memory = (long)MemoryMbFor(spec, options) * Mebibyte;
+        var cpus = spec.Cpu ?? options.Cpus;
 
         return new CreateContainerRequest(
-            spec.Image ?? options.Image,
+            spec.Image ?? (spec.Desktop ? options.DesktopImage : options.Image),
             User,
             ["tail", "-f", "/dev/null"],
             [$"HOME={Home}", .. spec.Environment.Select(pair => $"{pair.Key}={pair.Value}")],
@@ -58,7 +59,7 @@ internal static class ContainerProfile
             new HostConfig(
                 memory,
                 MemorySwap: memory,
-                NanoCpus: (long)(options.Cpus * 1_000_000_000),
+                NanoCpus: (long)(cpus * 1_000_000_000),
                 PidsLimit: options.PidsLimit,
                 CapDrop: ["ALL"],
                 SecurityOpt: ["no-new-privileges"],
@@ -69,8 +70,22 @@ internal static class ContainerProfile
                 Runtime: string.IsNullOrWhiteSpace(options.Runtime) ? null : options.Runtime.Trim(),
                 Tmpfs: new Dictionary<string, string> { ["/tmp"] = TmpOptions, ["/run"] = RunOptions },
                 Mounts: [new MountRequest("volume", name, Home)],
-                new RestartPolicy("no")));
+                RestartPolicy: new RestartPolicy("no"),
+                ShmSize: spec.Desktop ? (long)options.DesktopSharedMemoryMb * Mebibyte : null));
     }
+
+    #endregion
+
+    #region Private Methods
+
+    /// <summary>
+    /// The bot's own size where it has one, else the operator's default. A desktop never gets less than the operator's
+    /// desktop floor: a session and a browser do not run in a small sandbox's memory.
+    /// </summary>
+    private static int MemoryMbFor(SandboxSpec spec, DockerOptions options) =>
+        spec.Desktop
+            ? Math.Max(spec.MemoryMb ?? options.DesktopMemoryMb, options.DesktopMemoryMb)
+            : spec.MemoryMb ?? options.MemoryMb;
 
     #endregion
 }

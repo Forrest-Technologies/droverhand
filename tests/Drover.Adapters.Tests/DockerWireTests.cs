@@ -126,14 +126,117 @@ public sealed class DockerWireTests
     #region Refusals Before Any Call
 
     [Fact]
-    public async Task Refuses_a_desktop_without_asking_the_engine()
+    public async Task Refuses_a_desktop_without_asking_the_engine_when_no_desktop_image_is_set()
     {
-        var rig = DockerRig.Start("refuses_what_it_does_not_claim");
+        var rig = DockerRig.Start("refuses_what_it_does_not_claim", options => options.DesktopImage = string.Empty);
 
         var create = () => rig.Subject.Provider.Create(rig.Subject.Spec with { Desktop = true }, TestContext.Current.CancellationToken);
 
         (await create.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.NotSupported);
         rig.Handler.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void No_desktop_is_claimed_with_an_empty_desktop_image()
+    {
+        DockerRig.Claims().Desktop.Should().BeTrue("the default image name offers a screen");
+        DockerRig.Claims(options => options.DesktopImage = string.Empty).Desktop.Should().BeFalse();
+        DockerRig.Claims(options => options.DesktopImage = "  ").Desktop.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_missing_desktop_image_says_to_build_it_and_makes_nothing()
+    {
+        var fixture = RecordedFixture.Parse(
+            """
+            {
+              "provenance": "hand-written",
+              "note": "hand-written: the engine does not have the desktop image.",
+              "exchanges": [
+                { "method": "GET", "path": "/images/drover-sandbox-desktop:local/json", "status": 404, "body": { "message": "No such image: drover-sandbox-desktop:local" } }
+              ]
+            }
+            """);
+        var rig = DockerRig.Start(fixture);
+
+        var create = () => rig.Subject.Provider.Create(rig.Subject.DesktopSpec!, TestContext.Current.CancellationToken);
+
+        var thrown = await create.Should().ThrowAsync<SandboxProviderException>();
+        thrown.Which.Failure.Should().Be(SandboxFailure.Rejected);
+        thrown.Which.Message.Should().Be("The desktop sandbox image is not built yet. Run docker compose up --build.");
+        rig.Handler.Requests.Should().ContainSingle("no volume and no container are made without the image");
+    }
+
+    [Fact]
+    public async Task A_desktop_sandbox_uses_the_desktop_image_and_memory_with_the_same_hardening()
+    {
+        var desktop = DockerRig.Start("has_the_desktop_tools");
+        var plain = DockerRig.Start("creates_with_metadata");
+
+        await desktop.Subject.Provider.Create(desktop.Subject.DesktopSpec!, TestContext.Current.CancellationToken);
+        await plain.Subject.Provider.Create(plain.Subject.Spec, TestContext.Current.CancellationToken);
+
+        var screen = CreateBody(desktop);
+        var host = screen.GetProperty("HostConfig");
+        var other = CreateBody(plain).GetProperty("HostConfig");
+
+        screen.GetProperty("Image").GetString().Should().Be(DockerRig.DesktopImage);
+        screen.GetProperty("User").GetString().Should().Be("user");
+        host.GetProperty("Memory").GetInt64().Should().Be(4096L * 1024 * 1024);
+        host.GetProperty("MemorySwap").GetInt64().Should().Be(4096L * 1024 * 1024);
+        host.GetProperty("ShmSize").GetInt64().Should().Be(512L * 1024 * 1024);
+        other.TryGetProperty("ShmSize", out _).Should().BeFalse("a plain sandbox keeps the engine's default");
+        var loosened = new[] { "Memory", "MemorySwap", "ShmSize" };
+
+        foreach (var property in other.EnumerateObject().Where(property => !loosened.Contains(property.Name)))
+        {
+            host.GetProperty(property.Name).GetRawText().Should().Be(property.Value.GetRawText(), $"{property.Name} is not loosened for a desktop");
+        }
+
+        host.EnumerateObject().Select(property => property.Name).Except(other.EnumerateObject().Select(property => property.Name))
+            .Should().BeEquivalentTo(["ShmSize"], "a desktop adds nothing but its shared memory");
+    }
+
+    [Fact]
+    public async Task No_port_is_published_for_a_desktop()
+    {
+        var rig = DockerRig.Start("has_the_desktop_tools");
+
+        await rig.Subject.Provider.Create(rig.Subject.DesktopSpec!, TestContext.Current.CancellationToken);
+
+        var body = CreateBody(rig);
+        var host = body.GetProperty("HostConfig");
+
+        host.TryGetProperty("PortBindings", out var bindings).Should().BeFalse(bindings.ToString());
+        body.TryGetProperty("ExposedPorts", out _).Should().BeFalse();
+        host.GetProperty("NetworkMode").GetString().Should().Be("none");
+    }
+
+    [Fact]
+    public async Task A_size_sets_the_containers_cores_and_memory()
+    {
+        var rig = DockerRig.Start("creates_with_metadata");
+
+        await rig.Subject.Provider.Create(rig.Subject.Spec with { Cpu = 3, MemoryMb = 3000 }, TestContext.Current.CancellationToken);
+
+        var host = CreateBody(rig).GetProperty("HostConfig");
+
+        host.GetProperty("NanoCpus").GetInt64().Should().Be(3_000_000_000);
+        host.GetProperty("Memory").GetInt64().Should().Be(3000L * 1024 * 1024);
+        host.GetProperty("MemorySwap").GetInt64().Should().Be(3000L * 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task A_desktop_never_gets_less_memory_than_the_desktop_floor()
+    {
+        var small = DockerRig.Start("has_the_desktop_tools");
+        var large = DockerRig.Start("has_the_desktop_tools");
+
+        await small.Subject.Provider.Create(small.Subject.DesktopSpec! with { MemoryMb = 1024 }, TestContext.Current.CancellationToken);
+        await large.Subject.Provider.Create(large.Subject.DesktopSpec! with { MemoryMb = 8192 }, TestContext.Current.CancellationToken);
+
+        CreateBody(small).GetProperty("HostConfig").GetProperty("Memory").GetInt64().Should().Be(4096L * 1024 * 1024, "the desktop needs its floor");
+        CreateBody(large).GetProperty("HostConfig").GetProperty("Memory").GetInt64().Should().Be(8192L * 1024 * 1024);
     }
 
     [Theory]
