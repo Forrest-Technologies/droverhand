@@ -334,7 +334,7 @@ public sealed class SandboxKeySettingTests
     {
         var build = () => Build(new() { [SandboxServiceExtensions.DockerEndpointSetting] = endpoint });
 
-        build.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should().Contain("tcp://docker-proxy:2375").And.NotContain(endpoint);
+        build.Should().ThrowExactly<InvalidOperationException>().Which.Message.Should().Contain("tcp://docker-gate:2375").And.NotContain(endpoint);
     }
 
     [Fact]
@@ -377,7 +377,7 @@ public sealed class SandboxKeySettingTests
 
         var problem = await services.GetRequiredService<SandboxAvailability>().Problem(TestContext.Current.CancellationToken);
 
-        problem.Should().StartWith("Docker could not be reached").And.Contain("docker-proxy");
+        problem.Should().StartWith("Docker could not be reached").And.Contain("docker-gate");
     }
 
     [Fact]

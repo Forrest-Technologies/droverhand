@@ -8,7 +8,7 @@ internal static class DockerFailures
 {
     #region Constants
 
-    public const string UnreachableText = "Docker could not be reached. Check that the docker-proxy service is running: docker compose ps.";
+    public const string UnreachableText = "Docker could not be reached. Check that the docker-gate and docker-proxy services are running: docker compose ps.";
 
     public const string NoSocketText =
         "The Docker socket was not found. If Docker's socket is not at /var/run/docker.sock, set DOCKER_SOCKET in .env and run docker compose up again.";
@@ -42,7 +42,7 @@ internal static class DockerFailures
             409 => new(SandboxFailure.Conflict, "The sandbox is changing state. Try again shortly."),
             403 => new(
                 SandboxFailure.Forbidden,
-                "The docker-proxy service refused this request. It only allows the calls the sandbox adapter makes."),
+                "The docker gate or docker-proxy refused this request. It only allows the calls the sandbox adapter makes."),
             502 or 504 => NoSocket(),
             <= 0 or >= 500 => new(SandboxFailure.Unavailable, "Docker failed on its side. Try again shortly."),
             _ => new(SandboxFailure.Rejected, $"Docker refused the request (HTTP {status})."),
