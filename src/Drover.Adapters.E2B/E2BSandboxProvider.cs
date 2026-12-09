@@ -70,8 +70,9 @@ public sealed partial class E2BSandboxProvider(
             throw NoDesktop();
         }
 
+        var template = spec.Image ?? (spec.Desktop ? options.Value.DesktopTemplate : options.Value.Template);
         var request = new NewSandboxRequest(
-            spec.Image ?? (spec.Desktop ? options.Value.DesktopTemplate : options.Value.Template),
+            template,
             Seconds(spec.IdleTimeout),
             AutoPause: true,
             AutoPauseMemory: true,
@@ -79,7 +80,7 @@ public sealed partial class E2BSandboxProvider(
             spec.Environment.Count > 0 ? spec.Environment : null,
             NetworkRules.ForCreate(spec.Network));
 
-        var created = await api.Create(request, spec.IdempotencyKey.ToString("D"), cancellationToken);
+        var created = await CreateFrom(template, request, spec.IdempotencyKey.ToString("D"), cancellationToken);
 
         if (!IsSandboxId(created.SandboxId))
         {
@@ -412,6 +413,30 @@ public sealed partial class E2BSandboxProvider(
         logger.LogDebug("The provider reported sandbox state {State}", detail.State);
         return ProviderSandboxState.Running;
     }
+
+    /// <summary>A creation the provider answers with "not found" names a template the operator's account does not have.</summary>
+    private async Task<SandboxReply> CreateFrom(
+        string template,
+        NewSandboxRequest request,
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await api.Create(request, idempotencyKey, cancellationToken);
+        }
+        catch (SandboxProviderException failure) when (failure.Failure == SandboxFailure.NotFound)
+        {
+            throw MissingTemplate(template);
+        }
+    }
+
+    private static SandboxProviderException MissingTemplate(string template) =>
+        new(
+            SandboxFailure.NotSupported,
+            template == E2BOptions.SmallDesktopTemplate
+                ? $"The sandbox account has no template named {template}. Build it once with scripts/e2b-build-desktop-template.py, or set the desktop template to {E2BOptions.LargeDesktopTemplate} to use the larger, costlier machine."
+                : $"The sandbox account has no template named {template}. Check the template names in the server's sandbox settings.");
 
     private static SandboxProviderException NoDesktop() =>
         new(SandboxFailure.NotSupported, "No desktop template is set, so this server cannot make a sandbox with a screen.");
