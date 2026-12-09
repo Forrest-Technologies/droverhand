@@ -1414,6 +1414,13 @@ public sealed class BotEditorViewModelTests : ViewModelTest
 
         editor.SandboxPart.Networks.Select(network => network.Label).Should().Equal("Off", "Named hosts", "Open");
         editor.SandboxPart.NoOpenNetworkShown.Should().BeFalse();
+        editor.SandboxPart.OpenNetworkWarningShown.Should().BeFalse("the warning is for the open choice only");
+
+        editor.Edit(draft => draft.Network = "open");
+
+        editor.SandboxPart.OpenNetworkWarningShown.Should().BeTrue();
+        SandboxSectionViewModel.OpenNetworkWarning.Should().StartWith("Open lets this bot's computer reach any public website.");
+        SandboxSectionViewModel.HostsHint.Should().Contain("always allowed", "named hosts say what else is reachable");
     }
 
     [Fact]

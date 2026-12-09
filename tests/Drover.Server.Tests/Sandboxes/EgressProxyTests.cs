@@ -116,6 +116,18 @@ public sealed class EgressProxyTests
     }
 
     [Fact]
+    public async Task Named_hosts_also_reach_the_trusted_hosts_and_nothing_else()
+    {
+        var rig = new Rig { Grant = Rig.Allowlist("api.example.com") };
+
+        (await rig.Ask(Rig.Connect("api.nuget.org:443"))).Should().StartWith("HTTP/1.1 200");
+        (await rig.Ask(Rig.Connect("objects.githubusercontent.com:443"))).Should().StartWith("HTTP/1.1 200");
+        (await rig.Ask(Rig.Connect("api.anthropic.com:443"))).Should().StartWith("HTTP/1.1 200");
+        (await rig.Ask(Rig.Connect("github.com.evil.test:443"))).Should().StartWith("HTTP/1.1 403", "a trusted name inside another is not trusted");
+        (await rig.Ask(Rig.Connect("example.org:443"))).Should().StartWith("HTTP/1.1 403");
+    }
+
+    [Fact]
     public async Task An_open_network_reaches_any_public_host()
     {
         var rig = new Rig { Grant = Rig.Open };
