@@ -120,6 +120,26 @@ internal static class ContainerProfile
             host?.ShmSize is > EngineDefaultShm ? host.ShmSize : null);
     }
 
+    /// <summary>
+    /// The same container made again from what its image name stands for now: its settings, network and volume as they
+    /// were, its proxy setting included.
+    /// </summary>
+    public static CreateContainerRequest Renew(ContainerReply old, DockerOptions options, string name)
+    {
+        var host = old.HostConfig;
+
+        return Assemble(
+            old.Config?.Image ?? options.Image,
+            new Dictionary<string, string>(old.Config?.Labels ?? new Dictionary<string, string>()),
+            old.Config?.Env ?? [$"HOME={Home}"],
+            host?.NetworkMode ?? "none",
+            options,
+            name,
+            host?.Memory is > 0 ? host.Memory.Value : (long)options.MemoryMb * Mebibyte,
+            host?.NanoCpus is > 0 ? host.NanoCpus.Value : (long)(options.Cpus * 1_000_000_000),
+            host?.ShmSize is > EngineDefaultShm ? host.ShmSize : null);
+    }
+
     private static CreateContainerRequest Assemble(
         string image,
         IReadOnlyDictionary<string, string> labels,

@@ -1,6 +1,6 @@
 {
   "provenance": "captured",
-  "note": "Captured from Docker Engine 27.5.1 (API 1.47, linux/arm64; Kiri 0.2.1) on 2026-12-08 by running the pauses_and_resumes scenario of the live conformance suite against a local engine with DROVER_TEST_DOCKER_CAPTURE set. Scrubbed: container, exec and image ids are replaced by made-up ones (the same id keeps the same replacement, and the short form follows it), and the access token\u0027s hash label by a placeholder (0...01) that the replay swaps for the hash of the rig\u0027s token. Everything else, including times and the order of answers, is as returned.",
+  "note": "Captured from Docker Engine 27.5.1 (API 1.47, linux/arm64; Kiri 0.3.2) on 2026-12-09 by running the pauses_and_resumes scenario of the live conformance suite against a local engine with DROVER_TEST_DOCKER_CAPTURE set. Scrubbed: container, exec and image ids are replaced by made-up ones (the same id keeps the same replacement, and the short form follows it), and the access token\u0027s hash label by a placeholder (0...01) that the replay swaps for the hash of the rig\u0027s token. Everything else, including times and the order of answers, is as returned.",
   "exchanges": [
     {
       "method": "GET",
@@ -13,7 +13,7 @@
       "path": "/volumes/create",
       "status": 201,
       "body": {
-        "CreatedAt": "2026-12-08T20:53:48.586570000Z",
+        "CreatedAt": "2026-12-09T15:12:45.463639000Z",
         "Driver": "local",
         "Labels": {
           "drover.group": "0193a8f0-0000-7000-8000-000000000002",
@@ -46,6 +46,7 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/json",
       "status": 200,
       "body": {
+        "AppArmorProfile": "",
         "Args": [
           "-f",
           "/dev/null"
@@ -64,6 +65,7 @@
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/home/user"
           ],
+          "ExposedPorts": null,
           "Hostname": "0edb3db45423",
           "Image": "drover-sandbox:local",
           "Labels": {
@@ -76,18 +78,22 @@
           "OpenStdin": false,
           "Tty": false,
           "User": "user",
+          "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-08T20:53:48.592466000Z",
+        "Created": "2026-12-09T15:12:45.464143000Z",
         "Driver": "overlayfs",
+        "ExecIDs": null,
         "HostConfig": {
           "AutoRemove": false,
+          "Binds": null,
           "CapAdd": [],
           "CapDrop": [
             "ALL"
           ],
-          "CpuPeriod": 100000,
-          "CpuQuota": 200000,
+          "CgroupnsMode": "private",
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
           "CpuShares": 0,
           "DeviceCgroupRules": null,
           "Devices": [],
@@ -96,16 +102,48 @@
           "DnsSearch": [],
           "GroupAdd": null,
           "Init": true,
+          "IpcMode": "private",
           "Links": null,
           "LogConfig": {
             "Config": {},
             "Type": "json-file"
           },
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
           "Memory": 2147483648,
+          "MemorySwap": 2147483648,
+          "Mounts": [
+            {
+              "Source": "drover-0193a8f0000070008000000000000003",
+              "Target": "/home/user",
+              "Type": "volume"
+            }
+          ],
           "NanoCpus": 2000000000,
           "NetworkMode": "none",
+          "PidMode": "",
           "PidsLimit": 1024,
+          "PortBindings": {},
           "Privileged": false,
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ],
           "ReadonlyRootfs": true,
           "RestartPolicy": {
             "MaximumRetryCount": 0,
@@ -116,11 +154,18 @@
           ],
           "ShmSize": 67108864,
           "Sysctls": null,
-          "Ulimits": []
+          "Tmpfs": {
+            "/run": "rw,nosuid,nodev,size=16m,mode=1777",
+            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+          },
+          "UTSMode": "",
+          "Ulimits": [],
+          "VolumesFrom": null
         },
         "Id": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "Image": "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
         "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec/container.log",
+        "MountLabel": "",
         "Mounts": [
           {
             "Destination": "/home/user",
@@ -179,6 +224,7 @@
         },
         "Path": "tail",
         "Platform": "linux",
+        "ProcessLabel": "",
         "RestartCount": 0,
         "State": {
           "Dead": false,
@@ -187,10 +233,10 @@
           "FinishedAt": "0001-01-01T00:00:00Z",
           "OOMKilled": false,
           "Paused": false,
-          "Pid": 380,
+          "Pid": 237,
           "Restarting": false,
           "Running": true,
-          "StartedAt": "2026-12-08T20:53:48.594812000Z",
+          "StartedAt": "2026-12-09T15:12:45.464597000Z",
           "Status": "running"
         }
       }
@@ -214,7 +260,7 @@
         "OpenStderr": true,
         "OpenStdin": true,
         "OpenStdout": true,
-        "Pid": 382,
+        "Pid": 239,
         "ProcessConfig": {
           "arguments": [
             "-c",
@@ -262,6 +308,7 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/json",
       "status": 200,
       "body": {
+        "AppArmorProfile": "",
         "Args": [
           "-f",
           "/dev/null"
@@ -280,6 +327,7 @@
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/home/user"
           ],
+          "ExposedPorts": null,
           "Hostname": "0edb3db45423",
           "Image": "drover-sandbox:local",
           "Labels": {
@@ -292,18 +340,22 @@
           "OpenStdin": false,
           "Tty": false,
           "User": "user",
+          "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-08T20:53:48.592466000Z",
+        "Created": "2026-12-09T15:12:45.464143000Z",
         "Driver": "overlayfs",
+        "ExecIDs": null,
         "HostConfig": {
           "AutoRemove": false,
+          "Binds": null,
           "CapAdd": [],
           "CapDrop": [
             "ALL"
           ],
-          "CpuPeriod": 100000,
-          "CpuQuota": 200000,
+          "CgroupnsMode": "private",
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
           "CpuShares": 0,
           "DeviceCgroupRules": null,
           "Devices": [],
@@ -312,16 +364,48 @@
           "DnsSearch": [],
           "GroupAdd": null,
           "Init": true,
+          "IpcMode": "private",
           "Links": null,
           "LogConfig": {
             "Config": {},
             "Type": "json-file"
           },
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
           "Memory": 2147483648,
+          "MemorySwap": 2147483648,
+          "Mounts": [
+            {
+              "Source": "drover-0193a8f0000070008000000000000003",
+              "Target": "/home/user",
+              "Type": "volume"
+            }
+          ],
           "NanoCpus": 2000000000,
           "NetworkMode": "none",
+          "PidMode": "",
           "PidsLimit": 1024,
+          "PortBindings": {},
           "Privileged": false,
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ],
           "ReadonlyRootfs": true,
           "RestartPolicy": {
             "MaximumRetryCount": 0,
@@ -332,11 +416,18 @@
           ],
           "ShmSize": 67108864,
           "Sysctls": null,
-          "Ulimits": []
+          "Tmpfs": {
+            "/run": "rw,nosuid,nodev,size=16m,mode=1777",
+            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+          },
+          "UTSMode": "",
+          "Ulimits": [],
+          "VolumesFrom": null
         },
         "Id": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "Image": "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
         "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec/container.log",
+        "MountLabel": "",
         "Mounts": [
           {
             "Destination": "/home/user",
@@ -395,6 +486,7 @@
         },
         "Path": "tail",
         "Platform": "linux",
+        "ProcessLabel": "",
         "RestartCount": 0,
         "State": {
           "Dead": false,
@@ -403,10 +495,10 @@
           "FinishedAt": "0001-01-01T00:00:00Z",
           "OOMKilled": false,
           "Paused": false,
-          "Pid": 380,
+          "Pid": 237,
           "Restarting": false,
           "Running": true,
-          "StartedAt": "2026-12-08T20:53:48.594812000Z",
+          "StartedAt": "2026-12-09T15:12:45.464597000Z",
           "Status": "running"
         }
       }
@@ -421,6 +513,7 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/json",
       "status": 200,
       "body": {
+        "AppArmorProfile": "",
         "Args": [
           "-f",
           "/dev/null"
@@ -439,6 +532,7 @@
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/home/user"
           ],
+          "ExposedPorts": null,
           "Hostname": "0edb3db45423",
           "Image": "drover-sandbox:local",
           "Labels": {
@@ -451,18 +545,22 @@
           "OpenStdin": false,
           "Tty": false,
           "User": "user",
+          "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-08T20:53:48.592466000Z",
+        "Created": "2026-12-09T15:12:45.464143000Z",
         "Driver": "overlayfs",
+        "ExecIDs": null,
         "HostConfig": {
           "AutoRemove": false,
+          "Binds": null,
           "CapAdd": [],
           "CapDrop": [
             "ALL"
           ],
-          "CpuPeriod": 100000,
-          "CpuQuota": 200000,
+          "CgroupnsMode": "private",
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
           "CpuShares": 0,
           "DeviceCgroupRules": null,
           "Devices": [],
@@ -471,16 +569,48 @@
           "DnsSearch": [],
           "GroupAdd": null,
           "Init": true,
+          "IpcMode": "private",
           "Links": null,
           "LogConfig": {
             "Config": {},
             "Type": "json-file"
           },
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
           "Memory": 2147483648,
+          "MemorySwap": 2147483648,
+          "Mounts": [
+            {
+              "Source": "drover-0193a8f0000070008000000000000003",
+              "Target": "/home/user",
+              "Type": "volume"
+            }
+          ],
           "NanoCpus": 2000000000,
           "NetworkMode": "none",
+          "PidMode": "",
           "PidsLimit": 1024,
+          "PortBindings": {},
           "Privileged": false,
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ],
           "ReadonlyRootfs": true,
           "RestartPolicy": {
             "MaximumRetryCount": 0,
@@ -491,11 +621,18 @@
           ],
           "ShmSize": 67108864,
           "Sysctls": null,
-          "Ulimits": []
+          "Tmpfs": {
+            "/run": "rw,nosuid,nodev,size=16m,mode=1777",
+            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+          },
+          "UTSMode": "",
+          "Ulimits": [],
+          "VolumesFrom": null
         },
         "Id": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "Image": "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
         "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec/container.log",
+        "MountLabel": "",
         "Mounts": [
           {
             "Destination": "/home/user",
@@ -554,18 +691,19 @@
         },
         "Path": "tail",
         "Platform": "linux",
+        "ProcessLabel": "",
         "RestartCount": 0,
         "State": {
           "Dead": false,
           "Error": "",
           "ExitCode": 143,
-          "FinishedAt": "2026-12-08T20:53:48.671816000Z",
+          "FinishedAt": "2026-12-09T15:12:45.468900000Z",
           "OOMKilled": false,
           "Paused": false,
           "Pid": 0,
           "Restarting": false,
           "Running": false,
-          "StartedAt": "2026-12-08T20:53:48.594812000Z",
+          "StartedAt": "2026-12-09T15:12:45.464597000Z",
           "Status": "exited"
         }
       }
@@ -575,6 +713,7 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/json",
       "status": 200,
       "body": {
+        "AppArmorProfile": "",
         "Args": [
           "-f",
           "/dev/null"
@@ -593,6 +732,7 @@
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/home/user"
           ],
+          "ExposedPorts": null,
           "Hostname": "0edb3db45423",
           "Image": "drover-sandbox:local",
           "Labels": {
@@ -605,18 +745,22 @@
           "OpenStdin": false,
           "Tty": false,
           "User": "user",
+          "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-08T20:53:48.592466000Z",
+        "Created": "2026-12-09T15:12:45.464143000Z",
         "Driver": "overlayfs",
+        "ExecIDs": null,
         "HostConfig": {
           "AutoRemove": false,
+          "Binds": null,
           "CapAdd": [],
           "CapDrop": [
             "ALL"
           ],
-          "CpuPeriod": 100000,
-          "CpuQuota": 200000,
+          "CgroupnsMode": "private",
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
           "CpuShares": 0,
           "DeviceCgroupRules": null,
           "Devices": [],
@@ -625,16 +769,48 @@
           "DnsSearch": [],
           "GroupAdd": null,
           "Init": true,
+          "IpcMode": "private",
           "Links": null,
           "LogConfig": {
             "Config": {},
             "Type": "json-file"
           },
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
           "Memory": 2147483648,
+          "MemorySwap": 2147483648,
+          "Mounts": [
+            {
+              "Source": "drover-0193a8f0000070008000000000000003",
+              "Target": "/home/user",
+              "Type": "volume"
+            }
+          ],
           "NanoCpus": 2000000000,
           "NetworkMode": "none",
+          "PidMode": "",
           "PidsLimit": 1024,
+          "PortBindings": {},
           "Privileged": false,
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ],
           "ReadonlyRootfs": true,
           "RestartPolicy": {
             "MaximumRetryCount": 0,
@@ -645,11 +821,18 @@
           ],
           "ShmSize": 67108864,
           "Sysctls": null,
-          "Ulimits": []
+          "Tmpfs": {
+            "/run": "rw,nosuid,nodev,size=16m,mode=1777",
+            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+          },
+          "UTSMode": "",
+          "Ulimits": [],
+          "VolumesFrom": null
         },
         "Id": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "Image": "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
         "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec/container.log",
+        "MountLabel": "",
         "Mounts": [
           {
             "Destination": "/home/user",
@@ -708,20 +891,60 @@
         },
         "Path": "tail",
         "Platform": "linux",
+        "ProcessLabel": "",
         "RestartCount": 0,
         "State": {
           "Dead": false,
           "Error": "",
           "ExitCode": 143,
-          "FinishedAt": "2026-12-08T20:53:48.671816000Z",
+          "FinishedAt": "2026-12-09T15:12:45.468900000Z",
           "OOMKilled": false,
           "Paused": false,
           "Pid": 0,
           "Restarting": false,
           "Running": false,
-          "StartedAt": "2026-12-08T20:53:48.594812000Z",
+          "StartedAt": "2026-12-09T15:12:45.464597000Z",
           "Status": "exited"
         }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/images/drover-sandbox:local/json",
+      "status": 200,
+      "body": {
+        "Architecture": "arm64",
+        "Config": {
+          "ArgsEscaped": true,
+          "Cmd": [
+            "sleep",
+            "infinity"
+          ],
+          "Entrypoint": null,
+          "Env": [
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+          ],
+          "Healthcheck": null,
+          "Labels": null,
+          "User": "1000:1000",
+          "WorkingDir": "/home/user"
+        },
+        "Created": "2026-12-09T03:08:24.486955619Z",
+        "Id": "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
+        "Os": "linux",
+        "RepoDigests": [],
+        "RepoTags": [
+          "drover-sandbox:local"
+        ],
+        "RootFS": {
+          "Layers": [
+            "sha256:3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+            "sha256:abd0bdc839ab6fcd4ea58f86d2ca2e1248a1cc557478bee7770d095fe4954ab2",
+            "sha256:b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a"
+          ],
+          "Type": "layers"
+        },
+        "Size": 78112651
       }
     },
     {
@@ -734,6 +957,7 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/json",
       "status": 200,
       "body": {
+        "AppArmorProfile": "",
         "Args": [
           "-f",
           "/dev/null"
@@ -752,6 +976,7 @@
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME=/home/user"
           ],
+          "ExposedPorts": null,
           "Hostname": "0edb3db45423",
           "Image": "drover-sandbox:local",
           "Labels": {
@@ -764,18 +989,22 @@
           "OpenStdin": false,
           "Tty": false,
           "User": "user",
+          "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-08T20:53:48.592466000Z",
+        "Created": "2026-12-09T15:12:45.464143000Z",
         "Driver": "overlayfs",
+        "ExecIDs": null,
         "HostConfig": {
           "AutoRemove": false,
+          "Binds": null,
           "CapAdd": [],
           "CapDrop": [
             "ALL"
           ],
-          "CpuPeriod": 100000,
-          "CpuQuota": 200000,
+          "CgroupnsMode": "private",
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
           "CpuShares": 0,
           "DeviceCgroupRules": null,
           "Devices": [],
@@ -784,16 +1013,48 @@
           "DnsSearch": [],
           "GroupAdd": null,
           "Init": true,
+          "IpcMode": "private",
           "Links": null,
           "LogConfig": {
             "Config": {},
             "Type": "json-file"
           },
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
           "Memory": 2147483648,
+          "MemorySwap": 2147483648,
+          "Mounts": [
+            {
+              "Source": "drover-0193a8f0000070008000000000000003",
+              "Target": "/home/user",
+              "Type": "volume"
+            }
+          ],
           "NanoCpus": 2000000000,
           "NetworkMode": "none",
+          "PidMode": "",
           "PidsLimit": 1024,
+          "PortBindings": {},
           "Privileged": false,
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ],
           "ReadonlyRootfs": true,
           "RestartPolicy": {
             "MaximumRetryCount": 0,
@@ -804,11 +1065,18 @@
           ],
           "ShmSize": 67108864,
           "Sysctls": null,
-          "Ulimits": []
+          "Tmpfs": {
+            "/run": "rw,nosuid,nodev,size=16m,mode=1777",
+            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+          },
+          "UTSMode": "",
+          "Ulimits": [],
+          "VolumesFrom": null
         },
         "Id": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "Image": "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
         "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec/container.log",
+        "MountLabel": "",
         "Mounts": [
           {
             "Destination": "/home/user",
@@ -867,6 +1135,7 @@
         },
         "Path": "tail",
         "Platform": "linux",
+        "ProcessLabel": "",
         "RestartCount": 0,
         "State": {
           "Dead": false,
@@ -875,10 +1144,10 @@
           "FinishedAt": "0001-01-01T00:00:00Z",
           "OOMKilled": false,
           "Paused": false,
-          "Pid": 386,
+          "Pid": 243,
           "Restarting": false,
           "Running": true,
-          "StartedAt": "2026-12-08T20:53:48.672778000Z",
+          "StartedAt": "2026-12-09T15:12:45.469476000Z",
           "Status": "running"
         }
       }
@@ -888,21 +1157,21 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/exec",
       "status": 201,
       "body": {
-        "Id": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84"
+        "Id": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18"
       }
     },
     {
       "method": "GET",
-      "path": "/exec/3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84/json",
+      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/json",
       "status": 200,
       "body": {
         "ContainerID": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "ExitCode": null,
-        "ID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ID": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
         "OpenStderr": true,
         "OpenStdin": false,
         "OpenStdout": true,
-        "Pid": 388,
+        "Pid": 245,
         "ProcessConfig": {
           "arguments": [
             "-c",
@@ -920,12 +1189,12 @@
     },
     {
       "method": "GET",
-      "path": "/exec/3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84/json",
+      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/json",
       "status": 200,
       "body": {
         "ContainerID": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "ExitCode": 0,
-        "ID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ID": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
         "OpenStderr": true,
         "OpenStdin": false,
         "OpenStdout": true,
@@ -953,7 +1222,7 @@
       "input_base64": "aGVsbG8A/wE="
     },
     {
-      "path": "/exec/3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84/start",
+      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/start",
       "output_base64": "AQAAAAAAAAhoZWxsbwD/AQ=="
     }
   ]

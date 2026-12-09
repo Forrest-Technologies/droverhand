@@ -305,6 +305,43 @@ public sealed class DockerNetworkTests
         engine.Networks.Single().Value.Members.Should().Contain(FakeDockerEngine.ServerId);
     }
 
+    [Fact]
+    public async Task A_stopped_sandbox_is_made_again_from_a_rebuilt_image_when_it_resumes_and_keeps_its_settings()
+    {
+        var (provider, engine) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Open), cancel);
+        await provider.Pause(handle, cancel);
+        var before = engine.Containers[handle.ProviderSandboxId];
+        engine.ImageId = "rebuilt-image";
+
+        var resumed = await provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+
+        var after = engine.Containers[handle.ProviderSandboxId];
+        after.Id.Should().NotBe(before.Id);
+        after.ImageId.Should().Be("rebuilt-image");
+        after.Running.Should().BeTrue();
+        after.Env.Should().Equal(before.Env, "its proxy setting and the rest of its environment stay");
+        after.Labels.Should().BeEquivalentTo(before.Labels, "its space, group and token stay");
+        after.NetworkMode.Should().Be(before.NetworkMode);
+        engine.Containers.Should().HaveCount(1, "the old container is removed");
+        resumed.WasPaused.Should().BeTrue();
+        _ = await provider.Describe(handle, cancel);
+    }
+
+    [Fact]
+    public async Task A_stopped_sandbox_whose_image_is_current_is_only_started()
+    {
+        var (provider, engine) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Open), cancel);
+        await provider.Pause(handle, cancel);
+        var before = engine.Containers[handle.ProviderSandboxId].Id;
+
+        _ = await provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+
+        engine.Containers[handle.ProviderSandboxId].Id.Should().Be(before);
+        engine.Calls.Should().NotContain(call => call.Contains("/rename", StringComparison.Ordinal));
+    }
+
     #endregion
 
     #region Subnets
