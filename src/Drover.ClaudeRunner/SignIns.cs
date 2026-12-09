@@ -4,9 +4,10 @@ namespace Drover.ClaudeRunner;
 /// Sign-ins in progress. Starting one makes a new profile and runs the tool's own sign-in in it, which prints the
 /// address the person opens and then waits for the code the provider shows them. The code they paste is written to
 /// the waiting tool once and never kept, logged or returned. A sign-in nobody finishes in time is ended and its
-/// profile removed.
+/// profile removed. A place for a waiting sign-in is taken before anything starts and given back once, when it ends,
+/// so the limit holds however many start at once.
 /// </summary>
-public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, ClaudeCli cli, ILogger<SignIns> logger)
+public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, ClaudeCli cli, Installer installer, ILogger<SignIns> logger)
 {
     #region Private Fields
 
@@ -15,6 +16,9 @@ public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, 
 
     private readonly ConcurrentDictionary<string, Pending> pending = new(StringComparer.Ordinal);
 
+    /// <summary>Places taken by sign-ins that are starting or waiting.</summary>
+    private int taken;
+
     #endregion
 
     #region Public Methods
@@ -22,22 +26,44 @@ public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, 
     /// <summary>Starts a sign-in in a new profile, or says why it could not.</summary>
     public async Task<SignInStart> Start(CancellationToken cancellation)
     {
-        if (pending.Count >= options.Value.MostSignIns)
+        switch (installer.Ensure())
         {
+            case InstallState.Installing:
+                return new SignInStart.Installing();
+            case InstallState.Failed:
+                return new SignInStart.InstallFailed();
+        }
+
+        if (Interlocked.Increment(ref taken) > options.Value.MostSignIns)
+        {
+            Interlocked.Decrement(ref taken);
             return new SignInStart.Busy();
         }
 
         var id = Profiles.NewId();
-        var work = WorkFolder.Create(options.Value.WorkPath);
-        profiles.Create(id);
-        var process = cli.Start(id, ["auth", "login", "--claudeai"], work.Path);
-        var entry = new Pending(process, work);
+        WorkFolder? work = null;
+        Pending? entry = null;
+
+        try
+        {
+            work = WorkFolder.Create(options.Value.WorkPath);
+            profiles.Create(id);
+            entry = new Pending(cli.Start(id, ["auth", "login", "--claudeai"], work.Path), work);
+        }
+        catch (ToolNotStartedException failure)
+        {
+            logger.LogWarning(failure, "A sign-in could not start the command line tool");
+            work?.Dispose();
+            profiles.Delete(id);
+            Interlocked.Decrement(ref taken);
+            return new SignInStart.Failed();
+        }
 
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             limit.CancelAfter(options.Value.CommandTimeout);
-            var address = await ReadAddress(process, limit.Token);
+            var address = await ReadAddress(entry.Process, limit.Token);
 
             if (address is null)
             {
@@ -152,14 +178,22 @@ public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, 
         }
     }
 
+    /// <summary>Stops the tool, removes its folder and, when asked, the profile, and gives the sign-in's place back.</summary>
     private async Task End(string id, Pending entry, bool removeProfile)
     {
-        await entry.Process.DisposeAsync();
-        entry.Work.Dispose();
-
-        if (removeProfile)
+        try
         {
-            profiles.Delete(id);
+            await entry.Process.DisposeAsync();
+            entry.Work.Dispose();
+
+            if (removeProfile)
+            {
+                profiles.Delete(id);
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref taken);
         }
     }
 
@@ -189,11 +223,21 @@ public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, 
 /// <summary>How starting a sign-in went.</summary>
 public abstract record SignInStart
 {
+    #region Nested Types
+
     public sealed record Begun(string Profile, Uri Address) : SignInStart;
 
     public sealed record Busy : SignInStart;
 
+    /// <summary>The tool is being installed for the first sign-in.</summary>
+    public sealed record Installing : SignInStart;
+
+    /// <summary>The tool could not be installed lately.</summary>
+    public sealed record InstallFailed : SignInStart;
+
     public sealed record Failed : SignInStart;
+
+    #endregion
 }
 
 

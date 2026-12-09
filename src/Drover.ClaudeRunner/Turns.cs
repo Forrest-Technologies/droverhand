@@ -5,7 +5,8 @@ namespace Drover.ClaudeRunner;
 /// one turn, and one tool server that only lists the turn's tools (<see cref="StubToolServer"/>). The person's message
 /// goes in on standard input as one line and the tool's stream comes back line by line, filtered to what a model reply
 /// is made of. The tool refuses any tool call itself; DroverHand reads the call from the stream and runs it under its
-/// own rules.
+/// own rules. A profile runs a few turns at once and queues a few more for a short while; the runner as a whole runs
+/// a bounded number. Removing a profile stops its turns first.
 /// </summary>
 public sealed class Turns(IOptions<RunnerOptions> options, ClaudeCli cli, ILogger<Turns> logger) : IDisposable
 {
@@ -16,23 +17,95 @@ public sealed class Turns(IOptions<RunnerOptions> options, ClaudeCli cli, ILogge
 
     private readonly SemaphoreSlim slots = new(options.Value.MostTurns, options.Value.MostTurns);
 
+    private readonly ConcurrentDictionary<string, Lane> lanes = new(StringComparer.Ordinal);
+
     #endregion
 
     #region Public Methods
 
-    /// <summary>True when a turn may start now. The caller must call <see cref="Release"/> once the turn has ended.</summary>
-    public bool TryEnter() => slots.Wait(0);
+    /// <summary>
+    /// A place for a turn of <paramref name="profile"/>: one of the profile's places, after a short wait in its queue
+    /// when they are all taken, and one of the runner's. Null when the queue is full, the wait ran out or the runner is
+    /// at its limit. The caller disposes the place when the turn ends.
+    /// </summary>
+    public async Task<TurnPlace?> Enter(string profile, CancellationToken cancellation)
+    {
+        var settings = options.Value;
+        var lane = lanes.GetOrAdd(profile, _ => new Lane(settings.MostTurnsPerProfile));
 
-    public void Release() => slots.Release();
+        if (!lane.TryHold(settings.MostTurnsPerProfile + settings.MostQueuedPerProfile))
+        {
+            return null;
+        }
 
-    /// <summary>Runs one turn and writes each line the caller is sent to <paramref name="output"/>.</summary>
-    public async Task Run(string profile, TurnRequest request, Stream output, CancellationToken cancellation)
+        var inLane = false;
+
+        try
+        {
+            inLane = await lane.Slots.WaitAsync(settings.QueueWait, cancellation);
+        }
+        catch (OperationCanceledException)
+        {
+            lane.Unhold();
+            throw;
+        }
+
+        if (!inLane || !slots.Wait(0, CancellationToken.None))
+        {
+            if (inLane)
+            {
+                lane.Slots.Release();
+            }
+
+            lane.Unhold();
+            return null;
+        }
+
+        var place = new TurnPlace(this, lane, cancellation);
+        lane.Running[place] = 0;
+        return place;
+    }
+
+    /// <summary>Stops every running turn of a profile and waits a short while for them to end.</summary>
+    public async Task StopAll(string profile)
+    {
+        if (!lanes.TryGetValue(profile, out var lane))
+        {
+            return;
+        }
+
+        var running = lane.Running.Keys.ToList();
+
+        foreach (var place in running)
+        {
+            await place.Cancel.CancelAsync();
+        }
+
+        try
+        {
+            await Task.WhenAll(running.Select(place => place.Ended)).WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        catch (TimeoutException late)
+        {
+            logger.LogWarning(late, "A profile's turns did not end within fifteen seconds of being stopped");
+        }
+
+        lanes.TryRemove(profile, out _);
+    }
+
+    /// <summary>
+    /// Runs one turn in its place and writes each line the caller is sent to <paramref name="output"/>. The tool is
+    /// started before <paramref name="started"/> is called, so a tool that cannot start is a
+    /// <see cref="ToolNotStartedException"/> before anything is sent.
+    /// </summary>
+    public async Task Run(TurnPlace place, string profile, TurnRequest request, Func<CancellationToken, Task> started, Stream output)
     {
         using var work = WorkFolder.Create(options.Value.WorkPath);
         var arguments = await Prepare(request, work.Path);
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(place.Cancel.Token);
         limit.CancelAfter(options.Value.TurnTimeout);
         await using var process = cli.Start(profile, arguments, work.Path);
+        await started(limit.Token);
 
         var line = new JsonObject
         {
@@ -117,6 +190,19 @@ public sealed class Turns(IOptions<RunnerOptions> options, ClaudeCli cli, ILogge
 
     #endregion
 
+    #region Internal Methods
+
+    /// <summary>Gives back a place's share of the runner and of its profile.</summary>
+    internal void Leave(TurnPlace place)
+    {
+        place.Lane.Running.TryRemove(place, out _);
+        slots.Release();
+        place.Lane.Slots.Release();
+        place.Lane.Unhold();
+    }
+
+    #endregion
+
     #region Private Methods
 
     /// <summary>How the tool starts this same program as the tool server: the program itself, or the host and its file.</summary>
@@ -125,6 +211,100 @@ public sealed class Turns(IOptions<RunnerOptions> options, ClaudeCli cli, ILogge
         var host = Environment.ProcessPath ?? throw new InvalidOperationException("The runner cannot find its own program.");
         var assembly = typeof(Turns).Assembly.Location;
         return Path.GetFileNameWithoutExtension(host) == "dotnet" ? (host, [assembly]) : (host, []);
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    /// <summary>One profile's places: those running and those waiting are counted together.</summary>
+    internal sealed class Lane(int places)
+    {
+        #region Private Fields
+
+        private int holding;
+
+        #endregion
+
+        #region Properties
+
+        public SemaphoreSlim Slots { get; } = new(places, places);
+
+        public ConcurrentDictionary<TurnPlace, byte> Running { get; } = new();
+
+        #endregion
+
+        #region Public Methods
+
+        /// <summary>Counts one more turn running or waiting, unless <paramref name="most"/> already are.</summary>
+        public bool TryHold(int most)
+        {
+            if (Interlocked.Increment(ref holding) <= most)
+            {
+                return true;
+            }
+
+            Interlocked.Decrement(ref holding);
+            return false;
+        }
+
+        public void Unhold() => Interlocked.Decrement(ref holding);
+
+        #endregion
+    }
+
+    #endregion
+}
+
+
+/// <summary>One turn's place in the runner. Disposing it gives the place back, once.</summary>
+public sealed class TurnPlace : IDisposable
+{
+    #region Private Fields
+
+    private readonly Turns turns;
+
+    private readonly TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private int left;
+
+    #endregion
+
+    #region Constructors
+
+    internal TurnPlace(Turns turns, Turns.Lane lane, CancellationToken caller)
+    {
+        this.turns = turns;
+        Lane = lane;
+        Cancel = CancellationTokenSource.CreateLinkedTokenSource(caller);
+    }
+
+    #endregion
+
+    #region Properties
+
+    /// <summary>Fires when the caller goes away or the profile is removed.</summary>
+    public CancellationTokenSource Cancel { get; }
+
+    /// <summary>Completes when the place is given back.</summary>
+    public Task Ended => ended.Task;
+
+    internal Turns.Lane Lane { get; }
+
+    #endregion
+
+    #region Interface Implementations
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref left, 1) == 1)
+        {
+            return;
+        }
+
+        turns.Leave(this);
+        Cancel.Dispose();
+        ended.TrySetResult();
     }
 
     #endregion

@@ -15,7 +15,7 @@ public sealed class ClaudeCodeWireTests
     #region Turns
 
     [Fact]
-    public async Task One_message_is_sent_as_itself_with_the_instructions_and_the_tools()
+    public async Task One_message_is_sent_as_a_transcript_with_the_instructions_and_the_tools()
     {
         var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
         var request = new ModelChatRequest(
@@ -24,16 +24,41 @@ public sealed class ClaudeCodeWireTests
 
         await rig.Subject.CreateChatClient().GetResponse(request, Token);
 
-        var sent = rig.Runner.Turns.Single().Json;
-        sent.GetProperty("model").GetString().Should().Be("sonnet");
-        sent.GetProperty("system").GetString().Should().Be("Be brief.");
-        sent.GetProperty("tools")[0].GetProperty("name").GetString().Should().Be("get_weather");
-        var content = sent.GetProperty("content").EnumerateArray().ToList();
-        content.Should().HaveCount(2);
-        content[0].GetProperty("text").GetString().Should().Be("Say hello.");
-        content[1].GetProperty("type").GetString().Should().Be("image");
-        content[1].GetProperty("source").GetProperty("data").GetString().Should().Be(Convert.ToBase64String([1, 2, 3]));
-        ClaudeRunnerWire.Transcript(rig.Runner.Turns.Single()).Should().BeNull();
+        var sent = rig.Runner.Turns.Single();
+        sent.Json.GetProperty("model").GetString().Should().Be("sonnet");
+        sent.Json.GetProperty("system").GetString().Should().Be("Be brief.");
+        sent.Json.GetProperty("tools")[0].GetProperty("name").GetString().Should().Be("get_weather");
+        var turns = ClaudeRunnerWire.Transcript(sent)!.Value.GetProperty("turns").EnumerateArray().ToList();
+        turns.Should().ContainSingle().Which.GetProperty("text").GetString().Should().Be("Say hello.");
+        var content = sent.Json.GetProperty("content").EnumerateArray().ToList();
+        content.Should().HaveCount(3, "the preamble, the transcript and the one picture");
+        content[2].GetProperty("source").GetProperty("data").GetString().Should().Be(Convert.ToBase64String([1, 2, 3]));
+    }
+
+    [Fact]
+    public async Task A_first_message_that_starts_with_a_slash_reaches_the_model_as_quoted_text()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
+
+        await rig.Subject.CreateChatClient().GetResponse(new ModelChatRequest([new ModelChatMessage("user", [new ModelText("/logout now")])], new ModelChatOptions()), Token);
+
+        var sent = rig.Runner.Turns.Single();
+        sent.Json.GetProperty("content")[0].GetProperty("text").GetString().Should().Be(ClaudeCodeTurn.TranscriptPreamble, "the tool reads a slash only at the start of the message");
+        ClaudeRunnerWire.Transcript(sent)!.Value.GetProperty("turns")[0].GetProperty("text").GetString().Should().Be("/logout now");
+    }
+
+    [Fact]
+    public async Task Two_tools_of_one_name_are_listed_once_and_a_bot_that_asks_for_no_tools_is_offered_none()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
+        var again = new ModelTool("get_weather", "Another weather", JsonSerializer.SerializeToElement(new { type = "object" }));
+
+        await rig.Subject.CreateChatClient().GetResponse(new ModelChatRequest(Prompt().Messages, new ModelChatOptions { Tools = [weather, again] }), Token);
+        await rig.Subject.CreateChatClient().GetResponse(new ModelChatRequest(Prompt().Messages, new ModelChatOptions { Tools = [weather], ToolMode = "none" }), Token);
+
+        var tools = rig.Runner.Turns[0].Json.GetProperty("tools").EnumerateArray().ToList();
+        tools.Should().ContainSingle().Which.GetProperty("description").GetString().Should().Be("Weather for a city");
+        rig.Runner.Turns[1].Json.GetProperty("tools").GetArrayLength().Should().Be(0);
     }
 
     [Fact]
@@ -217,6 +242,36 @@ public sealed class ClaudeCodeWireTests
     }
 
     [Fact]
+    public async Task A_second_reply_in_one_turn_is_a_failure_not_a_repeat()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
+        rig.Runner.Turn = (_, _) => [FakeClaudeRunner.Start(), FakeClaudeRunner.Event(new { type = "content_block_delta", index = 0, delta = new { type = "text_delta", text = "Hel" } }), .. FakeClaudeRunner.Reply("Hello.")];
+
+        await FluentActions.Awaiting(() => rig.Subject.CreateChatClient().GetResponse(Prompt(), Token))
+            .Should().ThrowAsync<ModelProviderException>();
+    }
+
+    [Theory]
+    [InlineData("refusal", "content_filter")]
+    [InlineData("model_context_window_exceeded", "length")]
+    [InlineData("max_tokens", "length")]
+    [InlineData("end_turn", "stop")]
+    public async Task Why_the_reply_ended_is_said_in_the_words_every_model_client_uses(string stopReason, string expected)
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
+        rig.Runner.Turn = (_, _) =>
+        [
+            FakeClaudeRunner.Start(),
+            FakeClaudeRunner.Event(new { type = "message_delta", delta = new { stop_reason = stopReason }, usage = new { output_tokens = 1 } }),
+            FakeClaudeRunner.Event(new { type = "message_stop" }),
+        ];
+
+        var response = await rig.Subject.CreateChatClient().GetResponse(Prompt(), Token);
+
+        response.FinishReason.Should().Be(expected);
+    }
+
+    [Fact]
     public async Task A_busy_runner_is_a_short_wait()
     {
         var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
@@ -273,6 +328,47 @@ public sealed class ClaudeCodeWireTests
         rig.Runner.Turns.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("claude-runner:8080")]
+    [InlineData("ftp://claude-runner:8080")]
+    [InlineData("/claude-runner")]
+    public async Task An_address_that_is_not_an_absolute_http_address_is_no_runner(string address)
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
+        rig.Options.CurrentValue = new ClaudeRunnerOptions { Address = new Uri(address, UriKind.RelativeOrAbsolute), Secret = rig.Runner.Secret };
+
+        var failure = (await FluentActions.Awaiting(() => rig.Subject.CreateChatClient().GetResponse(Prompt(), Token))
+            .Should().ThrowAsync<ModelProviderException>()).Which;
+
+        failure.Message.Should().Contain(ClaudeRunnerOptions.AddressSetting);
+        rig.Runner.Turns.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_runners_client_logs_no_request_because_each_address_names_a_profile()
+    {
+        var runner = new FakeClaudeRunner(TestKeys.Generate());
+        var profile = runner.SignedInProfile();
+        var logs = new ListLogs();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        services.AddClaudePlan();
+        services.AddHttpClient(ClaudeCodeProvider.RunnerClientName).ConfigurePrimaryHttpMessageHandler(() => runner);
+        services.AddSingleton<IOptionsMonitor<ClaudeRunnerOptions>>(new SettableOptions<ClaudeRunnerOptions>(runner.Options()));
+        services.AddSingleton(TimeProvider.System);
+        await using var provider = services.BuildServiceProvider();
+        var claude = provider.GetRequiredService<ClaudeCodeProvider>();
+        var connection = new ModelEndpoint(ClaudeCodeSignIn.ConnectionKind, AnthropicProvider.BaseAddress)
+        {
+            SignInDetails = new Dictionary<string, string>(StringComparer.Ordinal) { [ClaudeCodeSignIn.ProfileDetail] = profile },
+        };
+
+        await claude.CreateChatClient(connection, profile, "sonnet", new ModelSettings()).GetResponse(Prompt(), Token);
+
+        runner.Turns.Should().ContainSingle();
+        logs.Text().Should().NotContain(profile);
+    }
+
     [Fact]
     public async Task A_runner_that_refuses_the_secret_is_not_a_rejected_sign_in()
     {
@@ -304,7 +400,7 @@ public sealed class ClaudeCodeWireTests
     public async Task Testing_a_profile_that_is_no_longer_signed_in_is_a_rejected_key()
     {
         var rig = ClaudeCodeRig.Start(ConformanceScenarios.TestConnection);
-        var signIn = new ClaudeCodeSignIn(new FixtureHttpClientFactory(rig.Runner), rig.Options);
+        var signIn = new ClaudeCodeSignIn(new FixtureHttpClientFactory(rig.Runner), rig.Options, NullLogger<ClaudeCodeSignIn>.Instance);
         var attempt = new ModelSignInAttempt(Guid.NewGuid(), "s", "v", "n", null);
         var step = await signIn.Begin(attempt, Token);
         var profile = step.Kept[ClaudeCodeSignIn.ProfileDetail];
@@ -318,11 +414,124 @@ public sealed class ClaudeCodeWireTests
 
     #endregion
 
+    #region Signing In
+
+    [Theory]
+    [InlineData("installing", "being installed")]
+    [InlineData("install_failed", "could not be installed")]
+    [InlineData("busy", "Too many")]
+    public async Task A_runner_that_cannot_start_a_sign_in_now_says_why_in_plain_words(string state, string said)
+    {
+        var (runner, signIn) = SignInRig();
+        runner.SignInState = state;
+
+        var refused = (await FluentActions.Awaiting(() => signIn.Begin(new ModelSignInAttempt(Guid.NewGuid(), "s", "v", "n", null), Token))
+            .Should().ThrowAsync<ModelSignInRefusedException>()).Which;
+
+        refused.Message.Should().Contain(said);
+    }
+
+    [Fact]
+    public async Task A_code_the_runner_refused_ends_the_attempt_so_the_person_starts_again()
+    {
+        var (_, signIn) = SignInRig();
+        var attempt = new ModelSignInAttempt(Guid.NewGuid(), "s", "v", "n", null);
+        var step = await signIn.Begin(attempt, Token);
+
+        var refused = (await FluentActions.Awaiting(() => signIn.Finish(attempt with { Begun = step.Kept }, new ModelSignInReturn(FakeClaudeRunner.RefusedCode), Token))
+            .Should().ThrowAsync<ModelSignInRefusedException>()).Which;
+
+        refused.EndsAttempt.Should().BeTrue();
+        refused.Message.Should().Contain("Start the sign-in again");
+    }
+
+    [Fact]
+    public async Task Starting_again_removes_the_profile_of_the_same_persons_waiting_sign_in()
+    {
+        var (runner, signIn) = SignInRig();
+        var first = await signIn.Begin(new ModelSignInAttempt(Guid.NewGuid(), "s", "v", "n", null), Token);
+
+        await signIn.Begin(new ModelSignInAttempt(Guid.NewGuid(), "s", "v", "n", null) { Replaced = first.Kept }, Token);
+
+        runner.Received.Should().Contain(new ClientSignInRequest(ClientSignInActions.Remove, first.Kept[ClaudeCodeSignIn.ProfileDetail], null));
+    }
+
+    [Fact]
+    public async Task A_sign_in_finishes_even_when_the_earlier_profile_cannot_be_removed_now()
+    {
+        var (runner, signIn) = SignInRig();
+        var earlier = runner.SignedInProfile();
+        var attempt = new ModelSignInAttempt(Guid.NewGuid(), "s", "v", "n", null)
+        {
+            Earlier = new Dictionary<string, string>(StringComparer.Ordinal) { [ClaudeCodeSignIn.ProfileDetail] = earlier },
+        };
+        var step = await signIn.Begin(attempt, Token);
+        runner.RemovalFails = true;
+
+        var tokens = await signIn.Finish(attempt with { Begun = step.Kept }, new ModelSignInReturn(FakeClaudeRunner.AcceptedCode), Token);
+
+        tokens!.AccessToken.Should().Be(step.Kept[ClaudeCodeSignIn.ProfileDetail]);
+        runner.Received.Should().Contain(request => request.Action == ClientSignInActions.Remove && request.Profile == earlier);
+    }
+
+    #endregion
+
     #region Private Methods
+
+    private static (FakeClaudeRunner Runner, ClaudeCodeSignIn SignIn) SignInRig()
+    {
+        var runner = new FakeClaudeRunner(TestKeys.Generate());
+        return (runner, new ClaudeCodeSignIn(new FixtureHttpClientFactory(runner), new SettableOptions<ClaudeRunnerOptions>(runner.Options()), NullLogger<ClaudeCodeSignIn>.Instance));
+    }
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     private static ModelChatRequest Prompt() => new([new ModelChatMessage("user", [new ModelText("Say hello.")])], new ModelChatOptions());
+
+    #endregion
+
+    #region Nested Types
+
+    /// <summary>Keeps every log line at every level.</summary>
+    private sealed class ListLogs : ILoggerProvider
+    {
+        #region Private Fields
+
+        private readonly ConcurrentQueue<string> lines = [];
+
+        #endregion
+
+        #region Public Methods
+
+        public string Text() => string.Join('\n', lines);
+
+        #endregion
+
+        #region Interface Implementations
+
+        public ILogger CreateLogger(string categoryName) => new Writer(lines);
+
+        public void Dispose()
+        {
+        }
+
+        #endregion
+
+        #region Nested Types
+
+        private sealed class Writer(ConcurrentQueue<string> lines) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                lines.Enqueue($"{formatter(state, exception)} {exception}");
+        }
+
+        #endregion
+    }
 
     #endregion
 }

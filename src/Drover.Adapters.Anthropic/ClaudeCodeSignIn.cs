@@ -8,7 +8,7 @@ namespace Drover.Adapters.Anthropic;
 /// Signing out signs the tool out and removes the profile. A token set from before the runner (one without a profile)
 /// is over: renewing it ends it, so the person is asked to sign in again (docs/adr/0040).
 /// </summary>
-public sealed class ClaudeCodeSignIn(IHttpClientFactory httpClients, IOptionsMonitor<ClaudeRunnerOptions> options) : IModelSignIn
+public sealed class ClaudeCodeSignIn(IHttpClientFactory httpClients, IOptionsMonitor<ClaudeRunnerOptions> options, ILogger<ClaudeCodeSignIn> logger) : IModelSignIn
 {
     #region Private Fields
 
@@ -25,6 +25,10 @@ public sealed class ClaudeCodeSignIn(IHttpClientFactory httpClients, IOptionsMon
     private const string StartAgain = "Claude did not accept that code. Start the sign-in again to get a new one.";
 
     private const string Busy = "Too many Claude sign-ins are waiting on this server. Try again in a few minutes.";
+
+    private const string Installing = "Claude Code is being installed on this server for its first Claude sign-in. Try again in a minute or two.";
+
+    private const string InstallFailed = "Claude Code could not be installed on this server. The Claude runner's log says why. Try again in a minute.";
 
     #endregion
 
@@ -66,14 +70,26 @@ public sealed class ClaudeCodeSignIn(IHttpClientFactory httpClients, IOptionsMon
             throw new ModelSignInRefusedException(ClaudeRunner.Missing);
         }
 
+        // The same person's sign-in that was still waiting is over: its profile in the runner goes with it.
+        if (attempt.Replaced.TryGetValue(ProfileDetail, out var replaced) && ClaudeRunner.IsProfile(replaced))
+        {
+            await RemoveIfYouCan(runner, replaced, cancellation);
+        }
+
         using var response = await Ask(() => runner.Send(HttpMethod.Post, "/v1/sign-ins", null, false, cancellation));
+        var answer = await ClaudeRunner.ReadObject(response, cancellation);
 
         if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
         {
-            throw new ModelSignInRefusedException(Busy);
+            throw new ModelSignInRefusedException(Text(answer?["state"]) switch
+            {
+                "installing" => Installing,
+                "install_failed" => InstallFailed,
+                _ => Busy,
+            });
         }
 
-        var answer = response.IsSuccessStatusCode ? await ClaudeRunner.ReadObject(response, cancellation) : null;
+        answer = response.IsSuccessStatusCode ? answer : null;
         var profile = Text(answer?["profile"]);
         var address = Text(answer?["address"]);
 
@@ -115,14 +131,16 @@ public sealed class ClaudeCodeSignIn(IHttpClientFactory httpClients, IOptionsMon
             case HttpStatusCode.BadRequest:
                 throw new ModelSignInRefusedException(PasteAgain);
             case HttpStatusCode.UnprocessableEntity or HttpStatusCode.NotFound:
-                throw new ModelSignInRefusedException(StartAgain);
+                // The runner ended its side: the code was refused or the sign-in ran out. Another paste could only fail.
+                throw new ModelSignInRefusedException(StartAgain) { EndsAttempt = true };
             default:
                 throw new ModelSignInRefusedException(ClaudeRunner.NotReached);
         }
 
+        // The person is signed in now. Removing the profile of their earlier sign-in is a courtesy that may fail.
         if (attempt.Earlier.TryGetValue(ProfileDetail, out var earlier) && ClaudeRunner.IsProfile(earlier) && earlier != profile)
         {
-            await Remove(runner, earlier, cancellation);
+            await RemoveIfYouCan(runner, earlier, cancellation);
         }
 
         return new ModelTokens
@@ -164,6 +182,20 @@ public sealed class ClaudeCodeSignIn(IHttpClientFactory httpClients, IOptionsMon
         if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
         {
             throw new ModelProviderException(ModelFailure.Unreachable, "The Claude runner could not remove the sign-in. Try signing out again.");
+        }
+    }
+
+    /// <summary>Removes a profile when the runner can be asked; one it cannot remove now stays in the runner.</summary>
+    private async Task RemoveIfYouCan(ClaudeRunner runner, string profile, CancellationToken cancellation)
+    {
+        try
+        {
+            await Remove(runner, profile, cancellation);
+        }
+        catch (ModelProviderException unreached)
+        {
+            // Only the kind of failure: no profile id is logged.
+            logger.LogInformation("A profile in the Claude runner could not be removed now: {Failure}", unreached.Failure);
         }
     }
 

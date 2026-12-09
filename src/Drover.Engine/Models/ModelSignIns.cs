@@ -126,16 +126,20 @@ public sealed class ModelSignIns(
         var tenant = scopes.For(spaceId, userId);
         var (policy, left) = await tenant.Transact(services => ReadBeginning(services, spaceId, userId, kind, cancellationToken), cancellationToken);
 
-        var attempt = new ModelSignInAttempt(attemptId, Random(), Random(), Random(), redirectUri) { Earlier = left };
+        IReadOnlyDictionary<string, string> replaced = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        // One sign-in per person and kind in a space: starting another ends the first.
+        // One sign-in per person and kind in a space: starting another ends the first. What the provider kept for one
+        // still waiting goes to the new attempt, so the provider can end its side of it too.
         foreach (var (id, earlier) in attempts)
         {
-            if (earlier.SpaceId == spaceId && earlier.UserId == userId && earlier.Kind == kind)
+            if (earlier.SpaceId == spaceId && earlier.UserId == userId && earlier.Kind == kind && attempts.TryRemove(id, out _)
+                && StateOf(earlier) is ModelSignInState.Waiting)
             {
-                attempts.TryRemove(id, out _);
+                replaced = earlier.Attempt.Begun;
             }
         }
+
+        var attempt = new ModelSignInAttempt(attemptId, Random(), Random(), Random(), redirectUri) { Earlier = left, Replaced = replaced };
 
         var started = await Ask(signIn, attempt, policy, cancellationToken);
 
@@ -355,7 +359,7 @@ public sealed class ModelSignIns(
             pending.StopFinishing();
             return null;
         }
-        catch (ModelSignInRefusedException refused) when (pending.Wait is ModelSignInWait.Paste && refused.Kept.Count == 0 && pending.TryAnotherPaste())
+        catch (ModelSignInRefusedException refused) when (pending.Wait is ModelSignInWait.Paste && refused.Kept.Count == 0 && !refused.EndsAttempt && pending.TryAnotherPaste())
         {
             // A pasted code that did not work can be pasted again from the same page, a few times, while the attempt lasts.
             logger.LogInformation("Model sign-in {AttemptId} to {Kind} was given a code that did not work", pending.Attempt.Id, pending.Kind);

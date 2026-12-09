@@ -19,6 +19,8 @@ public sealed class ClaudeCli(IOptions<RunnerOptions> options, Profiles profiles
             ["HOME"] = profileFolder,
             ["CLAUDE_CONFIG_DIR"] = profileFolder,
             ["TMPDIR"] = workFolder,
+            ["XDG_CACHE_HOME"] = workFolder,
+            ["XDG_STATE_HOME"] = workFolder,
             ["LANG"] = "C.UTF-8",
             ["TERM"] = "dumb",
             ["BROWSER"] = "/usr/bin/false",
@@ -67,8 +69,54 @@ public sealed class ClaudeCli(IOptions<RunnerOptions> options, Profiles profiles
             start.Environment[name] = value;
         }
 
-        var process = Process.Start(start) ?? throw new InvalidOperationException("The command line tool did not start.");
-        return new ClaudeProcess(process, logger);
+        return new ClaudeProcess(Launch(start), logger);
+    }
+
+    /// <summary>
+    /// Runs the installer script to its end and says whether the tool is installed after it. The script runs the
+    /// provider's official installer with the tool's volume as its home, the same fixed path, the version the runner
+    /// was given, and the proxy and certificate variables; nothing else of the runner's environment. Its output is
+    /// read and dropped.
+    /// </summary>
+    public async Task<bool> Install(CancellationToken cancellation)
+    {
+        var settings = options.Value;
+        var start = new ProcessStartInfo(settings.InstallerPath)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = settings.InstallHome,
+        };
+        start.Environment.Clear();
+
+        foreach (var (name, value) in EnvironmentFor(settings.InstallHome, settings.InstallHome, Environment.GetEnvironmentVariable))
+        {
+            start.Environment[name] = value;
+        }
+
+        start.Environment.Remove("CLAUDE_CONFIG_DIR");
+
+        if (Environment.GetEnvironmentVariable(RunnerOptions.VersionVariable) is { Length: > 0 } version)
+        {
+            start.Environment[RunnerOptions.VersionVariable] = version;
+        }
+
+        Directory.CreateDirectory(settings.InstallHome);
+        await using var process = new ClaudeProcess(Launch(start), logger);
+        process.Input.Close();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        limit.CancelAfter(settings.InstallTimeout);
+        var lines = new BoundedLines(process.Output, 64 * 1024, 4 * 1024 * 1024);
+
+        while (await lines.Next(limit.Token) is not null)
+        {
+        }
+
+        var exit = await process.WaitForExit(limit.Token);
+        logger.LogInformation("The installer ended with exit code {ExitCode}", exit);
+        return exit == 0 && IsInstalled();
     }
 
     /// <summary>Runs a short command for a profile to its end and returns its exit code and the start of its output.</summary>
@@ -92,7 +140,28 @@ public sealed class ClaudeCli(IOptions<RunnerOptions> options, Profiles profiles
     }
 
     #endregion
+
+    #region Private Methods
+
+    /// <summary>Starts a process, or throws <see cref="ToolNotStartedException"/> when it cannot be started at all.</summary>
+    private static Process Launch(ProcessStartInfo start)
+    {
+        try
+        {
+            return Process.Start(start) ?? throw new ToolNotStartedException();
+        }
+        catch (Win32Exception)
+        {
+            throw new ToolNotStartedException();
+        }
+    }
+
+    #endregion
 }
+
+
+/// <summary>The command line tool or its installer could not be started: missing, or not a program the runner may run.</summary>
+public sealed class ToolNotStartedException() : Exception("The command line tool could not be started.");
 
 
 /// <summary>

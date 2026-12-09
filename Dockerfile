@@ -83,8 +83,9 @@ COPY tools tools
 COPY src/Drover.ClaudeRunner src/Drover.ClaudeRunner
 RUN dotnet publish src/Drover.ClaudeRunner/Drover.ClaudeRunner.csproj -c Release -o /app/publish
 
-# The provider's command line tool is not in this image. The entrypoint installs it with the provider's own installer
-# into the drover-claude-cli volume on the first start, so the image holds only the runner (docs/self-hosting.md).
+# The provider's command line tool is not in this image. The runner installs it with the provider's own installer into
+# the drover-claude-cli volume at the first Claude sign-in, so the image holds only the runner and a server where
+# nobody signs in with a Claude plan never fetches the tool (docs/self-hosting.md).
 FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ca396ece3f2a2e62c7a03f1d7d710b8bc7e8c9dea5597d091178d9f5bfca13f0 AS claude-runner
 WORKDIR /app
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -97,12 +98,12 @@ RUN apt-get update \
     && chown -R "$APP_UID" /opt/claude /var/lib/claude-runner \
     && chmod 0700 /var/lib/claude-runner/profiles
 COPY --from=runner-build /app/publish .
-COPY --chmod=0755 src/Drover.ClaudeRunner/claude-runner.sh /usr/local/bin/claude-runner
+COPY --chmod=0755 src/Drover.ClaudeRunner/install-claude.sh /usr/local/bin/install-claude
 ENV HOME=/opt/claude \
     CLAUDE_CODE_VERSION=stable
 USER $APP_UID
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/claude-runner"]
+ENTRYPOINT ["dotnet", "/app/Drover.ClaudeRunner.dll"]
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ca396ece3f2a2e62c7a03f1d7d710b8bc7e8c9dea5597d091178d9f5bfca13f0 AS runtime
 WORKDIR /app

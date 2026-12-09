@@ -5,7 +5,10 @@ if (args is [StubToolServer.Command, var toolsFile])
 }
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+// The framework's request logs print each path, and a path names a profile: only its warnings are kept.
+builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<Installer>();
 builder.Services.Configure<RunnerOptions>(builder.Configuration.GetSection(RunnerOptions.Section));
 builder.Services.AddSingleton<Profiles>();
 builder.Services.AddSingleton<ClaudeCli>();

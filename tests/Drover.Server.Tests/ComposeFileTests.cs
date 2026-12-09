@@ -112,7 +112,7 @@ public sealed class ComposeFileTests
     {
         var required = main.ServiceNames.Where(name => ComposeFile.List(main.Service(name), "profiles").Count == 0);
 
-        required.Should().BeEquivalentTo(["init", "db", "database-init", "drover", "sandbox-image", DockerProxy]);
+        required.Should().BeEquivalentTo(["init", "db", "database-init", "drover", "sandbox-image", DockerProxy, "claude-runner"]);
     }
 
     [Fact]

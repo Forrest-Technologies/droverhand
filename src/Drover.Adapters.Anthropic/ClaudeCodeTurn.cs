@@ -2,11 +2,13 @@ namespace Drover.Adapters.Anthropic;
 
 /// <summary>
 /// One call, as the runner takes it: the model, the bot's instructions, the tools the model may ask for, and one user
-/// message. The tool takes the person's side of a conversation only, so a conversation longer than one message is sent
-/// as a transcript: a JSON document of the earlier turns (what was written, answered, called and returned), every
-/// value of it escaped, so no text inside it can close a turn or open a new one, with its pictures attached after it.
-/// This keeps every word, but the model reads the earlier turns as quoted text rather than as its own turns, and
-/// nothing of the conversation can be cached between calls.
+/// message. The tool takes the person's side of a conversation only, so the conversation is always sent as a
+/// transcript: a short preamble, then a JSON document of the turns (what was written, answered, called and returned),
+/// every value of it escaped, so no text inside it can close a turn or open a new one, with its pictures attached after
+/// it. A conversation of one message is sent the same way, so a message that starts with a slash reaches the model as
+/// text and is never read by the tool as one of its own commands. This keeps every word, but the model reads the
+/// earlier turns as quoted text rather than as its own turns, and nothing of the conversation can be cached between
+/// calls.
 /// </summary>
 internal sealed partial class ClaudeCodeTurn
 {
@@ -51,7 +53,10 @@ internal sealed partial class ClaudeCodeTurn
             throw ModelProviderException.FromRefusal("A Claude plan connection cannot be made to call a tool. It is offered the tools and chooses.");
         }
 
-        var tools = options.Tools ?? [];
+        // The first tool of each name: the tool server lists a name once. A bot that asks for no tools is offered none.
+        List<ModelTool> tools = string.Equals(options.ToolMode, "none", StringComparison.OrdinalIgnoreCase)
+            ? []
+            : [.. (options.Tools ?? []).DistinctBy(tool => tool.Name, StringComparer.Ordinal)];
         var names = WireNames([.. tools.Select(tool => tool.Name)]);
         var turn = new ClaudeCodeTurn([]);
 
@@ -67,7 +72,7 @@ internal sealed partial class ClaudeCodeTurn
         turn.Body["model"] = options.ModelId ?? modelId;
         turn.Body["system"] = system;
         turn.Body["tools"] = new JsonArray([.. tools.Select(tool => Tool(tool, names[tool.Name]))]);
-        turn.Body["content"] = conversation is [{ Role: "user" } only] ? Native(only.Contents) : Transcript(conversation, names);
+        turn.Body["content"] = Transcript(conversation, names);
         return turn;
     }
 
@@ -119,32 +124,7 @@ internal sealed partial class ClaudeCodeTurn
             : new JsonObject { ["type"] = "object" },
     };
 
-    /// <summary>A conversation of one message from the person, sent as itself.</summary>
-    private static JsonArray Native(IReadOnlyList<ModelContent> contents)
-    {
-        var blocks = new JsonArray();
-
-        foreach (var content in contents)
-        {
-            if (content is ModelText { Text: { Length: > 0 } text })
-            {
-                blocks.Add(new JsonObject { ["type"] = "text", ["text"] = text });
-            }
-            else if (Picture(content) is { } picture)
-            {
-                blocks.Add(picture);
-            }
-        }
-
-        if (blocks.Count == 0)
-        {
-            blocks.Add(new JsonObject { ["type"] = "text", ["text"] = "(The message is empty.)" });
-        }
-
-        return blocks;
-    }
-
-    /// <summary>A longer conversation, as a preamble, the escaped transcript, and the pictures it refers to.</summary>
+    /// <summary>The conversation, as a preamble, the escaped transcript, and the pictures it refers to.</summary>
     private static JsonArray Transcript(IReadOnlyList<ModelChatMessage> conversation, Dictionary<string, string> names)
     {
         var pictures = new List<JsonObject>();

@@ -120,6 +120,94 @@ public sealed class RunnerTests
         (await client.PostAsync("/v1/sign-ins", null, Token)).StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
     }
 
+    [Fact]
+    public async Task Sign_ins_started_at_once_take_no_more_places_than_there_are_and_an_ended_one_gives_its_place_back()
+    {
+        await using var rig = new RunnerRig(settings => settings["ClaudeRunner:MostSignIns"] = "2");
+        var client = rig.Client();
+
+        var started = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => client.PostAsync("/v1/sign-ins", null, Token)));
+
+        started.Count(response => response.StatusCode == HttpStatusCode.OK).Should().Be(2);
+        started.Count(response => response.StatusCode == HttpStatusCode.ServiceUnavailable).Should().Be(4);
+        var profile = (await started.First(response => response.IsSuccessStatusCode).Content.ReadFromJsonAsync<JsonObject>(Token))!["profile"]!.GetValue<string>();
+        (await client.DeleteAsync($"/v1/profiles/{profile}", Token)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await client.PostAsync("/v1/sign-ins", null, Token)).StatusCode.Should().Be(HttpStatusCode.OK, "the removed sign-in gave its place back");
+    }
+
+    [Fact]
+    public async Task A_tool_that_cannot_start_ends_the_sign_in_and_leaves_no_folder_behind()
+    {
+        await using var rig = new RunnerRig();
+        File.SetUnixFileMode(rig.StandIn, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var client = rig.Client();
+
+        var started = await client.PostAsync("/v1/sign-ins", null, Token);
+
+        started.StatusCode.Should().Be(HttpStatusCode.BadGateway);
+        Directory.EnumerateFileSystemEntries(rig.ProfilesPath).Should().BeEmpty();
+        Directory.EnumerateFileSystemEntries(rig.Settings["ClaudeRunner:WorkPath"]!).Should().BeEmpty();
+        (await client.PostAsync("/v1/sign-ins", null, Token)).StatusCode.Should().Be(HttpStatusCode.BadGateway, "the failed start gave its place back");
+    }
+
+    #endregion
+
+    #region Installing
+
+    [Fact]
+    public async Task The_first_sign_in_installs_the_tool_and_says_so_until_it_is_ready()
+    {
+        var installed = string.Empty;
+        await using var rig = new RunnerRig(settings => installed = settings["ClaudeRunner:CliPath"] = Path.Join(Path.GetDirectoryName(settings["ClaudeRunner:ProfilesPath"]), "home", ".local", "bin", "claude"));
+        RunnerRig.WriteScript(rig.Settings["ClaudeRunner:InstallerPath"]!, $"env > '{rig.Log}/install-env'\nsleep 1\nmkdir -p \"$HOME/.local/bin\"\ncp '{rig.StandIn}' \"$HOME/.local/bin/claude\"");
+        var client = rig.Client();
+
+        var first = await client.PostAsync("/v1/sign-ins", null, Token);
+
+        first.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await first.Content.ReadFromJsonAsync<JsonObject>(Token))!["state"]!.GetValue<string>().Should().Be("installing");
+        File.Exists(installed).Should().BeFalse("nothing is installed before a sign-in asks");
+
+        while (!(await client.GetFromJsonAsync<JsonObject>("/health", Token))!["installed"]!.GetValue<bool>())
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Token);
+        }
+
+        await rig.Begin(client);
+        var names = rig.Read("install-env").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split('=')[0]).ToHashSet();
+        names.Should().NotContain("CLAUDE_CONFIG_DIR");
+        rig.Read("install-env").Should().NotContain(rig.Secret);
+    }
+
+    [Fact]
+    public async Task A_failed_install_is_reported_and_the_next_sign_in_after_a_while_tries_again()
+    {
+        await using var rig = new RunnerRig(settings =>
+        {
+            settings["ClaudeRunner:CliPath"] = Path.Join(Path.GetDirectoryName(settings["ClaudeRunner:ProfilesPath"]), "missing");
+            settings["ClaudeRunner:InstallRetryAfter"] = "00:00:02";
+        });
+        RunnerRig.WriteScript(rig.Settings["ClaudeRunner:InstallerPath"]!, $"echo tried >> '{rig.Log}/installs'\nexit 1");
+        var client = rig.Client();
+
+        (await State(client)).Should().Be("installing");
+
+        while (await State(client) != "install_failed")
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Token);
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(2), Token);
+        (await State(client)).Should().Be("installing", "a later sign-in tries again");
+
+        while (rig.Read("installs").Split('\n', StringSplitOptions.RemoveEmptyEntries).Length < 2)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Token);
+        }
+
+        Directory.Exists(rig.ProfilesPath).Should().BeFalse("no sign-in started while the tool was missing");
+    }
+
     #endregion
 
     #region Profiles
@@ -206,6 +294,9 @@ public sealed class RunnerTests
         names.Should().NotContain("ANTHROPIC_API_KEY");
         rig.Read("env").Should().NotContain(rig.Secret);
         names.Should().Contain(["HOME", "CLAUDE_CONFIG_DIR", "BROWSER", "DISABLE_AUTOUPDATER"]);
+        var environment = rig.Read("env").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split('=', 2)).ToDictionary(pair => pair[0], pair => pair[1]);
+        environment["XDG_CACHE_HOME"].Should().Be(environment["TMPDIR"], "the tool's cache goes into the turn's own folder");
+        environment["XDG_STATE_HOME"].Should().Be(environment["TMPDIR"]);
     }
 
     [Fact]
@@ -258,6 +349,62 @@ public sealed class RunnerTests
         (await running).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task A_profiles_turn_beyond_its_places_waits_in_its_queue_and_runs_after()
+    {
+        await using var rig = new RunnerRig(settings => settings["ClaudeRunner:MostTurnsPerProfile"] = "1");
+        var client = rig.Client();
+        var profile = await rig.SignedIn(client);
+
+        var running = client.PostAsync($"/v1/profiles/{profile}/turns", Slow(), Token);
+        await Started(rig);
+        var queued = await client.PostAsync($"/v1/profiles/{profile}/turns", new StringContent(Turn, Encoding.UTF8, "application/json"), Token);
+
+        queued.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await queued.Content.ReadAsStringAsync(Token)).Should().Contain("message_stop");
+        File.Exists(Path.Join(rig.Log, "finished")).Should().BeTrue("the queued turn ran after the first");
+        (await running).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_profiles_turn_finds_its_queue_full_and_is_refused_at_once()
+    {
+        await using var rig = new RunnerRig(settings =>
+        {
+            settings["ClaudeRunner:MostTurnsPerProfile"] = "1";
+            settings["ClaudeRunner:MostQueuedPerProfile"] = "0";
+        });
+        var client = rig.Client();
+        var profile = await rig.SignedIn(client);
+
+        var running = client.PostAsync($"/v1/profiles/{profile}/turns", Slow(), Token);
+        await Started(rig);
+        var second = await client.PostAsync($"/v1/profiles/{profile}/turns", new StringContent(Turn, Encoding.UTF8, "application/json"), Token);
+
+        second.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        File.Exists(Path.Join(rig.Log, "finished")).Should().BeFalse("the refusal did not wait");
+        (await running).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Removing_a_profile_stops_its_running_turns_first()
+    {
+        await using var rig = new RunnerRig();
+        var client = rig.Client();
+        var profile = await rig.SignedIn(client);
+
+        var running = client.PostAsync($"/v1/profiles/{profile}/turns", Slow(), Token);
+        await Started(rig);
+        var removed = await client.DeleteAsync($"/v1/profiles/{profile}", Token);
+        await running;
+
+        removed.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await Task.Delay(TimeSpan.FromSeconds(4), Token);
+        File.Exists(Path.Join(rig.Log, "finished")).Should().BeFalse("the turn was stopped before the profile went");
+        File.Exists(Path.Join(rig.Log, "child-finished")).Should().BeFalse();
+        Directory.Exists(Path.Join(rig.ProfilesPath, profile)).Should().BeFalse();
+    }
+
     #endregion
 
     #region Private Methods
@@ -267,6 +414,13 @@ public sealed class RunnerTests
     /// <summary>A turn the stand-in spends a few seconds on, starting something of its own that outlives it.</summary>
     private static StringContent Slow() =>
         new(Turn.Replace("\"Hi\"", "\"SLEEP\"", StringComparison.Ordinal), Encoding.UTF8, "application/json");
+
+    /// <summary>Starts a sign-in and returns the state the runner names when it cannot.</summary>
+    private static async Task<string?> State(HttpClient client)
+    {
+        var started = await client.PostAsync("/v1/sign-ins", null, Token);
+        return (await started.Content.ReadFromJsonAsync<JsonObject>(Token))?["state"]?.GetValue<string>();
+    }
 
     /// <summary>Waits until the stand-in has read the turn's message.</summary>
     private static async Task Started(RunnerRig rig)

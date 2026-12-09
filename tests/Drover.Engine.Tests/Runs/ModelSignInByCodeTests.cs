@@ -129,6 +129,8 @@ public sealed class ModelSignInByCodeTests(PostgresServer postgres)
         signIn.Polls.Should().HaveCount(1, "the replaced attempt stopped polling");
         signIns.Read(world.SpaceId, world.UserId, first.AttemptId).Should().Be(ModelSignInOutcome.NotFound);
         signIns.Read(world.SpaceId, world.UserId, second.AttemptId).State.Should().Be(ModelSignInState.Waiting);
+        signIn.Replaced[0].Should().BeEmpty("the first attempt ended nothing");
+        signIn.Replaced[1].Should().ContainKey("device", "the second is told what the first kept, so the provider can end it");
     }
 
     [Fact]
@@ -181,6 +183,21 @@ public sealed class ModelSignInByCodeTests(PostgresServer postgres)
         last.State.Should().Be(ModelSignInState.Refused);
         var late = await signIns.Finish(world.SpaceId, world.UserId, begun.AttemptId, signIn.Approve(FakeModelSignIn.StateOf(begun.Address!)).Text, RunWorld.Token);
         late.State.Should().Be(ModelSignInState.Refused, "an ended attempt takes no more codes");
+    }
+
+    [Fact]
+    public async Task A_pasted_code_the_provider_ends_the_attempt_for_ends_it_with_the_adapters_sentence()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var (_, signIn, signIns) = Rig(world, ModelSignInWait.Paste);
+        signIn.RefusalSentence = "Start the sign-in again to get a new code.";
+        signIn.RefusalEnds = true;
+        var begun = await signIns.Begin(world.SpaceId, world.UserId, signIn.Kind, null, RunWorld.Token);
+
+        var refused = await signIns.Finish(world.SpaceId, world.UserId, begun.AttemptId, signIn.Approve(FakeModelSignIn.StateOf(begun.Address!)).Text, RunWorld.Token);
+
+        refused.State.Should().Be(ModelSignInState.Refused, "another paste could only fail");
+        refused.Problem.Should().Be("Start the sign-in again to get a new code.");
     }
 
     #endregion

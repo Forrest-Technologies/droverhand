@@ -30,7 +30,7 @@ public sealed class ClaudeCodeSignInConformanceTests : ModelSignInByClientConfor
     protected override ClientSignInRig Rig()
     {
         var runner = new FakeClaudeRunner(TestKeys.Generate());
-        var signIn = new ClaudeCodeSignIn(new FixtureHttpClientFactory(runner), new SettableOptions<ClaudeRunnerOptions>(runner.Options()));
+        var signIn = new ClaudeCodeSignIn(new FixtureHttpClientFactory(runner), new SettableOptions<ClaudeRunnerOptions>(runner.Options()), NullLogger<ClaudeCodeSignIn>.Instance);
         return new ClientSignInRig(signIn, () => runner.Received, FakeClaudeRunner.AcceptedCode, FakeClaudeRunner.RefusedCode);
     }
 

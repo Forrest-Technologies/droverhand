@@ -27,7 +27,13 @@ internal sealed partial class ClaudeRunner(IHttpClientFactory httpClients, Claud
 
     #region Properties
 
-    public bool IsConfigured => settings.Address is not null && settings.ReadSecret() is not null;
+    /// <summary>True when the runner has an absolute http or https address and a secret. Any other address is no address.</summary>
+    public bool IsConfigured => Address is not null && settings.ReadSecret() is not null;
+
+    private Uri? Address =>
+        settings.Address is { IsAbsoluteUri: true } address && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps)
+            ? address
+            : null;
 
     #endregion
 
@@ -42,7 +48,7 @@ internal sealed partial class ClaudeRunner(IHttpClientFactory httpClients, Claud
     /// </summary>
     public async Task<HttpResponseMessage> Send(HttpMethod method, string path, JsonObject? body, bool streamed, CancellationToken cancellation)
     {
-        if (settings.Address is not { } address || settings.ReadSecret() is not { } secret)
+        if (Address is not { } address || settings.ReadSecret() is not { } secret)
         {
             throw new ModelProviderException(ModelFailure.Unreachable, Missing);
         }

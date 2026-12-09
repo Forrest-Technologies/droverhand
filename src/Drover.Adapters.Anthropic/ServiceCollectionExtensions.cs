@@ -38,11 +38,13 @@ public static class ServiceCollectionExtensions
     /// Claude runner. Both read <see cref="ClaudeRunnerOptions"/>, bound by the caller to
     /// <see cref="ClaudeRunnerOptions.Section"/>, and follow a change of it without a restart. The runner's client has
     /// no retry, because a pasted code is spent once and a turn is not repeated, and a turn may stream for minutes. The
-    /// caller gives the client the handler for an address the operator set (the runner is on a private network).
+    /// caller gives the client the handler for an address the operator set (the runner is on a private network). The
+    /// client logs no request: each address names a person's profile in the runner.
     /// </summary>
     public static IServiceCollection AddClaudePlan(this IServiceCollection services)
     {
-        services.AddHttpClient(ClaudeRunner.HttpClientName, client => client.Timeout = TimeSpan.FromMinutes(12));
+        services.AddHttpClient(ClaudeRunner.HttpClientName, client => client.Timeout = TimeSpan.FromMinutes(12))
+            .RemoveAllLoggers();
 
         services.AddSingleton<ClaudeCodeProvider>();
         services.AddSingleton<IModelClientProvider>(provider => provider.GetRequiredService<ClaudeCodeProvider>());

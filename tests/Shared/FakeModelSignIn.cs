@@ -51,6 +51,8 @@ public sealed class FakeModelSignIn(
 
     private readonly ConcurrentQueue<IReadOnlyDictionary<string, string>> earliers = new();
 
+    private readonly ConcurrentQueue<IReadOnlyDictionary<string, string>> replaced = new();
+
     private readonly ConcurrentQueue<DateTimeOffset> polls = new();
 
     /// <summary>The code the person enters on <see cref="DevicePage"/>.</summary>
@@ -100,11 +102,17 @@ public sealed class FakeModelSignIn(
     /// <summary>What each attempt was handed of the person's earlier sign-in, in the order the attempts began.</summary>
     public IReadOnlyList<IReadOnlyDictionary<string, string>> Earliers => [.. earliers];
 
+    /// <summary>What each attempt was told of the waiting attempt it ended, in the order they began.</summary>
+    public IReadOnlyList<IReadOnlyDictionary<string, string>> Replaced => [.. replaced];
+
     /// <summary>When set, an approval is refused with this sentence, as a provider that signed the person in but allowed too little.</summary>
     public string? RefusalSentence { get; set; }
 
     /// <summary>When true, a refusal with <see cref="RefusalSentence"/> keeps what the provider registered, as a sign-in that did not allow plan use.</summary>
     public bool RefusalKeeps { get; set; }
+
+    /// <summary>When true, a refusal with <see cref="RefusalSentence"/> ends the attempt, as a provider whose side of it is over.</summary>
+    public bool RefusalEnds { get; set; }
 
     /// <summary>How a device that cannot listen signs in: by a code the server polls for, by a pasted code, or (null) not at all.</summary>
     public ModelSignInWait? CodeWait { get; set; }
@@ -173,6 +181,7 @@ public sealed class FakeModelSignIn(
     {
         Begins++;
         earliers.Enqueue(attempt.Earlier);
+        replaced.Enqueue(attempt.Replaced);
         var challenge = System.Buffers.Text.Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(attempt.Verifier)));
         challengesByState[attempt.State] = challenge;
         var address = new UriBuilder(AuthorizeAddress)
@@ -212,6 +221,7 @@ public sealed class FakeModelSignIn(
             throw new ModelSignInRefusedException(sentence)
             {
                 Kept = RefusalKeeps ? new Dictionary<string, string> { ["client"] = $"fake-client-{Guid.NewGuid():N}" } : [],
+                EndsAttempt = RefusalEnds,
             };
         }
 

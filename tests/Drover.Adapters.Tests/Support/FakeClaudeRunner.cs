@@ -35,6 +35,12 @@ public sealed class FakeClaudeRunner(string secret, Func<JsonObject, int, IReadO
     /// <summary>The status a turn answers with instead of its lines, when set.</summary>
     public HttpStatusCode? TurnStatus { get; set; }
 
+    /// <summary>When set, starting a sign-in answers 503 with this state (installing, install_failed or busy).</summary>
+    public string? SignInState { get; set; }
+
+    /// <summary>When true, removing a profile fails as a runner that cannot be reached right now.</summary>
+    public bool RemovalFails { get; set; }
+
     public IReadOnlyList<ClientSignInRequest> Received => [.. received];
 
     /// <summary>Every turn asked for, as the runner received it.</summary>
@@ -143,6 +149,11 @@ public sealed class FakeClaudeRunner(string secret, Func<JsonObject, int, IReadO
 
     private HttpResponseMessage Begin()
     {
+        if (SignInState is { } state)
+        {
+            return Json(new { error = "Not now.", state }, HttpStatusCode.ServiceUnavailable);
+        }
+
         var profile = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         received.Enqueue(new ClientSignInRequest(ClientSignInActions.Start, profile, null));
         pending[profile] = true;
@@ -172,6 +183,12 @@ public sealed class FakeClaudeRunner(string secret, Func<JsonObject, int, IReadO
     private HttpResponseMessage Remove(string profile)
     {
         received.Enqueue(new ClientSignInRequest(ClientSignInActions.Remove, profile, null));
+
+        if (RemovalFails)
+        {
+            return new HttpResponseMessage(HttpStatusCode.BadGateway);
+        }
+
         return profiles.TryRemove(profile, out _) ? new HttpResponseMessage(HttpStatusCode.NoContent) : new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 

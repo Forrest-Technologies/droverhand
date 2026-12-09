@@ -19,6 +19,8 @@ internal sealed class ClaudeCodeStream(ClaudeCodeTurn turn, string modelId, Time
 
     private readonly Dictionary<long, Block> blocks = [];
 
+    private bool begun;
+
     private string? messageId;
 
     private string? model;
@@ -82,8 +84,15 @@ internal sealed class ClaudeCodeStream(ClaudeCodeTurn turn, string modelId, Time
         switch (Text(streamed["type"]))
         {
             case "message_start" when streamed["message"] is JsonObject started:
-                messageId ??= Text(started["id"]);
-                model ??= Text(started["model"]);
+                if (begun)
+                {
+                    // One turn is one reply. A second would repeat what was already streamed.
+                    throw new ModelProviderException(ModelFailure.Unreachable, "The Claude runner sent a second reply in one turn. Try again.");
+                }
+
+                begun = true;
+                messageId = Text(started["id"]);
+                model = Text(started["model"]);
                 Count(started["usage"] as JsonObject);
                 return [];
             case "content_block_start" when streamed["content_block"] is JsonObject block:
@@ -258,10 +267,12 @@ internal sealed class ClaudeCodeStream(ClaudeCodeTurn turn, string modelId, Time
         }
     }
 
+    /// <summary>Why the reply ended, in the words every model client uses.</summary>
     private string Reason() => stopReason switch
     {
         "tool_use" => "tool_calls",
-        "max_tokens" => "length",
+        "max_tokens" or "model_context_window_exceeded" => "length",
+        "refusal" => "content_filter",
         _ => "stop",
     };
 

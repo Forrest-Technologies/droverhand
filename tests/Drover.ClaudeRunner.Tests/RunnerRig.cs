@@ -70,6 +70,7 @@ public sealed class RunnerRig : IAsyncDisposable
         Log = Path.Join(Root, "log");
         Directory.CreateDirectory(Log);
         var cli = Path.Join(Root, "claude");
+        StandIn = cli;
         File.WriteAllText(cli, Script.Replace("{log}", Log, StringComparison.Ordinal).Replace("{code}", GoodCode, StringComparison.Ordinal));
         File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
@@ -80,6 +81,8 @@ public sealed class RunnerRig : IAsyncDisposable
             ["ClaudeRunner:WorkPath"] = Path.Join(Root, "work"),
             ["ClaudeRunner:Secret"] = Secret,
             ["ClaudeRunner:CommandTimeout"] = "00:00:10",
+            ["ClaudeRunner:InstallerPath"] = Path.Join(Root, "install"),
+            ["ClaudeRunner:InstallHome"] = Path.Join(Root, "home"),
         };
         adjust?.Invoke(Settings);
 
@@ -99,6 +102,9 @@ public sealed class RunnerRig : IAsyncDisposable
     public string Secret { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
 
     public string Root { get; }
+
+    /// <summary>The stand-in for the tool.</summary>
+    public string StandIn { get; }
 
     /// <summary>Where the stand-in records its calls, its environment, the message it read and its turn's folder.</summary>
     public string Log { get; }
@@ -142,6 +148,13 @@ public sealed class RunnerRig : IAsyncDisposable
     }
 
     public string Read(string name) => File.ReadAllText(Path.Join(Log, name));
+
+    /// <summary>Writes a shell script the runner may run, such as a stand-in for the installer.</summary>
+    public static void WriteScript(string path, string body)
+    {
+        File.WriteAllText(path, $"#!/bin/bash\n{body}\n");
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
 
     #endregion
 

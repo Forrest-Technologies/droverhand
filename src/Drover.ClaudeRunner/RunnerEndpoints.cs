@@ -37,7 +37,7 @@ public static class RunnerEndpoints
 
     public static void MapRunnerEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/health", (ClaudeCli cli) => Results.Ok(new { installed = cli.IsInstalled() }));
+        app.MapGet("/health", (ClaudeCli cli, Installer installer) => Results.Ok(new { installed = cli.IsInstalled(), installing = installer.IsInstalling }));
         app.MapPost("/v1/sign-ins", StartSignIn);
         app.MapPost("/v1/sign-ins/{profile}/code", FinishSignIn);
         app.MapGet("/v1/profiles/{profile}", ReadProfile);
@@ -53,7 +53,9 @@ public static class RunnerEndpoints
         await signIns.Start(context.RequestAborted) switch
         {
             SignInStart.Begun begun => Results.Ok(new { profile = begun.Profile, address = begun.Address.AbsoluteUri }),
-            SignInStart.Busy => Results.Json(new { error = "Too many sign-ins are waiting. Try again in a few minutes." }, statusCode: StatusCodes.Status503ServiceUnavailable),
+            SignInStart.Installing => Unavailable("installing", "The command line tool is being installed. Try again in a minute or two."),
+            SignInStart.InstallFailed => Unavailable("install_failed", "The command line tool could not be installed. The runner's log says why."),
+            SignInStart.Busy => Unavailable("busy", "Too many sign-ins are waiting. Try again in a few minutes."),
             _ => Results.Json(new { error = "The command line tool did not start a sign-in." }, statusCode: StatusCodes.Status502BadGateway),
         };
 
@@ -83,11 +85,19 @@ public static class RunnerEndpoints
             return Results.NotFound();
         }
 
-        var (_, output) = await cli.Run(profile, ["auth", "status", "--json"], context.RequestAborted);
-        return Results.Ok(new { signedIn = SignedIn(output) });
+        try
+        {
+            var (_, output) = await cli.Run(profile, ["auth", "status", "--json"], context.RequestAborted);
+            return Results.Ok(new { signedIn = SignedIn(output) });
+        }
+        catch (ToolNotStartedException failure)
+        {
+            context.RequestServices.GetRequiredService<ILogger<ClaudeCli>>().LogWarning(failure, "The command line tool could not be started");
+            return NotStarted();
+        }
     }
 
-    private static async Task<IResult> DeleteProfile(string profile, Profiles profiles, SignIns signIns, ClaudeCli cli, ILoggerFactory logs, HttpContext context)
+    private static async Task<IResult> DeleteProfile(string profile, Profiles profiles, SignIns signIns, Turns turns, ClaudeCli cli, ILoggerFactory logs, HttpContext context)
     {
         if (!Profiles.IsValidId(profile))
         {
@@ -95,6 +105,7 @@ public static class RunnerEndpoints
         }
 
         await signIns.Abandon(profile);
+        await turns.StopAll(profile);
 
         if (!profiles.Exists(profile))
         {
@@ -106,7 +117,7 @@ public static class RunnerEndpoints
             var (exit, _) = await cli.Run(profile, ["auth", "logout"], context.RequestAborted);
             logs.CreateLogger(nameof(RunnerEndpoints)).LogInformation("A profile signed out with exit code {ExitCode} and was removed", exit);
         }
-        catch (Exception failure) when (failure is OperationCanceledException or OutputTooLargeException or IOException)
+        catch (Exception failure) when (failure is OperationCanceledException or OutputTooLargeException or IOException or ToolNotStartedException)
         {
             logs.CreateLogger(nameof(RunnerEndpoints)).LogWarning(failure, "A profile's sign-out did not finish; its folder is removed anyway");
         }
@@ -131,25 +142,39 @@ public static class RunnerEndpoints
             return;
         }
 
-        if (!turns.TryEnter())
+        using var place = await turns.Enter(profile, context.RequestAborted);
+
+        if (place is null)
         {
-            await Results.Json(new { error = "Too many turns are running. Try again shortly." }, statusCode: StatusCodes.Status503ServiceUnavailable).ExecuteAsync(context);
+            await Unavailable("busy", "Too many turns are running. Try again shortly.").ExecuteAsync(context);
+            return;
+        }
+
+        // The profile may have been removed while the turn waited for its place.
+        if (!profiles.Exists(profile))
+        {
+            await Results.NotFound().ExecuteAsync(context);
             return;
         }
 
         try
         {
-            context.Response.ContentType = "application/x-ndjson";
-            await context.Response.StartAsync(context.RequestAborted);
-            await turns.Run(profile, request, context.Response.Body, context.RequestAborted);
+            await turns.Run(place, profile, request, Started, context.Response.Body);
+        }
+        catch (ToolNotStartedException failure) when (!context.Response.HasStarted)
+        {
+            context.RequestServices.GetRequiredService<ILogger<ClaudeCli>>().LogWarning(failure, "The command line tool could not be started");
+            await NotStarted().ExecuteAsync(context);
         }
         catch (Exception failure) when (failure is OperationCanceledException or OutputTooLargeException or IOException)
         {
             context.RequestServices.GetRequiredService<ILogger<Turns>>().LogWarning(failure, "A turn was stopped");
         }
-        finally
+
+        Task Started(CancellationToken cancellation)
         {
-            turns.Release();
+            context.Response.ContentType = "application/x-ndjson";
+            return context.Response.StartAsync(cancellation);
         }
     }
 
@@ -158,6 +183,12 @@ public static class RunnerEndpoints
     {
         return JsonLines.Read(statusOutput) is JsonObject status && status["loggedIn"]?.GetValueKind() == JsonValueKind.True;
     }
+
+    private static IResult Unavailable(string state, string error) =>
+        Results.Json(new { error, state }, statusCode: StatusCodes.Status503ServiceUnavailable);
+
+    private static IResult NotStarted() =>
+        Results.Json(new { error = "The command line tool could not be started." }, statusCode: StatusCodes.Status502BadGateway);
 
     private static Task<JsonNode?> ReadJson(HttpContext context) => JsonLines.Read(context.Request.Body, context.RequestAborted);
 

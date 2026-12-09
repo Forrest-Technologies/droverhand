@@ -14,12 +14,30 @@ public sealed class RunnerOptions
     /// <summary>The shortest shared secret the runner starts with.</summary>
     public const int ShortestSecret = 32;
 
+    /// <summary>The runner's own variable that names the version the installer installs, given to the installer only.</summary>
+    public const string VersionVariable = "CLAUDE_CODE_VERSION";
+
     #endregion
 
     #region Properties
 
     /// <summary>The command line tool, as the official installer leaves it in the tool's volume.</summary>
     public string CliPath { get; set; } = "/opt/claude/.local/bin/claude";
+
+    /// <summary>
+    /// The script that runs the provider's official installer, which puts the tool at <see cref="CliPath"/>. It runs
+    /// at the first sign-in that finds no tool, not when the runner starts.
+    /// </summary>
+    public string InstallerPath { get; set; } = "/usr/local/bin/install-claude";
+
+    /// <summary>The home the installer runs in: the tool's volume.</summary>
+    public string InstallHome { get; set; } = "/opt/claude";
+
+    /// <summary>How long one install may take.</summary>
+    public TimeSpan InstallTimeout { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long a failed install is reported before the next sign-in tries again.</summary>
+    public TimeSpan InstallRetryAfter { get; set; } = TimeSpan.FromMinutes(1);
 
     /// <summary>One folder per profile, each the tool's private configuration folder, mode 0700.</summary>
     public string ProfilesPath { get; set; } = "/var/lib/claude-runner/profiles";
@@ -32,8 +50,17 @@ public sealed class RunnerOptions
 
     public string? SecretFile { get; set; }
 
-    /// <summary>Turns that may run at once. Another is answered 503 at once.</summary>
-    public int MostTurns { get; set; } = 4;
+    /// <summary>Turns that may run at once in all. Another is answered 503 at once.</summary>
+    public int MostTurns { get; set; } = 16;
+
+    /// <summary>Turns of one profile that may run at once. Another waits its turn in the profile's short queue.</summary>
+    public int MostTurnsPerProfile { get; set; } = 2;
+
+    /// <summary>Turns of one profile that may wait for a place. Another is answered 503 at once.</summary>
+    public int MostQueuedPerProfile { get; set; } = 4;
+
+    /// <summary>How long a queued turn waits for its place before it is answered 503.</summary>
+    public TimeSpan QueueWait { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Sign-ins that may wait for a pasted code at once.</summary>
     public int MostSignIns { get; set; } = 8;
