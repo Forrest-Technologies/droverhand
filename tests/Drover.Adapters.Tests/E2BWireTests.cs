@@ -196,8 +196,18 @@ public sealed class E2BWireTests
         var rules = NetworkRules.ForUpdate(new NetworkPolicy(NetworkAccess.Open, []));
 
         rules.AllowOut.Should().BeNull();
-        rules.DenyOut.Should().BeEquivalentTo(
-            ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"]);
+        rules.DenyOut.Should().BeEquivalentTo(SandboxNetworkRanges.PrivateIPv4);
+        rules.DenyOut.Should().Contain(["0.0.0.0/8", "127.0.0.0/8", "192.0.0.0/24", "198.18.0.0/15", "224.0.0.0/3"]);
+    }
+
+    [Fact]
+    public void The_adapter_keeps_no_range_list_of_its_own()
+    {
+        var lists = typeof(NetworkRules)
+            .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            .Where(field => typeof(IEnumerable<string>).IsAssignableFrom(field.FieldType) && field.FieldType != typeof(string));
+
+        lists.Should().BeEmpty("the blocked ranges live once, in SandboxNetworkRanges");
     }
 
     #endregion
