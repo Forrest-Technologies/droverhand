@@ -116,6 +116,8 @@ services:
       DROVER_PUBLIC_URL: ${DROVER_PUBLIC_URL:-}
       # Sandboxes on this machine's Docker engine, through the docker-proxy service below. Nothing to set.
       Drover__Sandbox__Docker__Endpoint: tcp://docker-proxy:2375
+      # Docker sandboxes with a screen use the image the sandbox-desktop-image service builds. Nothing to set. Set
+      # Drover__Sandbox__Docker__DesktopImage to an empty value to offer no desktops (and remove that service).
       # Sandboxes at E2B (optional): put E2B_API_KEY=... in .env beside this file. Held in memory only.
       # With a key, Drover uses E2B instead of Docker.
       Drover__Sandbox__E2B__ApiKey: ${E2B_API_KEY:-}
@@ -141,6 +143,8 @@ services:
       # starts without Docker and its status page says when the engine does not answer.
       sandbox-image:
         condition: service_completed_successfully
+      sandbox-desktop-image:
+        condition: service_completed_successfully
     healthcheck:
       # The runtime image has no curl. This asks /health/ready over a plain socket with bash.
       test:
@@ -163,6 +167,20 @@ services:
     build:
       context: sandbox-images/base
     image: drover-sandbox:local
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    entrypoint: ["true"]
+
+  # Runs once. Builds the image a sandbox with a screen starts from (sandbox-images/desktop) and exits, so Desktop
+  # works with no step from you. It adds several minutes and some gigabytes to the first build. To offer no desktops
+  # and skip it, set Drover__Sandbox__Docker__DesktopImage to empty and remove this service.
+  sandbox-desktop-image:
+    build:
+      context: sandbox-images/desktop
+    image: drover-sandbox-desktop:local
     restart: "no"
     read_only: true
     cap_drop: [ALL]
