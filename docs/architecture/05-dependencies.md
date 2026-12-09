@@ -16,7 +16,7 @@ All live in `Drover.Domain`. Each has a conformance suite in `Drover.Adapters.Co
 | `IAgentRuntime` | Execute a run: agent, tools, approvals, delegation, teams | `Drover.Agents` on Microsoft Agent Framework | None planned. The seam is for testing the engine without a model. |
 | `IModelClientProvider` | Turn a model connection into chat and embedding clients, list models with capabilities and prices, test the connection | Any OpenAI-compatible endpoint, Venice, OpenAI on its Responses API, Anthropic through its official package, and Google Gemini (`Drover.Adapters.Gemini`, over `HttpClient` and `System.Text.Json`, no vendor package) | ChatGPT plan sign-in for self-hosted servers; other sign-in adapters. See [15-model-providers.md](15-model-providers.md). |
 | `IToolSource` | List tools and call a tool on a connection | MCP over HTTP | MCP over stdio inside a sandbox |
-| `ISandboxProvider` | Create, pause, resume, destroy an environment; run commands; read and write files | E2B | Operator's Docker host |
+| `ISandboxProvider` | Create, pause, resume, destroy an environment; run commands; read and write files | E2B | Operator's Docker host (`Drover.Adapters.Docker`) |
 | `IMemoryStore` | Store and recall long-term memory for a bot | PostgreSQL with `pgvector` (Phase 1) | |
 | `IEmbeddingProvider` | Text to vector | Venice and compatible endpoints, through `IEmbeddingGenerator` (Phase 1) | |
 | `IDecisionModel`, `IDecisionModelProvider` | Ask a decision model typed questions about a state and get probabilities, to judge a rule written as a sentence ([03-run-lifecycle.md](03-run-lifecycle.md#rules)) | `Drover.Adapters.SystemOne`: the state-and-questions API that TypeSafe, Cloudflare Workers AI, OpenRouter, Microsoft Foundry, and other servers serve ([15-model-providers.md](15-model-providers.md#decision-models)) | A provider whose API is another contract, such as OpenAI's Decisions API, as a second adapter |
@@ -98,7 +98,6 @@ Phase 1 and 2 additions, already checked:
 | `Pgvector.EntityFrameworkCore` | MIT | Single maintainer, slow but stable. Not yet verified against EF Core 10; test before adopting, fall back to raw SQL for the one vector query | Memory search | Behind `IMemoryStore` |
 | `AWSSDK.S3` | Apache-2.0 | Amazon | Object storage for the hosted service | Behind `IFileStore` |
 | MailKit | MIT | Jeffrey Stedfast, the standard .NET mail library | SMTP | Behind `IEmailSender` |
-| `Docker.DotNet.Enhanced` | MIT | Testcontainers project; the maintained fork | Docker sandbox adapter | Behind `ISandboxProvider` |
 | OpenIddict | Apache-2.0 | Kévin Chalet, active | Only if DroverHand must act as an OAuth server for third-party clients | Direct if adopted |
 
 No library is used for E2B or for Apple's push service. Neither has an official or well-adopted .NET client, and both are small HTTP APIs. DroverHand owns those clients inside their adapter projects. See [07-sandbox.md](07-sandbox.md) and [13-deployment-and-push.md](13-deployment-and-push.md).
@@ -114,6 +113,14 @@ No library is used for E2B or for Apple's push service. Neither has an official 
 `Drover.Adapters.Bland` adds no package. It uses `System.Net.Http`, `System.Text.Json`, and the client factory that arrives with `Microsoft.Extensions.Http.Resilience`, and it is the only project that knows Bland's calls API. Bland ships no .NET client.
 
 `Drover.Adapters.E2B` adds no package. It uses `System.Net.Http`, `System.Text.Json`, and `Microsoft.Extensions.Http.Resilience`, which is already central, and it is the only project that talks to E2B: its control plane, its in-sandbox daemon, and their JSON shapes are internal to it.
+
+`Drover.Adapters.Docker` adds one package, `Microsoft.Extensions.Http`, which is already in the shared framework's reach and carries the client factory. It talks to the Docker Engine API with `System.Net.Http` and `System.Text.Json`, and opens the one hijacked connection per command itself, because `HttpClient` cannot half-close a stream. No Docker client library is used: the adapter calls about fifteen endpoints, and a library would bring the whole engine surface (and its dependency graph) into the one project that must never reach most of it.
+
+The `docker-proxy` service in `compose.yaml` runs a container image, not a library:
+
+| Image | License | Standing | Use | Pinned |
+| --- | --- | --- | --- | --- |
+| `ghcr.io/wollomatic/socket-proxy` 1.14.0 | MIT | One maintainer, active, small Go program with no dependencies beyond the standard library | Forwards the Docker calls the sandbox adapter makes and refuses all others, so the server never holds the engine's socket | By digest, as `ntfy` is |
 
 ## Test and build dependencies
 

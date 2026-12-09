@@ -137,16 +137,22 @@ public sealed class SandboxRepository(DroverDbContext db)
 
     /// <summary>
     /// The sandboxes, in every space, that the sweep must act on: retiring ones that are due, or that may still be
-    /// running, and ones left creating since before <paramref name="stuckBefore"/>. This crosses spaces, so it goes
+    /// running, ones left creating since before <paramref name="stuckBefore"/>, and, when <paramref name="pauseExpired"/>
+    /// is true, running ones whose idle time has passed. This crosses spaces, so it goes
     /// through <c>sys.sandboxes_to_sweep</c>, which returns ids only: the caller then handles each one inside that
     /// space's own tenant scope.
     /// </summary>
-    public Task<List<SandboxToSweep>> ListToSweep(DateTimeOffset now, DateTimeOffset stuckBefore, int limit, CancellationToken cancellationToken) =>
+    public Task<List<SandboxToSweep>> ListToSweep(
+        DateTimeOffset now,
+        DateTimeOffset stuckBefore,
+        int limit,
+        bool pauseExpired,
+        CancellationToken cancellationToken) =>
         db.Database
             .SqlQuery<SandboxToSweep>(
                 $"""
                 SELECT space_id, sandbox_id
-                FROM sys.sandboxes_to_sweep({now}, {stuckBefore}, {limit})
+                FROM sys.sandboxes_to_sweep({now}, {stuckBefore}, {limit}, {pauseExpired})
                 """)
             .ToListAsync(cancellationToken);
 

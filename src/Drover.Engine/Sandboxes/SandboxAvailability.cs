@@ -4,7 +4,7 @@ namespace Drover.Engine.Sandboxes;
 /// Whether this server has a sandbox provider, and what it can do. A server without one has no sandbox tools, and the
 /// bot editor and the status page say so. Nothing here names the provider or holds its key.
 /// </summary>
-public sealed class SandboxAvailability(IEnumerable<ISandboxProvider> providers)
+public sealed class SandboxAvailability(IEnumerable<ISandboxProvider> providers, IEnumerable<ISandboxReadiness>? readiness = null)
 {
     #region Private Fields
 
@@ -50,6 +50,23 @@ public sealed class SandboxAvailability(IEnumerable<ISandboxProvider> providers)
     /// <see cref="OffersDesktop"/>.
     /// </summary>
     public bool OffersNetwork(NetworkAccess access) => Capabilities?.Networks.Contains(access) ?? true;
+
+    /// <summary>
+    /// Why the provider cannot make a sandbox right now, in words a person can act on, or null when it can or when the
+    /// provider has nothing to report. Asks the provider, which may answer from a short memory.
+    /// </summary>
+    public async Task<string?> Problem(CancellationToken cancellationToken)
+    {
+        foreach (var check in readiness ?? [])
+        {
+            if (await check.Problem(cancellationToken) is { } problem)
+            {
+                return problem;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Notes one more sandbox of a previous provider taken out of use.</summary>
     public void CountLeftAtPreviousProvider() => Interlocked.Increment(ref leftAtPreviousProvider);

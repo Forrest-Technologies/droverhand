@@ -48,6 +48,7 @@ public sealed partial class E2BSandboxProvider(
         Desktop = !string.IsNullOrEmpty(options.Value.DesktopTemplate),
         Networks = new HashSet<NetworkAccess> { NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open },
         PauseKeepsProcesses = true,
+        PausesOnItsOwn = true,
         HardBoundary = HardBoundary,
     };
 

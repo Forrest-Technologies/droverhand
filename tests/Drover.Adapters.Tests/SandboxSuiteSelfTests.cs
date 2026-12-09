@@ -80,6 +80,7 @@ public sealed class SandboxSuiteSelfTests : SandboxProviderConformance
             Desktop = false,
             Networks = new HashSet<NetworkAccess> { NetworkAccess.Off },
             PauseKeepsProcesses = false,
+            PausesOnItsOwn = false,
             HardBoundary = false,
         };
 

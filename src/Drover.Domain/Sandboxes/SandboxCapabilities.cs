@@ -17,6 +17,9 @@ public sealed record SandboxCapabilities
     /// <summary>Programs running in a sandbox are still running after pause and resume. When false, only files are kept.</summary>
     public required bool PauseKeepsProcesses { get; init; }
 
+    /// <summary>The provider pauses a sandbox by itself when its idle time runs out. When false, Drover's sweep pauses it.</summary>
+    public required bool PausesOnItsOwn { get; init; }
+
     /// <summary>
     /// Each sandbox is its own virtual machine or stronger. A provider without this is not registered where the
     /// deployment allows hard boundaries only.

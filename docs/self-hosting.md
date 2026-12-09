@@ -81,7 +81,25 @@ A sandbox is an isolated computer in which a bot can run code, keep files and dr
 
 ### Docker
 
-Docker sandboxes need no account and no steps. Their setup is written by [#657](https://github.com/Forrest-Technologies/droverhand/issues/657), with the hardening and provider settings from [#658](https://github.com/Forrest-Technologies/droverhand/issues/658) and [#659](https://github.com/Forrest-Technologies/droverhand/issues/659).
+Docker sandboxes need no account and no steps. `docker compose up --build` builds the sandbox image and starts a small proxy that gives the server the few Docker calls it needs on this machine's engine, and nothing else: the Docker socket is never given to the server or to a sandbox. Turn Sandbox on in a bot and it gets a container with its own work volume.
+
+What to know:
+
+- Each sandbox is a plain container, not a virtual machine. It runs as a non-root user with every capability dropped, a read-only root, 2 GB of memory, 2 CPUs and no network. Use it on a server for people you trust. A server set to hard-boundary-only sandboxes does not offer it.
+- Network access is off. A bot set to named hosts or open access is told that this sandbox has no network.
+- A sandbox with a screen is not available.
+- When a sandbox goes idle the server stops its container. Files in the home folder stay; anything that was running does not.
+- The proxy mounts the host's Docker socket and runs as root with all capabilities dropped, because that socket belongs to root. It only answers the drover service. If Docker on this host does not use `/var/run/docker.sock` (a rootless engine, for example), put `DOCKER_SOCKET=/path/to/docker.sock` in `.env` beside `compose.yaml`.
+- The status page says when the engine does not answer or the sandbox image is missing (`docker compose build sandbox-image`).
+
+| Setting | What it does |
+| --- | --- |
+| `Drover__Sandbox__Docker__Endpoint` | The engine's proxy. Compose sets `tcp://docker-proxy:2375`. Removing it turns Docker sandboxes off |
+| `Drover__Sandbox__Docker__Image` | The image a sandbox starts from. Default `drover-sandbox:local`, which compose builds. The server never pulls one |
+| `Drover__Sandbox__Docker__Runtime` | A stronger container runtime the host has, for example `runsc`. Default empty, the engine's own |
+| `Drover__Sandbox__Docker__MemoryMb`, `Cpus`, `PidsLimit` | What each sandbox may use. Defaults 2048, 2 and 1024 |
+
+With an E2B key set as well, the server uses E2B; set `Drover__Sandbox__Provider` to `docker` to use Docker anyway.
 
 ### E2B
 

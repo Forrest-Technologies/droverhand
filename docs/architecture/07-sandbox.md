@@ -165,13 +165,14 @@ The operator's E2B key is server configuration, not a secret in the vault: the v
 - No key: no provider, no sandbox tools, and not an error. The bot editor's Sandbox section says no provider is set up; the status page's `Sandboxes` row says "Not configured" and names `E2B_API_KEY` and the guide's Sandboxes section.
 - A key without the `e2b_` prefix, both settings at once, or a key file that is not there stops the server at start, naming the setting and never the value.
 
-**Choosing the provider.** A server uses exactly one provider. `Drover:Sandbox:Provider` (environment `Drover__Sandbox__Provider`) is optional: its values are adapter kinds in lower case (`e2b` today) and `none`. `AddDroverSandboxes` (`src/Drover.Server/Sandboxes/SandboxServiceExtensions.cs`) keeps a list of the adapters the server is built with; each says whether its own settings are present, reads and checks them, and registers with the hard boundary constant its adapter declares. Nothing else in the server reads an adapter's settings.
+**Choosing the provider.** A server uses exactly one provider. `Drover:Sandbox:Provider` (environment `Drover__Sandbox__Provider`) is optional: its values are adapter kinds in lower case (`e2b` and `docker`) and `none`. `AddDroverSandboxes` (`src/Drover.Server/Sandboxes/SandboxServiceExtensions.cs`) keeps a list of the adapters the server is built with; each says whether its own settings are present, reads and checks them, and registers with the hard boundary constant its adapter declares. Nothing else in the server reads an adapter's settings.
 
 | Setting | Result |
 | --- | --- |
 | Not set, no provider's settings present | No provider |
-| Not set, one provider's settings present (an E2B key) | That provider, as before the setting existed |
-| Not set, two providers' keys present | Stops at start: "Two sandbox provider keys are set. Set Drover:Sandbox:Provider to the one to use." |
+| Not set, one provider's settings present (an E2B key, or the Docker endpoint that `compose.yaml` sets) | That provider |
+| Not set, an E2B key and the Docker endpoint | E2B. Docker is the default of a default install, so it gives way to a provider the operator added a key for |
+| Not set, two providers that are both keyed | Stops at start: "Two sandbox provider keys are set. Set Drover:Sandbox:Provider to the one to use." |
 | A kind whose settings are present | That provider |
 | A kind whose required setting is missing | Stops at start: "Drover:Sandbox:Provider is e2b, but Drover:Sandbox:E2B:ApiKey (or ApiKeyFile) is not set." |
 | An unknown value | Stops at start, naming the setting and the known values. The value is repeated only when it is at most 32 letters, digits and hyphens, so a key pasted into the setting is never echoed |
@@ -273,10 +274,11 @@ Proof, in `SandboxSweepTests`: `A_bot_set_to_no_sandbox_has_its_sandbox_retired_
 
 `SandboxSweep` in `Drover.Engine`, run by the `SandboxSweeper` hosted service once when the server starts and then every minute, only on a server with a sandbox provider. A pass:
 
-1. **Finds**, across spaces, through `sys.sandboxes_to_sweep(now, stuck_before, limit)` ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md)), at most 50 sandboxes as ids (space, sandbox): retiring ones that are due (`retire_after` passed), retiring ones that may still be running (`expires_at`, when the provider pauses it on its own, still ahead), and rows left `creating` for more than ten minutes. A creating row's age is read from its id, a version 7 UUID, so no column holds it.
+1. **Finds**, across spaces, through `sys.sandboxes_to_sweep(now, stuck_before, limit, pause_expired)` ([04-tenancy-and-permissions.md](04-tenancy-and-permissions.md)), at most 50 sandboxes as ids (space, sandbox): retiring ones that are due (`retire_after` passed), retiring ones that may still be running (`expires_at`, when the provider pauses it on its own, still ahead), rows left `creating` for more than ten minutes, and, only when the provider does not pause a sandbox by itself (`PausesOnItsOwn` false), running ones whose `expires_at` has passed. A creating row's age is read from its id, a version 7 UUID, so no column holds it.
 2. **Handles each** in that space's own tenant scope, as the space with no person, with no transaction open across a provider call:
    - due: `Destroy` at the provider, then delete the token from the vault and mark the row `destroyed`;
    - may still be running: `Pause`, then set `expires_at` to now so it is not paused again; one the provider no longer has is marked `destroyed`;
+   - running and past its idle time (a provider with no idle timer of its own): `Pause`, then mark the row `paused`, under the row's lock and only if `expires_at` is still in the past by then, so a sandbox kept alive in the meantime stays running;
    - left creating: retired, due now. That frees the bot's one live row at once, so its next use makes a new sandbox; the next pass clears the old row.
    - made by a provider this server no longer uses, and retiring: marked destroyed with its token deleted, no provider asked, and counted for the status page ([Operator key](#operator-key)).
 3. Pausing and destroying need only the provider's control plane, so the sweep's handle carries no token, and it never reveals one. Logs carry ids and the failure kind only.
@@ -330,16 +332,20 @@ Why own this client: the handoff says not to hand-write what a trusted library d
 
 Risk carried: the daemon's RPC framing is implemented from the published definitions, not from an SDK. See [12-risks.md](12-risks.md).
 
-## Docker adapter (Phase 2)
+## Docker adapter
 
-For self-hosters who want no account anywhere.
+`src/Drover.Adapters.Docker`. For self-hosters who want no account anywhere. `docker compose up` builds the base image (`sandbox-images/base`, built on the operator's machine, never pulled) and a socket proxy, and points the server at the proxy, so the first sandbox works with no step from the operator.
 
-- Talks to a Docker engine through `Docker.DotNet.Enhanced` (MIT, the maintained fork).
-- One container per sharing group. No shared volumes, no shared networks, no host mounts, never the Docker socket.
-- Hardening by default: non-root user, all capabilities dropped, `no-new-privileges`, read-only root with a writable work volume, memory and process limits, an egress-restricted network.
-- A stronger runtime (a user-space kernel or a micro virtual machine runtime) is a setting, recommended in the setup text when the operator's host has one.
-- The per-sandbox token is a random value DroverHand injects for its own in-container agent; the metadata check uses container labels.
-- The hosted service does not offer this adapter. Plain containers are not a strong enough boundary between strangers.
+- **How it talks to the engine.** A hand-written client over the Docker Engine API (`System.Net.Http` and `System.Text.Json`), with no Docker library ([05-dependencies.md](05-dependencies.md)). Control calls go through the client factory. A command runs as an exec whose start request is hijacked: the adapter opens a socket, sends the upgrade request, reads the engine's 8-byte multiplexed frames, and half-closes to end stdin. The address is `Drover:Sandbox:Docker:Endpoint`, `tcp://host:port` or `unix:///path`.
+- **The socket is never mounted into the server or a sandbox.** The only holder is the `docker-proxy` service (wollomatic/socket-proxy), which forwards `GET`, `POST` and `DELETE` for the calls above on containers and volumes named `drover-<32 hex digits>`, plus reads of an image and the engine's version, and answers 403 to everything else. It refuses any bind mount and accepts connections only from the `drover` service. The match covers the path, not the query string, so the name given at create time is held by the adapter and checked again on every later call by label (below). No Docker-in-Docker.
+- **One container per sharing group, one volume per container.** The container is named from the sharing group and labelled `drover.space`, `drover.group` and `drover.key`; the adapter refuses a handle whose labels do not match, which is the metadata check. The work volume (the user's home folder) is created with the same labels and is the only thing a bot writes besides `/tmp`.
+- **Hardening.** Non-root user, all capabilities dropped, `no-new-privileges`, a read-only root with `tmpfs` on `/tmp` and `/run`, an init process, memory, CPU and process limits (`MemoryMb` 2048, `Cpus` 2, `PidsLimit` 1024 by default), and no network at all (`NetworkMode: none`). No host mounts, no shared volumes or networks.
+- **Capabilities.** Desktop is false. Networks is `Off` only: a bot set to named hosts or open is refused with the usual sentence, since an egress filter is not in this adapter ([#658](https://github.com/Forrest-Technologies/droverhand/issues/658) covers egress). `HardBoundary` is false, so `SandboxAdapters=HardBoundaryOnly` leaves the adapter out, and the hosted service does not offer it: plain containers are not a strong enough boundary between strangers.
+- **Spin down is a stop.** A container has no idle timer and a stopped one keeps no processes, so `PausesOnItsOwn` and `PauseKeepsProcesses` are false and the sweep stops idle containers (`sys.sandboxes_to_sweep` with `pause_expired`). Resume starts the container again, with its volume. Anything running when it stopped is gone, which the interface already says for a provider that does not keep processes.
+- **A stronger runtime.** `Drover:Sandbox:Docker:Runtime` names one the host has (for example `runsc`); empty uses the engine's default. It is a setting, not a check: the adapter does not know whether the host has the runtime, and the engine's refusal is shown to the operator.
+- **Settings.** `Endpoint`, `Image` (default `drover-sandbox:local`), `Runtime`, `MemoryMb`, `Cpus`, `PidsLimit`, all under `Drover:Sandbox:Docker:`. With an E2B key and a Docker endpoint both present, the server uses E2B; `Drover:Sandbox:Provider` names one explicitly.
+- **Readiness.** `ISandboxReadiness.Problem` asks the engine through the proxy, and the status page shows the answer in plain words: the engine does not answer, the socket is missing on the host, or the base image is not built.
+- **Tests.** Offline conformance replays recorded engine exchanges, including the raw exec streams, through the real adapter. The fixtures were captured from a running engine, and the capture mode is part of the live suite. `DockerLiveConformanceTests` run the same conformance suite against a real engine and are explicit (`Live=true`, with `DROVER_TEST_DOCKER_ENDPOINT`).
 
 ## Sandbox tools the bot sees
 

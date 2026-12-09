@@ -3,7 +3,9 @@ namespace Drover.Engine.Sandboxes;
 /// <summary>
 /// Clears up sandboxes that no bot will come back for: a retired one is paused at the provider at once and destroyed
 /// when its retention is over, and a row left <see cref="SandboxState.Creating"/> by an interrupted creation is taken
-/// out of use, so its bot can get a new one, and cleared on the next pass.
+/// out of use, so its bot can get a new one, and cleared on the next pass. For a provider that does not pause a sandbox
+/// by itself (<see cref="SandboxCapabilities.PausesOnItsOwn"/> false) it also pauses a running sandbox whose idle time
+/// has passed.
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
@@ -14,6 +16,9 @@ namespace Drover.Engine.Sandboxes;
 /// none. The token is deleted from the vault when the sandbox is destroyed.</item>
 /// <item>One sandbox the provider cannot destroy now does not stop the pass, and is not tried again for
 /// <see cref="RetryAfter"/>. One it cannot pause is left to pause on its own when its idle time runs out.</item>
+/// <item>A running sandbox past its idle time is paused at the provider only when the provider has no idle timer of
+/// its own. The row is marked paused under its lock, and only if its deadline is still in the past by then: a
+/// sandbox kept alive while the provider paused it stays running, and its next use wakes it.</item>
 /// <item>A row left creating holds no provider id, and the provider interface has no way to look a sandbox up by the
 /// idempotency key without making one. The row is first retired, due at once, so a creation still finishing records
 /// its provider id on it; the next pass destroys whatever that id names, or marks the row destroyed when there is
@@ -56,8 +61,10 @@ public sealed class SandboxSweep(
     public async Task<int> Sweep(CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
+        var pauseExpired = !provider.Capabilities.PausesOnItsOwn;
         var found = await scopes.WithoutTenant(
-            services => services.GetRequiredService<SandboxRepository>().ListToSweep(now, now - StuckAfter, MaxPerPass, cancellationToken),
+            services => services.GetRequiredService<SandboxRepository>()
+                .ListToSweep(now, now - StuckAfter, MaxPerPass, pauseExpired, cancellationToken),
             cancellationToken);
         var changed = 0;
 
@@ -94,6 +101,8 @@ public sealed class SandboxSweep(
             { State: SandboxState.Retiring } when IsForeign(row) => await LeaveAtPreviousProvider(tenant, row, cancellationToken),
             { State: SandboxState.Retiring } when row.RetireAfter <= now => await Destroy(tenant, row, now, cancellationToken),
             { State: SandboxState.Retiring } when row.ExpiresAt > now => await Pause(tenant, row, now, cancellationToken),
+            { State: SandboxState.Running } when !IsForeign(row) && row.ExpiresAt <= now
+                && !provider.Capabilities.PausesOnItsOwn => await PauseExpired(tenant, row, now, cancellationToken),
             _ => false,
         };
     }
@@ -192,6 +201,52 @@ public sealed class SandboxSweep(
         }
 
         return await Change(tenant, found.Id, SandboxState.Retiring, row => row.ExpiresAt = now, cancellationToken);
+    }
+
+    /// <summary>
+    /// Pauses a running sandbox whose idle time has passed, at a provider with no idle timer of its own, then marks the
+    /// row paused. The mark is made under the row's lock and only while the deadline is still in the past, so a
+    /// sandbox kept alive in the meantime stays running. One the provider no longer has is marked paused too: its next
+    /// use finds it gone and makes a new one. One the provider cannot pause now is tried again on the next pass.
+    /// </summary>
+    private async Task<bool> PauseExpired(RunTenant tenant, Sandbox found, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await provider.Pause(HandleOf(found), cancellationToken);
+        }
+        catch (SandboxProviderException failure) when (failure.Failure is SandboxFailure.NotFound)
+        {
+            logger.LogInformation("Sandbox {SandboxId} is already gone at the provider", found.Id);
+        }
+        catch (SandboxProviderException failure)
+        {
+            logger.LogWarning("Idle sandbox {SandboxId} could not be paused yet: {Failure}", found.Id, failure.Failure);
+            return false;
+        }
+
+        var paused = await tenant.Transact(
+            async services =>
+            {
+                var row = await services.GetRequiredService<SandboxRepository>().GetSandboxForUpdate(found.Id, cancellationToken);
+
+                if (row is not { State: SandboxState.Running } || !(row.ExpiresAt <= now))
+                {
+                    return false;
+                }
+
+                row.State = SandboxState.Paused;
+                row.AppliedNetwork = null;
+                return true;
+            },
+            cancellationToken);
+
+        if (paused)
+        {
+            logger.LogInformation("Paused idle sandbox {SandboxId} of bot {BotId}", found.Id, found.OwnerBotId);
+        }
+
+        return paused;
     }
 
     /// <summary>Marks a retiring row destroyed and deletes its token, unless something else changed it first.</summary>

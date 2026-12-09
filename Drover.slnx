@@ -4,6 +4,7 @@
     <Project Path="src/Drover.Adapters.Bland/Drover.Adapters.Bland.csproj" />
     <Project Path="src/Drover.Adapters.LiveAvatars/Drover.Adapters.LiveAvatars.csproj" />
     <Project Path="src/Drover.Adapters.DataProtection/Drover.Adapters.DataProtection.csproj" />
+    <Project Path="src/Drover.Adapters.Docker/Drover.Adapters.Docker.csproj" />
     <Project Path="src/Drover.Adapters.E2B/Drover.Adapters.E2B.csproj" />
     <Project Path="src/Drover.Adapters.LocalFiles/Drover.Adapters.LocalFiles.csproj" />
     <Project Path="src/Drover.Adapters.Mcp/Drover.Adapters.Mcp.csproj" />
