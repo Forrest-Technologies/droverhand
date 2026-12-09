@@ -105,6 +105,44 @@ public sealed class DesktopCommandsTests
     }
 
     [Fact]
+    public void The_desktop_session_points_its_browser_at_the_login_relay_only_when_the_proxy_has_a_login()
+    {
+        var script = DesktopCommands.StartDisplay().Arguments[^1];
+
+        script.Should().Contain("http://*:*@*)", "a proxy without a login needs no relay")
+            .And.Contain("export HTTPS_PROXY=http://127.0.0.1:3128");
+        script.IndexOf("export HTTPS_PROXY=http://127.0.0.1:3128", StringComparison.Ordinal)
+            .Should().BeLessThan(script.IndexOf("setsid -f startxfce4", StringComparison.Ordinal), "the session and every browser it starts inherit the relay");
+        script.Should().Contain("import asyncio").And.Contain("\nRELAY\n", "the relay's code is passed whole, with nothing a model wrote in it");
+    }
+
+    [Fact]
+    public async Task The_login_relay_adds_the_proxy_login_a_browser_leaves_out()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        using var upstream = new TcpListener(IPAddress.Loopback, 0);
+        upstream.Start();
+        var relayPort = FreePort();
+        using var relay = StartRelay($"http://sbx-1:to%3Aken@127.0.0.1:{((IPEndPoint)upstream.LocalEndpoint).Port}", relayPort);
+
+        {
+            using var browser = await Connect(relayPort, cancel);
+            var toRelay = browser.GetStream();
+            await toRelay.WriteAsync("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Connection: keep-alive\r\n\r\n"u8.ToArray(), cancel);
+            using var proxy = await upstream.AcceptTcpClientAsync(cancel);
+            var toProxy = proxy.GetStream();
+
+            var asked = await ReadHead(toProxy, cancel);
+            asked.Should().StartWith("CONNECT example.com:443 HTTP/1.1\r\n")
+                .And.Contain($"Proxy-Authorization: Basic {Convert.ToBase64String("sbx-1:to:ken"u8)}\r\n")
+                .And.NotContain("Proxy-Connection");
+
+            await toProxy.WriteAsync("HTTP/1.1 200 Connection established\r\n\r\n"u8.ToArray(), cancel);
+            (await ReadHead(toRelay, cancel)).Should().StartWith("HTTP/1.1 200", "the tunnel's answer and everything after it pass through");
+        }
+    }
+
+    [Fact]
     public void Passwords_go_to_stdin_and_cannot_submit_the_remote_prompt()
     {
         var password = Guid.NewGuid().ToString("N");
@@ -331,6 +369,92 @@ public sealed class DesktopCommandsTests
         DesktopCommands.ReadPngSize(TestPng.Make(1024, 768)).Should().Be((1024, 768));
         DesktopCommands.ReadPngSize("not a picture at all, just text"u8).Should().BeNull();
         DesktopCommands.ReadPngSize(TestPng.Make(1024, 768).AsSpan(0, 20)).Should().BeNull();
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private static int FreePort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
+    }
+
+    // The relay is Python that runs inside a sandbox, and only Python running it shows that it adds the login.
+#pragma warning disable RS0030
+    private static Stop StartRelay(string upstream, int port)
+    {
+        var start = new ProcessStartInfo("python3", ["-c", DesktopCommands.ProxyLoginRelay]) { RedirectStandardError = true };
+        start.Environment["DROVER_UPSTREAM_PROXY"] = upstream;
+        start.Environment["DROVER_RELAY_PORT"] = port.ToString(CultureInfo.InvariantCulture);
+        var relay = Process.Start(start)!;
+
+        return new Stop(() =>
+        {
+            relay.Kill();
+            relay.Dispose();
+        });
+    }
+#pragma warning restore RS0030
+
+    private static async Task<TcpClient> Connect(int port, CancellationToken cancellationToken)
+    {
+        SocketException? refused = null;
+
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            TcpClient client = new();
+            refused = await TryConnect(client, port, cancellationToken);
+
+            if (refused is null)
+            {
+                return client;
+            }
+
+            client.Dispose();
+            await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
+        }
+
+        throw new InvalidOperationException("The relay never listened.", refused);
+    }
+
+    private static async Task<SocketException?> TryConnect(TcpClient client, int port, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await client.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
+
+            return null;
+        }
+        catch (SocketException refused)
+        {
+            return refused;
+        }
+    }
+
+    private static async Task<string> ReadHead(NetworkStream stream, CancellationToken cancellationToken)
+    {
+        var head = new StringBuilder();
+        var one = new byte[1];
+
+        while (!head.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one, cancellationToken) == 1)
+        {
+            head.Append((char)one[0]);
+        }
+
+        return head.ToString();
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed class Stop(Action stop) : IDisposable
+    {
+        public void Dispose() => stop();
     }
 
     #endregion

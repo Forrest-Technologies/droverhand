@@ -35,7 +35,9 @@ public static class DesktopCommands
     /// black without them, live). A session that has been up for a minute and a half is on the screen even while its
     /// window manager or desktop is restarting, so the screen is not held back, or refused, for those. A sandbox
     /// resumed from disk comes back without its display and with the old display's lock file, which would stop a
-    /// new one from starting, so the lock and socket are removed when no display is running. Exit code 3:
+    /// new one from starting, so the lock and socket are removed when no display is running. A browser started from
+    /// the desktop reads the proxy address from the environment but not the login inside it, and asks the person for
+    /// one, so the session is started pointing at <see cref="ProxyLoginRelay"/>, which adds the login. Exit code 3:
     /// the display never answered. Exit code 4: no session came up at all.
     /// </summary>
     private static readonly string startDisplayScript =
@@ -54,11 +56,69 @@ public static class DesktopCommands
         session_running && exit 0
         session_age=$(ps -o etimes= -C xfce4-session 2>/dev/null | sort -n | tail -n 1 | tr -d ' ')
         [ "${session_age:-0}" -ge 90 ] && exit 0
+        case "${HTTPS_PROXY:-}" in
+          http://*:*@*)
+            if command -v python3 >/dev/null 2>&1; then
+              proxy_relay=$(cat <<'RELAY'
+        {{ProxyLoginRelay}}
+        RELAY
+              )
+              DROVER_UPSTREAM_PROXY="$HTTPS_PROXY" setsid -f python3 -c "$proxy_relay" </dev/null >/dev/null 2>&1
+              for attempt in $(seq 1 20); do (exec 3<>/dev/tcp/127.0.0.1/{{RelayPort}}) 2>/dev/null && break; sleep 0.1; done
+              if (exec 3<>/dev/tcp/127.0.0.1/{{RelayPort}}) 2>/dev/null; then
+                export HTTPS_PROXY=http://127.0.0.1:{{RelayPort}} HTTP_PROXY=http://127.0.0.1:{{RelayPort}} https_proxy=http://127.0.0.1:{{RelayPort}} http_proxy=http://127.0.0.1:{{RelayPort}}
+              fi
+            fi
+            ;;
+        esac
         pgrep -x xfce4-session >/dev/null || setsid -f startxfce4 </dev/null >/dev/null 2>&1
         for attempt in $(seq 1 120); do session_running && sleep 3 && exit 0; sleep 0.5; done
         pgrep -x xfce4-session >/dev/null && exit 0
         exit 4
         """;
+
+    /// <summary>
+    /// A relay on the sandbox's own loopback that passes each request to the proxy in <c>DROVER_UPSTREAM_PROXY</c> with
+    /// that address's login added. A plain request closes its connection after one answer, so every request carries the
+    /// login. A second relay finds the port taken and exits.
+    /// </summary>
+    internal const string ProxyLoginRelay =
+        """
+        import asyncio, base64, os
+        from urllib.parse import unquote, urlsplit
+        upstream = urlsplit(os.environ["DROVER_UPSTREAM_PROXY"])
+        login = base64.b64encode((unquote(upstream.username) + ":" + unquote(upstream.password)).encode())
+        dropped = (b"proxy-authorization:", b"proxy-connection:", b"connection:")
+        async def pipe(reader, writer):
+            try:
+                while data := await reader.read(65536):
+                    writer.write(data)
+                    await writer.drain()
+            except Exception:
+                pass
+            finally:
+                writer.close()
+        async def serve(reader, writer):
+            try:
+                head = await reader.readuntil(b"\r\n\r\n")
+                line, _, rest = head.partition(b"\r\n")
+                fields = [field for field in rest.split(b"\r\n") if field and not field.lower().startswith(dropped)]
+                fields.append(b"Proxy-Authorization: Basic " + login)
+                if not line.startswith(b"CONNECT "):
+                    fields.append(b"Connection: close")
+                up_reader, up_writer = await asyncio.open_connection(upstream.hostname, upstream.port or 80)
+                up_writer.write(line + b"\r\n" + b"".join(field + b"\r\n" for field in fields) + b"\r\n")
+                await asyncio.gather(pipe(reader, up_writer), pipe(up_reader, writer))
+            except Exception:
+                writer.close()
+        async def main():
+            server = await asyncio.start_server(serve, "127.0.0.1", int(os.environ.get("DROVER_RELAY_PORT", "3128")))
+            async with server:
+                await server.serve_forever()
+        asyncio.run(main())
+        """;
+
+    internal const int RelayPort = 3128;
 
     /// <summary>The longest a command that lets go of a held button may run.</summary>
     private static readonly TimeSpan releaseLimit = TimeSpan.FromSeconds(10);
