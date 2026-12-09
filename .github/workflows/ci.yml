@@ -296,10 +296,10 @@ jobs:
             exit 1
           fi
           docker compose exec -T drover sh -c 'touch /tmp/probe && rm /tmp/probe'
-      - name: The Docker socket proxy answers the server's sandbox calls and refuses the rest
+      - name: The engine gate and socket proxy answer the server's sandbox calls and refuse the rest
         run: |
           ask() {
-            docker compose exec -T drover bash -c "exec 3<>/dev/tcp/docker-proxy/2375 && printf '$1 $2 HTTP/1.1\\r\\nHost: docker-proxy\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3"
+            docker compose exec -T drover bash -c "exec 3<>/dev/tcp/docker-gate/2375 && printf '$1 $2 HTTP/1.1\\r\\nHost: docker-gate\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3"
           }
           ask GET /_ping | grep --quiet ' 200 '
           ask GET /images/json | grep --quiet ' 403 '

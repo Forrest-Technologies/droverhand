@@ -48,6 +48,7 @@ public sealed class FixtureProvenanceTests
             "e2b/kills_on_cancel.json",
             "e2b/stops_at_the_time_limit.json",
             "e2b/malformed_key.json",
+            "docker/closes_ipv6_with_ipv4.json",
             "docker/creates_once_per_key.json",
             "docker/creates_with_metadata.json",
             "docker/creates_with_the_asked_cpu.json",
