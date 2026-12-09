@@ -31,6 +31,8 @@ public sealed class SolutionLayoutTests
         ["Drover.Adapters.GitHub"] = ["Drover.Domain"],
         ["Drover.Adapters.SystemOne"] = ["Drover.Domain"],
         ["Drover.Adapters.LiveAvatars"] = ["Drover.Domain"],
+        // A service of its own beside the server, with no DroverHand reference (docs/adr/0040).
+        ["Drover.ClaudeRunner"] = [],
         ["Drover.EngineGate"] = [],
         ["Drover.Client"] = ["Drover.Contracts"],
         ["Drover.Presentation"] = ["Drover.Client", "Drover.Contracts"],

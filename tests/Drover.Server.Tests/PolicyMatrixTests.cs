@@ -641,20 +641,18 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
     }
 
     [Fact]
-    public async Task SubscriptionSignIn_decides_whether_the_claude_plan_may_be_signed_in_to_from_a_device_that_pastes()
+    public async Task SubscriptionSignIn_decides_whether_the_claude_plan_may_be_signed_in_to_and_a_server_with_no_runner_says_what_is_missing()
     {
         var (email, password, _, spaceId) = await SeedPerson("claude-planner");
         var client = NewClient();
         (await client.SignIn(email, password)).EnsureSuccessStatusCode();
 
-        var started = await client.Post($"/api/spaces/{spaceId}/model-connections/sign-in", new StartModelSignInRequest(AnthropicPlanSignIn.ConnectionKind, null));
+        var started = await client.Post($"/api/spaces/{spaceId}/model-connections/sign-in", new StartModelSignInRequest(ClaudeCodeSignIn.ConnectionKind, null));
 
         if (Setting(nameof(DeploymentPolicy.SubscriptionSignIn)) == nameof(SubscriptionSignInMode.Available))
         {
-            started.StatusCode.Should().Be(HttpStatusCode.OK);
-            var step = (await started.Content.ReadFromJsonAsync<ModelSignInStarted>(Token))!;
-            step.Wait.Should().Be(ModelSignInWaits.Paste, "a device with no listener pastes the code the provider's page shows");
-            step.Address.Should().StartWith("https://claude.ai/oauth/authorize?");
+            started.StatusCode.Should().Be(HttpStatusCode.BadRequest, "the test server has no Claude runner");
+            (await started.Content.ReadAsStringAsync(Token)).Should().Contain(ClaudeRunnerOptions.AddressSetting, "the refusal names the setting that is missing");
         }
         else
         {

@@ -246,6 +246,8 @@ jobs:
         run: docker build --tag drover-sandbox-desktop:local sandbox-images/desktop
       - name: Build the engine gate image
         run: docker build --tag drover-gate:local --file src/Drover.EngineGate/Dockerfile .
+      - name: Build the Claude runner image
+        run: docker build --target claude-runner --tag drover-claude-runner:local .
       - name: Check the image default for uploaded files
         run: |
           docker run --rm --network none --entrypoint sh drover:local -ec '
@@ -307,6 +309,18 @@ jobs:
           ask GET /volumes | grep --quiet ' 403 '
           ask GET /info | grep --quiet ' 403 '
           docker compose exec -T drover sh -c 'test ! -e /var/run/docker.sock'
+      - name: The Claude runner runs as a non-root user, installs nothing at start, and cannot reach the database
+        run: |
+          uid=$(docker compose exec -T claude-runner id -u)
+          echo "uid=${uid}"
+          test "${uid}" != "0"
+          docker compose exec -T claude-runner sh -c 'test ! -e /opt/claude/.local/bin/claude'
+          docker compose exec -T claude-runner curl -fsS http://127.0.0.1:8080/health | grep --quiet '"installed":false'
+          if docker compose exec -T claude-runner bash -c 'exec 3<>/dev/tcp/db/5432' 2>/dev/null; then
+            echo "the Claude runner reached the database"
+            exit 1
+          fi
+          docker compose exec -T drover bash -c 'exec 3<>/dev/tcp/claude-runner/8080'
       - name: The server can read only its application secret
         run: |
           docker compose exec -T drover sh -c 'test -r /run/secrets/app_password && test ! -e /run/secrets/postgres_password && test ! -e /run/secrets/owner_password'

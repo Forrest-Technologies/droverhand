@@ -220,45 +220,27 @@ public sealed class UsageTests(PostgresServer postgres)
         detail!.Own.Should().Be(new UsageFigure(null, 0, 0));
     }
 
-    [Theory]
-    [InlineData("anthropic")]
-    [InlineData("anthropic_signin")]
-    public async Task Anthropic_and_AnthropicPlan_streamed_replies_record_positive_input_and_output_tokens(string kind)
+    [Fact]
+    public async Task Anthropic_streamed_replies_record_positive_input_and_output_tokens()
     {
         var script = new ScriptedModel([new TextOutput("Hello.")]);
         var handler = new AnthropicRunHandler();
-        var clients = new StaticHttpClientFactory(handler);
-        IModelClientProvider provider = kind == AnthropicProvider.ConnectionKind
-            ? new AnthropicProvider(clients)
-            : new AnthropicPlanProvider(clients, new StaticOptionsMonitor<AnthropicPlanSignInOptions>(new()));
-        var signIn = kind == AnthropicPlanSignIn.ConnectionKind ? new FakeModelSignIn(kind) : null;
+        IModelClientProvider provider = new AnthropicProvider(new StaticHttpClientFactory(handler));
         await using var world = await RunWorld.Create(
             postgres,
             script,
-            everyHost: services =>
-            {
-                services.AddSingleton<IModelClientProvider>(provider);
-
-                if (signIn is not null)
-                {
-                    services.AddSingleton<IModelSignIn>(signIn);
-                }
-            });
+            everyHost: services => services.AddSingleton<IModelClientProvider>(provider));
         await world.Read(async db =>
         {
             var connection = await db.ModelConnections.SingleAsync(found => found.Id == world.ConnectionId, RunWorld.Token);
-            connection.Kind = kind;
+            connection.Kind = AnthropicProvider.ConnectionKind;
             var entry = await db.ModelCatalog.SingleAsync(
                 found => found.ModelConnectionId == world.ConnectionId && found.Model == "scripted",
                 RunWorld.Token);
             entry.Pricing = new ModelPricing();
             return true;
         });
-        var host = world.StartHost();
-        if (signIn is not null)
-        {
-            await ModelCredentialsTests.SignIn(world, host, signIn, world.UserId);
-        }
+        world.StartHost();
 
         var runId = await world.Post(await world.NewThread(), "Hi.");
         (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
@@ -630,23 +612,6 @@ public sealed class UsageTests(PostgresServer postgres)
             services.ConfigureHttpClientDefaults(builder => builder.ConfigurePrimaryHttpMessageHandler(() => handler));
             return services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
         }
-
-        #endregion
-    }
-
-    private sealed class StaticOptionsMonitor<T>(T current) : IOptionsMonitor<T>
-    {
-        #region Properties
-
-        public T CurrentValue => current;
-
-        #endregion
-
-        #region Interface Implementations
-
-        public T Get(string? name) => current;
-
-        public IDisposable? OnChange(Action<T, string?> listener) => null;
 
         #endregion
     }

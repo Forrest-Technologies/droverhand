@@ -54,3 +54,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0037](0037-external-agent-runtime-boundaries.md) | Govern external agent runtimes behind the run boundary | Accepted |
 | [0038](0038-bots-use-a-persons-own-screen-through-the-connector.md) | Bots use a person's own screen through the desktop app's connector | Proposed |
 | [0039](0039-a-connector-on-a-persons-own-computer.md) | A connector on a person's own computer uses outbound polling and its own bearer scheme | Accepted |
+| [0040](0040-claude-plan-through-the-official-cli.md) | The Claude plan runs the official Claude Code command line tool in a separate runner | Proposed in its pull request; supersedes part of 0037 |

@@ -87,6 +87,11 @@ public sealed class ModelSignIns(
 
     private const string Cancelled = "Sign-in was cancelled.";
 
+    /// <summary>Said when a person starts a sign-in while their earlier one is being finished.</summary>
+    public const string StillFinishing = "Your earlier sign-in is finishing. Wait for it, then start again if you need to.";
+
+    private const string Replaced = "A newer sign-in took this one's place.";
+
     /// <summary>Where the anonymous route that ends an attempt whose browser came back to this server is mounted.</summary>
     public const string ServerReturnPath = "/api/model-sign-in/return";
 
@@ -126,16 +131,31 @@ public sealed class ModelSignIns(
         var tenant = scopes.For(spaceId, userId);
         var (policy, left) = await tenant.Transact(services => ReadBeginning(services, spaceId, userId, kind, cancellationToken), cancellationToken);
 
-        var attempt = new ModelSignInAttempt(attemptId, Random(), Random(), Random(), redirectUri) { Earlier = left };
+        IReadOnlyDictionary<string, string> replaced = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        // One sign-in per person and kind in a space: starting another ends the first.
+        // One sign-in per person and kind in a space: starting another ends the first. What the provider kept for one
+        // still waiting goes to the new attempt, so the provider can end its side of it too. One being finished is
+        // never ended or handed over: its exchange may already be under way, so the new start is refused instead.
         foreach (var (id, earlier) in attempts)
         {
-            if (earlier.SpaceId == spaceId && earlier.UserId == userId && earlier.Kind == kind)
+            if (earlier.SpaceId != spaceId || earlier.UserId != userId || earlier.Kind != kind)
             {
-                attempts.TryRemove(id, out _);
+                continue;
             }
+
+            switch (earlier.TryReplace(time.GetUtcNow(), Replaced))
+            {
+                case Replacement.Finishing:
+                    return ModelSignInBegun.Refused(StillFinishing, 409);
+                case Replacement.Replaced:
+                    replaced = earlier.Attempt.Begun;
+                    break;
+            }
+
+            attempts.TryRemove(id, out _);
         }
+
+        var attempt = new ModelSignInAttempt(attemptId, Random(), Random(), Random(), redirectUri) { Earlier = left, Replaced = replaced };
 
         var started = await Ask(signIn, attempt, policy, cancellationToken);
 
@@ -355,7 +375,7 @@ public sealed class ModelSignIns(
             pending.StopFinishing();
             return null;
         }
-        catch (ModelSignInRefusedException refused) when (pending.Wait is ModelSignInWait.Paste && refused.Kept.Count == 0 && pending.TryAnotherPaste())
+        catch (ModelSignInRefusedException refused) when (pending.Wait is ModelSignInWait.Paste && refused.Kept.Count == 0 && !refused.EndsAttempt && pending.TryAnotherPaste())
         {
             // A pasted code that did not work can be pasted again from the same page, a few times, while the attempt lasts.
             logger.LogInformation("Model sign-in {AttemptId} to {Kind} was given a code that did not work", pending.Attempt.Id, pending.Kind);
@@ -773,6 +793,14 @@ public sealed class ModelSignIns(
 
     #region Nested Types
 
+    /// <summary>What a newer attempt did to an earlier one of the same person.</summary>
+    private enum Replacement
+    {
+        Replaced,
+        Finishing,
+        Over,
+    }
+
     private sealed record OwnSignIn(IModelSignIn? SignIn, ModelTokens? Tokens, EffectivePolicy Policy);
 
     /// <summary>What asking the provider to start came to: the step, or Drover's sentence and status for why not.</summary>
@@ -836,6 +864,36 @@ public sealed class ModelSignIns(
         #endregion
 
         #region Public Methods
+
+        /// <summary>
+        /// Ends this attempt for a newer one of the same person, unless it is being finished. Taken under the same lock
+        /// as <see cref="TryStartFinishing"/>, so an attempt is either replaced or finished, never both.
+        /// </summary>
+        public Replacement TryReplace(DateTimeOffset now, string problem)
+        {
+            lock (sync)
+            {
+                // A finished attempt keeps its finishing mark, so whether it ended is asked first.
+                if (State is not ModelSignInState.Waiting)
+                {
+                    return Replacement.Over;
+                }
+
+                if (finishing || storingPoll)
+                {
+                    return Replacement.Finishing;
+                }
+
+                if (StateAt(now) is not ModelSignInState.Waiting)
+                {
+                    return Replacement.Over;
+                }
+
+                State = ModelSignInState.Refused;
+                Problem = problem;
+                return Replacement.Replaced;
+            }
+        }
 
         /// <summary>True for the one finish that may exchange; a second at the same time is turned away.</summary>
         public bool TryStartFinishing()

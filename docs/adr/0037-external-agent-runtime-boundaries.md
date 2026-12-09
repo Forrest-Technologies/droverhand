@@ -1,6 +1,6 @@
 # 0037. Govern external agent runtimes behind the run boundary
 
-- Status: Accepted
+- Status: Accepted; the consequence on native clients is superseded for the Claude plan by [0040](0040-claude-plan-through-the-official-cli.md)
 - Date: 2026-12-07
 - Source: [issue 852](https://github.com/Forrest-Technologies/droverhand/issues/852)
 

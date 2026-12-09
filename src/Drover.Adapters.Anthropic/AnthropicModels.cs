@@ -78,12 +78,11 @@ internal static class AnthropicModels
         return ToModelInfo(entry.RootElement) ?? throw ModelProviderException.FromMalformedResponse();
     }
 
-    /// <summary>Puts the version, the credential and the destination's own headers on a request.</summary>
+    /// <summary>Puts the version and the credential on a request.</summary>
     public static void AddHeaders(HttpRequestMessage request, AnthropicDestination destination)
     {
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", destination.Credential);
         request.Headers.TryAddWithoutValidation("anthropic-version", ApiVersion);
-        AnthropicHeaderReplacement.Replace(request, destination.Headers);
     }
 
     #endregion

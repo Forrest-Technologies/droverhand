@@ -228,28 +228,17 @@ internal sealed class AnthropicChatClient(
     };
 
     /// <summary>
-    /// The system blocks: a destination's leading block, then the instructions, with the cache breakpoint on the last,
-    /// so the tools and the system text are cached as one prefix.
+    /// The instructions as one system block with the cache breakpoint on it, so the tools and the system text are cached
+    /// as one prefix.
     /// </summary>
-    private List<ChatMessage> SystemBlocks(string? instructions)
+    private static List<ChatMessage> SystemBlocks(string? instructions)
     {
-        List<AIContent> blocks = [];
-
-        if (destination.SystemPrefix is { Length: > 0 } prefix)
-        {
-            blocks.Add(new TextContent(prefix));
-        }
-
-        if (!string.IsNullOrWhiteSpace(instructions))
-        {
-            blocks.Add(new TextContent(instructions));
-        }
-
-        if (blocks.Count == 0)
+        if (string.IsNullOrWhiteSpace(instructions))
         {
             return [];
         }
 
+        List<AIContent> blocks = [new TextContent(instructions)];
         blocks[^1].WithCacheControl(new CacheControlEphemeral());
         return [new ChatMessage(ChatRole.System, blocks)];
     }
@@ -368,8 +357,7 @@ internal sealed class AnthropicChatClient(
         MaxRetries = 0,
         Timeout = Timeout.InfiniteTimeSpan,
         OpenTelemetry = false,
-        // The client's own headers would gain the destination's as extra values; the handler replaces them instead.
-        Handlers = destination.Headers.Count > 0 ? [capture, new AnthropicHeaderReplacement(destination.Headers)] : [capture],
+        Handlers = [capture],
     });
 
     #endregion

@@ -42,6 +42,11 @@ public sealed class OutboundBansTests
             "[tests/Drover.Native.UITests/App/CheckSettings.cs]",
             "[tests/Drover.Native.UITests/*.cs]",
             "[**/obj/**/*.cs]",
+
+            // The Claude runner starts the provider's command line tool and serves its stub tool server on standard
+            // input and output (docs/adr/0040). It makes no outbound HTTP call of its own.
+            "[src/Drover.ClaudeRunner/ClaudeCli.cs]",
+            "[src/Drover.ClaudeRunner/StubToolServer.cs]",
         ]);
     }
 

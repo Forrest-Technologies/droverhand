@@ -28,7 +28,7 @@ public sealed class DroverFactory(
         "venice",
         FakeModelSignIn.PlanKind,
         FakeModelSignIn.OpenKind,
-        AnthropicPlanSignIn.ConnectionKind,
+        ClaudeCodeSignIn.ConnectionKind,
         OpenRouterSignIn.ConnectionKind,
         PoeSignIn.ConnectionKind,
         XaiPlanSignIn.ConnectionKind,
