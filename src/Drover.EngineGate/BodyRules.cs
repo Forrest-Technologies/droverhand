@@ -20,6 +20,9 @@ internal static partial class BodyRules
 
     private static readonly string[] noSuid = ["suid", "dev", "exec"];
 
+    // /tmp may run programs, as the home folder can; it still never honors setuid or device files.
+    private static readonly string[] noSuidInTmp = ["suid", "dev"];
+
     #endregion
 
     #region Public Methods
@@ -245,7 +248,7 @@ internal static partial class BodyRules
             var text = folder.Value.ValueKind == JsonValueKind.String ? folder.Value.GetString()! : string.Empty;
             var options = text.Split(',');
 
-            if (!TmpfsOptions().IsMatch(text) || !options.Contains("nosuid") || !options.Contains("nodev") || options.Intersect(noSuid).Any())
+            if (!TmpfsOptions().IsMatch(text) || !options.Contains("nosuid") || !options.Contains("nodev") || options.Intersect(folder.Name == "/tmp" ? noSuidInTmp : noSuid).Any())
             {
                 return "Tmpfs";
             }

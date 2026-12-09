@@ -2,7 +2,7 @@
 # `docker compose build sandbox-image` and never pulled from a registry. The base is pinned by digest.
 #
 # A sandbox runs as `user` with a read-only root, so everything a bot installs or writes goes to its home folder
-# (a volume) or to /tmp, which is mounted noexec. The common developer toolchains are installed here so a bot never
+# (a volume) or to /tmp, a 512 MB scratch folder in memory that is emptied when the sandbox stops. The common developer toolchains are installed here so a bot never
 # has to download a compiler or runtime into its home folder before it can work.
 #
 # Notable programs installed:

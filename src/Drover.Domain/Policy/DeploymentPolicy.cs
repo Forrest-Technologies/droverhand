@@ -128,7 +128,7 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxBrokerConnectionsPerSandbox = 64;
 
-    public const int SelfHostedMaxBrokerMegabytesPerSandboxPerHour = 2048;
+    public const int SelfHostedMaxBrokerMegabytesPerSandboxPerHour = int.MaxValue;
 
     public const int HostedMaxBrokerMegabytesPerSandboxPerHour = 500;
 
