@@ -125,7 +125,8 @@ jobs:
           path: "**/TestResults/**"
           if-no-files-found: ignore
 
-  # Drover.Server.Tests alone took ~45 minutes in one job, so its classes are split by first letter.
+  # Drover.Server.Tests alone took ~45 minutes in one job, so its classes are split by first letter. The shards are
+  # CPU-bound, so they are balanced by measured test time: the Bot* classes alone weigh as much as the rest of A-F.
   # The last shard excludes every other shard's letters, so a new class always runs somewhere.
   server-tests:
     name: Server tests (${{ matrix.shard }})
@@ -135,13 +136,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: A-F
-            filter: "--filter-class Drover.Server.Tests.A* --filter-class Drover.Server.Tests.B* --filter-class Drover.Server.Tests.C* --filter-class Drover.Server.Tests.D* --filter-class Drover.Server.Tests.E* --filter-class Drover.Server.Tests.F*"
-          - shard: G-O
-            filter: "--filter-class Drover.Server.Tests.G* --filter-class Drover.Server.Tests.H* --filter-class Drover.Server.Tests.I* --filter-class Drover.Server.Tests.J* --filter-class Drover.Server.Tests.K* --filter-class Drover.Server.Tests.L* --filter-class Drover.Server.Tests.M* --filter-class Drover.Server.Tests.N* --filter-class Drover.Server.Tests.O*"
-          - shard: P-R
+          - shard: "B"
+            filter: "--filter-class Drover.Server.Tests.B*"
+          - shard: "A, C-F"
+            filter: "--filter-class Drover.Server.Tests.A* --filter-class Drover.Server.Tests.C* --filter-class Drover.Server.Tests.D* --filter-class Drover.Server.Tests.E* --filter-class Drover.Server.Tests.F*"
+          - shard: "G-L"
+            filter: "--filter-class Drover.Server.Tests.G* --filter-class Drover.Server.Tests.H* --filter-class Drover.Server.Tests.I* --filter-class Drover.Server.Tests.J* --filter-class Drover.Server.Tests.K* --filter-class Drover.Server.Tests.L*"
+          - shard: "M-O"
+            filter: "--filter-class Drover.Server.Tests.M* --filter-class Drover.Server.Tests.N* --filter-class Drover.Server.Tests.O*"
+          - shard: "P-R"
             filter: "--filter-class Drover.Server.Tests.P* --filter-class Drover.Server.Tests.Q* --filter-class Drover.Server.Tests.R*"
-          - shard: rest
+          - shard: "rest"
             filter: "--filter-not-class Drover.Server.Tests.A* --filter-not-class Drover.Server.Tests.B* --filter-not-class Drover.Server.Tests.C* --filter-not-class Drover.Server.Tests.D* --filter-not-class Drover.Server.Tests.E* --filter-not-class Drover.Server.Tests.F* --filter-not-class Drover.Server.Tests.G* --filter-not-class Drover.Server.Tests.H* --filter-not-class Drover.Server.Tests.I* --filter-not-class Drover.Server.Tests.J* --filter-not-class Drover.Server.Tests.K* --filter-not-class Drover.Server.Tests.L* --filter-not-class Drover.Server.Tests.M* --filter-not-class Drover.Server.Tests.N* --filter-not-class Drover.Server.Tests.O* --filter-not-class Drover.Server.Tests.P* --filter-not-class Drover.Server.Tests.Q* --filter-not-class Drover.Server.Tests.R*"
     permissions:
       contents: read
