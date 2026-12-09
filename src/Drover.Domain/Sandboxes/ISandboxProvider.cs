@@ -72,4 +72,13 @@ public interface ISandboxProvider
 
     /// <summary>Replaces the sandbox's outbound network rules.</summary>
     Task SetNetworkPolicy(SandboxHandle sandbox, NetworkPolicy policy, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Replaces the outbound network rules of a sandbox whose provider locks egress to Drover's proxy
+    /// (<see cref="SandboxCapabilities.CanLockEgress"/>). <paramref name="egressToken"/> is the credential the sandbox
+    /// presents to the proxy, for a provider that has to make the sandbox again to give it a network. A provider that
+    /// does not lock egress ignores it.
+    /// </summary>
+    Task SetNetworkPolicy(SandboxHandle sandbox, NetworkPolicy policy, string? egressToken, CancellationToken cancellationToken) =>
+        SetNetworkPolicy(sandbox, policy, cancellationToken);
 }

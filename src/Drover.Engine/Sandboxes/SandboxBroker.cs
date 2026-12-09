@@ -64,7 +64,8 @@ public sealed class SandboxBroker(
     RunScopes scopes,
     GitHostAccess git,
     TimeProvider time,
-    ILogger<SandboxBroker> logger)
+    ILogger<SandboxBroker> logger,
+    IEgressTokens? egress = null)
 {
     #region Private Fields
 
@@ -1473,6 +1474,7 @@ public sealed class SandboxBroker(
                     SharingGroupId = owner.Id,
                     IdempotencyKey = replacementId,
                     Network = network,
+                    EgressToken = EgressTokenFor(replacementId, network),
                     IdleTimeout = idle,
                     Desktop = desktop,
                     Environment = desktop ? DesktopCommands.Environment : new Dictionary<string, string>(),
@@ -2237,6 +2239,7 @@ public sealed class SandboxBroker(
                     SharingGroupId = bot.Id,
                     IdempotencyKey = targetRowId,
                     Network = network,
+                    EgressToken = EgressTokenFor(targetRowId, network),
                     IdleTimeout = keepFor,
                     Desktop = desktop,
                     Environment = desktop ? DesktopCommands.Environment : new Dictionary<string, string>(),
@@ -2506,7 +2509,7 @@ public sealed class SandboxBroker(
 
         try
         {
-            await provider.SetNetworkPolicy(handle, rules, cancellationToken);
+            await provider.SetNetworkPolicy(handle, rules, EgressTokenFor(sandboxId, rules), cancellationToken);
         }
         catch (SandboxProviderException failure)
         {
@@ -2533,6 +2536,15 @@ public sealed class SandboxBroker(
 
         return rules;
     }
+
+    /// <summary>
+    /// The credential the sandbox presents to Drover's egress proxy: issued whenever the provider locks egress and the
+    /// network is not off, whether or not the bot has a secret to broker, because the proxy is then the only way out.
+    /// </summary>
+    private string? EgressTokenFor(Guid sandboxId, NetworkPolicy network) =>
+        provider.Capabilities.CanLockEgress && network.Access is not NetworkAccess.Off
+            ? (egress ?? throw new BuiltinToolException("This server's sandbox network needs its egress proxy, which is not set up.")).Issue(sandboxId)
+            : null;
 
     private async Task RestorePause(Guid sandboxId, SandboxHandle handle)
     {

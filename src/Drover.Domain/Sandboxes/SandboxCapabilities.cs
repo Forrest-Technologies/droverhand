@@ -14,6 +14,12 @@ public sealed record SandboxCapabilities
     /// <summary>The network settings the provider can enforce. Always holds <see cref="NetworkAccess.Off"/>.</summary>
     public required IReadOnlySet<NetworkAccess> Networks { get; init; }
 
+    /// <summary>
+    /// Everything the sandbox sends leaves through Drover's egress proxy and nowhere else, so the proxy's rules are the
+    /// sandbox's network rules. A provider that enforces its rules outside the machine itself (a hosted one) leaves this false.
+    /// </summary>
+    public bool CanLockEgress { get; init; }
+
     /// <summary>Programs running in a sandbox are still running after pause and resume. When false, only files are kept.</summary>
     public required bool PauseKeepsProcesses { get; init; }
 

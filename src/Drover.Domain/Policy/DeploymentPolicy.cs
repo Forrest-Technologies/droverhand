@@ -114,6 +114,14 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxSandboxSecretsPerSpace = 50;
 
+    public const int SelfHostedMaxBrokerConnectionsPerSandbox = 64;
+
+    public const int HostedMaxBrokerConnectionsPerSandbox = 64;
+
+    public const int SelfHostedMaxBrokerMegabytesPerSandboxPerHour = 2048;
+
+    public const int HostedMaxBrokerMegabytesPerSandboxPerHour = 500;
+
     public const int SelfHostedMaxGitAccountsPerSpace = 50;
 
     public const int HostedMaxGitAccountsPerSpace = 10;
@@ -455,6 +463,18 @@ public sealed record DeploymentPolicy
     public int MaxCallDeliveriesPerRoutinePerDay { get; init; } = SelfHostedMaxCallDeliveriesPerRoutinePerDay;
 
     public int RoutineDeliveryLogDays { get; init; } = DefaultRoutineDeliveryLogDays;
+
+    /// <summary>
+    /// The most connections one sandbox may hold open through the egress proxy at once. A connection past it is refused
+    /// with a status and a log line. <c>2147483647</c> is no limit.
+    /// </summary>
+    public int MaxBrokerConnectionsPerSandbox { get; init; } = SelfHostedMaxBrokerConnectionsPerSandbox;
+
+    /// <summary>
+    /// The most megabytes, both directions together, one sandbox may move through the egress proxy in an hour. A
+    /// connection past it is refused with a status and a log line. <c>2147483647</c> is no limit.
+    /// </summary>
+    public int MaxBrokerMegabytesPerSandboxPerHour { get; init; } = SelfHostedMaxBrokerMegabytesPerSandboxPerHour;
 
     /// <summary>The most sandbox secrets a space may hold. Each is a credential the operator's server keeps and hands out.</summary>
     public int MaxSandboxSecretsPerSpace { get; init; } = SelfHostedMaxSandboxSecretsPerSpace;
@@ -957,6 +977,16 @@ public sealed record DeploymentPolicy
             policy => policy.MaxSandboxSecretsPerSpace,
             HostedMaxSandboxSecretsPerSpace,
             Enforcement.Now("SandboxSecretService, when a secret is added")),
+        PolicyRule.Limit(
+            nameof(MaxBrokerConnectionsPerSandbox),
+            policy => policy.MaxBrokerConnectionsPerSandbox,
+            HostedMaxBrokerConnectionsPerSandbox,
+            Enforcement.Now("CredentialBrokerListener, when a sandbox opens a connection")),
+        PolicyRule.Limit(
+            nameof(MaxBrokerMegabytesPerSandboxPerHour),
+            policy => policy.MaxBrokerMegabytesPerSandboxPerHour,
+            HostedMaxBrokerMegabytesPerSandboxPerHour,
+            Enforcement.Now("CredentialBrokerListener, when a sandbox opens a connection and while a connection moves bytes")),
         PolicyRule.Limit(
             nameof(MaxGitAccountsPerSpace),
             policy => policy.MaxGitAccountsPerSpace,

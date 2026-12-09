@@ -157,6 +157,22 @@ public sealed class SandboxRepository(DroverDbContext db)
             .ToListAsync(cancellationToken);
 
     /// <summary>
+    /// The space of a running or paused sandbox, for the egress proxy, which gets a request from a sandbox and no
+    /// space. This crosses spaces, so it goes through <c>sys.broker_space_for_sandbox</c>, which returns the space id
+    /// only. Null for an unknown id or a sandbox that is retiring, destroyed, or still being made.
+    /// </summary>
+    public async Task<Guid?> FindSpaceForEgress(Guid sandboxId, CancellationToken cancellationToken) =>
+        (await db.Database
+            .SqlQuery<Guid>(
+                $"""
+                SELECT space_id AS "Value"
+                FROM sys.broker_space_for_sandbox({sandboxId})
+                """)
+            .ToListAsync(cancellationToken))
+        .Select(space => (Guid?)space)
+        .SingleOrDefault();
+
+    /// <summary>
     /// True when a save failed because the owner already has a live sandbox, added by another call at the same time.
     /// The transaction is lost, so the caller starts a new one and reads that row.
     /// </summary>
