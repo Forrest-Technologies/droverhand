@@ -82,11 +82,19 @@ public sealed class EgressProxy(
                 return;
             }
 
-            if (head.Credentials() is not { } credentials
-                || await find(credentials.SandboxId, credentials.Token, idle.Token) is not { } grant)
+            // A client sends its first request without the login and adds it when asked, as browsers and .NET do.
+            // Only a login that is wrong counts toward the block: counting the first ask locked out sandboxes in use.
+            var credentials = head.Credentials();
+
+            if (credentials is null
+                || await find(credentials.Value.SandboxId, credentials.Value.Token, idle.Token) is not { } grant)
             {
-                Failed(peer);
-                outcome = "unauthorized";
+                if (credentials is not null)
+                {
+                    Failed(peer);
+                }
+
+                outcome = credentials is null ? "sign_in_asked" : "unauthorized";
                 await Refuse(client, 407, "Proxy sign-in required.", "Proxy-Authenticate: Basic realm=\"drover\"", cancellationToken);
                 return;
             }
