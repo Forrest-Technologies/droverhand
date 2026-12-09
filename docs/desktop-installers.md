@@ -8,7 +8,7 @@ Download the x64 MSIX. Open the file and choose **Install**. Windows verifies a 
 
 ## macOS
 
-Download the DMG for the architecture named in its filename. Open it, then open DroverHand. A production package is signed, notarized, and stapled. An unsigned dry-run package is for pipeline review and macOS will block its normal installation.
+Download the DMG for the architecture named in its filename. Open it and drag DroverHand onto the Applications shortcut in the window, then open DroverHand from Applications. A production package is signed, notarized, and stapled. An unsigned package carries only an ad-hoc signature, so the first open is refused. Go to System Settings, Privacy & Security, and choose Open Anyway, or run `xattr -cr /Applications/DroverHand.app` once.
 
 ## Linux
 

@@ -35,10 +35,20 @@ esac
 
 temp=$(mktemp -d "${TMPDIR:-/tmp}/drover-macos-package.XXXXXX")
 trap 'rm -r "$temp"' EXIT
-app="$temp/Drover.app"
+app="$temp/DroverHand.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -R "$publish_dir"/. "$app/Contents/MacOS/"
 chmod 0755 "$app/Contents/MacOS/Drover.Native"
+
+# codesign reads a folder whose name has a dot (Uno.Fonts.OpenSans) as a nested bundle and refuses the app.
+# Keep such folders in Resources and leave a link, so the runtime still finds them next to the executable.
+for folder in "$app"/Contents/MacOS/*.*/; do
+  if [[ -d "$folder" && ! -L "${folder%/}" ]]; then
+    name=$(basename "$folder")
+    mv "${folder%/}" "$app/Contents/Resources/$name"
+    ln -s "../Resources/$name" "$app/Contents/MacOS/$name"
+  fi
+done
 install -m 0644 src/Shared/Web/icon-512.png "$app/Contents/Resources/drover.png"
 
 cat > "$app/Contents/Info.plist" <<EOF
@@ -84,9 +94,26 @@ EOF
   codesign --display --entitlements - "$app" > "$temp/signed-entitlements.plist"
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.cs.allow-jit' "$temp/signed-entitlements.plist")" == true ]]
   codesign --verify --deep --strict --verbose=2 "$app"
+else
+  # Apple silicon refuses an app whose signature is missing or no longer matches its files, and says it is
+  # damaged. An ad-hoc signature fixes that. It is not an identity, so the first open still asks for approval.
+  # Sign every file, then the app. --deep reads the folders inside Contents/MacOS as nested bundles and fails,
+  # and --strict wants each loose .dll signed as code.
+  while IFS= read -r -d '' file; do
+    if [[ "$file" != "$app/Contents/MacOS/Drover.Native" ]]; then
+      codesign --force --sign - "$file"
+    fi
+  done < <(find "$app/Contents/MacOS" -type f -print0)
+  codesign --force --sign - "$app"
+  codesign --verify --strict --verbose=2 "$app"
 fi
 
 mkdir -p "$output_dir"
 dmg="$output_dir/drover-macos-$architecture-$version-$status.dmg"
-hdiutil create -quiet -volname DroverHand -srcfolder "$app" -ov -format UDZO "$dmg"
+# The disk image shows the app next to an Applications shortcut, so installing is a drag.
+stage="$temp/dmg"
+mkdir -p "$stage"
+cp -R "$app" "$stage/DroverHand.app"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname DroverHand -srcfolder "$stage" -ov -format UDZO "$dmg"
 printf '%s\n' "$dmg"

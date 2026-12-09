@@ -334,6 +334,11 @@ jobs:
         run: |
           scripts/package-desktop-macos.sh artifacts/publish artifacts/package "$VERSION"
           hdiutil verify artifacts/package/*.dmg
+          mount=$(mktemp -d)
+          hdiutil attach artifacts/package/*.dmg -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          test -L "$mount/Applications"
+          codesign --verify --strict "$mount/DroverHand.app"
           cd artifacts/package
           for package in *.dmg; do
             shasum -a 256 "$package" > "$package.sha256"
