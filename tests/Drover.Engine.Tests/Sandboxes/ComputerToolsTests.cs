@@ -251,6 +251,37 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
         tools.Where(name => name.StartsWith("computer_", StringComparison.Ordinal)).Should().HaveCount(offered ? ComputerTools.Names.Count : 0);
     }
 
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    public async Task A_subtree_member_is_offered_the_computer_tools_by_the_screen_of_the_sandbox_it_shares(
+        bool ownerDesktop,
+        bool memberDesktop,
+        bool offered)
+    {
+        var provider = DesktopProvider();
+        await using var world = await ComputerWorld(provider, new ScriptedModel([new TextOutput("Hi.")]), desktop: memberDesktop);
+        var owner = await PlaceBeneathASubtreeOwner(world, ownerDesktop);
+
+        foreach (var tool in (string[])["sandbox.run", .. ComputerTools.Names])
+        {
+            await world.GrantTo(owner, tool, GrantEffect.Allow);
+        }
+
+        await world.Grant("sandbox.run", GrantEffect.Allow);
+        world.StartHost();
+
+        var runId = await world.Post(await world.NewThread(), "Hello");
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        var tools = world.Model.ToolsOffered.Single();
+        tools.Should().Contain("sandbox_run");
+        tools.Where(name => name.StartsWith("computer_", StringComparison.Ordinal)).Should().HaveCount(
+            offered ? ComputerTools.Names.Count : 0, "the shared sandbox has a screen only when its owner's Desktop is on");
+    }
+
     [Fact]
     public async Task No_computer_tool_is_offered_when_the_provider_has_no_desktop()
     {
@@ -435,6 +466,31 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
             var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
             bot.SandboxSettings = bot.SandboxSettings with { Desktop = desktop };
             return true;
+        });
+
+    /// <summary>
+    /// Puts the world's bot beneath a new top bot that shares its sandbox with its subtree, with that owner's Desktop
+    /// switch as given, so the world's bot works in the owner's sandbox. Returns the owner.
+    /// </summary>
+    private static Task<Guid> PlaceBeneathASubtreeOwner(RunWorld world, bool ownerDesktop) =>
+        world.Read(async db =>
+        {
+            var owner = new Bot
+            {
+                Name = "owner",
+                Handle = "owner",
+                ModelConnectionId = world.ConnectionId,
+                Model = "scripted",
+                SandboxPolicy = SandboxPolicy.Subtree,
+                SandboxSettings = new SandboxSettings { Network = NetworkAccess.Off, Desktop = ownerDesktop },
+            };
+            db.Bots.Add(owner);
+            db.BotAncestors.Add(new BotAncestor { AncestorBotId = owner.Id, DescendantBotId = owner.Id, Distance = 0 });
+            db.BotAncestors.Add(new BotAncestor { AncestorBotId = owner.Id, DescendantBotId = world.BotId, Distance = 1 });
+            var member = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            member.ParentBotId = owner.Id;
+            member.Depth = 1;
+            return owner.Id;
         });
 
     /// <summary>Saves the bot with its screen set, through the engine's own service, as the editor does.</summary>

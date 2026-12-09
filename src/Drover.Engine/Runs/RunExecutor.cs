@@ -347,6 +347,7 @@ public sealed partial class RunExecutor(
         var delivered = await services.GetRequiredService<MessageRepository>().ListDeliveredMessages(run.ThreadId, runId, cancellationToken);
 
         var bots = services.GetRequiredService<BotRepository>();
+        var sandboxHasScreen = await SandboxHasScreen(bots, bot, granted, cancellationToken);
         var children = bot is not null && HasHandoffGrant(granted, DelegateTool.Name)
             ? (await bots.ListChildren(bot.Id, cancellationToken)).FindAll(child => child.AcceptsBotRequests)
             : [];
@@ -434,7 +435,27 @@ public sealed partial class RunExecutor(
             passGate,
             passFeedback,
             added,
-            approvalLevel);
+            approvalLevel,
+            sandboxHasScreen);
+    }
+
+    /// <summary>
+    /// Whether the sandbox the bot works in is set to have a screen. That is the Desktop switch of the sandbox's
+    /// owner: a bot in a <c>subtree</c> share works on its owner's sandbox, made by the owner's settings, so its own
+    /// switch decides nothing. Read only when a computer tool is granted.
+    /// </summary>
+    private static async Task<bool> SandboxHasScreen(
+        BotRepository bots, Bot? bot, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken)
+    {
+        if (bot is null or { SandboxPolicy: SandboxPolicy.None }
+            || !granted.Any(tool => ComputerTools.IsComputerTool(tool.Tool.Name)))
+        {
+            return false;
+        }
+
+        var ownerId = SandboxGroups.OwnerOf(bot.Id, await bots.ListSandboxPath(bot.Id, cancellationToken));
+        var owner = ownerId == bot.Id ? bot : await bots.FindBot(ownerId, cancellationToken);
+        return owner?.SandboxSettings.Desktop ?? false;
     }
 
     private static async Task<string?> ReadLatestPersonMessage(
@@ -725,10 +746,10 @@ public sealed partial class RunExecutor(
             // would click blind.
             if (ComputerTools.IsComputerTool(granted.Tool.Name)
                 && !(hasSandbox
-                    && bot!.SandboxSettings.Desktop
+                    && loaded.SandboxHasScreen
                     && deployment.Value.Rules.AllowDesktopSandboxes
                     && sandboxAvailability.OffersDesktop
-                    && (modelSeesImages || bot.SandboxSettings.ScreenReader is not null)))
+                    && (modelSeesImages || bot!.SandboxSettings.ScreenReader is not null)))
             {
                 return null;
             }
@@ -1991,7 +2012,8 @@ public sealed partial class RunExecutor(
         InitiativeGate? PassGate,
         string? PassFeedback,
         AddedInstructions Added,
-        ApprovalLevel ApprovalLevel);
+        ApprovalLevel ApprovalLevel,
+        bool SandboxHasScreen);
 
     /// <summary>
     /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the
