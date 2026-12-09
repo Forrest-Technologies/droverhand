@@ -182,6 +182,43 @@ network, DroverHand sees the outer proxy's address as the client. Every person t
 This is not supported yet. Until it is, let people reach the platform's proxy directly, with nothing in front of it.
 
 
+## 6. Docker sandboxes
+
+Bots get a computer of their own from Docker on the same host. Four more apps make that work, each built from this
+repository so a push to the tracked branch updates it like the serving app:
+
+| App | How it is built | Instances | What it does |
+| --- | --- | --- | --- |
+| `drover-sandbox-image` | `captain-definition-sandbox-image` | 0 | Builds the image a plain sandbox starts from |
+| `drover-sandbox-desktop-image` | `captain-definition-sandbox-desktop-image` | 0 | Builds the image a sandbox with a screen starts from |
+| `drover-docker-gate` | `captain-definition-docker-gate` | 1 | Reads every call that makes a container and passes only the sandbox profile |
+| `drover-docker-proxy` | The pinned `socket-proxy` image named in `compose.yaml` | 1 | The only app that holds the Docker socket |
+
+On each built app, set the captain definition path to its file and connect the repository and branch the serving app
+uses, with its webhook. An app with 0 instances only builds; its image stays as `img-captain-<app>:latest`.
+
+The gate and the proxy must see each caller's own address, so give both the service update override
+`EndpointSpec: {Mode: dnsrr}`. The proxy takes the arguments of the `docker-proxy` service in `compose.yaml`, with
+`-allowfrom=tasks.drover-docker-gate`, and the host path `/var/run/docker.sock` mounted at the same path. Give the gate:
+
+| Variable | Value |
+| --- | --- |
+| `DROVER_GATE_ALLOW_FROM` | `tasks.drover`, the serving app's tasks |
+| `DROVER_GATE_UPSTREAM` | `drover-docker-proxy:2375` |
+| `DROVER_GATE_IMAGES` | `img-captain-drover-sandbox-image:latest,img-captain-drover-sandbox-desktop-image:latest` |
+
+And the serving app:
+
+| Variable | Value |
+| --- | --- |
+| `Drover__Sandbox__Docker__Endpoint` | `tcp://drover-docker-gate:2375` |
+| `Drover__Sandbox__Docker__Image` | `img-captain-drover-sandbox-image:latest` |
+| `Drover__Sandbox__Docker__DesktopImage` | `img-captain-drover-sandbox-desktop-image:latest` |
+
+The engine address is the operator's own setting, so it is reached even where `AllowPrivateAddresses` is `false`. The
+server joins each sandbox's private network itself; its subnet, `10.213.0.0/16` by default
+(`Drover__Sandbox__Docker__Subnet`), must not overlap a network already on the host.
+
 ## Checking it
 
 1. The serving app becomes ready, and its log shows no error about the database role.
