@@ -238,10 +238,13 @@ public static class SandboxServiceExtensions
         if (listen)
         {
             services.AddEgressProxy(configuration);
-            services.AddSingleton(provider => provider.GetRequiredService<DockerSandboxProvider>());
             services.AddHostedService<DockerNetworkSettler>();
+            services.AddSingleton(new SandboxNetworkGuard.Range(ConfiguredSubnet(section)));
         }
     }
+
+    private static string ConfiguredSubnet(IConfigurationSection section) =>
+        section["Subnet"] is { Length: > 0 } subnet ? subnet : new DockerOptions().Subnet;
 
     private static CredentialBrokerOptions BrokerOptions(IConfiguration configuration)
     {

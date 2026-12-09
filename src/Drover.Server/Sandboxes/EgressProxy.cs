@@ -369,6 +369,7 @@ public sealed class EgressProxy(
         try
         {
             await fromUpstream;
+            HalfClose(client);
         }
 #pragma warning disable DRV0005
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
