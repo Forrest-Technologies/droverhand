@@ -8,7 +8,8 @@ namespace Drover.Client;
 public sealed partial class DroverApi(
     HttpClient http,
     StreamPresence? presence = null,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    Func<Uri?>? signedInOrigin = null)
 {
     #region Private Fields
 
@@ -27,6 +28,13 @@ public sealed partial class DroverApi(
     /// state-changing request carries it; the server refuses those without it.
     /// </summary>
     public string? AntiforgeryToken { get; set; }
+
+    /// <summary>
+    /// The origin of the server this client is signed in to (scheme, host, and non-default port, with no trailing
+    /// slash). In a browser this comes from the client's base address; on a device it comes from the server address
+    /// the person chose.
+    /// </summary>
+    public string Origin => (signedInOrigin?.Invoke() ?? http.BaseAddress)?.GetLeftPart(UriPartial.Authority) ?? string.Empty;
 
     #endregion
 

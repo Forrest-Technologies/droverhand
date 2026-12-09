@@ -163,7 +163,10 @@ public sealed class FakeServer : HttpMessageHandler
     /// A client whose every request lands here. It comes from the client factory, as every client in Drover
     /// does, with this fake as the one handler behind it.
     /// </summary>
-    public DroverApi CreateApi(StreamPresence? presence = null, TimeProvider? timeProvider = null)
+    public DroverApi CreateApi(
+        StreamPresence? presence = null,
+        TimeProvider? timeProvider = null,
+        Func<Uri?>? signedInOrigin = null)
     {
         clients ??= new ServiceCollection()
             .AddHttpClient(ClientName)
@@ -177,7 +180,7 @@ public sealed class FakeServer : HttpMessageHandler
             client.Timeout = Timeout.InfiniteTimeSpan;
         }
 
-        return new(client, presence, timeProvider);
+        return new(client, presence, timeProvider, signedInOrigin);
     }
 
     #endregion

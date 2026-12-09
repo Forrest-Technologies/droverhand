@@ -4,7 +4,7 @@ Decision: [ADR 0039](../adr/0039-a-connector-on-a-persons-own-computer.md). Trac
 
 A person pairs their own computer with a space so bots they talk to can work in folders they offer on that machine. The connector makes outbound HTTPS requests only: the server never opens a connection to the person's computer.
 
-## Built today (layers 1a, 1b, and 1c)
+## Built today (layers 1a, 1b, 1c, and 2c)
 
 ### Data and tenancy (layer 1a)
 
@@ -41,6 +41,14 @@ A person pairs their own computer with a space so bots they talk to can work in 
 
 **Policy.** `AllowLocalConnectors` is on in both `self_hosted` and `hosted` presets (`IsAllowedWhenHosted`). Turning it off refuses pairing code creation and exchange with a sentence naming the rule ([16-deployment-policies.md](16-deployment-policies.md)).
 
+### Client: Computers screen (layer 2c)
+
+`Drover.Client` (`DroverApi.Connectors.cs`) exposes `ListConnectors`, `CreateConnectorPairing`, and `RemoveConnector`, plus `DroverApi.Origin` (resolved from `ServerAddress.Current` on devices and `http.BaseAddress` in the browser). `Drover.Presentation` (`ComputersViewModel`) and `Drover.Native` (`ComputersPage` at `/computers`, linked from `AccountMenu` for every signed-in member) let a person see their own paired computers in the current space, add one, and remove one:
+
+- **Pairing sheet:** pressing "Add a computer" opens a `Sheet` that requests a one-time code, builds `drover-connector <origin> <code>` from the signed-in origin beside `CopyButton` ("Copy the command"), shows the 10-minute single-use instructions and the privacy notice, and switches to the expired-code sentence when the code runs out.
+- **Computer rows:** each card shows the computer name, "Connected" (`DvOk`) or "Last seen …" (`DvText3`), its offered folders in full in `DvTextMono`, read-only badges when routines or shared conversations are allowed on that computer, and a one-click "Remove" action (accessible name "Remove \<computer\>").
+- **Mobile rule:** only this standard API-backed screen ships in the shared native client; connector loop and screen-control code never compile into Android, iOS, or browser builds.
+
 ## What never leaves the computer, and what does
 
 - **Stays on the person's computer:** the connector's refresh token, any local agent's own sign-in, that agent's model traffic and reasoning, and any file no job read.
@@ -49,5 +57,5 @@ A person pairs their own computer with a space so bots they talk to can work in 
 ## Remaining layers (planned in #661)
 
 - **Layer 1d (#1535):** `local.run`, `local.read_file`, `local.write_file`, `local.list_files`, `HoldsForAPerson` once-per-conversation approval, taint recording, and D1/D2 gating.
-- **Layers 2a–2c (#1536–#1538):** `Drover.Connector`, `Drover.Connector.Cli`, `FolderGuard`, unsigned CLI release packaging notes, and the Computers screen in the client.
+- **Layers 2a–2b (#1536–#1537):** `Drover.Connector`, `Drover.Connector.Cli`, `FolderGuard`, and unsigned CLI release packaging.
 - **Layers 3–5 (#1539–#1541):** `local.agent` over ACP, desktop app hosting of `ConnectorLoop`, and bundled registry discovery with `session/load`.

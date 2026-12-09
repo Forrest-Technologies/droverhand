@@ -60,6 +60,7 @@ public sealed partial class NativeInterfaceRuleTests
         ("Pages/Tools/ToolConnectionsPage.cs", "Tools sheets and dialogs"),
         ("Pages/Tools/PhoneConnectionsPage.cs", "Phone provider sheets and dialogs"),
         ("Pages/Git/GitView.cs", "Git choose-bots sheet"),
+        ("Pages/Computers/ComputersPage.cs", "Computers add-a-computer primary action"),
         ("Pages/ImportForm.cs", "bot and extension import form"),
         ("Pages/Bots/BotEditorPage.xaml.cs", "bot editor save bar"),
         ("Pages/Bots/Parts/RuleForm.cs", "bot editor rule form"),

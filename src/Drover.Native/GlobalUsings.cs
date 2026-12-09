@@ -24,6 +24,7 @@ global using Drover.Client.Streaming;
 global using Drover.Contracts;
 global using Drover.Contracts.Bots;
 global using Drover.Contracts.Cards;
+global using Drover.Contracts.Connectors;
 global using Drover.Contracts.Decisions;
 global using Drover.Contracts.Extensions;
 global using Drover.Contracts.Files;
