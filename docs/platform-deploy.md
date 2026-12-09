@@ -206,7 +206,13 @@ drover (serving app) --tcp 2375--> drover-docker-gate --tcp 2375--> drover-docke
   sandbox. The egress proxy checks the bot's network setting on every connection and refuses private addresses. A
   sandbox with its network off has no network at all.
 - **Idle sandboxes stop, and their files stay.** A stopped sandbox starts again on the bot's next command, from the
-  same home volume.
+  same home volume. CapRover removes every stopped container on the host during each app build ("Pruning
+  containers..." in the build log), stopped sandboxes included. The home volume is not removed, and the server makes
+  the sandbox's container again around it on its next use, with the same settings, network and files. A sandbox is
+  only made new when its home volume is gone too.
+- **Network settings wait for the server to find itself.** Just after the serving app starts, and while the engine
+  does not answer, a bot whose sandbox has a network is told to try again in a moment rather than to change its
+  setting. Only a server that is found not to be running in a container offers no network.
 
 ### The apps
 
@@ -254,7 +260,8 @@ server joins each sandbox's private network itself; its subnet, `10.213.0.0/16` 
 
 A push rebuilds both sandbox images under the same `:latest` names. The server compares the image a stopped sandbox
 was made from with the one its name stands for now; when they differ, it makes the sandbox again from the new image
-when it resumes, with the same home folder, settings and network login. A sandbox that is running keeps its image until
+when it resumes, with the same home folder, settings and network login. It does the same when a new version of the
+server changes the container's own settings (such as the options of its `/tmp` folder), so older sandboxes pick them up. A sandbox that is running keeps its image until
 it next goes idle, so a rebuild never cuts off work in progress. When a new version of the server changes how the desktop starts, a
 sandbox whose session is already up restarts that session the next time its screen is used. Nothing needs restarting
 by hand.

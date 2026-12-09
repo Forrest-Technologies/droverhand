@@ -13,12 +13,15 @@
       "path": "/volumes/create",
       "status": 201,
       "body": {
-        "CreatedAt": "2026-12-09T15:12:45.463639000Z",
+        "CreatedAt": "2026-12-09T20:08:48.655248000Z",
         "Driver": "local",
         "Labels": {
           "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+          "drover.image": "drover-sandbox:local",
           "drover.key": "0193a8f0-0000-7000-8000-000000000003",
           "drover.managed": "true",
+          "drover.memory": "2147483648",
+          "drover.nanocpus": "2000000000",
           "drover.space": "0193a8f0-0000-7000-8000-000000000001"
         },
         "Mountpoint": "/var/lib/kiri/volumes/drover-0193a8f0000070008000000000000003/_data",
@@ -62,7 +65,22 @@
           "Domainname": "",
           "Entrypoint": null,
           "Env": [
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH=/home/user/.local/bin:/home/user/.cargo/bin:/home/user/.npm-global/bin:/home/user/.dotnet/tools:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "DOTNET_ROOT=/usr/share/dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_NOLOGO=1",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "NPM_CONFIG_PREFIX=/home/user/.npm-global",
+            "NPM_CONFIG_UPDATE_NOTIFIER=false",
+            "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            "RUSTUP_HOME=/opt/rustup",
+            "CARGO_HOME=/home/user/.cargo",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
             "HOME=/home/user"
           ],
           "ExposedPorts": null,
@@ -76,12 +94,18 @@
             "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
           },
           "OpenStdin": false,
+          "Shell": [
+            "/bin/bash",
+            "-o",
+            "pipefail",
+            "-c"
+          ],
           "Tty": false,
           "User": "user",
           "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-09T15:12:45.464143000Z",
+        "Created": "2026-12-09T20:08:48.655999000Z",
         "Driver": "overlayfs",
         "ExecIDs": null,
         "HostConfig": {
@@ -156,7 +180,7 @@
           "Sysctls": null,
           "Tmpfs": {
             "/run": "rw,nosuid,nodev,size=16m,mode=1777",
-            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+            "/tmp": "rw,exec,nosuid,nodev,size=512m,mode=1777"
           },
           "UTSMode": "",
           "Ulimits": [],
@@ -233,10 +257,10 @@
           "FinishedAt": "0001-01-01T00:00:00Z",
           "OOMKilled": false,
           "Paused": false,
-          "Pid": 237,
+          "Pid": 188,
           "Restarting": false,
           "Running": true,
-          "StartedAt": "2026-12-09T15:12:45.464597000Z",
+          "StartedAt": "2026-12-09T20:08:48.657763000Z",
           "Status": "running"
         }
       }
@@ -260,7 +284,7 @@
         "OpenStderr": true,
         "OpenStdin": true,
         "OpenStdout": true,
-        "Pid": 239,
+        "Pid": 190,
         "ProcessConfig": {
           "arguments": [
             "-c",
@@ -324,7 +348,22 @@
           "Domainname": "",
           "Entrypoint": null,
           "Env": [
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH=/home/user/.local/bin:/home/user/.cargo/bin:/home/user/.npm-global/bin:/home/user/.dotnet/tools:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "DOTNET_ROOT=/usr/share/dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_NOLOGO=1",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "NPM_CONFIG_PREFIX=/home/user/.npm-global",
+            "NPM_CONFIG_UPDATE_NOTIFIER=false",
+            "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            "RUSTUP_HOME=/opt/rustup",
+            "CARGO_HOME=/home/user/.cargo",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
             "HOME=/home/user"
           ],
           "ExposedPorts": null,
@@ -338,12 +377,18 @@
             "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
           },
           "OpenStdin": false,
+          "Shell": [
+            "/bin/bash",
+            "-o",
+            "pipefail",
+            "-c"
+          ],
           "Tty": false,
           "User": "user",
           "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-09T15:12:45.464143000Z",
+        "Created": "2026-12-09T20:08:48.655999000Z",
         "Driver": "overlayfs",
         "ExecIDs": null,
         "HostConfig": {
@@ -418,7 +463,7 @@
           "Sysctls": null,
           "Tmpfs": {
             "/run": "rw,nosuid,nodev,size=16m,mode=1777",
-            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+            "/tmp": "rw,exec,nosuid,nodev,size=512m,mode=1777"
           },
           "UTSMode": "",
           "Ulimits": [],
@@ -495,10 +540,10 @@
           "FinishedAt": "0001-01-01T00:00:00Z",
           "OOMKilled": false,
           "Paused": false,
-          "Pid": 237,
+          "Pid": 188,
           "Restarting": false,
           "Running": true,
-          "StartedAt": "2026-12-09T15:12:45.464597000Z",
+          "StartedAt": "2026-12-09T20:08:48.657763000Z",
           "Status": "running"
         }
       }
@@ -529,7 +574,22 @@
           "Domainname": "",
           "Entrypoint": null,
           "Env": [
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH=/home/user/.local/bin:/home/user/.cargo/bin:/home/user/.npm-global/bin:/home/user/.dotnet/tools:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "DOTNET_ROOT=/usr/share/dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_NOLOGO=1",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "NPM_CONFIG_PREFIX=/home/user/.npm-global",
+            "NPM_CONFIG_UPDATE_NOTIFIER=false",
+            "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            "RUSTUP_HOME=/opt/rustup",
+            "CARGO_HOME=/home/user/.cargo",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
             "HOME=/home/user"
           ],
           "ExposedPorts": null,
@@ -543,12 +603,18 @@
             "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
           },
           "OpenStdin": false,
+          "Shell": [
+            "/bin/bash",
+            "-o",
+            "pipefail",
+            "-c"
+          ],
           "Tty": false,
           "User": "user",
           "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-09T15:12:45.464143000Z",
+        "Created": "2026-12-09T20:08:48.655999000Z",
         "Driver": "overlayfs",
         "ExecIDs": null,
         "HostConfig": {
@@ -623,7 +689,7 @@
           "Sysctls": null,
           "Tmpfs": {
             "/run": "rw,nosuid,nodev,size=16m,mode=1777",
-            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+            "/tmp": "rw,exec,nosuid,nodev,size=512m,mode=1777"
           },
           "UTSMode": "",
           "Ulimits": [],
@@ -697,13 +763,13 @@
           "Dead": false,
           "Error": "",
           "ExitCode": 143,
-          "FinishedAt": "2026-12-09T15:12:45.468900000Z",
+          "FinishedAt": "2026-12-09T20:08:48.663019000Z",
           "OOMKilled": false,
           "Paused": false,
           "Pid": 0,
           "Restarting": false,
           "Running": false,
-          "StartedAt": "2026-12-09T15:12:45.464597000Z",
+          "StartedAt": "2026-12-09T20:08:48.657763000Z",
           "Status": "exited"
         }
       }
@@ -729,7 +795,22 @@
           "Domainname": "",
           "Entrypoint": null,
           "Env": [
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH=/home/user/.local/bin:/home/user/.cargo/bin:/home/user/.npm-global/bin:/home/user/.dotnet/tools:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "DOTNET_ROOT=/usr/share/dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_NOLOGO=1",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "NPM_CONFIG_PREFIX=/home/user/.npm-global",
+            "NPM_CONFIG_UPDATE_NOTIFIER=false",
+            "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            "RUSTUP_HOME=/opt/rustup",
+            "CARGO_HOME=/home/user/.cargo",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
             "HOME=/home/user"
           ],
           "ExposedPorts": null,
@@ -743,12 +824,18 @@
             "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
           },
           "OpenStdin": false,
+          "Shell": [
+            "/bin/bash",
+            "-o",
+            "pipefail",
+            "-c"
+          ],
           "Tty": false,
           "User": "user",
           "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-09T15:12:45.464143000Z",
+        "Created": "2026-12-09T20:08:48.655999000Z",
         "Driver": "overlayfs",
         "ExecIDs": null,
         "HostConfig": {
@@ -823,7 +910,7 @@
           "Sysctls": null,
           "Tmpfs": {
             "/run": "rw,nosuid,nodev,size=16m,mode=1777",
-            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+            "/tmp": "rw,exec,nosuid,nodev,size=512m,mode=1777"
           },
           "UTSMode": "",
           "Ulimits": [],
@@ -897,13 +984,13 @@
           "Dead": false,
           "Error": "",
           "ExitCode": 143,
-          "FinishedAt": "2026-12-09T15:12:45.468900000Z",
+          "FinishedAt": "2026-12-09T20:08:48.663019000Z",
           "OOMKilled": false,
           "Paused": false,
           "Pid": 0,
           "Restarting": false,
           "Running": false,
-          "StartedAt": "2026-12-09T15:12:45.464597000Z",
+          "StartedAt": "2026-12-09T20:08:48.657763000Z",
           "Status": "exited"
         }
       }
@@ -922,14 +1009,35 @@
           ],
           "Entrypoint": null,
           "Env": [
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            "PATH=/home/user/.local/bin:/home/user/.cargo/bin:/home/user/.npm-global/bin:/home/user/.dotnet/tools:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "DOTNET_ROOT=/usr/share/dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_NOLOGO=1",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "NPM_CONFIG_PREFIX=/home/user/.npm-global",
+            "NPM_CONFIG_UPDATE_NOTIFIER=false",
+            "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            "RUSTUP_HOME=/opt/rustup",
+            "CARGO_HOME=/home/user/.cargo",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt"
           ],
           "Healthcheck": null,
           "Labels": null,
+          "Shell": [
+            "/bin/bash",
+            "-o",
+            "pipefail",
+            "-c"
+          ],
           "User": "1000:1000",
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-09T03:08:24.486955619Z",
+        "Created": "2026-12-09T16:58:31.47071877Z",
         "Id": "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
         "Os": "linux",
         "RepoDigests": [],
@@ -940,11 +1048,17 @@
           "Layers": [
             "sha256:3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
             "sha256:abd0bdc839ab6fcd4ea58f86d2ca2e1248a1cc557478bee7770d095fe4954ab2",
-            "sha256:b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a"
+            "sha256:b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a",
+            "sha256:59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
+            "sha256:0f1875983ec7b28ccccb246ae43441b9f3b8fbccda67a396792a0c825b0dc245",
+            "sha256:0e3ca5e04d9178c8d849b3be419169f50139827694bfd50f375157f839a86cd4",
+            "sha256:eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
+            "sha256:dab54820ec013cdda11d8e483ebc76c93614398e09004118fd198871aafba052",
+            "sha256:3b6af5506126252167630e1b9e3c99b5faa71177a8bb2c7d882df4cd3573a3fb"
           ],
           "Type": "layers"
         },
-        "Size": 78112651
+        "Size": 918672515
       }
     },
     {
@@ -973,7 +1087,22 @@
           "Domainname": "",
           "Entrypoint": null,
           "Env": [
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH=/home/user/.local/bin:/home/user/.cargo/bin:/home/user/.npm-global/bin:/home/user/.dotnet/tools:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "DOTNET_ROOT=/usr/share/dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_NOLOGO=1",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "NPM_CONFIG_PREFIX=/home/user/.npm-global",
+            "NPM_CONFIG_UPDATE_NOTIFIER=false",
+            "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            "RUSTUP_HOME=/opt/rustup",
+            "CARGO_HOME=/home/user/.cargo",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
             "HOME=/home/user"
           ],
           "ExposedPorts": null,
@@ -987,12 +1116,18 @@
             "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
           },
           "OpenStdin": false,
+          "Shell": [
+            "/bin/bash",
+            "-o",
+            "pipefail",
+            "-c"
+          ],
           "Tty": false,
           "User": "user",
           "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-09T15:12:45.464143000Z",
+        "Created": "2026-12-09T20:08:48.655999000Z",
         "Driver": "overlayfs",
         "ExecIDs": null,
         "HostConfig": {
@@ -1067,7 +1202,7 @@
           "Sysctls": null,
           "Tmpfs": {
             "/run": "rw,nosuid,nodev,size=16m,mode=1777",
-            "/tmp": "rw,nosuid,nodev,size=512m,mode=1777"
+            "/tmp": "rw,exec,nosuid,nodev,size=512m,mode=1777"
           },
           "UTSMode": "",
           "Ulimits": [],
@@ -1144,10 +1279,10 @@
           "FinishedAt": "0001-01-01T00:00:00Z",
           "OOMKilled": false,
           "Paused": false,
-          "Pid": 243,
+          "Pid": 194,
           "Restarting": false,
           "Running": true,
-          "StartedAt": "2026-12-09T15:12:45.469476000Z",
+          "StartedAt": "2026-12-09T20:08:48.663777000Z",
           "Status": "running"
         }
       }
@@ -1157,21 +1292,21 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/exec",
       "status": 201,
       "body": {
-        "Id": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18"
+        "Id": "60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958"
       }
     },
     {
       "method": "GET",
-      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/json",
+      "path": "/exec/60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958/json",
       "status": 200,
       "body": {
         "ContainerID": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "ExitCode": null,
-        "ID": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
+        "ID": "60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958",
         "OpenStderr": true,
         "OpenStdin": false,
         "OpenStdout": true,
-        "Pid": 245,
+        "Pid": 196,
         "ProcessConfig": {
           "arguments": [
             "-c",
@@ -1189,12 +1324,12 @@
     },
     {
       "method": "GET",
-      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/json",
+      "path": "/exec/60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958/json",
       "status": 200,
       "body": {
         "ContainerID": "0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "ExitCode": 0,
-        "ID": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
+        "ID": "60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958",
         "OpenStderr": true,
         "OpenStdin": false,
         "OpenStdout": true,
@@ -1222,7 +1357,7 @@
       "input_base64": "aGVsbG8A/wE="
     },
     {
-      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/start",
+      "path": "/exec/60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958/start",
       "output_base64": "AQAAAAAAAAhoZWxsbwD/AQ=="
     }
   ]

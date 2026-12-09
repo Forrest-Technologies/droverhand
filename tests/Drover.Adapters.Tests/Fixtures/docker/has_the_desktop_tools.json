@@ -1,6 +1,6 @@
 {
   "provenance": "captured",
-  "note": "Captured from Docker Engine 27.5.1 (API 1.47, linux/arm64; Kiri 0.2.1) on 2026-12-09 by running the has_the_desktop_tools scenario of the live conformance suite against a local engine with DROVER_TEST_DOCKER_CAPTURE set. Scrubbed: container, exec and image ids are replaced by made-up ones (the same id keeps the same replacement, and the short form follows it), and the access token\u0027s hash label by a placeholder (0...01) that the replay swaps for the hash of the rig\u0027s token. Everything else, including times and the order of answers, is as returned.",
+  "note": "Captured from Docker Engine 27.5.1 (API 1.47, linux/arm64; Kiri 0.3.2) on 2026-12-09 by running the has_the_desktop_tools scenario of the live conformance suite against a local engine with DROVER_TEST_DOCKER_CAPTURE set. Scrubbed: container, exec and image ids are replaced by made-up ones (the same id keeps the same replacement, and the short form follows it), and the access token\u0027s hash label by a placeholder (0...01) that the replay swaps for the hash of the rig\u0027s token. Everything else, including times and the order of answers, is as returned.",
   "exchanges": [
     {
       "method": "GET",
@@ -9,20 +9,43 @@
       "body": {
         "Architecture": "arm64",
         "Config": {
+          "ArgsEscaped": true,
           "Cmd": [
             "sleep",
             "infinity"
           ],
           "Entrypoint": null,
           "Env": [
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH=/home/user/.local/bin:/home/user/.cargo/bin:/home/user/.npm-global/bin:/home/user/.dotnet/tools:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "DOTNET_ROOT=/usr/share/dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_NOLOGO=1",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "NPM_CONFIG_PREFIX=/home/user/.npm-global",
+            "NPM_CONFIG_UPDATE_NOTIFIER=false",
+            "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            "RUSTUP_HOME=/opt/rustup",
+            "CARGO_HOME=/home/user/.cargo",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
             "NO_AT_BRIDGE=1"
           ],
           "Healthcheck": null,
+          "Labels": null,
+          "Shell": [
+            "/bin/bash",
+            "-o",
+            "pipefail",
+            "-c"
+          ],
           "User": "1000:1000",
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-09T03:05:55.304846339Z",
+        "Created": "2026-12-09T16:59:57.114488144Z",
         "Id": "sha256:0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
         "Os": "linux",
         "RepoDigests": [],
@@ -33,11 +56,17 @@
           "Layers": [
             "sha256:d251c3314248bf696e0be6238ec28e87d2e241053f73f0b568db16fd846d4bab",
             "sha256:8171cb7ab6586ea5d31ae2fc97a95bbb4073d5679d3958cbca38d361dbcc367f",
-            "sha256:ed39329e5be62263e2f0efd37fa087505e4b5ee0a3542ee24a209f1a05ec6861"
+            "sha256:ed39329e5be62263e2f0efd37fa087505e4b5ee0a3542ee24a209f1a05ec6861",
+            "sha256:3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+            "sha256:abd0bdc839ab6fcd4ea58f86d2ca2e1248a1cc557478bee7770d095fe4954ab2",
+            "sha256:b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a",
+            "sha256:59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
+            "sha256:0f1875983ec7b28ccccb246ae43441b9f3b8fbccda67a396792a0c825b0dc245",
+            "sha256:0e3ca5e04d9178c8d849b3be419169f50139827694bfd50f375157f839a86cd4"
           ],
           "Type": "layers"
         },
-        "Size": 340710923
+        "Size": 1152914264
       }
     },
     {
@@ -51,12 +80,17 @@
       "path": "/volumes/create",
       "status": 201,
       "body": {
-        "CreatedAt": "2026-12-09T03:11:54.333003000Z",
+        "CreatedAt": "2026-12-09T20:08:46.449744000Z",
         "Driver": "local",
         "Labels": {
+          "drover.environment": "[\u0022DISPLAY=:0\u0022]",
           "drover.group": "0193a8f0-0000-7000-8000-000000000002",
+          "drover.image": "drover-sandbox-desktop:local",
           "drover.key": "0193a8f0-0000-7000-8000-000000000003",
           "drover.managed": "true",
+          "drover.memory": "4294967296",
+          "drover.nanocpus": "2000000000",
+          "drover.shm": "536870912",
           "drover.space": "0193a8f0-0000-7000-8000-000000000001"
         },
         "Mountpoint": "/var/lib/kiri/volumes/drover-0193a8f0000070008000000000000003/_data",
@@ -70,7 +104,7 @@
       "path": "/containers/create",
       "status": 201,
       "body": {
-        "Id": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "Id": "eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
         "Warnings": []
       }
     },
@@ -84,6 +118,7 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/json",
       "status": 200,
       "body": {
+        "AppArmorProfile": "",
         "Args": [
           "-f",
           "/dev/null"
@@ -99,12 +134,28 @@
           "Domainname": "",
           "Entrypoint": null,
           "Env": [
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH=/home/user/.local/bin:/home/user/.cargo/bin:/home/user/.npm-global/bin:/home/user/.dotnet/tools:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "DOTNET_ROOT=/usr/share/dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_NOLOGO=1",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "NPM_CONFIG_PREFIX=/home/user/.npm-global",
+            "NPM_CONFIG_UPDATE_NOTIFIER=false",
+            "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            "RUSTUP_HOME=/opt/rustup",
+            "CARGO_HOME=/home/user/.cargo",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
             "NO_AT_BRIDGE=1",
             "HOME=/home/user",
             "DISPLAY=:0"
           ],
-          "Hostname": "3bf869026ffb",
+          "ExposedPorts": null,
+          "Hostname": "eb4fd681f6f4",
           "Image": "drover-sandbox-desktop:local",
           "Labels": {
             "drover.group": "0193a8f0-0000-7000-8000-000000000002",
@@ -114,20 +165,30 @@
             "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
           },
           "OpenStdin": false,
+          "Shell": [
+            "/bin/bash",
+            "-o",
+            "pipefail",
+            "-c"
+          ],
           "Tty": false,
           "User": "user",
+          "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-09T03:11:54.334642000Z",
+        "Created": "2026-12-09T20:08:46.450461000Z",
         "Driver": "overlayfs",
+        "ExecIDs": null,
         "HostConfig": {
           "AutoRemove": false,
+          "Binds": null,
           "CapAdd": [],
           "CapDrop": [
             "ALL"
           ],
-          "CpuPeriod": 100000,
-          "CpuQuota": 200000,
+          "CgroupnsMode": "private",
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
           "CpuShares": 0,
           "DeviceCgroupRules": null,
           "Devices": [],
@@ -136,16 +197,48 @@
           "DnsSearch": [],
           "GroupAdd": null,
           "Init": true,
+          "IpcMode": "private",
           "Links": null,
           "LogConfig": {
             "Config": {},
             "Type": "json-file"
           },
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
           "Memory": 4294967296,
+          "MemorySwap": 4294967296,
+          "Mounts": [
+            {
+              "Source": "drover-0193a8f0000070008000000000000003",
+              "Target": "/home/user",
+              "Type": "volume"
+            }
+          ],
           "NanoCpus": 2000000000,
           "NetworkMode": "none",
+          "PidMode": "",
           "PidsLimit": 1024,
+          "PortBindings": {},
           "Privileged": false,
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ],
           "ReadonlyRootfs": true,
           "RestartPolicy": {
             "MaximumRetryCount": 0,
@@ -156,11 +249,18 @@
           ],
           "ShmSize": 536870912,
           "Sysctls": null,
-          "Ulimits": []
+          "Tmpfs": {
+            "/run": "rw,nosuid,nodev,size=16m,mode=1777",
+            "/tmp": "rw,exec,nosuid,nodev,size=512m,mode=1777"
+          },
+          "UTSMode": "",
+          "Ulimits": [],
+          "VolumesFrom": null
         },
-        "Id": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "Id": "eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
         "Image": "sha256:0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
-        "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84/container.log",
+        "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b/container.log",
+        "MountLabel": "",
         "Mounts": [
           {
             "Destination": "/home/user",
@@ -202,7 +302,7 @@
               "Aliases": null,
               "DNSNames": null,
               "DriverOpts": null,
-              "EndpointID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+              "EndpointID": "eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
               "Gateway": "",
               "GlobalIPv6Address": "",
               "GlobalIPv6PrefixLen": 0,
@@ -212,13 +312,14 @@
               "IPv6Gateway": "",
               "Links": null,
               "MacAddress": "",
-              "NetworkID": "abd0bdc839ab6fcd4ea58f86d2ca2e1248a1cc557478bee7770d095fe4954ab2"
+              "NetworkID": "dab54820ec013cdda11d8e483ebc76c93614398e09004118fd198871aafba052"
             }
           },
           "Ports": {}
         },
         "Path": "tail",
         "Platform": "linux",
+        "ProcessLabel": "",
         "RestartCount": 0,
         "State": {
           "Dead": false,
@@ -227,10 +328,10 @@
           "FinishedAt": "0001-01-01T00:00:00Z",
           "OOMKilled": false,
           "Paused": false,
-          "Pid": 10662,
+          "Pid": 108,
           "Restarting": false,
           "Running": true,
-          "StartedAt": "2026-12-09T03:11:54.335188000Z",
+          "StartedAt": "2026-12-09T20:08:46.451735000Z",
           "Status": "running"
         }
       }
@@ -240,28 +341,28 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/exec",
       "status": 201,
       "body": {
-        "Id": "b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a"
+        "Id": "3b6af5506126252167630e1b9e3c99b5faa71177a8bb2c7d882df4cd3573a3fb"
       }
     },
     {
       "method": "GET",
-      "path": "/exec/b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a/json",
+      "path": "/exec/3b6af5506126252167630e1b9e3c99b5faa71177a8bb2c7d882df4cd3573a3fb/json",
       "status": 200,
       "body": {
-        "ContainerID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ContainerID": "eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
         "ExitCode": null,
-        "ID": "b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a",
+        "ID": "3b6af5506126252167630e1b9e3c99b5faa71177a8bb2c7d882df4cd3573a3fb",
         "OpenStderr": true,
         "OpenStdin": false,
         "OpenStdout": true,
-        "Pid": 10663,
+        "Pid": 110,
         "ProcessConfig": {
           "arguments": [
             "-w",
             "bash",
             "-c",
             "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
-            "74a0c2472f654c26b62c21b069ca60e0",
+            "28e43670ec694097aec7c285dc1b7379",
             "/bin/bash",
             "-l",
             "-c",
@@ -277,12 +378,12 @@
     },
     {
       "method": "GET",
-      "path": "/exec/b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a/json",
+      "path": "/exec/3b6af5506126252167630e1b9e3c99b5faa71177a8bb2c7d882df4cd3573a3fb/json",
       "status": 200,
       "body": {
-        "ContainerID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ContainerID": "eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
         "ExitCode": 0,
-        "ID": "b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a",
+        "ID": "3b6af5506126252167630e1b9e3c99b5faa71177a8bb2c7d882df4cd3573a3fb",
         "OpenStderr": true,
         "OpenStdin": false,
         "OpenStdout": true,
@@ -293,7 +394,7 @@
             "bash",
             "-c",
             "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
-            "74a0c2472f654c26b62c21b069ca60e0",
+            "28e43670ec694097aec7c285dc1b7379",
             "/bin/bash",
             "-l",
             "-c",
@@ -312,6 +413,7 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/json",
       "status": 200,
       "body": {
+        "AppArmorProfile": "",
         "Args": [
           "-f",
           "/dev/null"
@@ -327,12 +429,28 @@
           "Domainname": "",
           "Entrypoint": null,
           "Env": [
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH=/home/user/.local/bin:/home/user/.cargo/bin:/home/user/.npm-global/bin:/home/user/.dotnet/tools:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "DOTNET_ROOT=/usr/share/dotnet",
+            "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_NOLOGO=1",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1",
+            "PIP_BREAK_SYSTEM_PACKAGES=1",
+            "NPM_CONFIG_PREFIX=/home/user/.npm-global",
+            "NPM_CONFIG_UPDATE_NOTIFIER=false",
+            "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+            "RUSTUP_HOME=/opt/rustup",
+            "CARGO_HOME=/home/user/.cargo",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
             "NO_AT_BRIDGE=1",
             "HOME=/home/user",
             "DISPLAY=:0"
           ],
-          "Hostname": "3bf869026ffb",
+          "ExposedPorts": null,
+          "Hostname": "eb4fd681f6f4",
           "Image": "drover-sandbox-desktop:local",
           "Labels": {
             "drover.group": "0193a8f0-0000-7000-8000-000000000002",
@@ -342,20 +460,30 @@
             "drover.token": "0000000000000000000000000000000000000000000000000000000000000001"
           },
           "OpenStdin": false,
+          "Shell": [
+            "/bin/bash",
+            "-o",
+            "pipefail",
+            "-c"
+          ],
           "Tty": false,
           "User": "user",
+          "Volumes": null,
           "WorkingDir": "/home/user"
         },
-        "Created": "2026-12-09T03:11:54.334642000Z",
+        "Created": "2026-12-09T20:08:46.450461000Z",
         "Driver": "overlayfs",
+        "ExecIDs": null,
         "HostConfig": {
           "AutoRemove": false,
+          "Binds": null,
           "CapAdd": [],
           "CapDrop": [
             "ALL"
           ],
-          "CpuPeriod": 100000,
-          "CpuQuota": 200000,
+          "CgroupnsMode": "private",
+          "CpuPeriod": 0,
+          "CpuQuota": 0,
           "CpuShares": 0,
           "DeviceCgroupRules": null,
           "Devices": [],
@@ -364,16 +492,48 @@
           "DnsSearch": [],
           "GroupAdd": null,
           "Init": true,
+          "IpcMode": "private",
           "Links": null,
           "LogConfig": {
             "Config": {},
             "Type": "json-file"
           },
+          "MaskedPaths": [
+            "/proc/acpi",
+            "/proc/asound",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/sys/devices/virtual/powercap",
+            "/sys/firmware"
+          ],
           "Memory": 4294967296,
+          "MemorySwap": 4294967296,
+          "Mounts": [
+            {
+              "Source": "drover-0193a8f0000070008000000000000003",
+              "Target": "/home/user",
+              "Type": "volume"
+            }
+          ],
           "NanoCpus": 2000000000,
           "NetworkMode": "none",
+          "PidMode": "",
           "PidsLimit": 1024,
+          "PortBindings": {},
           "Privileged": false,
+          "ReadonlyPaths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ],
           "ReadonlyRootfs": true,
           "RestartPolicy": {
             "MaximumRetryCount": 0,
@@ -384,11 +544,18 @@
           ],
           "ShmSize": 536870912,
           "Sysctls": null,
-          "Ulimits": []
+          "Tmpfs": {
+            "/run": "rw,nosuid,nodev,size=16m,mode=1777",
+            "/tmp": "rw,exec,nosuid,nodev,size=512m,mode=1777"
+          },
+          "UTSMode": "",
+          "Ulimits": [],
+          "VolumesFrom": null
         },
-        "Id": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "Id": "eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
         "Image": "sha256:0edb3db454232eee7ed874835e959d685dfe40af605b2f17af0a5532552011ec",
-        "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84/container.log",
+        "LogPath": "/Users/steven/Library/Application Support/Kiri/containers/eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b/container.log",
+        "MountLabel": "",
         "Mounts": [
           {
             "Destination": "/home/user",
@@ -430,7 +597,7 @@
               "Aliases": null,
               "DNSNames": null,
               "DriverOpts": null,
-              "EndpointID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+              "EndpointID": "eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
               "Gateway": "",
               "GlobalIPv6Address": "",
               "GlobalIPv6PrefixLen": 0,
@@ -440,13 +607,14 @@
               "IPv6Gateway": "",
               "Links": null,
               "MacAddress": "",
-              "NetworkID": "abd0bdc839ab6fcd4ea58f86d2ca2e1248a1cc557478bee7770d095fe4954ab2"
+              "NetworkID": "dab54820ec013cdda11d8e483ebc76c93614398e09004118fd198871aafba052"
             }
           },
           "Ports": {}
         },
         "Path": "tail",
         "Platform": "linux",
+        "ProcessLabel": "",
         "RestartCount": 0,
         "State": {
           "Dead": false,
@@ -455,10 +623,10 @@
           "FinishedAt": "0001-01-01T00:00:00Z",
           "OOMKilled": false,
           "Paused": false,
-          "Pid": 10662,
+          "Pid": 108,
           "Restarting": false,
           "Running": true,
-          "StartedAt": "2026-12-09T03:11:54.335188000Z",
+          "StartedAt": "2026-12-09T20:08:46.451735000Z",
           "Status": "running"
         }
       }
@@ -468,28 +636,28 @@
       "path": "/containers/drover-0193a8f0000070008000000000000003/exec",
       "status": 201,
       "body": {
-        "Id": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18"
+        "Id": "60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958"
       }
     },
     {
       "method": "GET",
-      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/json",
+      "path": "/exec/60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958/json",
       "status": 200,
       "body": {
-        "ContainerID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ContainerID": "eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
         "ExitCode": null,
-        "ID": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
+        "ID": "60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958",
         "OpenStderr": true,
         "OpenStdin": false,
         "OpenStdout": true,
-        "Pid": 10670,
+        "Pid": 116,
         "ProcessConfig": {
           "arguments": [
             "-w",
             "bash",
             "-c",
             "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
-            "6197b83445914b5b81b31ddbcf26d8e3",
+            "5aaa3818c7734c41b3104ac1cedefd6b",
             "/usr/bin/printenv",
             "DISPLAY"
           ],
@@ -503,12 +671,12 @@
     },
     {
       "method": "GET",
-      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/json",
+      "path": "/exec/60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958/json",
       "status": 200,
       "body": {
-        "ContainerID": "3bf869026ffbcb1de48a4a265276061c2ef965799888b260868c67f0a65efa84",
+        "ContainerID": "eb4fd681f6f466810d52cd57ed1ce8c863160ca3108f4ed5b0057b69ba425e5b",
         "ExitCode": 0,
-        "ID": "59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18",
+        "ID": "60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958",
         "OpenStderr": true,
         "OpenStdin": false,
         "OpenStdout": true,
@@ -519,7 +687,7 @@
             "bash",
             "-c",
             "mkdir -p /run/drover \u0026\u0026 echo $$ \u003E \u0022/run/drover/$0.pid\u0022 \u0026\u0026 { \u0022$@\u0022; code=$?; rm -f \u0022/run/drover/$0.pid\u0022; exit $code; }",
-            "6197b83445914b5b81b31ddbcf26d8e3",
+            "5aaa3818c7734c41b3104ac1cedefd6b",
             "/usr/bin/printenv",
             "DISPLAY"
           ],
@@ -534,11 +702,11 @@
   ],
   "streams": [
     {
-      "path": "/exec/b9981363a7576c206aac02ae37d476e7fe9e38a6d08d81a5e686d832b7996f8a/start",
-      "output_base64": "AQAAAAAAAFQvdXNyL2Jpbi9YdmZiCi91c3IvYmluL3N0YXJ0eGZjZTQKL3Vzci9iaW4veGRvdG9vbAovdXNyL2Jpbi9zY3JvdAovdXNyL2Jpbi94ZHB5aW5mbwoBAAAAAAAAHy91c3IvYmluL3NldHNpZAovdXNyL2Jpbi9wZ3JlcAo="
+      "path": "/exec/3b6af5506126252167630e1b9e3c99b5faa71177a8bb2c7d882df4cd3573a3fb/start",
+      "output_base64": "AQAAAAAAAA4vdXNyL2Jpbi9YdmZiCgEAAAAAAAAUL3Vzci9iaW4vc3RhcnR4ZmNlNAoBAAAAAAAAES91c3IvYmluL3hkb3Rvb2wKAQAAAAAAAA8vdXNyL2Jpbi9zY3JvdAoBAAAAAAAAIi91c3IvYmluL3hkcHlpbmZvCi91c3IvYmluL3NldHNpZAoBAAAAAAAADy91c3IvYmluL3BncmVwCg=="
     },
     {
-      "path": "/exec/59899ee4391a2a03d5054b60eada4bfc803f00122d31f92a79c3dc9a73539b18/start",
+      "path": "/exec/60825788fc6d6544eab4ee91c9d8347c8c95040e3e6a9cd4d4ebbbd4dfdea958/start",
       "output_base64": "AQAAAAAAAAM6MAo="
     }
   ]

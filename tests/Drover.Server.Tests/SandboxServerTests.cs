@@ -273,7 +273,9 @@ public sealed class SandboxKeySettingTests
         provider.Kind.Should().Be("docker");
         provider.Capabilities.HardBoundary.Should().BeFalse("containers share the host's kernel");
         provider.Capabilities.Desktop.Should().BeTrue("the default desktop image is offered");
-        provider.Capabilities.Networks.Should().BeEquivalentTo([NetworkAccess.Off]);
+        provider.Capabilities.Networks.Should().BeEquivalentTo(
+            [NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open],
+            "until a settle finds the server is not in a container, every setting is offered and a networked request waits");
         provider.Capabilities.PausesOnItsOwn.Should().BeFalse("the sweep stops idle containers");
         services.GetRequiredService<SandboxAvailability>().IsConfigured.Should().BeTrue();
         services.GetServices<BuiltinTool>().Select(tool => tool.Name).Should().Contain(SandboxTools.Names);
