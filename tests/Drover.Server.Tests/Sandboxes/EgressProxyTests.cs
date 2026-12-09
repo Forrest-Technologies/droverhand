@@ -32,6 +32,19 @@ public sealed class EgressProxyTests
     }
 
     [Fact]
+    public async Task Requests_that_ask_before_signing_in_never_block_the_address()
+    {
+        var rig = new Rig();
+
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            (await rig.Ask("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")).Should().StartWith("HTTP/1.1 407");
+        }
+
+        (await rig.Ask(Rig.Connect("example.com:443"))).Should().StartWith("HTTP/1.1 200", "a browser or .NET asks first on every new connection, and is not guessing a login");
+    }
+
+    [Fact]
     public async Task A_wrong_token_gets_407_and_repeated_failures_from_one_address_are_slowed()
     {
         var rig = new Rig { Grant = null };

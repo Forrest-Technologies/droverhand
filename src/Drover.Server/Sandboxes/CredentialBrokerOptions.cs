@@ -35,7 +35,7 @@ public sealed class CredentialBrokerOptions
     /// <summary>How long the proxy waits to connect to the host a sandbox asked for.</summary>
     public int ConnectSeconds { get; set; } = 15;
 
-    /// <summary>How many failed sign-ins one address may make in a minute before it is refused without being checked.</summary>
+    /// <summary>How many wrong logins one address may send in a minute before it is refused without being checked. A request with no login is asked for one and does not count.</summary>
     public int SignInFailuresPerMinute { get; set; } = 20;
 
     /// <summary>
