@@ -25,6 +25,8 @@ ADR 0037 says a native client that authenticates directly to its own provider ne
 
 The runner runs as a non-root user, gives the tool an allowlisted environment with its cache and state in the turn's own folder, passes arguments as a list and never through a shell, bounds output size, time and concurrency (a few turns for each profile with a short queue, more for the runner as a whole), and kills the process tree when a turn is cancelled. A profile id appears in the runner's addresses, so neither the server's client for the runner nor the runner's request logging writes request paths to the log. The runner's way out is an ordinary network: it is not limited to the provider.
 
+The installer is the provider's script, downloaded over https to a file and then run as the runner's own user, with the release DroverHand was tested with unless the operator names another. That makes the provider's download a trust boundary as wide as the tool itself: whatever it installs runs as the runner's user, can read every profile on the runner and reach anything the runner's network reaches. It cannot reach the database or the server's secrets, which the runner does not have. Pinning the version narrows what a fresh volume takes; it does not check what the provider serves for that version.
+
 The person running the server is responsible for their own use of the tool under the provider's terms. DroverHand does not accept those terms for anyone.
 
 ## Consequences

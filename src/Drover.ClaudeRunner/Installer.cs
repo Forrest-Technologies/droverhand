@@ -3,12 +3,16 @@ namespace Drover.ClaudeRunner;
 /// <summary>
 /// Installs the provider's command line tool the first time a sign-in needs it, with the provider's own installer,
 /// into the tool's volume. Nothing is installed when the runner starts, so a server where nobody signs in with a Claude
-/// plan never fetches the tool. One install runs at a time; a sign-in that comes while it runs is told so. A failed
-/// install is reported for a short while, and the next sign-in after that tries again.
+/// plan never fetches the tool. The tool counts as installed only once it answers with its version. One install runs
+/// at a time, and no sign-in starts while it runs. A failed install is reported for a short while, with the
+/// installer's last output in the log, and the next sign-in after that tries again.
 /// </summary>
 public sealed class Installer(IOptions<RunnerOptions> options, ClaudeCli cli, TimeProvider time, ILogger<Installer> logger)
 {
     #region Private Fields
+
+    /// <summary>How long a sign-in waits for a check or install before it is told to try again.</summary>
+    private static readonly TimeSpan briefWait = TimeSpan.FromSeconds(5);
 
     private readonly Lock sync = new();
 
@@ -16,11 +20,25 @@ public sealed class Installer(IOptions<RunnerOptions> options, ClaudeCli cli, Ti
 
     private DateTimeOffset? failedAt;
 
+    private bool installed;
+
     #endregion
 
     #region Properties
 
-    /// <summary>True while an install runs.</summary>
+    /// <summary>True once the tool has answered with its version.</summary>
+    public bool IsInstalled
+    {
+        get
+        {
+            lock (sync)
+            {
+                return installed;
+            }
+        }
+    }
+
+    /// <summary>True while a check or an install runs.</summary>
     public bool IsInstalling
     {
         get
@@ -36,29 +54,43 @@ public sealed class Installer(IOptions<RunnerOptions> options, ClaudeCli cli, Ti
 
     #region Public Methods
 
-    /// <summary>Whether the tool is ready, and when it is not, starts an install unless one runs or one failed lately.</summary>
-    public InstallState Ensure()
+    /// <summary>
+    /// Whether the tool is ready. When it is not known to be, this checks it and installs it if needed, unless that
+    /// already runs or failed lately, and waits a few seconds for the answer, so a tool that is already in place is
+    /// found at the first sign-in after a restart.
+    /// </summary>
+    public async Task<InstallState> Ensure()
     {
-        if (cli.IsInstalled())
-        {
-            return InstallState.Installed;
-        }
+        Task preparing;
 
         lock (sync)
         {
-            if (running is { IsCompleted: false })
+            if (installed)
             {
-                return InstallState.Installing;
+                return InstallState.Installed;
             }
 
-            if (failedAt is { } failed && time.GetUtcNow() - failed < options.Value.InstallRetryAfter)
+            if (running is not { IsCompleted: false })
             {
-                return InstallState.Failed;
+                if (failedAt is { } failed && time.GetUtcNow() - failed < options.Value.InstallRetryAfter)
+                {
+                    return InstallState.Failed;
+                }
+
+                failedAt = null;
+                running = Task.Run(Prepare);
             }
 
-            failedAt = null;
-            running = Task.Run(Install);
-            return InstallState.Installing;
+            preparing = running;
+        }
+
+        await preparing.WaitAsync(briefWait, time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        lock (sync)
+        {
+            return installed ? InstallState.Installed
+                : running is { IsCompleted: false } ? InstallState.Installing
+                : InstallState.Failed;
         }
     }
 
@@ -66,31 +98,45 @@ public sealed class Installer(IOptions<RunnerOptions> options, ClaudeCli cli, Ti
 
     #region Private Methods
 
-    private async Task Install()
+    /// <summary>Checks for the tool, installs it when it does not answer, and records how that went. Never throws.</summary>
+    private async Task Prepare()
     {
-        logger.LogInformation("Installing the Claude Code command line tool with the provider's installer");
-        var installed = false;
+        var ready = false;
 
         try
         {
-            installed = await cli.Install(CancellationToken.None);
-        }
-        catch (Exception failure) when (failure is ToolNotStartedException or OperationCanceledException or OutputTooLargeException or IOException)
-        {
-            logger.LogWarning(failure, "The installer did not finish");
-        }
+            if (await cli.Version(CancellationToken.None) is { } found)
+            {
+                logger.LogInformation("Claude Code {Version} is installed", found);
+                ready = true;
+            }
+            else
+            {
+                logger.LogInformation("Installing the Claude Code command line tool with the provider's installer");
+                var (exit, tail) = await cli.Install(CancellationToken.None);
+                var version = exit == 0 ? await cli.Version(CancellationToken.None) : null;
 
-        if (installed)
-        {
-            logger.LogInformation("The Claude Code command line tool is installed");
-            return;
+                if (version is not null)
+                {
+                    logger.LogInformation("Claude Code {Version} is installed", version);
+                    ready = true;
+                }
+                else
+                {
+                    logger.LogWarning("The Claude Code command line tool could not be installed. The installer ended with exit code {ExitCode}; its last output was: {Output}", exit, tail);
+                }
+            }
         }
-
-        logger.LogWarning("The Claude Code command line tool could not be installed");
+        catch (Exception failure)
+        {
+            // Any failure is a failed install, never a stuck one; it is tried again after a short while.
+            logger.LogWarning("The installer did not finish: {Failure}", failure.GetType().Name);
+        }
 
         lock (sync)
         {
-            failedAt = time.GetUtcNow();
+            installed = ready;
+            failedAt = ready ? null : time.GetUtcNow();
         }
     }
 

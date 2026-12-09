@@ -81,6 +81,43 @@ public sealed class PartsTests
 
     #endregion
 
+    #region Turn Places
+
+    [Fact]
+    public async Task Stopping_a_place_that_was_given_back_does_nothing()
+    {
+        using var turns = Lanes(1, 0);
+        var place = (await turns.Enter(Profile, Token)).Place!;
+
+        place.Dispose();
+
+        FluentActions.Invoking(place.Stop).Should().NotThrow();
+        await turns.Close(Profile);
+    }
+
+    [Fact]
+    public async Task Closing_a_profile_turns_away_waiting_and_later_turns_and_waits_for_the_running_one_to_leave()
+    {
+        using var turns = Lanes(1, 1);
+        var running = (await turns.Enter(Profile, Token)).Place!;
+        var waiting = turns.Enter(Profile, Token);
+
+        var closing = turns.Close(Profile);
+        var turnedAway = await waiting.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Token);
+
+        turnedAway.IsClosed.Should().BeTrue("a turn waiting in the queue is woken and refused");
+        running.Cancel.IsCancellationRequested.Should().BeTrue("the running turn is stopped");
+        closing.IsCompleted.Should().BeFalse("the folder may not go while a turn is still in it");
+        (await turns.Enter(Profile, Token)).IsClosed.Should().BeTrue("no turn starts in a profile being removed");
+
+        running.Dispose();
+        await closing.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        (await turns.Enter(Profile, Token)).IsClosed.Should().BeTrue("nor after it is removed");
+    }
+
+    #endregion
+
     #region Stand-in Tool Server
 
     [Fact]
@@ -100,6 +137,22 @@ public sealed class PartsTests
         unknown["error"]!["code"]!.GetValue<int>().Should().Be(-32601);
         notice.Should().BeNull("a notification has no answer");
     }
+
+    #endregion
+
+    #region Private Methods
+
+    private const string Profile = "0123456789abcdef0123456789abcdef";
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    /// <summary>Turn places alone: entering and closing need neither the tool nor a profile on disk.</summary>
+    private static Turns Lanes(int perProfile, int queued) =>
+        new(
+            Options.Create(new RunnerOptions { MostTurnsPerProfile = perProfile, MostQueuedPerProfile = queued, QueueWait = TimeSpan.FromSeconds(30) }),
+            null!,
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Turns>.Instance);
 
     #endregion
 }

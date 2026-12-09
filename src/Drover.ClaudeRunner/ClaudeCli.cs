@@ -8,6 +8,13 @@ namespace Drover.ClaudeRunner;
 /// </summary>
 public sealed class ClaudeCli(IOptions<RunnerOptions> options, Profiles profiles, ILogger<ClaudeCli> logger)
 {
+    #region Private Fields
+
+    /// <summary>How much of the installer's output is kept for the log when it fails.</summary>
+    private const int InstallTailLength = 512;
+
+    #endregion
+
     #region Public Methods
 
     /// <summary>The variables a child of a profile is started with, and no others.</summary>
@@ -38,8 +45,50 @@ public sealed class ClaudeCli(IOptions<RunnerOptions> options, Profiles profiles
         return environment;
     }
 
-    /// <summary>True when the tool is where the installer leaves it.</summary>
-    public bool IsInstalled() => File.Exists(options.Value.CliPath);
+    /// <summary>
+    /// The version the installed tool reports, or null when it is not there or does not answer. A file at the tool's
+    /// path is not enough: an install stopped halfway can leave one that does not run.
+    /// </summary>
+    public async Task<string?> Version(CancellationToken cancellation)
+    {
+        var settings = options.Value;
+
+        if (!File.Exists(settings.CliPath))
+        {
+            return null;
+        }
+
+        using var work = WorkFolder.Create(settings.WorkPath);
+        var start = new ProcessStartInfo(settings.CliPath)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = work.Path,
+        };
+        start.ArgumentList.Add("--version");
+        start.Environment.Clear();
+
+        // The work folder as its home and configuration, so asking for the version writes nothing anywhere else.
+        foreach (var (name, value) in EnvironmentFor(work.Path, work.Path, Environment.GetEnvironmentVariable))
+        {
+            start.Environment[name] = value;
+        }
+
+        await using var process = new ClaudeProcess(Launch(start), logger);
+        process.Input.Close();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        var lines = new BoundedLines(process.Output, 4 * 1024, 16 * 1024);
+        var first = await lines.Next(limit.Token);
+
+        while (await lines.Next(limit.Token) is not null)
+        {
+        }
+
+        return await process.WaitForExit(limit.Token) == 0 && first?.Trim() is { Length: > 0 } version ? version : null;
+    }
 
     /// <summary>Starts the tool for a profile with these arguments, in <paramref name="workFolder"/>.</summary>
     public ClaudeProcess Start(string profileId, IReadOnlyList<string> arguments, string workFolder)
@@ -73,12 +122,11 @@ public sealed class ClaudeCli(IOptions<RunnerOptions> options, Profiles profiles
     }
 
     /// <summary>
-    /// Runs the installer script to its end and says whether the tool is installed after it. The script runs the
-    /// provider's official installer with the tool's volume as its home, the same fixed path, the version the runner
-    /// was given, and the proxy and certificate variables; nothing else of the runner's environment. Its output is
-    /// read and dropped.
+    /// Runs the installer script to its end and returns its exit code and the last of what it printed, for the log.
+    /// The script runs the provider's official installer with the tool's volume as its home, the same fixed path, the
+    /// version the runner was given, and the proxy and certificate variables; nothing else of the runner's environment.
     /// </summary>
-    public async Task<bool> Install(CancellationToken cancellation)
+    public async Task<(int ExitCode, string Tail)> Install(CancellationToken cancellation)
     {
         var settings = options.Value;
         var start = new ProcessStartInfo(settings.InstallerPath)
@@ -109,14 +157,19 @@ public sealed class ClaudeCli(IOptions<RunnerOptions> options, Profiles profiles
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         limit.CancelAfter(settings.InstallTimeout);
         var lines = new BoundedLines(process.Output, 64 * 1024, 4 * 1024 * 1024);
+        var tail = new StringBuilder();
 
-        while (await lines.Next(limit.Token) is not null)
+        while (await lines.Next(limit.Token) is { } line)
         {
+            tail.AppendLine(line);
+
+            if (tail.Length > InstallTailLength)
+            {
+                tail.Remove(0, tail.Length - InstallTailLength);
+            }
         }
 
-        var exit = await process.WaitForExit(limit.Token);
-        logger.LogInformation("The installer ended with exit code {ExitCode}", exit);
-        return exit == 0 && IsInstalled();
+        return (await process.WaitForExit(limit.Token), tail.ToString());
     }
 
     /// <summary>Runs a short command for a profile to its end and returns its exit code and the start of its output.</summary>

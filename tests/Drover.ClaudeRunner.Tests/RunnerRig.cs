@@ -15,6 +15,7 @@ public sealed class RunnerRig : IAsyncDisposable
     private const string Script = """
         #!/bin/bash
         LOG='{log}'
+        if [ "$1" = "--version" ]; then echo "2.1.332 (Claude Code)"; exit 0; fi
         printf '%s\n' "$*" >> "$LOG/calls"
         env > "$LOG/env"
         case "$1 $2" in

@@ -188,15 +188,16 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # Each turn is one run of the tool. These bound what all of them together may take from the machine.
-    mem_limit: ${DROVER_CLAUDE_RUNNER_MEMORY:-2g}
+    # Each turn is one run of the tool. These bound what all of them together may take from the machine: 8 turns and
+    # 4 waiting sign-ins by default, about 2.7 GB and 250 threads at most. docs/self-hosting.md#claude-plan has the rule.
+    mem_limit: ${DROVER_CLAUDE_RUNNER_MEMORY:-3g}
     pids_limit: 512
     tmpfs:
       - /tmp
     environment:
       ClaudeRunner__SecretFile: /run/claude-runner/secret
       # Which release of the tool the first sign-in installs: stable, latest, or a version number.
-      CLAUDE_CODE_VERSION: ${DROVER_CLAUDE_CODE_VERSION:-stable}
+      CLAUDE_CODE_VERSION: ${DROVER_CLAUDE_CODE_VERSION:-2.1.332}
     volumes:
       - drover-runner-secret:/run/claude-runner:ro
       # The tool, as the provider's installer left it.

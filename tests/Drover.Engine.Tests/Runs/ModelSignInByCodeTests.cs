@@ -200,6 +200,27 @@ public sealed class ModelSignInByCodeTests(PostgresServer postgres)
         refused.Problem.Should().Be("Start the sign-in again to get a new code.");
     }
 
+    [Fact]
+    public async Task A_new_start_while_the_earlier_code_is_being_finished_is_refused_and_the_earlier_one_still_finishes()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var (_, signIn, signIns) = Rig(world, ModelSignInWait.Paste);
+        signIn.FinishGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = await signIns.Begin(world.SpaceId, world.UserId, signIn.Kind, null, RunWorld.Token);
+        var finishing = signIns.Finish(world.SpaceId, world.UserId, first.AttemptId, signIn.Approve(FakeModelSignIn.StateOf(first.Address!)).Text, RunWorld.Token);
+        await signIn.Finishing.Task.WaitAsync(TimeSpan.FromSeconds(10), RunWorld.Token);
+
+        var second = await signIns.Begin(world.SpaceId, world.UserId, signIn.Kind, null, RunWorld.Token);
+        signIn.FinishGate.SetResult();
+        var finished = await finishing;
+
+        second.Status.Should().Be(409);
+        second.Problem.Should().Be(ModelSignIns.StillFinishing);
+        signIn.Replaced.Should().ContainSingle("only the first attempt reached the provider").Which.Should().BeEmpty("nothing of the finishing attempt was handed over to be removed");
+        finished.State.Should().Be(ModelSignInState.Done);
+        finished.ConnectionId.Should().Be(world.ConnectionId);
+    }
+
     #endregion
 
     #region Private Methods

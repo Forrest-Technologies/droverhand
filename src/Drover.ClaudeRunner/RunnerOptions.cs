@@ -50,8 +50,12 @@ public sealed class RunnerOptions
 
     public string? SecretFile { get; set; }
 
-    /// <summary>Turns that may run at once in all. Another is answered 503 at once.</summary>
-    public int MostTurns { get; set; } = 16;
+    /// <summary>
+    /// Turns that may run at once in all. Another is answered 503 at once. With <see cref="MostSignIns"/> it is sized to
+    /// the default memory limit of the compose service: about 100 MB for the runner, 150 MB for each waiting sign-in
+    /// and 250 MB for each turn (docs/self-hosting.md#claude-plan).
+    /// </summary>
+    public int MostTurns { get; set; } = 8;
 
     /// <summary>Turns of one profile that may run at once. Another waits its turn in the profile's short queue.</summary>
     public int MostTurnsPerProfile { get; set; } = 2;
@@ -63,7 +67,7 @@ public sealed class RunnerOptions
     public TimeSpan QueueWait { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Sign-ins that may wait for a pasted code at once.</summary>
-    public int MostSignIns { get; set; } = 8;
+    public int MostSignIns { get; set; } = 4;
 
     public TimeSpan TurnTimeout { get; set; } = TimeSpan.FromMinutes(10);
 

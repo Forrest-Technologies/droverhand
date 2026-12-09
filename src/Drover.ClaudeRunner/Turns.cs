@@ -6,9 +6,10 @@ namespace Drover.ClaudeRunner;
 /// goes in on standard input as one line and the tool's stream comes back line by line, filtered to what a model reply
 /// is made of. The tool refuses any tool call itself; DroverHand reads the call from the stream and runs it under its
 /// own rules. A profile runs a few turns at once and queues a few more for a short while; the runner as a whole runs
-/// a bounded number. Removing a profile stops its turns first.
+/// a bounded number. Removing a profile closes it first: no turn starts in it after that, those waiting are turned
+/// away, those running are stopped, and the removal waits until the last has left.
 /// </summary>
-public sealed class Turns(IOptions<RunnerOptions> options, ClaudeCli cli, ILogger<Turns> logger) : IDisposable
+public sealed class Turns(IOptions<RunnerOptions> options, ClaudeCli cli, TimeProvider time, ILogger<Turns> logger) : IDisposable
 {
     #region Private Fields
 
@@ -19,30 +20,55 @@ public sealed class Turns(IOptions<RunnerOptions> options, ClaudeCli cli, ILogge
 
     private readonly ConcurrentDictionary<string, Lane> lanes = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Profiles that were removed or are being removed. An id is never made again, so it stays here for the life of
+    /// the runner: a few dozen bytes for each sign-out, and no turn can ever start in a removed profile.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, byte> closed = new(StringComparer.Ordinal);
+
     #endregion
 
     #region Public Methods
 
     /// <summary>
     /// A place for a turn of <paramref name="profile"/>: one of the profile's places, after a short wait in its queue
-    /// when they are all taken, and one of the runner's. Null when the queue is full, the wait ran out or the runner is
-    /// at its limit. The caller disposes the place when the turn ends.
+    /// when they are all taken, and one of the runner's. Busy when the queue is full, the wait ran out or the runner is
+    /// at its limit; closed when the profile is being removed. The caller disposes the place when the turn ends.
     /// </summary>
-    public async Task<TurnPlace?> Enter(string profile, CancellationToken cancellation)
+    public async Task<TurnEntry> Enter(string profile, CancellationToken cancellation)
     {
         var settings = options.Value;
+
+        if (closed.ContainsKey(profile))
+        {
+            return TurnEntry.Closed;
+        }
+
         var lane = lanes.GetOrAdd(profile, _ => new Lane(settings.MostTurnsPerProfile));
+
+        // Closing marks the profile before it looks for the lane, so a lane made in between is seen as closed here.
+        if (closed.ContainsKey(profile) || lane.IsClosed)
+        {
+            return TurnEntry.Closed;
+        }
 
         if (!lane.TryHold(settings.MostTurnsPerProfile + settings.MostQueuedPerProfile))
         {
-            return null;
+            return TurnEntry.Busy;
         }
 
-        var inLane = false;
+        bool inLane;
 
         try
         {
-            inLane = await lane.Slots.WaitAsync(settings.QueueWait, cancellation);
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lane.Closing.Token);
+            inLane = await lane.Slots.WaitAsync(settings.QueueWait, wait.Token);
+        }
+        catch (OperationCanceledException woken) when (!cancellation.IsCancellationRequested)
+        {
+            logger.LogDebug("A waiting turn was turned away because its profile is being removed: {Reason}", woken.GetType().Name);
+            lane.Unhold();
+            return TurnEntry.Closed;
         }
         catch (OperationCanceledException)
         {
@@ -50,44 +76,64 @@ public sealed class Turns(IOptions<RunnerOptions> options, ClaudeCli cli, ILogge
             throw;
         }
 
-        if (!inLane || !slots.Wait(0, CancellationToken.None))
+        if (!inLane)
         {
-            if (inLane)
-            {
-                lane.Slots.Release();
-            }
-
             lane.Unhold();
-            return null;
+            return TurnEntry.Busy;
+        }
+
+        if (lane.IsClosed || !slots.Wait(0, CancellationToken.None))
+        {
+            var wasClosed = lane.IsClosed;
+            lane.Slots.Release();
+            lane.Unhold();
+            return wasClosed ? TurnEntry.Closed : TurnEntry.Busy;
         }
 
         var place = new TurnPlace(this, lane, cancellation);
         lane.Running[place] = 0;
-        return place;
+
+        // Closing may have looked at the running turns just before this one was added.
+        if (lane.IsClosed)
+        {
+            place.Dispose();
+            return TurnEntry.Closed;
+        }
+
+        return new TurnEntry(place, false);
     }
 
-    /// <summary>Stops every running turn of a profile and waits a short while for them to end.</summary>
-    public async Task StopAll(string profile)
+    /// <summary>
+    /// Closes a profile for removal: no turn starts in it after this, waiting turns are turned away, running turns are
+    /// stopped, and this returns once the last of them has left, so its folder can then be removed.
+    /// </summary>
+    public async Task Close(string profile)
     {
+        closed[profile] = 0;
+
         if (!lanes.TryGetValue(profile, out var lane))
         {
             return;
         }
 
-        var running = lane.Running.Keys.ToList();
+        await lane.Closing.CancelAsync();
+        var since = time.GetUtcNow();
+        var warned = false;
 
-        foreach (var place in running)
+        while (lane.Holding > 0)
         {
-            await place.Cancel.CancelAsync();
-        }
+            foreach (var place in lane.Running.Keys)
+            {
+                place.Stop();
+            }
 
-        try
-        {
-            await Task.WhenAll(running.Select(place => place.Ended)).WaitAsync(TimeSpan.FromSeconds(15));
-        }
-        catch (TimeoutException late)
-        {
-            logger.LogWarning(late, "A profile's turns did not end within fifteen seconds of being stopped");
+            await Task.Delay(TimeSpan.FromMilliseconds(50), time);
+
+            if (!warned && time.GetUtcNow() - since > TimeSpan.FromSeconds(15))
+            {
+                warned = true;
+                logger.LogWarning("A removed profile's turns have not all ended after fifteen seconds; its folder waits for them");
+            }
         }
 
         lanes.TryRemove(profile, out _);
@@ -232,6 +278,14 @@ public sealed class Turns(IOptions<RunnerOptions> options, ClaudeCli cli, ILogge
 
         public ConcurrentDictionary<TurnPlace, byte> Running { get; } = new();
 
+        /// <summary>Cancelled once, when the profile is being removed; it wakes turns waiting in the queue. Never disposed.</summary>
+        public CancellationTokenSource Closing { get; } = new();
+
+        public bool IsClosed => Closing.IsCancellationRequested;
+
+        /// <summary>Turns running or waiting.</summary>
+        public int Holding => Volatile.Read(ref holding);
+
         #endregion
 
         #region Public Methods
@@ -266,7 +320,10 @@ public sealed class TurnPlace : IDisposable
 
     private readonly TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private int left;
+    /// <summary>Stopping and giving back take this, so a place is never stopped after its source is disposed.</summary>
+    private readonly Lock sync = new();
+
+    private bool left;
 
     #endregion
 
@@ -293,19 +350,53 @@ public sealed class TurnPlace : IDisposable
 
     #endregion
 
+    #region Public Methods
+
+    /// <summary>Stops the turn in this place. Does nothing once the place has been given back.</summary>
+    public void Stop()
+    {
+        lock (sync)
+        {
+            if (!left)
+            {
+                Cancel.Cancel();
+            }
+        }
+    }
+
+    #endregion
+
     #region Interface Implementations
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref left, 1) == 1)
+        lock (sync)
         {
-            return;
+            if (left)
+            {
+                return;
+            }
+
+            left = true;
+            Cancel.Dispose();
         }
 
         turns.Leave(this);
-        Cancel.Dispose();
         ended.TrySetResult();
     }
+
+    #endregion
+}
+
+
+/// <summary>Whether a turn got a place: the place, or why not.</summary>
+public sealed record TurnEntry(TurnPlace? Place, bool IsClosed)
+{
+    #region Properties
+
+    public static TurnEntry Busy { get; } = new(null, false);
+
+    public static TurnEntry Closed { get; } = new(null, true);
 
     #endregion
 }

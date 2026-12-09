@@ -138,15 +138,18 @@ public sealed class RunnerTests
     [Fact]
     public async Task A_tool_that_cannot_start_ends_the_sign_in_and_leaves_no_folder_behind()
     {
-        await using var rig = new RunnerRig();
-        File.SetUnixFileMode(rig.StandIn, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        await using var rig = new RunnerRig(settings => settings["ClaudeRunner:MostSignIns"] = "2");
         var client = rig.Client();
+        await rig.Begin(client);
+        var profiles = Directory.EnumerateFileSystemEntries(rig.ProfilesPath).ToList();
+        var work = Directory.EnumerateFileSystemEntries(rig.Settings["ClaudeRunner:WorkPath"]!).ToList();
+        File.SetUnixFileMode(rig.StandIn, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         var started = await client.PostAsync("/v1/sign-ins", null, Token);
 
         started.StatusCode.Should().Be(HttpStatusCode.BadGateway);
-        Directory.EnumerateFileSystemEntries(rig.ProfilesPath).Should().BeEmpty();
-        Directory.EnumerateFileSystemEntries(rig.Settings["ClaudeRunner:WorkPath"]!).Should().BeEmpty();
+        Directory.EnumerateFileSystemEntries(rig.ProfilesPath).Should().BeEquivalentTo(profiles, "only the waiting sign-in's profile is left");
+        Directory.EnumerateFileSystemEntries(rig.Settings["ClaudeRunner:WorkPath"]!).Should().BeEquivalentTo(work);
         (await client.PostAsync("/v1/sign-ins", null, Token)).StatusCode.Should().Be(HttpStatusCode.BadGateway, "the failed start gave its place back");
     }
 
@@ -159,14 +162,21 @@ public sealed class RunnerTests
     {
         var installed = string.Empty;
         await using var rig = new RunnerRig(settings => installed = settings["ClaudeRunner:CliPath"] = Path.Join(Path.GetDirectoryName(settings["ClaudeRunner:ProfilesPath"]), "home", ".local", "bin", "claude"));
-        RunnerRig.WriteScript(rig.Settings["ClaudeRunner:InstallerPath"]!, $"env > '{rig.Log}/install-env'\nsleep 1\nmkdir -p \"$HOME/.local/bin\"\ncp '{rig.StandIn}' \"$HOME/.local/bin/claude\"");
+        var gate = Path.Join(rig.Root, "gate");
+        RunnerRig.WriteScript(
+            rig.Settings["ClaudeRunner:InstallerPath"]!,
+            $"env > '{rig.Log}/install-env'\nmkdir -p \"$HOME/.local/bin\"\ncp '{rig.StandIn}' \"$HOME/.local/bin/claude\"\nwhile [ ! -f '{gate}' ]; do sleep 0.1; done");
         var client = rig.Client();
+        File.Exists(installed).Should().BeFalse("nothing is installed before a sign-in asks");
 
         var first = await client.PostAsync("/v1/sign-ins", null, Token);
 
         first.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await first.Content.ReadFromJsonAsync<JsonObject>(Token))!["state"]!.GetValue<string>().Should().Be("installing");
-        File.Exists(installed).Should().BeFalse("nothing is installed before a sign-in asks");
+        File.Exists(installed).Should().BeTrue("the tool's file is in place before the installer ends");
+        (await State(client)).Should().Be("installing", "no sign-in starts while the installer runs, even with the tool's file in place");
+        Directory.Exists(rig.ProfilesPath).Should().BeFalse();
+        await File.WriteAllTextAsync(gate, string.Empty, Token);
 
         while (!(await client.GetFromJsonAsync<JsonObject>("/health", Token))!["installed"]!.GetValue<bool>())
         {
@@ -190,20 +200,13 @@ public sealed class RunnerTests
         RunnerRig.WriteScript(rig.Settings["ClaudeRunner:InstallerPath"]!, $"echo tried >> '{rig.Log}/installs'\nexit 1");
         var client = rig.Client();
 
-        (await State(client)).Should().Be("installing");
-
-        while (await State(client) != "install_failed")
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(100), Token);
-        }
+        (await State(client)).Should().Be("install_failed", "an install that fails at once is reported at once");
+        (await State(client)).Should().Be("install_failed", "a failure is not tried again straight away");
+        rig.Read("installs").Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(1);
 
         await Task.Delay(TimeSpan.FromSeconds(2), Token);
-        (await State(client)).Should().Be("installing", "a later sign-in tries again");
-
-        while (rig.Read("installs").Split('\n', StringSplitOptions.RemoveEmptyEntries).Length < 2)
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(100), Token);
-        }
+        (await State(client)).Should().Be("install_failed");
+        rig.Read("installs").Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(2, "a later sign-in tries again");
 
         Directory.Exists(rig.ProfilesPath).Should().BeFalse("no sign-in started while the tool was missing");
     }
@@ -402,6 +405,26 @@ public sealed class RunnerTests
         await Task.Delay(TimeSpan.FromSeconds(4), Token);
         File.Exists(Path.Join(rig.Log, "finished")).Should().BeFalse("the turn was stopped before the profile went");
         File.Exists(Path.Join(rig.Log, "child-finished")).Should().BeFalse();
+        Directory.Exists(Path.Join(rig.ProfilesPath, profile)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Removing_a_profile_turns_away_its_queued_turn()
+    {
+        await using var rig = new RunnerRig(settings => settings["ClaudeRunner:MostTurnsPerProfile"] = "1");
+        var client = rig.Client();
+        var profile = await rig.SignedIn(client);
+
+        var running = client.PostAsync($"/v1/profiles/{profile}/turns", Slow(), Token);
+        await Started(rig);
+        var queued = client.PostAsync($"/v1/profiles/{profile}/turns", new StringContent(Turn, Encoding.UTF8, "application/json"), Token);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Token);
+        var removed = await client.DeleteAsync($"/v1/profiles/{profile}", Token);
+
+        removed.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await queued).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await running;
+        (await client.PostAsync($"/v1/profiles/{profile}/turns", new StringContent(Turn, Encoding.UTF8, "application/json"), Token)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         Directory.Exists(Path.Join(rig.ProfilesPath, profile)).Should().BeFalse();
     }
 

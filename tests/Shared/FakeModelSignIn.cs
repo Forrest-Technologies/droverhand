@@ -90,6 +90,12 @@ public sealed class FakeModelSignIn(
     /// <summary>When set, a refresh waits for it before it answers, so a test can hold two callers at the same moment.</summary>
     public TaskCompletionSource? RefreshGate { get; set; }
 
+    /// <summary>When set, finishing a pasted code waits for it, so a test can act while the exchange is under way.</summary>
+    public TaskCompletionSource? FinishGate { get; set; }
+
+    /// <summary>Completes when a pasted code reaches <see cref="Finish"/>.</summary>
+    public TaskCompletionSource Finishing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>Called each time the provider has handed out a new token set, before the caller has it: a test can cancel the call there.</summary>
     public Action? AfterTokens { get; set; }
 
@@ -202,11 +208,18 @@ public sealed class FakeModelSignIn(
         });
     }
 
-    public Task<ModelTokens?> Finish(ModelSignInAttempt attempt, ModelSignInReturn arrived, CancellationToken cancellation)
+    public async Task<ModelTokens?> Finish(ModelSignInAttempt attempt, ModelSignInReturn arrived, CancellationToken cancellation)
     {
         if (attempt.Begun.ContainsKey("device"))
         {
-            return Poll(cancellation);
+            return await Poll(cancellation);
+        }
+
+        Finishing.TrySetResult();
+
+        if (FinishGate is { } gate)
+        {
+            await gate.Task.WaitAsync(cancellation);
         }
 
         var answer = Read(arrived.Text);
@@ -234,7 +247,7 @@ public sealed class FakeModelSignIn(
         }
 
         // What a provider keeps for a later sign-in, such as a client id it issued to the person.
-        return Task.FromResult<ModelTokens?>(NewTokens() with { Details = new Dictionary<string, string> { ["client"] = $"fake-client-{Guid.NewGuid():N}" } });
+        return NewTokens() with { Details = new Dictionary<string, string> { ["client"] = $"fake-client-{Guid.NewGuid():N}" } };
     }
 
     public async Task<ModelTokens> Refresh(ModelTokens current, CancellationToken cancellation)

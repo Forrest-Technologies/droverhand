@@ -29,6 +29,10 @@ public sealed class ForgetClaudePlanTokensMigrationTests(PostgresFixture postgre
         await MigrateTo(scratch, Before);
         await MigrateTo(scratch, Migration);
 
+        (await Forced(scratch)).Should().BeEquivalentTo(
+            ["model_connections", "model_connection_credentials", "secrets"],
+            "the migration turns row-level security back on for every table it touched");
+
         foreach (var gone in new[] { claudeA, claudeB })
         {
             (await Count(scratch, "model_connection_credentials", gone.CredentialId)).Should().Be(0);
@@ -67,9 +71,28 @@ public sealed class ForgetClaudePlanTokensMigrationTests(PostgresFixture postgre
         await using var command = new NpgsqlCommand($"SELECT count(*) FROM {table} WHERE id = @id", connection, transaction);
         command.Parameters.AddWithValue("id", id);
         var count = (long)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
-        await Execute(connection, transaction, $"ALTER TABLE {table} FORCE ROW LEVEL SECURITY");
-        await transaction.CommitAsync(TestContext.Current.CancellationToken);
+        // Rolled back, so reading never changes the tables' settings.
+        await transaction.RollbackAsync(TestContext.Current.CancellationToken);
         return count;
+    }
+
+    /// <summary>Which of the tables the migration touched force row-level security on their owner.</summary>
+    private static async Task<List<string>> Forced(ScratchDatabase scratch)
+    {
+        await using var connection = new NpgsqlConnection(scratch.OwnerConnectionString);
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relforcerowsecurity AND relname IN ('model_connections', 'model_connection_credentials', 'secrets')",
+            connection);
+        await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+        List<string> names = [];
+
+        while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+        {
+            names.Add(reader.GetString(0));
+        }
+
+        return names;
     }
 
     private static async Task Execute(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql)

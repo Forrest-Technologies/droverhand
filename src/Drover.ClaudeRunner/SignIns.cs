@@ -23,10 +23,13 @@ public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, 
 
     #region Public Methods
 
-    /// <summary>Starts a sign-in in a new profile, or says why it could not.</summary>
+    /// <summary>
+    /// Starts a sign-in in a new profile, or says why it could not. Whatever goes wrong before the sign-in is waiting
+    /// for its code, the tool is stopped, its folder and the profile are removed, and the place is given back.
+    /// </summary>
     public async Task<SignInStart> Start(CancellationToken cancellation)
     {
-        switch (installer.Ensure())
+        switch (await installer.Ensure())
         {
             case InstallState.Installing:
                 return new SignInStart.Installing();
@@ -42,44 +45,41 @@ public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, 
 
         var id = Profiles.NewId();
         WorkFolder? work = null;
-        Pending? entry = null;
+        ClaudeProcess? process = null;
+        var waiting = false;
 
         try
         {
             work = WorkFolder.Create(options.Value.WorkPath);
             profiles.Create(id);
-            entry = new Pending(cli.Start(id, ["auth", "login", "--claudeai"], work.Path), work);
-        }
-        catch (ToolNotStartedException failure)
-        {
-            logger.LogWarning(failure, "A sign-in could not start the command line tool");
-            work?.Dispose();
-            profiles.Delete(id);
-            Interlocked.Decrement(ref taken);
-            return new SignInStart.Failed();
-        }
+            process = cli.Start(id, ["auth", "login", "--claudeai"], work.Path);
 
-        try
-        {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             limit.CancelAfter(options.Value.CommandTimeout);
-            var address = await ReadAddress(entry.Process, limit.Token);
 
-            if (address is null)
+            if (await ReadAddress(process, limit.Token) is not { } address)
             {
-                await End(id, entry, removeProfile: true);
                 return new SignInStart.Failed();
             }
 
+            var entry = new Pending(process, work);
             pending[id] = entry;
             entry.Expiry = ExpireLater(id, entry);
+            waiting = true;
             return new SignInStart.Begun(id, address);
         }
-        catch (Exception failure) when (failure is OperationCanceledException or OutputTooLargeException or IOException)
+        catch (Exception failure) when (failure is ToolNotStartedException or OperationCanceledException or OutputTooLargeException or IOException)
         {
-            logger.LogWarning(failure, "A sign-in did not print its address");
-            await End(id, entry, removeProfile: true);
+            // Only the kind of failure: a message about a file could name the profile's folder.
+            logger.LogWarning("A sign-in did not start: {Failure}", failure.GetType().Name);
             return new SignInStart.Failed();
+        }
+        finally
+        {
+            if (!waiting)
+            {
+                await Discard(id, process, work);
+            }
         }
     }
 
@@ -116,7 +116,7 @@ public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, 
         }
         catch (Exception failure) when (failure is OperationCanceledException or IOException or OutputTooLargeException)
         {
-            logger.LogWarning(failure, "A pasted code was not answered in time");
+            logger.LogWarning("A pasted code was not answered in time: {Failure}", failure.GetType().Name);
         }
 
         await End(id, entry, removeProfile: !accepted);
@@ -175,6 +175,25 @@ public sealed class SignIns(IOptions<RunnerOptions> options, Profiles profiles, 
         {
             logger.LogInformation("A sign-in was not finished in time and was ended");
             await End(id, entry, removeProfile: true);
+        }
+    }
+
+    /// <summary>Undoes a start that did not reach the waiting state, and gives its place back.</summary>
+    private async Task Discard(string id, ClaudeProcess? process, WorkFolder? work)
+    {
+        try
+        {
+            if (process is not null)
+            {
+                await process.DisposeAsync();
+            }
+
+            work?.Dispose();
+            profiles.Delete(id);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref taken);
         }
     }
 

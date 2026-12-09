@@ -100,7 +100,7 @@ RUN apt-get update \
 COPY --from=runner-build /app/publish .
 COPY --chmod=0755 src/Drover.ClaudeRunner/install-claude.sh /usr/local/bin/install-claude
 ENV HOME=/opt/claude \
-    CLAUDE_CODE_VERSION=stable
+    CLAUDE_CODE_VERSION=2.1.332
 USER $APP_UID
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "/app/Drover.ClaudeRunner.dll"]

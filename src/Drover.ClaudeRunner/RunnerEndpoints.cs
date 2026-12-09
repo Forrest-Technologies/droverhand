@@ -37,7 +37,7 @@ public static class RunnerEndpoints
 
     public static void MapRunnerEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/health", (ClaudeCli cli, Installer installer) => Results.Ok(new { installed = cli.IsInstalled(), installing = installer.IsInstalling }));
+        app.MapGet("/health", (Installer installer) => Results.Ok(new { installed = installer.IsInstalled, installing = installer.IsInstalling }));
         app.MapPost("/v1/sign-ins", StartSignIn);
         app.MapPost("/v1/sign-ins/{profile}/code", FinishSignIn);
         app.MapGet("/v1/profiles/{profile}", ReadProfile);
@@ -54,7 +54,7 @@ public static class RunnerEndpoints
         {
             SignInStart.Begun begun => Results.Ok(new { profile = begun.Profile, address = begun.Address.AbsoluteUri }),
             SignInStart.Installing => Unavailable("installing", "The command line tool is being installed. Try again in a minute or two."),
-            SignInStart.InstallFailed => Unavailable("install_failed", "The command line tool could not be installed. The runner's log says why."),
+            SignInStart.InstallFailed => Unavailable("install_failed", "The command line tool could not be installed. The runner's log shows the installer's last output."),
             SignInStart.Busy => Unavailable("busy", "Too many sign-ins are waiting. Try again in a few minutes."),
             _ => Results.Json(new { error = "The command line tool did not start a sign-in." }, statusCode: StatusCodes.Status502BadGateway),
         };
@@ -92,7 +92,7 @@ public static class RunnerEndpoints
         }
         catch (ToolNotStartedException failure)
         {
-            context.RequestServices.GetRequiredService<ILogger<ClaudeCli>>().LogWarning(failure, "The command line tool could not be started");
+            context.RequestServices.GetRequiredService<ILogger<ClaudeCli>>().LogWarning("The command line tool could not be started: {Failure}", failure.GetType().Name);
             return NotStarted();
         }
     }
@@ -104,8 +104,9 @@ public static class RunnerEndpoints
             return Results.NotFound();
         }
 
+        // Closed first, so no turn starts while it is removed; the folder goes only after the last turn has left.
+        await turns.Close(profile);
         await signIns.Abandon(profile);
-        await turns.StopAll(profile);
 
         if (!profiles.Exists(profile))
         {
@@ -119,7 +120,7 @@ public static class RunnerEndpoints
         }
         catch (Exception failure) when (failure is OperationCanceledException or OutputTooLargeException or IOException or ToolNotStartedException)
         {
-            logs.CreateLogger(nameof(RunnerEndpoints)).LogWarning(failure, "A profile's sign-out did not finish; its folder is removed anyway");
+            logs.CreateLogger(nameof(RunnerEndpoints)).LogWarning("A profile's sign-out did not finish ({Failure}); its folder is removed anyway", failure.GetType().Name);
         }
 
         profiles.Delete(profile);
@@ -142,11 +143,12 @@ public static class RunnerEndpoints
             return;
         }
 
-        using var place = await turns.Enter(profile, context.RequestAborted);
+        var entry = await turns.Enter(profile, context.RequestAborted);
+        using var place = entry.Place;
 
         if (place is null)
         {
-            await Unavailable("busy", "Too many turns are running. Try again shortly.").ExecuteAsync(context);
+            await (entry.IsClosed ? Results.NotFound() : Unavailable("busy", "Too many turns are running. Try again shortly.")).ExecuteAsync(context);
             return;
         }
 
@@ -163,12 +165,12 @@ public static class RunnerEndpoints
         }
         catch (ToolNotStartedException failure) when (!context.Response.HasStarted)
         {
-            context.RequestServices.GetRequiredService<ILogger<ClaudeCli>>().LogWarning(failure, "The command line tool could not be started");
+            context.RequestServices.GetRequiredService<ILogger<ClaudeCli>>().LogWarning("The command line tool could not be started: {Failure}", failure.GetType().Name);
             await NotStarted().ExecuteAsync(context);
         }
         catch (Exception failure) when (failure is OperationCanceledException or OutputTooLargeException or IOException)
         {
-            context.RequestServices.GetRequiredService<ILogger<Turns>>().LogWarning(failure, "A turn was stopped");
+            context.RequestServices.GetRequiredService<ILogger<Turns>>().LogWarning("A turn was stopped: {Failure}", failure.GetType().Name);
         }
 
         Task Started(CancellationToken cancellation)
