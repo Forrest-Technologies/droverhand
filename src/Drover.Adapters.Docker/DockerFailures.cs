@@ -21,6 +21,12 @@ internal static class DockerFailures
     public const string NoNetworkText =
         "Docker sandboxes have no network because the server is not running in a container on the same Docker host. Start it with docker compose.";
 
+    /// <summary>
+    /// Said when a sandbox with a network is asked for before the adapter has found the server's container, as just after
+    /// a start or while the engine does not answer. Not a reason to change the bot's setting.
+    /// </summary>
+    public const string StartingText = "The sandbox service is still starting, so a sandbox with a network cannot be made yet. Try again in a moment.";
+
     public const string NoProxyText = "Docker sandboxes have no network because Drover's egress proxy is turned off.";
 
     public const string NoImageText = "The sandbox image is not built yet. Run docker compose up --build.";
@@ -51,6 +57,9 @@ internal static class DockerFailures
             <= 0 or >= 500 => new(SandboxFailure.Unavailable, "Docker failed on its side. Try again shortly."),
             _ => new(SandboxFailure.Rejected, $"Docker refused the request (HTTP {status})."),
         };
+
+    /// <summary>The network is not known to be there or not yet. The settler tries again within half a minute.</summary>
+    public static SandboxProviderException Starting() => new(SandboxFailure.RetryLater, StartingText, TimeSpan.FromSeconds(30));
 
     public static SandboxProviderException NetworkSetup() => new(SandboxFailure.Unavailable, NetworkSetupText);
 

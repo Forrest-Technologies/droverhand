@@ -1,6 +1,6 @@
 {
   "provenance": "hand-written",
-  "note": "hand-written: this scenario reads only what the provider claims, so nothing is sent to the engine and there is nothing to capture.",
+  "note": "hand-written: this scenario asks nothing of the engine, so there is nothing to capture.",
   "exchanges": [],
   "streams": []
 }

@@ -53,6 +53,12 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
     private string? note;
 
+    /// <summary>
+    /// Whether the last settle found out where the server is: in a container or not. Until it has, and after one that
+    /// failed on the engine, a network is not refused as unsupported, only put off (<see cref="DockerFailures.Starting"/>).
+    /// </summary>
+    private bool settled;
+
     #endregion
 
     #region Constructors
@@ -67,7 +73,7 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
     {
         tokenSource = newToken ?? NewToken;
         this.options = options.Value;
-        capabilities = Claims(networked: false);
+        capabilities = Claims(networked: this.options.EgressPort > 0);
         this.time = time;
         this.logger = logger;
         engine = new EngineClient(httpClients, ClientName, logger);
@@ -84,8 +90,9 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
     public string Kind => ProviderKind;
 
     /// <summary>
-    /// Off alone until the server has found its own container (<see cref="Settle"/>), which a deployment from
-    /// <c>compose.yaml</c> always can. Then every setting, with egress locked to Drover's proxy.
+    /// Every setting, with egress locked to Drover's proxy, while the proxy is on and the server is in a container on
+    /// this engine or is not known yet not to be (before the first <see cref="Settle"/>, or after one the engine
+    /// failed). Off alone once the server is found not to be in a container, or when the proxy is off.
     /// </summary>
     public SandboxCapabilities Capabilities => Volatile.Read(ref capabilities);
 
@@ -125,13 +132,15 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
     public async Task<SandboxInfo> Describe(SandboxHandle sandbox, CancellationToken cancellationToken)
     {
-        if (await Find(sandbox, cancellationToken) is not { } container)
+        var container = await Find(sandbox, cancellationToken);
+
+        if (container is null && await FindVolume(sandbox, cancellationToken) is null)
         {
             return new SandboxInfo(ProviderSandboxState.Gone, new Dictionary<string, string>(), null);
         }
 
         return new SandboxInfo(
-            container.State is { Running: true } ? ProviderSandboxState.Running : ProviderSandboxState.Paused,
+            container?.State is { Running: true } ? ProviderSandboxState.Running : ProviderSandboxState.Paused,
             new Dictionary<string, string>
             {
                 [SandboxMetadata.Space] = sandbox.SpaceId.ToString("D"),
@@ -145,20 +154,26 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
     /// stops a sandbox whose time has run out.
     /// </summary>
     public async Task KeepAlive(SandboxHandle sandbox, TimeSpan idle, CancellationToken cancellationToken) =>
-        _ = await FindExisting(sandbox, cancellationToken);
+        _ = await FindOrStopped(sandbox, cancellationToken);
 
+    /// <summary>Stops the container. One that something else removed is already stopped: its home volume is kept as it is.</summary>
     public async Task Pause(SandboxHandle sandbox, CancellationToken cancellationToken)
     {
-        if (await FindExisting(sandbox, cancellationToken) is { State.Running: true })
+        if (await FindOrStopped(sandbox, cancellationToken) is { State.Running: true })
         {
             await engine.StopContainer(sandbox.ProviderSandboxId, stopGrace, cancellationToken);
             logger.LogInformation("Stopped sandbox container {Container}", sandbox.ProviderSandboxId);
         }
     }
 
+    /// <summary>
+    /// Starts a stopped container, renewed first when it is out of date (<see cref="Renew"/>). A stopped container that
+    /// something else removed, such as a host-wide prune of stopped containers, is made again around its home volume
+    /// (<see cref="Remake"/>), so the files stay and the sandbox reads as resumed from a pause.
+    /// </summary>
     public async Task<SandboxHandle> Resume(SandboxHandle sandbox, TimeSpan idle, CancellationToken cancellationToken)
     {
-        var container = await FindExisting(sandbox, cancellationToken);
+        var container = await FindOrStopped(sandbox, cancellationToken) ?? await Remake(sandbox, cancellationToken);
         var wasPaused = container.State is not { Running: true };
 
         if (wasPaused)
@@ -322,7 +337,7 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
             var token = tokenSource();
             var request = ContainerProfile.Build(spec, options, name, HashOf(token));
             var networked = request.HostConfig.NetworkMode != "none";
-            await engine.CreateVolume(ContainerProfile.BuildVolume(spec, name), cancellationToken);
+            await engine.CreateVolume(ContainerProfile.BuildVolume(spec, name, request), cancellationToken);
 
             if (networked)
             {
@@ -383,6 +398,43 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
             // A container that cannot start is of no use and would block the next try's name.
             await engine.RemoveContainer(name, CancellationToken.None);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Makes the container of a stopped sandbox again around its home volume, which something other than the adapter
+    /// removed while it was stopped. The volume's labels say how (<see cref="ContainerProfile.Remake"/>), and the
+    /// handle's token is kept, so nothing changes in the vault. Returns the container, stopped, for the caller to start.
+    /// </summary>
+    private async Task<ContainerReply> Remake(SandboxHandle sandbox, CancellationToken cancellationToken)
+    {
+        await creating.WaitAsync(cancellationToken);
+
+        try
+        {
+            var name = sandbox.ProviderSandboxId;
+
+            // Another resume may have made it while this one waited.
+            if (await Find(sandbox, cancellationToken) is { } made)
+            {
+                return made;
+            }
+
+            var volume = await FindVolume(sandbox, cancellationToken) ?? throw DockerFailures.FromStatus(404, null);
+            var request = ContainerProfile.Remake(volume.Labels!, options, name, HashOf(sandbox.AccessToken));
+
+            if (await engine.CreateContainer(name, request, cancellationToken) is null)
+            {
+                throw new SandboxProviderException(SandboxFailure.Conflict, "The sandbox is being made by another request. Try again shortly.");
+            }
+
+            logger.LogWarning("Sandbox container {Container} was removed while it was stopped; it is made again around its home folder", name);
+
+            return await FindExisting(sandbox, cancellationToken);
+        }
+        finally
+        {
+            creating.Release();
         }
     }
 
@@ -451,6 +503,7 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
                 Volatile.Write(ref capabilities, Claims(networked: false));
                 Volatile.Write(ref note, DockerFailures.NoNetworkText);
+                Volatile.Write(ref settled, true);
 
                 return;
             }
@@ -458,6 +511,16 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
             await networks.Settle(cancellationToken);
             Volatile.Write(ref capabilities, Claims(networked: true));
             Volatile.Write(ref note, null);
+            Volatile.Write(ref settled, true);
+        }
+        catch (SandboxProviderException) when (!networks.Ready)
+        {
+            // The engine did not say where the server is, which is no answer: a bot's network setting is not called
+            // unsupported for it, and a sandbox with a network waits for the next settle.
+            Volatile.Write(ref capabilities, Claims(networked: true));
+            Volatile.Write(ref note, null);
+            Volatile.Write(ref settled, false);
+            throw;
         }
         finally
         {
@@ -465,12 +528,20 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
         }
     }
 
-    /// <summary>Refuses a network the adapter cannot give: the server was not found in a container, or no egress credential came with the request.</summary>
+    /// <summary>
+    /// Refuses a network the adapter cannot give: the proxy is off, the server was found not to be in a container, or no
+    /// egress credential came with the request. One asked for before the server has been looked for is put off.
+    /// </summary>
     private void RequireNetwork(string? egressToken)
     {
         if (!networks.Ready)
         {
-            throw DockerFailures.NotSupported(options.EgressPort > 0 ? DockerFailures.NoNetworkText : DockerFailures.NoProxyText);
+            if (options.EgressPort <= 0)
+            {
+                throw DockerFailures.NotSupported(DockerFailures.NoProxyText);
+            }
+
+            throw Volatile.Read(ref settled) ? DockerFailures.NotSupported(DockerFailures.NoNetworkText) : DockerFailures.Starting();
         }
 
         if (egressToken is null)
@@ -553,12 +624,19 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
     /// <summary>
     /// Makes a stopped sandbox again when its image name now stands for a newer image than the one it was made from,
-    /// so a rebuilt image reaches sandboxes made before it. Its settings, network and home folder volume stay. A
-    /// failed renewal puts the old container back, and it starts as before.
+    /// or when its host settings are not what the profile makes now (<see cref="ContainerProfile.IsCurrent"/>), so a
+    /// rebuilt image or a changed profile reaches sandboxes made before it. Its settings, network and home folder
+    /// volume stay. A failed renewal puts the old container back, and it starts as before.
     /// </summary>
     private async Task Renew(ContainerReply container, string name, CancellationToken cancellationToken)
     {
-        if (container.Image is null || container.Config?.Image is not { } image || await engine.ImageId(image, cancellationToken) is not { } current || current == container.Image)
+        var image = container.Config?.Image;
+        var newer = container.Image is not null
+            && image is not null
+            && await engine.ImageId(image, cancellationToken) is { } current
+            && current != container.Image;
+
+        if (!newer && ContainerProfile.IsCurrent(container))
         {
             return;
         }
@@ -579,14 +657,15 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
             }
             catch (SandboxProviderException failure)
             {
-                logger.LogWarning("Making sandbox {Container} again from a newer image failed: {Failure}. The old one is put back", name, failure.Failure);
+                logger.LogWarning("Renewing sandbox {Container} failed: {Failure}. The old one is put back", name, failure.Failure);
                 await PutBack(name, parked, wasRunning: false);
 
                 return;
             }
 
             await RemoveParked(parked);
-            logger.LogInformation("Made sandbox container {Container} again from the newer {Image}", name, image);
+            logger.LogInformation(
+                "Made sandbox container {Container} again {Reason}", name, newer ? "from a newer image" : "with the current host settings");
         }
         finally
         {
@@ -649,7 +728,8 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
     /// <summary>The container of a handle that must exist and be running, whose token must be the one it was made with.</summary>
     private async Task<ContainerReply> FindRunning(SandboxHandle sandbox, CancellationToken cancellationToken)
     {
-        var container = await FindExisting(sandbox, cancellationToken);
+        // A container removed while it was stopped is a stopped sandbox, which a resume makes again.
+        var container = await FindOrStopped(sandbox, cancellationToken) ?? throw DockerFailures.NotRunning();
 
         if (!TokenMatches(container, sandbox.AccessToken))
         {
@@ -662,6 +742,37 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
     private async Task<ContainerReply> FindExisting(SandboxHandle sandbox, CancellationToken cancellationToken) =>
         await Find(sandbox, cancellationToken) ?? throw DockerFailures.FromStatus(404, null);
+
+    /// <summary>
+    /// The handle's container, or null when it is gone but its home volume is still here: the container of a stopped
+    /// sandbox that something else removed, which is still a stopped sandbox. NotFound when both are gone.
+    /// </summary>
+    private async Task<ContainerReply?> FindOrStopped(SandboxHandle sandbox, CancellationToken cancellationToken)
+    {
+        if (await Find(sandbox, cancellationToken) is { } container)
+        {
+            return container;
+        }
+
+        return await FindVolume(sandbox, cancellationToken) is not null ? null : throw DockerFailures.FromStatus(404, null);
+    }
+
+    /// <summary>The handle's home volume, or null when it is gone. One whose space or group differ from the handle's is refused.</summary>
+    private async Task<VolumeReply?> FindVolume(SandboxHandle sandbox, CancellationToken cancellationToken)
+    {
+        if (await engine.InspectVolume(sandbox.ProviderSandboxId, cancellationToken) is not { } volume)
+        {
+            return null;
+        }
+
+        if (!Matches(volume.Labels, sandbox))
+        {
+            logger.LogWarning("Refused sandbox volume {Volume}: its labels do not match the handle for space {SpaceId}", sandbox.ProviderSandboxId, sandbox.SpaceId);
+            throw DockerFailures.HandleMismatch();
+        }
+
+        return volume;
+    }
 
     /// <summary>
     /// The engine's record of the handle's container, or null when it is gone. A name that is not the adapter's shape is
@@ -700,14 +811,9 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
 
     private async Task RemoveVolumeOf(SandboxHandle sandbox, CancellationToken cancellationToken)
     {
-        if (await engine.InspectVolume(sandbox.ProviderSandboxId, cancellationToken) is not { } volume)
+        if (await FindVolume(sandbox, cancellationToken) is null)
         {
             return;
-        }
-
-        if (!Matches(volume.Labels, sandbox))
-        {
-            throw DockerFailures.HandleMismatch();
         }
 
         await engine.RemoveVolume(sandbox.ProviderSandboxId, cancellationToken);

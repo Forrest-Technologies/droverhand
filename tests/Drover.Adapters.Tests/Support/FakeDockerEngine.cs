@@ -45,6 +45,9 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
     /// <summary>True when the engine has no container for the server, as when the server runs outside Docker.</summary>
     public bool ServerAbsent { get; set; }
 
+    /// <summary>When true, looking for the server's container fails with a server error, as an engine that is not up yet.</summary>
+    public bool FailServerLookup { get; set; }
+
     /// <summary>The id every image name stands for now. Changing it is a rebuilt image.</summary>
     public string ImageId { get; set; } = "image";
 
@@ -93,6 +96,38 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
             {
                 return new Dictionary<string, FakeContainer>(containers);
             }
+        }
+    }
+
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Volumes
+    {
+        get
+        {
+            lock (gate)
+            {
+                return volumes.ToDictionary(name => name, name => (IReadOnlyDictionary<string, string>)VolumeLabels(name));
+            }
+        }
+    }
+
+    /// <summary>What <c>docker container prune</c> does: removes every container that is not running, and nothing else.</summary>
+    public void Prune()
+    {
+        lock (gate)
+        {
+            foreach (var stopped in containers.Values.Where(container => !container.Running).ToList())
+            {
+                _ = RemoveContainer(stopped.Name);
+            }
+        }
+    }
+
+    /// <summary>Removes a container behind the adapter's back, whatever its state.</summary>
+    public void Remove(string name)
+    {
+        lock (gate)
+        {
+            _ = RemoveContainer(name);
         }
     }
 
@@ -156,9 +191,7 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
         };
     }
 
-    private Dictionary<string, string> VolumeLabels(string name) =>
-        containers.Values.FirstOrDefault(container => container.Name == name)?.Labels
-        ?? labelsOfVolume.GetValueOrDefault(name) ?? [];
+    private Dictionary<string, string> VolumeLabels(string name) => labelsOfVolume.GetValueOrDefault(name) ?? [];
 
     private readonly Dictionary<string, Dictionary<string, string>> labelsOfVolume = [];
 
@@ -166,6 +199,12 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
     {
         using var document = JsonDocument.Parse(body);
         var name = document.RootElement.GetProperty("Name").GetString()!;
+        if (volumes.Contains(name))
+        {
+            // The engine answers a volume that is already there with that volume, its labels unchanged.
+            return Json(201, JsonSerializer.Serialize(new { Name = name }));
+        }
+
         volumes.Add(name);
         labelsOfVolume[name] = document.RootElement.GetProperty("Labels").EnumerateObject().ToDictionary(label => label.Name, label => label.Value.GetString()!);
 
@@ -199,7 +238,13 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
             ImageId,
             [.. config.GetProperty("Env").EnumerateArray().Select(entry => entry.GetString()!)],
             config.GetProperty("Labels").EnumerateObject().ToDictionary(label => label.Name, label => label.Value.GetString()!),
-            mode);
+            mode)
+        {
+            Tmpfs = host.TryGetProperty("Tmpfs", out var tmpfs) ? tmpfs.EnumerateObject().ToDictionary(entry => entry.Name, entry => entry.Value.GetString()!) : [],
+            Memory = host.GetProperty("Memory").GetInt64(),
+            NanoCpus = host.GetProperty("NanoCpus").GetInt64(),
+            ShmSize = host.TryGetProperty("ShmSize", out var shm) && shm.ValueKind == JsonValueKind.Number ? shm.GetInt64() : null,
+        };
 
         if (networks.TryGetValue(mode, out var joined))
         {
@@ -230,7 +275,7 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
                 Name = $"/{container.Name}",
                 State = new { Status = container.Running ? "running" : "exited", Running = container.Running },
                 Config = new { container.Labels, container.Env, container.Image },
-                HostConfig = new { NetworkMode = container.NetworkMode },
+                HostConfig = new { container.NetworkMode, container.Tmpfs, container.Memory, container.NanoCpus, container.ShmSize },
                 Image = container.ImageId,
             }));
     }
@@ -241,6 +286,11 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
 
         if (filter.Contains("\"id\"", StringComparison.Ordinal) || filter.Contains("\"name\"", StringComparison.Ordinal))
         {
+            if (FailServerLookup)
+            {
+                return Json(500, """{"message":"engine trouble"}""");
+            }
+
             var server = !ServerAbsent && (filter.Contains($"\"{ServerId[..6]}", StringComparison.Ordinal) || filter.Contains($"^/{ServerName}$", StringComparison.Ordinal));
 
             return Json(200, server ? JsonSerializer.Serialize(new[] { new { Id = ServerId, Names = new[] { $"/{ServerName}" }, Labels = new Dictionary<string, string>() } }) : "[]");
@@ -362,6 +412,14 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
 internal sealed record FakeContainer(string Name, string Id, string Image, string ImageId, List<string> Env, Dictionary<string, string> Labels, string NetworkMode)
 {
     public bool Running { get; set; }
+
+    public Dictionary<string, string> Tmpfs { get; set; } = [];
+
+    public long Memory { get; init; }
+
+    public long NanoCpus { get; init; }
+
+    public long? ShmSize { get; init; }
 }
 
 internal sealed class FakeNetwork(string name, string subnet, List<string> members)

@@ -29,23 +29,46 @@ internal static class ContainerProfile
 
     private const string RunOptions = "rw,nosuid,nodev,size=16m,mode=1777";
 
+    private static readonly Dictionary<string, string> tmpfsOptions = new() { ["/tmp"] = TmpOptions, ["/run"] = RunOptions };
+
     #endregion
 
     #region Public Methods
 
     public static string NameFor(Guid idempotencyKey) => $"drover-{idempotencyKey:N}";
 
-    /// <summary>The home volume, made before the container so the labels that tie it to its group are the adapter's own.</summary>
-    public static CreateVolumeRequest BuildVolume(SandboxSpec spec, string name) =>
-        new(
-            name,
-            new Dictionary<string, string>
-            {
-                [SandboxMetadata.Space] = spec.SpaceId.ToString("D"),
-                [SandboxMetadata.Group] = spec.SharingGroupId.ToString("D"),
-                [SandboxLabels.Key] = spec.IdempotencyKey.ToString("D"),
-                [SandboxLabels.Managed] = "true",
-            });
+    /// <summary>
+    /// The home volume, made before the container so the labels that tie it to its group are the adapter's own. It also
+    /// keeps how <paramref name="container"/> is made (image, size, environment), which never changes for the life of
+    /// the sandbox, so a container removed by something else can be made again around it (<see cref="Remake"/>).
+    /// </summary>
+    public static CreateVolumeRequest BuildVolume(SandboxSpec spec, string name, CreateContainerRequest container)
+    {
+        Dictionary<string, string> labels = new()
+        {
+            [SandboxMetadata.Space] = spec.SpaceId.ToString("D"),
+            [SandboxMetadata.Group] = spec.SharingGroupId.ToString("D"),
+            [SandboxLabels.Key] = spec.IdempotencyKey.ToString("D"),
+            [SandboxLabels.Managed] = "true",
+            [SandboxLabels.Image] = container.Image,
+            [SandboxLabels.Memory] = container.HostConfig.Memory.ToString(CultureInfo.InvariantCulture),
+            [SandboxLabels.NanoCpus] = container.HostConfig.NanoCpus.ToString(CultureInfo.InvariantCulture),
+        };
+
+        if (container.HostConfig.ShmSize is { } shm)
+        {
+            labels[SandboxLabels.ShmSize] = shm.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var environment = WithoutProxy(container.Env).Where(entry => entry != $"HOME={Home}").ToList();
+
+        if (environment.Count > 0)
+        {
+            labels[SandboxLabels.Environment] = JsonSerializer.Serialize(environment);
+        }
+
+        return new(name, labels);
+    }
 
     /// <summary>The network of a sandbox that has one: its own, named for its creation key. Always <c>drover-net-</c> and 32 hex digits.</summary>
     public static string NetworkFor(string containerName) => $"drover-net-{containerName["drover-".Length..]}";
@@ -142,6 +165,48 @@ internal static class ContainerProfile
             host?.ShmSize is > EngineDefaultShm ? host.ShmSize : null);
     }
 
+    /// <summary>
+    /// The container of a stopped sandbox made again around its home volume, after something other than the adapter
+    /// removed it. Everything comes from the volume's labels: its group, image, size and environment, with the hash
+    /// of the handle's token. It is made with no network: the broker sets the bot's network again on every resume of a
+    /// stopped sandbox, and that gives it back its own network and a fresh proxy credential. A volume made before
+    /// the labels were kept gets the operator's defaults.
+    /// </summary>
+    public static CreateContainerRequest Remake(IReadOnlyDictionary<string, string> volume, DockerOptions options, string name, string tokenHash)
+    {
+        Dictionary<string, string> labels = new()
+        {
+            [SandboxMetadata.Space] = volume[SandboxMetadata.Space],
+            [SandboxMetadata.Group] = volume[SandboxMetadata.Group],
+            [SandboxLabels.Key] = volume.GetValueOrDefault(SandboxLabels.Key) ?? string.Empty,
+            [SandboxLabels.Token] = tokenHash,
+            [SandboxLabels.Managed] = "true",
+        };
+        var environment = volume.GetValueOrDefault(SandboxLabels.Environment) is { } kept
+            ? JsonSerializer.Deserialize<List<string>>(kept) ?? []
+            : [];
+
+        return Assemble(
+            volume.GetValueOrDefault(SandboxLabels.Image) ?? options.Image,
+            labels,
+            [$"HOME={Home}", .. WithoutProxy(environment)],
+            "none",
+            options,
+            name,
+            Number(volume, SandboxLabels.Memory) ?? (long)options.MemoryMb * Mebibyte,
+            Number(volume, SandboxLabels.NanoCpus) ?? (long)(options.Cpus * 1_000_000_000),
+            Number(volume, SandboxLabels.ShmSize));
+    }
+
+    /// <summary>
+    /// Whether the parts of the host settings this profile owns are still what it makes now. A container made before
+    /// the profile changed (such as the options of its <c>/tmp</c>) is out of date and is made again when it next starts.
+    /// </summary>
+    public static bool IsCurrent(ContainerReply container) =>
+        container.HostConfig?.Tmpfs is { } tmpfs
+        && tmpfs.Count == tmpfsOptions.Count
+        && tmpfsOptions.All(entry => tmpfs.GetValueOrDefault(entry.Key) == entry.Value);
+
     private static CreateContainerRequest Assemble(
         string image,
         IReadOnlyDictionary<string, string> labels,
@@ -170,7 +235,7 @@ internal static class ContainerProfile
                 Init: true,
                 Privileged: false,
                 Runtime: string.IsNullOrWhiteSpace(options.Runtime) ? null : options.Runtime.Trim(),
-                Tmpfs: new Dictionary<string, string> { ["/tmp"] = TmpOptions, ["/run"] = RunOptions },
+                Tmpfs: tmpfsOptions,
                 Mounts: [new MountRequest("volume", name, Home)],
                 RestartPolicy: new RestartPolicy("no"),
                 ShmSize: shmSize));
@@ -187,6 +252,10 @@ internal static class ContainerProfile
         spec.Desktop
             ? Math.Max(spec.MemoryMb ?? options.DesktopMemoryMb, options.DesktopMemoryMb)
             : spec.MemoryMb ?? options.MemoryMb;
+
+
+    private static long? Number(IReadOnlyDictionary<string, string> labels, string name) =>
+        long.TryParse(labels.GetValueOrDefault(name), NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0 ? number : null;
 
     #endregion
 }

@@ -123,7 +123,7 @@ public sealed class EngineGateBodyTests
     public void The_adapters_other_bodies_pass()
     {
         var exec = EngineClient.Serialize(new ExecCreateRequest(true, true, true, false, "/home/user/work", ["A=b"], ["bash", "-c", "ls"]));
-        var volume = EngineClient.Serialize(ContainerProfile.BuildVolume(DockerRig.Spec(), name));
+        var volume = Volume();
         var network = EngineClient.Serialize(new CreateNetworkRequest(
             networkName,
             "bridge",
@@ -353,16 +353,53 @@ public sealed class EngineGateBodyTests
     [Fact]
     public void A_volume_that_is_not_a_sandbox_volume_or_has_a_driver_is_refused()
     {
-        var good = EngineClient.Serialize(ContainerProfile.BuildVolume(DockerRig.Spec(), name));
+        var good = Volume();
 
         BodyRules.VolumeCreate(Mutated(good, body => body["Name"] = "data")).Should().NotBeNull();
         BodyRules.VolumeCreate(Mutated(good, body => body["Driver"] = "local")).Should().NotBeNull();
         BodyRules.VolumeCreate(Mutated(good, body => body["DriverOpts"] = new JsonObject { ["device"] = "/", ["o"] = "bind", ["type"] = "none" })).Should().NotBeNull();
     }
 
+    [Fact]
+    public void A_volume_that_keeps_how_its_container_is_made_passes_and_holds_no_proxy_credential()
+    {
+        var volume = Volume();
+        var labels = JsonNode.Parse(volume)!["Labels"]!.AsObject();
+
+        BodyRules.VolumeCreate(volume).Should().BeNull();
+        labels.Select(label => label.Key).Should().Contain(["drover.image", "drover.memory", "drover.nanocpus", "drover.shm", "drover.environment"]);
+        labels.ToJsonString().Should().NotContain("PROXY", "the proxy credential is never kept in a label");
+    }
+
+    [Fact]
+    public void A_container_made_again_around_a_kept_volume_passes()
+    {
+        var labels = JsonNode.Parse(Volume())!["Labels"]!.AsObject().ToDictionary(label => label.Key, label => label.Value!.GetValue<string>());
+        var remade = EngineClient.Serialize(ContainerProfile.Remake(labels, Options(), name, "hash"));
+
+        BodyRules.ContainerCreate(remade, name, new GateSettings { Images = [DockerRig.Image, DockerRig.DesktopImage] }).Should().BeNull();
+    }
+
     #endregion
 
     #region Private Methods
+
+    /// <summary>The home volume of a desktop sandbox with a network, which carries every label the adapter keeps.</summary>
+    private static byte[] Volume()
+    {
+        var spec = DockerRig.Spec() with
+        {
+            Desktop = true,
+            Environment = new Dictionary<string, string> { ["DISPLAY"] = ":0" },
+            Network = new NetworkPolicy(NetworkAccess.Open, []),
+            EgressToken = "token",
+        };
+
+        return EngineClient.Serialize(ContainerProfile.BuildVolume(spec, name, ContainerProfile.Build(spec, Options(), name, "hash")));
+    }
+
+    private static DockerOptions Options() =>
+        new() { Endpoint = DockerRig.Endpoint, Image = DockerRig.Image, DesktopImage = DockerRig.DesktopImage, EgressPort = 8081 };
 
     private static byte[] Create(NetworkAccess access)
     {

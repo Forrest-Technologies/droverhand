@@ -55,6 +55,39 @@ public sealed class DockerLiveConformanceTests : SandboxProviderConformance, IAs
     [MemberData(nameof(Claimed))]
     public Task Passes_against_the_live_engine(string scenario) => RunScenario(scenario);
 
+    /// <summary>
+    /// A stopped sandbox whose container a host-wide prune removed comes back with its home folder. The prune is the
+    /// engine's own (POST /containers/prune), limited by label to this sandbox so nothing else on the engine is touched.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public async Task A_stopped_sandbox_keeps_its_home_through_a_container_prune()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var subject = Start("survives_a_container_prune");
+        var provider = subject.Provider;
+        var handle = await provider.Create(subject.Spec, cancel);
+        await provider.WriteFile(handle, "notes/kept.txt", new MemoryStream("still here"u8.ToArray()), cancel);
+        await provider.Pause(handle, cancel);
+
+        var client = services!.GetRequiredService<IHttpClientFactory>().CreateClient(DockerSandboxProvider.ClientName);
+        var filters = Uri.EscapeDataString(JsonSerializer.Serialize(new Dictionary<string, string[]> { ["label"] = [$"drover.key={subject.Spec.IdempotencyKey:D}"] }));
+        using var pruned = await client.PostAsync(new Uri($"/containers/prune?filters={filters}", UriKind.Relative), null, cancel);
+        var report = await pruned.Content.ReadAsStringAsync(cancel);
+        Note($"Prune: HTTP {(int)pruned.StatusCode} {report}");
+        using var inspected = await client.GetAsync(new Uri($"/containers/{handle.ProviderSandboxId}/json", UriKind.Relative), cancel);
+        inspected.StatusCode.Should().Be(HttpStatusCode.NotFound, "the prune removed the stopped container");
+
+        (await provider.Describe(handle, cancel)).State.Should().Be(ProviderSandboxState.Paused);
+        var resumed = await provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+        await using var read = await provider.ReadFile(resumed, "notes/kept.txt", cancel);
+        using var reader = new StreamReader(read);
+        var text = await reader.ReadToEndAsync(cancel);
+        Note($"After the prune and a resume, notes/kept.txt reads: {text}");
+
+        text.Should().Be("still here");
+        resumed.WasPaused.Should().BeTrue();
+    }
+
     public async ValueTask InitializeAsync()
     {
         capture = Environment.GetEnvironmentVariable(CaptureVariable) is { Length: > 0 } ? new DockerCapture() : null;

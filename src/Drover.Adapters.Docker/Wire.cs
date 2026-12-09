@@ -47,7 +47,12 @@ internal sealed record ContainerState(string? Status, bool Running);
 
 internal sealed record ContainerConfig(IReadOnlyDictionary<string, string>? Labels, IReadOnlyList<string>? Env = null, string? Image = null);
 
-internal sealed record InspectedHostConfig(string? NetworkMode, long? Memory = null, long? NanoCpus = null, long? ShmSize = null);
+internal sealed record InspectedHostConfig(
+    string? NetworkMode,
+    long? Memory = null,
+    long? NanoCpus = null,
+    long? ShmSize = null,
+    IReadOnlyDictionary<string, string>? Tmpfs = null);
 
 /// <summary>POST /networks/create. Always internal: a network with no route to the host or the outside.</summary>
 internal sealed record CreateNetworkRequest(

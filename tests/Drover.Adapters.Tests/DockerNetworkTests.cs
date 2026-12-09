@@ -17,18 +17,59 @@ public sealed class DockerNetworkTests
     #region Claims
 
     [Fact]
-    public async Task Claims_only_a_closed_network_until_the_server_container_is_found()
+    public async Task Before_the_first_settle_every_network_is_offered_and_a_sandbox_with_one_is_put_off_not_refused()
     {
-        var (provider, _) = Start();
+        var (provider, engine) = Start();
 
-        provider.Capabilities.Networks.Should().BeEquivalentTo([NetworkAccess.Off]);
-        provider.Capabilities.CanLockEgress.Should().BeFalse();
+        provider.Capabilities.Networks.Should().BeEquivalentTo(
+            [NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open],
+            "a server that has just started does not yet know it has no network, so the bot's setting is not called unsupported");
+        provider.Note.Should().BeNull();
+
+        var early = () => provider.Create(Spec(NetworkAccess.Open), cancel);
+
+        var refusal = (await early.Should().ThrowAsync<SandboxProviderException>()).Which;
+        refusal.Failure.Should().Be(SandboxFailure.RetryLater);
+        refusal.Message.Should().Be(DockerFailures.StartingText);
+        engine.Containers.Should().BeEmpty();
 
         await provider.Settle(cancel);
 
         provider.Capabilities.Networks.Should().BeEquivalentTo([NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open]);
         provider.Capabilities.CanLockEgress.Should().BeTrue("egress is locked to the proxy by the network itself");
-        provider.Note.Should().BeNull();
+        (await provider.Create(Spec(NetworkAccess.Open), cancel)).ProviderSandboxId.Should().Be(DockerRig.ContainerName);
+    }
+
+    [Fact]
+    public async Task A_settle_the_engine_fails_keeps_every_network_offered_and_puts_a_sandbox_with_one_off()
+    {
+        var (provider, engine) = Start();
+        engine.ServerAbsent = true;
+        await provider.Settle(cancel);
+        engine.FailServerLookup = true;
+
+        var settle = () => provider.Settle(cancel);
+
+        await settle.Should().ThrowAsync<SandboxProviderException>();
+        provider.Capabilities.Networks.Should().BeEquivalentTo([NetworkAccess.Off, NetworkAccess.Allowlist, NetworkAccess.Open]);
+        provider.Note.Should().BeNull("the engine did not answer, which says nothing about where the server is");
+
+        var create = () => provider.Create(Spec(NetworkAccess.Allowlist), cancel);
+
+        (await create.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.RetryLater);
+        (await provider.Create(Spec(NetworkAccess.Off), cancel)).ProviderSandboxId.Should().Be(DockerRig.ContainerName, "a closed sandbox needs no network");
+    }
+
+    [Fact]
+    public async Task A_settle_that_fails_after_the_server_was_found_keeps_its_networks()
+    {
+        var (provider, engine) = await Settled();
+        engine.FailServerLookup = true;
+
+        var settle = () => provider.Settle(cancel);
+
+        await settle.Should().ThrowAsync<SandboxProviderException>();
+        (await provider.Create(Spec(NetworkAccess.Open), cancel)).ProviderSandboxId.Should().Be(DockerRig.ContainerName);
     }
 
     [Fact]
@@ -54,6 +95,12 @@ public sealed class DockerNetworkTests
         provider.Capabilities.CanLockEgress.Should().BeFalse();
         provider.Note.Should().Be(DockerFailures.NoNetworkText);
         engine.Calls.Should().NotContain(call => call.Contains("/networks", StringComparison.Ordinal));
+
+        var create = () => provider.Create(Spec(NetworkAccess.Open), cancel);
+
+        var refusal = (await create.Should().ThrowAsync<SandboxProviderException>()).Which;
+        refusal.Failure.Should().Be(SandboxFailure.NotSupported, "the server was found not to be in a container, which waiting does not change");
+        refusal.Message.Should().Be(DockerFailures.NoNetworkText);
     }
 
     [Fact]
@@ -340,6 +387,168 @@ public sealed class DockerNetworkTests
 
         engine.Containers[handle.ProviderSandboxId].Id.Should().Be(before);
         engine.Calls.Should().NotContain(call => call.Contains("/rename", StringComparison.Ordinal));
+    }
+
+    #endregion
+
+    #region A container removed while stopped
+
+    [Fact]
+    public async Task A_stopped_sandbox_whose_container_was_pruned_comes_back_around_its_home_with_its_settings()
+    {
+        var (provider, engine) = await Settled();
+        var spec = DockerRig.DesktopSpec(provider)! with { Cpu = 2, MemoryMb = 4096 };
+        var handle = await provider.Create(spec, cancel);
+        await provider.Pause(handle, cancel);
+        var before = engine.Containers[handle.ProviderSandboxId];
+
+        engine.Prune();
+
+        engine.Containers.Should().BeEmpty();
+        (await provider.Describe(handle, cancel)).State.Should().Be(ProviderSandboxState.Paused, "its home is still there, so it is a stopped sandbox, not a gone one");
+
+        var resumed = await provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+
+        var after = engine.Containers.Should().ContainSingle().Which.Value;
+        after.Name.Should().Be(handle.ProviderSandboxId);
+        after.Id.Should().NotBe(before.Id);
+        after.Running.Should().BeTrue();
+        after.Image.Should().Be(before.Image, "a desktop sandbox comes back on the desktop image");
+        after.Labels.Should().BeEquivalentTo(before.Labels, "its space, group, key and token hash stay");
+        after.Env.Should().Equal(before.Env);
+        after.Memory.Should().Be(before.Memory);
+        after.NanoCpus.Should().Be(before.NanoCpus);
+        after.ShmSize.Should().Be(before.ShmSize);
+        after.NetworkMode.Should().Be("none");
+        resumed.WasPaused.Should().BeTrue("it reads as resumed from a pause, so the broker sets its network again");
+        resumed.AccessToken.Should().Be(handle.AccessToken, "the token is kept, so nothing changes in the vault");
+        engine.Calls.Count(call => call == "POST /volumes/create").Should().Be(1);
+        engine.Calls.Should().NotContain(call => call.StartsWith("DELETE /volumes", StringComparison.Ordinal));
+        (await provider.Describe(handle, cancel)).State.Should().Be(ProviderSandboxState.Running);
+    }
+
+    [Fact]
+    public async Task A_pruned_sandbox_with_a_network_gets_it_and_a_proxy_credential_back_when_the_broker_sets_it_again()
+    {
+        var (provider, engine) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Open), cancel);
+        await provider.Pause(handle, cancel);
+        engine.Prune();
+        await provider.Settle(cancel);
+        engine.Networks.Should().BeEmpty("the settler removes a network no sandbox is on");
+
+        var resumed = await provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+
+        engine.Containers[handle.ProviderSandboxId].NetworkMode.Should().Be("none", "no proxy credential is kept, so it comes back closed");
+        engine.Containers[handle.ProviderSandboxId].Env.Should().NotContain(entry => entry.Contains("PROXY", StringComparison.OrdinalIgnoreCase));
+        engine.Volumes[handle.ProviderSandboxId].Values.Should().NotContain(value => value.Contains(EgressToken, StringComparison.Ordinal));
+
+        await provider.SetNetworkPolicy(resumed, new NetworkPolicy(NetworkAccess.Open, []), EgressToken, cancel);
+
+        var after = engine.Containers.Should().ContainSingle().Which.Value;
+        after.NetworkMode.Should().Be($"drover-net-{DockerRig.IdempotencyKey:N}");
+        after.Env.Should().Contain(entry => entry.StartsWith("HTTPS_PROXY=", StringComparison.Ordinal) && entry.Contains(EgressToken, StringComparison.Ordinal));
+        after.Running.Should().BeTrue();
+        engine.Networks.Should().ContainSingle().Which.Value.Members.Should().Contain(FakeDockerEngine.ServerId);
+    }
+
+    [Fact]
+    public async Task A_pruned_sandbox_pauses_without_error_and_asks_for_a_resume_before_use()
+    {
+        var (provider, engine) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Off), cancel);
+        await provider.Pause(handle, cancel);
+        engine.Prune();
+
+        await provider.Pause(handle, cancel);
+        await provider.KeepAlive(handle, TimeSpan.FromMinutes(2), cancel);
+        var read = () => provider.ReadFile(handle, "notes.txt", cancel);
+
+        (await read.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.NotRunning, "a stopped sandbox is resumed, not replaced");
+        engine.Containers.Should().BeEmpty("nothing is made until it is resumed");
+    }
+
+    [Fact]
+    public async Task A_pruned_sandbox_whose_volume_names_another_group_is_refused()
+    {
+        var (provider, engine) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Off), cancel);
+        await provider.Pause(handle, cancel);
+        engine.Prune();
+
+        var other = handle with { SharingGroupId = Guid.NewGuid() };
+        var resume = () => provider.Resume(other, TimeSpan.FromMinutes(2), cancel);
+
+        (await resume.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.HandleMismatch);
+        engine.Containers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Destroying_a_sandbox_whose_container_was_pruned_still_removes_its_volume_and_network()
+    {
+        var (provider, engine) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Open), cancel);
+        await provider.Pause(handle, cancel);
+        engine.Prune();
+
+        await provider.Destroy(handle, cancel);
+
+        engine.Volumes.Should().BeEmpty("no home volume is left behind");
+        engine.Networks.Should().BeEmpty();
+        (await provider.Describe(handle, cancel)).State.Should().Be(ProviderSandboxState.Gone);
+    }
+
+    [Fact]
+    public void A_volume_from_before_the_settings_were_kept_is_made_again_with_the_operators_defaults()
+    {
+        var options = new DockerOptions { Endpoint = DockerRig.Endpoint, Image = DockerRig.Image, MemoryMb = 2048, Cpus = 1 };
+        Dictionary<string, string> labels = new()
+        {
+            [SandboxMetadata.Space] = DockerRig.SpaceId.ToString("D"),
+            [SandboxMetadata.Group] = DockerRig.SharingGroupId.ToString("D"),
+            ["drover.key"] = DockerRig.IdempotencyKey.ToString("D"),
+            ["drover.managed"] = "true",
+        };
+
+        var request = ContainerProfile.Remake(labels, options, DockerRig.ContainerName, "hash");
+
+        request.Image.Should().Be(DockerRig.Image);
+        request.Env.Should().Equal("HOME=/home/user");
+        request.HostConfig.Memory.Should().Be(2048L * 1024 * 1024);
+        request.HostConfig.NanoCpus.Should().Be(1_000_000_000);
+        request.HostConfig.NetworkMode.Should().Be("none");
+        request.Labels["drover.token"].Should().Be("hash");
+    }
+
+    #endregion
+
+    #region Renewing
+
+    [Fact]
+    public async Task A_stopped_sandbox_made_with_an_older_tmp_is_made_again_with_the_current_one()
+    {
+        var (provider, engine) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Open), cancel);
+        await provider.Pause(handle, cancel);
+        var before = engine.Containers[handle.ProviderSandboxId];
+        before.Tmpfs["/tmp"] = "rw,nosuid,nodev,size=512m,mode=1777";
+
+        var resumed = await provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+
+        var after = engine.Containers.Should().ContainSingle().Which.Value;
+        after.Id.Should().NotBe(before.Id);
+        after.Tmpfs["/tmp"].Split(',').Should().Contain("exec");
+        after.Env.Should().Equal(before.Env, "its proxy setting and the rest of its environment stay");
+        after.Labels.Should().BeEquivalentTo(before.Labels);
+        after.NetworkMode.Should().Be(before.NetworkMode);
+        after.Running.Should().BeTrue();
+        resumed.WasPaused.Should().BeTrue();
+
+        await provider.Pause(handle, cancel);
+        var renewed = engine.Containers[handle.ProviderSandboxId].Id;
+        _ = await provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+
+        engine.Containers[handle.ProviderSandboxId].Id.Should().Be(renewed, "a current container is only started");
     }
 
     #endregion
