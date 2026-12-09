@@ -95,16 +95,16 @@ RUN apt-get update \
 # Both SDKs share one folder, as the official installer lays them out. The newer one is unpacked last, so its
 # `dotnet` host is the one on the path.
 RUN case "$(dpkg --print-architecture)" in \
-        amd64) rid=x64; sums=("$DOTNET_10_SDK_SHA512_AMD64" "$DOTNET_11_SDK_SHA512_AMD64") ;; \
-        arm64) rid=arm64; sums=("$DOTNET_10_SDK_SHA512_ARM64" "$DOTNET_11_SDK_SHA512_ARM64") ;; \
+        amd64) rid=x64; sum10="$DOTNET_10_SDK_SHA512_AMD64"; sum11="$DOTNET_11_SDK_SHA512_AMD64" ;; \
+        arm64) rid=arm64; sum10="$DOTNET_10_SDK_SHA512_ARM64"; sum11="$DOTNET_11_SDK_SHA512_ARM64" ;; \
         *) echo "No .NET SDK is pinned for this architecture." >&2; exit 1 ;; \
     esac \
-    && versions=("$DOTNET_10_SDK_VERSION" "$DOTNET_11_SDK_VERSION") \
     && mkdir -p /usr/share/dotnet \
-    && for i in 0 1; do \
+    && for pair in "$DOTNET_10_SDK_VERSION $sum10" "$DOTNET_11_SDK_VERSION $sum11"; do \
+        version="${pair%% *}"; sum="${pair#* }"; \
         curl -fsSLo /tmp/dotnet.tar.gz \
-            "https://builds.dotnet.microsoft.com/dotnet/Sdk/${versions[$i]}/dotnet-sdk-${versions[$i]}-linux-$rid.tar.gz" \
-        && echo "${sums[$i]}  /tmp/dotnet.tar.gz" | sha512sum -c - \
+            "https://builds.dotnet.microsoft.com/dotnet/Sdk/$version/dotnet-sdk-$version-linux-$rid.tar.gz" \
+        && echo "$sum  /tmp/dotnet.tar.gz" | sha512sum -c - \
         && tar -xzf /tmp/dotnet.tar.gz -C /usr/share/dotnet --no-same-owner \
         && rm /tmp/dotnet.tar.gz \
         || exit 1; \
