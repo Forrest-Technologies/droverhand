@@ -20,6 +20,15 @@ public sealed class RoutineCallRateLimitOptions
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }
 
+
+/// <summary>How many output chunks one paired connector may post in a window.</summary>
+public sealed class ConnectorOutputRateLimitOptions
+{
+    public int PermitLimit { get; set; } = 120;
+
+    public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
+}
+
 public static class SecurityServiceExtensions
 {
     #region Constants
@@ -33,6 +42,8 @@ public static class SecurityServiceExtensions
     /// <see cref="RoutineCallRateLimitOptions"/>. A call past it is answered as every other refused call is: an empty 404.
     /// </summary>
     public const string RoutineCallRateLimit = "routine-call";
+
+    public const string ConnectorOutputRateLimit = "connector-output";
 
     public const string AntiforgeryHeader = "X-XSRF-TOKEN";
 
@@ -52,6 +63,7 @@ public static class SecurityServiceExtensions
         var previewOrigin = PreviewOrigin.Read(configuration);
         services.Configure<SignInRateLimitOptions>(configuration.GetSection("Drover:SignInRateLimit"));
         services.Configure<RoutineCallRateLimitOptions>(configuration.GetSection("Drover:RoutineCallRateLimit"));
+        services.Configure<ConnectorOutputRateLimitOptions>(configuration.GetSection("Drover:ConnectorOutputRateLimit"));
         services.Configure<ConversationExportLimitOptions>(configuration.GetSection("Drover:ConversationExportLimit"));
         services.TryAddSingleton<ConversationExportLimiter>();
         services.AddAuthentication(NativeBearer.SelectForApi)
@@ -76,6 +88,7 @@ public static class SecurityServiceExtensions
             options.AddPolicy(SignInRateLimit, PartitionByAddress);
             options.AddPolicy(PushTestRateLimit, PartitionByPerson);
             options.AddPolicy(RoutineCallRateLimit, new RoutineCallRateLimitPolicy());
+            options.AddPolicy(ConnectorOutputRateLimit, PartitionByConnector);
         });
         return services;
     }
@@ -131,6 +144,16 @@ public static class SecurityServiceExtensions
             : RateLimitPartition.GetFixedWindowLimiter(
                 $"person:{person}",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = permits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
+    }
+
+    private static RateLimitPartition<string> PartitionByConnector(HttpContext context)
+    {
+        var limits = context.RequestServices.GetRequiredService<IOptions<ConnectorOutputRateLimitOptions>>().Value;
+        return context.User.TryReadIdentity(out var identity)
+            ? RateLimitPartition.GetFixedWindowLimiter(
+                $"connector:{identity.ConnectorId}",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = limits.PermitLimit, Window = limits.Window, QueueLimit = 0 })
+            : Partition(context, limits.PermitLimit, limits.Window);
     }
 
     private static RateLimitPartition<string> Partition(HttpContext context, int permits, TimeSpan window) =>

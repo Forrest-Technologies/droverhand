@@ -17,6 +17,7 @@ public sealed class AccountService(
     IServiceScopeFactory scopes,
     RunScopes runScopes,
     MemoryFeed memoryFeed,
+    ConnectorHub connectorHub,
     ToolCatalog catalog,
     IOptions<IdentityOptions> identity,
     TimeProvider time)
@@ -269,6 +270,8 @@ public sealed class AccountService(
 
             await work.Commit(cancellationToken);
         }
+
+        connectorHub.NotifyMemberRemoved(spaceId, memberUserId);
 
         if (forget is not null && memoryFeed.IsActive)
         {

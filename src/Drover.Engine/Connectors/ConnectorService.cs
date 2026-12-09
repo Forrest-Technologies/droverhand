@@ -10,6 +10,7 @@ public sealed class ConnectorService(
     ConnectorRepository connectors,
     AccountRepository accounts,
     AuditLog audit,
+    ConnectorHub hub,
     TenantScope scope,
     TenantContext tenant,
     IOptions<DeploymentPolicyOptions> deployment,
@@ -251,42 +252,65 @@ public sealed class ConnectorService(
         return UpdateConnectorStateResult.Updated();
     }
 
-    /// <summary>Removes the caller's own connector from the space and audits paired removals. Runs inside the tenant scope.</summary>
-    public async Task<bool> Remove(Guid connectorId, Guid actorUserId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Removes the caller's own connector from the space, audits paired removals, commits, and ends any open claims or
+    /// live jobs for that connector. Opens its own short tenant scope so in-process signals fire after commit.
+    /// </summary>
+    public async Task<bool> Remove(Guid spaceId, Guid connectorId, Guid actorUserId, CancellationToken cancellationToken)
     {
-        var connector = await connectors.Get(connectorId, cancellationToken);
+        tenant.Set(spaceId, actorUserId);
 
-        if (connector is null)
+        await using (var work = await scope.Begin(cancellationToken))
         {
-            return false;
+            var connector = await connectors.Get(connectorId, cancellationToken);
+
+            if (connector is null)
+            {
+                return false;
+            }
+
+            connectors.Remove(connector);
+
+            if (connector.PairedAt is not null)
+            {
+                RecordRemoval(actorUserId, connector);
+            }
+
+            await work.Commit(cancellationToken);
         }
 
-        connectors.Remove(connector);
-
-        if (connector.PairedAt is not null)
-        {
-            RecordRemoval(actorUserId, connector);
-        }
-
+        hub.NotifyConnectorRemoved(connectorId);
         return true;
     }
 
-    /// <summary>Removes the authenticated connector's own row and audits the removal. Runs inside the connector's tenant scope.</summary>
+    /// <summary>
+    /// Removes the authenticated connector's own row, audits the removal, commits, and ends any open claims or live
+    /// jobs for that connector. Opens its own short tenant scope so in-process signals fire after commit.
+    /// </summary>
     public async Task<bool> RemoveSelf(
+        Guid spaceId,
         Guid connectorId,
         Guid credentialStamp,
         Guid userId,
         CancellationToken cancellationToken)
     {
-        var connector = await connectors.Get(connectorId, cancellationToken);
+        tenant.Set(spaceId, userId);
 
-        if (connector is null || connector.PairedAt is null || connector.CredentialStamp != credentialStamp)
+        await using (var work = await scope.Begin(cancellationToken))
         {
-            return false;
+            var connector = await connectors.Get(connectorId, cancellationToken);
+
+            if (connector is null || connector.PairedAt is null || connector.CredentialStamp != credentialStamp)
+            {
+                return false;
+            }
+
+            connectors.Remove(connector);
+            RecordRemoval(userId, connector);
+            await work.Commit(cancellationToken);
         }
 
-        connectors.Remove(connector);
-        RecordRemoval(userId, connector);
+        hub.NotifyConnectorRemoved(connectorId);
         return true;
     }
 
@@ -438,7 +462,7 @@ public sealed class ConnectorService(
             before: AuditLog.Snapshot(new { connector.Name, connector.Platform, connector.Version }),
             after: null);
 
-    private static ConnectorSummary ToSummary(Connector connector, DateTimeOffset now) => new(
+    private ConnectorSummary ToSummary(Connector connector, DateTimeOffset now) => new(
         connector.Id,
         connector.Name,
         connector.Platform,
@@ -447,7 +471,7 @@ public sealed class ConnectorService(
         [.. connector.Agents],
         connector.AllowRoutines,
         connector.AllowShared,
-        connector.LastSeenAt is { } seen && now - seen <= ConnectedWindow,
+        hub.HasOpenClaim(connector.Id) || (connector.LastSeenAt is { } seen && now - seen < ConnectedWindow),
         connector.LastSeenAt,
         connector.PairedAt!.Value);
 
