@@ -89,7 +89,7 @@ What to know:
 - Network access is off. A bot set to named hosts or open access is told that this sandbox has no network.
 - A sandbox with a screen is not available.
 - When a sandbox goes idle the server stops its container. Files in the home folder stay; anything that was running does not.
-- The proxy mounts the host's Docker socket and runs as root with all capabilities dropped, because that socket belongs to root. It only answers the drover service. If Docker on this host does not use `/var/run/docker.sock`, change the `docker-proxy` volume in `compose.yaml`.
+- The proxy mounts the host's Docker socket and runs as root with all capabilities dropped, because that socket belongs to root. It only answers the drover service. If Docker on this host does not use `/var/run/docker.sock` (a rootless engine, for example), put `DOCKER_SOCKET=/path/to/docker.sock` in `.env` beside `compose.yaml`.
 - The status page says when the engine does not answer or the sandbox image is missing (`docker compose build sandbox-image`).
 
 | Setting | What it does |

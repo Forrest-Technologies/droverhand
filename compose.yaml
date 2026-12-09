@@ -192,7 +192,7 @@ services:
       - -allowPOST=(/v[0-9.]+)?/(containers/create|containers/drover-[0-9a-f]{32}/(start|exec|stop)|exec/[0-9a-f]{64}/start|volumes/create)
       - -allowDELETE=(/v[0-9.]+)?/(containers|volumes)/drover-[0-9a-f]{32}
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
 
   # Optional: a self-hosted notification server for phones, started with `docker compose --profile push up`.
   # Drover does not send to it yet; push arrives in Phase 1 (docs/architecture/13-deployment-and-push.md).
