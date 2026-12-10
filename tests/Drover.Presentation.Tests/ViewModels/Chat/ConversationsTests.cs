@@ -67,6 +67,36 @@ public sealed class ConversationsTests
     }
 
     [Fact]
+    public void Words_handed_over_in_pieces_around_their_sources_read_as_one_text()
+    {
+        var reply = Message(
+            "assistant",
+            false,
+            new PartView("text", "Yes"),
+            new PartView("source", "Sample page", Url: "https://www.sample.example/page"),
+            new PartView("text", ", the sample page lists it."),
+            new PartView("text", " It was changed this week."));
+
+        new[] { reply }.ToChatMessages().Single().Text.Should().Be("Yes, the sample page lists it. It was changed this week.");
+    }
+
+    [Fact]
+    public void Words_on_either_side_of_a_thought_or_a_tool_call_are_two_paragraphs()
+    {
+        var reply = Message(
+            "assistant",
+            false,
+            new PartView("text", "Checking the sample page. "),
+            new PartView("reasoning", "It lists it."),
+            new PartView("text", " "),
+            new PartView("text", "It does."),
+            new PartView("tool_call", ToolName: "web.search", Arguments: "{}"),
+            new PartView("text", "And it was changed this week."));
+
+        new[] { reply }.ToChatMessages().Single().Text.Should().Be("Checking the sample page.\n\nIt does.\n\nAnd it was changed this week.");
+    }
+
+    [Fact]
     public void A_reply_shows_the_web_sources_it_cites_once_each_with_a_title()
     {
         var reply = Message(
