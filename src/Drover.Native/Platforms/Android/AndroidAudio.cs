@@ -301,6 +301,7 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
         {
             // About forty milliseconds at a time.
             var buffer = new byte[rate * PcmAudio.BytesPerSample / 25];
+            var half = rate == PcmAudio.SampleRate ? null : new byte[buffer.Length / 2];
 
             while (listening)
             {
@@ -314,24 +315,36 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
 
                 if (read > 0 && listening)
                 {
-                    heard(rate == PcmAudio.SampleRate ? buffer.AsMemory(0, read) : Halved(buffer.AsSpan(0, read - (read % (2 * PcmAudio.BytesPerSample)))));
+                    if (half is null)
+                    {
+                        heard(buffer.AsMemory(0, read));
+                    }
+                    else
+                    {
+                        var usable = read - (read % (2 * PcmAudio.BytesPerSample));
+                        if (usable > 0)
+                        {
+                            var written = Halve(buffer.AsSpan(0, usable), half);
+                            heard(half.AsMemory(0, written));
+                        }
+                    }
                 }
             }
         }
 
         // Two samples make one: their average, which also keeps out what the lower rate cannot hold.
-        private static byte[] Halved(ReadOnlySpan<byte> samples)
+        private static int Halve(ReadOnlySpan<byte> samples, Span<byte> half)
         {
-            var half = new byte[samples.Length / 2];
+            var length = samples.Length / 2;
 
-            for (var at = 0; at < half.Length; at += PcmAudio.BytesPerSample)
+            for (var at = 0; at < length; at += PcmAudio.BytesPerSample)
             {
                 var pair = samples[(at * 2)..];
                 var sum = BinaryPrimitives.ReadInt16LittleEndian(pair) + BinaryPrimitives.ReadInt16LittleEndian(pair[PcmAudio.BytesPerSample..]);
-                BinaryPrimitives.WriteInt16LittleEndian(half.AsSpan(at), (short)(sum / 2));
+                BinaryPrimitives.WriteInt16LittleEndian(half[at..], (short)(sum / 2));
             }
 
-            return half;
+            return length;
         }
 
         #endregion
@@ -405,12 +418,17 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
                 .SetSampleRate(sampleRate)!
                 .SetChannelMask(Android.Media.ChannelOut.Mono)!
                 .Build()!;
-            track = new Android.Media.AudioTrack.Builder()
+            var trackBuilder = new Android.Media.AudioTrack.Builder()
                 .SetAudioAttributes(attributes)!
                 .SetAudioFormat(format)!
                 .SetBufferSizeInBytes(least)!
-                .SetTransferMode(Android.Media.AudioTrackMode.Stream)!
-                .Build()!;
+                .SetTransferMode(Android.Media.AudioTrackMode.Stream)!;
+            if (route is not null && OperatingSystem.IsAndroidVersionAtLeast(26))
+            {
+                trackBuilder.SetPerformanceMode(Android.Media.AudioTrackPerformanceMode.LowLatency);
+            }
+
+            track = trackBuilder.Build()!;
 
             // The system waits for a full buffer before it starts to play, which a short sound never fills. Where
             // it can be told to, it starts with the first sample.
@@ -459,6 +477,12 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
 
         public void Queue(ReadOnlyMemory<byte> samples)
         {
+            var piece = MemoryMarshal.TryGetArray(samples, out var segment)
+                && segment.Array is { } array
+                && segment.Offset == 0
+                && segment.Count == array.Length
+                ? array
+                : samples.ToArray();
             lock (queueing)
             {
                 if (!open)
@@ -466,7 +490,7 @@ internal sealed class AndroidAudio(ILogger<AndroidAudio> logger) : IAudioCapture
                     return;
                 }
 
-                waiting.Enqueue(samples.ToArray());
+                waiting.Enqueue(piece);
                 playing = true;
             }
 

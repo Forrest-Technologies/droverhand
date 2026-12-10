@@ -10,11 +10,20 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
 
     private const int MaxEventBytes = 4 * 1024 * 1024;
 
+    private const int InitialReceiveBufferBytes = 64 * 1024;
+
+    private static readonly byte[] audioPrefix = "{\"realtimeInput\":{\"audio\":{\"data\":\""u8.ToArray();
+
+    private static readonly byte[] audioSuffix =
+        Encoding.UTF8.GetBytes($"\",\"mimeType\":\"{RealtimeAudio.MediaType};rate={RealtimeAudio.SampleRate}\"}}}}}}");
+
     private static readonly string[] audioModalities = ["AUDIO"];
 
     private static readonly TimeSpan setupLimit = TimeSpan.FromSeconds(15);
 
     private readonly GeminiLiveEvents events = new();
+
+    private byte[]? receiveBuffer;
 
     #endregion
 
@@ -51,14 +60,32 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
 
     #region Interface Implementations
 
-    public ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken) =>
-        Send(new
+    public async ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken)
+    {
+        if (samples.IsEmpty)
         {
-            realtimeInput = new
-            {
-                audio = new { data = samples, mimeType = $"{RealtimeAudio.MediaType};rate={RealtimeAudio.SampleRate}" },
-            },
-        }, cancellationToken);
+            return;
+        }
+
+        var maxEncoded = Base64.GetMaxEncodedToUtf8Length(samples.Length);
+        var rented = ArrayPool<byte>.Shared.Rent(audioPrefix.Length + maxEncoded + audioSuffix.Length);
+        try
+        {
+            audioPrefix.CopyTo(rented, 0);
+            Base64.EncodeToUtf8(samples.Span, rented.AsSpan(audioPrefix.Length), out _, out var encoded);
+            audioSuffix.CopyTo(rented, audioPrefix.Length + encoded);
+            var total = audioPrefix.Length + encoded + audioSuffix.Length;
+            await socket.SendAsync(rented.AsMemory(0, total), WebSocketMessageType.Text, true, cancellationToken);
+        }
+        catch (Exception failure) when (failure is WebSocketException or IOException or ObjectDisposedException)
+        {
+            throw ModelProviderException.FromNetwork();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
 
     /// <summary>Gemini cuts the turn on speech activity and offers no separate playback-offset command.</summary>
     public ValueTask Interrupt(int heardMilliseconds, CancellationToken cancellationToken) => ValueTask.CompletedTask;
@@ -95,6 +122,11 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
     {
         socket.Abort();
         socket.Dispose();
+        if (Interlocked.Exchange(ref receiveBuffer, null) is { } buffer)
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
         return ValueTask.CompletedTask;
     }
 
@@ -171,15 +203,28 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
 
     private async Task<JsonDocument?> Receive(CancellationToken cancellation)
     {
-        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
-        using var message = new MemoryStream();
+        var buffer = receiveBuffer ??= ArrayPool<byte>.Shared.Rent(InitialReceiveBufferBytes);
+        var filled = 0;
 
         try
         {
             ValueWebSocketReceiveResult part;
             do
             {
-                part = await socket.ReceiveAsync(buffer.AsMemory(), cancellation);
+                if (filled == buffer.Length)
+                {
+                    if (buffer.Length >= MaxEventBytes)
+                    {
+                        throw ModelProviderException.FromLimit("call event");
+                    }
+
+                    var grown = ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length * 2, MaxEventBytes));
+                    buffer.AsSpan(0, filled).CopyTo(grown);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = receiveBuffer = grown;
+                }
+
+                part = await socket.ReceiveAsync(buffer.AsMemory(filled), cancellation);
 
                 if (part.MessageType is WebSocketMessageType.Close)
                 {
@@ -188,15 +233,15 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
                         : throw new ModelProviderException(ModelFailure.Rejected, "The provider ended the live call.");
                 }
 
-                if (message.Length + part.Count > MaxEventBytes)
+                if (filled + part.Count > MaxEventBytes)
                 {
                     throw ModelProviderException.FromLimit("call event");
                 }
 
-                await message.WriteAsync(buffer.AsMemory(0, part.Count), cancellation);
+                filled += part.Count;
             } while (!part.EndOfMessage);
 
-            return Parse(message);
+            return Parse(buffer.AsSpan(0, filled));
         }
         catch (JsonException)
         {
@@ -206,15 +251,12 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
         {
             throw ModelProviderException.FromNetwork();
         }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
     }
 
-    private static JsonDocument Parse(MemoryStream message)
+    private static JsonDocument Parse(ReadOnlySpan<byte> payload)
     {
-        var document = JsonDocument.Parse(message.ToArray());
+        var reader = new Utf8JsonReader(payload);
+        var document = JsonDocument.ParseValue(ref reader);
         if (document.RootElement.ValueKind is JsonValueKind.Object)
         {
             return document;

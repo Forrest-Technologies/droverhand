@@ -372,12 +372,65 @@ public sealed class VoiceCallAvatarFrameTests
         }
     }
 
+    [Fact]
+    public async Task Binary_video_mode_sends_compact_binary_avatar_frames_without_base64_and_preserves_timing()
+    {
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ending.CancelAfter(TimeSpan.FromSeconds(5));
+        var time = new FakeTimeProvider();
+        var avatar = new ScriptedAvatar([0], [1], [2], [3]);
+        var socket = new RecordingSocket();
+        var voice = new ScriptedVoice();
+        var call = new CallAvatar((stream, stopped) => stream(avatar, stopped), NullLogger.Instance, time);
+        var running = CreateSession(voice, socket, time, call, binaryVideo: true).Run(CancellationToken.None, ending.Token);
+
+        try
+        {
+            socket.ReleaseReady();
+            var (initialType, initialBytes) = await socket.Sent.Reader.ReadAsync(ending.Token);
+            initialType.Should().Be(WebSocketMessageType.Binary);
+            VoiceCallBinary.TryReadAvatarFrame(initialBytes, out var initialJpeg, out var initialAnswer, out var initialMs)
+                .Should().BeTrue();
+            initialJpeg.ToArray().Should().Equal(0);
+            initialAnswer.Should().BeNull();
+            initialMs.Should().BeNull();
+
+            (await NextFrame(socket, ending.Token)).Type.Should().Be(VoiceCallMessages.Ready);
+
+            var samples = new byte[48_000];
+            samples[0] = 10;
+            await voice.Queue(new RealtimeAudioOut(samples), ending.Token);
+            await ExpectAudio(socket, samples, ending.Token);
+            await avatar.Speech.WaitAsync(ending.Token);
+
+            avatar.ReleasePair();
+            var (frameType, frameBytes) = await socket.Sent.Reader.ReadAsync(ending.Token);
+            frameType.Should().Be(WebSocketMessageType.Binary);
+            VoiceCallBinary.TryReadAvatarFrame(frameBytes, out var jpeg, out var answer, out var audioMs).Should().BeTrue();
+            if (jpeg.SequenceEqual((byte[])[1]))
+            {
+                (answer, audioMs).Should().Be((1L, 0));
+                (frameType, frameBytes) = await socket.Sent.Reader.ReadAsync(ending.Token);
+                frameType.Should().Be(WebSocketMessageType.Binary);
+                VoiceCallBinary.TryReadAvatarFrame(frameBytes, out jpeg, out answer, out audioMs).Should().BeTrue();
+            }
+
+            jpeg.ToArray().Should().Equal(2);
+            (answer, audioMs).Should().Be((1L, 100));
+        }
+        finally
+        {
+            await ending.CancelAsync();
+            await running;
+        }
+    }
+
     #endregion
 
     #region Private Methods
 
     private static VoiceCallSession CreateSession(
-        ScriptedVoice voice, RecordingSocket socket, TimeProvider time, CallAvatar call)
+        ScriptedVoice voice, RecordingSocket socket, TimeProvider time, CallAvatar call, bool binaryVideo = false)
     {
         var plan = new CallPlan
         {
@@ -395,7 +448,7 @@ public sealed class VoiceCallAvatarFrameTests
         };
         var transcripts = new VoiceService(null!, [], [], [], null!, null!, null!, null!, time,
             NullLogger<VoiceService>.Instance);
-        var session = new VoiceCallSession(plan, voice, socket, transcripts, time, NullLogger.Instance);
+        var session = new VoiceCallSession(plan, voice, socket, transcripts, time, NullLogger.Instance, binaryVideo);
         session.UseAvatar(() => call, startOn: true);
         return session;
     }

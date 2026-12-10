@@ -82,13 +82,22 @@ internal sealed class TalkingAvatarSession(
 
     #region Interface Implementations
 
-    public Task Speak(ReadOnlyMemory<byte> pcm, CancellationToken cancellationToken)
+    public async Task Speak(ReadOnlyMemory<byte> pcm, CancellationToken cancellationToken)
     {
         // Twelve-byte header: float64 play time (zero queues playback), uint32 sample rate.
-        var packet = new byte[12 + pcm.Length];
-        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(8), SampleRate);
-        pcm.CopyTo(packet.AsMemory(12));
-        return socket.SendAsync(packet.AsMemory(), WebSocketMessageType.Binary, true, cancellationToken).AsTask();
+        var totalLength = 12 + pcm.Length;
+        var packet = ArrayPool<byte>.Shared.Rent(totalLength);
+        try
+        {
+            packet.AsSpan(0, 8).Clear();
+            BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(8), SampleRate);
+            pcm.CopyTo(packet.AsMemory(12));
+            await socket.SendAsync(packet.AsMemory(0, totalLength), WebSocketMessageType.Binary, true, cancellationToken);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(packet);
+        }
     }
 
     public Task Interrupt(CancellationToken cancellationToken) => Send(new { type = "clear" }, cancellationToken);
@@ -96,7 +105,8 @@ internal sealed class TalkingAvatarSession(
     public async IAsyncEnumerable<LiveAvatarFrame> Video([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var receiving = CancellationTokenSource.CreateLinkedTokenSource(ended.Token, cancellationToken);
-        await foreach (var frame in new AvatarVideo(videoLimits).Read(peer, logger, receiving.Token))
+        using var video = new AvatarVideo(videoLimits);
+        await foreach (var frame in video.Read(peer, logger, receiving.Token))
         {
             yield return frame;
         }

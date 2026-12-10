@@ -33,6 +33,7 @@ global using Drover.Contracts.Push;
 global using Drover.Contracts.Runs;
 global using Drover.Contracts.Sandboxes;
 global using Drover.Contracts.Threads;
+global using Drover.Contracts.Voice;
 global using Drover.Native.Platform;
 global using Drover.Transport;
 global using Microsoft.Extensions.Logging;

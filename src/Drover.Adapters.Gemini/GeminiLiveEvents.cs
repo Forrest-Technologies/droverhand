@@ -127,17 +127,18 @@ internal sealed class GeminiLiveEvents
             {
                 if (part.ValueKind is JsonValueKind.Object && Object(part, "inlineData") is { } audio
                     && Text(audio, "mimeType") is RealtimeAudio.MediaType or "audio/pcm;rate=24000"
-                    && Text(audio, "data") is { Length: > 0 } data)
+                    && audio.TryGetProperty("data", out var data)
+                    && data.ValueKind is JsonValueKind.String
+                    && !data.ValueEquals(ReadOnlySpan<byte>.Empty))
                 {
-                    var samples = new byte[data.Length / 4 * 3 + 3];
-                    if (!Convert.TryFromBase64String(data, samples, out var written)
-                        || written % RealtimeAudio.BytesPerSample != 0)
+                    if (!data.TryGetBytesFromBase64(out var samples)
+                        || samples.Length % RealtimeAudio.BytesPerSample != 0)
                     {
                         throw ModelProviderException.FromMalformedResponse();
                     }
 
                     botStarted = true;
-                    yield return new RealtimeAudioOut(samples.AsMemory(0, written));
+                    yield return new RealtimeAudioOut(samples);
                 }
             }
         }

@@ -15,7 +15,8 @@ public sealed class VoiceCallSession(
     WebSocket socket,
     VoiceService voice,
     TimeProvider time,
-    ILogger logger)
+    ILogger logger,
+    bool binaryVideo = false)
 {
     #region Private Fields
 
@@ -43,7 +44,7 @@ public sealed class VoiceCallSession(
 
     private static readonly TimeSpan avatarFrameLifetime = TimeSpan.FromMilliseconds(250);
 
-    private static readonly TimeSpan avatarBacklogInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan avatarBacklogInterval = TimeSpan.FromMilliseconds(200);
 
     private readonly Channel<Frame> outgoing = Channel.CreateBounded<Frame>(
         new BoundedChannelOptions(MaxQueuedFrames) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
@@ -786,6 +787,26 @@ public sealed class VoiceCallSession(
         }
 
         LogAvatarFrame(frame.Jpeg.Length, drops: 0);
+        if (binaryVideo)
+        {
+            var answer = frame.Position?.Answer;
+            var audioMs = frame.Position?.Milliseconds;
+            var total = VoiceCallBinary.MeasureAvatarFrame(frame.Jpeg.Length, answer, audioMs);
+            var rented = ArrayPool<byte>.Shared.Rent(total);
+            try
+            {
+                var written = VoiceCallBinary.WriteAvatarFrame(rented, frame.Jpeg, answer, audioMs);
+                await socket.SendAsync(
+                    rented.AsMemory(0, written), WebSocketMessageType.Binary, endOfMessage: true, cancellationToken);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+
+            return true;
+        }
+
         await SendNow(new VoiceCallFrame(VoiceCallMessages.AvatarFrame)
         {
             Jpeg = frame.Jpeg,

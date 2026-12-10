@@ -1,4 +1,5 @@
 global using System;
+global using System.Buffers;
 global using System.Buffers.Binary;
 global using System.Collections.Concurrent;
 global using System.Collections.Frozen;
@@ -12,6 +13,7 @@ global using System.Net.Security;
 global using System.Net.Sockets;
 global using System.Net.WebSockets;
 global using System.Runtime.CompilerServices;
+global using System.Runtime.InteropServices;
 global using System.Security.Authentication;
 global using System.Security.Claims;
 global using System.Security.Cryptography;

@@ -246,7 +246,19 @@ internal sealed partial class BrowserAudio(ILogger<BrowserAudio> logger) : IAudi
 
         #region Interface Implementations
 
-        public void Queue(ReadOnlyMemory<byte> samples) => QueueWith(id, samples.ToArray());
+        public void Queue(ReadOnlyMemory<byte> samples)
+        {
+            if (MemoryMarshal.TryGetArray(samples, out var segment)
+                && segment.Array is { } array
+                && segment.Offset == 0
+                && segment.Count == array.Length)
+            {
+                QueueWith(id, array);
+                return;
+            }
+
+            QueueWith(id, samples.ToArray());
+        }
 
         public void Flush() => FlushWith(id);
 
