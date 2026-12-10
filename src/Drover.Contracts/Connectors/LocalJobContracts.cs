@@ -20,6 +20,9 @@ public static class ConnectorLimits
     /// <summary>The most characters of a path a job names.</summary>
     public const int MaxPathCharacters = 1024;
 
+    /// <summary>The most characters of a <c>local.agent</c> prompt.</summary>
+    public const int MaxPromptCharacters = 64 * 1024;
+
     #endregion
 }
 
@@ -51,6 +54,31 @@ public sealed record LocalRunJob(
     [property: JsonPropertyName("command")] string Command,
     [property: JsonPropertyName("folder")] string? Folder,
     [property: JsonPropertyName("timeoutSeconds")] int TimeoutSeconds);
+
+
+/// <summary>
+/// The request of an <c>agent</c> job: a prompt for an agent program installed on the computer, by the name the
+/// connector reported (null for its first), the offered folder it works in, the conversation it belongs to, and the
+/// seconds after which the connector stops it. The server never sends a command line.
+/// </summary>
+public sealed record LocalAgentJob(
+    [property: JsonPropertyName("prompt")] string Prompt,
+    [property: JsonPropertyName("agent")] string? Agent,
+    [property: JsonPropertyName("folder")] string? Folder,
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("timeoutSeconds")] int TimeoutSeconds);
+
+
+/// <summary>
+/// The result of an <c>agent</c> job: why the agent stopped (<c>end_turn</c>, <c>max_tokens</c>,
+/// <c>max_turn_requests</c>, <c>refusal</c> or <c>cancelled</c>) and its whole answer. Its message and activity arrived
+/// as output chunks before it.
+/// </summary>
+public sealed record LocalAgentResult(
+    [property: JsonPropertyName("agent")] string Agent,
+    [property: JsonPropertyName("stopReason")] string StopReason,
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("error")] string? Error = null);
 
 
 /// <summary>The request of a <c>read_file</c> or <c>list_files</c> job. A relative path is relative to the first offered folder.</summary>

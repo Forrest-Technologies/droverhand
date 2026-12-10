@@ -349,7 +349,7 @@ public sealed partial class RunExecutor(
 
         var bots = services.GetRequiredService<BotRepository>();
         var sandboxHasScreen = await SandboxHasScreen(bots, bot, granted, cancellationToken);
-        var localUsable = await LocalUsable(services, run, granted, cancellationToken);
+        var localReach = await LocalReachOf(services, run, granted, cancellationToken);
         var children = bot is not null && HasHandoffGrant(granted, DelegateTool.Name)
             ? (await bots.ListChildren(bot.Id, cancellationToken)).FindAll(child => child.AcceptsBotRequests)
             : [];
@@ -439,7 +439,8 @@ public sealed partial class RunExecutor(
             added,
             approvalLevel,
             sandboxHasScreen,
-            localUsable);
+            localReach is { Usable.Count: > 0 },
+            localReach?.Usable.Any(computer => computer.Connector.Agents.Count > 0) ?? false);
     }
 
     /// <summary>
@@ -462,15 +463,16 @@ public sealed partial class RunExecutor(
     }
 
     /// <summary>
-    /// Whether the run's tree may use one of its person's own computers: the server allows it, a local tool is
-    /// granted, and <see cref="LocalReach"/> finds a computer for how the root run started and who reads its
+    /// Which of its person's own computers the run's tree may use: none unless the server allows it and a local tool
+    /// is granted, then what <see cref="LocalReach"/> finds for how the root run started and who reads its
     /// conversation. Read only when a local tool is granted.
     /// </summary>
-    private async Task<bool> LocalUsable(
+    private async Task<LocalReach?> LocalReachOf(
         IServiceProvider services, Run run, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken) =>
         deployment.Value.Rules.AllowLocalConnectors
         && granted.Any(tool => tool.Tool.SourceKind is ToolSourceKind.Builtin && LocalTools.IsLocalTool(tool.Tool.Name))
-        && (await LocalReach.Read(services, run.Id, connectorHub.HasOpenClaim, time.GetUtcNow(), cancellationToken)).Usable.Count > 0;
+            ? await LocalReach.Read(services, run.Id, connectorHub.HasOpenClaim, time.GetUtcNow(), cancellationToken)
+            : null;
 
     private static async Task<string?> ReadLatestPersonMessage(
         IServiceProvider services,
@@ -771,6 +773,12 @@ public sealed partial class RunExecutor(
             // A local tool needs a computer of the run's person that this run may use: never another member's, never
             // for a run nobody asked for, and in a shared conversation only where that computer allows it.
             if (LocalTools.IsLocalTool(granted.Tool.Name) && !loaded.LocalUsable)
+            {
+                return null;
+            }
+
+            // The agent tool also needs one of those computers to report an agent program its person named there.
+            if (granted.Tool.Name == LocalTools.AgentName && !loaded.LocalAgentUsable)
             {
                 return null;
             }
@@ -2035,7 +2043,8 @@ public sealed partial class RunExecutor(
         AddedInstructions Added,
         ApprovalLevel ApprovalLevel,
         bool SandboxHasScreen,
-        bool LocalUsable);
+        bool LocalUsable,
+        bool LocalAgentUsable);
 
     /// <summary>
     /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the

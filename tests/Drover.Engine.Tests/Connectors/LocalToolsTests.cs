@@ -321,7 +321,7 @@ public sealed class LocalToolsTests(PostgresServer postgres)
         BuiltinTool[] tools =
         [
             LocalTools.RunCommand(computers), LocalTools.ReadFile(computers), LocalTools.WriteFile(computers),
-            LocalTools.ListFiles(computers),
+            LocalTools.ListFiles(computers), LocalTools.Agent(computers),
         ];
 
         tools.Should().OnlyContain(tool => tool.Risk == ToolRisk.Risky && tool.HoldsForAPerson);

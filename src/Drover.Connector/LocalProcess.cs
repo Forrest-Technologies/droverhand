@@ -4,6 +4,12 @@ namespace Drover.Connector;
 public sealed record LocalProcessResult(int? ExitStatus, bool TimedOut);
 
 /// <summary>
+/// The pipes to an agent program the connector started: what it writes to it, what it reads from it, and how it
+/// stops the program and everything it started.
+/// </summary>
+public sealed record AgentChannel(Stream ToAgent, Stream FromAgent, Action Kill);
+
+/// <summary>
 /// Starts a program on the person's own computer for a job, the one place the connector does. A command runs through
 /// the platform's shell (<c>/bin/sh -c</c>, or PowerShell on Windows) with the command as one argument, stdin closed,
 /// and its output streamed as it comes. A timeout or a cancel stops it and everything it started.
@@ -92,6 +98,64 @@ public static class LocalProcess
         await reading.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         cancellationToken.ThrowIfCancellationRequested();
         return new LocalProcessResult(null, TimedOut: true);
+    }
+
+    /// <summary>
+    /// How an agent program starts: the program itself with its arguments, never through a shell, in
+    /// <paramref name="folder"/>, its three standard streams redirected.
+    /// </summary>
+    public static ProcessStartInfo AgentStart(AgentCommand agent, string folder)
+    {
+        var start = new ProcessStartInfo(agent.Program)
+        {
+            WorkingDirectory = folder,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+
+        foreach (var argument in agent.Arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return start;
+    }
+
+    /// <summary>
+    /// Starts <paramref name="agent"/> in <paramref name="folder"/> for the ACP client. Its stderr is read and dropped,
+    /// so it never blocks and never leaves the computer. Kill stops its whole tree and releases the process.
+    /// </summary>
+    public static AgentChannel StartAgent(AgentCommand agent, string folder)
+    {
+        Process process;
+
+        try
+        {
+            process = Process.Start(AgentStart(agent, folder)) ?? throw new ConnectorRefusedException($"{agent.Name} could not be started on this computer.");
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            throw new ConnectorRefusedException($"{agent.Name} could not be started on this computer: {exception.Message}");
+        }
+
+        _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        var killed = 0;
+        return new AgentChannel(
+            process.StandardInput.BaseStream,
+            process.StandardOutput.BaseStream,
+            () =>
+            {
+                if (Interlocked.Exchange(ref killed, 1) != 0)
+                {
+                    return;
+                }
+
+                process.Kill(entireProcessTree: true);
+                process.Dispose();
+            });
     }
 
     #endregion

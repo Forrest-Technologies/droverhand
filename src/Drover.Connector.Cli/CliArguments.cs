@@ -7,7 +7,8 @@ public sealed record CliArguments(
     string? Name,
     IReadOnlyList<string> Folders,
     bool AllowRoutines,
-    bool AllowShared)
+    bool AllowShared,
+    IReadOnlyList<string> Agents)
 {
     #region Public Methods
 
@@ -15,6 +16,7 @@ public sealed record CliArguments(
     {
         List<string> positional = [];
         List<string> folders = [];
+        List<string> agents = [];
         string? name = null;
         var allowRoutines = false;
         var allowShared = false;
@@ -25,6 +27,9 @@ public sealed record CliArguments(
             {
                 case "--folder":
                     folders.Add(ValueAfter(args, ref index));
+                    break;
+                case "--agent":
+                    agents.Add(ValueAfter(args, ref index));
                     break;
                 case "--name":
                     name = ValueAfter(args, ref index);
@@ -45,8 +50,8 @@ public sealed record CliArguments(
 
         return positional switch
         {
-            [] => new(null, null, name, folders, allowRoutines, allowShared),
-            [var origin, var code] => new(origin, code, name, folders, allowRoutines, allowShared),
+            [] => new(null, null, name, folders, allowRoutines, allowShared, agents),
+            [var origin, var code] => new(origin, code, name, folders, allowRoutines, allowShared, agents),
             _ => throw new CliUsageException("Give the server address and the code together, or neither."),
         };
     }
