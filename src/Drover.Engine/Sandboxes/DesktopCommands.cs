@@ -128,6 +128,7 @@ public static class DesktopCommands
         asyncio.run(main())
         """;
 
+    /// <summary>The relay's port. The desktop image's Firefox wrapper (sandbox-images/desktop/Dockerfile) names it too.</summary>
     internal const int RelayPort = 3128;
 
     /// <summary>The longest a command that lets go of a held button may run.</summary>
