@@ -16,7 +16,8 @@ public sealed class VoiceCallSession(
     VoiceService voice,
     TimeProvider time,
     ILogger logger,
-    bool binaryVideo = false)
+    bool binaryVideo = false,
+    bool avatarAcks = false)
 {
     #region Private Fields
 
@@ -27,6 +28,13 @@ public sealed class VoiceCallSession(
 
     /// <summary>How many frames may wait for a slow client before the call is dropped instead of held in memory.</summary>
     public const int MaxQueuedFrames = 512;
+
+    /// <summary>
+    /// How many avatar pictures may be on their way to a client that says which ones it has shown. A picture is
+    /// only worth sending while it can still be seen with the words it belongs to, so a connection or a screen that
+    /// cannot keep up gets fewer pictures, never older ones.
+    /// </summary>
+    public const int MaxAvatarFramesInFlight = 3;
 
     public const string RunStarted = "The bot started working in this conversation, so the call ended.";
 
@@ -92,6 +100,12 @@ public sealed class VoiceCallSession(
     private bool avatarMarkerQueued;
 
     private int queuedAudio;
+
+    // Written by the sender only.
+    private long avatarFramesSent;
+
+    // Written by the person's side only, from what the client says it has shown.
+    private long avatarFramesShown;
 
     #endregion
 
@@ -235,6 +249,12 @@ public sealed class VoiceCallSession(
             if (command.Type is VoiceCallMessages.VideoOff)
             {
                 StopVideo();
+                continue;
+            }
+
+            if (command.Type is VoiceCallMessages.AvatarAck)
+            {
+                AvatarFramesShown(command.Frames ?? 0);
                 continue;
             }
 
@@ -745,6 +765,12 @@ public sealed class VoiceCallSession(
 
     private void QueueAvatarFrame(CallAvatar face, byte[] jpeg, CallAvatar.SpeechPosition? position)
     {
+        // A client shows no empty picture and so never says it has, which would use up its place for good.
+        if (jpeg.Length == 0)
+        {
+            return;
+        }
+
         lock (avatarFrames)
         {
             if (pendingAvatarFrame is { } replaced)
@@ -768,6 +794,12 @@ public sealed class VoiceCallSession(
             if (fromMarker)
             {
                 avatarMarkerQueued = false;
+            }
+
+            // The picture stays where it is, to be replaced by a newer one or sent when the client catches up.
+            if (pendingAvatarFrame is not null && ClientIsBehind())
+            {
+                return false;
             }
 
             frame = pendingAvatarFrame;
@@ -804,6 +836,7 @@ public sealed class VoiceCallSession(
                 ArrayPool<byte>.Shared.Return(rented);
             }
 
+            AvatarFrameSent();
             return true;
         }
 
@@ -813,7 +846,39 @@ public sealed class VoiceCallSession(
             AvatarAudioMs = frame.Position?.Milliseconds,
             AvatarAnswer = frame.Position?.Answer,
         }, cancellationToken);
+        AvatarFrameSent();
         return true;
+    }
+
+    /// <summary>
+    /// True while the client still has pictures on their way that it has not shown. Sending more would only queue
+    /// them behind those, and every picture queued is one shown later than the words it goes with. The limit has no
+    /// way round it: a client that takes no pictures gets no more, and shows the bot's usual look as it does for any
+    /// face that stops.
+    /// </summary>
+    private bool ClientIsBehind() =>
+        avatarAcks
+        && Interlocked.Read(ref avatarFramesSent) - Interlocked.Read(ref avatarFramesShown) >= MaxAvatarFramesInFlight;
+
+    private void AvatarFrameSent() => Interlocked.Increment(ref avatarFramesSent);
+
+    /// <summary>The client has shown this many pictures in all. A picture held back for it is sent now.</summary>
+    private void AvatarFramesShown(long frames)
+    {
+        var shown = Math.Min(frames, Interlocked.Read(ref avatarFramesSent));
+        if (shown <= Interlocked.Read(ref avatarFramesShown))
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref avatarFramesShown, shown);
+        lock (avatarFrames)
+        {
+            if (pendingAvatarFrame is not null && !avatarMarkerQueued)
+            {
+                avatarMarkerQueued = outgoing.Writer.TryWrite(new Frame(default, Binary: false, AvatarVideo: true));
+            }
+        }
     }
 
     private void QueueAvatarStall(CallAvatar face)

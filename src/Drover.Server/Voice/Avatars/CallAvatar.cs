@@ -5,6 +5,8 @@ namespace Drover.Server.Voice.Avatars;
 /// say exactly what the person hears, when they hear it: speech the client drops after an interruption is not sent,
 /// and when the bot has been quiet for longer than everything already sent takes to say, anything the avatar still
 /// holds is stale and is cleared before the next words, so each answer starts in step with the call's voice.
+/// The provider's session can be started with <see cref="Connect"/> before the call is ready to show it, so a call
+/// that starts with its face waits for the slower of the face and the voice, not for one after the other.
 /// </summary>
 internal sealed class CallAvatar(
     Func<Func<ILiveAvatar, CancellationToken, Task>, CancellationToken, Task> open,
@@ -60,6 +62,15 @@ internal sealed class CallAvatar(
 
     private bool stalled;
 
+    // Given the call's way to show a picture once the call is running. The provider's session waits for it.
+    private readonly TaskCompletionSource<Action<LiveAvatarFrame>> watched =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private CancellationTokenSource? connecting;
+
+    // The session at the provider, from its first connection to its end.
+    private Task? session;
+
     #endregion
 
     #region Properties
@@ -69,6 +80,64 @@ internal sealed class CallAvatar(
     #endregion
 
     #region Public Methods
+
+    /// <summary>
+    /// Starts the session at the provider now, ahead of <see cref="Run"/>. Its pictures are shown from when the call
+    /// runs it. A face connected this way and never run is let go with <see cref="Abandon"/>.
+    /// </summary>
+    public void Connect(CancellationToken cancellationToken)
+    {
+        if (session is not null)
+        {
+            return;
+        }
+
+        var started = time.GetTimestamp();
+        connecting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        session = open(async (avatar, stopped) =>
+        {
+            logger.LogInformation(
+                "The live avatar connected in {ElapsedMs} ms", (long)time.GetElapsedTime(started).TotalMilliseconds);
+
+            // Speech is taken from here on, and said in order once the call shows the face.
+            Volatile.Write(ref streamingAudio, true);
+            try
+            {
+                // A short silence lets the service show a face before the first answer.
+                await avatar.Speak(new byte[3200], stopped);
+                await Stream(avatar, await watched.Task.WaitAsync(stopped), stopped);
+            }
+            finally
+            {
+                Volatile.Write(ref streamingAudio, false);
+            }
+        }, connecting.Token);
+    }
+
+    /// <summary>Closes a session that was connected ahead of a call that never ran it.</summary>
+    public async Task Abandon()
+    {
+        if (session is not { } opened || connecting is not { } stop)
+        {
+            return;
+        }
+
+        await stop.CancelAsync();
+        try
+        {
+            await opened;
+        }
+        catch (Exception problem)
+        {
+            // Provider exceptions can carry credentials and response bodies. Only log the exception type.
+            logger.LogDebug("A live avatar connected ahead of its call was let go ({Reason})", problem.GetType().Name);
+        }
+        finally
+        {
+            sound.Writer.TryComplete();
+            stop.Dispose();
+        }
+    }
 
     public void Speak(ReadOnlyMemory<byte> pcm, long answer = 0, long answerByteOffset = 0)
     {
@@ -152,9 +221,13 @@ internal sealed class CallAvatar(
             }
         }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
 
+        Connect(CancellationToken.None);
+        var stop = connecting!;
+        var stopping = running.Token.Register(static state => ((CancellationTokenSource)state!).Cancel(), stop);
+
         try
         {
-            await open((avatar, stopped) => Stream(avatar, frame =>
+            watched.TrySetResult(frame =>
             {
                 lock (pictures)
                 {
@@ -171,7 +244,8 @@ internal sealed class CallAvatar(
                         show(frame.Jpeg, position);
                     }
                 }
-            }, stopped), running.Token);
+            });
+            await session!;
         }
         catch (OperationCanceledException stopped) when (cancellationToken.IsCancellationRequested)
         {
@@ -194,6 +268,10 @@ internal sealed class CallAvatar(
             }
 
             sound.Writer.TryComplete();
+
+            // Unregistered first, so a call that ends now cannot reach a source that is already let go.
+            await stopping.DisposeAsync();
+            stop.Dispose();
             if (!cancellationToken.IsCancellationRequested)
             {
                 unavailable();
@@ -261,8 +339,6 @@ internal sealed class CallAvatar(
     {
         var resample = new AvatarPcm();
         var gathered = new MemoryStream();
-        // A short silence lets the service show a face before the first answer.
-        await avatar.Speak(new byte[3200], cancellationToken);
         await foreach (var pcm in sound.Reader.ReadAllAsync(cancellationToken))
         {
             if (pcm.IsEmpty)

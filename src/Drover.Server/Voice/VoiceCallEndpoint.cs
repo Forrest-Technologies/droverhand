@@ -84,30 +84,53 @@ public static class VoiceCallEndpoint
             return;
         }
 
-        // The provider is reached before the upgrade, so a call it refuses is still answered with a problem.
-        var opened = await voice.OpenCall(plan, context.RequestAborted);
+        // The face starts connecting while the model does, so the call waits for the slower of the two and not for
+        // one after the other. A face the call never comes to show is let go.
+        var avatarLog = loggers.CreateLogger<CallAvatars>();
+        var videoLimits = SelectAvatarVideoLimits(context.Request.Query["video"].ToString());
+        var early = videoAtStart ? avatars.ForCall(plan, avatarLog, videoLimits) : null;
+        early?.Connect(context.RequestAborted);
 
-        if (opened.Value is not { } session)
+        try
         {
-            await opened.Problem!.ToProblem().ExecuteAsync(context);
-            return;
+            // The provider is reached before the upgrade, so a call it refuses is still answered with a problem.
+            var opened = await voice.OpenCall(plan, context.RequestAborted);
+
+            if (opened.Value is not { } session)
+            {
+                await opened.Problem!.ToProblem().ExecuteAsync(context);
+                return;
+            }
+
+            await using (session)
+            {
+                using var socket = await context.WebSockets.AcceptWebSocketAsync();
+                await using var guard = SessionGuard.Start(context);
+                using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping, guard.Ended);
+                var binaryVideo = context.Request.Query[VoiceCallBinary.QueryKey] == VoiceCallBinary.BinaryFormat;
+                var avatarAcks = context.Request.Query[VoiceCallMessages.AvatarAcksQuery] == VoiceCallMessages.AvatarAcksOn;
+                var call = new VoiceCallSession(
+                    plan,
+                    session,
+                    socket,
+                    voice,
+                    time,
+                    loggers.CreateLogger(typeof(VoiceCallEndpoint)),
+                    binaryVideo,
+                    avatarAcks);
+                call.UseAvatar(
+                    () => Interlocked.Exchange(ref early, null) ?? avatars.ForCall(plan, avatarLog, videoLimits),
+                    startOn: videoAtStart);
+
+                await call.Run(lifetime.ApplicationStopping, ending.Token);
+            }
         }
-
-        await using (session)
+        finally
         {
-            using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            await using var guard = SessionGuard.Start(context);
-            using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping, guard.Ended);
-            var binaryVideo = context.Request.Query[VoiceCallBinary.QueryKey] == VoiceCallBinary.BinaryFormat;
-            var call = new VoiceCallSession(
-                plan, session, socket, voice, time, loggers.CreateLogger(typeof(VoiceCallEndpoint)), binaryVideo);
-            var avatarLog = loggers.CreateLogger<CallAvatars>();
-            var videoLimits = SelectAvatarVideoLimits(context.Request.Query["video"].ToString());
-            call.UseAvatar(
-                () => avatars.ForCall(plan, avatarLog, videoLimits),
-                startOn: videoAtStart);
-
-            await call.Run(lifetime.ApplicationStopping, ending.Token);
+            if (Interlocked.Exchange(ref early, null) is { } unused)
+            {
+                await unused.Abandon();
+            }
         }
     }
 

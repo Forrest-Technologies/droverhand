@@ -39,7 +39,7 @@ public sealed record VoiceCallEnded(string Reason) : VoiceCallEvent;
 /// One live call with a bot over a WebSocket. One reader takes the events with <see cref="Read"/>; audio and
 /// commands may be sent from anywhere, and are written one at a time. Disposing it hangs up.
 /// </summary>
-public sealed class VoiceCall(WebSocket socket, bool binaryVideo = false) : IAsyncDisposable
+public sealed class VoiceCall(WebSocket socket, bool binaryVideo = false, bool avatarAcks = false) : IAsyncDisposable
 {
     #region Private Fields
 
@@ -49,6 +49,16 @@ public sealed class VoiceCall(WebSocket socket, bool binaryVideo = false) : IAsy
     private static readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web);
 
     private readonly SemaphoreSlim sending = new(1, 1);
+
+    private readonly Lock acking = new();
+
+    // Under the lock: the pictures the reader has taken, how many of them the server has been told of, and whether
+    // it is being told now.
+    private long avatarFramesTaken;
+
+    private long avatarFramesAcked;
+
+    private bool ackUnderWay;
 
     #endregion
 
@@ -79,6 +89,12 @@ public sealed class VoiceCall(WebSocket socket, bool binaryVideo = false) : IAsy
     {
         var buffer = new byte[64 * 1024];
 
+        // A reader before this one may have stopped with shown pictures the server was not told of.
+        if (avatarAcks)
+        {
+            AvatarFramesShown(0, cancellationToken);
+        }
+
         while (true)
         {
             var received = await Receive(buffer, cancellationToken);
@@ -101,6 +117,12 @@ public sealed class VoiceCall(WebSocket socket, bool binaryVideo = false) : IAsy
             if (happened is VoiceCallEnded)
             {
                 yield break;
+            }
+
+            // The reader has come back for more, so the picture it was given has been shown.
+            if (avatarAcks && happened is VoiceCallAvatarFrame)
+            {
+                AvatarFramesShown(1, cancellationToken);
             }
         }
     }
@@ -136,6 +158,70 @@ public sealed class VoiceCall(WebSocket socket, bool binaryVideo = false) : IAsy
         }
         catch (Exception gone) when (gone is WebSocketException or OperationCanceledException or IOException or ObjectDisposedException)
         {
+            return gone;
+        }
+    }
+
+    /// <summary>
+    /// Counts pictures as shown and sees that the server hears of them. Reading never waits for that: a send that
+    /// is slow on a poor connection would hold up the bot's voice, so one send at a time carries the newest count.
+    /// </summary>
+    private void AvatarFramesShown(int pictures, CancellationToken cancellationToken)
+    {
+        lock (acking)
+        {
+            avatarFramesTaken += pictures;
+            if (ackUnderWay || avatarFramesAcked == avatarFramesTaken)
+            {
+                return;
+            }
+
+            ackUnderWay = true;
+        }
+
+        // Nothing waits for this. A send that fails leaves the count unsent, and the next picture or the next
+        // reader sends it; a socket that has gone is found by the reader itself.
+        _ = AckAvatarFrames(cancellationToken);
+    }
+
+    /// <summary>
+    /// Tells the server how many avatar pictures have been shown, until it knows of them all. A count is taken as
+    /// known only once it was sent. What stopped it, if anything did.
+    /// </summary>
+    private async Task<Exception?> AckAvatarFrames(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (true)
+            {
+                long shown;
+                lock (acking)
+                {
+                    if (avatarFramesAcked == avatarFramesTaken)
+                    {
+                        ackUnderWay = false;
+                        return null;
+                    }
+
+                    shown = avatarFramesTaken;
+                }
+
+                await Send(new VoiceCallFrame(VoiceCallMessages.AvatarAck) { Frames = shown }, cancellationToken);
+
+                lock (acking)
+                {
+                    avatarFramesAcked = shown;
+                }
+            }
+        }
+        catch (Exception gone)
+            when (gone is WebSocketException or IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            lock (acking)
+            {
+                ackUnderWay = false;
+            }
+
             return gone;
         }
     }
