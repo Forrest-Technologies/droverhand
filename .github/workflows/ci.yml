@@ -17,11 +17,13 @@ env:
   DOTNET_NOLOGO: "true"
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
 
+# The build, the format check, the tests outside Drover.Server.Tests and each server test shard run as parallel jobs,
+# so the slowest of them, not their sum, sets how long a pull request waits. "Build, format, test" gathers them all.
 jobs:
   build:
-    name: Build, format, other tests
+    name: Build, packages, upgrade
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -40,11 +42,8 @@ jobs:
           dotnet build tests/Drover.Native.UITests --no-restore -c Debug -warnaserror
       - name: Build, warnings are errors
         run: dotnet build Drover.slnx --no-restore -c Release -warnaserror
-      - name: Format check
-        run: dotnet format Drover.slnx --no-restore --verify-no-changes
-      # Drover.Server.Tests runs in the server-tests shards; here it matches no tests, which is exit code 8.
-      - name: Test everything except Drover.Server.Tests
-        run: dotnet test --solution Drover.slnx --no-build -c Release -- --filter-not-class 'Drover.Server.Tests.*' --ignore-exit-code 8
+      - name: Check the desktop template build
+        run: python3 scripts/test-e2b-build-desktop-template.py
       - name: Vulnerable packages
         run: dotnet list Drover.slnx package --vulnerable --include-transitive
       - name: License check
@@ -76,6 +75,48 @@ jobs:
           timeout 90 bash -c 'until docker exec upgrade-postgres pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
           python3 scripts/check-native-session-redeploy.py --upgrade \
             "$RUNNER_TEMP/base-server/Drover.Server.dll" "$RUNNER_TEMP/candidate-server/Drover.Server.dll"
+
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore Drover.slnx
+      # The format check loads the solution's own analyzers and code fixes, so they are built first.
+      - name: Build the analyzers
+        run: dotnet build tools/Drover.Analyzers.CodeFixes --no-restore
+      - name: Format check
+        run: dotnet format Drover.slnx --no-restore --verify-no-changes
+
+  other-tests:
+    name: Tests outside Drover.Server.Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore Drover.slnx
+      - name: Build
+        run: dotnet build Drover.slnx --no-restore -c Release
+      # Drover.Server.Tests runs in the server-tests shards; here it matches no tests, which is exit code 8.
+      - name: Test everything except Drover.Server.Tests
+        run: dotnet test --solution Drover.slnx --no-build -c Release -- --filter-not-class 'Drover.Server.Tests.*' --ignore-exit-code 8
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -84,7 +125,8 @@ jobs:
           path: "**/TestResults/**"
           if-no-files-found: ignore
 
-  # Drover.Server.Tests alone took ~45 minutes in one job, so its classes are split by first letter.
+  # Drover.Server.Tests alone took ~45 minutes in one job, so its classes are split by first letter. The shards are
+  # CPU-bound, so they are balanced by measured test time: the Bot* classes alone weigh as much as the rest of A-F.
   # The last shard excludes every other shard's letters, so a new class always runs somewhere.
   server-tests:
     name: Server tests (${{ matrix.shard }})
@@ -94,13 +136,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: A-F
-            filter: "--filter-class Drover.Server.Tests.A* --filter-class Drover.Server.Tests.B* --filter-class Drover.Server.Tests.C* --filter-class Drover.Server.Tests.D* --filter-class Drover.Server.Tests.E* --filter-class Drover.Server.Tests.F*"
-          - shard: G-O
-            filter: "--filter-class Drover.Server.Tests.G* --filter-class Drover.Server.Tests.H* --filter-class Drover.Server.Tests.I* --filter-class Drover.Server.Tests.J* --filter-class Drover.Server.Tests.K* --filter-class Drover.Server.Tests.L* --filter-class Drover.Server.Tests.M* --filter-class Drover.Server.Tests.N* --filter-class Drover.Server.Tests.O*"
-          - shard: P-R
+          - shard: "B"
+            filter: "--filter-class Drover.Server.Tests.B*"
+          - shard: "A, C-F"
+            filter: "--filter-class Drover.Server.Tests.A* --filter-class Drover.Server.Tests.C* --filter-class Drover.Server.Tests.D* --filter-class Drover.Server.Tests.E* --filter-class Drover.Server.Tests.F*"
+          - shard: "G-L"
+            filter: "--filter-class Drover.Server.Tests.G* --filter-class Drover.Server.Tests.H* --filter-class Drover.Server.Tests.I* --filter-class Drover.Server.Tests.J* --filter-class Drover.Server.Tests.K* --filter-class Drover.Server.Tests.L*"
+          - shard: "M-O"
+            filter: "--filter-class Drover.Server.Tests.M* --filter-class Drover.Server.Tests.N* --filter-class Drover.Server.Tests.O*"
+          - shard: "P-R"
             filter: "--filter-class Drover.Server.Tests.P* --filter-class Drover.Server.Tests.Q* --filter-class Drover.Server.Tests.R*"
-          - shard: rest
+          - shard: "rest"
             filter: "--filter-not-class Drover.Server.Tests.A* --filter-not-class Drover.Server.Tests.B* --filter-not-class Drover.Server.Tests.C* --filter-not-class Drover.Server.Tests.D* --filter-not-class Drover.Server.Tests.E* --filter-not-class Drover.Server.Tests.F* --filter-not-class Drover.Server.Tests.G* --filter-not-class Drover.Server.Tests.H* --filter-not-class Drover.Server.Tests.I* --filter-not-class Drover.Server.Tests.J* --filter-not-class Drover.Server.Tests.K* --filter-not-class Drover.Server.Tests.L* --filter-not-class Drover.Server.Tests.M* --filter-not-class Drover.Server.Tests.N* --filter-not-class Drover.Server.Tests.O* --filter-not-class Drover.Server.Tests.P* --filter-not-class Drover.Server.Tests.Q* --filter-not-class Drover.Server.Tests.R*"
     permissions:
       contents: read
@@ -127,11 +173,11 @@ jobs:
           path: "**/TestResults/**"
           if-no-files-found: ignore
 
-  # The required check. It passes only when the build and every shard passed.
+  # The required check. It passes only when the build, the format check, and every test job passed.
   build-test:
     name: Build, format, test
     if: always()
-    needs: [build, server-tests]
+    needs: [build, format, other-tests, server-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -146,46 +192,6 @@ jobs:
               exit 1
             fi
           done
-
-  dev-postgres:
-    name: Development PostgreSQL helper (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
-      - name: Install PostgreSQL on macOS
-        if: runner.os == 'macOS'
-        run: brew install postgresql@17
-      - name: Check PostgreSQL binary discovery
-        run: python3 scripts/check-dev-postgres.py
-      - name: Check the desktop template build
-        run: python3 scripts/test-e2b-build-desktop-template.py
-      - name: Start, test, and stop PostgreSQL
-        shell: bash
-        run: |
-          export DROVER_PG_DIR="$RUNNER_TEMP/drover-dev-postgres"
-          export DROVER_PG_PORT=54329
-          cleanup() {
-            scripts/dev-postgres.sh stop
-            test ! -e "$DROVER_PG_DIR"
-          }
-          trap cleanup EXIT
-          unset DROVER_TEST_POSTGRES
-          postgres_environment=$(scripts/dev-postgres.sh start)
-          eval "$postgres_environment"
-          test -n "$DROVER_TEST_POSTGRES"
-          dotnet test --project tests/Drover.Data.Tests -- --filter-class '*ThreadReadTests'
 
   compose:
     name: Compose builds and starts within budget
@@ -204,6 +210,23 @@ jobs:
           docker compose config --quiet
           docker compose --profile push config --quiet
           docker compose -f compose.yaml -f compose.proxy.yaml config --quiet
+      # These images build beside the DroverHand image, on the default builder, so they do not wait for it. The budget
+      # below is measured on its own builder, so they do not count against it.
+      - name: Start the sandbox, desktop, engine gate and Claude runner images
+        run: |
+          mkdir -p "$RUNNER_TEMP/images"
+          start_image() {
+            local name=$1
+            shift
+            # The single quotes are deliberate: the inner shell expands $0 and $@, not this one.
+            # shellcheck disable=SC2016
+            setsid nohup bash -c 'docker build "$@" > "$0.log" 2>&1; echo $? > "$0.rc"' \
+              "$RUNNER_TEMP/images/$name" "$@" < /dev/null > /dev/null 2>&1 &
+          }
+          start_image sandbox --tag drover-sandbox:local sandbox-images/base
+          start_image desktop --tag drover-sandbox-desktop:local sandbox-images/desktop
+          start_image gate --tag drover-gate:local --file src/Drover.EngineGate/Dockerfile .
+          start_image runner --tag drover-claude-runner:local --file src/Drover.ClaudeRunner/Dockerfile .
       - name: Build image under the memory budget a small VPS has
         # BuildKit ignores a memory flag on `docker build`, so the budget is set on the builder container
         # that runs every build step. If a step needs more than 2 GB, the builder is killed and this step fails.
@@ -240,14 +263,20 @@ jobs:
             echo "| Peak memory of the 2 GB builder, page cache included | ${peak_bytes} bytes |"
             echo "| Out-of-memory kills | ${oom_kills} |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Build the image Docker sandboxes start from
-        run: docker build --tag drover-sandbox:local sandbox-images/base
-      - name: Build the desktop image Docker sandboxes start from
-        run: docker build --tag drover-sandbox-desktop:local sandbox-images/desktop
-      - name: Build the engine gate image
-        run: docker build --tag drover-gate:local --file src/Drover.EngineGate/Dockerfile .
-      - name: Build the Claude runner image
-        run: docker build --tag drover-claude-runner:local --file src/Drover.ClaudeRunner/Dockerfile .
+      - name: Finish the sandbox, desktop, engine gate and Claude runner images
+        run: |
+          failed=0
+          for name in sandbox desktop gate runner; do
+            until [ -e "$RUNNER_TEMP/images/$name.rc" ]; do sleep 2; done
+            echo "::group::$name image"
+            cat "$RUNNER_TEMP/images/$name.log"
+            echo "::endgroup::"
+            if [ "$(cat "$RUNNER_TEMP/images/$name.rc")" != 0 ]; then
+              echo "::error::The $name image did not build"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - name: Check the image default for uploaded files
         run: |
           docker run --rm --network none --entrypoint sh drover:local -ec '

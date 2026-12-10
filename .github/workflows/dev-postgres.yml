@@ -1,0 +1,67 @@
+# Checks the helper that gives a coding session without Docker its own PostgreSQL. It changes rarely, so it runs only
+# when the helper or this workflow changes, not on every pull request. It runs on GitHub-hosted runners only.
+name: dev-postgres
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/dev-postgres.yml"
+      - "scripts/dev-postgres.sh"
+      - "scripts/check-dev-postgres.py"
+      - "global.json"
+  push:
+    branches: [main, develop]
+    paths:
+      - ".github/workflows/dev-postgres.yml"
+      - "scripts/dev-postgres.sh"
+      - "scripts/check-dev-postgres.py"
+      - "global.json"
+
+permissions: {}
+
+concurrency:
+  group: dev-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  dev-postgres:
+    name: Development PostgreSQL helper (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Install PostgreSQL on macOS
+        if: runner.os == 'macOS'
+        run: brew install postgresql@17
+      - name: Check PostgreSQL binary discovery
+        run: python3 scripts/check-dev-postgres.py
+      - name: Start, test, and stop PostgreSQL
+        shell: bash
+        run: |
+          export DROVER_PG_DIR="$RUNNER_TEMP/drover-dev-postgres"
+          export DROVER_PG_PORT=54329
+          cleanup() {
+            scripts/dev-postgres.sh stop
+            test ! -e "$DROVER_PG_DIR"
+          }
+          trap cleanup EXIT
+          unset DROVER_TEST_POSTGRES
+          postgres_environment=$(scripts/dev-postgres.sh start)
+          eval "$postgres_environment"
+          test -n "$DROVER_TEST_POSTGRES"
+          dotnet test --project tests/Drover.Data.Tests -- --filter-class '*ThreadReadTests'

@@ -99,6 +99,17 @@ public sealed class AndroidDeviceDropTests
         AdbCommandFailedException.IsDeviceLost("Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]").Should().BeFalse();
     }
 
+    [Fact]
+    public void A_reverse_the_device_already_lost_is_recognised_and_nothing_else_is()
+    {
+        AdbCommandFailedException.IsReverseGone("adb: error: listener 'tcp:43225' not found").Should().BeTrue(
+            "a device that dropped and came back has lost its reverses, so removing one is already done");
+        AdbCommandFailedException.IsReverseGone("adb: device 'emulator-5554' not found").Should().BeFalse(
+            "a lost device is a dropped emulator, not a finished cleanup");
+        AdbCommandFailedException.IsReverseGone("adb: error: cannot bind listener: Address already in use")
+            .Should().BeFalse();
+    }
+
     #endregion
 
     #region Private Methods

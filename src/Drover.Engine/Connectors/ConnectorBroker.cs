@@ -41,6 +41,12 @@ public sealed class ConnectorBroker(
     /// <summary>Runs as a tool call enters its post-insert wait loop. Not used outside tests.</summary>
     internal Action? OnJobWaitEntered { get; set; }
 
+    /// <summary>
+    /// Runs each time a tool call's or a claim's wait has armed its timer. A timer is sized from a read of the clock,
+    /// so a test moves a fake clock only after this, never between that read and the timer. Not used outside tests.
+    /// </summary>
+    internal Action? OnWaitArmed { get; set; }
+
     #endregion
 
     #region Public Methods
@@ -156,7 +162,12 @@ public sealed class ConnectorBroker(
 
                 if (waitFor > TimeSpan.Zero)
                 {
-                    var woken = await WaitForSignalOrDelay(waitTask, waitFor, time, cancellationToken);
+                    var woken = await WaitForSignalOrDelay(
+                        waitTask,
+                        waitFor,
+                        time,
+                        () => OnWaitArmed?.Invoke(),
+                        cancellationToken);
 
                     if (!woken)
                     {
@@ -241,11 +252,20 @@ public sealed class ConnectorBroker(
 
             var waitFor = remaining < FallbackPollInterval ? remaining : FallbackPollInterval;
 
-            waiter.MarkWaiting(true);
-
             try
             {
-                await WaitForSignalOrDelay(signal, waitFor, time, cancellationToken);
+                // Parked only once the timer is armed: a test that waits for a parked claim and then moves its fake
+                // clock must never move it between the read of the time above and the timer that read sized.
+                await WaitForSignalOrDelay(
+                    signal,
+                    waitFor,
+                    time,
+                    () =>
+                    {
+                        waiter.MarkWaiting(true);
+                        OnWaitArmed?.Invoke();
+                    },
+                    cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -757,10 +777,15 @@ public sealed class ConnectorBroker(
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown connector job kind."),
     };
 
+    /// <summary>
+    /// Waits for <paramref name="signal"/> or for <paramref name="delay"/> on <paramref name="time"/>. True when the
+    /// signal came first. <paramref name="armed"/> runs once the timer exists and before the wait.
+    /// </summary>
     private static async Task<bool> WaitForSignalOrDelay(
         Task signal,
         TimeSpan delay,
         TimeProvider time,
+        Action armed,
         CancellationToken cancellationToken)
     {
         if (signal.IsCompleted)
@@ -775,6 +800,7 @@ public sealed class ConnectorBroker(
 
         using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var delayTask = Task.Delay(delay, time, delayCts.Token);
+        armed();
         var winner = await Task.WhenAny(signal, delayTask);
 
         if (winner == signal)

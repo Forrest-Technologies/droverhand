@@ -28,6 +28,7 @@ public sealed class ConnectorJobTests(PostgresServer postgres) : ConnectorTestBa
         var member = await SignIn(owner.Email, owner.Password);
         var paired = await PairConnector(member, owner.SpaceId, name: "Idle Mac");
         var hub = Services.GetRequiredService<ConnectorHub>();
+        var broker = Services.GetRequiredService<ConnectorBroker>();
         var connectorClient = NewConnectorClient(paired.AccessToken);
 
         // Age last_seen_at past 60 seconds so we also prove an open claim counts as connected.
@@ -43,9 +44,10 @@ public sealed class ConnectorJobTests(PostgresServer postgres) : ConnectorTestBa
             listed.Should().ContainSingle().Which.Connected.Should().BeTrue("an open claim counts as connected");
         }
 
-        // At 24 seconds the long poll must still be open.
+        // At 24 seconds the long poll must still be open. It wakes on its fallback timer and arms for the last second.
+        var parked = NextArmedWait(broker);
         clock.Advance(TimeSpan.FromSeconds(24));
-        await Task.Delay(50, Token);
+        await parked.WaitAsync(TimeSpan.FromSeconds(30), Token);
         claimTask.IsCompleted.Should().BeFalse();
 
         // At 25 seconds it answers 204 No Content.
@@ -373,18 +375,19 @@ public sealed class ConnectorJobTests(PostgresServer postgres) : ConnectorTestBa
         var broker = Services.GetRequiredService<ConnectorBroker>();
         var call = await SeedConnectorCall(owner.SpaceId, owner.UserId);
 
-        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
-
+        var parked = NextArmedWait(broker);
         var runTask = broker.RunJob(
             call,
             paired.ConnectorId,
             ConnectorJobKind.Run,
             JsonElement.Parse("""{"command":"slow"}"""),
             Token);
-        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), Token);
+        await parked.WaitAsync(TimeSpan.FromSeconds(30), Token);
 
+        // The call must see the claim and arm its timer for the lease before the clock moves.
+        parked = NextArmedWait(broker);
         var assignment = await ClaimOne(paired.AccessToken);
+        await parked.WaitAsync(TimeSpan.FromSeconds(30), Token);
 
         // Advance past the 45-second lease so the broker fails the call and deletes the row.
         clock.Advance(ConnectorBroker.LeaseDuration);
@@ -780,6 +783,17 @@ public sealed class ConnectorJobTests(PostgresServer postgres) : ConnectorTestBa
         await using var command = new NpgsqlCommand("SELECT count(*) FROM connector_jobs WHERE connector_id = @id", connection);
         command.Parameters.AddWithValue("id", connectorId);
         return (long)(await command.ExecuteScalarAsync(Token))!;
+    }
+
+    /// <summary>
+    /// Completes when the broker next arms a wait's timer. The timer is sized from a read of the clock, so moving a
+    /// fake clock before then can land between that read and the timer, which then never fires.
+    /// </summary>
+    private static Task NextArmedWait(ConnectorBroker broker)
+    {
+        var armed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.OnWaitArmed = () => armed.TrySetResult();
+        return armed.Task;
     }
 
     private static async Task WaitUntil(Func<bool> predicate, TimeSpan timeout)

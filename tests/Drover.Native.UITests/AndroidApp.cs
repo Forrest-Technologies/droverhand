@@ -17,6 +17,9 @@ internal sealed class AndroidApp : IAppUnderCheck
 
     private static readonly AdbRetry adbRetry = new(WaitForDeviceToReturn);
 
+    // The ports reversed onto each device. A device that drops loses them, so they are reversed again when it returns.
+    private static readonly ConcurrentDictionary<(string Serial, int Port), bool> reversed = new();
+
     #endregion
 
     #region Properties
@@ -72,24 +75,47 @@ internal sealed class AndroidApp : IAppUnderCheck
     public static Task<string> AdbWithheld(string serial, params string[] arguments) =>
         Run(["-s", serial, .. arguments], withhold: true);
 
+    /// <summary>Reverses the test server's port onto the device, and again whenever the device drops and returns.</summary>
+    public static async Task Reverse(string serial, int port)
+    {
+        await Adb(serial, "reverse", $"tcp:{port}", $"tcp:{port}");
+        reversed[(serial, port)] = true;
+    }
+
+    /// <summary>
+    /// Removes a port reverse and returns adb's answer. One the device already lost, by dropping and returning, is
+    /// already done: the answer is then why nothing was left, since throwing would hide what the run itself reported.
+    /// </summary>
+    public static async Task<string> RemoveReverse(string serial, int port)
+    {
+        reversed.TryRemove((serial, port), out _);
+
+        try
+        {
+            return await Adb(serial, "reverse", "--remove", $"tcp:{port}");
+        }
+        catch (AdbCommandFailedException failure) when (AdbCommandFailedException.IsReverseGone(failure.Message))
+        {
+            return failure.Message;
+        }
+    }
+
+    /// <summary>
+    /// Writes a screenshot into <paramref name="destination"/>, which must be seekable: a device that drops mid-capture
+    /// is waited for like any other adb command, and the capture starts again from an empty stream.
+    /// </summary>
     public static async Task Capture(string serial, Stream destination, bool png)
     {
-        var start = new ProcessStartInfo("adb") { RedirectStandardOutput = true };
         string[] arguments = png
             ? ["-s", serial, "exec-out", "screencap", "-p"]
             : ["-s", serial, "exec-out", "screencap"];
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
 
-        using var app = Process.Start(start) ?? throw new InvalidOperationException("adb did not start.");
-        await app.StandardOutput.BaseStream.CopyToAsync(destination);
-        await app.WaitForExitAsync();
-        if (app.ExitCode is not 0)
+        await adbRetry.Run(serial, async () =>
         {
-            throw new InvalidOperationException($"adb screencap exited with {app.ExitCode}.");
-        }
+            destination.SetLength(0);
+            await CaptureOnce(arguments, destination);
+            return string.Empty;
+        });
     }
 
     #endregion
@@ -101,7 +127,7 @@ internal sealed class AndroidApp : IAppUnderCheck
         var serial = await ChooseDevice();
         var port = new Uri(settings["DROVER_UI_CHECK_SERVER"]).Port;
         var runId = settings.GetValueOrDefault("DROVER_UI_CHECK_RUN") ?? Guid.NewGuid().ToString("N");
-        await Adb(serial, "reverse", $"tcp:{port}", $"tcp:{port}");
+        await Reverse(serial, port);
 
         try
         {
@@ -120,7 +146,7 @@ internal sealed class AndroidApp : IAppUnderCheck
         finally
         {
             await Adb(serial, "shell", "am", "force-stop", Package);
-            await Adb(serial, "reverse", "--remove", $"tcp:{port}");
+            await RemoveReverse(serial, port);
         }
     }
 
@@ -165,6 +191,28 @@ internal sealed class AndroidApp : IAppUnderCheck
         return await output;
     }
 
+    private static async Task CaptureOnce(string[] arguments, Stream destination)
+    {
+        var start = new ProcessStartInfo("adb") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var adb = Process.Start(start) ?? throw new InvalidOperationException("adb did not start.");
+        var error = adb.StandardError.ReadToEndAsync();
+        await adb.StandardOutput.BaseStream.CopyToAsync(destination);
+        await adb.WaitForExitAsync();
+
+        if (adb.ExitCode is not 0)
+        {
+            var failure = await error;
+            throw new AdbCommandFailedException(
+                $"adb screencap exited with {adb.ExitCode}: {failure}",
+                AdbCommandFailedException.IsDeviceLost(failure));
+        }
+    }
+
     /// <summary>
     /// Waits for a device that dropped mid-run to answer adb again, then confirms it finished booting, inside one
     /// bound. False when it did not, which the caller reports as a dropped emulator.
@@ -182,13 +230,30 @@ internal sealed class AndroidApp : IAppUnderCheck
             var boot = await TryAdb(serial, TimeSpan.FromSeconds(30), "shell", "getprop", "sys.boot_completed");
             if (boot?.Trim() is "1")
             {
-                return true;
+                return await RestoreReverses(serial);
             }
 
             await Task.Delay(TimeSpan.FromSeconds(2));
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Reverses again every port the device had before it dropped, since adb drops them with the device. False when
+    /// one cannot be restored, which the caller reports as a dropped emulator.
+    /// </summary>
+    private static async Task<bool> RestoreReverses(string serial)
+    {
+        foreach (var (_, port) in reversed.Keys.Where(key => key.Serial == serial))
+        {
+            if (await TryAdb(serial, TimeSpan.FromSeconds(30), "reverse", $"tcp:{port}", $"tcp:{port}") is null)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

@@ -25,5 +25,13 @@ internal sealed class AdbCommandFailedException(string message, bool deviceLost)
         || (adbError.Contains("device", StringComparison.OrdinalIgnoreCase)
             && adbError.Contains("not found", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// True when adb's error text says a port reverse is already gone. A device that dropped and came back has lost
+    /// every reverse, so removing one then has nothing left to do.
+    /// </summary>
+    public static bool IsReverseGone(string adbError) =>
+        adbError.Contains("listener", StringComparison.OrdinalIgnoreCase)
+        && adbError.Contains("not found", StringComparison.OrdinalIgnoreCase);
+
     #endregion
 }
