@@ -54,7 +54,9 @@ public sealed class TurnLedgerTests
         var shapes = turns.Select(message => ChatRows.Shape(message, compact: false)).ToList();
 
         turns.Select((message, index) => ChatRows.TimeStandsAlone(message, shapes[index]))
-            .Should().Equal([true, true, false, false, false], "the folded steps are rows of the ledger, not messages with a time");
+            .Should().Equal(
+                [true, false, false, false, false],
+                "the work that opens a turn and its folded steps are rows of the ledger, not messages with a time: the answer carries it");
     }
 
     [Fact]
@@ -323,6 +325,18 @@ public sealed class TurnLedgerTests
 
         TurnLedger.CopyText(LedgerStep.Thought("1", "Look them up.", false)).Should().Be("Look them up.");
         TurnLedger.CopyText(group).Should().Be($"Did a thing{Environment.NewLine}{Environment.NewLine}Did a thing");
+    }
+
+    [Fact]
+    public void Copying_a_turns_work_gives_every_step_in_order()
+    {
+        IReadOnlyList<LedgerStep> steps =
+        [
+            LedgerStep.Thought("1", "Look them up.", false),
+            new([Call("web.fetch", "a")], null, false),
+        ];
+
+        TurnLedger.CopyText(steps).Should().Be($"Look them up.{Environment.NewLine}{Environment.NewLine}Did a thing");
     }
 
     #endregion

@@ -2,7 +2,8 @@ namespace Drover.Native.Chat;
 
 /// <summary>
 /// The work a bot did between two things it said, as one quiet list (<see cref="TurnLedger"/>) in one frame. Closed,
-/// it is one line: what was done in order, then the number of steps, the time they took and any that failed. Opened,
+/// it is one line: what was done in order, then the number of steps, the time they took and any that failed, with a
+/// copy icon beside it that copies every step. Opened,
 /// it shows a single line row for each step, and a row opens to the call itself. The list never opens or closes by
 /// itself: it opens when the person opens it, or when they are taken to a call in it, and stays as they left it. A row
 /// opens only when the person opens it, or answers its call. Both ease open and closed through a <see cref="Fold"/>.
@@ -26,6 +27,10 @@ public sealed class WorkLedger : Grid
     private readonly TextBlock facts = Styles.Text(null, "DvTextCaption");
 
     private readonly Icon mark = new() { VerticalAlignment = VerticalAlignment.Center };
+
+    private readonly Grid top = new();
+
+    private readonly CopyButton copy = new() { Label = TurnLedger.CopyWork, Ink = "DvText3", VerticalAlignment = VerticalAlignment.Center };
 
     private readonly Border divider = new();
 
@@ -75,8 +80,15 @@ public sealed class WorkLedger : Grid
         toggle.Click += (_, _) => Toggle();
         divider.Height = Tokens.Number("DvBorder");
 
+        copy.Text = () => TurnLedger.CopyText(steps);
+        top.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        SetColumn(copy, 1);
+        top.Children.Add(toggle);
+        top.Children.Add(copy);
+
         zone.Items = rows;
-        column.Children.Add(toggle);
+        column.Children.Add(top);
         column.Children.Add(divider);
         fold.Child = zone;
         column.Children.Add(fold);
@@ -117,7 +129,9 @@ public sealed class WorkLedger : Grid
 
         for (var index = 0; index < rows.Children.Count; index++)
         {
-            ((LedgerRow)rows.Children[index]).Divided = index > 0;
+            var row = (LedgerRow)rows.Children[index];
+            row.Divided = index > 0;
+            row.Alone = shown.Count == 1;
         }
 
         // A lone row the person opened stays in view when a second step puts a line above it.
@@ -197,7 +211,7 @@ public sealed class WorkLedger : Grid
 
         // Rows that were never under a line are simply there; a line's rows ease open and closed under it.
         var wasSummed = toggle.Visibility is Visibility.Visible;
-        toggle.Visibility = Summed ? Visibility.Visible : Visibility.Collapsed;
+        toggle.Visibility = top.Visibility = Summed ? Visibility.Visible : Visibility.Collapsed;
         divider.Visibility = Summed && open ? Visibility.Visible : Visibility.Collapsed;
         fold.Show(!Summed || open, eased: Summed && wasSummed);
         divider.Background = Tokens.Brush(this, "DvLine");
