@@ -255,9 +255,19 @@ public sealed class VoiceCallAvatarFlowTests
     /// <summary>Sends as many pictures as may be on their way to a client that has shown none. How many that was.</summary>
     private static async Task<int> FillTheWay(FedAvatar avatar, TwoWaySocket socket, CancellationToken cancellationToken)
     {
+        // The call says it is ready once, before or after the first picture, so that one may come either side.
         await avatar.Show([0], cancellationToken);
-        (await NextFrame(socket, cancellationToken)).Jpeg.Should().Equal(0);
-        (await NextFrame(socket, cancellationToken)).Type.Should().Be(VoiceCallMessages.Ready);
+        var first = await NextFrame(socket, cancellationToken);
+        if (first.Type == VoiceCallMessages.Ready)
+        {
+            first = await NextFrame(socket, cancellationToken);
+        }
+        else
+        {
+            (await NextFrame(socket, cancellationToken)).Type.Should().Be(VoiceCallMessages.Ready);
+        }
+
+        first.Jpeg.Should().Equal(0);
 
         for (var picture = 1; picture < VoiceCallSession.MaxAvatarFramesInFlight; picture++)
         {
