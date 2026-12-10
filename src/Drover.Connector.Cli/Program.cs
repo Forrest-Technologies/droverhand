@@ -18,6 +18,7 @@ public static class Program
           --folder <path>     Offer another folder to the bots you allow.
           --agent <command>   An ACP agent program bots may prompt here, such as --agent "my-agent --acp".
                               It answers its own confirmations with yes, once each.
+                              Known agents already on your PATH are offered without it.
           --name <name>       The name Drover shows for this computer (pairing only).
           --allow-routines    Let routines you set up use this computer while it runs.
           --allow-shared      Take work from conversations other people can write in.
@@ -76,7 +77,7 @@ public static class Program
             .Distinct(StringComparer.Ordinal)
             .ToList();
         var agentCommands = (saved?.Agents ?? []).Concat(arguments.Agents).Distinct(StringComparer.Ordinal).ToList();
-        var agents = AgentCommand.ParseAll(agentCommands);
+        var agents = AgentRegistry.WithInstalled(AgentCommand.ParseAll(agentCommands));
         var guard = new FolderGuard(folders.Select(path => new ConnectorFolderItem(Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)), path)), folder);
         var address = arguments.Origin ?? saved?.Origin ?? throw new CliUsageException("This computer is not paired yet.");
         var (origin, refusal) = ConnectorHttp.Check(address);
@@ -105,7 +106,13 @@ public static class Program
             }
         }
 
-        var settings = new ConnectorSettings(guard.Folders, agents, Version(), arguments.AllowRoutines, arguments.AllowShared);
+        var settings = new ConnectorSettings(
+            guard.Folders,
+            agents,
+            Version(),
+            arguments.AllowRoutines,
+            arguments.AllowShared,
+            Path.Combine(ConfigFolder(), "agent-sessions.json"));
         using var loop = new ConnectorLoop(api, settings, guard, tokens, new TerminalLogger(terminal, TimeProvider.System));
         await terminal.WriteLineAsync($"Connected to {origin.Host}. Offering: {string.Join(", ", guard.Folders.Select(item => item.Path))}.{(agents.Count == 0 ? string.Empty : $" Agents: {string.Join(", ", agents.Select(agent => agent.Name))}.")} Ctrl+C stops it.".AsMemory(), cancellationToken);
         await loop.Run(cancellationToken);

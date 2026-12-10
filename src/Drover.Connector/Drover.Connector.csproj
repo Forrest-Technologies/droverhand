@@ -6,6 +6,11 @@
     <InternalsVisibleTo Include="Drover.Connector.Tests" />
   </ItemGroup>
 
+  <!-- The bundled copy of the ACP agent registry, rebuilt by scripts/update-agent-registry.py. -->
+  <ItemGroup>
+    <EmbeddedResource Include="AgentRegistry.json" LogicalName="Drover.Connector.AgentRegistry.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Drover.Contracts\Drover.Contracts.csproj" />
   </ItemGroup>
