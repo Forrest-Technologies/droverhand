@@ -51,11 +51,13 @@ internal sealed class SandboxPicture : UserControl
     // When and where the mouse last clicked, so the next click at the same place soon after is a double click.
     private (TimeSpan At, double X, double Y)? clicked;
 
+#if !ANDROID && !__IOS__
     // What the wheel has turned that is not a whole step yet.
     private int wheelRest;
 
     // What one step of a mouse wheel reports.
     private const int WheelStep = 120;
+#endif
 
     #endregion
 
@@ -79,7 +81,10 @@ internal sealed class SandboxPicture : UserControl
         PointerReleased += (_, pointer) => Lifted(pointer, cancelled: false);
         PointerCanceled += (_, pointer) => Lifted(pointer, cancelled: true);
         PointerCaptureLost += (_, pointer) => Lifted(pointer, cancelled: true);
+#if !ANDROID && !__IOS__
+        // A touch screen has no wheel, and the platform does not report one.
         PointerWheelChanged += Wheeled;
+#endif
         KeyDown += Typed;
         CharacterReceived += Character;
         AutomationProperties.SetAutomationId(this, "SandboxPicture");
@@ -353,6 +358,7 @@ internal sealed class SandboxPicture : UserControl
         model.Click(click.X, click.Y, box.ActualWidth, box.ActualHeight, right: false, twice);
     }
 
+#if !ANDROID && !__IOS__
     // The wheel over a screen the person drives scrolls the sandbox under the mouse, never the page.
     private void Wheeled(object sender, PointerRoutedEventArgs pointer)
     {
@@ -368,6 +374,7 @@ internal sealed class SandboxPicture : UserControl
         model.Wheel(steps, point.Position.X, point.Position.Y, box.ActualWidth, box.ActualHeight);
         pointer.Handled = true;
     }
+#endif
 
     // The picture lost the focus, went away, or control ended: a held drag is let go of where the finger last was.
     private void LetGo()
