@@ -75,6 +75,13 @@ RUN DOTNET_GCHeapHardLimit=0x56000000 DOTNET_GCConserveMemory=7 EMCC_CORES=1 BIN
 FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ec42ae2b180bd5ac1bb71d9aa746edacde13428a75ebc4d859917742a63edc30 AS runtime
 WORKDIR /app
 
+# The base image still carries glibc 2.43-2ubuntu2.7 (CVE-2026-136270). Remove this once the pinned digest
+# has 2.43-2ubuntu2.8 or later: the image scan in CI says when.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        libc6=2.43-2ubuntu2.8 libc-bin=2.43-2ubuntu2.8 libc-gconv-modules-extra=2.43-2ubuntu2.8 \
+    && rm -rf /var/lib/apt/lists/*
+
 # The volumes for the key ring and files are created here so they start out writable by the non-root user.
 RUN mkdir -p /var/lib/drover/keys /var/lib/drover/files \
     && chown -R "$APP_UID" /var/lib/drover
