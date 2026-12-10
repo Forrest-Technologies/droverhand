@@ -153,7 +153,7 @@ public sealed class DesktopConnectorTests : IDisposable
     {
         var connector = await Paired(source);
 
-        connector.Screen.Should().BeEquivalentTo(new ThisScreenState(ScreenReadiness.Ready, false, false, [], Asking: []));
+        connector.Screen.Should().BeEquivalentTo(new ThisScreenState(ScreenReadiness.Ready, false, false, [], Asking: [], Freedoms: []));
         server.States.Should().ContainSingle().Which.Screen.Should().BeNull();
         source.Started.Should().BeEmpty("nothing about the screen starts until its person turns it on");
     }
@@ -220,7 +220,7 @@ public sealed class DesktopConnectorTests : IDisposable
 
         await connector.SetAllowScreen(true);
 
-        connector.Screen.Should().BeEquivalentTo(ThisScreenState.None with { Asking = [] });
+        connector.Screen.Should().BeEquivalentTo(ThisScreenState.None with { Asking = [], Freedoms = [] });
         storage.Values[DesktopScreen.SettingsKey].Should().Contain("\"allowed\":false");
         server.States.Should().HaveCount(states, "nothing changed, so no connector started again");
         server.States.Should().OnlyContain(state => state.Screen == null);
@@ -295,6 +295,70 @@ public sealed class DesktopConnectorTests : IDisposable
         connector.Screen.Should().Match<ThisScreenState>(state => state.Problem == DriverStore.WrongFileSentence && !state.Starting);
         source.Started.Should().BeEmpty();
         server.States.Should().OnlyContain(state => state.Screen == null);
+    }
+
+    [Fact]
+    public async Task What_the_person_lets_bots_do_under_advanced_starts_off_reaches_the_screen_jobs_and_is_kept_for_them_only()
+    {
+        var connector = await Paired(source);
+        await Restarted(() => connector.SetAllowScreen(true));
+        var states = server.States.Count;
+
+        connector.Screen.Freedoms.Should().BeEmpty("every safeguard is on until the person turns one off");
+
+        await connector.SetScreenFreedom(ScreenFreedom.EveryApp, true);
+        await connector.SetScreenFreedom(ScreenFreedom.AnyText, true);
+        await connector.SetScreenFreedom(ScreenFreedom.AnyText, true);
+        await connector.SetScreenFreedom(ScreenFreedom.AnyKeys, true);
+        await connector.SetScreenFreedom(ScreenFreedom.AnyKeys, false);
+
+        connector.Screen.Freedoms.Should().Equal(ScreenFreedom.EveryApp, ScreenFreedom.AnyText);
+        storage.Values[DesktopScreen.SettingsKey].Should().Contain("\"freedoms\":[\"EveryApp\",\"AnyText\"]");
+        server.States.Should().HaveCount(states, "the server is told nothing of them, and no connector starts again");
+
+        var reopened = Make(source);
+        await reopened.Resume();
+        reopened.Screen.Freedoms.Should().Equal([ScreenFreedom.EveryApp, ScreenFreedom.AnyText], "they are kept for the person who set them");
+
+        var kept = storage.Values[DesktopScreen.SettingsKey];
+        storage.Values[DesktopScreen.SettingsKey] = kept.Replace("\"AnyText\"", "\"SampleUnknown\"", StringComparison.Ordinal);
+        var newer = Make(source);
+        await newer.Resume();
+        newer.Screen.Freedoms.Should().Equal([ScreenFreedom.EveryApp], "a word this build does not know loosens nothing");
+
+        var other = Make(new SampleScreenSource(), Guid.Parse("0196f1a0-0000-7000-8000-0000000000d9"));
+        await other.Resume();
+        other.Screen.Freedoms.Should().BeEmpty("what one person loosened is not another's to inherit");
+    }
+
+    [Fact]
+    public async Task The_screen_jobs_are_handed_the_persons_choices_when_they_start_and_when_one_changes()
+    {
+        using var screen = NewScreen(source);
+        await screen.Open(personId);
+        await screen.SetFreedom(ScreenFreedom.GuardedApps, true);
+        await screen.SetAllowed(true);
+        var jobs = screen.Jobs!;
+
+        jobs.Choices.Should().Be(ScreenChoices.Safe with { RefuseApps = false }, "a choice made before the screen started still counts");
+
+        await screen.SetFreedom(ScreenFreedom.EveryApp, true);
+        await screen.SetFreedom(ScreenFreedom.AnyKeys, true);
+        await screen.SetFreedom(ScreenFreedom.AnyText, true);
+        jobs.Choices.Should().Be(new ScreenChoices(AskForEachApp: false, RefuseApps: false, RefuseKeys: false, RefuseText: false));
+
+        await jobs.Do(ConnectorJobKinds.ScreenWindows, Job(new LocalScreenJob(run, conversation, "Sample bot")), caller, TestContext.Current.CancellationToken);
+        await Click(jobs);
+        screen.State.Asking.Should().BeEmpty("with every app always allowed, no question is shown");
+        source.Started[^1].Clicks.Should().Be(1);
+
+        foreach (var freedom in Enum.GetValues<ScreenFreedom>())
+        {
+            await screen.SetFreedom(freedom, false);
+        }
+
+        jobs.Choices.Should().Be(ScreenChoices.Safe);
+        Note(await Click(jobs)).Should().Be("Sample bot needs your yes to use Sample mail.", "turned back, the app asks: nothing was kept as always allowed");
     }
 
     [Fact]

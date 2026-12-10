@@ -289,6 +289,8 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
 
     public Task SetTakeOver(bool allowed) => thisScreen?.SetTakeOver(allowed) ?? Task.CompletedTask;
 
+    public Task SetScreenFreedom(ScreenFreedom freedom, bool allowed) => thisScreen?.SetFreedom(freedom, allowed) ?? Task.CompletedTask;
+
     public void PauseScreen() => thisScreen?.Pause();
 
     public void ResumeScreen() => thisScreen?.Resume();

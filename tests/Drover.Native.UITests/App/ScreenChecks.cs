@@ -824,6 +824,45 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         await Turn("TakeOverSwitch", on: true);
         await Until("take over to reach the screen jobs", () => jobs.TakeOver ? window.Content : null);
         await Turn("TakeOverSwitch", on: false);
+
+        // "Advanced" is closed and says every safeguard is on. Opened through its automation peer, each switch says
+        // what it risks and reaches the screen jobs; turned back, every limit holds again.
+        var advanced = (Disclosure)await Shown("ScreenAdvanced");
+        Require(!advanced.Open && advanced.Summary == ComputersViewModel.EveryLimitOnWords, "Advanced starts open, or does not say every safeguard is on");
+        var opener = Descendants(advanced).OfType<Microsoft.UI.Xaml.Controls.Button>()
+            .Select(button => FrameworkElementAutomationPeer.CreatePeerForElement(button)?.GetPattern(PatternInterface.ExpandCollapse))
+            .OfType<IExpandCollapseProvider>()
+            .FirstOrDefault() ?? throw new CheckFailedException("Advanced cannot be opened through its automation peer");
+        opener.Expand();
+        await Until("Advanced to open", () => advanced.Open ? advanced : null);
+
+        foreach (var (freedom, words, risk) in new[]
+        {
+            (ScreenFreedom.EveryApp, ComputersViewModel.EveryAppWords, ComputersViewModel.EveryAppRisk),
+            (ScreenFreedom.GuardedApps, ComputersViewModel.GuardedAppsWords, ComputersViewModel.GuardedAppsRisk),
+            (ScreenFreedom.AnyKeys, ComputersViewModel.AnyKeysWords, ComputersViewModel.AnyKeysRisk),
+            (ScreenFreedom.AnyText, ComputersViewModel.AnyTextWords, ComputersViewModel.AnyTextRisk),
+        })
+        {
+            var turned = await Shown($"ScreenFreedom{freedom}");
+            Require(turned is Switch { Value: false, Label: var label } && label == words, $"the switch for {freedom} starts on, or is not named in words");
+            Require(WindowSays(risk), $"the switch for {freedom} does not say what turning it on risks");
+            await Turn($"ScreenFreedom{freedom}", on: true);
+            Require(ReferenceEquals(Find($"ScreenFreedom{freedom}"), turned), $"turning the switch for {freedom} drew the card again, which loses the keyboard's place");
+            Require(!ScrollsSideways(turned), $"the card scrolls sideways with the switch for {freedom} on");
+        }
+
+        await Until("every choice to reach the screen jobs", () =>
+            jobs.Choices == new ScreenChoices(AskForEachApp: false, RefuseApps: false, RefuseKeys: false, RefuseText: false) ? window.Content : null);
+        await Until("Advanced to say four safeguards are off", () => advanced.Summary == "4 safeguards are off" ? advanced : null);
+
+        foreach (var freedom in Enum.GetValues<ScreenFreedom>())
+        {
+            await Turn($"ScreenFreedom{freedom}", on: false);
+        }
+
+        await Until("every limit to hold again", () => jobs.Choices == ScreenChoices.Safe ? window.Content : null);
+        opener.Collapse();
         await jobs.Do(
             ConnectorJobKinds.ScreenWindows,
             JsonSerializer.SerializeToElement(new LocalScreenJob(

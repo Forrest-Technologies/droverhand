@@ -51,6 +51,26 @@ public enum ScreenReadiness
 public sealed record AllowedScreenApp(string Id, string Name);
 
 
+/// <summary>
+/// Something a person can let bots do on their own screen that this computer holds back until they say so. Each one
+/// is off until the person turns it on in the desktop app on that computer, and nothing else turns it on.
+/// </summary>
+public enum ScreenFreedom
+{
+    /// <summary>A bot uses any app without the person being asked about each one first.</summary>
+    EveryApp,
+
+    /// <summary>A bot is let into apps that keep passwords or money, terminals and the system's settings.</summary>
+    GuardedApps,
+
+    /// <summary>A bot presses any key combination, the ones that lock, sign out or delete for good included.</summary>
+    AnyKeys,
+
+    /// <summary>A bot types any text, a command that destroys data or runs a download included.</summary>
+    AnyText,
+}
+
+
 /// <summary>A bot's first action in an app in a conversation, waiting for the person's answer on this computer.</summary>
 public sealed record ScreenAppRequest(Guid Id, string Bot, string App);
 
@@ -69,7 +89,8 @@ public enum ScreenAppChoice
 /// every space it is paired in, and are kept on it only. <see cref="Bot"/> and <see cref="App"/> are text the
 /// connector already made safe to show. <see cref="EscStops"/> is true only when the head registered Esc as a stop
 /// key, so the app never promises a key that does nothing. <see cref="Starting"/> is true while the screen is being
-/// made ready, which the first time fetches its driver.
+/// made ready, which the first time fetches its driver. <see cref="Freedoms"/> holds what the person let bots do
+/// beyond the limits every computer starts with; with none, every limit holds.
 /// </summary>
 public sealed record ThisScreenState(
     ScreenReadiness Readiness,
@@ -83,7 +104,8 @@ public sealed record ThisScreenState(
     IReadOnlyList<ScreenAppRequest>? Asking = null,
     bool EscStops = false,
     string? Problem = null,
-    bool Starting = false)
+    bool Starting = false,
+    IReadOnlyList<ScreenFreedom>? Freedoms = null)
 {
     public static readonly ThisScreenState None = new(ScreenReadiness.NotInThisBuild, false, false, []);
 }
@@ -125,6 +147,12 @@ public interface IThisComputer
 
     /// <summary>"Let bots take over the screen": a bot may act in the foreground where it cannot in the background.</summary>
     Task SetTakeOver(bool allowed);
+
+    /// <summary>
+    /// Lets bots do one thing this computer holds back, or holds it back again. Kept on this computer for the person
+    /// who set it; the server is never told and can never change it.
+    /// </summary>
+    Task SetScreenFreedom(ScreenFreedom freedom, bool allowed);
 
     /// <summary>The person stops the bot. Every screen job is answered at once until <see cref="ResumeScreen"/>.</summary>
     void PauseScreen();

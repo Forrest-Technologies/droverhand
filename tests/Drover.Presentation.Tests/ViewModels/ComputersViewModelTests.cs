@@ -573,6 +573,56 @@ public sealed class ComputersViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task Advanced_holds_four_switches_that_start_off_and_each_says_what_it_risks()
+    {
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sample laptop", connected: true)]);
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() };
+        var model = Model(here);
+        await model.Open();
+        var before = Server.Addresses.Count;
+
+        model.ScreenFreedoms.Should().BeEmpty("there is nothing to loosen on a screen that is off");
+        await model.SetScreenFreedom(ScreenFreedom.EveryApp, true);
+        here.Asked.Should().NotContain(asked => asked.StartsWith("freedom", StringComparison.Ordinal));
+
+        here.Shown = here.Shown with { Allowed = true };
+        here.Raise();
+
+        model.ScreenFreedoms.Should().Equal(
+            new ScreenFreedomRow(ScreenFreedom.EveryApp, "Always allow every app", "Bots stop asking before they use an app, so a bot can act in any app that is open.", false),
+            new ScreenFreedomRow(
+                ScreenFreedom.GuardedApps,
+                "Let bots into password, banking, terminal and settings apps",
+                "A bot can then see and change what those apps hold, and run commands in a terminal.",
+                false),
+            new ScreenFreedomRow(
+                ScreenFreedom.AnyKeys,
+                "Let bots press any key combination",
+                "A bot can then lock the screen, sign you out, open a place to run commands, or delete for good.",
+                false),
+            new ScreenFreedomRow(ScreenFreedom.AnyText, "Let bots type any text", "A bot can then type a command that destroys data or runs a download.", false));
+        model.ScreenFreedomsSummary.Should().Be("Every safeguard is on");
+        ComputersViewModel.AdvancedTitle.Should().Be("Advanced");
+        ComputersViewModel.FreedomsSentence.Should().Contain("no bot and no server can change them");
+
+        await model.SetScreenFreedom(ScreenFreedom.EveryApp, true);
+        await model.SetScreenFreedom(ScreenFreedom.AnyText, true);
+        await model.SetScreenFreedom(ScreenFreedom.AnyText, false);
+
+        here.Asked.Should().ContainInOrder("freedom EveryApp True", "freedom AnyText True", "freedom AnyText False");
+        Server.Addresses.Count.Should().Be(before, "these are kept on this computer only");
+
+        here.Shown = here.Shown with { Freedoms = [ScreenFreedom.EveryApp] };
+        here.Raise();
+        model.ScreenFreedoms.Select(row => row.On).Should().Equal(true, false, false, false);
+        model.ScreenFreedomsSummary.Should().Be("1 safeguard is off", "a safeguard that is off is said while Advanced is closed");
+
+        here.Shown = here.Shown with { Freedoms = [ScreenFreedom.EveryApp, ScreenFreedom.AnyKeys, ScreenFreedom.AnyText] };
+        here.Raise();
+        model.ScreenFreedomsSummary.Should().Be("3 safeguards are off");
+    }
+
+    [Fact]
     public void Every_control_of_the_screen_has_words_and_an_accessible_name()
     {
         ComputersViewModel.ScreenSwitchWords.Should().Be("Let bots use this screen");
@@ -739,6 +789,8 @@ public sealed class ComputersViewModelTests : ViewModelTest
         public Task SetAllowScreen(bool allowed) => Record($"screen {allowed}");
 
         public Task SetTakeOver(bool allowed) => Record($"take over {allowed}");
+
+        public Task SetScreenFreedom(ScreenFreedom freedom, bool allowed) => Record($"freedom {freedom} {allowed}");
 
         public void PauseScreen() => Asked.Add("pause");
 

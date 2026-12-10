@@ -99,7 +99,8 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
                     [.. asking.Select(waiting => new ScreenAppRequest(waiting.Id, waiting.Question.Bot, waiting.Question.App))],
                     source.EscStops,
                     problem,
-                    starting);
+                    starting,
+                    Freedoms(kept));
             }
         }
     }
@@ -196,6 +197,37 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
 
             changed = kept = kept with { TakeOver = allowed };
             jobs?.TakeOver = allowed;
+        }
+
+        await Keep(changed);
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// One of the switches under "Advanced": the person lets bots do something this computer holds back, or holds it
+    /// back again. Kept with the other switches for the person who set it, and handed to the screen jobs at once.
+    /// Only this method changes it, and only the card calls it.
+    /// </summary>
+    public async Task SetFreedom(ScreenFreedom freedom, bool allowed)
+    {
+        Kept changed;
+
+        lock (gate)
+        {
+            if (person is null)
+            {
+                return;
+            }
+
+            List<ScreenFreedom> freedoms = [.. Freedoms(kept).Where(held => held != freedom)];
+
+            if (allowed)
+            {
+                freedoms.Add(freedom);
+            }
+
+            changed = kept = kept with { Freedoms = [.. freedoms.Order().Select(held => held.ToString())] };
+            jobs?.Choices = Choices(changed);
         }
 
         await Keep(changed);
@@ -340,6 +372,7 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
         lock (gate)
         {
             made.TakeOver = kept.TakeOver;
+            made.Choices = Choices(kept);
             screen = started;
             jobs = made;
             problem = null;
@@ -381,6 +414,20 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
                 break;
         }
     }
+
+    /// <summary>What the screen jobs are told of the person's choices: a limit holds unless its freedom was turned on.</summary>
+    private static ScreenChoices Choices(Kept kept)
+    {
+        var freedoms = Freedoms(kept);
+        return new ScreenChoices(
+            AskForEachApp: !freedoms.Contains(ScreenFreedom.EveryApp),
+            RefuseApps: !freedoms.Contains(ScreenFreedom.GuardedApps),
+            RefuseKeys: !freedoms.Contains(ScreenFreedom.AnyKeys),
+            RefuseText: !freedoms.Contains(ScreenFreedom.AnyText));
+    }
+
+    private static List<ScreenFreedom> Freedoms(Kept kept) =>
+        [.. Enum.GetValues<ScreenFreedom>().Where(freedom => kept.Freedoms?.Contains(freedom.ToString(), StringComparer.Ordinal) ?? false)];
 
     private Task Reconnected() => Reconnect?.Invoke() ?? Task.CompletedTask;
 
@@ -437,8 +484,12 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
 
     #region Nested Types
 
-    /// <summary>What this computer keeps about its screen: who set the switches, and the two switches.</summary>
-    private sealed record Kept(Guid UserId, bool Allowed, bool TakeOver)
+    /// <summary>
+    /// What this computer keeps about its screen: who set the switches, the two switches, and what the person let
+    /// bots do under "Advanced", by name. What was kept before "Advanced" existed has none, and a name this build
+    /// does not know is read as nothing, so an unknown word never loosens a limit.
+    /// </summary>
+    private sealed record Kept(Guid UserId, bool Allowed, bool TakeOver, IReadOnlyList<string>? Freedoms = null)
     {
         public static readonly Kept Off = new(Guid.Empty, false, false);
     }

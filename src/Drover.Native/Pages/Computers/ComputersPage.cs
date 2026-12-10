@@ -50,6 +50,11 @@ public sealed class ComputersPage : Screen
 
     private readonly Switch takeOver = new() { Label = ComputersViewModel.TakeOverSwitchWords };
 
+    private readonly Disclosure advanced = new() { Title = ComputersViewModel.AdvancedTitle };
+
+    // The switches under "Advanced", made once and kept: turning one never redraws the card, so the keyboard stays on it.
+    private readonly Dictionary<ScreenFreedom, Switch> freedoms = [];
+
     // Pause becomes Resume in place, so the key that paused the bot is still on the button that resumes it.
     private readonly Button screenAction = new() { VerticalAlignment = VerticalAlignment.Center };
 
@@ -99,6 +104,7 @@ public sealed class ComputersPage : Screen
 
         AutomationProperties.SetAutomationId(allowScreen, "AllowScreenSwitch");
         AutomationProperties.SetAutomationId(takeOver, "TakeOverSwitch");
+        AutomationProperties.SetAutomationId(advanced, "ScreenAdvanced");
         AutomationProperties.SetAutomationId(screenAction, "ScreenPauseButton");
         allowScreen.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) =>
         {
@@ -240,6 +246,7 @@ public sealed class ComputersPage : Screen
         allowScreen.Value = model.Screen.Allowed && model.CanAllowScreen;
         allowScreen.IsEnabled = model.CanAllowScreen;
         takeOver.Value = model.Screen.TakeOver;
+        ShowFreedoms();
         ShowScreenAction();
 
         var state = $"{here.Shared}|{here.Busy}|{here.Problem}|{model.ThisComputerStatus}|{string.Join('\n', here.Folders)}|{ScreenShown()}";
@@ -249,7 +256,7 @@ public sealed class ComputersPage : Screen
         }
 
         thisComputerShown = state;
-        foreach (var held in new FrameworkElement[] { allowRoutines, allowShared, allowScreen, takeOver, screenAction })
+        foreach (var held in new FrameworkElement[] { allowRoutines, allowShared, allowScreen, takeOver, screenAction, advanced })
         {
             (held.Parent as Panel)?.Children.Remove(held);
         }
@@ -375,6 +382,11 @@ public sealed class ComputersPage : Screen
             yield return Styles.Text(ComputersViewModel.TakeOverSentence, "DvTextSecondary");
         }
 
+        if (model.ScreenFreedoms.Count > 0)
+        {
+            yield return advanced;
+        }
+
         if (model.AllowedApps.Count > 0)
         {
             var title = Styles.Text(ComputersViewModel.AlwaysAllowedTitle, "DvTextLabel");
@@ -386,6 +398,55 @@ public sealed class ComputersPage : Screen
                 yield return AppRow(app);
             }
         }
+    }
+
+    // The switches a person seldom needs, folded away: each lets bots work faster and says what that risks. Closed,
+    // the fold says whether every safeguard is on.
+    private void ShowFreedoms()
+    {
+        var rows = model.ScreenFreedoms;
+
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        if (freedoms.Count == 0)
+        {
+            advanced.Body = Freedoms(rows);
+        }
+
+        foreach (var row in rows)
+        {
+            freedoms[row.Freedom].Value = row.On;
+        }
+
+        advanced.Summary = model.ScreenFreedomsSummary;
+    }
+
+    private StackPanel Freedoms(IReadOnlyList<ScreenFreedomRow> rows)
+    {
+        var body = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+        body.Children.Add(Styles.Text(ComputersViewModel.FreedomsSentence, "DvTextSecondary"));
+
+        foreach (var row in rows)
+        {
+            var freedom = new Switch { Label = row.Label, Value = row.On };
+            AutomationProperties.SetAutomationId(freedom, $"ScreenFreedom{row.Freedom}");
+            AutomationProperties.SetHelpText(freedom, row.Risk);
+            freedom.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) =>
+            {
+                if (!updating && freedom.Value != (model.Screen.Freedoms?.Contains(row.Freedom) ?? false))
+                {
+                    _ = model.SetScreenFreedom(row.Freedom, freedom.Value);
+                }
+            });
+            freedoms[row.Freedom] = freedom;
+            body.Children.Add(freedom);
+            body.Children.Add(Styles.Text(row.Risk, "DvTextSecondary"));
+        }
+
+        return body;
     }
 
     // The state is said in words; its color only repeats it: a bot at work, or stopped by the person.

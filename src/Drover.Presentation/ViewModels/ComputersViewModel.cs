@@ -20,6 +20,13 @@ public sealed record ComputerRow(
 
 
 /// <summary>What the screen part of this computer's card is showing. One at a time, the most pressing first.</summary>
+/// <summary>
+/// One switch under "Advanced" on this computer's screen: what turning it on lets bots do, and in one line what that
+/// risks.
+/// </summary>
+public sealed record ScreenFreedomRow(ScreenFreedom Freedom, string Label, string Risk, bool On);
+
+
 public enum ScreenCardState
 {
     /// <summary>Nothing about the screen is shown: not a desktop, not paired in this space, or a build without it.</summary>
@@ -189,6 +196,29 @@ public sealed partial class ComputersViewModel(
 
     public const string AlwaysAllowedTitle = "Apps bots may always use";
 
+    public const string AdvancedTitle = "Advanced";
+
+    public const string FreedomsSentence =
+        "Each of these lets bots work faster and takes a safeguard away. They are set on this computer only: no bot and no server can change them. Password fields and Drover's own window always stay off limits.";
+
+    public const string EveryLimitOnWords = "Every safeguard is on";
+
+    public const string EveryAppWords = "Always allow every app";
+
+    public const string EveryAppRisk = "Bots stop asking before they use an app, so a bot can act in any app that is open.";
+
+    public const string GuardedAppsWords = "Let bots into password, banking, terminal and settings apps";
+
+    public const string GuardedAppsRisk = "A bot can then see and change what those apps hold, and run commands in a terminal.";
+
+    public const string AnyKeysWords = "Let bots press any key combination";
+
+    public const string AnyKeysRisk = "A bot can then lock the screen, sign you out, open a place to run commands, or delete for good.";
+
+    public const string AnyTextWords = "Let bots type any text";
+
+    public const string AnyTextRisk = "A bot can then type a command that destroys data or runs a download.";
+
     public const string PausedWords = "Paused";
 
     public const string PauseWords = "Pause";
@@ -299,6 +329,28 @@ public sealed partial class ComputersViewModel(
 
     /// <summary>The second switch is there only while the first is on.</summary>
     public bool ShowsTakeOver => CanAllowScreen && Screen.Allowed;
+
+    /// <summary>
+    /// The switches under "Advanced", there only while the screen's own switch is on. Each is off until the person
+    /// turns it on, and each says in one line what turning it on risks.
+    /// </summary>
+    public IReadOnlyList<ScreenFreedomRow> ScreenFreedoms => ShowsTakeOver
+        ?
+        [
+            Row(ScreenFreedom.EveryApp, EveryAppWords, EveryAppRisk),
+            Row(ScreenFreedom.GuardedApps, GuardedAppsWords, GuardedAppsRisk),
+            Row(ScreenFreedom.AnyKeys, AnyKeysWords, AnyKeysRisk),
+            Row(ScreenFreedom.AnyText, AnyTextWords, AnyTextRisk),
+        ]
+        : [];
+
+    /// <summary>What "Advanced" says while it is closed, so a safeguard that is off is never out of sight.</summary>
+    public string ScreenFreedomsSummary => ScreenFreedoms.Count(row => row.On) switch
+    {
+        0 => EveryLimitOnWords,
+        1 => "1 safeguard is off",
+        var off => $"{off} safeguards are off",
+    };
 
     /// <summary>
     /// The apps the person chose "Always allow" for, shown whenever there is one to remove, the switch on or off. The
@@ -544,6 +596,10 @@ public sealed partial class ComputersViewModel(
 
     public Task SetTakeOver(bool allowed) => Here(here => here.SetTakeOver(allowed));
 
+    /// <summary>One switch under "Advanced". Kept on this computer; no request goes to the server.</summary>
+    public Task SetScreenFreedom(ScreenFreedom freedom, bool allowed) =>
+        ShowsTakeOver ? Here(here => here.SetScreenFreedom(freedom, allowed)) : Task.CompletedTask;
+
     public void PauseScreen() => thisComputer?.PauseScreen();
 
     public void ResumeScreen() => thisComputer?.ResumeScreen();
@@ -598,6 +654,9 @@ public sealed partial class ComputersViewModel(
             allowances,
             RemoveAccessibleName(connector.Name));
     }
+
+    private ScreenFreedomRow Row(ScreenFreedom freedom, string label, string risk) =>
+        new(freedom, label, risk, Screen.Freedoms?.Contains(freedom) ?? false);
 
     private Task Here(Func<IThisComputer, Task> act) => thisComputer is null ? Task.CompletedTask : act(thisComputer);
 

@@ -1,6 +1,6 @@
 # 0042. The screen runs through a pinned open source driver, structured first, in the background
 
-- Status: Proposed in its pull request; supersedes part of 0038
+- Status: Proposed in its pull request; supersedes part of 0038; the app, key and text limits can be turned off by the person ([0043](0043-a-person-may-loosen-the-screens-safeguards.md))
 - Date: 2026-12-10
 - Source: [22-your-own-computer.md](../architecture/22-your-own-computer.md), issue #1517, the owner's computer use research of 2026-12-09
 

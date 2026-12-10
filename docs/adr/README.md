@@ -57,3 +57,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0040](0040-claude-plan-through-the-official-cli.md) | The Claude plan runs the official Claude Code command line tool in a separate runner | Proposed in its pull request; supersedes part of 0037 |
 | [0041](0041-focus-and-running-frames-take-no-accent.md) | Focus and running frames take no accent color | Proposed in its pull request; supersedes part of 0030 |
 | [0042](0042-the-screen-runs-through-a-pinned-driver.md) | The screen runs through a pinned open source driver, structured first, in the background | Proposed in its pull request; supersedes part of 0038 |
+| [0043](0043-a-person-may-loosen-the-screens-safeguards.md) | A person may loosen the screen's safeguards on their own computer | Proposed in its pull request; supersedes part of 0042 |

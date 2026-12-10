@@ -602,6 +602,27 @@ public sealed class ScreenLimits
 }
 
 
+/// <summary>
+/// What a person chose on their own computer about how much a bot is held back there. Every one starts as the safe
+/// choice, and only the person changes one, in the desktop app on that computer. A password field is never typed
+/// into, a window whose app the system does not name is never used, and the desktop app's own window is never used,
+/// whatever is chosen here.
+/// </summary>
+/// <param name="AskForEachApp">The person is asked before a bot's first action in an app in a conversation.</param>
+/// <param name="RefuseApps">Apps that keep secrets or money, terminals and the system's own settings are refused.</param>
+/// <param name="RefuseKeys">The key combinations <see cref="ScreenLimits"/> lists are refused.</param>
+/// <param name="RefuseText">Text of the shapes <see cref="ScreenLimits"/> lists is refused.</param>
+public sealed record ScreenChoices(bool AskForEachApp = true, bool RefuseApps = true, bool RefuseKeys = true, bool RefuseText = true)
+{
+    #region Constants
+
+    /// <summary>Every limit on, which is where each computer starts.</summary>
+    public static readonly ScreenChoices Safe = new();
+
+    #endregion
+}
+
+
 /// <summary>Why no bot is let into an app on this computer.</summary>
 public enum ScreenAppLimit
 {

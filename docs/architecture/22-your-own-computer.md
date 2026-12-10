@@ -22,6 +22,7 @@ The desktop app's "Computers" section shows, on a desktop, "This computer" first
 - Under it: "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model. To stop it, press Esc, press Pause here, or click into the window it is using."
 - "Let bots take over the screen", a second switch, off by default, shown only while the first is on: it lets the bot act in the foreground, moving the pointer, where it cannot act in the background.
 - "Apps bots may always use", the apps the person chose "Always allow" for, each with Remove. Kept on this computer only.
+- "Advanced", closed until opened, shown while "Let bots use this screen" is on. Closed, it says "Every safeguard is on" or how many are off ("2 safeguards are off"). Open, it holds four switches, each off by default, each with one sentence of what it risks ([ADR 0043](../adr/0043-a-person-may-loosen-the-screens-safeguards.md)).
 - While a bot uses the screen: "Atlas is using Mail" and a Pause button; while paused, "Paused" and Resume. A tray line is added when issue 607 lands.
 
 ### In the desktop app (built)
@@ -219,14 +220,25 @@ The session is shared by every `ConnectorLoop` in one process, which is every sp
 
 The first action in an app in a conversation is answered "Atlas needs your yes to use Mail." and the app shows a prompt naming the app: "Allow once", "Always allow Mail", "Don't allow". "Always allow" is kept on this computer only. A refused app stays refused for that conversation.
 
-The device refuses, whatever the server sends:
+The device refuses, whatever the server sends, until the person turns a limit off (below):
 
 - apps: password managers, terminals and shells, system settings and security prompts, DroverHand itself, and banks and trading apps, from a fixed list in `ScreenLimits.cs`;
 - keys: combinations that lock the screen, log out, shut down or restart, empty the trash, or force-delete;
 - text: a fixed list of destructive command shapes (a download piped to a shell, recursive deletion of a root or home folder, fork bombs, disk formatting);
-- typing into an element the tree marks as a secure (password) field.
+- typing into an element the tree marks as a secure (password) field. This one cannot be turned off.
 
 **What the list is and is not.** The person's yes for each app is the control: a bot acts in no app its person has not allowed. `ScreenLimits` is what stays refused even after a yes. It is a list of what is known to be dangerous, so it cannot be complete: an app that does not say what it is, a command spelled through a variable or an encoding, or a bank's page in a browser passes it. It lowers the harm of a mistake. It does not make a bot safe to leave alone with an app the person allowed.
+
+**What the person can turn off.** Under "Advanced" on the card, above the switches: "Each of these lets bots work faster and takes a safeguard away. They are set on this computer only: no bot and no server can change them. Password fields and Drover's own window always stay off limits."
+
+| Switch | Under it | What it does in `ScreenJobs` |
+| --- | --- | --- |
+| "Always allow every app" | "Bots stop asking before they use an app, so a bot can act in any app that is open." | No prompt: an app with no answer is allowed. "Don't allow" given earlier in a conversation still holds there. |
+| "Let bots into password, banking, terminal and settings apps" | "A bot can then see and change what those apps hold, and run commands in a terminal." | The refused apps are treated as any other app: listed with their titles, pictured, in the whole-screen picture, and usable once the person has said yes to the app (or with the first switch on). |
+| "Let bots press any key combination" | "A bot can then lock the screen, sign you out, open a place to run commands, or delete for good." | The refused combinations are not checked. |
+| "Let bots type any text" | "A bot can then type a command that destroys data or runs a download." | The refused text shapes are not checked. |
+
+Built: `ScreenChoices` in `ScreenLimits.cs` (four flags, all true in `ScreenChoices.Safe`, which is what `ScreenJobs.Choices` starts as) and `ScreenFreedom` in the presentation layer, where on means the safeguard is off. `DesktopScreen` keeps the chosen freedoms by name beside the two switches under `drover.connector.screen`, per person, hands `ScreenJobs` the choices when the screen starts and each time one changes, and ignores a kept name it does not know. Nothing in a job, a tool argument or an answer from the server reads or writes them: the only writer is `IThisComputer.SetScreenFreedom`, called by the card. Whatever is chosen, DroverHand's own window, an app the system cannot name, and a secure field stay refused. Turning a switch does not redraw the card, so keyboard focus stays on it.
 
 **Built in `ScreenLimits` and `ScreenJobs`.**
 
@@ -299,6 +311,7 @@ After issue 661's layers 1, 2 and 4. One issue, one pull request each, docs upda
 - `DesktopConnectorTests` (desktop, a sample `IScreenSource`): the screen is off by default and no connector reports one, turning it on reports it and turning it off reports none and lets the screen go, the switches are kept for the person who set them, a build with no screen cannot turn it on, a missing permission reports nothing until the system allows it, a screen that does not start says so, one `ScreenJobs` asks about an app once and keeps each answer, Pause and the stop key, the key held only while a bot holds the screen and it is not paused, a driver that is not the pinned file, and take over.
 - `ScreenChecks.ThisScreen` (the native screen check, a sample screen in the check build): each state's sentence at 360 and 1280 px, both switches, the prompt's three answers and its keyboard close, the list and Remove, Pause and Resume, each through its automation peer.
 - `ScreenJobTests`: `The_bot_the_person_talks_to_is_named_in_the_sentence_the_prompt_and_the_status`, `A_job_with_no_bot_name_says_a_bot_and_a_name_is_only_ever_text`. `LocalScreenToolsTests`: `A_job_names_the_bot_the_person_talks_to_whichever_bot_beneath_it_made_the_call`.
+- What the person can turn off: `ScreenJobTests` `Every_limit_holds_until_the_person_changes_one`, `With_every_app_always_allowed_no_app_asks_and_a_no_given_earlier_still_holds`, `The_refused_apps_turned_off_lets_a_bot_into_them_once_its_person_says_yes`, `The_refused_keys_and_the_refused_text_are_each_turned_off_alone`, `No_choice_lets_a_bot_into_the_desktop_app_an_unnamed_app_or_a_password_field`; `ComputersViewModelTests` `Advanced_holds_four_switches_that_start_off_and_each_says_what_it_risks`; `DesktopConnectorTests` `What_the_person_lets_bots_do_under_advanced_starts_off_reaches_the_screen_jobs_and_is_kept_for_them_only`, `The_screen_jobs_are_handed_the_persons_choices_when_they_start_and_when_one_changes`; and `ScreenChecks.ThisScreen` opens "Advanced", turns each switch and reads the closed row.
 - Per system: the system checks are in `CuaDriverScreenTests.The_system_says_whether_the_screen_can_be_offered`, and `Live` tests run by hand and recorded in the pull request.
 - Isolation: the new column, the six job kinds and `scope` change no ownership; the existing seeders cover them (the approval seeder writes a `screen` row), and `ConnectorIsolationTests` checks one approval of each scope per conversation and that removing a computer's `screen` approvals reaches no other person's or space's.
 

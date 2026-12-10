@@ -159,6 +159,13 @@ public sealed class ScreenJobs(
     /// </summary>
     public bool TakeOver { get; set; }
 
+    /// <summary>
+    /// What the person chose on this computer about the per-app question and the device's own refusals. It is set by
+    /// the desktop app from its own card and by nothing else: no job, no server answer and no bot's words change it.
+    /// Until the person changes one, every limit holds.
+    /// </summary>
+    public ScreenChoices Choices { get; set; } = ScreenChoices.Safe;
+
     /// <summary>True from <see cref="Pause"/>, or from the person focusing the bot's window, until <see cref="Resume"/>.</summary>
     public bool Paused
     {
@@ -624,7 +631,7 @@ public sealed class ScreenJobs(
             return Ok(new LocalScreenWindowsResult([.. listed.Values.Select(window => new LocalScreenWindow(
                 window.Id,
                 window.App,
-                refused.AppLimit(window.AppId, window.App) is ScreenAppLimit.None ? window.Title : null))]));
+                Limit(window) is ScreenAppLimit.None ? window.Title : null))]));
         }
     }
 
@@ -646,7 +653,7 @@ public sealed class ScreenJobs(
     /// </summary>
     private async Task<string?> KeptOutOfThePicture(CancellationToken cancellationToken) =>
         (await screen.Windows(cancellationToken))
-            .FirstOrDefault(window => window is not null && refused.AppLimit(window.AppId, window.App) is ScreenAppLimit.Secrets or ScreenAppLimit.Money)
+            .FirstOrDefault(window => window is not null && Limit(window) is ScreenAppLimit.Secrets or ScreenAppLimit.Money)
             is { } kept
                 ? WholeScreenSentence(NameOf(kept))
                 : null;
@@ -1020,7 +1027,9 @@ public sealed class ScreenJobs(
         {
             var known = asked.TryGetValue(about, out var answer);
 
-            if (alwaysAllowed.Allows(identity) || answer is ScreenAppAnswer.AllowOnce)
+            // A no the person gave in this conversation holds even where they chose not to be asked.
+            if (alwaysAllowed.Allows(identity) || answer is ScreenAppAnswer.AllowOnce
+                || (!Choices.AskForEachApp && answer is not ScreenAppAnswer.DontAllow))
             {
                 allowed = true;
                 moved = !string.Equals(inUse, app, StringComparison.Ordinal);
@@ -1111,16 +1120,35 @@ public sealed class ScreenJobs(
 
     /// <summary>Why no bot is let into the window's app whatever its person says, or null when they may be asked.</summary>
     private string? AppRefusal(ScreenWindow window) =>
-        refused.AppLimit(window.AppId, window.App) switch
+        Limit(window) switch
         {
             ScreenAppLimit.None => null,
             ScreenAppLimit.Unidentified => UnidentifiedAppSentence,
             _ => RefusedAppSentence(NameOf(window)),
         };
 
+    /// <summary>
+    /// The limit on a window's app that holds now. The person can turn the refused kinds of app off on this computer
+    /// (<see cref="ScreenChoices.RefuseApps"/>). Two refusals are not theirs to turn off: a window whose app the
+    /// system does not name, since no yes could be kept for it, and the desktop app's own window, since a bot let
+    /// into it could change these choices itself.
+    /// </summary>
+    private ScreenAppLimit Limit(ScreenWindow window) =>
+        refused.AppLimit(window.AppId, window.App) switch
+        {
+            ScreenAppLimit.Unidentified => ScreenAppLimit.Unidentified,
+            ScreenAppLimit.Itself => ScreenAppLimit.Itself,
+            var limit => Choices.RefuseApps ? limit : ScreenAppLimit.None,
+        };
+
     /// <summary>Refuses a text of a refused shape, read together with the end of what was typed there before it.</summary>
     private string? ShapeRefusal(string window, string text)
     {
+        if (!Choices.RefuseText)
+        {
+            return null;
+        }
+
         string before;
 
         lock (gate)
@@ -1136,7 +1164,7 @@ public sealed class ScreenJobs(
     /// </summary>
     private string? CombinationRefusal(string window, IReadOnlyList<string> keys)
     {
-        if (refused.RefusesKeys(keys))
+        if (Choices.RefuseKeys && refused.RefusesKeys(keys))
         {
             return RefusedKeysSentence;
         }
