@@ -119,3 +119,7 @@ global using Xunit;
 global using AgentSession = Microsoft.Agents.AI.AgentSession;
 
 [assembly: AssemblyFixture(typeof(PostgresServer))]
+
+// Microsoft.Extensions.AI 11.1 ships types with these names; the tests mean the domain ones.
+global using DecisionQuestion = Drover.Domain.Decisions.DecisionQuestion;
+global using DecisionRequest = Drover.Domain.Decisions.DecisionRequest;
