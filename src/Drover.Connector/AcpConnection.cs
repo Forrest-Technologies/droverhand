@@ -150,12 +150,23 @@ public sealed class AcpConnection : IAsyncDisposable
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
+            // The agent may have been stopped for a reason of its own a moment ago (a line that is not ACP), which is
+            // why its input is closed. That reason is the one to say, never the exception's own words.
+            logger.LogInformation(exception, "The agent's input closed.");
             Stop();
-            throw new AcpFailedException($"{GoneSentence} {exception.Message}");
+            throw new AcpFailedException(Failure());
         }
         finally
         {
             writing.Release();
+        }
+    }
+
+    private string Failure()
+    {
+        lock (gate)
+        {
+            return failure ?? GoneSentence;
         }
     }
 
