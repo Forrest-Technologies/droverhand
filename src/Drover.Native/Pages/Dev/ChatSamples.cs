@@ -160,6 +160,32 @@ internal static class ChatSamples
         return Sample(messages);
     }
 
+    /// <summary>A sample answer that holds code in two languages, to show a block's label and each kind of token.</summary>
+    public static MessageListViewModel Code()
+    {
+        const string Answer = """
+            A sample answer with code.
+
+            ```py
+            # A sample, to show each kind of token.
+            def total(prices, tax=0.2):
+                label = "Sample total"
+                return {label: sum(prices) * (1 + tax)}
+            ```
+
+            ```json
+            {"sample": true, "count": 3, "name": "Sample"}
+            ```
+            """;
+        List<ChatMessage> messages =
+        [
+            new("sample-code-question", true, "A sample question about code."),
+            new("sample-code-answer", false, Answer) { RunId = sampleRun, EndsReply = true, FinishesReply = true, Model = "sample-vendor/sample-model" },
+        ];
+
+        return Sample(messages);
+    }
+
     /// <summary>A sample conversation whose bot is thinking and has not begun to answer.</summary>
     public static MessageListViewModel Thinking()
     {

@@ -14,7 +14,7 @@ public sealed class CodeViewerModelTests
     [Theory]
     [InlineData("chain\tname\nsolana\tCYBER\nbase\tTOSHI\n", null, "Full screen: Table, 2 rows")]
     [InlineData("{\"a\":1}", null, "Full screen: JSON")]
-    [InlineData("ls -la", "bash", "Full screen: bash")]
+    [InlineData("ls -la", "bash", "Full screen: Bash")]
     [InlineData("hello", "Output", "Full screen: Output")]
     [InlineData("b'\\x01\\x02'", null, "Full screen: Bytes, 2")]
     public void The_view_is_named_by_the_kind_of_block_it_shows(string text, string? language, string title)
