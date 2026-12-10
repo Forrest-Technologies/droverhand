@@ -41,7 +41,7 @@ Thirteen interfaces. Nothing else in the codebase gets an interface "in case"; s
 | Entity Framework Core 11 | MIT | Microsoft | Data access, migrations | Direct. The platform. |
 | `Npgsql`, `Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0 | PostgreSQL License (permissive) | Npgsql team, the standard .NET driver | PostgreSQL driver and provider | Direct. PostgreSQL is a settled decision. |
 | `Microsoft.AspNetCore.OpenApi` | MIT | Microsoft | The OpenAPI description of the endpoints, served at `/openapi/v1.json` in Development only | Direct. The platform. |
-| `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 11.0.1 | MIT | Microsoft | The Identity stores on EF Core: the `users` table and its children | Direct. The platform. |
+| `Microsoft.AspNetCore.Identity.EntityFrameworkCore` | MIT | Microsoft | The Identity stores on EF Core: the `users` table and its children | Direct. The platform. |
 | `EFCore.NamingConventions` | Apache-2.0 | Maintained by an EF Core team member | `snake_case` names | Direct. One line of configuration. |
 | Microsoft Agent Framework: `Microsoft.Agents.AI` 1.28.0 and `.Workflows` 1.28.0 in use; `.Harness` and preview packages as adopted | MIT | Microsoft. GA since April 2026; weekly releases with breaking changes | The agent runtime, in full: agents, sessions, history, compaction, context providers, skills, workflows, orchestration, approval, telemetry, evaluation | **Built on, inside one project.** `Drover.Agents` holds every framework type. Latest release tracked weekly, previews allowed, conformance suite as the gate. The adoption map is in [14-agent-framework.md](14-agent-framework.md); the experimental APIs in use are listed below. |
 | `Simli` 1.0.0, `tryAGI.WebRTC` 0.2.9 | MIT | tryAGI community | Server-side avatar signaling and media transport | The Simli SDK handles Simli signaling. Both live avatar providers share the WebRTC transport and video decoder in `Drover.Adapters.LiveAvatars`. |
@@ -149,8 +149,7 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 | `Microsoft.CodeAnalysis.CSharp.Workspaces` | MIT | Microsoft | Build `Drover.Analyzers.CodeFixes`. Kept out of `Drover.Analyzers` because the compiler hosts analyzers and must not load Workspaces (RS1038) |
 | `Microsoft.CodeAnalysis.CSharp.Analyzer.Testing`, `.CSharp.CodeFix.Testing` | MIT | Microsoft (Roslyn SDK) | Run analyzers and code fixes over source samples in `Drover.Analyzers.Tests`. The xUnit verifier packages are v2 only, so the tests use the default verifier. Samples compile against the running runtime, so nothing is downloaded. They pull in `Microsoft.VisualStudio.Validation`, MIT by URL only, mapped in `licenses/url-mappings.json` |
 | `System.Security.Cryptography.Pkcs` | MIT | Microsoft | Not used directly. Pinned to 11.0.0 because the Roslyn testing packages ask for 9.0.6, which has known vulnerabilities |
-| `Microsoft.Extensions.Identity.Core` | MIT | Microsoft | Not referenced directly; arrives with Identity. Pinned to 11.0.1 because 11.0.0 has a known vulnerability (GHSA-47j5-f64q-w7xc) |
-| `Microsoft.Bcl.Cryptography` | MIT | Microsoft | Not used directly. Pinned to 11.0.1 because the OpenAI client asks for 10.0.2, which has a known vulnerability (GHSA-jhxf-6qff-p2jg) |
+| `Microsoft.Bcl.Cryptography` | MIT | Microsoft | Not used directly. Pinned to 11.0.1 because `Microsoft.IdentityModel.Tokens` asks for 10.0.2, which has known vulnerabilities |
 
 ## Considered and rejected
 

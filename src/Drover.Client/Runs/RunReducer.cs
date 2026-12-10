@@ -24,11 +24,111 @@ public static class RunReducer
         return stored.RunId == view.RunId ? ApplyOwn(seen, stored) : PassDown(seen, stored);
     }
 
-    public static RunView Apply(RunView view, IEnumerable<RunEventResponse> events) => events.Aggregate(view, Apply);
+    public static RunView Apply(RunView view, IEnumerable<RunEventResponse> events)
+    {
+        var current = view;
+        PendingDelta? delta = null;
+        PendingOutput? output = null;
+
+        foreach (var stored in events)
+        {
+            var lastSeq = delta?.Seq ?? output?.Seq ?? current.LastSeq;
+            if (stored.Seq <= lastSeq)
+            {
+                continue;
+            }
+
+            if (stored.Type is RunEventTypes.MessageDelta)
+            {
+                var next = RunEventTypes.Read<MessageDelta>(stored);
+                if (delta is not null
+                    && delta.RunId == stored.RunId
+                    && delta.MessageId == next.MessageId
+                    && delta.PartIndex == next.PartIndex
+                    && delta.Kind == next.Kind)
+                {
+                    delta.Text.Append(next.Text);
+                    delta.Seq = stored.Seq;
+                    continue;
+                }
+
+                Flush(ref current, ref delta, ref output);
+                delta = new(stored.RunId, next.MessageId, next.PartIndex, next.Kind, stored.CreatedAt, stored.Seq, new(next.Text));
+                continue;
+            }
+
+            if (stored.Type is RunEventTypes.ToolOutput)
+            {
+                var next = RunEventTypes.Read<ToolOutput>(stored);
+                if (output is not null
+                    && output.RunId == stored.RunId
+                    && output.ToolCallId == next.ToolCallId
+                    && output.Stream == next.Stream)
+                {
+                    output.Text.Append(next.Text);
+                    output.Seq = stored.Seq;
+                    continue;
+                }
+
+                Flush(ref current, ref delta, ref output);
+                output = new(stored.RunId, next.ToolCallId, next.Stream, stored.Seq, new(next.Text));
+                continue;
+            }
+
+            Flush(ref current, ref delta, ref output);
+            current = Apply(current, stored);
+        }
+
+        Flush(ref current, ref delta, ref output);
+        return current;
+    }
 
     #endregion
 
     #region Private Methods
+
+    private static void Flush(ref RunView view, ref PendingDelta? delta, ref PendingOutput? output)
+    {
+        if (delta is not null)
+        {
+            var payload = new MessageDelta(delta.MessageId, delta.PartIndex, delta.Kind, delta.Text.ToString());
+            view = ApplyDelta(view, delta.RunId, delta.Seq, delta.At, payload);
+            delta = null;
+        }
+
+        if (output is not null)
+        {
+            var payload = new ToolOutput(output.ToolCallId, output.Stream, output.Text.ToString());
+            view = ApplyOutput(view, output.RunId, output.Seq, payload);
+            output = null;
+        }
+    }
+
+    private static RunView ApplyDelta(RunView view, Guid runId, long seq, DateTimeOffset at, MessageDelta delta)
+    {
+        if (seq <= view.LastSeq)
+        {
+            return view;
+        }
+
+        var seen = view with { LastSeq = seq };
+        return runId == view.RunId
+            ? AppendDelta(seen, delta, at)
+            : PassDown(seen, runId, child => ApplyDelta(child, runId, seq, at, delta));
+    }
+
+    private static RunView ApplyOutput(RunView view, Guid runId, long seq, ToolOutput output)
+    {
+        if (seq <= view.LastSeq)
+        {
+            return view;
+        }
+
+        var seen = view with { LastSeq = seq };
+        return runId == view.RunId
+            ? AppendOutput(seen, output)
+            : PassDown(seen, runId, child => ApplyOutput(child, runId, seq, output));
+    }
 
     private static RunView ApplyOwn(RunView view, RunEventResponse stored) => stored.Type switch
     {
@@ -192,9 +292,12 @@ public static class RunReducer
         return index < 0 ? view : view with { ToolCalls = view.ToolCalls.SetItem(index, change(view.ToolCalls[index])) };
     }
 
-    private static RunView PassDown(RunView view, RunEventResponse stored)
+    private static RunView PassDown(RunView view, RunEventResponse stored) =>
+        PassDown(view, stored.RunId, child => Apply(child, stored));
+
+    private static RunView PassDown(RunView view, Guid runId, Func<RunView, RunView> update)
     {
-        var index = view.ToolCalls.FindIndex(tool => tool.Delegation?.Child.Holds(stored.RunId) is true);
+        var index = view.ToolCalls.FindIndex(tool => tool.Delegation?.Child.Holds(runId) is true);
 
         if (index < 0)
         {
@@ -203,7 +306,7 @@ public static class RunReducer
 
         var tool = view.ToolCalls[index];
         var work = tool.Delegation!;
-        return view with { ToolCalls = view.ToolCalls.SetItem(index, tool with { Delegation = work with { Child = Apply(work.Child, stored) } }) };
+        return view with { ToolCalls = view.ToolCalls.SetItem(index, tool with { Delegation = work with { Child = update(work.Child) } }) };
     }
 
     private static RunView StartDelegation(RunView view, DelegationStarted started) =>
@@ -242,6 +345,55 @@ public static class RunReducer
                 view.Usage.Cached + used.Cached,
                 view.Usage.Cost + (used.Cost ?? 0)),
         };
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed class PendingDelta(
+        Guid runId,
+        Guid messageId,
+        int partIndex,
+        string kind,
+        DateTimeOffset at,
+        long seq,
+        StringBuilder text)
+    {
+        #region Properties
+
+        public Guid RunId { get; } = runId;
+
+        public Guid MessageId { get; } = messageId;
+
+        public int PartIndex { get; } = partIndex;
+
+        public string Kind { get; } = kind;
+
+        public DateTimeOffset At { get; } = at;
+
+        public long Seq { get; set; } = seq;
+
+        public StringBuilder Text { get; } = text;
+
+        #endregion
+    }
+
+    private sealed class PendingOutput(Guid runId, Guid toolCallId, string stream, long seq, StringBuilder text)
+    {
+        #region Properties
+
+        public Guid RunId { get; } = runId;
+
+        public Guid ToolCallId { get; } = toolCallId;
+
+        public string Stream { get; } = stream;
+
+        public long Seq { get; set; } = seq;
+
+        public StringBuilder Text { get; } = text;
+
+        #endregion
+    }
 
     #endregion
 }

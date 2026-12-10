@@ -19,6 +19,20 @@ public sealed class MarkdownView : StackPanel
 
     private IReadOnlyList<MarkdownNode> nodes = [];
 
+    private int stablePrefixLength;
+
+    private string stablePrefixText = string.Empty;
+
+    private IReadOnlyList<MarkdownNode> stablePrefixNodes = [];
+
+    private readonly List<DrawnBlock> drawnBlocks = [];
+
+    private ElementTheme? drawnTheme;
+
+    private ThemeFile? drawnThemeFile;
+
+    private bool drawnBlack;
+
     // What the last paragraph of a streaming reply said when it was last drawn, and when each stretch of it that
     // is still fading in arrived.
     private readonly List<(int Start, long At)> arrivals = [];
@@ -32,7 +46,7 @@ public sealed class MarkdownView : StackPanel
     public MarkdownView()
     {
         Spacing = Tokens.Number("DvSpace3");
-        this.WhenShownOrRethemed(Draw);
+        this.WhenShownOrRethemed(RedrawForTheme);
     }
 
     #endregion
@@ -41,7 +55,7 @@ public sealed class MarkdownView : StackPanel
 
     public static readonly DependencyProperty TextProperty = Dp.Register<MarkdownView, string>(nameof(Text), string.Empty, view => view.Parse());
 
-    public static readonly DependencyProperty StreamingProperty = Dp.Register<MarkdownView, bool>(nameof(Streaming), false, view => view.Draw());
+    public static readonly DependencyProperty StreamingProperty = Dp.Register<MarkdownView, bool>(nameof(Streaming), false, view => view.StreamingChanged());
 
     public string Text
     {
@@ -65,10 +79,12 @@ public sealed class MarkdownView : StackPanel
 
     internal void ShowFile(IReadOnlyList<MarkdownNode> content)
     {
+        parsedText = null;
+        ResetStablePrefix();
         nodes = content;
         diagrams.Clear();
         CollectDiagrams(content);
-        Draw();
+        RedrawAll();
     }
 
     private void CollectDiagrams(IReadOnlyList<MarkdownNode> items)
@@ -94,28 +110,164 @@ public sealed class MarkdownView : StackPanel
 
     #region Parsing
 
+    private void StreamingChanged()
+    {
+        if (!Streaming && stablePrefixLength > 0 && parsedText is { } completed)
+        {
+            ResetStablePrefix();
+            nodes = MarkdownDocument.Parse(completed);
+        }
+
+        Draw();
+    }
+
     private void Parse()
     {
-        if (string.Equals(Text, parsedText, StringComparison.Ordinal))
+        var current = Text;
+        if (string.Equals(current, parsedText, StringComparison.Ordinal))
         {
             return;
         }
 
         diagrams.Clear();
-        nodes = MarkdownDocument.Parse(Text);
-        parsedText = Text;
+        if (Streaming)
+        {
+            ParseStreaming(current);
+        }
+        else
+        {
+            ResetStablePrefix();
+            nodes = MarkdownDocument.Parse(current);
+        }
+
+        parsedText = current;
         Draw();
+    }
+
+    private void ParseStreaming(string text)
+    {
+        if (stablePrefixLength > 0 && !text.StartsWith(stablePrefixText, StringComparison.Ordinal))
+        {
+            ResetStablePrefix();
+        }
+
+        var tailStart = stablePrefixLength;
+        var relativeSplit = MarkdownDocument.StablePrefixEnd(text[tailStart..]);
+        if (relativeSplit > 0)
+        {
+            var chunk = text.Substring(tailStart, relativeSplit);
+            var chunkNodes = MarkdownDocument.Parse(chunk);
+            stablePrefixLength = tailStart + relativeSplit;
+            stablePrefixText = text[..stablePrefixLength];
+            stablePrefixNodes = [.. stablePrefixNodes, .. chunkNodes];
+        }
+
+        var tail = text[stablePrefixLength..];
+        var tailNodes = tail.Length > 0 ? MarkdownDocument.Parse(tail) : [];
+        nodes = stablePrefixNodes.Count == 0 ? tailNodes : [.. stablePrefixNodes, .. tailNodes];
+    }
+
+    private void ResetStablePrefix()
+    {
+        stablePrefixLength = 0;
+        stablePrefixText = string.Empty;
+        stablePrefixNodes = [];
     }
 
     #endregion
 
     #region Blocks
 
+    private void RedrawForTheme()
+    {
+        var theme = ActualTheme;
+        var file = ThemeTokens.Current;
+        var black = ThemeTokens.Black;
+        if (drawnTheme == theme && ReferenceEquals(drawnThemeFile, file) && drawnBlack == black && (drawnBlocks.Count > 0 || nodes.Count == 0))
+        {
+            return;
+        }
+
+        RedrawAll();
+    }
+
+    private void RedrawAll()
+    {
+        drawnBlocks.Clear();
+        Children.Clear();
+        Draw();
+    }
+
     private void Draw()
     {
+        // Kept blocks were built under the recorded theme. When it has moved, build them all again.
+        if (drawnBlocks.Count > 0
+            && (drawnTheme != ActualTheme || !ReferenceEquals(drawnThemeFile, ThemeTokens.Current) || drawnBlack != ThemeTokens.Black))
+        {
+            drawnBlocks.Clear();
+            Children.Clear();
+        }
+
+        drawnTheme = ActualTheme;
+        drawnThemeFile = ThemeTokens.Current;
+        drawnBlack = ThemeTokens.Black;
+
         var before = Children.Count;
-        Children.Clear();
-        AddBlocks(this, nodes, "DvText");
+        var groups = GroupBlocks(nodes);
+        var kept = 0;
+
+        while (kept < drawnBlocks.Count && kept < groups.Count && SameBlockGroup(drawnBlocks[kept].Nodes, groups[kept]))
+        {
+            kept++;
+        }
+
+        if (kept == drawnBlocks.Count - 1
+            && groups.Count == drawnBlocks.Count
+            && TryUpdateTailCodeBlock(drawnBlocks[kept], groups[kept]))
+        {
+            AutomationProperties.SetItemStatus(this, Streaming ? "Busy" : string.Empty);
+            if (!Streaming)
+            {
+                arrived = string.Empty;
+                arrivals.Clear();
+            }
+
+            return;
+        }
+
+        var changed = kept < drawnBlocks.Count || kept < groups.Count;
+        if (changed)
+        {
+            var keptChildren = 0;
+            for (var index = 0; index < kept; index++)
+            {
+                keptChildren += drawnBlocks[index].Elements.Count;
+            }
+
+            for (var index = Children.Count - 1; index >= keptChildren; index--)
+            {
+                Children.RemoveAt(index);
+            }
+
+            if (kept < drawnBlocks.Count)
+            {
+                drawnBlocks.RemoveRange(kept, drawnBlocks.Count - kept);
+            }
+
+            for (var index = kept; index < groups.Count; index++)
+            {
+                var group = groups[index];
+                List<FrameworkElement> built = [];
+                foreach (var element in RenderGroup(group, "DvText"))
+                {
+                    Children.Add(element);
+                    built.Add(element);
+                }
+
+                drawnBlocks.Add(new(group, built));
+            }
+        }
+
         AutomationProperties.SetItemStatus(this, Streaming ? "Busy" : string.Empty);
 
         // Text is streaming: the block that just arrived fades in, and so do the characters added to the last one.
@@ -125,15 +277,116 @@ public sealed class MarkdownView : StackPanel
             arrived = PlainText(LastParagraph(this));
             arrivals.Clear();
         }
-        else if (Streaming)
+        else if (Streaming && changed)
         {
             FadeNewCharacters(LastParagraph(this));
         }
-        else
+        else if (!Streaming)
         {
             arrived = string.Empty;
             arrivals.Clear();
         }
+    }
+
+    private bool TryUpdateTailCodeBlock(DrawnBlock existing, IReadOnlyList<MarkdownNode> next)
+    {
+        if (existing.Nodes is not [CodeNode oldCode]
+            || next is not [CodeNode newCode]
+            || oldCode.Language != newCode.Language
+            || diagrams.ContainsKey(newCode)
+            || existing.Elements is not [CodeBlock block])
+        {
+            return false;
+        }
+
+        block.Code = newCode.Code;
+        drawnBlocks[^1] = new(next, existing.Elements);
+        return true;
+    }
+
+    private static List<IReadOnlyList<MarkdownNode>> GroupBlocks(IReadOnlyList<MarkdownNode> children)
+    {
+        List<IReadOnlyList<MarkdownNode>> groups = [];
+        List<MarkdownNode> loose = [];
+
+        foreach (var node in children)
+        {
+            if (node is CodeNode || (node is ElementNode element && blocks.Contains(element.Name)))
+            {
+                FlushLoose();
+                groups.Add([node]);
+            }
+            else
+            {
+                loose.Add(node);
+            }
+        }
+
+        FlushLoose();
+        return groups;
+
+        void FlushLoose()
+        {
+            if (loose.Count == 0)
+            {
+                return;
+            }
+
+            if (loose.Any(node => node is not TextNode { Text: var text } || !string.IsNullOrWhiteSpace(text)))
+            {
+                groups.Add([.. loose]);
+            }
+
+            loose.Clear();
+        }
+    }
+
+    private IEnumerable<FrameworkElement> RenderGroup(IReadOnlyList<MarkdownNode> group, string ink) =>
+        group is [var single] && (single is CodeNode || (single is ElementNode element && blocks.Contains(element.Name)))
+            ? Block(single, ink)
+            : Prose(group, ink);
+
+    private static bool SameBlockGroup(IReadOnlyList<MarkdownNode> a, IReadOnlyList<MarkdownNode> b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < a.Count; index++)
+        {
+            if (!SameNode(a[index], b[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameNode(MarkdownNode a, MarkdownNode b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        return (a, b) switch
+        {
+            (ElementNode left, ElementNode right) =>
+                left.Name == right.Name
+                && left.Start == right.Start
+                && SameBlockGroup(left.Children, right.Children),
+            (LinkNode left, LinkNode right) =>
+                left.Address == right.Address
+                && SameBlockGroup(left.Children, right.Children),
+            _ => a == b,
+        };
     }
 
     #endregion
@@ -598,7 +851,7 @@ public sealed class MarkdownView : StackPanel
             load.Click += (_, _) =>
             {
                 loadedImages.Add(image.Source);
-                Draw();
+                RedrawAll();
             };
             return load;
         }
@@ -628,6 +881,8 @@ public sealed class MarkdownView : StackPanel
             : $"Load image from {image.Source.Host}: {image.Alt}";
 
     private sealed record InlineStyle(bool Strong, bool Emphasis, bool Struck, bool Machine);
+
+    private sealed record DrawnBlock(IReadOnlyList<MarkdownNode> Nodes, List<FrameworkElement> Elements);
 
     #endregion
 }

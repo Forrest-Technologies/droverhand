@@ -60,9 +60,9 @@ jobs:
       - name: Upgrade a signed-in base installation to the candidate
         if: github.event_name == 'pull_request'
         run: |
-          # The base is what is installed already, so its packages are not audited here: an
-          # advisory published after it merged would otherwise block the very change that fixes it.
-          # The candidate is audited by the restore and "Vulnerable packages" steps above.
+          # The base is the code already on the target branch, published only as a starting point to upgrade from.
+          # An advisory published after it merged must not block the pull request that fixes it, so the base skips the
+          # NuGet audit. The candidate is still audited by the restore and vulnerable-package steps above.
           (cd .upgrade-base && dotnet publish src/Drover.Server -c Release -p:NuGetAudit=false -o "$RUNNER_TEMP/base-server")
           dotnet publish src/Drover.Server --no-build -c Release -o "$RUNNER_TEMP/candidate-server"
           export Database__Host=127.0.0.1 Database__Port=15432 Database__Database=upgrade

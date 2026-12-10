@@ -103,5 +103,36 @@ public sealed class MarkdownTextTests
         MarkdownText.Blocks(MarkdownDocument.Parse("  \n\n")).Should().BeEmpty();
     }
 
+    [Fact]
+    public void Stable_prefix_splits_after_completed_blocks_and_never_inside_an_open_fence()
+    {
+        var openFence = "Intro\n\n```csharp\nvar x = 1;\n\nvar y = 2;";
+        var closedFence = $"{openFence}\n```\n\nClosing paragraph";
+
+        var openSplit = MarkdownDocument.StablePrefixEnd(openFence);
+        openFence[openSplit..].Should().StartWith("```csharp");
+
+        var closedSplit = MarkdownDocument.StablePrefixEnd(closedFence);
+        closedFence[closedSplit..].Should().Be("Closing paragraph");
+
+        var splitBlocks = MarkdownText.Blocks(
+        [
+            .. MarkdownDocument.Parse(closedFence[..closedSplit]),
+            .. MarkdownDocument.Parse(closedFence[closedSplit..]),
+        ]);
+        var fullBlocks = MarkdownText.Blocks(MarkdownDocument.Parse(closedFence));
+        splitBlocks.Select(block => block.Text).Should().Equal(fullBlocks.Select(block => block.Text));
+    }
+
+    [Fact]
+    public void Stable_prefix_keeps_list_and_reference_continuations_in_the_tail()
+    {
+        var listText = "First item\n\n- bullet one\n\n- bullet two";
+        var referenceText = "See [site].\n\n[site]: https://example.test";
+
+        MarkdownDocument.StablePrefixEnd(listText).Should().Be(0);
+        MarkdownDocument.StablePrefixEnd(referenceText).Should().Be(0);
+    }
+
     #endregion
 }
