@@ -244,11 +244,13 @@ public sealed partial class BotEditorPage : Screen
         handleRow.Children.Add(handleWords);
         handleRow.Children.Add(changeHandle);
         handleRow.Children.Add(paused);
+
+        // In the order of the alphabet, so one is found by its name. Removing the bot stays last.
         menu.Items.Add(MenuEntry(BotEditorViewModel.DuplicateLabel, () => _ = Model.Duplicate()));
-        menu.Items.Add(MenuEntry(BotEditorViewModel.SaveAsFileLabel, () => _ = Model.SaveAsFile(PlatformFiles.SaveText)));
         menu.Items.Add(MenuEntry("Initiative", Model.OpenInitiative));
-        menu.Items.Add(MenuEntry(BotEditorViewModel.SelectParentLabel, Model.AskToChooseParent));
         menu.Items.Add(pauseOrResume);
+        menu.Items.Add(MenuEntry(BotEditorViewModel.SaveAsFileLabel, () => _ = Model.SaveAsFile(PlatformFiles.SaveText)));
+        menu.Items.Add(MenuEntry(BotEditorViewModel.SelectParentLabel, Model.AskToChooseParent));
         menu.Items.Add(MenuEntry(BotEditorViewModel.RemoveLabel, Model.AskToRemove));
         pauseOrResume.Selected += (_, _) => _ = Model.IsPaused ? Model.Resume() : Model.Pause();
 

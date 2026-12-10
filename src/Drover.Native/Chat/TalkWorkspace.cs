@@ -395,8 +395,8 @@ internal sealed class TalkWorkspace : Grid
         sideActions.Trigger.Fill = sideActions.Trigger.Line = null;
         sideActions.Trigger.Padding = Tokens.Space("DvSpace1", "DvSpace1");
         sideActions.Trigger.MinWidth = Targets.Minimum;
-        sideActions.Items.Add(SaveItem(ConversationSaver.MarkdownLabel, ExportFormats.Markdown, side: true));
         sideActions.Items.Add(SaveItem(ConversationSaver.JsonLabel, ExportFormats.Json, side: true));
+        sideActions.Items.Add(SaveItem(ConversationSaver.MarkdownLabel, ExportFormats.Markdown, side: true));
         deleteSideChatItem.Selected += (_, _) => model.AskToDeleteOpenSideChat();
         sideScreenItem.Selected += (_, _) =>
         {
@@ -553,7 +553,8 @@ internal sealed class TalkWorkspace : Grid
         var callUsesSideChat = call.InCall && call.ThreadId == model.SidePane?.ThreadId;
         if (model.OffersScreen && !sideActions.Items.Contains(sideScreenItem))
         {
-            sideActions.Items.Insert(0, sideScreenItem);
+            // In the order of the alphabet, the screen comes after the two saves and before deleting, which stays last.
+            sideActions.Items.Insert(sideActions.Items.Count - (sideActions.Items.Contains(deleteSideChatItem) ? 1 : 0), sideScreenItem);
         }
         else if (!model.OffersScreen)
         {
@@ -735,12 +736,15 @@ internal sealed class TalkWorkspace : Grid
         (menuBot, menuItems) = (shown.Id, items);
         menuWays.Clear();
         menuWays.AddRange(wanted.Select(way => (way.IsOpen, Item(way.Mark, way.Label, way.Address))));
-        menu.Items =
+
+        // The ways and the saves are one list in the order of the alphabet, so one is found by its name.
+        (string Label, MenuItem Item)[] listed =
         [
-            .. menuWays.Select(way => way.Item),
-            SaveItem(ConversationSaver.MarkdownLabel, ExportFormats.Markdown),
-            SaveItem(ConversationSaver.JsonLabel, ExportFormats.Json),
+            .. wanted.Zip(menuWays, (way, made) => (way.Label, made.Item)),
+            (ConversationSaver.MarkdownLabel, SaveItem(ConversationSaver.MarkdownLabel, ExportFormats.Markdown)),
+            (ConversationSaver.JsonLabel, SaveItem(ConversationSaver.JsonLabel, ExportFormats.Json)),
         ];
+        menu.Items = [.. listed.OrderBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase).Select(item => item.Item)];
         menu.Bot = shown;
         MarkOpenWay();
     }
