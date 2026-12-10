@@ -246,8 +246,9 @@ public sealed class ApprovalService(
                 new ToolDecided(call.Id, answering.UserId));
             appended = await events.Append(root.Id, found.Thread!, [decided], cancellationToken);
 
-            // One answer to a person's computer covers every held call of the same computer in this run tree.
-            if (LocalTools.IsLocalTool(call.ToolName))
+            // One answer to a person's computer covers every held call of the same computer in this run tree, for
+            // its folders or for its screen, whichever was asked.
+            if (LocalApprovals.ScopeOf(call.ToolName) is not null)
             {
                 appended = [.. appended, .. await AnswerTogether(root, call, approved, answering.UserId, now, cancellationToken)];
             }

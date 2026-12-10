@@ -218,7 +218,7 @@ public sealed class ConnectorService(
 
     /// <summary>
     /// Stores the folders, agents, version, per-computer switches, and screen reported by the connector itself. A
-    /// state with no screen clears the one stored. Writes
+    /// state with no screen clears the one stored, and with it every approval of that screen. Writes
     /// <c>last_seen_at</c> at most once per <see cref="LastSeenWriteInterval"/>. Runs inside the connector's tenant scope.
     /// </summary>
     public async Task<UpdateConnectorStateResult> UpdateState(
@@ -237,6 +237,13 @@ public sealed class ConnectorService(
         if (connector is null || connector.PairedAt is null || connector.CredentialStamp != credentialStamp)
         {
             return UpdateConnectorStateResult.Unauthorized();
+        }
+
+        // A computer that stops offering its screen takes back every approval of it, so turning it on again asks
+        // again in each conversation. Its folder approvals stay.
+        if (connector.Screen is not null && screen is null)
+        {
+            await connectors.RemoveScreenApprovals(connector.Id, cancellationToken);
         }
 
         connector.Folders = folders;

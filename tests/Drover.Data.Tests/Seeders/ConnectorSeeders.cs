@@ -96,6 +96,7 @@ public sealed class ConnectorThreadApprovalSeeder : PlainSeeder<ConnectorThreadA
         ["connector_id"] = seed.Parent("connectors"),
         ["thread_id"] = Guid.CreateVersion7(),
         ["bot_id"] = Guid.CreateVersion7(),
+        ["scope"] = "screen",
         ["approved_by"] = seed.Placement.User,
         ["approved_shared"] = false,
     };

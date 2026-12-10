@@ -2,8 +2,9 @@ namespace Drover.Engine.Connectors;
 
 /// <summary>
 /// What the six screen tools do on the server: check, when the call runs, every rule the run was offered them under,
-/// find the computer the call means among those of the run's own person, and hand the job to
-/// <see cref="ConnectorBroker"/>. No tenant scope is open while a job waits. A picture goes from the job's outcome to
+/// find the computer the call means among those of the run's own person, decide whether the call waits for that
+/// person's approval of the screen in this conversation, and hand the job to <see cref="ConnectorBroker"/>. The
+/// approval is its own: one for the computer's folders never covers its screen, nor the reverse. No tenant scope is open while a job waits. A picture goes from the job's outcome to
 /// the bot's next model call, or to the model set to read the screen for the bot, and nowhere else. The computer
 /// checks the window, the point, the keys and the text again, and refuses apps of its own.
 /// </summary>
@@ -30,6 +31,9 @@ public sealed class LocalScreens(
 
     public const string NoPictureSentence = "The picture did not arrive. Try again.";
 
+    public const string SharedConsentSentence =
+        "Everyone in this conversation sees what it does and what it tells them about your screen.";
+
     private const int DefaultScrollClicks = 3;
 
     #endregion
@@ -44,6 +48,59 @@ public sealed class LocalScreens(
         reach.Kind is LocalRootKind.Attended
             ? [.. reach.Usable.Where(computer => computer.Connected && computer.Connector.Screen is not null)]
             : [];
+
+    /// <summary>What the card says approving lets the bots do.</summary>
+    public static string ConsentSentence(string botName, string computerName) =>
+        $"{botName} and the bots it hands work to want to use the screen of {computerName} for this conversation. They can see the apps on it and use them. Each app asks you once.";
+
+    /// <summary>
+    /// True when the call waits for its person: no approval of this computer's screen for the root bot in the root
+    /// conversation, or one given while the conversation was private that is now shared. A call no computer can
+    /// take waits too, and is then refused with no card.
+    /// </summary>
+    public async Task<bool> RequiresApproval(BuiltinToolCall call, CancellationToken cancellationToken)
+    {
+        var found = await Find(call, cancellationToken);
+        return found.Computer is not { } computer || !await Approved(call, computer, found.Reach!, cancellationToken);
+    }
+
+    /// <summary>
+    /// Why a held call is refused with no card: a rule it was offered under no longer holds, or it names no computer
+    /// that offers its screen.
+    /// </summary>
+    public async Task<string?> RefuseBeforeAsking(BuiltinToolCall call, CancellationToken cancellationToken) =>
+        (await Find(call, cancellationToken)).Refusal;
+
+    /// <summary>
+    /// Binds the computer the person approves into the call's arguments, so the answer approves that computer's
+    /// screen and no other, and says what the approval lets the bots do. The sentence names the computer, so the
+    /// card is given nothing else to show.
+    /// </summary>
+    public async Task<ToolApprovalPreparation> PrepareApproval(BuiltinToolCall call, CancellationToken cancellationToken)
+    {
+        var found = await Find(call, cancellationToken);
+
+        if (found.Computer is not { } computer || found.Reach is not { } reach)
+        {
+            throw new BuiltinToolException(found.Refusal!);
+        }
+
+        var botName = await call.Tenant.Transact(
+            async services => (await services.GetRequiredService<BotRepository>().FindBot(reach.RootBotId, cancellationToken))?.Name ?? "This bot",
+            cancellationToken);
+        var arguments = JsonNode.Parse(call.Arguments.GetRawText()) as JsonObject ?? [];
+        arguments["computer"] = computer.Name;
+        var consent = ConsentSentence(botName, computer.Name);
+
+        if (reach.Shared)
+        {
+            consent = $"{consent} {SharedConsentSentence}";
+        }
+
+        return new ToolApprovalPreparation(
+            JsonSerializer.SerializeToElement(arguments),
+            [new ToolApprovalDetail(ToolApprovalRequested.ConsentDetail, consent)]);
+    }
 
     public async Task<JsonElement> Windows(BuiltinToolCall call, CancellationToken cancellationToken)
     {
@@ -198,18 +255,35 @@ public sealed class LocalScreens(
     /// <summary>
     /// The computer the call runs on, with every rule read again when it runs: the server may have turned the screen
     /// off, the computer may have stopped offering it, or the bot may have lost its reader, since the call was
-    /// offered. Read as the run's person, so row-level security leaves out every other member's computer.
+    /// offered. Read as the run's person, so row-level security leaves out every other member's computer. The
+    /// computer picked now must be one whose screen its person allowed in this conversation.
     /// </summary>
     private async Task<(Connector Computer, LocalReach Reach)> Choose(BuiltinToolCall call, CancellationToken cancellationToken)
     {
+        var found = await Find(call, cancellationToken);
+
+        if (found.Computer is not { } computer || found.Reach is not { } reach)
+        {
+            throw new BuiltinToolException(found.Refusal!);
+        }
+
+        return await Approved(call, computer, reach, cancellationToken)
+            ? (computer, reach)
+            : throw new BuiltinToolException(
+                $"The screen of {computer.Name} was not allowed in this conversation. Name the computer its person allowed, or ask again.");
+    }
+
+    /// <summary>The computer a call means and the run's reach, or the sentence that says why it may use none.</summary>
+    private async Task<(Connector? Computer, LocalReach? Reach, string? Refusal)> Find(BuiltinToolCall call, CancellationToken cancellationToken)
+    {
         if (!deployment.Value.Rules.AllowLocalConnectors)
         {
-            throw new BuiltinToolException(ConnectorService.TurnedOff);
+            return (null, null, ConnectorService.TurnedOff);
         }
 
         if (!deployment.Value.Rules.AllowLocalScreen)
         {
-            throw new BuiltinToolException(TurnedOff);
+            return (null, null, TurnedOff);
         }
 
         var (reach, hasReader) = await call.Tenant.Transact(
@@ -223,38 +297,54 @@ public sealed class LocalScreens(
 
         if (reach.Kind is not LocalRootKind.Attended)
         {
-            throw new BuiltinToolException(AttendedOnlySentence);
+            return (null, reach, AttendedOnlySentence);
         }
 
         if (!call.ModelSeesImages && !hasReader)
         {
-            throw new BuiltinToolException(CannotSeeSentence);
+            return (null, reach, CannotSeeSentence);
         }
 
-        return (Pick(reach, ComputerName(call.Arguments)).Connector, reach);
+        var (computer, refusal) = Pick(reach, ComputerName(call.Arguments));
+        return (computer?.Connector, reach, refusal);
     }
 
-    /// <summary>The computer a call means: the one it names, or the only one that offers its screen.</summary>
-    private static LocalComputer Pick(LocalReach reach, string? name)
+    /// <summary>
+    /// True when the run's person allowed this computer's screen for the root bot in the root conversation, and, in
+    /// a shared conversation, allowed it while it was shared. An approval of the computer's folders is never read.
+    /// </summary>
+    private static async Task<bool> Approved(BuiltinToolCall call, Connector computer, LocalReach reach, CancellationToken cancellationToken)
+    {
+        var approval = await call.Tenant.Transact(
+            services => services.GetRequiredService<ConnectorRepository>()
+                .FindApproval(computer.Id, reach.RootThreadId, reach.RootBotId, ConnectorApprovalScope.Screen, cancellationToken),
+            cancellationToken);
+        return approval is not null && (!reach.Shared || approval.ApprovedShared);
+    }
+
+    /// <summary>The computer a call means: the one it names, or the only one that offers its screen. Else why none.</summary>
+    private static (LocalComputer? Computer, string? Refusal) Pick(LocalReach reach, string? name)
     {
         var offered = Offered(reach);
 
         if (offered.Count == 0)
         {
-            throw new BuiltinToolException(reach.Usable.Count == 0 ? reach.WhyNone() : NoScreenSentence);
+            return (null, reach.Usable.Count == 0 ? reach.WhyNone() : NoScreenSentence);
         }
 
         var names = string.Join(", ", offered.Select(computer => computer.Connector.Name));
 
         if (!string.IsNullOrWhiteSpace(name))
         {
-            return offered.FirstOrDefault(computer => string.Equals(computer.Connector.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
-                ?? throw new BuiltinToolException($"No computer named {name.Trim()} offers its screen here. Use one of: {names}.");
+            var named = offered.FirstOrDefault(computer => string.Equals(computer.Connector.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+            return named is null
+                ? (null, $"No computer named {name.Trim()} offers its screen here. Use one of: {names}.")
+                : (named, null);
         }
 
         return offered.Count == 1
-            ? offered[0]
-            : throw new BuiltinToolException($"More than one computer offers its screen here. Name one in computer: {names}.");
+            ? (offered[0], null)
+            : (null, $"More than one computer offers its screen here. Name one in computer: {names}.");
     }
 
     private static string RunOf(LocalReach reach) => reach.RootRunId.ToString("N");

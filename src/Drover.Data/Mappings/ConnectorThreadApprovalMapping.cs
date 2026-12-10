@@ -12,7 +12,8 @@ public sealed class ConnectorThreadApprovalMapping : IEntityTypeConfiguration<Co
                 "ck_connector_thread_approvals_one_person",
                 "audience_user_id <> sys.everyone()"));
 
-        builder.HasKey(approval => new { approval.SpaceId, approval.ConnectorId, approval.ThreadId, approval.BotId });
+        builder.HasKey(approval => new { approval.SpaceId, approval.ConnectorId, approval.ThreadId, approval.BotId, approval.Scope });
+        builder.HasEnumColumn(approval => approval.Scope).HasDefaultValue(ConnectorApprovalScope.Folder);
         builder.Property(approval => approval.ApprovedAt).HasDefaultValueSql("now()");
         builder.Property(approval => approval.ApprovedShared).HasDefaultValue(false);
 

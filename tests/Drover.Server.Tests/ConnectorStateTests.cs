@@ -180,6 +180,46 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
     }
 
     [Fact]
+    public async Task Turning_the_screen_off_deletes_its_screen_approvals_and_keeps_its_folder_approvals()
+    {
+        var owner = await SeedPerson("screen-off-owner");
+        var client = await SignIn(owner.Email, owner.Password);
+        var laptop = await PairConnector(client, owner.SpaceId, name: "Laptop");
+        var desktop = await PairConnector(client, owner.SpaceId, name: "Desktop");
+
+        foreach (var paired in new[] { laptop, desktop })
+        {
+            using var offered = await SendState(paired.AccessToken, StateWith(new(2560, 1440, "macos")));
+            offered.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        await SeedApprovals(owner.SpaceId, owner.UserId, laptop.ConnectorId);
+        await SeedApprovals(owner.SpaceId, owner.UserId, desktop.ConnectorId);
+
+        using (var resized = await SendState(laptop.AccessToken, StateWith(new(1920, 1080, "macos"))))
+        {
+            resized.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await ReadApprovalScopes(laptop.ConnectorId)).Should().Equal(["folder", "screen"], "a screen that is still offered keeps its approvals");
+
+        using (var turnedOff = await SendState(laptop.AccessToken, StateWith(null)))
+        {
+            turnedOff.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await ReadApprovalScopes(laptop.ConnectorId)).Should().Equal(["folder"], "the folders stay");
+        (await ReadApprovalScopes(desktop.ConnectorId)).Should().Equal(["folder", "screen"], "another computer's screen is still on");
+
+        using (var turnedOn = await SendState(laptop.AccessToken, StateWith(new(1920, 1080, "macos"))))
+        {
+            turnedOn.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await ReadApprovalScopes(laptop.ConnectorId)).Should().Equal(["folder"], "turning the screen on again asks again");
+    }
+
+    [Fact]
     public async Task No_spaces_route_changes_the_two_settings()
     {
         var owner = await SeedPerson("settings-owner");
@@ -277,6 +317,52 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
         }
 
         return await http.SendAsync(request, Token);
+    }
+
+    /// <summary>One conversation's approval of the computer's folders and of its screen, as its person's two answers leave them.</summary>
+    private async Task SeedApprovals(Guid spaceId, Guid userId, Guid connectorId)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var provider = scope.ServiceProvider;
+        provider.GetRequiredService<TenantContext>().Set(spaceId, userId);
+        await using var work = await provider.GetRequiredService<TenantScope>().Begin(Token);
+        var connectors = provider.GetRequiredService<ConnectorRepository>();
+        var threadId = Guid.CreateVersion7();
+        var botId = Guid.CreateVersion7();
+
+        foreach (var approvalScope in Enum.GetValues<ConnectorApprovalScope>())
+        {
+            connectors.AddApproval(new ConnectorThreadApproval
+            {
+                AudienceUserId = userId,
+                ConnectorId = connectorId,
+                ThreadId = threadId,
+                BotId = botId,
+                Scope = approvalScope,
+                ApprovedBy = userId,
+            });
+        }
+
+        await work.Commit(Token);
+    }
+
+    private async Task<List<string>> ReadApprovalScopes(Guid connectorId)
+    {
+        await using var connection = new NpgsqlConnection(AdminConnectionString);
+        await connection.OpenAsync(Token);
+        await using var command = new NpgsqlCommand(
+            "SELECT scope FROM connector_thread_approvals WHERE connector_id = @id ORDER BY scope",
+            connection);
+        command.Parameters.AddWithValue("id", connectorId);
+        await using var reader = await command.ExecuteReaderAsync(Token);
+        List<string> scopes = [];
+
+        while (await reader.ReadAsync(Token))
+        {
+            scopes.Add(reader.GetString(0));
+        }
+
+        return scopes;
     }
 
     private static ConnectorStateRequest StateWith(ConnectorScreenItem? screen) =>

@@ -142,6 +142,104 @@ public sealed class ConnectorIsolationTests(PostgresFixture postgres)
 
     #endregion
 
+    #region Approval Scope
+
+    [Fact]
+    public async Task A_conversation_holds_one_approval_of_each_scope_and_neither_stands_for_the_other()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var provider = postgres.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var both = await SeedFullGraph(provider, world.SpaceA, world.UserA1);
+        var screenOnly = await SeedConnector(provider, world.SpaceA, world.UserA1);
+        var screenBot = Guid.CreateVersion7();
+
+        await using (var asA1 = await TenantSession.Open(provider, world.SpaceA, world.UserA1))
+        {
+            var connectors = new ConnectorRepository(asA1.Db);
+            connectors.AddApproval(Approval(world.UserA1, both.ConnectorId, both.ThreadId, both.BotId, ConnectorApprovalScope.Screen));
+            connectors.AddApproval(Approval(world.UserA1, screenOnly, Guid.CreateVersion7(), screenBot, ConnectorApprovalScope.Screen));
+            await asA1.Commit();
+        }
+
+        await using (var asA1 = await TenantSession.Open(provider, world.SpaceA, world.UserA1))
+        {
+            var connectors = new ConnectorRepository(asA1.Db);
+            var folder = await connectors.FindApproval(both.ConnectorId, both.ThreadId, both.BotId, ConnectorApprovalScope.Folder, token);
+            var screen = await connectors.FindApproval(both.ConnectorId, both.ThreadId, both.BotId, ConnectorApprovalScope.Screen, token);
+
+            folder!.Scope.Should().Be(ConnectorApprovalScope.Folder, "a row written with no scope is a folder approval");
+            screen!.Scope.Should().Be(ConnectorApprovalScope.Screen);
+            (await connectors.HasFolderApprovalForBot(both.ConnectorId, both.BotId, token)).Should().BeTrue();
+            (await connectors.HasFolderApprovalForBot(screenOnly, screenBot, token))
+                .Should().BeFalse("an approval of the screen never lets a routine into the folders");
+        }
+
+        await using var admin = new NpgsqlConnection(postgres.AdminConnectionString);
+        await admin.OpenAsync(token);
+        const string Insert =
+            """
+            INSERT INTO connector_thread_approvals (space_id, audience_user_id, connector_id, thread_id, bot_id, scope, approved_by)
+            VALUES (@space, @user, @connector, @thread, @bot, @scope, @user)
+            """;
+        await AssertCheckViolation(
+            admin,
+            "ck_connector_thread_approvals_scope",
+            Insert,
+            ("space", world.SpaceA),
+            ("user", world.UserA1),
+            ("connector", both.ConnectorId),
+            ("thread", both.ThreadId),
+            ("bot", both.BotId),
+            ("scope", "everything"));
+
+        await using var second = new NpgsqlCommand(Insert, admin);
+        second.Parameters.AddWithValue("space", world.SpaceA);
+        second.Parameters.AddWithValue("user", world.UserA1);
+        second.Parameters.AddWithValue("connector", both.ConnectorId);
+        second.Parameters.AddWithValue("thread", both.ThreadId);
+        second.Parameters.AddWithValue("bot", both.BotId);
+        second.Parameters.AddWithValue("scope", "screen");
+        var twice = await FluentActions.Awaiting(() => second.ExecuteNonQueryAsync(token)).Should().ThrowAsync<PostgresException>();
+        twice.Which.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);
+        twice.Which.ConstraintName.Should().Be("pk_connector_thread_approvals");
+    }
+
+    [Fact]
+    public async Task Removing_a_computers_screen_approvals_leaves_its_folder_approvals_and_every_other_persons()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var provider = postgres.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var mine = await SeedFullGraph(provider, world.SpaceA, world.UserA1);
+        var theirs = await SeedFullGraph(provider, world.SpaceA, world.UserA2);
+        var elsewhere = await SeedFullGraph(provider, world.SpaceB, world.UserB1);
+
+        foreach (var (graph, userId) in new[] { (mine, world.UserA1), (theirs, world.UserA2), (elsewhere, world.UserB1) })
+        {
+            await using var owner = await TenantSession.Open(provider, graph.SpaceId, userId);
+            new ConnectorRepository(owner.Db)
+                .AddApproval(Approval(userId, graph.ConnectorId, graph.ThreadId, graph.BotId, ConnectorApprovalScope.Screen));
+            await owner.Commit();
+        }
+
+        await using (var asA1 = await TenantSession.Open(provider, world.SpaceA, world.UserA1))
+        {
+            var connectors = new ConnectorRepository(asA1.Db);
+
+            (await connectors.RemoveScreenApprovals(theirs.ConnectorId, token)).Should().Be(0, "another member's computer is not this person's to change");
+            (await connectors.RemoveScreenApprovals(elsewhere.ConnectorId, token)).Should().Be(0, "another space's computer is never reached");
+            (await connectors.RemoveScreenApprovals(mine.ConnectorId, token)).Should().Be(1);
+            await asA1.Commit();
+        }
+
+        (await AdminCountAll(mine)).Should().Be((1L, 1L, 1L), "the folder approval stays");
+        (await AdminCountAll(theirs)).Should().Be((1L, 1L, 2L));
+        (await AdminCountAll(elsewhere)).Should().Be((1L, 1L, 2L));
+    }
+
+    #endregion
+
     #region Cascades
 
     [Fact]
@@ -239,6 +337,32 @@ public sealed class ConnectorIsolationTests(PostgresFixture postgres)
 
         return new ConnectorGraph(spaceId, connector.Id, job.Id, approval.ThreadId, approval.BotId);
     }
+
+    private static async Task<Guid> SeedConnector(IServiceProvider provider, Guid spaceId, Guid userId)
+    {
+        await using var session = await TenantSession.Open(provider, spaceId, userId);
+        var connector = new Connector
+        {
+            AudienceUserId = userId,
+            Name = $"Laptop {Guid.CreateVersion7():N}",
+            Platform = "linux",
+            PairedAt = DateTimeOffset.UtcNow,
+        };
+        new ConnectorRepository(session.Db).Add(connector);
+        await session.Commit();
+        return connector.Id;
+    }
+
+    private static ConnectorThreadApproval Approval(Guid userId, Guid connectorId, Guid threadId, Guid botId, ConnectorApprovalScope scope) =>
+        new()
+        {
+            AudienceUserId = userId,
+            ConnectorId = connectorId,
+            ThreadId = threadId,
+            BotId = botId,
+            Scope = scope,
+            ApprovedBy = userId,
+        };
 
     private static async Task<(long Connectors, long Jobs, long Approvals)> CountAll(
         TenantSession session,

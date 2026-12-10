@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210131042_ConnectorScreenJobKinds";
+    public override string LastMigrationId => "20261210134446_ConnectorApprovalScope";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1205,6 +1205,12 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid")
                     .HasColumnName("bot_id");
 
+                b.Property<string>("Scope")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasDefaultValue("folder")
+                    .HasColumnName("scope");
+
                 b.Property<DateTimeOffset>("ApprovedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("timestamp with time zone")
@@ -1225,7 +1231,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid")
                     .HasColumnName("audience_user_id");
 
-                b.HasKey("SpaceId", "ConnectorId", "ThreadId", "BotId")
+                b.HasKey("SpaceId", "ConnectorId", "ThreadId", "BotId", "Scope")
                     .HasName("pk_connector_thread_approvals");
 
                 b.HasIndex("ApprovedBy")
@@ -1240,6 +1246,8 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("connector_thread_approvals", t =>
                     {
                         t.HasCheckConstraint("ck_connector_thread_approvals_one_person", "audience_user_id <> sys.everyone()");
+
+                        t.HasCheckConstraint("ck_connector_thread_approvals_scope", "scope IN ('folder', 'screen')");
                     });
             });
 

@@ -58,6 +58,17 @@ public static partial class ToolCards
         ("phone.status", new("Checking a phone call", "Checked a phone call", "check a phone call")),
         ("phone.transcript", new("Reading a call transcript", "Read a call transcript", "read a call transcript")));
 
+    // The tools of a person's own screen. One card asks for them all, once in a conversation, so they ask in the same
+    // words; a call that runs goes by the title its definition gives, like any tool with no words here.
+    private static readonly string[] screenTools =
+        ["local.windows", "local.look", "local.click", "local.type", "local.key", "local.scroll"];
+
+    #endregion
+
+    #region Constants
+
+    private const string ScreenAsk = "use your screen";
+
     #endregion
 
     #region Public Methods
@@ -275,7 +286,7 @@ public static partial class ToolCards
         }
 
         var name = string.IsNullOrWhiteSpace(call.Title) ? call.ToolName : call.Title.Trim();
-        return new(name, name, $"use {name}");
+        return new(name, name, screenTools.Contains(Canonical(call.ToolName)) ? ScreenAsk : $"use {name}");
     }
 
     private static string Capitalized(string words) =>
@@ -283,7 +294,7 @@ public static partial class ToolCards
 
     // A model sees a tool's name with its dots as underscores, and a stored call part keeps that spelling.
     private static string Canonical(string toolName) =>
-        builtIn.Keys.FirstOrDefault(name => name.Replace('.', '_') == toolName) ?? toolName;
+        builtIn.Keys.Concat(screenTools).FirstOrDefault(name => name.Replace('.', '_') == toolName) ?? toolName;
 
     private static Dictionary<string, ToolWords> Known(params (string Name, ToolWords Words)[] tools)
     {
@@ -425,6 +436,10 @@ public static partial class ToolCards
             "local.run" or "local.read_file" or "local.write_file" or "local.list_files" or "local.agent" =>
             [
                 ("Computer", Detail(ToolApprovalRequested.ComputerDetail)),
+                ("What this allows", Detail(ToolApprovalRequested.ConsentDetail)),
+            ],
+            "local.windows" or "local.look" or "local.click" or "local.type" or "local.key" or "local.scroll" =>
+            [
                 ("What this allows", Detail(ToolApprovalRequested.ConsentDetail)),
             ],
             _ => [],
