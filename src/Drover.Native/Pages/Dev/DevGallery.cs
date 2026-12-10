@@ -7,8 +7,10 @@ namespace Drover.Native.Pages;
 /// place of the first screen. <c>DROVER_DEV_THEME</c> names the theme to show them in. The word <c>pane</c> shows one
 /// sample conversation over its composer and status line instead, as wide as <c>DROVER_DEV_WIDTH</c> says, light or
 /// black when <c>DROVER_DEV_MODE</c> says so, and thinking or with a turn of two messages when
-/// <c>DROVER_DEV_STATE</c> says <c>thinking</c> or <c>turn</c>, or at work on a tool when it says <c>working</c>, in the
-/// liveness style <c>DROVER_DEV_LIVENESS</c> names. The word <c>splash</c> shows the real splash alone, light when that says so.
+/// <c>DROVER_DEV_STATE</c> says <c>thinking</c> or <c>turn</c>, at work on a tool when it says <c>working</c>, or after
+/// a turn's work when it says <c>work</c>, in the liveness style <c>DROVER_DEV_LIVENESS</c> names.
+/// <c>DROVER_DEV_OPEN</c> presses the pane's first buttons whose names hold its words, one for each word between
+/// commas, a moment apart, as a person opening a turn's work and then a step of it would. The word <c>splash</c> shows the real splash alone, light when that says so.
 /// The word <c>git</c> shows the git screen against samples (<see cref="GitSamples"/>).
 /// Not in a product build.
 /// </summary>
@@ -101,6 +103,7 @@ internal static class DevGallery
             "thinking" => ChatSamples.Thinking(),
             "working" => ChatSamples.Working(),
             "turn" => ChatSamples.Turn(),
+            "work" => ChatSamples.Work(),
             _ => ChatSamples.Finished(),
         };
         var composer = ChatSamples.ComposerAndStatus(
@@ -108,8 +111,43 @@ internal static class DevGallery
         Grid.SetRow(composer, 1);
         pane.Children.Add(new MessageList { Model = list });
         pane.Children.Add(composer);
+        if (Environment.GetEnvironmentVariable("DROVER_DEV_OPEN") is { Length: > 0 } open)
+        {
+            pane.Loaded += async (_, _) => await Press(pane, open.Split(',', StringSplitOptions.TrimEntries));
+        }
+
         pane.WhenShownOrRethemed(() => pane.Background = Tokens.Brush(pane, "DvBg0"));
         return pane;
+    }
+
+    private static async Task Press(DependencyObject root, IReadOnlyList<string> names)
+    {
+        foreach (var name in names)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            var button = Buttons(root).FirstOrDefault(found => AutomationProperties.GetName(found).Contains(name, StringComparison.OrdinalIgnoreCase));
+            if (button is not null && FrameworkElementAutomationPeer.CreatePeerForElement(button) is IInvokeProvider peer)
+            {
+                peer.Invoke();
+            }
+        }
+    }
+
+    private static IEnumerable<ButtonBase> Buttons(DependencyObject root)
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is ButtonBase button)
+            {
+                yield return button;
+            }
+
+            foreach (var inner in Buttons(child))
+            {
+                yield return inner;
+            }
+        }
     }
 
     private static string Title(GallerySection section) =>

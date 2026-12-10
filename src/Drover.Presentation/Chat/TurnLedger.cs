@@ -212,6 +212,51 @@ public static class TurnLedger
         tool.ExitCode is { } code ? $"Exit code {code.ToString(CultureInfo.InvariantCulture)}" : null;
 
     /// <summary>
+    /// What copying a step puts on the clipboard: reasoning as it was written; for a call its label, then its command
+    /// or what it was asked, what it printed, its exit code and its result, each whole and as written. A group is its
+    /// calls in order, a blank line between them.
+    /// </summary>
+    public static string CopyText(LedgerStep step) =>
+        step.Reasoning ?? string.Join($"{Environment.NewLine}{Environment.NewLine}", step.Calls.Select(CopyText));
+
+    /// <summary>What copying one call puts on the clipboard, as <see cref="CopyText(LedgerStep)"/> says.</summary>
+    public static string CopyText(ToolCard tool)
+    {
+        List<string> parts = [tool.Label];
+
+        if (tool.Tool is "sandbox.run" && ToolResults.Read(tool.Arguments) is { Form: ResultForm.Whole } read
+            && ToolResults.StringOf(read.Value, "command") is { Length: > 0 } command)
+        {
+            parts.Add(command);
+        }
+        else if (tool.Facts.Count > 0)
+        {
+            parts.AddRange(tool.Facts.Select(fact => $"{fact.Name}: {fact.Value}"));
+        }
+        else if (tool.Arguments is { Length: > 0 } and not "{}")
+        {
+            parts.Add(tool.Arguments);
+        }
+
+        if (OutputWords.CopyText(tool.Output) is { Length: > 0 } printed)
+        {
+            parts.Add(printed.TrimEnd('\r', '\n'));
+        }
+
+        if (ExitLine(tool) is { } exit)
+        {
+            parts.Add(exit);
+        }
+
+        if (tool.Result is { Length: > 0 } result)
+        {
+            parts.Add(result);
+        }
+
+        return string.Join(Environment.NewLine, parts);
+    }
+
+    /// <summary>
     /// The row's name for someone who cannot see it: the label, the summary, the state, and the time, as in "Ran a
     /// command, curl -s https://example.test, done, 1.2 seconds".
     /// </summary>
@@ -365,6 +410,12 @@ public static class TurnLedger
     public const string Reasoned = "Reasoned";
 
     public const string Thinking = "Thinking";
+
+    /// <summary>The copy icon's name on a step of work: one call, a group of them, or a card's call.</summary>
+    public const string CopyStep = "Copy step";
+
+    /// <summary>The copy icon's name on what a bot reasoned.</summary>
+    public const string CopyReasoning = "Copy reasoning";
 
     #endregion
 }

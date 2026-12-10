@@ -304,7 +304,8 @@ Every component of the retired web client has a control of the same name in `src
 | `Button` | `Kind`, and everything a platform button has: `Content`, `Command`, `Click`, `IsEnabled` (the web's `Disabled`) |
 | `CodeBlock` | `Code`, `CodeLanguage` (the web's `Language`; every element already has a `Language`) |
 | `Dialog` | `Open` (two-way), `Title`, `Body`, `Actions` |
-| `Disclosure` | `Title`, `Summary`, `SummaryLines`, `Status`, `Open` (two-way), `Body`, `Edge` (a color token, in place of the web's `Class`), `Running` |
+| `Disclosure` | `Title`, `Summary`, `SummaryLines`, `Status`, `Open` (two-way), `Body`, `Edge` (a color token, in place of the web's `Class`), `Running`, `Dense` (a section in a conversation: less room around its line, and a one-line summary stands on the title's line and stays there while the section is open), `CopyText` and `CopyLabel` (a copy icon in the top right corner, beside the control that opens the section). It opens and closes through `Fold` |
+| `Fold` (native only) | `Child`, `IsOpen`, `Show(open, eased)`, `Closed`. What opens under a line. It takes the height of what it holds times how far open it is and clips the rest, over `DvDur2` through `Motion.Ease`, so what is under it moves with it. What it holds is measured at full height throughout, so text arriving while it moves does not make it jump. Not eased with reduced motion, or before it is on the screen. `Disclosure`, `WorkLedger` and `LedgerRow` open through it, and what they hold leaves the tree when `Closed` is raised |
 | `DroverMark` | `Foreground` |
 | `EmptyState` | `Title`, `Cause`, `ActionLabel`, `ActionHref`, `ActionCommand` or the `Action` event |
 | `Field` | `Label`, `Value` (two-way), `Type`, `Placeholder`, `Hint`, `Error`, `Disabled`, `MaxLength` (the web's `maxlength`), `Autofill` (the web's `autocomplete`), the `Submitted` event |
@@ -340,7 +341,7 @@ Native only, because the web does these in CSS:
 | `LiveTrail` | The trail at the live edge: one tick per step of the run, a new tick laid once over 220 ms. At most `LiveWork.MostMarks` ticks |
 | `LiveLight` | Live states: thinking (breathes), writing (lit, still), work passing between bots (one pulse), with bloom |
 | `LiveStrip` (chat) | The live edge of a conversation: the trail, the ticker and the live edge mark the person chose (`LivenessStyle`), from `MessageListViewModel.Live` ([ADR 0030](../adr/0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)). One element to assistive technology, named with the state and the steps so far |
-| `Motion` | `Breathe`, `Arrive`, `Pulse`, `FadeIn`, `Type`, `Settle`, `Rest`, `Duration`. With reduced motion each leaves its element still |
+| `Motion` | `Breathe`, `Arrive`, `Pulse`, `FadeIn`, `Type`, `Settle`, `Rest`, `Duration`, `Ease` (a one-shot transition told how far along it is each frame, which `Fold` opens and closes by). With reduced motion each leaves its element still |
 
 ### Bot looks and live avatars
 

@@ -3,9 +3,10 @@ namespace Drover.Native.Chat;
 /// <summary>
 /// The work a bot did between two things it said, as one quiet list (<see cref="TurnLedger"/>) in one frame. Closed,
 /// it is one line: what was done in order, then the number of steps, the time they took and any that failed. Opened,
-/// it shows a single line row for each step, and a row opens to the call itself. While a call runs, the list opens by
-/// itself and closes when it ends, unless the person opened or closed it. A row opens only when the person opens it,
-/// or answers its call. Work of one step is that row alone, with no line above it. The arrow keys, Home, and End move
+/// it shows a single line row for each step, and a row opens to the call itself. The list never opens or closes by
+/// itself: it opens when the person opens it, or when they are taken to a call in it, and stays as they left it. A row
+/// opens only when the person opens it, or answers its call. Both ease open and closed through a <see cref="Fold"/>.
+/// Work of one step is that row alone, with no line above it. The arrow keys, Home, and End move
 /// between rows. While a step runs, the frame's edge lies still in the theme's own color; what moves is the trail at
 /// the live edge of the conversation.
 /// </summary>
@@ -17,7 +18,8 @@ public sealed class WorkLedger : Grid
 
     private readonly StackPanel column = new();
 
-    private readonly PlainButton toggle = new() { HoverFill = "DvBg2", RingInside = true, Radius = null };
+    // The frame's own corner, one line in: the fill under the pointer follows the frame and leaves its edge showing.
+    private readonly PlainButton toggle = new() { HoverFill = "DvBg2", RingInside = true, Radius = "DvRadiusCard", Margin = new(Tokens.Number("DvBorder")) };
 
     private readonly TextBlock gist = Styles.Text(null, "DvTextLabel");
 
@@ -29,15 +31,14 @@ public sealed class WorkLedger : Grid
 
     private readonly StackPanel rows = new();
 
+    private readonly Fold fold = new();
 
     private readonly ArrowKeyZone zone = new();
 
     private IReadOnlyList<LedgerStep> steps = [];
 
+    // Closed until the person opens it.
     private bool open;
-
-    // What the person chose by opening or closing the list. Until they choose, it is open while a call runs.
-    private bool? chosen;
 
     #endregion
 
@@ -73,7 +74,8 @@ public sealed class WorkLedger : Grid
         zone.Items = rows;
         column.Children.Add(toggle);
         column.Children.Add(divider);
-        column.Children.Add(zone);
+        fold.Child = zone;
+        column.Children.Add(fold);
         frame.Children.Add(column);
         Children.Add(frame);
         Loaded += (_, _) => toggle.MinHeight = Targets.Minimum;
@@ -107,6 +109,12 @@ public sealed class WorkLedger : Grid
             ((LedgerRow)rows.Children[index]).Divided = index > 0;
         }
 
+        // A lone row the person opened stays in view when a second step puts a line above it.
+        if (Summed && toggle.Visibility is not Visibility.Visible && rows.Children.OfType<LedgerRow>().Any(row => row.IsOpen))
+        {
+            open = true;
+        }
+
         Paint();
     }
 
@@ -123,7 +131,7 @@ public sealed class WorkLedger : Grid
             {
                 if (Summed && !open)
                 {
-                    chosen = true;
+                    open = true;
                     Paint();
                 }
 
@@ -144,7 +152,7 @@ public sealed class WorkLedger : Grid
 
     private void Toggle()
     {
-        chosen = !open;
+        open = !open;
         Paint();
     }
 
@@ -167,19 +175,20 @@ public sealed class WorkLedger : Grid
     private void Paint()
     {
         var running = steps.Any(step => TurnLedger.StateOf(step) is LedgerState.Running);
-        open = chosen ?? steps.Any(step => step.Reasoning is null && TurnLedger.StateOf(step) is LedgerState.Running);
         frame.Cut = Tokens.Number("DvCut");
         frame.Fill = Tokens.Brush(this, "DvBg1");
         frame.Edge = Tokens.Brush(this, running ? "DvEmber" : "DvLine");
 
-        toggle.Visibility = Summed ? Visibility.Visible : Visibility.Collapsed;
-        if (Summed && !open && zone.Visibility is Visibility.Visible && FocusIsInRows())
+        if (Summed && !open && fold.IsOpen && FocusIsInRows())
         {
             toggle.TakeFocus();
         }
 
+        // Rows that were never under a line are simply there; a line's rows ease open and closed under it.
+        var wasSummed = toggle.Visibility is Visibility.Visible;
+        toggle.Visibility = Summed ? Visibility.Visible : Visibility.Collapsed;
         divider.Visibility = Summed && open ? Visibility.Visible : Visibility.Collapsed;
-        zone.Visibility = !Summed || open ? Visibility.Visible : Visibility.Collapsed;
+        fold.Show(!Summed || open, eased: Summed && wasSummed);
         divider.Background = Tokens.Brush(this, "DvLine");
 
         gist.Text = TurnLedger.Gist(steps);

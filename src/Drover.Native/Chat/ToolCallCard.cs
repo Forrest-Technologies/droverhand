@@ -16,7 +16,7 @@ public sealed class ToolCallCard : Grid
     // The card that opens. Neither form shows before the card has drawn what it was given.
     private readonly StackPanel card = new() { Visibility = Visibility.Collapsed };
 
-    private readonly Disclosure section = new() { TitleWeight = "DvWeightLabel", SummaryWraps = false };
+    private readonly Disclosure section = new() { TitleWeight = "DvWeightLabel", SummaryWraps = false, Dense = true, CopyLabel = TurnLedger.CopyStep };
 
     private readonly TextBlock state = Styles.Text(null, "DvTextCaption");
 
@@ -149,8 +149,8 @@ public sealed class ToolCallCard : Grid
         state.TextWrapping = TextWrapping.Wrap;
         section.Status = state;
         section.Body = body;
+        section.CopyText = () => model.Card is { } shown ? TurnLedger.CopyText(shown) : string.Empty;
         section.RegisterPropertyChangedCallback(Disclosure.OpenProperty, (_, _) => model.Open = section.Open);
-
 
         under.FontSize = Tokens.Number("DvText13");
         under.LineHeight = Tokens.Number("DvLine13");

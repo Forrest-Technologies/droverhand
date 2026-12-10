@@ -9,7 +9,7 @@ public sealed class ReplyReasoning : Grid
 {
     #region Private Fields
 
-    private readonly Disclosure section = new() { Title = "Reasoning", TitleWeight = "DvWeightLabel" };
+    private readonly Disclosure section = new() { Title = "Reasoning", TitleWeight = "DvWeightLabel", Dense = true, CopyLabel = TurnLedger.CopyReasoning };
 
     private readonly MarkdownView text = new();
 
@@ -20,6 +20,7 @@ public sealed class ReplyReasoning : Grid
     public ReplyReasoning()
     {
         section.Body = text;
+        section.CopyText = () => text.Text;
         Children.Add(section);
     }
 
