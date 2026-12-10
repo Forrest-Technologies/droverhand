@@ -4,7 +4,7 @@ Decision: [ADR 0039](../adr/0039-a-connector-on-a-persons-own-computer.md). Trac
 
 A person pairs their own computer with a space so bots they talk to can work in folders they offer on that machine. The connector makes outbound HTTPS requests only: the server never opens a connection to the person's computer.
 
-## Built today (layers 1a, 1b, 1c, and 2c)
+## Built today (layers 1a, 1b, 1c, 1d, and 2c)
 
 ### Data and tenancy (layer 1a)
 
@@ -41,6 +41,16 @@ A person pairs their own computer with a space so bots they talk to can work in 
 
 **Policy.** `AllowLocalConnectors` is on in both `self_hosted` and `hosted` presets (`IsAllowedWhenHosted`). Turning it off refuses pairing code creation and exchange with a sentence naming the rule ([16-deployment-policies.md](16-deployment-policies.md)).
 
+### Tools and approval (layer 1d)
+
+`local.run`, `local.read_file`, `local.write_file`, and `local.list_files` (`Drover.Engine.Connectors.LocalTools`) are built-in tools with `ToolRisk.Risky`, granted to no new bot, gated for crew grants like the sandbox tools, and listed among a person's own approvals (admins cannot answer them). Each takes an optional `computer` name. `LocalReach` reads the run tree once per call: the root run's trigger, the root conversation's audience, and the caller's paired computers.
+
+- **Offered only when usable.** A run is offered a granted `local.*` tool only when `AllowLocalConnectors` is on and at least one of the principal's computers is usable for it. A run a bot started itself (initiative, delegation from a schedule it does not own, a call routine) is never usable. A routine (time schedule run by its owner) needs the computer's `allow_routines` and an earlier approval of that root bot. A shared conversation needs `allow_shared`.
+- **Choosing a computer.** The named computer (case-insensitive), else the only usable one, else the only connected one; otherwise the call is refused with the names to choose from.
+- **Once per conversation (`HoldsForAPerson`).** The first call for a computer in a root conversation waits for its person with a card that names the computer and says: "\<bot\> and the bots it hands work to want to work on \<computer\> for this conversation. They can run programs as you, in any folder, and what they read there can steer them." Shared conversations add "Other people here can write things the bot reads, and see what it does on this computer." Approving writes `connector_thread_approvals` keyed (space, connector, root thread, root bot), with `approved_shared` when the conversation is shared, audits `connector.approved`, and settles the tree's other pending calls for that computer. Denying audits `connector.approval_denied` and declines them. A conversation shared after approval asks again. A grant of Ask refuses instead of asking, because the approval is for the conversation, not one call. Routines never wait; they need the prior approval above.
+- **Limits.** Commands default to 60 seconds and never exceed `MaxSandboxCommandSeconds` (`int.MaxValue` means no limit). Files above 1 MiB, paths above 1024 characters, commands above 16384 characters, and listings past 1000 entries are refused or truncated (`ConnectorLimits`). Wire shapes are in `Drover.Contracts.Connectors.LocalJobContracts`.
+- **Taint.** Every result marks the run tainted, as sandbox output does: what the computer returns is untrusted text and never changes a grant.
+
 ### Client: Computers screen (layer 2c)
 
 `Drover.Client` (`DroverApi.Connectors.cs`) exposes `ListConnectors`, `CreateConnectorPairing`, and `RemoveConnector`, plus `DroverApi.Origin` (resolved from `ServerAddress.Current` on devices and `http.BaseAddress` in the browser). `Drover.Presentation` (`ComputersViewModel`) and `Drover.Native` (`ComputersPage` at `/computers`, linked from `AccountMenu` for every signed-in member) let a person see their own paired computers in the current space, add one, and remove one:
@@ -56,6 +66,5 @@ A person pairs their own computer with a space so bots they talk to can work in 
 
 ## Remaining layers (planned in #661)
 
-- **Layer 1d (#1535):** `local.run`, `local.read_file`, `local.write_file`, `local.list_files`, `HoldsForAPerson` once-per-conversation approval, taint recording, and D1/D2 gating.
 - **Layers 2a–2b (#1536–#1537):** `Drover.Connector`, `Drover.Connector.Cli`, `FolderGuard`, and unsigned CLI release packaging.
 - **Layers 3–5 (#1539–#1541):** `local.agent` over ACP, desktop app hosting of `ConnectorLoop`, and bundled registry discovery with `session/load`.

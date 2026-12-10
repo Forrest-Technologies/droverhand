@@ -33,6 +33,7 @@ public static class BuiltinTools
             .AddPlanTools()
             .AddAutomationTools()
             .AddConversationCards()
+            .AddConnectorTools()
             .AddSingleton(_ => ConversationReply.Tool());
 
     /// <summary><c>time.now</c>: the current time, in UTC and in a time zone the model may name. Reads nothing else.</summary>

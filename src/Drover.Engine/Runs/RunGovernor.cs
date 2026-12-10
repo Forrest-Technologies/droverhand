@@ -251,6 +251,14 @@ public sealed class RunGovernor(
             return null;
         }
 
+        // A call that holds for a person is asked about only when it would otherwise run: its grant, read through the
+        // approval level, must be allow. Anything else is refused before any card, as any ask is.
+        if (tool is { Builtin.HoldsForAPerson: true })
+        {
+            var held = await DecideNow(call, cancellationToken, beforeApproval: true);
+            return held.Verdict is ToolGateVerdict.Refuse ? held.Reason : null;
+        }
+
         if (session.RequiresCallApproval && tool is { IsKnownToOnlyRead: false })
         {
             var decision = await DecideNow(call, cancellationToken, beforeApproval: true);
@@ -416,18 +424,28 @@ public sealed class RunGovernor(
             _ => ToolGateDecision.Refuse($"This bot has no grant for the tool {toolCall.ToolName}."),
         };
 
+        // A tool that holds for a person asks only about a call that would otherwise run. A grant of ask, or a level
+        // that asks, refuses it before any card: the person decided this tool asks nobody and runs nothing unasked.
+        if (granting.Verdict is ToolGateVerdict.Ask && tool.Builtin is { HoldsForAPerson: true } && !toolCall.Approved)
+        {
+            return ToolGateDecision.Refuse($"This bot's grant for the tool {toolCall.ToolName} asks first, and this tool runs only when it is allowed. A person can allow it on the bot's Tools tab.");
+        }
+
+        var heldForAPerson = false;
+
         if (granting.Verdict is ToolGateVerdict.Run
             && tool.Builtin is { RequiresApprovalForCall: { } requiresApproval }
             && await RequiresCallApproval(toolCall.CallId, toolCall.ToolName, toolCall.Arguments, requiresApproval, cancellationToken))
         {
             granting = ToolGateDecision.Ask;
+            heldForAPerson = tool.Builtin.HoldsForAPerson;
         }
 
         // Rules come after the grant and only narrow: what the grant refuses, no rule is asked about.
         var decision = granting.Verdict is ToolGateVerdict.Refuse
             ? granting
             : await RuleOnCall(toolCall, tool, granting, cancellationToken);
-        return decision.Verdict is ToolGateVerdict.Ask && tool.Builtin is not { AlwaysAsks: true } && !toolCall.Approved && !beforeApproval
+        return decision.Verdict is ToolGateVerdict.Ask && tool.Builtin is not { AlwaysAsks: true } && !heldForAPerson && !toolCall.Approved && !beforeApproval
             ? ToolGateDecision.Refuse(ApprovalUnavailable)
             : decision;
     }
@@ -638,6 +656,9 @@ public sealed class RunGovernor(
             ThreadId = session.Thread.Id,
             AudienceUserId = session.Thread.AudienceUserId,
             IsDelegated = session.RootRunId != session.RunId,
+            RootRunId = session.RootRunId,
+            RootThreadId = session.Root.Thread.Id,
+            RootBotId = session.Root.BotId,
             Approved = toolCall.Approved,
             EarlierCallsOfSameTool = toolCall.EarlierCallsOfSameTool,
             Redact = session.Redactor.Redact,

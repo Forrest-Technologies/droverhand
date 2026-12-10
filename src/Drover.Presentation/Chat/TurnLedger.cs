@@ -322,10 +322,10 @@ public static class TurnLedger
         var count = calls.Count.ToString("N0", CultureInfo.InvariantCulture);
         return calls[0].Tool switch
         {
-            "sandbox.run" => $"Ran {count} commands",
-            "sandbox.read_file" => $"Read {count} files",
-            "sandbox.write_file" => $"Wrote {count} files",
-            "sandbox.list_files" => $"Listed files {count} times",
+            "sandbox.run" or "local.run" => $"Ran {count} commands",
+            "sandbox.read_file" or "local.read_file" => $"Read {count} files",
+            "sandbox.write_file" or "local.write_file" => $"Wrote {count} files",
+            "sandbox.list_files" or "local.list_files" => $"Listed files {count} times",
             "computer.screenshot" => $"Took {count} screenshots",
             "computer.click" => $"Clicked {count} times",
             "computer.type" => $"Typed {count} times",

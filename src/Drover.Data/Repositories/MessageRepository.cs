@@ -369,6 +369,13 @@ public sealed class MessageRepository(DroverDbContext db)
             .OrderBy(message => message.Position)
             .ToListAsync(cancellationToken);
 
+    /// <summary>The routine a message was sent for, or null when it was not a routine's message or is gone.</summary>
+    public Task<Guid?> FindScheduleId(Guid id, CancellationToken cancellationToken) =>
+        db.Messages.AsNoTracking()
+            .Where(message => message.Id == id)
+            .Select(message => message.ScheduleId)
+            .SingleOrDefaultAsync(cancellationToken);
+
     /// <summary>
     /// A message, tracked, so a change to it is saved when the scope commits.
     /// </summary>

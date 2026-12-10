@@ -53,6 +53,13 @@ public sealed class ToolCallRepository(DroverDbContext db)
             .Where(call => call.ThreadId == threadId && call.Status == ToolCallStatus.PendingApproval)
             .ToListAsync(cancellationToken);
 
+    /// <summary>The calls of every run in one run tree still waiting for a human, tracked so the caller can settle them.</summary>
+    public async Task<IReadOnlyList<ToolCall>> ListPendingInTree(Guid rootRunId, CancellationToken cancellationToken) =>
+        await db.ToolCalls
+            .Where(call => call.Status == ToolCallStatus.PendingApproval
+                && db.Runs.Any(run => run.Id == call.RunId && run.RootRunId == rootRunId))
+            .ToListAsync(cancellationToken);
+
     /// <summary>
     /// The calls of one conversation that wait for a person, each with its tool's title when it has one. Never the
     /// arguments: a title is all a message about the call may say.

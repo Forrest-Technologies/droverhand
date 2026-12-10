@@ -11,9 +11,9 @@ public static class ToolIcons
     {
         "web.search" or "web_search" => new(IconName.Search, "DvHue8"),
         "web.fetch" or "web_fetch" => new(IconName.ExternalLink, "DvHue6"),
-        "sandbox.run" => new(IconName.Command),
-        "sandbox.read_file" or "sandbox.list_files" => new(IconName.File),
-        "sandbox.write_file" or "sandbox.share_file" => new(IconName.Edit),
+        "sandbox.run" or "local.run" => new(IconName.Command),
+        "sandbox.read_file" or "sandbox.list_files" or "local.read_file" or "local.list_files" => new(IconName.File),
+        "sandbox.write_file" or "sandbox.share_file" or "local.write_file" => new(IconName.Edit),
         _ when tool.StartsWith("computer.", StringComparison.Ordinal) => new(IconName.Screen),
         _ when tool.StartsWith("memory.", StringComparison.Ordinal) => new(IconName.Memory),
         _ when tool.StartsWith("crew.", StringComparison.Ordinal) => new(IconName.Account),
