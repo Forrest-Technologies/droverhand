@@ -13,6 +13,8 @@ internal sealed partial class DialogSurface
 
     private readonly bool atEdge;
 
+    private double bodyWidth = double.NaN;
+
     private readonly Popup popup = new() { IsLightDismissEnabled = false };
 
     private readonly Grid layer = new();
@@ -128,6 +130,23 @@ internal sealed partial class DialogSurface
 
     /// <summary>Called before closing. Returning false keeps the surface open, for a dialog that asks first.</summary>
     public Func<bool>? Closing { get; set; }
+
+    /// <summary>
+    /// The width the body wants, for a picture or a film that reads better larger than a form does. The panel is never
+    /// narrower than a dialog and never wider than the window allows. Not a number for a dialog of the usual width.
+    /// </summary>
+    public double BodyWidth
+    {
+        get => bodyWidth;
+        set
+        {
+            bodyWidth = value;
+            if (popup.IsOpen && owner.XamlRoot is { } root)
+            {
+                Place(root.Size);
+            }
+        }
+    }
 
     /// <summary>
     /// How the person closed the surface: with the keyboard, or with a pointer or a touch. The keyboard until then.
@@ -297,7 +316,10 @@ internal sealed partial class DialogSurface
 
         if (!atEdge)
         {
-            panel.Width = Math.Clamp(available.Width - Tokens.Number("DvSpace6"), 0, Tokens.Number("DvDialogWidth"));
+            var widest = double.IsNaN(bodyWidth)
+                ? Tokens.Number("DvDialogWidth")
+                : Math.Max(Tokens.Number("DvDialogWidth"), bodyWidth + (2 * Tokens.Number("DvSpace4")) + (2 * border));
+            panel.Width = Math.Clamp(available.Width - Tokens.Number("DvSpace6"), 0, widest);
             panel.MaxHeight = Math.Max(0, available.Height - Tokens.Number("DvSpace6"));
             panel.Height = double.NaN;
             (panel.HorizontalAlignment, panel.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);

@@ -9,6 +9,7 @@ namespace Drover.Native.Pages;
 /// black when <c>DROVER_DEV_MODE</c> says so, and thinking or with a turn of two messages when
 /// <c>DROVER_DEV_STATE</c> says <c>thinking</c> or <c>turn</c>, at work on a tool when it says <c>working</c>, or after
 /// a turn's work when it says <c>work</c>, with code when it says <c>code</c>, in the liveness style <c>DROVER_DEV_LIVENESS</c> names.
+/// <c>DROVER_DEV_SECTION</c> shows the gallery section with that title in place of the pane's messages.
 /// <c>DROVER_DEV_OPEN</c> presses the pane's first buttons whose names hold its words, one for each word between
 /// commas, a moment apart, as a person opening a turn's work and then a step of it would. The word <c>splash</c> shows the real splash alone, light when that says so.
 /// The word <c>git</c> shows the git screen against samples (<see cref="GitSamples"/>).
@@ -110,7 +111,13 @@ internal static class DevGallery
         var composer = ChatSamples.ComposerAndStatus(
             new() { BotName = "Sample lead bot", Running = working }, list.Status);
         Grid.SetRow(composer, 1);
-        pane.Children.Add(new MessageList { Model = list });
+        // A gallery section in the pane's place for the messages, for pieces whose dialogs need a pane to open over.
+        var pieces = Environment.GetEnvironmentVariable("DROVER_DEV_SECTION") is { Length: > 0 } title
+            ? ChatSamples.Sections().Concat(ChatPieceSamples.Sections()).FirstOrDefault(section => Title(section).Equals(title, StringComparison.OrdinalIgnoreCase))
+            : null;
+        pane.Children.Add(pieces is null
+            ? new MessageList { Model = list }
+            : new ScrollViewer { Content = pieces, Padding = new(Tokens.Number("DvSpace4")), IsTabStop = false });
         pane.Children.Add(composer);
         if (Environment.GetEnvironmentVariable("DROVER_DEV_OPEN") is { Length: > 0 } open)
         {
