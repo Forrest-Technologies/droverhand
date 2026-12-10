@@ -5,7 +5,8 @@ namespace Drover.Native.Platform;
 /// sign-in in the operating system's credential store, and a listener on this computer's loopback address that a
 /// browser comes back to after a tool server's sign-in page. The listener starts the first time a sign-in asks for it.
 /// A model provider's sign-in has its own listener, which listens only while one is waiting. The connector that lets the
-/// person's bots work in a folder here runs inside the app (<see cref="DesktopConnector"/>).
+/// person's bots work in a folder here runs inside the app (<see cref="DesktopConnector"/>), and with it this
+/// computer's screen (<see cref="DesktopScreen"/>), which this build has no driver for yet (<see cref="NoScreenSource"/>).
 /// </summary>
 internal static class DesktopServices
 {
@@ -31,6 +32,12 @@ internal static class DesktopServices
             .AddSingleton(provider => new AppSignInReturn(provider.GetRequiredService<DesktopSignInReturn>().Address))
             .AddSingleton<IModelSignInListener, DesktopModelSignInListener>()
             .AddSingleton<IDesktopUpdates, DesktopUpdates>()
+            .AddSingleton<IScreenSource, NoScreenSource>()
+            .AddSingleton(provider => new DesktopScreen(
+                provider.GetRequiredService<IScreenSource>(),
+                provider.GetRequiredService<ISecureStorage>(),
+                DesktopScreen.AppsFile,
+                provider.GetRequiredService<ILogger<DesktopScreen>>()))
             .AddSingleton<IThisComputer>(provider => new DesktopConnector(
                 provider.GetRequiredService<DroverApi>(),
                 provider.GetRequiredService<SessionState>(),
@@ -38,7 +45,8 @@ internal static class DesktopServices
                 PickFolder,
                 ConnectorHttp.Create,
                 provider.GetRequiredService<ILogger<DesktopConnector>>(),
-                typeof(App).Assembly.GetName().Version?.ToString(3)));
+                typeof(App).Assembly.GetName().Version?.ToString(3),
+                provider.GetRequiredService<DesktopScreen>()));
     }
 
     private static async Task<string?> PickFolder()

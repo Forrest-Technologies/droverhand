@@ -23,6 +23,7 @@
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/SystemSecrets.cs" Link="Desktop/SystemSecrets.cs" />
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/DesktopConnector.cs" Link="Desktop/DesktopConnector.cs" />
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/SecureTokenStore.cs" Link="Desktop/SecureTokenStore.cs" />
+    <Compile Include="../../src/Drover.Native/Platforms/Desktop/Screen/*.cs" Link="Desktop/Screen/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- The desktop's microphone and loudspeaker stand behind the audio interfaces of Drover.Presentation. -->

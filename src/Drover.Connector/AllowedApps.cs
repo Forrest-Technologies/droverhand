@@ -126,9 +126,10 @@ public sealed record AllowedApp(
 
 /// <summary>
 /// What the desktop app asks the person the first time a bot acts in an app in a conversation: the app's name, what
-/// the system calls it, the conversation and whose computer it is.
+/// the system calls it, the conversation, whose computer it is, and the name of the bot the person talks to there,
+/// already made safe to show (<see cref="ScreenJobs.BotName"/>).
 /// </summary>
-public sealed record ScreenAppQuestion(string App, string AppId, string Conversation, ScreenCaller Caller);
+public sealed record ScreenAppQuestion(string App, string AppId, string Conversation, ScreenCaller Caller, string Bot);
 
 
 /// <summary>The person's answer. Anything but one of the two allows is a no.</summary>
@@ -140,5 +141,8 @@ public enum ScreenAppAnswer
 }
 
 
-/// <summary>What the desktop app shows of the screen: a bot holds it, the person paused it, and the app in use.</summary>
-public sealed record ScreenStatus(bool Active, bool Paused, string? App);
+/// <summary>
+/// What the desktop app shows of the screen: a bot holds it, the person paused it, the app in use, and the name of
+/// the bot the holding conversation's person talks to, made safe to show. The app and the bot are null outside a session.
+/// </summary>
+public sealed record ScreenStatus(bool Active, bool Paused, string? App, string? Bot = null);

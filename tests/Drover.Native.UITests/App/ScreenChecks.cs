@@ -756,12 +756,220 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             await AtWidth(width);
             await Shown("AllowRoutinesSwitch");
             await Shown("AllowSharedSwitch");
+            await ThisScreen();
         }
 
         navigator.NavigateTo(Addresses.Home);
         await Shown("CrewRow");
         await AtWidth(PhoneWidth);
     }
+
+    /// <summary>
+    /// The same card offers this computer's screen, here a sample one with sample apps and a sample bot
+    /// (<see cref="Checks.SampleScreenSource"/>): off until its switch is turned, every state the system can put it in
+    /// says its sentence, a bot's first use of an app asks once with three answers, an app always allowed is listed
+    /// and can be removed, and Pause stops the bot until Resume. Every control is used through its automation peer.
+    /// Each bot action is a job put to the computer's screen jobs, as a connector puts the server's.
+    /// </summary>
+    private async Task ThisScreen()
+    {
+        var services = ((App)Application.Current).Services;
+        var source = services.GetRequiredService<Checks.SampleScreenSource>();
+        var screen = services.GetRequiredService<DesktopScreen>();
+        var here = services.GetRequiredService<IThisComputer>();
+        var mail = Checks.SampleScreenSource.Windows[0];
+
+        await Shown("AllowScreenSwitch");
+        Require(Find("TakeOverSwitch") is null, "the screen is off, and its second switch is shown");
+        Require(WindowSays(ComputersViewModel.ScreenSentence), "the screen's switch does not say what turning it on allows");
+        Require(Find("ScreenPauseButton") is null && !WindowSays(ComputersViewModel.AlwaysAllowedTitle), "the screen is off, and it shows a bot or an app");
+
+        foreach (var (readiness, sentence, stays) in new[]
+        {
+            (ScreenReadiness.UnsignedBuild, ComputersViewModel.UnsignedBuildSentence, false),
+            (ScreenReadiness.DesktopNotSupported, ComputersViewModel.DesktopNotSupportedSentence, false),
+            (ScreenReadiness.MissingPermission, ComputersViewModel.MissingPermissionSentence, true),
+            (ScreenReadiness.RestartNeeded, ComputersViewModel.RestartNeededSentence, true),
+        })
+        {
+            source.Readiness = readiness;
+            await here.CheckScreen();
+
+            if (stays)
+            {
+                // The person's wish is kept while the system has not allowed it; the sentence says what is missing.
+                await Turn("AllowScreenSwitch", on: true);
+            }
+
+            await Until($"the sentence for {readiness}", () => WindowSays(sentence) ? window.Content : null);
+            Require(
+                await Shown("AllowScreenSwitch") is Switch { IsEnabled: var enabled } && enabled == stays,
+                $"the screen's switch can{(stays ? "not" : string.Empty)} be turned while the system says {readiness}");
+            Require(screen.Jobs is null, $"a screen is offered to bots while the system says {readiness}");
+            Require(!ScrollsSideways(await Shown("AllowScreenSwitch")), $"the card scrolls sideways while the system says {readiness}");
+
+            if (stays)
+            {
+                await Turn("AllowScreenSwitch", on: false);
+            }
+        }
+
+        source.Readiness = ScreenReadiness.Ready;
+        await here.CheckScreen();
+        await Turn("AllowScreenSwitch", on: true);
+        await Until("the screen to be offered", () => screen.Jobs is not null ? window.Content : null);
+        var jobs = screen.Jobs!;
+        await Turn("TakeOverSwitch", on: true);
+        await Until("take over to reach the screen jobs", () => jobs.TakeOver ? window.Content : null);
+        await Turn("TakeOverSwitch", on: false);
+        await jobs.Do(
+            ConnectorJobKinds.ScreenWindows,
+            JsonSerializer.SerializeToElement(new LocalScreenJob(
+                Checks.SampleScreenSource.Run, Checks.SampleScreenSource.Conversation, Checks.SampleScreenSource.Bot)),
+            Checks.SampleScreenSource.Caller,
+            CancellationToken.None);
+        await Until("the bot on the screen", () =>
+            WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, null)) ? window.Content : null);
+
+        // The bot's first use of an app: the question, closed with the keyboard, asks again; "Always allow" lists it.
+        await SampleBotClicks(jobs, mail);
+        var asked = ScreenAppPromptViewModel.QuestionFor(Checks.SampleScreenSource.Bot, mail.App);
+        await Shown("ScreenAppAllowOnce");
+        var refuse = await Shown("ScreenAppDontAllow");
+        await Until("the focus on the answer that allows nothing", () => IsFocused(refuse) ? refuse : null);
+        Require(Named(ScreenAppPromptViewModel.AlwaysAllowFor(mail.App)), "the question's \"Always allow\" does not name the app");
+        Require(Says(asked), "the question does not name the bot and the app");
+        OpenDialog().CloseFromKeyboardForCheck();
+        await Until("the question to close", () => Find("ScreenAppAllowOnce") is null ? window.Content : null);
+        Require(screen.State.Apps.Count == 0, "closing the question allowed the app");
+        await Again("the question to be asked again", () => SampleBotClicks(jobs, mail), () => Find("ScreenAppAlwaysAllow") is not null);
+        await Press("ScreenAppAlwaysAllow");
+        await Until("the app to be listed", () =>
+            WindowSays(ComputersViewModel.AlwaysAllowedTitle) && Named(ComputersViewModel.RemoveAppAccessibleName(mail.App)) ? window.Content : null);
+
+        await Again(
+            "the bot at work in the app",
+            () => SampleBotClicks(jobs, mail),
+            () => WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, mail.App)));
+        Require(Named(ComputersViewModel.PauseAccessibleName), "Pause has no accessible name");
+        await Press("ScreenPauseButton");
+        await Until("Paused", () =>
+            WindowSays(ComputersViewModel.PausedWords) && Named(ComputersViewModel.ResumeAccessibleName) ? window.Content : null);
+        Require(screen.State.Paused, "Pause did not pause the screen");
+        Require(!ScrollsSideways(await Shown("ScreenPauseButton")), "the card scrolls sideways while paused");
+        await Press("ScreenPauseButton");
+        await Until("the screen resumed", () => !screen.State.Paused && Named(ComputersViewModel.PauseAccessibleName) ? window.Content : null);
+
+        // The other two answers, each for another app: one lets the bot in for the conversation, one keeps it out.
+        var notes = Checks.SampleScreenSource.Windows[1];
+        await SampleBotClicks(jobs, notes);
+        await Press("ScreenAppAllowOnce");
+        await Again(
+            "the bot at work after \"Allow once\"",
+            () => SampleBotClicks(jobs, notes),
+            () => WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, notes.App)));
+        Require(!Named(ComputersViewModel.RemoveAppAccessibleName(notes.App)), "\"Allow once\" listed the app as always allowed");
+
+        var calendar = Checks.SampleScreenSource.Windows[2];
+        await SampleBotClicks(jobs, calendar);
+        await Press("ScreenAppDontAllow");
+        await Until("the question to close", () => Find("ScreenAppDontAllow") is null ? window.Content : null);
+        string? told = null;
+        var tell = async () =>
+        {
+            told = (await SampleBotClicks(jobs, calendar)).Result.TryGetProperty("note", out var note) ? note.GetString() : null;
+        };
+        await Until("the bot to be told the person refused", () =>
+        {
+            if (told == ScreenJobs.NotAllowedSentence(Checks.SampleScreenSource.Caller.Person, calendar.App))
+            {
+                return window.Content;
+            }
+
+            _ = tell();
+            return null;
+        });
+        Require(Find("ScreenAppDontAllow") is null, "an app the person refused asked again in the same conversation");
+        Require(
+            !WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, calendar.App)),
+            "the bot is shown at work in an app the person refused");
+
+        await PressNamed(ComputersViewModel.RemoveAppAccessibleName(mail.App));
+        await Until("the list to go with its last app", () => !WindowSays(ComputersViewModel.AlwaysAllowedTitle) ? window.Content : null);
+
+        await Turn("AllowScreenSwitch", on: false);
+        await Until("the screen to be taken back", () =>
+            screen.Jobs is null && Find("TakeOverSwitch") is null && Find("ScreenPauseButton") is null ? window.Content : null);
+    }
+
+    /// <summary>One click by the sample bot in a window of the sample screen, in the check's one conversation.</summary>
+    private static Task<LocalJobOutcome> SampleBotClicks(ScreenJobs jobs, ScreenWindow window) =>
+        jobs.Do(
+            ConnectorJobKinds.ScreenClick,
+            JsonSerializer.SerializeToElement(new LocalScreenClickJob(
+                Checks.SampleScreenSource.Run, Checks.SampleScreenSource.Conversation, window.Id, "e1", null, null, "left", false, Checks.SampleScreenSource.Bot)),
+            Checks.SampleScreenSource.Caller,
+            CancellationToken.None);
+
+    /// <summary>
+    /// Does it until what it leads to is on the screen: the screen jobs keep an answer on their own thread, so the
+    /// bot's next action is the one that meets it.
+    /// </summary>
+    private Task<UIElement> Again(string what, Func<Task> act, Func<bool> holds) =>
+        Until(what, () =>
+        {
+            if (holds())
+            {
+                return window.Content;
+            }
+
+            _ = act();
+            return null;
+        });
+
+    /// <summary>Turns the switch with the id through its automation peer, as a press of Space on it does.</summary>
+    private async Task Turn(string id, bool on)
+    {
+        var target = await Until($"{id} to be enabled", () => Find(id) is Switch { IsEnabled: true } found ? found : null);
+
+        if (target.Value == on)
+        {
+            return;
+        }
+
+        if (FrameworkElementAutomationPeer.CreatePeerForElement(target)?.GetPattern(PatternInterface.Toggle) is not IToggleProvider toggle)
+        {
+            throw new CheckFailedException($"{id} cannot be turned through its automation peer");
+        }
+
+        toggle.Toggle();
+        await Until($"{id} to be {(on ? "on" : "off")}", () => Find(id) is Switch found && found.Value == on ? found : null);
+    }
+
+    /// <summary>Presses the one button with the accessible name through its automation peer.</summary>
+    private async Task PressNamed(string name)
+    {
+        var target = await Until($"a button named {name}", () => Roots()
+            .SelectMany(root => Descendants(root).Prepend(root))
+            .OfType<Microsoft.UI.Xaml.Controls.Button>()
+            .FirstOrDefault(button => button.IsEnabled && AutomationProperties.GetName(button) == name));
+
+        if (FrameworkElementAutomationPeer.CreatePeerForElement(target)?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoker)
+        {
+            throw new CheckFailedException($"{name} cannot be pressed through its automation peer");
+        }
+
+        invoker.Invoke();
+    }
+
+    /// <summary>Whether the window or anything open over it says the words.</summary>
+    private bool Says(string words) => Roots().Any(root => Words(root).Any(said => said.Contains(words, StringComparison.Ordinal)));
+
+    private Dialog OpenDialog() => Roots()
+        .SelectMany(root => Descendants(root).Prepend(root))
+        .OfType<Dialog>()
+        .FirstOrDefault(element => element.Open)
+        ?? throw new CheckFailedException("no dialog is open");
 #endif
 
     /// <summary>

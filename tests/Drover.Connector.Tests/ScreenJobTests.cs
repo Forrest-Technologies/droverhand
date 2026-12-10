@@ -710,7 +710,7 @@ public sealed class ScreenJobTests : IDisposable
         Note(first).Should().Be("A bot needs your yes to use Mail.");
         Note(whileOpen).Should().Be("A bot needs your yes to use Mail.");
         prompt.Questions.Should().ContainSingle("the prompt is shown once, however often the bot tries while it is open")
-            .Which.Should().Be(new ScreenAppQuestion("Mail", FakeScreen.MailApp, talkA, laptop));
+            .Which.Should().Be(new ScreenAppQuestion("Mail", FakeScreen.MailApp, talkA, laptop, ScreenJobs.UnnamedBot));
         screen.Calls.Count(call => call.Name != "locked").Should().Be(before, "nothing is done in the app before its person says yes");
         (await Do(asking, ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail))).IsError
             .Should().BeFalse("the yes is for acting; the conversation's approval already covers seeing");
@@ -834,6 +834,53 @@ public sealed class ScreenJobTests : IDisposable
         new AllowedApps(file, log).List().Should().Equal([new AllowedApp(FakeScreen.NotesApp, "Notes")], "an entry counts only as this computer writes one");
     }
 
+    [Fact]
+    public async Task The_bot_the_person_talks_to_is_named_in_the_sentence_the_prompt_and_the_status()
+    {
+        var prompt = new Prompt();
+        using var asking = Asking(prompt);
+        var told = 0;
+        asking.Changed += () => told++;
+        await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA, "Atlas"));
+        asking.Status.Should().Be(new ScreenStatus(true, false, null, "Atlas"));
+
+        var first = await Do(asking, ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runA, talkA, FakeScreen.Mail, "e12", null, null, "left", false, "Atlas"));
+
+        Note(first).Should().Be("Atlas needs your yes to use Mail.");
+        prompt.Questions.Should().ContainSingle().Which.Bot.Should().Be("Atlas");
+
+        var before = told;
+        prompt.Answer(ScreenAppAnswer.AlwaysAllow);
+        told.Should().Be(before + 1, "the desktop app reads its list of apps again once the yes is kept");
+        Done(await Do(asking, ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runA, talkA, FakeScreen.Mail, "e12", null, null, "left", false, "Atlas"))).Should().BeTrue();
+        asking.Status.Should().Be(new ScreenStatus(true, false, "Mail", "Atlas"));
+
+        clock.Advance(ScreenJobs.SessionIdle);
+        asking.Status.Should().Be(new ScreenStatus(false, false, null), "nothing is named outside a session");
+    }
+
+    [Fact]
+    public async Task A_job_with_no_bot_name_says_a_bot_and_a_name_is_only_ever_text()
+    {
+        var prompt = new Prompt();
+        using var asking = Asking(prompt);
+        const string Sent = "  At\u0000las \r\n the\u202E second\u001B[31m  ";
+        await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA, Sent));
+
+        var named = await Do(asking, ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runA, talkA, FakeScreen.Mail, "e12", null, null, "left", false, Sent));
+        var unnamed = await Do(asking, ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runA, talkA, FakeScreen.Notes, "e12", null, null, "left", false));
+
+        Note(named).Should().Be("Atlas the second[31m needs your yes to use Mail.", "control and direction characters go, and the rest is shown as written");
+        Note(unnamed).Should().Be("A bot needs your yes to use Notes.");
+        prompt.Questions.Select(question => question.Bot).Should().Equal("Atlas the second[31m", ScreenJobs.UnnamedBot);
+
+        ScreenJobs.BotName(null).Should().Be(ScreenJobs.UnnamedBot);
+        ScreenJobs.BotName(" \t\n\u200B").Should().Be(ScreenJobs.UnnamedBot);
+        var cut = ScreenJobs.BotName(new string('x', 200));
+        cut.Should().Be($"{new string('x', ScreenJobs.MaxNameCharacters)}...");
+        ScreenJobs.BotName($"{new string('x', ScreenJobs.MaxNameCharacters - 1)}\U0001F600z").Should().EndWith("x...", "a name is never cut inside a character");
+    }
+
     #endregion
 
     #region What The Desktop App Is Told
@@ -847,11 +894,11 @@ public sealed class ScreenJobTests : IDisposable
 
         await Listed();
         told.Should().Be(1);
-        jobs.Status.Should().Be(new ScreenStatus(true, false, null));
+        jobs.Status.Should().Be(new ScreenStatus(true, false, null, ScreenJobs.UnnamedBot));
 
         await Click(element: "e12");
         told.Should().Be(2);
-        jobs.Status.Should().Be(new ScreenStatus(true, false, "Mail"), "the app shows which app the bot is using");
+        jobs.Status.Should().Be(new ScreenStatus(true, false, "Mail", ScreenJobs.UnnamedBot), "the app shows which app the bot is using");
         await Click(element: "e12");
         told.Should().Be(2, "nothing changed");
 

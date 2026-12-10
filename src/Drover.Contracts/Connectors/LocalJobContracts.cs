@@ -185,18 +185,22 @@ public sealed record LocalListFilesResult(
 
 /// <summary>
 /// The request of a <c>screen_windows</c> job, and what every screen job carries: the root run's id, which the
-/// computer gives its screen to for one session, and the conversation, which its per-app yes is kept for.
+/// computer gives its screen to for one session, the conversation, which its per-app yes is kept for, and the name
+/// of the bot the person talks to there (the root run's bot), which the computer shows its person as text and never
+/// reads. An older server sends no name.
 /// </summary>
 public sealed record LocalScreenJob(
     [property: JsonPropertyName("run")] string Run,
-    [property: JsonPropertyName("conversation")] string Conversation);
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("bot")] string? Bot = null);
 
 
 /// <summary>The request of a <c>screen_look</c> job. No window means the whole primary display, as a picture only.</summary>
 public sealed record LocalScreenLookJob(
     [property: JsonPropertyName("run")] string Run,
     [property: JsonPropertyName("conversation")] string Conversation,
-    [property: JsonPropertyName("window")] string? Window);
+    [property: JsonPropertyName("window")] string? Window,
+    [property: JsonPropertyName("bot")] string? Bot = null);
 
 
 /// <summary>
@@ -212,7 +216,8 @@ public sealed record LocalScreenClickJob(
     [property: JsonPropertyName("x")] int? X,
     [property: JsonPropertyName("y")] int? Y,
     [property: JsonPropertyName("button")] string Button,
-    [property: JsonPropertyName("double")] bool Twice);
+    [property: JsonPropertyName("double")] bool Twice,
+    [property: JsonPropertyName("bot")] string? Bot = null);
 
 
 /// <summary>The request of a <c>screen_type</c> job: text for the window, or for one element of it.</summary>
@@ -221,7 +226,8 @@ public sealed record LocalScreenTypeJob(
     [property: JsonPropertyName("conversation")] string Conversation,
     [property: JsonPropertyName("window")] string Window,
     [property: JsonPropertyName("text")] string Text,
-    [property: JsonPropertyName("element")] string? Element);
+    [property: JsonPropertyName("element")] string? Element,
+    [property: JsonPropertyName("bot")] string? Bot = null);
 
 
 /// <summary>The request of a <c>screen_key</c> job: key names from the fixed list, in lower case, pressed together.</summary>
@@ -229,7 +235,8 @@ public sealed record LocalScreenKeyJob(
     [property: JsonPropertyName("run")] string Run,
     [property: JsonPropertyName("conversation")] string Conversation,
     [property: JsonPropertyName("window")] string Window,
-    [property: JsonPropertyName("keys")] IReadOnlyList<string> Keys);
+    [property: JsonPropertyName("keys")] IReadOnlyList<string> Keys,
+    [property: JsonPropertyName("bot")] string? Bot = null);
 
 
 /// <summary>
@@ -244,7 +251,8 @@ public sealed record LocalScreenScrollJob(
     [property: JsonPropertyName("amount")] int Amount,
     [property: JsonPropertyName("element")] string? Element,
     [property: JsonPropertyName("x")] int? X,
-    [property: JsonPropertyName("y")] int? Y);
+    [property: JsonPropertyName("y")] int? Y,
+    [property: JsonPropertyName("bot")] string? Bot = null);
 
 
 /// <summary>One open window of a <c>screen_windows</c> result.</summary>

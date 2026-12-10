@@ -19,12 +19,31 @@ public sealed record ComputerRow(
     string RemoveLabel);
 
 
+/// <summary>What the screen part of this computer's card is showing. One at a time, the most pressing first.</summary>
+public enum ScreenCardState
+{
+    /// <summary>Nothing about the screen is shown: not a desktop, not paired in this space, or a build without it.</summary>
+    Hidden,
+    Off,
+    On,
+    MissingPermission,
+    RestartNeeded,
+    UnsignedBuild,
+    DesktopNotSupported,
+    InUse,
+    Paused,
+}
+
+
 /// <summary>
 /// The signed-in person's own computers in this space. Its job: see which of your computers a bot can work on, and
 /// add or remove one. The pairing command is built from the origin this client is signed in to; the server never
 /// returns a command string. Per-computer switches (routines, shared conversations) are reported read-only here and
 /// can only be changed on the computer itself. On a desktop, <see cref="IThisComputer"/> adds this computer: one
 /// button picks a folder and pairs it with no code, and its two switches are set here because this is that computer.
+/// The same card holds this computer's screen. That part's job: turn your computer's screen on for bots, see when a
+/// bot is using it, and stop it. It renders what <see cref="IThisComputer.Screen"/> reports and sends the person's
+/// intent back; what a bot may do on the screen is decided by the connector on this computer and by the server.
 /// </summary>
 public sealed partial class ComputersViewModel(
     DroverApi api,
@@ -150,6 +169,43 @@ public sealed partial class ComputersViewModel(
 
     public const string StopSharingWords = "Stop letting bots work here";
 
+    public const string ScreenSwitchWords = "Let bots use this screen";
+
+    public const string ScreenSentence =
+        "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model.";
+
+    public const string EscStopsSentence = "Press Esc to stop it at any time.";
+
+    public const string PauseStopsSentence = "Press Pause here to stop it at any time.";
+
+    public const string TakeOverSwitchWords = "Let bots take over the screen";
+
+    public const string TakeOverSentence =
+        "A bot can then act in the foreground, moving the pointer, where it cannot act in the background.";
+
+    public const string AlwaysAllowedTitle = "Apps bots may always use";
+
+    public const string PausedWords = "Paused";
+
+    public const string PauseWords = "Pause";
+
+    public const string ResumeWords = "Resume";
+
+    public const string PauseAccessibleName = "Pause bots on this screen";
+
+    public const string ResumeAccessibleName = "Resume bots on this screen";
+
+    public const string MissingPermissionSentence =
+        "macOS has not allowed this yet. Allow Accessibility and Screen Recording for Drover's screen driver in System Settings, then open this screen again.";
+
+    public const string RestartNeededSentence =
+        "macOS counts Screen Recording only after a restart. Close Drover and open it again.";
+
+    public const string UnsignedBuildSentence =
+        "This is an unsigned build of Drover, and macOS will not keep the screen's permissions for it. Install a signed build to let bots use this screen.";
+
+    public const string DesktopNotSupportedSentence = "Your desktop does not let apps control other windows yet.";
+
     #endregion
 
     #region Properties
@@ -172,6 +228,66 @@ public sealed partial class ComputersViewModel(
     /// <summary>The server's words for this computer, once its list names it.</summary>
     public string? ThisComputerStatus =>
         ThisComputer.ConnectorId is { } id ? Computers.FirstOrDefault(row => row.Id == id)?.StatusText : null;
+
+    /// <summary>This computer's screen as its head reports it. Nothing on any other head.</summary>
+    public ThisScreenState Screen => thisComputer?.Screen ?? ThisScreenState.None;
+
+    /// <summary>
+    /// What the screen part of the card shows. It is there only once this computer is paired in this space, because
+    /// the screen is offered through that connector, and only in a build that can use the screen at all.
+    /// </summary>
+    public ScreenCardState ScreenState => (ThisComputer.Shared, Screen) switch
+    {
+        (false, _) or (_, { Readiness: ScreenReadiness.NotInThisBuild }) => ScreenCardState.Hidden,
+        (_, { Readiness: ScreenReadiness.UnsignedBuild }) => ScreenCardState.UnsignedBuild,
+        (_, { Readiness: ScreenReadiness.DesktopNotSupported }) => ScreenCardState.DesktopNotSupported,
+        (_, { Allowed: false }) => ScreenCardState.Off,
+        (_, { Readiness: ScreenReadiness.MissingPermission }) => ScreenCardState.MissingPermission,
+        (_, { Readiness: ScreenReadiness.RestartNeeded }) => ScreenCardState.RestartNeeded,
+        (_, { Paused: true }) => ScreenCardState.Paused,
+        (_, { InUse: true }) => ScreenCardState.InUse,
+        _ => ScreenCardState.On,
+    };
+
+    /// <summary>False where the switch could never work on this computer; the card then says why in its place.</summary>
+    public bool CanAllowScreen =>
+        ScreenState is not (ScreenCardState.Hidden or ScreenCardState.UnsignedBuild or ScreenCardState.DesktopNotSupported);
+
+    /// <summary>
+    /// What the person is told under the switch: what turning it on shares and how to stop a bot. Esc is named only
+    /// where this computer made it a stop key.
+    /// </summary>
+    public string? ScreenExplanation =>
+        CanAllowScreen ? $"{ScreenSentence} {(Screen.EscStops ? EscStopsSentence : PauseStopsSentence)}" : null;
+
+    /// <summary>Why the screen cannot be used now, with the one thing to do about it, or null when nothing stands in the way.</summary>
+    public string? ScreenProblem => ScreenState switch
+    {
+        ScreenCardState.Hidden => null,
+        ScreenCardState.MissingPermission => MissingPermissionSentence,
+        ScreenCardState.RestartNeeded => RestartNeededSentence,
+        ScreenCardState.UnsignedBuild => UnsignedBuildSentence,
+        ScreenCardState.DesktopNotSupported => DesktopNotSupportedSentence,
+        _ => Screen.Problem,
+    };
+
+    /// <summary>"Atlas is using Mail" while a bot uses the screen, "Paused" while the person stopped it, else null.</summary>
+    public string? ScreenActivity => ScreenState switch
+    {
+        ScreenCardState.Paused => PausedWords,
+        ScreenCardState.InUse => UsingWords(Screen.Bot, Screen.App),
+        _ => null,
+    };
+
+    /// <summary>The second switch is there only while the first is on.</summary>
+    public bool ShowsTakeOver => CanAllowScreen && Screen.Allowed;
+
+    /// <summary>
+    /// The apps the person chose "Always allow" for, shown whenever there is one to remove, the switch on or off. The
+    /// list holds one row for each app the person pressed "Always allow" for on this computer, and nothing else adds
+    /// to it.
+    /// </summary>
+    public IReadOnlyList<AllowedScreenApp> AllowedApps => ScreenState is ScreenCardState.Hidden ? [] : Screen.Apps;
 
     /// <summary>Every listed computer but this one, which has its own card.</summary>
     public IReadOnlyList<ComputerRow> OtherComputers =>
@@ -208,6 +324,12 @@ public sealed partial class ComputersViewModel(
     public static string CommandAccessibleName(string command) => $"{CommandLabel}: {command}";
 
     public static string RemoveFolderAccessibleName(string folder) => $"Stop offering {folder}";
+
+    public static string RemoveAppAccessibleName(string app) => $"Remove {app} from the apps bots may always use";
+
+    /// <summary>"Atlas is using Mail". Before the bot has acted in an app, it is using the screen.</summary>
+    public static string UsingWords(string? bot, string? app) =>
+        $"{(string.IsNullOrWhiteSpace(bot) ? "A bot" : bot)} is using {(string.IsNullOrWhiteSpace(app) ? "this screen" : app)}";
 
     public static string FormatStatus(bool connected, DateTimeOffset? lastSeenAt, DateTimeOffset now)
     {
@@ -251,6 +373,9 @@ public sealed partial class ComputersViewModel(
             {
                 await Load();
             }
+
+            // The person may have changed a system setting since the card was last shown.
+            await Here(here => here.CheckScreen());
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
@@ -395,6 +520,18 @@ public sealed partial class ComputersViewModel(
         await Load();
     }
 
+    /// <summary>"Let bots use this screen". Kept on this computer; the server hears of it only through the connector.</summary>
+    public Task SetAllowScreen(bool allowed) =>
+        CanAllowScreen || !allowed ? Here(here => here.SetAllowScreen(allowed)) : Task.CompletedTask;
+
+    public Task SetTakeOver(bool allowed) => Here(here => here.SetTakeOver(allowed));
+
+    public void PauseScreen() => thisComputer?.PauseScreen();
+
+    public void ResumeScreen() => thisComputer?.ResumeScreen();
+
+    public void RemoveAllowedApp(string id) => thisComputer?.RemoveAllowedApp(id);
+
     /// <summary>Drops in-flight loads and cancels any active code-expiry timer when leaving the screen.</summary>
     public void Leave()
     {
@@ -450,6 +587,7 @@ public sealed partial class ComputersViewModel(
     private void ThisComputerChanged()
     {
         OnPropertyChanged(nameof(ThisComputer));
+        OnPropertyChanged(nameof(Screen));
         OnPropertyChanged(nameof(ThisComputerStatus));
         OnPropertyChanged(nameof(OtherComputers));
         OnPropertyChanged(nameof(IsEmpty));

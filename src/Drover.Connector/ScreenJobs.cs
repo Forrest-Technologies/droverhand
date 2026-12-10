@@ -63,6 +63,9 @@ public sealed class ScreenJobs(
     /// <summary>The app of the window the session last acted in.</summary>
     private string? inUse;
 
+    /// <summary>The name of the bot the session's person talks to, as its jobs carry it, made safe to show.</summary>
+    private string holderBot = UnnamedBot;
+
     /// <summary>The size of the last picture of each listed window, which a point is checked against.</summary>
     private readonly Dictionary<string, ScreenSize> pictures = [];
 
@@ -109,8 +112,11 @@ public sealed class ScreenJobs(
 
     public const string FailedSentence = "The screen could not do that.";
 
-    /// <summary>What a bot is called until a screen job carries its name.</summary>
+    /// <summary>What a bot is called when a screen job carries no name for it, as from an older server.</summary>
     public const string UnnamedBot = "A bot";
+
+    /// <summary>The most characters of a bot's or an app's name this computer shows. A longer one is cut and ends "...".</summary>
+    public const int MaxNameCharacters = 80;
 
     public const string RefusedKeysSentence =
         "That key combination is refused on this computer: it locks the screen, ends the session, opens a place to run commands, or deletes for good.";
@@ -173,14 +179,16 @@ public sealed class ScreenJobs(
             lock (gate)
             {
                 var ended = running == 0 && time.GetUtcNow() - lastJobAt >= SessionIdle;
-                return new ScreenStatus(holder is not null && !ended, paused, holder is null || ended ? null : inUse);
+                var held = holder is not null && !ended;
+                return new ScreenStatus(held, paused, held ? inUse : null, held ? holderBot : null);
             }
         }
     }
 
     /// <summary>
     /// Raised when <see cref="Status"/> changed: a session started or ended, the screen was paused or resumed, or the
-    /// bot moved to another app. Raised on whichever thread the change happened on.
+    /// bot moved to another app. Raised too when the person's "Always allow" was kept, which changes the list the
+    /// desktop app shows. Raised on whichever thread the change happened on.
     /// </summary>
     public event Action? Changed;
 
@@ -197,6 +205,59 @@ public sealed class ScreenJobs(
     public static string PausedSentence(string person, string computer) => $"{person} paused the screen of {computer}.";
 
     public static string LockedSentence(string computer) => $"{computer} is locked.";
+
+    /// <summary>
+    /// A bot's name as this computer shows it to its person. The server sends it, so it is text to show and nothing
+    /// else, and a missing or empty one is <see cref="UnnamedBot"/>. It is never compared, parsed or acted on.
+    /// </summary>
+    public static string BotName(string? sent) => Shown(sent, UnnamedBot);
+
+    /// <summary>
+    /// A name from somewhere else, a bot's from the server or an app's from the app itself, as text a person can be
+    /// shown: control and format characters go, white space becomes single spaces, and a long name is cut. With
+    /// nothing left it is <paramref name="unnamed"/>.
+    /// </summary>
+    public static string Shown(string? sent, string unnamed)
+    {
+        if (string.IsNullOrWhiteSpace(sent))
+        {
+            return unnamed;
+        }
+
+        var shown = new StringBuilder(Math.Min(sent.Length, MaxNameCharacters));
+        var gap = false;
+
+        foreach (var rune in sent.EnumerateRunes())
+        {
+            if (Rune.IsWhiteSpace(rune))
+            {
+                gap = shown.Length > 0;
+                continue;
+            }
+
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.Surrogate
+                or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned or UnicodeCategory.LineSeparator
+                or UnicodeCategory.ParagraphSeparator)
+            {
+                continue;
+            }
+
+            if (shown.Length + (gap ? 1 : 0) + rune.Utf16SequenceLength > MaxNameCharacters)
+            {
+                return $"{shown}...";
+            }
+
+            if (gap)
+            {
+                shown.Append(' ');
+                gap = false;
+            }
+
+            shown.Append(rune);
+        }
+
+        return shown.Length == 0 ? unnamed : shown.ToString();
+    }
 
     public static string BackgroundSentence(string app) => $"{app} cannot be used in the background.";
 
@@ -269,8 +330,9 @@ public sealed class ScreenJobs(
         }
 
         var asking = new Holder(caller.Connector, job.Run.ToLowerInvariant(), job.Conversation.ToLowerInvariant());
+        var bot = BotName(job.Bot);
 
-        if (Enter(asking, caller, action) is { } busy)
+        if (Enter(asking, bot, caller, action) is { } busy)
         {
             return Refused(action, busy);
         }
@@ -281,7 +343,7 @@ public sealed class ScreenJobs(
 
             try
             {
-                return await Run(kind, request, asking, caller, action, cancellationToken);
+                return await Run(kind, request, asking, bot, caller, action, cancellationToken);
             }
             finally
             {
@@ -310,7 +372,7 @@ public sealed class ScreenJobs(
     /// Lets the job into the session, or says at once why not. A session starts at the first job of a root run and
     /// ends <see cref="SessionIdle"/> after its last; until then no other run, conversation or connector gets in.
     /// </summary>
-    private string? Enter(Holder asking, ScreenCaller caller, bool action)
+    private string? Enter(Holder asking, string bot, ScreenCaller caller, bool action)
     {
         bool started;
 
@@ -338,6 +400,7 @@ public sealed class ScreenJobs(
 
             running++;
             lastJobAt = now;
+            holderBot = bot;
         }
 
         if (started)
@@ -387,6 +450,7 @@ public sealed class ScreenJobs(
         typed.Clear();
         broughtForward = null;
         inUse = null;
+        holderBot = UnnamedBot;
     }
 
     private void Announce()
@@ -483,6 +547,7 @@ public sealed class ScreenJobs(
         string kind,
         JsonElement request,
         Holder asking,
+        string bot,
         ScreenCaller caller,
         bool action,
         CancellationToken cancellationToken)
@@ -517,7 +582,7 @@ public sealed class ScreenJobs(
                 return Refused(action, LockedSentence(caller.Computer));
             }
 
-            if (job.App is { } app && Unanswered(asking, caller, app) is { } unanswered)
+            if (job.App is { } app && Unanswered(asking, bot, caller, app) is { } unanswered)
             {
                 return Refused(action, unanswered);
             }
@@ -883,7 +948,8 @@ public sealed class ScreenJobs(
 
     private string AppOf(string window) => Listed(window) is { } known ? NameOf(known) : "That window";
 
-    private static string NameOf(ScreenWindow window) => string.IsNullOrWhiteSpace(window.App) ? "That window" : window.App;
+    // An app names itself, so its name is shown as text and nothing else.
+    private static string NameOf(ScreenWindow window) => Shown(window.App, "That window");
 
     private ScreenWindow? Listed(string window)
     {
@@ -937,7 +1003,7 @@ public sealed class ScreenJobs(
     /// answered at once, and at the first action in the app in a conversation the prompt is shown. The run never
     /// waits for the answer: its next action in the app finds it.
     /// </summary>
-    private string? Unanswered(Holder asking, ScreenCaller caller, ScreenWindow window)
+    private string? Unanswered(Holder asking, string bot, ScreenCaller caller, ScreenWindow window)
     {
         if (ScreenLimits.Identity(window.AppId) is not { } identity)
         {
@@ -978,7 +1044,7 @@ public sealed class ScreenJobs(
         if (first)
         {
             // The prompt is the host's code, so it is never called while this holds its own state.
-            _ = Ask(about, new ScreenAppQuestion(app, identity, asking.Conversation, caller));
+            _ = Ask(about, new ScreenAppQuestion(app, identity, asking.Conversation, caller, bot));
         }
 
         if (moved)
@@ -986,7 +1052,7 @@ public sealed class ScreenJobs(
             Announce();
         }
 
-        return allowed ? null : NeedsYesSentence(UnnamedBot, app);
+        return allowed ? null : NeedsYesSentence(bot, app);
     }
 
     /// <summary>
@@ -1020,6 +1086,12 @@ public sealed class ScreenJobs(
             {
                 alwaysAllowed.Add(question.AppId, question.App);
             }
+        }
+
+        // "Always allow" changed the list the desktop app shows.
+        if (answer is ScreenAppAnswer.AlwaysAllow)
+        {
+            Announce();
         }
     }
 
