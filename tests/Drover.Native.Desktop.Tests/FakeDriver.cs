@@ -156,7 +156,35 @@ internal sealed class FakeDriver : IDisposable
         [.. Sent().Where(message => (string?)message["method"] == "tools/call")
             .Select(message => ((string)message["params"]!["name"]!, message["params"]!["arguments"]!.AsObject()))];
 
-    public void Dispose() => folder.Delete(recursive: true);
+    /// <summary>
+    /// Removes the folder. A child the app ended is stopped without waiting, and Windows keeps a program's file
+    /// until its process is gone, so a refusal there is tried again for a few seconds.
+    /// </summary>
+    public void Dispose()
+    {
+        for (var attempt = 1; attempt < 100 && TryDelete() is not null; attempt++)
+        {
+            Thread.Sleep(50);
+        }
+
+        if (folder.Exists)
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private Exception? TryDelete()
+    {
+        try
+        {
+            folder.Delete(recursive: true);
+            return null;
+        }
+        catch (Exception held) when (held is UnauthorizedAccessException or IOException)
+        {
+            return held;
+        }
+    }
 
     #endregion
 
