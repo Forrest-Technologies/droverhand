@@ -73,12 +73,12 @@ except SystemExit:
 if not leaked:
     raise SystemExit("A secret outside the release environment must fail this check.")
 
-for name in ("source", "linux-build", "windows-build", "macos-build", "ios-simulator", "ios-testflight"):
+for name in ("source", "linux-build", "windows-build", "macos-build", "connector-build", "ios-simulator", "ios-testflight"):
     body = parsed[name]
     if "id-token:" in body or "attestations:" in body or "actions/attest-" in body:
         raise SystemExit(f"{name} must not mint attestations.")
 
-for name in ("source-attest", "linux-attest", "windows-attest", "macos-attest", "ios-ipa-attest"):
+for name in ("source-attest", "linux-attest", "windows-attest", "macos-attest", "connector-attest", "ios-ipa-attest"):
     body = parsed[name]
     if "dotnet " in body or "scripts/package" in body:
         raise SystemExit(f"{name} must only download and attest.")
@@ -126,6 +126,13 @@ for name, expected in (
 ):
     if expected not in parsed[name]:
         raise SystemExit(f"{name} is missing its build or verification step: {expected}")
+
+connector = parsed["connector-build"]
+for needle in ("rid: linux-x64", "rid: win-x64", "rid: osx-arm64", "--self-contained true", "-p:PublishSingleFile=true"):
+    if needle not in connector:
+        raise SystemExit(f"connector-build must publish all three drover-connector programs: {needle}")
+if "needs: connector-build" not in parsed["connector-attest"] or "connector-attest" not in parsed["publish"]:
+    raise SystemExit("Every drover-connector program must be attested before the release publishes it.")
 
 if any("environment:" in parsed[name] for name in ("ios-simulator", "android-dry-run")):
     raise SystemExit("Dry-run mobile builds must stay outside protected environments.")

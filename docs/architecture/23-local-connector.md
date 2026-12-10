@@ -4,7 +4,7 @@ Decision: [ADR 0039](../adr/0039-a-connector-on-a-persons-own-computer.md). Trac
 
 A person pairs their own computer with a space so bots they talk to can work in folders they offer on that machine. The connector makes outbound HTTPS requests only: the server never opens a connection to the person's computer.
 
-## Built today (layers 1a, 1b, 1c, 1d, 2a, and 2c)
+## Built today (layers 1a, 1b, 1c, 1d, 2a, 2b, and 2c)
 
 ### Data and tenancy (layer 1a)
 
@@ -62,7 +62,8 @@ A person pairs their own computer with a space so bots they talk to can work in 
 - **Paths (`FolderGuard`).** Every path is resolved to the real path the file system would open (links, junctions, Windows short names, and letter case as the file system spells it) and compared with each offered folder's real path on a separator boundary, so `/site` never matches `/site-old` and a link out of the folder is refused. A write whose final part is a link is refused, so is any path inside the connector's own settings folder, and the root of a drive cannot be offered. On Windows, UNC, device and long-prefix paths, drive-relative paths, `:` streams, and reserved device names are refused. Relative paths are taken from the job's folder, or the first offered folder.
 - **Commands (`LocalProcess`).** `/bin/sh -c` on Linux and macOS, `powershell -NoProfile -NonInteractive -Command` on Windows, the command passed as one argument, stdin closed, output streamed as it comes. A timeout or a cancel kills the whole process tree. `local.run` is not confined to the offered folders: it runs as the person, which the approval card says. A program a command leaves running after the shell has exited is not tracked once the shell is gone.
 - **Exceptions to the banned symbols.** `System.Diagnostics.Process` in `LocalProcess.cs` and `System.Console` in the program's `Program.cs` (both in `.editorconfig` with the reason), and `HttpClient` construction in `ConnectorHttp.cs` (a `#pragma` with the reason).
-- **Unsigned binaries.** The program is not signed. macOS Gatekeeper refuses to open it until the person allows it in System Settings, Privacy and Security (or removes the quarantine attribute), and Windows SmartScreen shows "Windows protected your PC" until the person chooses "Run anyway". Packaging is layer 2b.
+- **Unsigned binaries.** The program is not signed. macOS Gatekeeper refuses to open it until the person allows it in System Settings, Privacy and Security (or removes the quarantine attribute), and Windows SmartScreen shows "Windows protected your PC" until the person chooses "Run anyway". The checksum and attestation below are how a person knows the file is ours.
+- **Packaging (layer 2b).** `release.yml` job `connector-build` publishes the program self-contained and single-file on each platform's own runner: `drover-connector-v<version>-linux-x64.tar.gz`, `drover-connector-v<version>-osx-arm64.tar.gz` (built on macOS so it carries the ad hoc signature Apple silicon needs), and `drover-connector-v<version>-win-x64.exe`, each with a `.sha256`, after starting each program once to prove it runs. `connector-attest` attests all three on manual runs and tags alike, and a tag attaches them to the GitHub release. No image and no registry (ADR 0009). `scripts/check-release-workflow.py` asserts the three programs and their attestation before release. [Desktop installers](../desktop-installers.md#the-connector-program) shows how to verify a download.
 
 ### Client: Computers screen (layer 2c)
 
@@ -79,5 +80,4 @@ A person pairs their own computer with a space so bots they talk to can work in 
 
 ## Remaining layers (planned in #661)
 
-- **Layer 2b (#1537):** unsigned release packaging of `drover-connector` for Linux, macOS, and Windows.
 - **Layers 3–5 (#1539–#1541):** `local.agent` over ACP, desktop app hosting of `ConnectorLoop`, and bundled registry discovery with `session/load`.

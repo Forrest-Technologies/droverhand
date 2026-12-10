@@ -53,6 +53,18 @@ gh attestation verify drover-windows-x64-1.2.3-signed.msix \
   --source-ref refs/tags/v1.2.3
 ```
 
+## The connector program
+
+A release also carries `drover-connector`, the program that lets bots use a computer you allow (see [the local connector](architecture/23-local-connector.md)): `drover-connector-v1.2.3-linux-x64.tar.gz`, `drover-connector-v1.2.3-osx-arm64.tar.gz`, and `drover-connector-v1.2.3-win-x64.exe`, each with a `.sha256`. It is self-contained (no .NET to install) and unsigned, so macOS and Windows warn before the first start. Verify it the same way:
+
+```bash
+sha256sum --check drover-connector-v1.2.3-linux-x64.tar.gz.sha256
+gh attestation verify drover-connector-v1.2.3-linux-x64.tar.gz \
+  --repo Forrest-Technologies/droverhand \
+  --signer-workflow Forrest-Technologies/droverhand/.github/workflows/release.yml \
+  --source-ref refs/tags/v1.2.3
+```
+
 ## Maintainer release setup
 
 The `release` workflow builds on GitHub-hosted runners. Run **Actions → release → Run workflow** on a branch to build the Windows MSIX, macOS DMG, Linux DEB and AppImage, Android APK, and iOS Simulator app for testing. The workflow attests the unsigned desktop packages. It cannot publish a GitHub release. Version tags at commits on `main` may publish releases after the signing jobs pass through the protected `release` environment.
