@@ -13,21 +13,26 @@ public sealed class AccountMenu : Grid
 
     private readonly Menu menu = new();
 
-    private readonly Dialog notifications = new() { Title = "Notifications on this device" };
+    // Dialogs are constructed lazily on first open so every page bar and phone dock avoids building unused overlays.
+    private Dialog? notifications;
 
-    private readonly Dialog? updates;
+    private Dialog? updates;
 
-    private readonly TextBlock? updateDetail;
+    private TextBlock? updateDetail;
 
-    private readonly Switch? updateChecks;
+    private Switch? updateChecks;
 
-    private readonly Button? checkUpdate;
+    private Button? checkUpdate;
 
-    private readonly Button? installUpdate;
+    private Button? installUpdate;
 
     private bool refreshingUpdates;
 
-    private readonly Dialog about = new() { Title = "About DroverHand" };
+    private Dialog? about;
+
+    private (bool Git, bool Updates, string UpdatesLabel, bool Status)? itemsShown;
+
+    private bool shapedForDock;
 
     #endregion
 
@@ -35,45 +40,7 @@ public sealed class AccountMenu : Grid
 
     public AccountMenu()
     {
-        notifications.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) => NotificationsChanged());
-        about.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) => AboutChanged());
         Children.Add(menu);
-        Children.Add(notifications);
-        Children.Add(about);
-
-        // A build without the update key shows no update controls. The dialog stays out of the tree, including the
-        // phone dock.
-        if (model.ShowsUpdates)
-        {
-            updates = new Dialog();
-            updateDetail = Styles.Text(null, "DvTextParagraph");
-            updateChecks = new Switch { Label = "Check for desktop updates" };
-            checkUpdate = new Button { Content = "Check now" };
-            installUpdate = new Button { Content = model.InstallLabel, Kind = ButtonKind.Primary };
-            updates.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) => UpdatesChanged());
-            updateChecks.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) => UpdateChecksChanged());
-            checkUpdate.Click += (_, _) => _ = model.CheckUpdates();
-            installUpdate.Click += (_, _) => _ = model.InstallUpdate();
-
-            var updateBody = new StackPanel { Spacing = Tokens.Number("DvSpace4") };
-            updateBody.Children.Add(updateDetail);
-            updateBody.Children.Add(updateChecks);
-            var updateActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
-            updateActions.Children.Add(checkUpdate);
-            updateActions.Children.Add(installUpdate);
-            updates.Body = updateBody;
-            updates.Actions = updateActions;
-            Children.Add(updates);
-        }
-        else
-        {
-            updates = null;
-            updateDetail = null;
-            updateChecks = null;
-            checkUpdate = null;
-            installUpdate = null;
-        }
-
         model.PropertyChanged += (_, _) => Show();
         Unloaded += (_, _) => model.Dispose();
         this.WhenShownOrRethemed(Show);
@@ -117,11 +84,19 @@ public sealed class AccountMenu : Grid
         ShowUpdates();
         ShowAbout();
 
-        if (Compact)
+        if (Compact && !shapedForDock)
         {
+            shapedForDock = true;
             ShapeForDock();
         }
 
+        var itemsKey = (model.ShowsGit, model.ShowsUpdates, model.UpdatesLabel, model.ShowsStatus);
+        if (itemsShown == itemsKey)
+        {
+            return;
+        }
+
+        itemsShown = itemsKey;
         menu.Items.Clear();
 
         // The shell shows the choices, over whichever screen is open, because a choice makes the screen again.
@@ -171,6 +146,18 @@ public sealed class AccountMenu : Grid
     // The control is made each time the dialog opens, so the device is asked afresh, and let go when it closes.
     private void ShowNotifications()
     {
+        if (!model.NotificationsOpen && notifications is null)
+        {
+            return;
+        }
+
+        if (notifications is null)
+        {
+            notifications = new() { Title = "Notifications on this device" };
+            notifications.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) => NotificationsChanged());
+            Children.Add(notifications);
+        }
+
         if (model.NotificationsOpen && !notifications.Open)
         {
             notifications.Body = new DevicePush { TitleHidden = true };
@@ -186,19 +173,41 @@ public sealed class AccountMenu : Grid
 
     private void ShowUpdates()
     {
-        if (updates is null || updateDetail is null || updateChecks is null || checkUpdate is null
-            || installUpdate is null)
+        if (!model.ShowsUpdates || (!model.UpdatesOpen && updates is null))
         {
             return;
         }
 
+        if (updates is null)
+        {
+            updates = new Dialog();
+            updateDetail = Styles.Text(null, "DvTextParagraph");
+            updateChecks = new Switch { Label = "Check for desktop updates" };
+            checkUpdate = new Button { Content = "Check now" };
+            installUpdate = new Button { Content = model.InstallLabel, Kind = ButtonKind.Primary };
+            updates.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) => UpdatesChanged());
+            updateChecks.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) => UpdateChecksChanged());
+            checkUpdate.Click += (_, _) => _ = model.CheckUpdates();
+            installUpdate.Click += (_, _) => _ = model.InstallUpdate();
+
+            var updateBody = new StackPanel { Spacing = Tokens.Number("DvSpace4") };
+            updateBody.Children.Add(updateDetail);
+            updateBody.Children.Add(updateChecks);
+            var updateActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
+            updateActions.Children.Add(checkUpdate);
+            updateActions.Children.Add(installUpdate);
+            updates.Body = updateBody;
+            updates.Actions = updateActions;
+            Children.Add(updates);
+        }
+
         updates.Title = model.UpdatesTitle;
-        updateDetail.Text = model.UpdatesDetail;
+        updateDetail!.Text = model.UpdatesDetail;
         refreshingUpdates = true;
-        updateChecks.Value = model.UpdateChecksEnabled;
+        updateChecks!.Value = model.UpdateChecksEnabled;
         refreshingUpdates = false;
-        checkUpdate.IsEnabled = model.CanCheckUpdates;
-        installUpdate.Content = model.InstallLabel;
+        checkUpdate!.IsEnabled = model.CanCheckUpdates;
+        installUpdate!.Content = model.InstallLabel;
         installUpdate.IsEnabled = model.CanInstallUpdate;
         installUpdate.Visibility = model.CanInstallUpdate ? Visibility.Visible : Visibility.Collapsed;
         updates.Open = model.UpdatesOpen;
@@ -207,6 +216,18 @@ public sealed class AccountMenu : Grid
     // Made each time it opens, so a notice from the last save is not shown again.
     private void ShowAbout()
     {
+        if (!model.AboutOpen && about is null)
+        {
+            return;
+        }
+
+        if (about is null)
+        {
+            about = new() { Title = "About DroverHand" };
+            about.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) => AboutChanged());
+            Children.Add(about);
+        }
+
         if (model.AboutOpen && !about.Open)
         {
             about.Body = new AboutDrover();
@@ -254,7 +275,7 @@ public sealed class AccountMenu : Grid
     // The item that opened the dialog is in a closed menu, so the focus goes back to the menu's own button.
     private void NotificationsChanged()
     {
-        if (!notifications.Open && model.NotificationsOpen)
+        if (notifications is not null && !notifications.Open && model.NotificationsOpen)
         {
             model.NotificationsOpen = false;
             menu.ReturnFocusToTrigger();
@@ -272,7 +293,7 @@ public sealed class AccountMenu : Grid
 
     private void AboutChanged()
     {
-        if (!about.Open && model.AboutOpen)
+        if (about is not null && !about.Open && model.AboutOpen)
         {
             model.AboutOpen = false;
             menu.ReturnFocusToTrigger();

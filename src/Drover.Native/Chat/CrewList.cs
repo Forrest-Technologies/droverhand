@@ -15,6 +15,12 @@ public sealed class CrewList : Grid
 
     private string? shape;
 
+    private IReadOnlyList<CrewNode>? flatSource;
+
+    private IReadOnlyList<(BotSummary Bot, int Depth)> flatRows = [];
+
+    private bool updating;
+
     #endregion
 
     #region Constructors
@@ -30,18 +36,18 @@ public sealed class CrewList : Grid
     #region Properties
 
     public static readonly DependencyProperty CrewProperty =
-        Dp.Register<CrewList, IReadOnlyList<CrewNode>>(nameof(Crew), [], crew => crew.Show());
+        Dp.Register<CrewList, IReadOnlyList<CrewNode>>(nameof(Crew), [], crew => crew.ShowIfLive());
 
-    public static readonly DependencyProperty SelectedIdProperty = Dp.Register<CrewList, Guid?>(nameof(SelectedId), null, crew => crew.Show());
+    public static readonly DependencyProperty SelectedIdProperty = Dp.Register<CrewList, Guid?>(nameof(SelectedId), null, crew => crew.ShowIfLive());
 
     public static readonly DependencyProperty WorkingProperty =
-        Dp.Register<CrewList, IReadOnlySet<Guid>>(nameof(Working), ImmutableHashSet<Guid>.Empty, crew => crew.Show());
+        Dp.Register<CrewList, IReadOnlySet<Guid>>(nameof(Working), ImmutableHashSet<Guid>.Empty, crew => crew.ShowIfLive());
 
     public static readonly DependencyProperty ForYouProperty = Dp.Register<CrewList, IReadOnlyDictionary<Guid, Attention>>(
-        nameof(ForYou), ImmutableDictionary<Guid, Attention>.Empty, crew => crew.Show());
+        nameof(ForYou), ImmutableDictionary<Guid, Attention>.Empty, crew => crew.ShowIfLive());
 
     public static readonly DependencyProperty HandoffsProperty = Dp.Register<CrewList, IReadOnlyDictionary<Guid, Handoff>>(
-        nameof(Handoffs), ImmutableDictionary<Guid, Handoff>.Empty, crew => crew.Show());
+        nameof(Handoffs), ImmutableDictionary<Guid, Handoff>.Empty, crew => crew.ShowIfLive());
 
     public IReadOnlyList<CrewNode> Crew
     {
@@ -81,19 +87,68 @@ public sealed class CrewList : Grid
 
     #endregion
 
+    #region Public Methods
+
+    /// <summary>Applies all crew inputs in a single pass instead of redrawing once per property.</summary>
+    public void Update(
+        IReadOnlyList<CrewNode> crew,
+        Guid? selectedId,
+        IReadOnlySet<Guid> working,
+        IReadOnlyDictionary<Guid, Attention> forYou,
+        IReadOnlyDictionary<Guid, Handoff> handoffs)
+    {
+        updating = true;
+        try
+        {
+            Crew = crew;
+            SelectedId = selectedId;
+            Working = working;
+            ForYou = forYou;
+            Handoffs = handoffs;
+        }
+        finally
+        {
+            updating = false;
+        }
+
+        Show();
+    }
+
+    #endregion
+
     #region Private Methods
+
+    private void ShowIfLive()
+    {
+        if (!updating)
+        {
+            Show();
+        }
+    }
+
+    private IReadOnlyList<(BotSummary Bot, int Depth)> FlatRows()
+    {
+        var crew = Crew;
+        if (!ReferenceEquals(flatSource, crew))
+        {
+            flatSource = crew;
+            flatRows = ChatRows.CrewRows(crew);
+        }
+
+        return flatRows;
+    }
 
     // The tree is laid out again only when its shape changed: who is in it, and under whom. Otherwise each row is
     // told what changed and stays where it is, so the focus and a pulse under way are left alone.
     private void Show()
     {
-        var flat = ChatRows.CrewRows(Crew);
+        var flat = FlatRows();
         var now = string.Join('|', flat.Select(row => $"{row.Bot.Id}:{row.Bot.ParentBotId}:{row.Depth}"));
 
         if (now != shape)
         {
             shape = now;
-            Lay();
+            Lay(flat);
         }
 
         foreach (var (bot, _) in flat)
@@ -108,9 +163,9 @@ public sealed class CrewList : Grid
         }
     }
 
-    private void Lay()
+    private void Lay(IReadOnlyList<(BotSummary Bot, int Depth)> flat)
     {
-        var kept = ChatRows.CrewRows(Crew).Select(row => row.Bot.Id).ToHashSet();
+        var kept = flat.Select(row => row.Bot.Id).ToHashSet();
         foreach (var removed in rows.Keys.Where(id => !kept.Contains(id)).ToList())
         {
             rows.Remove(removed);

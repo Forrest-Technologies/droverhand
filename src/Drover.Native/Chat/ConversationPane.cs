@@ -83,7 +83,7 @@ public sealed class ConversationPane : Grid
         Children.Add(picker);
         Children.Add(readBox);
         Children.Add(statusHost);
-        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        Background = Tokens.Transparent;
         AllowDrop = true;
         DragOver += Carried;
         DragLeave += (_, _) => SetDropping(false);
@@ -119,18 +119,26 @@ public sealed class ConversationPane : Grid
 
     #region Properties
 
-    /// <summary>The conversation this shows. Each conversation gets a pane of its own; a pane is not handed another.</summary>
+    /// <summary>The conversation this shows. Reused across bot switches so the list and composer stay mounted.</summary>
     public ConversationViewModel? Model
     {
         get => model;
         set
         {
+            if (ReferenceEquals(model, value))
+            {
+                return;
+            }
+
             if (model is not null)
             {
                 model.PropertyChanged -= Changed;
                 model.Composer.PropertyChanged -= ComposerChanged;
             }
 
+            picker.Close();
+            shownMissing = null;
+            shownLoadFailed = null;
             model = value;
 
             if (model is not null)
@@ -235,8 +243,6 @@ public sealed class ConversationPane : Grid
         {
             SetDropping(false);
         }
-
-        Paint();
     }
 
     private void UpdateStatusLabel()

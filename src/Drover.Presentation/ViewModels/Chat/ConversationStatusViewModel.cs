@@ -98,7 +98,7 @@ public sealed class ConversationStatusViewModel : ObservableObject
     /// </summary>
     public static string? State(ConversationStatusFacts facts) =>
         facts.Waiting ? WaitingForYou
-        : facts.Messages.LastOrDefault(message => message.Streaming) is { } arriving ? ChatRows.Arriving(arriving)
+        : LastStreaming(facts.Messages) is { } arriving ? ChatRows.Arriving(arriving)
         : Running(facts.Messages) is { } tool ? tool.Label
         : facts.Thinking ? TurnLedger.Thinking
         : null;
@@ -107,8 +107,35 @@ public sealed class ConversationStatusViewModel : ObservableObject
 
     #region Private Methods
 
-    private static ToolCard? Running(IReadOnlyList<ChatMessage> messages) =>
-        messages.SelectMany(message => message.Tools).LastOrDefault(tool => tool.Phase is ToolPhase.Running);
+    private static ChatMessage? LastStreaming(IReadOnlyList<ChatMessage> messages)
+    {
+        for (var index = messages.Count - 1; index >= 0; index--)
+        {
+            if (messages[index].Streaming)
+            {
+                return messages[index];
+            }
+        }
+
+        return null;
+    }
+
+    private static ToolCard? Running(IReadOnlyList<ChatMessage> messages)
+    {
+        for (var index = messages.Count - 1; index >= 0; index--)
+        {
+            var tools = messages[index].Tools;
+            for (var toolIndex = tools.Count - 1; toolIndex >= 0; toolIndex--)
+            {
+                if (tools[toolIndex].Phase is ToolPhase.Running)
+                {
+                    return tools[toolIndex];
+                }
+            }
+        }
+
+        return null;
+    }
 
     // One view model for a run, kept while the line shows that run: the reply's words arrive again from the server
     // with more known about them, and what was read, or is being read, must not be lost with the first of them.

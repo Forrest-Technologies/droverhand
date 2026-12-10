@@ -84,6 +84,20 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
 
     private IReadOnlyList<ChatMessage> built = [];
 
+    // While a run streams, the stored historical prefix does not change from chunk to chunk, so it is built once and
+    // reused by reference in front of the active run's rebuilt tail.
+    private StreamingPrefixCache? streamingPrefix;
+
+    private HandoverCache? cachedHandover;
+
+    private (Guid? HeldCallId, ScreenAccess ScreenAccess, string? ScreenSetupHref) cachedTakeoversKey;
+
+    private ScreenTakeovers? cachedTakeovers;
+
+    private Guid cachedRunAddressBotId;
+
+    private Func<Guid, string>? cachedRunAddress;
+
     private ThreadSummary? thread;
 
     private RunView? run;
@@ -288,15 +302,28 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
     public IReadOnlyList<AttachmentItem> Attachments => draft.Items;
 
     /// <summary>What a request for a person at the bot's screen needs from this conversation and the page around it.</summary>
-    public ScreenTakeovers Takeovers => new(
-        parameters.HeldCallId,
-        parameters.ScreenAccess,
-        parameters.ScreenSetupHref,
-        OpenScreen,
-        HandBack,
-        LoadSecretInput,
-        SendSecretInput,
-        CancelSecretInput);
+    public ScreenTakeovers Takeovers
+    {
+        get
+        {
+            var key = (parameters.HeldCallId, parameters.ScreenAccess, parameters.ScreenSetupHref);
+            if (cachedTakeovers is null || cachedTakeoversKey != key)
+            {
+                cachedTakeoversKey = key;
+                cachedTakeovers = new(
+                    key.HeldCallId,
+                    key.ScreenAccess,
+                    key.ScreenSetupHref,
+                    OpenScreen,
+                    HandBack,
+                    LoadSecretInput,
+                    SendSecretInput,
+                    CancelSecretInput);
+            }
+
+            return cachedTakeovers;
+        }
+    }
 
     /// <summary>In place of the field to write in, on a bot's side of work handed to it.</summary>
     public string ReadHint => Working ? $"{Bot.Name} is doing this for {Asker}." : $"{Bot.Name} did this for {Asker}. It is here to read.";
@@ -475,11 +502,31 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         }
 
         loading = true;
+        Task<MessagePageResponse>? speculativePage = null;
+        Task<ConversationModelChoice?>? speculativeModels = null;
         try
         {
-            thread = Main ? await api.OpenMainThread(SpaceId, Bot.Id) : await api.GetThread(SpaceId, parameters.ThreadId!.Value);
+            var known = !ReadOnly
+                && parameters.KnownThread is { } candidate
+                && candidate.BotId == Bot.Id
+                && (Main ? candidate.IsMain : candidate.Id == parameters.ThreadId)
+                    ? candidate
+                    : null;
+
+            var openingThread = Main ? api.OpenMainThread(SpaceId, Bot.Id) : api.GetThread(SpaceId, parameters.ThreadId!.Value);
+            if (known is not null)
+            {
+                // The thread id is already known from the crew list, so read the newest message page and available
+                // models in parallel with opening the thread instead of waiting a full round-trip first. Tool history
+                // waits for the authoritative active run id returned by opening the thread.
+                speculativePage = api.ListMessagePage(SpaceId, known.Id, null, PageSize);
+                speculativeModels = LoadModels(known.Id);
+            }
+
+            thread = await openingThread;
             if (thread.BotId != Bot.Id)
             {
+                ObserveFaults(speculativePage, speculativeModels);
                 (thread, missing) = (null, true);
                 return;
             }
@@ -487,18 +534,35 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
             // A bot's side of handed work is one task and what was done for it, so it is read whole.
             if (ReadOnly)
             {
+                ObserveFaults(speculativePage, speculativeModels);
                 stored = await api.ListMessages(SpaceId, thread.Id);
                 await FollowHandedWork(thread.Id);
                 return;
             }
 
-            // The newest page with the tool calls its runs made, and the models it may answer with, are read
-            // together; neither needs the other.
-            var said = ReadNewest(thread.Id, thread.ActiveRunId);
-            var models = LoadModels(thread.Id);
-            await Task.WhenAll(said, models);
-            Take(await said);
-            Composer.ShowModels(await models);
+            Task<MessagePageResponse> pageTask;
+            Task<ConversationModelChoice?> models;
+            if (known is not null && known.Id == thread.Id)
+            {
+                pageTask = speculativePage!;
+                models = speculativeModels!;
+                speculativePage = null;
+                speculativeModels = null;
+            }
+            else
+            {
+                ObserveFaults(speculativePage, speculativeModels);
+                speculativePage = null;
+                speculativeModels = null;
+                pageTask = api.ListMessagePage(SpaceId, thread.Id, null, PageSize);
+                models = LoadModels(thread.Id);
+            }
+
+            // Show the conversation as soon as its messages and tool history arrive; model choices fill in once ready
+            // without holding back the first render of what was said.
+            var page = await pageTask;
+            var toolHistory = await ReadToolHistory(thread.Id, RunsToRead(page.Messages, null), thread.ActiveRunId, default);
+            Take(new PageRead(page, toolHistory));
 
             if (!Main)
             {
@@ -507,21 +571,50 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
 
             ResumeActiveRun(thread);
             await ReportBusy();
-            await ShownThenMarkSeen();
+            var shownAndSeen = ShownThenMarkSeen();
+            var loadedModels = await models;
+            Composer.ShowModels(loadedModels);
+            Changed();
+            await shownAndSeen;
         }
         catch (DroverApiException exception) when (!Main && exception.StatusCode is HttpStatusCode.NotFound)
         {
+            ObserveFaults(speculativePage, speculativeModels);
             logger.LogInformation(exception, "Thread {ThreadId} was not found", parameters.ThreadId);
             missing = true;
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
+            ObserveFaults(speculativePage, speculativeModels);
             logger.LogWarning(exception, "A request to the server failed in the {Screen}", nameof(ConversationViewModel));
             loadProblem = Failures.Sentence(exception);
         }
         finally
         {
             loading = false;
+        }
+    }
+
+    private void ObserveFaults(params Task?[] tasks)
+    {
+        foreach (var task in tasks)
+        {
+            if (task is not null)
+            {
+                _ = ObserveFault(task);
+            }
+        }
+    }
+
+    private async Task ObserveFault(Task task)
+    {
+        try
+        {
+            await task;
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogDebug(exception, "Discarded a speculative conversation read in the {Screen}", nameof(ConversationViewModel));
         }
     }
 
@@ -677,13 +770,6 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         }
 
         return runIds;
-    }
-
-    // The newest page of the conversation, with the tool calls of its runs.
-    private async Task<PageRead> ReadNewest(Guid threadId, Guid? activeRunId, CancellationToken cancellationToken = default)
-    {
-        var page = await api.ListMessagePage(SpaceId, threadId, null, PageSize, cancellationToken);
-        return new(page, await ReadToolHistory(threadId, RunsToRead(page.Messages, null), activeRunId, cancellationToken));
     }
 
     // What has been read of the conversation, again: from its first message on, so a change anywhere in it is seen
@@ -1995,13 +2081,41 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
             await Tell(OnBusyChanged, reportedBusy);
         }
 
-        var waiting = Build().AllTools().Select(tool => tool.Takeover).LastOrDefault(takeover => takeover is { Waits: true });
+        var waiting = LastWaitingTakeover(Build());
 
         if (waiting != reportedTakeover)
         {
             reportedTakeover = waiting;
             await Tell(OnTakeoverChanged, waiting);
         }
+    }
+
+    private static Takeover? LastWaitingTakeover(IReadOnlyList<ChatMessage> messages)
+    {
+        if (messages is PrefixWithTailList joined)
+        {
+            var inTail = LastWaitingTakeoverIn(joined.Tail);
+            return inTail ?? (joined.PrefixHasWaitingTakeover ? LastWaitingTakeoverIn(joined.Prefix) : null);
+        }
+
+        return LastWaitingTakeoverIn(messages);
+    }
+
+    private static Takeover? LastWaitingTakeoverIn(IReadOnlyList<ChatMessage> messages)
+    {
+        for (var i = messages.Count - 1; i >= 0; i--)
+        {
+            var tools = messages[i].Tools;
+            for (var t = tools.Count - 1; t >= 0; t--)
+            {
+                if (tools[t].Takeover is { Waits: true } waiting)
+                {
+                    return waiting;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static Task Tell<T>(Func<T, Task>? listener, T value) => listener?.Invoke(value) ?? Task.CompletedTask;
@@ -2039,33 +2153,127 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
 
     private IReadOnlyList<ChatMessage> Rebuild()
     {
+        var handover = CurrentHandover();
+        var reader = Reader;
+        var cardReader = session.Current is { } person ? new CardReader(person.UserId, ReadOnly, thread?.IsShared is true) : null;
+        var idle = !ReadOnly && !loading && !LoadFailed && !sending && !changing && !Working && thread is not null;
+
+        if (!idle && run is { IsActive: true } activeRun && stored.Count > 0 && !RunOverlapsStored(stored, activeRun))
+        {
+            return RebuildStreaming(activeRun, handover, reader, cardReader);
+        }
+
+        streamingPrefix = null;
         var timeline = ChatTimeline.Merge(stored, run);
         var messages = timeline
             .ToChatMessages(
                 history.With(run),
                 run,
                 fileId => api.FileAddress(SpaceId, fileId),
-                new Handover(
-                    Bot.Name,
-                    parameters.Crew.ToDictionary(bot => bot.Id, bot => bot.Name),
-                    parameters.WorkAddress,
-                    BotId: Bot.Id,
-                    LimitsAddress: CanEditBot ? Addresses.BotLimits : null,
-                    HandoffAddress: Addresses.Moment,
-                    Pictures: parameters.Crew
-                        .Where(bot => bot.Avatar?.FileId is not null)
-                        .ToDictionary(bot => bot.Id, bot => api.FileAddress(SpaceId, bot.Avatar!.FileId!.Value)),
-                    SheetPictures: parameters.Crew
-                        .Where(bot => bot.Avatar?.SheetFileId is not null)
-                        .ToDictionary(bot => bot.Id, bot => api.FileAddress(SpaceId, bot.Avatar!.SheetFileId!.Value)),
-                    Sheets: parameters.Crew
-                        .Where(bot => bot.Avatar?.Sheet is not null)
-                        .ToDictionary(bot => bot.Id, bot => bot.Avatar!.Sheet!)),
-                Reader,
-                session.Current is { } person ? new CardReader(person.UserId, ReadOnly, thread?.IsShared is true) : null)
-            .OfferingVersions(idle: !ReadOnly && !loading && !LoadFailed && !sending && !changing && !Working && thread is not null)
+                handover,
+                reader,
+                cardReader)
+            .OfferingVersions(idle: idle)
             .InTurns();
         return AttachOutreach(timeline, AttachSuggestions(timeline, messages));
+    }
+
+    // While a run streams, only the active run's messages and tool calls change; the historical stored messages stay
+    // identical by reference so MessageList skips redrawing them and Build() runs in O(active run) time.
+    private PrefixWithTailList RebuildStreaming(
+        RunView activeRun,
+        Handover handover,
+        UsageReader? reader,
+        CardReader? cardReader)
+    {
+        var prefixKey = new StreamingPrefixKey(stored, history, handover, reader, cardReader, thread?.Id);
+        if (streamingPrefix is null || !streamingPrefix.Key.Matches(prefixKey))
+        {
+            var storedTimeline = ChatTimeline.Merge(stored, null);
+            var prefixMessages = storedTimeline
+                .ToChatMessages(
+                    history,
+                    null,
+                    fileId => api.FileAddress(SpaceId, fileId),
+                    handover,
+                    reader,
+                    cardReader)
+                .OfferingVersions(idle: false)
+                .InTurns();
+            prefixMessages = AttachOutreach(storedTimeline, AttachSuggestions(storedTimeline, prefixMessages));
+            streamingPrefix = new(prefixKey, prefixMessages, LastWaitingTakeoverIn(prefixMessages) is not null);
+        }
+
+        var tailTimeline = ChatTimeline.Merge([], activeRun);
+        var tailMessages = tailTimeline
+            .ToChatMessages(
+                history.With(activeRun),
+                activeRun,
+                fileId => api.FileAddress(SpaceId, fileId),
+                handover,
+                reader,
+                cardReader)
+            .OfferingVersions(idle: false)
+            .InTurns();
+        tailMessages = AttachOutreach(tailTimeline, AttachSuggestions(tailTimeline, tailMessages));
+        return new PrefixWithTailList(streamingPrefix.Messages, tailMessages, streamingPrefix.HasWaitingTakeover);
+    }
+
+    private static bool RunOverlapsStored(IReadOnlyList<MessageResponse> messages, RunView activeRun)
+    {
+        for (var i = messages.Count - 1; i >= 0; i--)
+        {
+            var storedMessage = messages[i];
+            if (storedMessage.Position is null || storedMessage.RunId == activeRun.RunId)
+            {
+                return true;
+            }
+
+            foreach (var runMessage in activeRun.Messages)
+            {
+                if (runMessage.Id == storedMessage.Id)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private Handover CurrentHandover()
+    {
+        var spaceId = SpaceId;
+        var canEdit = CanEditBot;
+        if (cachedHandover is { } cached
+            && cached.BotId == Bot.Id
+            && cached.BotName == Bot.Name
+            && cached.SpaceId == spaceId
+            && cached.CanEditBot == canEdit
+            && ReferenceEquals(cached.Crew, parameters.Crew)
+            && ReferenceEquals(cached.WorkAddress, parameters.WorkAddress))
+        {
+            return cached.Value;
+        }
+
+        var handover = new Handover(
+            Bot.Name,
+            parameters.Crew.ToDictionary(bot => bot.Id, bot => bot.Name),
+            parameters.WorkAddress,
+            BotId: Bot.Id,
+            LimitsAddress: canEdit ? Addresses.BotLimits : null,
+            HandoffAddress: Addresses.Moment,
+            Pictures: parameters.Crew
+                .Where(bot => bot.Avatar?.FileId is not null)
+                .ToDictionary(bot => bot.Id, bot => api.FileAddress(spaceId, bot.Avatar!.FileId!.Value)),
+            SheetPictures: parameters.Crew
+                .Where(bot => bot.Avatar?.SheetFileId is not null)
+                .ToDictionary(bot => bot.Id, bot => api.FileAddress(spaceId, bot.Avatar!.SheetFileId!.Value)),
+            Sheets: parameters.Crew
+                .Where(bot => bot.Avatar?.Sheet is not null)
+                .ToDictionary(bot => bot.Id, bot => bot.Avatar!.Sheet!));
+        cachedHandover = new(Bot.Id, Bot.Name, spaceId, canEdit, parameters.Crew, parameters.WorkAddress, handover);
+        return handover;
     }
 
 
@@ -2271,8 +2479,19 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         List.Moment = parameters.Moment;
         List.MoreBefore = hasEarlier && !ReadOnly;
         List.Takeovers = Takeovers;
-        List.RunAddress = Main ? runId => Addresses.Activity(Bot.Id, runId) : null;
+        List.RunAddress = Main ? RunAddressFor(Bot.Id) : null;
         List.Update();
+    }
+
+    private Func<Guid, string> RunAddressFor(Guid botId)
+    {
+        if (cachedRunAddress is null || cachedRunAddressBotId != botId)
+        {
+            cachedRunAddressBotId = botId;
+            cachedRunAddress = runId => Addresses.Activity(botId, runId);
+        }
+
+        return cachedRunAddress;
     }
 
     private void ShowComposer()
@@ -2338,6 +2557,80 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
             && Space == other.Space
             && (Loading, LoadProblem, Sending, Changing) == (other.Loading, other.LoadProblem, other.Sending, other.Changing);
     }
+
+    private sealed record HandoverCache(
+        Guid BotId,
+        string BotName,
+        Guid SpaceId,
+        bool CanEditBot,
+        IReadOnlyList<BotSummary> Crew,
+        Func<Guid, Guid, string>? WorkAddress,
+        Handover Value);
+
+    private sealed record StreamingPrefixKey(
+        IReadOnlyList<MessageResponse> Stored,
+        ImmutableDictionary<Guid, ToolCallView> History,
+        Handover Handover,
+        UsageReader? Reader,
+        CardReader? CardReader,
+        Guid? ThreadId)
+    {
+        public bool Matches(StreamingPrefixKey other) =>
+            ReferenceEquals(Stored, other.Stored)
+            && ReferenceEquals(History, other.History)
+            && ReferenceEquals(Handover, other.Handover)
+            && Reader == other.Reader
+            && CardReader == other.CardReader
+            && ThreadId == other.ThreadId;
+    }
+
+    private sealed record StreamingPrefixCache(
+        StreamingPrefixKey Key,
+        IReadOnlyList<ChatMessage> Messages,
+        bool HasWaitingTakeover);
+
+    #endregion
+}
+
+/// <summary>
+/// A zero-copy concatenation of an unchanged historical prefix and an active streaming tail, so streaming chunks do
+/// not copy or rebuild the entire conversation list.
+/// </summary>
+internal sealed class PrefixWithTailList(
+    IReadOnlyList<ChatMessage> prefix,
+    IReadOnlyList<ChatMessage> tail,
+    bool prefixHasWaitingTakeover) : IReadOnlyList<ChatMessage>
+{
+    #region Properties
+
+    public IReadOnlyList<ChatMessage> Prefix => prefix;
+
+    public IReadOnlyList<ChatMessage> Tail => tail;
+
+    public bool PrefixHasWaitingTakeover => prefixHasWaitingTakeover;
+
+    public int Count => prefix.Count + tail.Count;
+
+    public ChatMessage this[int index] => index < prefix.Count ? prefix[index] : tail[index - prefix.Count];
+
+    #endregion
+
+    #region Public Methods
+
+    public IEnumerator<ChatMessage> GetEnumerator()
+    {
+        for (var i = 0; i < prefix.Count; i++)
+        {
+            yield return prefix[i];
+        }
+
+        for (var i = 0; i < tail.Count; i++)
+        {
+            yield return tail[i];
+        }
+    }
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
 
     #endregion
 }

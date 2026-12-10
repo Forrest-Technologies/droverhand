@@ -18,27 +18,53 @@ public static class ToolHistory
     /// </summary>
     public static ImmutableDictionary<Guid, ToolCallView> From(IEnumerable<RunEventResponse> events, Guid? activeRunId = null)
     {
-        List<RunView> roots = [];
+        Dictionary<Guid, Guid> runToRoot = [];
+        Dictionary<Guid, List<RunEventResponse>> grouped = [];
 
         foreach (var stored in events)
         {
-            var index = roots.FindIndex(root => root.Holds(stored.RunId));
-
-            if (index < 0)
+            if (!runToRoot.TryGetValue(stored.RunId, out var rootId))
             {
-                roots.Add(RunReducer.Apply(RunView.Start(stored.RunId), stored));
+                rootId = stored.RunId;
+                runToRoot[rootId] = rootId;
             }
-            else
+
+            if (stored.Type is RunEventTypes.DelegationStarted)
             {
-                roots[index] = RunReducer.Apply(roots[index], stored);
+                var started = RunEventTypes.Read<DelegationStarted>(stored);
+                runToRoot.TryAdd(started.ChildRunId, rootId);
+            }
+
+            if (rootId == activeRunId)
+            {
+                continue;
+            }
+
+            if (!grouped.TryGetValue(rootId, out var bucket))
+            {
+                bucket = [];
+                grouped[rootId] = bucket;
+            }
+
+            bucket.Add(stored);
+        }
+
+        if (grouped.Count == 0)
+        {
+            return [];
+        }
+
+        var builder = ImmutableDictionary.CreateBuilder<Guid, ToolCallView>();
+        foreach (var (rootId, bucket) in grouped)
+        {
+            var view = RunReducer.Apply(RunView.Start(rootId), bucket);
+            foreach (var tool in view.ToolCalls)
+            {
+                builder[tool.ToolCallId] = tool.Settled();
             }
         }
 
-        return roots
-            .Where(root => root.RunId != activeRunId)
-            .SelectMany(root => root.ToolCalls)
-            .Select(tool => tool.Settled())
-            .ToImmutableDictionary(tool => tool.ToolCallId);
+        return builder.ToImmutable();
     }
 
     /// <summary>The history with a run's calls added, or replaced where the history had them already.</summary>

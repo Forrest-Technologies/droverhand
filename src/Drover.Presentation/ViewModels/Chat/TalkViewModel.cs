@@ -137,6 +137,12 @@ public sealed class TalkViewModel(
 
     private bool showAgain;
 
+    private IReadOnlyList<BotSummary>? crewSource;
+
+    private IReadOnlyList<CrewNode> cachedCrew = [];
+
+    private Func<Guid, Guid, string>? workAddress;
+
     #endregion
 
     #region Properties
@@ -236,7 +242,24 @@ public sealed class TalkViewModel(
     /// <summary>Every bot of the space, once it has loaded.</summary>
     public IReadOnlyList<BotSummary>? Bots => bots;
 
-    public IReadOnlyList<CrewNode> Crew => bots is null ? [] : CrewTree.From(bots);
+    public IReadOnlyList<CrewNode> Crew
+    {
+        get
+        {
+            if (bots is null)
+            {
+                return [];
+            }
+
+            if (!ReferenceEquals(crewSource, bots))
+            {
+                crewSource = bots;
+                cachedCrew = CrewTree.From(bots);
+            }
+
+            return cachedCrew;
+        }
+    }
 
     /// <summary>The bot being talked to. Asked for before the space has loaded too: the title is drawn outside the session gate.</summary>
     public BotSummary? Shown => (bots, address.BotId) switch
@@ -327,7 +350,7 @@ public sealed class TalkViewModel(
     /// <summary>Why another page could not be read, or null while the shown bot's pages are available.</summary>
     public string? SideChatsProblem => Shown is { } shown ? sideChatProblems.GetValueOrDefault(shown.Id) : null;
 
-    public string SideChatsLabel => SideChats.Count switch
+    public string SideChatsLabel => SideChatCount() switch
     {
         0 => "Side chats",
         1 => "1 side chat",
@@ -450,7 +473,8 @@ public sealed class TalkViewModel(
 
     private Guid? HeldCallId => Side is SideView.Screen ? HeldTakeover?.ToolCallId : null;
 
-    private Func<Guid, Guid, string> WorkAddress => (worker, thread) => Addresses.Work(Shown!.Id, worker, thread);
+    private Func<Guid, Guid, string> WorkAddress =>
+        workAddress ??= (worker, thread) => Addresses.Work(Shown!.Id, worker, thread);
 
     #endregion
 
@@ -1052,6 +1076,7 @@ public sealed class TalkViewModel(
             () => new(shown!)
             {
                 Main = true,
+                KnownThread = MainThreadOf(shown!.Id),
                 Opened = At is not AtCrew,
                 Moment = Side is SideView.Closed ? Moment : null,
                 Crew = bots!,
@@ -1084,6 +1109,7 @@ public sealed class TalkViewModel(
             () => new(shown!)
             {
                 ThreadId = ThreadId,
+                KnownThread = ThreadId is { } sideId ? threads.GetValueOrDefault(sideId) : null,
                 Moment = Moment,
                 Crew = bots!,
                 WorkAddress = WorkAddress,
@@ -1101,11 +1127,58 @@ public sealed class TalkViewModel(
             });
     }
 
+    private ThreadSummary? MainThreadOf(Guid botId)
+    {
+        foreach (var thread in threads.Values)
+        {
+            if (thread.IsMain && thread.BotId == botId)
+            {
+                return thread;
+            }
+        }
+
+        return null;
+    }
+
+    private int SideChatCount()
+    {
+        if (Shown is not { } shown || (Side is SideView.List && !sideChatsLoaded.Contains(shown.Id)))
+        {
+            return 0;
+        }
+
+        if (sideChatsLoaded.Contains(shown.Id))
+        {
+            var count = 0;
+            if (sideChatPageIds.TryGetValue(shown.Id, out var ids))
+            {
+                foreach (var id in ids)
+                {
+                    if (threads.ContainsKey(id))
+                    {
+                        count++;
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        var total = 0;
+        foreach (var thread in threads.Values)
+        {
+            if (thread.BotId == shown.Id && !thread.IsMain)
+            {
+                total++;
+            }
+        }
+
+        return total;
+    }
+
     private long RevisionOf(Guid botId, bool main, Guid? threadId = null)
     {
-        var id = main
-            ? threads.Values.FirstOrDefault(thread => thread.IsMain && thread.BotId == botId)?.Id
-            : threadId;
+        var id = main ? MainThreadOf(botId)?.Id : threadId;
         return id is { } known ? threadRevisions.GetValueOrDefault(known) : 0;
     }
 

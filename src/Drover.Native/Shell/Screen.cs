@@ -20,17 +20,28 @@ public abstract class Screen : Page
     /// </summary>
     protected virtual bool StaysOpenWhenQueryChanges => false;
 
+    /// <summary>
+    /// True for a screen that stays open for any address mapped to it, so navigating within the screen reuses the
+    /// live page and visual tree instead of detaching and re-attaching it.
+    /// </summary>
+    protected virtual bool StaysOpenAcrossRoutes => false;
+
     #endregion
 
     #region Public Methods
 
     /// <summary>
-    /// Hands the screen a new address with the same path, when it asked to stay open for that. False when the
-    /// address is another screen's, or this screen is made again for each address.
+    /// Hands the screen a new address, when it asked to stay open for that. False when the address is another
+    /// screen's, or this screen is made again for each address.
     /// </summary>
     public bool Reopen(RouteMatch<Type> route)
     {
-        if (!StaysOpenWhenQueryChanges || Route is null || PathOf(Route.Address) != PathOf(route.Address))
+        if (Route is null)
+        {
+            return false;
+        }
+
+        if (!StaysOpenAcrossRoutes && (!StaysOpenWhenQueryChanges || PathOf(Route.Address) != PathOf(route.Address)))
         {
             return false;
         }

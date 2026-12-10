@@ -459,6 +459,39 @@ public sealed class RunReducerTests
         batched.ToolCalls.Single().Pieces.Should().HaveCount(2);
     }
 
+    [Fact]
+    public void Tool_history_batches_root_and_delegated_events_and_omits_the_active_run()
+    {
+        var finishedRun = Guid.CreateVersion7();
+        var childRun = Guid.CreateVersion7();
+        var activeRun = Guid.CreateVersion7();
+        var childBot = Guid.CreateVersion7();
+        var childThread = Guid.CreateVersion7();
+        var delegationCall = Guid.CreateVersion7();
+        var childCall = Guid.CreateVersion7();
+        var activeCall = Guid.CreateVersion7();
+        var at = new DateTimeOffset(2026, 4, 10, 12, 0, 0, TimeSpan.Zero);
+
+        RunEventResponse[] events =
+        [
+            new(1, finishedRun, RunEventTypes.ToolRequested, RunEventTypes.Write(new ToolRequested(delegationCall, "delegate", "Delegate", "{}", "allow")), at),
+            new(2, finishedRun, RunEventTypes.DelegationStarted, RunEventTypes.Write(new DelegationStarted(delegationCall, childRun, childBot, childThread)), at.AddMilliseconds(10)),
+            new(3, childRun, RunEventTypes.ToolRequested, RunEventTypes.Write(new ToolRequested(childCall, "sandbox.run", "Run", "{}", "allow")), at.AddMilliseconds(20)),
+            new(4, childRun, RunEventTypes.ToolOutput, RunEventTypes.Write(new ToolOutput(childCall, "stdout", "a")), at.AddMilliseconds(30)),
+            new(5, childRun, RunEventTypes.ToolOutput, RunEventTypes.Write(new ToolOutput(childCall, "stdout", "b")), at.AddMilliseconds(40)),
+            new(6, childRun, RunEventTypes.ToolCompleted, RunEventTypes.Write(new ToolCompleted(childCall, "completed", false, "ok", 10)), at.AddMilliseconds(50)),
+            new(7, finishedRun, RunEventTypes.DelegationCompleted, RunEventTypes.Write(new DelegationCompleted(delegationCall, childRun, childBot, "completed", "done")), at.AddMilliseconds(60)),
+            new(1, activeRun, RunEventTypes.ToolRequested, RunEventTypes.Write(new ToolRequested(activeCall, "sandbox.run", "Active", "{}", "allow")), at.AddMilliseconds(70)),
+        ];
+
+        var history = ToolHistory.From(events, activeRunId: activeRun);
+
+        history.Should().ContainKey(delegationCall);
+        history.Should().NotContainKey(activeCall);
+        history[delegationCall].Delegation.Should().NotBeNull();
+        history[delegationCall].Delegation!.Child.ToolCalls.Single().Output.Should().Be("ab");
+    }
+
     #endregion
 
     #region Private Methods

@@ -13,7 +13,29 @@ public static class Tokens
 
     private const string LightKey = "Light";
 
+    private static readonly Dictionary<string, double> numbers = [];
+
+    private static readonly Dictionary<string, Brush> darkBrushes = [];
+
+    private static readonly Dictionary<string, Brush> lightBrushes = [];
+
+    private static readonly Dictionary<string, Color> darkColors = [];
+
+    private static readonly Dictionary<string, Color> lightColors = [];
+
     private static ResourceDictionary? dictionary;
+
+    private static ResourceDictionary? darkTheme;
+
+    private static ResourceDictionary? lightTheme;
+
+    private static FontFamily? fontUi;
+
+    private static FontFamily? fontMono;
+
+    private static FontFamily? fontReading;
+
+    private static FontFamily? fontHeading;
 
     #endregion
 
@@ -26,40 +48,96 @@ public static class Tokens
 
     #region Properties
 
+    /// <summary>A shared transparent brush, so controls do not allocate one per instance.</summary>
+    public static SolidColorBrush Transparent { get; } = new(Microsoft.UI.Colors.Transparent);
+
     /// <summary>The token file, loaded once and merged into the application's resources by the app.</summary>
     public static ResourceDictionary Dictionary =>
         dictionary ??= new ResourceDictionary { Source = new Uri("ms-appx:///Theme/Tokens.xaml") };
 
-    public static FontFamily FontUi => (FontFamily)Dictionary["DvFontUi"];
+    public static FontFamily FontUi => fontUi ??= (FontFamily)Dictionary["DvFontUi"];
 
-    public static FontFamily FontMono => (FontFamily)Dictionary["DvFontMono"];
+    public static FontFamily FontMono => fontMono ??= (FontFamily)Dictionary["DvFontMono"];
 
     /// <summary>The face of conversation text: the interface face unless the theme names a reading face.</summary>
-    public static FontFamily FontReading => (FontFamily)Dictionary["DvFontReading"];
+    public static FontFamily FontReading => fontReading ??= (FontFamily)Dictionary["DvFontReading"];
 
     /// <summary>The face that sets headings: the interface face, or the machine face in a theme that says so.</summary>
-    public static FontFamily FontHeading => (FontFamily)Dictionary["DvFontHeading"];
+    public static FontFamily FontHeading => fontHeading ??= (FontFamily)Dictionary["DvFontHeading"];
 
     #endregion
 
     #region Public Methods
 
     /// <summary>A length, a size, or a duration in milliseconds: <c>Tokens.Number("DvSpace4")</c>.</summary>
-    public static double Number(string key) => (double)Dictionary[key];
+    public static double Number(string key)
+    {
+        if (!numbers.TryGetValue(key, out var value))
+        {
+            value = (double)Dictionary[key];
+            numbers[key] = value;
+        }
+
+        return value;
+    }
 
     /// <summary>A color token's brush in the theme <paramref name="scope"/> is shown in: <c>Tokens.Brush(this, "DvBg2")</c>.</summary>
-    public static Brush Brush(FrameworkElement scope, string key) => (Brush)Themed(scope)[$"{key}Brush"];
+    public static Brush Brush(FrameworkElement scope, string key)
+    {
+        var light = scope.ActualTheme is ElementTheme.Light;
+        var cache = light ? lightBrushes : darkBrushes;
+        if (!cache.TryGetValue(key, out var value))
+        {
+            value = (Brush)Themed(light)[$"{key}Brush"];
+            cache[key] = value;
+        }
 
-    public static Color Color(FrameworkElement scope, string key) => (Color)Themed(scope)[key];
+        return value;
+    }
+
+    public static Color Color(FrameworkElement scope, string key)
+    {
+        var light = scope.ActualTheme is ElementTheme.Light;
+        var cache = light ? lightColors : darkColors;
+        if (!cache.TryGetValue(key, out var value))
+        {
+            value = (Color)Themed(light)[key];
+            cache[key] = value;
+        }
+
+        return value;
+    }
 
     public static Thickness Space(string horizontal, string vertical) => new(Number(horizontal), Number(vertical), Number(horizontal), Number(vertical));
 
     #endregion
 
+    #region Internal Methods
+
+    /// <summary>Clears cached token lookups after a theme family or black-surface switch rewrites <see cref="Dictionary"/>.</summary>
+    internal static void Invalidate()
+    {
+        numbers.Clear();
+        darkBrushes.Clear();
+        lightBrushes.Clear();
+        darkColors.Clear();
+        lightColors.Clear();
+        darkTheme = null;
+        lightTheme = null;
+        fontUi = null;
+        fontMono = null;
+        fontReading = null;
+        fontHeading = null;
+    }
+
+    #endregion
+
     #region Private Methods
 
-    private static ResourceDictionary Themed(FrameworkElement scope) =>
-        (ResourceDictionary)Dictionary.ThemeDictionaries[scope.ActualTheme is ElementTheme.Light ? LightKey : DarkKey];
+    private static ResourceDictionary Themed(bool light) =>
+        light
+            ? lightTheme ??= (ResourceDictionary)Dictionary.ThemeDictionaries[LightKey]
+            : darkTheme ??= (ResourceDictionary)Dictionary.ThemeDictionaries[DarkKey];
 
     #endregion
 }

@@ -45,14 +45,31 @@ public static class CardStates
     public static string Failed(string reason) => $"DroverHand could not send your answer. {reason}";
 
     /// <summary>Processes the visible conversation from newest to oldest, keeping newer answers as it goes.</summary>
-    internal static void Apply(List<ChatMessage> messages, IReadOnlyList<MessageView> stored, CardReader? reader)
+    internal static void Apply(List<ChatMessage> messages, IReadOnlyDictionary<string, MessageView> source, CardReader? reader)
     {
-        if (!messages.Any(message => message.Tools.Any(tool => tool.Card is not null)))
+        var hasCards = false;
+        foreach (var message in messages)
+        {
+            foreach (var tool in message.Tools)
+            {
+                if (tool.Card is not null)
+                {
+                    hasCards = true;
+                    break;
+                }
+            }
+
+            if (hasCards)
+            {
+                break;
+            }
+        }
+
+        if (!hasCards)
         {
             return;
         }
 
-        var source = stored.ToDictionary(message => message.Id.ToString());
         var cardRuns = CardRuns(messages);
         Dictionary<Guid, CardAnswer> answers = [];
         List<IReadOnlyList<Guid>> laterAnswers = [];

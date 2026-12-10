@@ -3296,6 +3296,46 @@ public sealed class TalkViewModelTests : WorkspaceTest
         MainPane.LookState.Should().Be(AvatarState.Idle);
     }
 
+    [Fact]
+    public async Task Streaming_reuses_historical_message_references_and_keeps_list_callbacks_stable()
+    {
+        var events = RunStarts();
+        await Go($"/talk/{botId}");
+        await Until(() => MainPane.Messages.Should().HaveCount(2));
+        await Send(() => MainPane, "Another sample question");
+
+        await events.Send(Event(1, RunEventTypes.RunStarted, new RunStatusChanged("running", null, null, 1, null)));
+        await events.Send(Event(2, RunEventTypes.StepStarted, new StepChanged(1, replyId)));
+        await events.Send(Event(3, RunEventTypes.MessageDelta, new MessageDelta(replyId, 0, "text", "First part")));
+
+        await Until(() => MainPane.Messages[^1].Text.Should().Be("First part"));
+        var firstHistorical = MainPane.Messages[0];
+        var secondHistorical = MainPane.Messages[1];
+        var runAddress = MainPane.List.RunAddress;
+        var takeovers = MainPane.List.Takeovers;
+
+        await events.Send(Event(4, RunEventTypes.MessageDelta, new MessageDelta(replyId, 0, "text", " and second")));
+
+        await Until(() => MainPane.Messages[^1].Text.Should().Be("First part and second"));
+        MainPane.Messages[0].Should().BeSameAs(firstHistorical);
+        MainPane.Messages[1].Should().BeSameAs(secondHistorical);
+        MainPane.List.RunAddress.Should().BeSameAs(runAddress);
+        MainPane.List.Takeovers.Should().BeSameAs(takeovers);
+    }
+
+    [Fact]
+    public async Task Opening_a_known_main_thread_reads_messages_alongside_opening_the_thread()
+    {
+        var opening = Server.Hold("PUT", $"{Space}/bots/{botId}/main-thread");
+
+        await Go($"/talk/{botId}");
+
+        await Until(() => Server.Addresses.Should().Contain(address =>
+            address.StartsWith($"GET {Space}/threads/{threadId}/messages", StringComparison.Ordinal)));
+        opening.SetResult();
+        await Until(() => MainPane.Messages.Should().HaveCount(2));
+    }
+
     #endregion
 
     #region Private Methods

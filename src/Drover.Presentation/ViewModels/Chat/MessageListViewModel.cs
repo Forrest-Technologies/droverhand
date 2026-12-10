@@ -37,6 +37,10 @@ public sealed class MessageListViewModel : ObservableObject
     // The last read of earlier messages failed: scrolling no longer reads them, only the action above the page does.
     private bool earlierStopped;
 
+    private IReadOnlyList<ChatMessage>? announcedToolsPrefix;
+
+    private string? announcedToolsBotName;
+
     #endregion
 
     #region Properties
@@ -105,7 +109,7 @@ public sealed class MessageListViewModel : ObservableObject
     /// The bot is thinking and no reply of its says so: a reply whose reasoning is arriving shows the bot thinking
     /// itself, so the list does not show it twice.
     /// </summary>
-    public bool ShowsThinking => Thinking && Later == 0 && !Messages.Any(message => message.Thinking);
+    public bool ShowsThinking => Thinking && Later == 0 && !AnyThinking();
 
     /// <summary>
     /// The run's work as the live edge of the list shows it, while the list shows its newest page. At rest otherwise.
@@ -380,7 +384,7 @@ public sealed class MessageListViewModel : ObservableObject
         var sentences = Messages is [.., { FromPerson: false, UnusableToolRequest: false } newest]
             ? announcer.Next(newest.Key, newest.Text, newest.Streaming)
             : null;
-        var changes = tools.Next(Messages.AllTools(BotName));
+        var changes = tools.Next(ToolsToAnnounce());
         Spoken = (sentences, changes) switch
         {
             (null, null) => Spoken,
@@ -469,6 +473,40 @@ public sealed class MessageListViewModel : ObservableObject
             earlierThan = null;
             window.ShowEarlier();
         }
+    }
+
+    private bool AnyThinking()
+    {
+        for (var index = Messages.Count - 1; index >= 0; index--)
+        {
+            if (Messages[index].Thinking)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // While a reply streams, the historical prefix of Messages is unchanged from the last update, so its already
+    // announced tool cards do not need to be walked on every chunk.
+    private IEnumerable<(ToolCard Card, string BotName)> ToolsToAnnounce()
+    {
+        if (Messages is PrefixWithTailList joined)
+        {
+            if (ReferenceEquals(announcedToolsPrefix, joined.Prefix) && announcedToolsBotName == BotName)
+            {
+                return joined.Tail.AllTools(BotName);
+            }
+
+            announcedToolsPrefix = joined.Prefix;
+            announcedToolsBotName = BotName;
+            return Messages.AllTools(BotName);
+        }
+
+        announcedToolsPrefix = null;
+        announcedToolsBotName = null;
+        return Messages.AllTools(BotName);
     }
 
     #endregion

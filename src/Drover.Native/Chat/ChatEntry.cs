@@ -105,61 +105,6 @@ public sealed class ChatEntry : ContentControl
 
     private readonly Border ring = new();
 
-    private readonly Facet plate = new();
-
-    private readonly Avatar head = new() { Size = 48 };
-
-    private readonly TextBlock name = Styles.Text(null, "DvTextCaption");
-
-
-    private readonly Link run = new() { Text = "Show activity", MinHeight = Targets.Minimum };
-
-    private readonly MarkdownView words = new();
-
-    private readonly UnusableToolRequestCard unusableReply = new();
-
-    private readonly ReplyReasoning reasoning = new();
-
-    // The turn's work as one list, on the turn's first message.
-    private readonly WorkLedger ledger = new();
-
-    private readonly WorkLedger ledgerAfter = new();
-
-    private readonly ReplySources sources = new();
-
-    private readonly StackPanel tools = new() { Spacing = Tokens.Number("DvSpace2") };
-
-    private readonly StackPanel files = new() { Spacing = Tokens.Number("DvSpace2") };
-
-    private readonly Facet bubble = new();
-
-    private readonly RuleSuggestionCard suggestion = new();
-
-    private readonly OutreachRow outreach = new();
-
-    private OutreachCardViewModel? outreachModel;
-
-    private RuleSuggestionCardViewModel? suggestionModel;
-
-    private readonly QuoteAbove quoteAbove = new();
-
-    // A bot's words, where the theme sets both sides of a conversation in bubbles.
-    private readonly Facet reply = new();
-
-    private readonly StackPanel replyBody = new() { Spacing = Tokens.Number("DvSpace2") };
-
-    private readonly TextBlock said = Styles.Text(null);
-
-    private readonly TextBlock sentBy = Styles.Text(null, "DvTextCaption");
-
-    // What another system sent with a routine's call: outside material, so it stands apart from the words and is
-    // closed until a person opens it, and a long body is held in a bounded block.
-    private readonly Disclosure received = new() { Title = ChatRows.ReceivedWithCall, Inset = "DvSpace3" };
-
-    private readonly CodeBlock receivedBody = new() { Bounded = true, CopyLabel = ChatRows.CopyReceived };
-
-    private readonly TextBlock pending = Styles.Text(null, "DvTextCaption");
-
     private readonly MessageTimeLine messageLine = new();
 
     private readonly PlainButton timestamp = new()
@@ -173,31 +118,99 @@ public sealed class ChatEntry : ContentControl
         RingInside = true,
     };
 
-    private readonly Flyout timestampDetail = new();
+    // Role-specific and optional controls are materialized on first use so an ordinary message creates only the
+    // elements it actually displays.
+    private Facet? plate;
 
-    private readonly ReplyFooter footer = new();
+    private Avatar? head;
 
-    private readonly MessageVersions versions = new();
+    private TextBlock? name;
 
-    private readonly StackPanel editor = new() { Spacing = Tokens.Number("DvSpace2") };
+    private Link? run;
 
-    private readonly TextArea edit = new() { Rows = 3 };
+    private MarkdownView? words;
 
-    private readonly Button sendEdit = new() { Kind = ButtonKind.Primary, Content = ChatRows.SendEditLabel };
+    private UnusableToolRequestCard? unusableReply;
 
-    private readonly Button cancelEdit = new() { Kind = ButtonKind.Quiet, Content = ChatRows.CancelEditLabel };
+    private ReplyReasoning? reasoning;
+
+    // The turn's work as one list, on the turn's first message.
+    private WorkLedger? ledger;
+
+    private WorkLedger? ledgerAfter;
+
+    private ReplySources? sources;
+
+    private StackPanel? tools;
+
+    private StackPanel? files;
+
+    private Facet? bubble;
+
+    private RuleSuggestionCard? suggestion;
+
+    private OutreachRow? outreach;
+
+    private OutreachCardViewModel? outreachModel;
+
+    private RuleSuggestionCardViewModel? suggestionModel;
+
+    private QuoteAbove? quoteAbove;
+
+    // A bot's words, where the theme sets both sides of a conversation in bubbles.
+    private Facet? reply;
+
+    private StackPanel? replyBody;
+
+    private TextBlock? said;
+
+    private TextBlock? sentBy;
+
+    // What another system sent with a routine's call: outside material, so it stands apart from the words and is
+    // closed until a person opens it, and a long body is held in a bounded block.
+    private Disclosure? received;
+
+    private CodeBlock? receivedBody;
+
+    private TextBlock? pending;
+
+    private Flyout? timestampDetail;
+
+    private ReplyFooter? footer;
+
+    private MessageVersions? versions;
+
+    private StackPanel? editor;
+
+    private TextArea? edit;
+
+    private Button? sendEdit;
+
+    private Button? cancelEdit;
 
     // The menu of what a message can be asked to do. A right-click, a long press and Shift+F10 open it too.
-    private readonly Menu more = new() { TriggerIcon = IconName.More, ShowTriggerLabel = false };
+    private Menu? more;
 
     // The reactions on the message: the bar at the top of the menu, and the chips under it.
-    private readonly ReactionBar reactionBar = new();
+    private ReactionBar? reactionBar;
 
-    private readonly ReactionChips reactions = new();
+    private ReactionChips? reactions;
+
+    private StackPanel? bodyColumn;
+
+    private StackPanel? answerColumn;
+
+    private Grid? fromGrid;
 
     private IReadOnlyList<MessageAction> menuActions = [];
 
     private bool menuFromPerson;
+
+    private bool menuSynced;
+
+    private bool showsMoreButton;
+
+    private bool hasOutreachLayout;
 
     private Editing editing;
 
@@ -213,8 +226,11 @@ public sealed class ChatEntry : ContentControl
 
     private ConversationStyle? laidStyle;
 
-    // Who speaks, over a bot's words: a press on it shows an older reply's actions, as a press on the words does.
-    private FrameworkElement? fromRow;
+    private string? runAddress;
+
+    private string? entryName;
+
+    private string? timestampFull;
 
     private bool newest = true;
 
@@ -252,62 +268,38 @@ public sealed class ChatEntry : ContentControl
         ring.Margin = new(-around);
         Content = ring;
 
-        plate.Role = FacetRole.Control;
-        plate.Padding = new(Tokens.Number("DvSpace1"));
-        plate.VerticalAlignment = VerticalAlignment.Top;
-        plate.Children.Add(head);
-
-        said.IsTextSelectionEnabled = true;
-        bubble.Padding = Tokens.Space("DvSpace4", "DvSpace2");
-        bubble.HorizontalAlignment = HorizontalAlignment.Right;
-        reply.Padding = bubble.Padding;
-        reply.Children.Add(replyBody);
-        sentBy.HorizontalAlignment = pending.HorizontalAlignment = HorizontalAlignment.Right;
-        sentBy.TextAlignment = TextAlignment.Right;
-
-        name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightBody"];
-        name.VerticalAlignment = VerticalAlignment.Center;
-        AutomationProperties.SetAccessibilityView(name, AccessibilityView.Raw);
-        run.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightBody"];
-        run.HorizontalAlignment = HorizontalAlignment.Right;
-
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2"), HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(cancelEdit);
-        buttons.Children.Add(sendEdit);
-        editor.Children.Add(edit);
-        editor.Children.Add(buttons);
-        editor.KeyDown += (_, args) =>
-        {
-            if (args.Key is Windows.System.VirtualKey.Escape)
-            {
-                args.Handled = true;
-                StopEditing();
-            }
-        };
-        sendEdit.Click += async (_, _) => await SendEdit();
-        cancelEdit.Click += (_, _) => StopEditing();
-        unusableReply.Retry += async (_, _) => await Act();
-
         // The focus is read once it has settled: on its way from one part of a reply to the next it is nowhere.
         GotFocus += (_, _) => ShowFocus();
         LostFocus += (_, _) => DispatcherQueue.TryEnqueue(ShowFocus);
         // Keep the press area taller than its caption without setting the line height.
         var timeInset = (Targets.Minimum - Tokens.Number("DvSpace4")) / 2;
         timestamp.Margin = new(0, -timeInset, 0, -timeInset);
+        timestamp.HorizontalAlignment = HorizontalAlignment.Right;
         AutomationProperties.SetAutomationId(timestamp, "MessageTimestamp");
-        timestamp.Click += (_, _) => timestampDetail.ShowAt(timestamp);
-        timestampDetail.Placement = FlyoutPlacementMode.Top;
+        timestamp.Click += (_, _) => ShowTimestampDetail();
         Loaded += (_, _) => RefreshTimestamp();
-        footer.UsageClosed += () => DispatcherQueue.TryEnqueue(ShowFocus);
-        quoteAbove.Pressed += QuotePressed;
         Tapped += Pressed;
         KeyDown += KeyPressed;
         AddHandler(RightTappedEvent, new RightTappedEventHandler(RightPressed), handledEventsToo: true);
         AddHandler(HoldingEvent, new HoldingEventHandler(Held), handledEventsToo: true);
         SizeChanged += (_, _) => Fit();
-        words.LinkPressed += LinkPressed;
         this.WhenShownOrRethemed(Paint);
     }
+
+    #endregion
+
+    #region Properties
+
+    /// <summary>Raised when a press showed this older reply's actions: the list then hides another's.</summary>
+    public event Action<ChatEntry>? Pinned;
+
+    internal DateTimeOffset? Timestamp => shown?.At;
+
+    /// <summary>True for an older reply that keeps actions out of sight until asked: it opens and closes.</summary>
+    internal bool Reveals => reveals;
+
+    /// <summary>True while an older reply's actions are in view.</summary>
+    internal bool ActionsShown => footer?.Visibility is Visibility.Visible || run?.Visibility is Visibility.Visible;
 
     #endregion
 
@@ -332,15 +324,21 @@ public sealed class ChatEntry : ContentControl
         var hasOutreach = !message.FromPerson && message.Outreach is not null;
 
         // A theme may set a conversation another way, so what is laid out is for the shape and the style both.
-        if (wanted != shape || style != laidStyle || hasOutreach != (outreachModel is not null))
+        if (wanted != shape || style != laidStyle || hasOutreach != hasOutreachLayout)
         {
-            (shape, laidStyle) = (wanted, style);
+            (shape, laidStyle, hasOutreachLayout) = (wanted, style, hasOutreach);
             ring.Child = Lay(wanted, style is ConversationStyle.Bubbles, hasOutreach);
         }
 
-        AutomationProperties.SetName(this, ChatRows.EntryName(message, parameters.BotName, parameters.Asker));
+        var accessible = ChatRows.EntryName(message, parameters.BotName, parameters.Asker);
+        if (entryName != accessible)
+        {
+            entryName = accessible;
+            AutomationProperties.SetName(this, accessible);
+        }
+
         Describe(message, parameters);
-        IsTabStop = isMoment || reveals || menuActions.Count > 0;
+        IsTabStop = isMoment || reveals || menuActions.Count > 0 || ChatRows.ReactionKeys(message).Count > 0;
 
         // Words further on in a turn hang close under the message above; one with nothing left to show takes no room.
         Margin = shape is ChatEntryShape.Continued ? new(0, Tokens.Number("DvSpace2") - Tokens.Number("DvSpace5"), 0, 0) : new(0);
@@ -349,25 +347,15 @@ public sealed class ChatEntry : ContentControl
         Paint();
     }
 
-    // A conversation is worked out anew each time it changes, so a message that did not change comes as a new
-    // object that says the same. Its calls, files, sources, and ledgers are compared one by one; a call under way
-    // differs each time.
-    private static bool Same(ChatMessage message, ChatMessage? before) =>
-        before is not null
-        && (ReferenceEquals(message, before)
-            || (message with
-            {
-                Tools = before.Tools,
-                Files = before.Files,
-                Sources = before.Sources,
-                Ledger = before.Ledger,
-                LedgerAfter = before.LedgerAfter,
-            } == before
-                && SameTools(message.Tools, before.Tools)
-                && SameSequence(message.Files, before.Files)
-                && SameSequence(message.Sources, before.Sources)
-                && SameLedger(message.Ledger, before.Ledger)
-                && SameLedger(message.LedgerAfter, before.LedgerAfter)));
+    /// <summary>Puts the focus on the message a link named, so a keyboard or a screen reader lands there too.</summary>
+    public void Land() => Focus(FocusState.Programmatic);
+
+    /// <summary>Hides the actions a press showed, for when a press shows another reply's.</summary>
+    public void Unpin() => Pin(false);
+
+    #endregion
+
+    #region Internal Methods
 
     internal static bool SameLedger(IReadOnlyList<LedgerStep>? a, IReadOnlyList<LedgerStep>? b)
     {
@@ -399,67 +387,14 @@ public sealed class ChatEntry : ContentControl
             && a.Thinking == b.Thinking
             && SameTools(a.Calls, b.Calls));
 
-    private static bool SameTools(IReadOnlyList<ToolCard> a, IReadOnlyList<ToolCard> b)
-    {
-        if (ReferenceEquals(a, b))
-        {
-            return true;
-        }
-
-        if (a.Count != b.Count)
-        {
-            return false;
-        }
-
-        for (var index = 0; index < a.Count; index++)
-        {
-            if (!SameTool(a[index], b[index]))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool SameTool(ToolCard a, ToolCard b) =>
-        ReferenceEquals(a, b)
-        || (a with { Output = b.Output, Facts = b.Facts, Delegation = b.Delegation } == b
-            && SameSequence(a.Output, b.Output)
-            && SameSequence(a.Facts, b.Facts)
-            && SameDelegation(a.Delegation, b.Delegation));
-
-    private static bool SameDelegation(DelegationItem? a, DelegationItem? b)
-    {
-        if (ReferenceEquals(a, b))
-        {
-            return true;
-        }
-
-        if (a is null || b is null || a with { Work = b.Work } != b || a.Work.Count != b.Work.Count)
-        {
-            return false;
-        }
-
-        for (var index = 0; index < a.Work.Count; index++)
-        {
-            if (!Same(a.Work[index], b.Work[index]))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool SameSequence<T>(IReadOnlyList<T> a, IReadOnlyList<T> b) =>
-        ReferenceEquals(a, b) || (a.Count == b.Count && a.SequenceEqual(b));
-
-    internal DateTimeOffset? Timestamp => shown?.At;
-
     internal void RefreshTimestamps()
     {
         RefreshTimestamp();
+        if (tools is null)
+        {
+            return;
+        }
+
         foreach (var card in tools.Children.OfType<DelegationCard>())
         {
             if (card.ChildContent is StackPanel child)
@@ -472,46 +407,6 @@ public sealed class ChatEntry : ContentControl
         }
     }
 
-    private void RefreshTimestamp()
-    {
-        var at = shown?.At;
-        timestamp.Visibility = Shown(at is not null);
-        if (at is not { } sent)
-        {
-            return;
-        }
-
-        var zone = TimeZoneInfo.Local;
-        var format = with?.TimeFormat ?? MessageTimeFormat.TwelveHour;
-        var label = MessageTimes.Label(sent, DateTimeOffset.UtcNow, zone, format);
-        var full = MessageTimes.Full(sent, zone, format);
-        if (timestamp.Content is string shownLabel && shownLabel == label && timestamp.Tag is string exact
-            && exact == full)
-        {
-            return;
-        }
-
-        timestamp.Tag = full;
-        timestamp.Content = label;
-        ToolTipService.SetToolTip(timestamp, full);
-        AutomationProperties.SetName(timestamp, full);
-        var detail = Styles.Text(full);
-        detail.TextWrapping = TextWrapping.Wrap;
-        detail.MaxWidth = Tokens.Number("DvTooltipWidth");
-        timestampDetail.Content = detail;
-    }
-
-    private bool HasAnyShown()
-    {
-        // Only words further on in a bot's turn ask this. A suggested rule stands only under a person's words, and its
-        // card keeps itself visible while empty, so it is not counted here.
-        UIElement[] parts = [words, unusableReply, sources, tools, files, reactions, outreach];
-        return hasFooter || parts.Any(part => part.Visibility is Visibility.Visible);
-    }
-
-    /// <summary>Puts the focus on the message a link named, so a keyboard or a screen reader lands there too.</summary>
-    public void Land() => Focus(FocusState.Programmatic);
-
     internal bool FocusAnsweredCall(Guid callId, Action<FrameworkElement>? showCard = null)
     {
         if (Visibility is not Visibility.Visible)
@@ -519,13 +414,12 @@ public sealed class ChatEntry : ContentControl
             return false;
         }
 
-        if (ledger.FocusCall(callId) || ledgerAfter.FocusCall(callId))
+        if (ledger?.FocusCall(callId) is true || ledgerAfter?.FocusCall(callId) is true)
         {
             return true;
         }
 
-        var card = tools.Children.OfType<CardCall>()
-            .FirstOrDefault(entry => entry.CallId == callId);
+        var card = tools?.Children.OfType<CardCall>().FirstOrDefault(entry => entry.CallId == callId);
         if (card is null)
         {
             return false;
@@ -535,18 +429,6 @@ public sealed class ChatEntry : ContentControl
         showCard?.Invoke(card);
         return true;
     }
-
-    /// <summary>Raised when a press showed this older reply's actions: the list then hides another's.</summary>
-    public event Action<ChatEntry>? Pinned;
-
-    /// <summary>Hides the actions a press showed, for when a press shows another reply's.</summary>
-    public void Unpin() => Pin(false);
-
-    /// <summary>True for an older reply that keeps actions out of sight until asked: it opens and closes.</summary>
-    internal bool Reveals => reveals;
-
-    /// <summary>True while an older reply's actions are in view.</summary>
-    internal bool ActionsShown => footer.Visibility is Visibility.Visible || run.Visibility is Visibility.Visible;
 
     /// <summary>Shows or hides an older reply's actions, as a press does, for assistive technology.</summary>
     internal void ShowActions(bool value)
@@ -567,16 +449,16 @@ public sealed class ChatEntry : ContentControl
     {
         Detach(words, unusableReply, reasoning, ledger, ledgerAfter, sources, tools, files, reactions, footer, versions, editor, quoteAbove);
         Detach(bubble, suggestion, outreach, reply, sentBy, received, pending, plate, head, name, run, timestamp, messageLine, said);
-        fromRow = null;
-        words.HorizontalAlignment = HorizontalAlignment.Stretch;
+        fromGrid = null;
+        answerColumn = null;
+        bodyColumn = null;
+        words?.HorizontalAlignment = HorizontalAlignment.Stretch;
 
         var layout = wanted switch
         {
             ChatEntryShape.Person => (FrameworkElement)PersonColumn(),
-            ChatEntryShape.Tools => Column(HorizontalAlignment.Stretch, tools, sources, files, reactions, timestamp, versions),
-            ChatEntryShape.Compact => Column(
-                HorizontalAlignment.Stretch, reasoning, ledger, quoteAbove, WithTime(words), editor, unusableReply,
-                ledgerAfter, sources, tools, files, reactions),
+            ChatEntryShape.Tools => ToolsColumn(),
+            ChatEntryShape.Compact => CompactColumn(),
             ChatEntryShape.Continued => Continued(bubbles || hasOutreach),
             _ => bubbles ? SpokenInBubbles() : Spoken(hasOutreach),
         };
@@ -586,12 +468,27 @@ public sealed class ChatEntry : ContentControl
 
     private StackPanel PersonColumn()
     {
-        versions.HoldMore(more);
-        bubble.Children.Add(WithTime(said));
-        var answer = Column(HorizontalAlignment.Right, quoteAbove, bubble, suggestion, editor);
-        suggestion.HorizontalAlignment = HorizontalAlignment.Stretch;
-        answer.Spacing = 0;
-        return Column(HorizontalAlignment.Right, answer, reactions, sentBy, received, files, pending, versions);
+        var text = EnsureSaid();
+        var surface = EnsureBubble();
+        surface.Children.Add(WithTime(text));
+        answerColumn = new() { Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right };
+        bodyColumn = new() { Spacing = Tokens.Number("DvSpace2") };
+        SyncPersonChildren();
+        return bodyColumn;
+    }
+
+    private StackPanel ToolsColumn()
+    {
+        bodyColumn = new() { Spacing = Tokens.Number("DvSpace2") };
+        SyncToolsChildren();
+        return bodyColumn;
+    }
+
+    private StackPanel CompactColumn()
+    {
+        bodyColumn = new() { Spacing = Tokens.Number("DvSpace2") };
+        SyncCompactChildren();
+        return bodyColumn;
     }
 
     // Words further on in a turn hang under its head, in line with its words: the work done since the words before,
@@ -599,12 +496,14 @@ public sealed class ChatEntry : ContentControl
     // the reply ends.
     private StackPanel Continued(bool inBubble)
     {
-        footer.Hold(versions);
-        footer.HoldMore(more);
-        var column = Column(HorizontalAlignment.Stretch, ledger, quoteAbove, inBubble ? InBubble() : WithTime(words), reactions,
-            editor, unusableReply, ledgerAfter, sources, tools, files, footer);
-        reply.HorizontalAlignment = HorizontalAlignment.Left;
-        return column;
+        if (inBubble)
+        {
+            PrepareBubble(includeOutreach: hasOutreachLayout);
+        }
+
+        bodyColumn = new() { Spacing = Tokens.Number("DvSpace2") };
+        SyncContinuedChildren(inBubble);
+        return bodyColumn;
     }
 
     // Who speaks, on one line: the bot's head where the theme sets it there, its name, and, at the line's end, the way
@@ -615,33 +514,57 @@ public sealed class ChatEntry : ContentControl
         var from = new Grid
         {
             ColumnSpacing = Tokens.Number("DvSpace2"),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Background = Tokens.Transparent,
         };
-        FrameworkElement[] parts = withHead ? [head, name, run] : [name, run];
+        var botName = EnsureName();
+        FrameworkElement[] parts = withHead ? [EnsureHead(), botName] : [botName];
         foreach (var part in parts)
         {
-            var width = ReferenceEquals(part, run) ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-            from.ColumnDefinitions.Add(new() { Width = width });
+            from.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             Grid.SetColumn(part, from.Children.Count);
             from.Children.Add(part);
         }
 
-        fromRow = from;
+        from.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        if (run is not null)
+        {
+            Grid.SetColumn(run, from.ColumnDefinitions.Count - 1);
+            from.Children.Add(run);
+        }
+
+        fromGrid = from;
         return from;
     }
 
     // A bot's words in a surface of their own, as wide as they need and no wider than a person's.
-    private Facet InBubble()
+    private Facet PrepareBubble(bool includeOutreach)
     {
-        replyBody.Children.Add(WithTime(words));
-        replyBody.Children.Add(outreach);
-        return reply;
+        var surface = EnsureReply();
+        var body = replyBody!;
+        var line = WithTime(EnsureWords());
+        if (includeOutreach)
+        {
+            SyncChildren(body, HorizontalAlignment.Stretch, line, EnsureOutreach());
+        }
+        else
+        {
+            SyncChildren(body, HorizontalAlignment.Stretch, line);
+        }
+
+        surface.HorizontalAlignment = HorizontalAlignment.Left;
+        return surface;
     }
 
     private MessageTimeLine WithTime(FrameworkElement text)
     {
-        messageLine.Children.Add(text);
-        messageLine.Children.Add(timestamp);
+        if (messageLine.Children.Count != 2 || !ReferenceEquals(messageLine.Children[0], text) || !ReferenceEquals(messageLine.Children[1], timestamp))
+        {
+            Detach(text, timestamp);
+            messageLine.Children.Clear();
+            messageLine.Children.Add(text);
+            messageLine.Children.Add(timestamp);
+        }
+
         return messageLine;
     }
 
@@ -650,61 +573,198 @@ public sealed class ChatEntry : ContentControl
     // at the full width the sources, the calls that stay cards, the files, and the footer.
     private StackPanel SpokenInBubbles()
     {
-        head.Size = (int)Tokens.Number("DvAvatar24");
-        head.VerticalAlignment = VerticalAlignment.Center;
-        footer.Hold(versions);
-        footer.HoldMore(more);
-        var from = From(withHead: true);
-        var side = HorizontalAlignment.Stretch;
-        var body = Column(side, from, reasoning, ledger, quoteAbove, InBubble(), reactions, editor, unusableReply,
-            ledgerAfter, sources, tools, files, footer);
-        reply.HorizontalAlignment = HorizontalAlignment.Left;
-        return body;
+        var avatar = EnsureHead();
+        avatar.Size = (int)Tokens.Number("DvAvatar24");
+        avatar.VerticalAlignment = VerticalAlignment.Center;
+        From(withHead: true);
+        PrepareBubble(includeOutreach: hasOutreachLayout);
+        bodyColumn = new() { Spacing = Tokens.Number("DvSpace2") };
+        SyncBotChildren(inBubble: true);
+        return bodyColumn;
     }
 
     // A bot's words beside its head: the plate, then who speaks, what it reasoned or, for a turn, its work as one list,
     // the words and the sources they cite, the calls that stay cards, and what the reply used.
     private Grid Spoken(bool hasOutreach)
     {
-        head.Size = (int)Tokens.Number("DvAvatar48");
-        plate.Children.Add(head);
-        var from = From(withHead: false);
+        var avatar = EnsureHead();
+        avatar.Size = (int)Tokens.Number("DvAvatar48");
+        var avatarPlate = EnsurePlate();
+        if (!avatarPlate.Children.Contains(avatar))
+        {
+            avatarPlate.Children.Add(avatar);
+        }
 
-        // A reply's versions and the way to another reply stand on its footer's one line, after copy.
-        footer.Hold(versions);
-        footer.HoldMore(more);
-        var body = Column(HorizontalAlignment.Stretch, from, reasoning, ledger, quoteAbove,
-            hasOutreach ? InBubble() : WithTime(words), reactions, editor, unusableReply, ledgerAfter, sources, tools,
-            files, footer);
-        reply.HorizontalAlignment = HorizontalAlignment.Left;
-        body.Padding = new(0, Tokens.Number("DvSpace1"), 0, 0);
+        From(withHead: false);
+        if (hasOutreach)
+        {
+            PrepareBubble(includeOutreach: true);
+        }
+
+        bodyColumn = new() { Spacing = Tokens.Number("DvSpace2"), Padding = new(0, Tokens.Number("DvSpace1"), 0, 0) };
+        SyncBotChildren(inBubble: hasOutreach);
 
         var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        Grid.SetColumn(body, 1);
-        row.Children.Add(plate);
-        row.Children.Add(body);
+        Grid.SetColumn(bodyColumn, 1);
+        row.Children.Add(avatarPlate);
+        row.Children.Add(bodyColumn);
         return row;
     }
 
-    private static StackPanel Column(HorizontalAlignment side, params FrameworkElement[] parts)
+    private void SyncLayoutChildren()
     {
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
-        foreach (var part in parts)
+        if (bodyColumn is null || shape is not { } current)
         {
-            part.HorizontalAlignment = side;
-            column.Children.Add(part);
+            return;
         }
 
-        return column;
+        var bubbles = laidStyle is ConversationStyle.Bubbles;
+        switch (current)
+        {
+            case ChatEntryShape.Person:
+                SyncPersonChildren();
+                break;
+            case ChatEntryShape.Tools:
+                SyncToolsChildren();
+                break;
+            case ChatEntryShape.Compact:
+                SyncCompactChildren();
+                break;
+            case ChatEntryShape.Continued:
+                SyncContinuedChildren(bubbles || hasOutreachLayout);
+                break;
+            default:
+                SyncBotChildren(bubbles || hasOutreachLayout);
+                break;
+        }
     }
 
-    private static void Detach(params FrameworkElement[] parts)
+    private void SyncPersonChildren()
+    {
+        if (answerColumn is null || bodyColumn is null)
+        {
+            return;
+        }
+
+        SyncChildren(answerColumn, HorizontalAlignment.Right, quoteAbove, bubble, suggestion, editor);
+        suggestion?.HorizontalAlignment = HorizontalAlignment.Stretch;
+
+        SyncChildren(bodyColumn, HorizontalAlignment.Right, answerColumn, reactions, sentBy, received, files, pending, versions);
+    }
+
+    private void SyncToolsChildren() =>
+        SyncChildren(bodyColumn!, HorizontalAlignment.Stretch, tools, sources, files, reactions, timestamp, versions);
+
+    private void SyncCompactChildren() =>
+        SyncChildren(
+            bodyColumn!,
+            HorizontalAlignment.Stretch,
+            reasoning,
+            ledger,
+            quoteAbove,
+            WithTime(EnsureWords()),
+            editor,
+            unusableReply,
+            ledgerAfter,
+            sources,
+            tools,
+            files,
+            reactions);
+
+    private void SyncContinuedChildren(bool inBubble)
+    {
+        FrameworkElement content = inBubble ? reply! : WithTime(EnsureWords());
+        SyncChildren(
+            bodyColumn!,
+            HorizontalAlignment.Stretch,
+            ledger,
+            quoteAbove,
+            content,
+            reactions,
+            editor,
+            unusableReply,
+            ledgerAfter,
+            sources,
+            tools,
+            files,
+            footer);
+        if (inBubble && reply is not null)
+        {
+            reply.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+    }
+
+    private void SyncBotChildren(bool inBubble)
+    {
+        FrameworkElement content = inBubble ? reply! : WithTime(EnsureWords());
+        SyncChildren(
+            bodyColumn!,
+            HorizontalAlignment.Stretch,
+            fromGrid,
+            reasoning,
+            ledger,
+            quoteAbove,
+            content,
+            reactions,
+            editor,
+            unusableReply,
+            ledgerAfter,
+            sources,
+            tools,
+            files,
+            footer);
+        if (inBubble && reply is not null)
+        {
+            reply.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+    }
+
+    private static void SyncChildren(StackPanel panel, HorizontalAlignment side, params FrameworkElement?[] ordered)
+    {
+        var slot = 0;
+        foreach (var part in ordered)
+        {
+            if (part is null)
+            {
+                continue;
+            }
+
+            if (slot < panel.Children.Count && ReferenceEquals(panel.Children[slot], part))
+            {
+                slot++;
+                continue;
+            }
+
+            if (!ReferenceEquals(part.Parent, panel))
+            {
+                (part.Parent as Panel)?.Children.Remove(part);
+            }
+            else
+            {
+                panel.Children.Remove(part);
+            }
+
+            part.HorizontalAlignment = side;
+            panel.Children.Insert(slot, part);
+            slot++;
+        }
+
+        while (panel.Children.Count > slot)
+        {
+            panel.Children.RemoveAt(panel.Children.Count - 1);
+        }
+    }
+
+    private static void Detach(params FrameworkElement?[] parts)
     {
         foreach (var part in parts)
         {
-            (part.Parent as Panel)?.Children.Remove(part);
+            if (part is not null)
+            {
+                (part.Parent as Panel)?.Children.Remove(part);
+            }
         }
     }
 
@@ -719,12 +779,32 @@ public sealed class ChatEntry : ContentControl
         }
 
         var most = Math.Floor(ActualWidth * BubbleShare);
-        if (bubble.MaxWidth != most)
+        if (quoteAbove is not null && quoteAbove.MaxWidth != most)
         {
-            quoteAbove.MaxWidth = bubble.MaxWidth = sentBy.MaxWidth = received.MaxWidth = reply.MaxWidth = most;
+            quoteAbove.MaxWidth = most;
         }
 
-        if (reactions.MaxWidth != most)
+        if (bubble is not null && bubble.MaxWidth != most)
+        {
+            bubble.MaxWidth = most;
+        }
+
+        if (sentBy is not null && sentBy.MaxWidth != most)
+        {
+            sentBy.MaxWidth = most;
+        }
+
+        if (received is not null && received.MaxWidth != most)
+        {
+            received.MaxWidth = most;
+        }
+
+        if (reply is not null && reply.MaxWidth != most)
+        {
+            reply.MaxWidth = most;
+        }
+
+        if (reactions is not null && reactions.MaxWidth != most)
         {
             reactions.MaxWidth = most;
         }
@@ -746,15 +826,28 @@ public sealed class ChatEntry : ContentControl
 
         var most2 = shape is ChatEntryShape.Person ? most : double.PositiveInfinity;
 
-        if (tools.Margin.Left != inset)
+        if (tools is not null && tools.Margin.Left != inset)
         {
             tools.Margin = new(inset, 0, 0, 0);
-            files.Margin = sources.Margin = shape is ChatEntryShape.Tools ? new(inset, 0, 0, 0) : new(0);
         }
 
-        if (files.MaxWidth != most2)
+        var toolsInset = shape is ChatEntryShape.Tools ? inset : 0;
+        if (sources is not null && sources.Margin.Left != toolsInset)
         {
-            files.MaxWidth = most2;
+            sources.Margin = new(toolsInset, 0, 0, 0);
+        }
+
+        if (files is not null)
+        {
+            if (files.Margin.Left != toolsInset)
+            {
+                files.Margin = new(toolsInset, 0, 0, 0);
+            }
+
+            if (files.MaxWidth != most2)
+            {
+                files.MaxWidth = most2;
+            }
         }
     }
 
@@ -764,95 +857,207 @@ public sealed class ChatEntry : ContentControl
 
     private void Describe(ChatMessage message, ChatEntryParameters parameters)
     {
-        said.Text = message.Text;
-        quoteAbove.Show(message.Quote, parameters.BotName, alignRight: message.FromPerson);
+        if (message.Quote is not null)
+        {
+            EnsureQuoteAbove().Show(message.Quote, parameters.BotName, alignRight: message.FromPerson);
+        }
+        else
+        {
+            quoteAbove?.Show(null, parameters.BotName, alignRight: message.FromPerson);
+        }
+
         editing = editing switch
         {
             Editing.Resend when message.MayResend || message.MayEdit => Editing.Resend,
             Editing.Text when message.MayChangeText => Editing.Text,
             _ => Editing.None,
         };
-        said.Visibility = Shown(message.Text.Length > 0 && editing is Editing.None);
-        bubble.Visibility = Shown(message.FromPerson && (said.Visibility is Visibility.Visible || message.At is not null));
-        editor.Visibility = Shown(editing is not Editing.None);
-        edit.Label = editing is Editing.Text ? ChatRows.EditTextFieldName(message, parameters.BotName) : ChatRows.EditFieldName(parameters.BotName);
-        edit.Hint = editing is Editing.Text ? ChatRows.EditTextHint(message, parameters.BotName) : ChatRows.EditHint(parameters.BotName);
-        sendEdit.Content = editing is Editing.Text ? ChatRows.SaveTextLabel : ChatRows.SendEditLabel;
-        sentBy.Text = message.SentBy ?? string.Empty;
-        sentBy.Visibility = Shown(message.SentBy is not null);
-        received.Visibility = Shown(message.ReceivedWithCall is not null);
-        received.Body ??= receivedBody;
-        receivedBody.Code = message.ReceivedWithCall is { Length: > 0 } body ? body : ChatRows.NothingReceived;
-        pending.Text = ChatRows.Pending(parameters.BotName);
-        pending.Visibility = Shown(message.Pending);
 
-        head.BotName = parameters.BotName;
-        head.Hue = parameters.BotHue;
-        head.ImageUrl = parameters.BotPicture;
-        head.State = BotLookState.Of(message);
-        name.Text = parameters.BotName;
-        run.Address = parameters.RunAddress is { } address && message.ActivityRunId is { } activityRunId ? address(activityRunId) : null;
-        leads = run.Address is not null && shape is ChatEntryShape.Bot;
-
-        var unusable = !message.FromPerson && message.UnusableToolRequest;
-
-        if (!message.FromPerson && message.Text.Length > 0 && !unusable)
+        if (message.FromPerson)
         {
-            words.Streaming = message.Streaming;
-            words.Text = message.Text;
+            var text = EnsureSaid();
+            text.Text = message.Text;
+            text.Visibility = Shown(message.Text.Length > 0 && editing is Editing.None);
+            var surface = EnsureBubble();
+            surface.Visibility = Shown(text.Visibility is Visibility.Visible || message.At is not null);
+            messageLine.Visibility = surface.Visibility;
+
+            if (message.SentBy is not null)
+            {
+                var line = EnsureSentBy();
+                line.Text = message.SentBy;
+                line.Visibility = Visibility.Visible;
+            }
+            else if (sentBy is not null)
+            {
+                sentBy.Text = string.Empty;
+                sentBy.Visibility = Visibility.Collapsed;
+            }
+
+            if (message.ReceivedWithCall is not null)
+            {
+                var disclosure = EnsureReceived();
+                disclosure.Visibility = Visibility.Visible;
+                receivedBody!.Code = message.ReceivedWithCall.Length > 0 ? message.ReceivedWithCall : ChatRows.NothingReceived;
+            }
+            else
+            {
+                received?.Visibility = Visibility.Collapsed;
+            }
+
+            if (message.Pending)
+            {
+                var waiting = EnsurePending();
+                waiting.Text = ChatRows.Pending(parameters.BotName);
+                waiting.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                pending?.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            if (head is not null)
+            {
+                head.BotName = parameters.BotName;
+                head.Hue = parameters.BotHue;
+                head.ImageUrl = parameters.BotPicture;
+                head.State = BotLookState.Of(message);
+            }
+
+            name?.Text = parameters.BotName;
+
+            runAddress = parameters.RunAddress is { } address && message.ActivityRunId is { } activityRunId ? address(activityRunId) : null;
+            run?.Address = runAddress;
+
+            leads = runAddress is not null && shape is ChatEntryShape.Bot;
+
+            var unusable = message.UnusableToolRequest;
+            if (message.Text.Length > 0 && !unusable)
+            {
+                var markdown = EnsureWords();
+                markdown.Streaming = message.Streaming;
+                markdown.Text = message.Text;
+            }
+
+            var wordsVisible = message.Text.Length > 0 && !unusable && editing is not Editing.Text;
+            words?.Visibility = Shown(wordsVisible);
+
+            var showsWords = wordsVisible || ChatRows.TimeStandsAlone(message, shape);
+            reply?.Visibility = Shown(showsWords || message.Outreach is not null);
+
+            messageLine.Visibility = Shown(showsWords);
+
+            if (unusable)
+            {
+                var card = EnsureUnusableReply();
+                card.Visibility = Visibility.Visible;
+                card.MessageKey = message.Key;
+                card.BotName = parameters.BotName;
+                card.OriginalResponse = message.Text;
+                card.CanRetry = ChatRows.OffersUnusableRetry(message, parameters.Regenerate is not null);
+            }
+            else
+            {
+                unusableReply?.Visibility = Visibility.Collapsed;
+            }
+
+            // In a turn, the reasoning and the calls that fold are rows of the work between the bot's words.
+            var inTurn = message.Ledger is not null || message.LedgerAfter is not null || message.ContinuesTurn;
+            if (message.Reasoning is { } reasoned && !inTurn)
+            {
+                var block = EnsureReasoning();
+                block.Visibility = Visibility.Visible;
+                block.Show(reasoned, message.Thinking);
+            }
+            else
+            {
+                reasoning?.Visibility = Visibility.Collapsed;
+            }
+
+            ShowWork(ref ledger, message.Ledger, parameters);
+            ShowWork(ref ledgerAfter, message.LedgerAfter, parameters);
+
+            if (message.Sources.Count > 0)
+            {
+                var block = EnsureSources();
+                block.Sources = message.Sources;
+                block.Visibility = Visibility.Visible;
+            }
+            else if (sources is not null)
+            {
+                sources.Sources = [];
+                sources.Visibility = Visibility.Collapsed;
+            }
         }
 
-        words.Visibility = Shown(message.Text.Length > 0 && !unusable
-            && !(editing is Editing.Text && !message.FromPerson));
-        var showsWords = words.Visibility is Visibility.Visible || ChatRows.TimeStandsAlone(message, shape);
-        reply.Visibility = Shown(showsWords || (!message.FromPerson && message.Outreach is not null));
-        messageLine.Visibility = message.FromPerson ? bubble.Visibility : Shown(showsWords);
-        unusableReply.Visibility = Shown(unusable);
-        if (unusable)
+        if (editing is not Editing.None)
         {
-            unusableReply.MessageKey = message.Key;
-            unusableReply.BotName = parameters.BotName;
-            unusableReply.OriginalResponse = message.Text;
-            unusableReply.CanRetry = ChatRows.OffersUnusableRetry(message, parameters.Regenerate is not null);
+            EnsureEditor();
+            editor!.Visibility = Visibility.Visible;
+            edit!.Label = editing is Editing.Text ? ChatRows.EditTextFieldName(message, parameters.BotName) : ChatRows.EditFieldName(parameters.BotName);
+            edit.Hint = editing is Editing.Text ? ChatRows.EditTextHint(message, parameters.BotName) : ChatRows.EditHint(parameters.BotName);
+            sendEdit!.Content = editing is Editing.Text ? ChatRows.SaveTextLabel : ChatRows.SendEditLabel;
         }
-        // In a turn, the reasoning and the calls that fold are rows of the work between the bot's words.
-        var inTurn = message.Ledger is not null || message.LedgerAfter is not null || message.ContinuesTurn;
-        reasoning.Visibility = Shown(message.Reasoning is not null && !inTurn);
-        ShowWork(ledger, message.Ledger, parameters);
-        ShowWork(ledgerAfter, message.LedgerAfter, parameters);
-
-        if (message.Reasoning is { } reasoned && !inTurn)
+        else
         {
-            reasoning.Show(reasoned, message.Thinking);
+            editor?.Visibility = Visibility.Collapsed;
         }
 
-        sources.Sources = message.Sources;
-        sources.Visibility = Shown(message.Sources.Count > 0);
-
-        var cards = message.Tools.Where(tool => !inTurn || !TurnLedger.Folds(tool)).ToList();
-        Keyed.Sync(tools, cards, tool => $"{tool.Id}:{ChatRows.Shape(tool, parameters.Takeovers)}", tool => Card(tool, parameters), (card, tool) => Tell(card, tool, parameters));
-        tools.Visibility = Shown(cards.Count > 0);
-        Keyed.Sync(files, message.Files, file => file.Id.ToString(), _ => new FileCard(), (card, file) =>
+        var inTurnForCards = !message.FromPerson && (message.Ledger is not null || message.LedgerAfter is not null || message.ContinuesTurn);
+        List<ToolCard> cards = message.Tools.Count == 0
+            ? []
+            : [.. message.Tools.Where(tool => !inTurnForCards || !TurnLedger.Folds(tool))];
+        if (cards.Count > 0)
         {
-            card.File = file;
-            card.ReadWhole = parameters.ReadWhole;
-            card.HorizontalAlignment = message.FromPerson ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        });
-        files.Visibility = Shown(message.Files.Count > 0);
+            var panel = EnsureTools();
+            Keyed.Sync(panel, cards, tool => $"{tool.Id}:{ChatRows.Shape(tool, parameters.Takeovers)}", tool => Card(tool, parameters), (card, tool) => Tell(card, tool, parameters));
+            panel.Visibility = Visibility.Visible;
+        }
+        else if (tools is not null)
+        {
+            if (tools.Children.Count > 0)
+            {
+                tools.Children.Clear();
+            }
 
-        ShowUsage(message, parameters);
-        ShowMenu(message, parameters);
+            tools.Visibility = Visibility.Collapsed;
+        }
+
+        if (message.Files.Count > 0)
+        {
+            var panel = EnsureFiles();
+            Keyed.Sync(panel, message.Files, file => file.Id.ToString(), _ => new FileCard(), (card, file) =>
+            {
+                card.File = file;
+                card.ReadWhole = parameters.ReadWhole;
+                card.HorizontalAlignment = message.FromPerson ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            });
+            panel.Visibility = Visibility.Visible;
+        }
+        else if (files is not null)
+        {
+            if (files.Children.Count > 0)
+            {
+                files.Children.Clear();
+            }
+
+            files.Visibility = Visibility.Collapsed;
+        }
+
+        ShowMenuState(message, parameters);
         ShowReactions(message, parameters);
-        ShowVersions(message, parameters);
-        ShowFooter(message, parameters);
-
         ShowSuggestion(message.FromPerson && message.Owned ? message.Suggestion : null);
         ShowOutreach(message.FromPerson ? null : message.Outreach);
+        ShowFooterAndVersions(message, parameters);
+
         var reactionKeys = ChatRows.ReactionKeys(message);
         reveals = ChatRows.RevealsActions(message, newest, hasFooter, leads);
         pinned = pinned && reveals;
         IsTabStop = moment || reveals || menuActions.Count > 0 || reactionKeys.Count > 0;
         ShowActions();
+        SyncLayoutChildren();
     }
 
     private void ShowOutreach(OutreachCardViewModel? card)
@@ -863,9 +1068,15 @@ public sealed class ChatEntry : ContentControl
         }
 
         outreachModel = card;
-        outreach.Show(card);
+        if (card is not null)
+        {
+            EnsureOutreach().Show(card);
+        }
+        else
+        {
+            outreach?.Show(null);
+        }
     }
-
 
     private void ShowSuggestion(RuleSuggestionCardViewModel? card)
     {
@@ -875,12 +1086,19 @@ public sealed class ChatEntry : ContentControl
         }
 
         suggestionModel = card;
-        suggestion.Show(card);
+        if (card is not null)
+        {
+            EnsureSuggestion().Show(card);
+        }
+        else
+        {
+            suggestion?.Show(null);
+        }
     }
 
     // What the message can be asked to do: its menu. The button stands in the line under the message where it shows
     // one, and a right-click, a long press or Shift+F10 opens the same menu on any message.
-    private void ShowMenu(ChatMessage message, ChatEntryParameters parameters)
+    private void ShowMenuState(ChatMessage message, ChatEntryParameters parameters)
     {
         var actions = ChatRows.MessageActions(
             message,
@@ -899,25 +1117,41 @@ public sealed class ChatEntry : ContentControl
 
         if (!actions.SequenceEqual(menuActions) || message.FromPerson != menuFromPerson)
         {
-            (menuActions, menuFromPerson) = (actions, message.FromPerson);
-            more.Items.Clear();
-
-            foreach (var action in actions)
-            {
-                var item = MenuItem.Marked(ActionMark(action), ChatRows.ActionLabel(action, message), action is MessageAction.Delete);
-                item.Selected += async (_, _) => await Choose(action);
-                more.Items.Add(item);
-            }
+            (menuActions, menuFromPerson, menuSynced) = (actions, message.FromPerson, false);
         }
-
-        more.Label = ChatRows.MoreName(message, parameters.BotName);
 
         // A reply's actions can fill a footer of their own, even between other messages in the same bot turn.
         var inRow = message.FromPerson || shape is not (ChatEntryShape.Compact or ChatEntryShape.Tools)
             && (message.Text.Length > 0 && actions.Contains(MessageAction.Reply)
                 || ChatRows.FooterParts(message, parameters.Regenerate is not null,
                     parameters.ShowVersion is not null, parameters.LoadUsage is not null).Count > 0);
-        more.Visibility = Shown(inRow && ChatRows.ShowsMoreButton(message, actions));
+        showsMoreButton = inRow && ChatRows.ShowsMoreButton(message, actions);
+
+        if (more is not null)
+        {
+            SyncMoreControl(message, parameters);
+        }
+    }
+
+    private void SyncMoreControl(ChatMessage message, ChatEntryParameters parameters)
+    {
+        var menu = EnsureMore();
+        if (!menuSynced)
+        {
+            menuSynced = true;
+            menu.Items.Clear();
+
+            foreach (var action in menuActions)
+            {
+                var item = MenuItem.Marked(ActionMark(action), ChatRows.ActionLabel(action, message), action is MessageAction.Delete);
+                item.Selected += async (_, _) => await Choose(action);
+                menu.Items.Add(item);
+            }
+        }
+
+        menu.Label = ChatRows.MoreName(message, parameters.BotName);
+        menu.Visibility = Shown(showsMoreButton);
+        SyncReactionBar(message, parameters);
     }
 
     // The bar sits at the top of the menu, and the chips under the message. A message that does not take reactions
@@ -928,13 +1162,126 @@ public sealed class ChatEntry : ContentControl
         Func<string, Task>? react = takes && parameters.React is not null
             ? key => ChooseReaction(message, key)
             : null;
-        reactions.Show(message, react);
-        more.Header = react is null ? null : reactionBar;
 
-        if (react is not null)
+        if (message.Reactions.Count > 0)
         {
-            reactionBar.Show(message, react);
+            EnsureReactions().Show(message, react);
         }
+        else
+        {
+            reactions?.Show(message, react);
+        }
+
+        if (more is not null)
+        {
+            SyncReactionBar(message, parameters);
+        }
+    }
+
+    private void SyncReactionBar(ChatMessage message, ChatEntryParameters parameters)
+    {
+        if (more is null)
+        {
+            return;
+        }
+
+        var takes = ChatRows.ReactionKeys(message).Count > 0;
+        Func<string, Task>? react = takes && parameters.React is not null
+            ? key => ChooseReaction(message, key)
+            : null;
+        if (react is null)
+        {
+            more.Header = null;
+            return;
+        }
+
+        var bar = EnsureReactionBar();
+        more.Header = bar;
+        bar.Show(message, react);
+    }
+
+    private void ShowFooterAndVersions(ChatMessage message, ChatEntryParameters parameters)
+    {
+        if (shape is ChatEntryShape.Person or ChatEntryShape.Tools or ChatEntryShape.Compact)
+        {
+            hasFooter = false;
+            var needsVersions = message.Versions is not null
+                || (shape is ChatEntryShape.Person && (showsMoreButton || (message.MayEdit && parameters.Edit is not null)))
+                || (shape is not ChatEntryShape.Person && message.MayRegenerate && parameters.Regenerate is not null);
+            if (needsVersions || versions is not null)
+            {
+                if (shape is ChatEntryShape.Person && showsMoreButton)
+                {
+                    SyncMoreControl(message, parameters);
+                }
+
+                UpdateVersions(message, parameters);
+            }
+
+            return;
+        }
+
+        var parts = ChatRows.FooterParts(
+            message,
+            parameters.Regenerate is not null,
+            parameters.ShowVersion is not null,
+            parameters.LoadUsage is not null);
+        hasFooter = !message.Streaming && (parts.Count > 0 || showsMoreButton);
+
+        // Older bot replies keep their footer hidden until focused or tapped, so ReplyFooter, MessageVersions, and
+        // Menu are deferred until the reply's actions are actually shown.
+        if (footer is not null)
+        {
+            UpdateFooter(message, parameters, parts);
+        }
+    }
+
+    private void UpdateFooter(ChatMessage message, ChatEntryParameters parameters, IReadOnlyList<FooterPart>? precomputedParts = null)
+    {
+        var bar = EnsureFooter();
+        if (showsMoreButton || more is not null)
+        {
+            SyncMoreControl(message, parameters);
+            if (more is not null)
+            {
+                bar.HoldMore(more);
+            }
+        }
+
+        var needsVersions = message.Versions is not null || versions is not null;
+        if (needsVersions)
+        {
+            UpdateVersions(message, parameters);
+            if (versions is not null)
+            {
+                bar.Hold(versions);
+            }
+        }
+
+        ShowUsage(message, parameters, bar);
+        bar.OnRegenerate = parameters.Regenerate is not null ? Act : null;
+        var parts = precomputedParts ?? ChatRows.FooterParts(
+            message,
+            parameters.Regenerate is not null,
+            parameters.ShowVersion is not null,
+            parameters.LoadUsage is not null);
+        bar.Show(message.Text, parts, ChatRows.StoredId(message));
+        hasFooter = !message.Streaming && bar.HasAny;
+    }
+
+    private void UpdateVersions(ChatMessage message, ChatEntryParameters parameters)
+    {
+        var control = EnsureVersions();
+        if (shape is ChatEntryShape.Person && more is not null)
+        {
+            control.HoldMore(more);
+        }
+
+        control.ShowVersion = parameters.ShowVersion;
+        control.OffersReplyAction = shape is not (ChatEntryShape.Bot or ChatEntryShape.Continued);
+        control.OnAct = (message.FromPerson ? parameters.Edit is not null : parameters.Regenerate is not null) ? () => Act() : null;
+        control.Show(message);
+        control.Visibility = Shown(control.HasAny && editing is Editing.None);
     }
 
     private async Task ChooseReaction(ChatMessage message, string key)
@@ -944,7 +1291,7 @@ public sealed class ChatEntry : ContentControl
             return;
         }
 
-        more.Close();
+        more?.Close();
 
         if (with?.React is { } react)
         {
@@ -1035,33 +1382,15 @@ public sealed class ChatEntry : ContentControl
 
     private bool OpenMenu(Windows.Foundation.Point? place)
     {
-        if ((shown is not { } message || !ChatRows.OpensMenu(message, menuActions)) || (editing is not Editing.None))
+        if (shown is not { } message || with is not { } parameters
+            || !ChatRows.OpensMenu(message, menuActions) || editing is not Editing.None)
         {
             return false;
         }
 
-        more.OpenAtPoint(this, place);
+        SyncMoreControl(message, parameters);
+        more!.OpenAtPoint(this, place);
         return true;
-    }
-
-    // The footer is for a finished reply: copy, the usage of the reply, another reply, and its versions.
-    private void ShowFooter(ChatMessage message, ChatEntryParameters parameters)
-    {
-        hasFooter = false;
-        if (shape is ChatEntryShape.Person or ChatEntryShape.Tools or ChatEntryShape.Compact)
-        {
-            return;
-        }
-
-        // While the bot writes, nothing stands under its words.
-        footer.OnRegenerate = parameters.Regenerate is not null ? Act : null;
-        var parts = ChatRows.FooterParts(
-            message,
-            parameters.Regenerate is not null,
-            parameters.ShowVersion is not null,
-            parameters.LoadUsage is not null);
-        footer.Show(message.Text, parts, ChatRows.StoredId(message));
-        hasFooter = !message.Streaming && footer.HasAny;
     }
 
     // The newest reply keeps its actions in view. An older one shows them while asked: the keyboard's focus is in it,
@@ -1069,18 +1398,35 @@ public sealed class ChatEntry : ContentControl
     // leave the focus on the reply, not on a control that is no longer there.
     private void ShowActions()
     {
-        var asked = ChatRows.ShowsActions(newest, focusWithin || pinned || footer.UsageOpen);
+        var asked = ChatRows.ShowsActions(newest, focusWithin || pinned || footer?.UsageOpen is true);
         var before = ActionsShown;
         var (footerShown, runShown) = (hasFooter && asked, leads && asked);
 
-        if ((!footerShown && Focused(footer) is not null) || (!runShown && Focused(run) is not null))
+        if ((!footerShown && footer is not null && Focused(footer) is not null)
+            || (!runShown && run is not null && Focused(run) is not null))
         {
-            var state = (Focused(footer) ?? Focused(run))!.FocusState;
-            Focus(state is FocusState.Pointer ? FocusState.Pointer : FocusState.Programmatic);
+            var focused = (footer is not null ? Focused(footer) : null) ?? (run is not null ? Focused(run) : null);
+            Focus(focused!.FocusState is FocusState.Pointer ? FocusState.Pointer : FocusState.Programmatic);
         }
 
-        footer.Visibility = Shown(footerShown);
-        run.Visibility = Shown(runShown);
+        if (footerShown && footer is null && shown is not null && with is not null)
+        {
+            UpdateFooter(shown, with);
+            SyncLayoutChildren();
+        }
+
+        if (runShown && run is null)
+        {
+            EnsureRun();
+        }
+
+        footer?.Visibility = Shown(footerShown);
+
+        if (run is not null)
+        {
+            run.Address = runAddress;
+            run.Visibility = Shown(runShown);
+        }
 
         if (reveals && before != ActionsShown && FrameworkElementAutomationPeer.FromElement(this) is ChatEntryPeer peer)
         {
@@ -1110,15 +1456,6 @@ public sealed class ChatEntry : ContentControl
         return null;
     }
 
-    private void ShowVersions(ChatMessage message, ChatEntryParameters parameters)
-    {
-        versions.ShowVersion = parameters.ShowVersion;
-        versions.OffersReplyAction = shape is not (ChatEntryShape.Bot or ChatEntryShape.Continued);
-        versions.OnAct = (message.FromPerson ? parameters.Edit is not null : parameters.Regenerate is not null) ? () => Act() : null;
-        versions.Show(message);
-        versions.Visibility = Shown(versions.HasAny && editing is Editing.None);
-    }
-
     // A person's message opens its edit in place of its words; a reply asks for another at once.
     private async Task Act()
     {
@@ -1144,14 +1481,15 @@ public sealed class ChatEntry : ContentControl
         }
 
         editing = kind;
-        edit.Value = message.Text;
+        EnsureEditor();
+        edit!.Value = message.Text;
         Describe(message, parameters);
         Pieces.FocusWhenShown(edit, edit.TakeFocus);
     }
 
     private async Task SendEdit()
     {
-        if (shown is not { } message || !Guid.TryParse(message.Key, out var id) || string.IsNullOrWhiteSpace(edit.Value))
+        if (shown is not { } message || edit is null || !Guid.TryParse(message.Key, out var id) || string.IsNullOrWhiteSpace(edit.Value))
         {
             return;
         }
@@ -1178,24 +1516,31 @@ public sealed class ChatEntry : ContentControl
 
         editing = Editing.None;
         Describe(message, with);
-        Pieces.FocusWhenShown(more.IsLoaded ? more : versions, more.IsLoaded ? more.ReturnFocusToTrigger : versions.TakeFocus);
+        if (more is { IsLoaded: true })
+        {
+            Pieces.FocusWhenShown(more, more.ReturnFocusToTrigger);
+        }
+        else if (versions is not null)
+        {
+            Pieces.FocusWhenShown(versions, versions.TakeFocus);
+        }
     }
 
     // One view model for a run, kept while the reply is of that run: its words arrive again with the model that wrote
     // them, and what was read must not be lost with the first of them.
-    private void ShowUsage(ChatMessage message, ChatEntryParameters parameters)
+    private void ShowUsage(ChatMessage message, ChatEntryParameters parameters, ReplyFooter bar)
     {
         var offered = ChatRows.OffersUsage(message, parameters.LoadUsage is not null) ? message.RunId : null;
 
         if (offered != usageRun)
         {
             usageRun = offered;
-            footer.Model = offered is { } runId
+            bar.Model = offered is { } runId
                 ? new(runId, parameters.LoadUsage!, Log.For<ReplyFooter>(), message.Model)
                 : null;
         }
 
-        footer.Model?.Model = message.Model;
+        bar.Model?.Model = message.Model;
     }
 
     private static FrameworkElement Card(ToolCard tool, ChatEntryParameters parameters) => ChatRows.Shape(tool, parameters.Takeovers) switch
@@ -1277,32 +1622,428 @@ public sealed class ChatEntry : ContentControl
 
     private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 
-    private static void ShowWork(WorkLedger ledger, IReadOnlyList<LedgerStep>? work, ChatEntryParameters parameters)
+    private static void ShowWork(ref WorkLedger? slot, IReadOnlyList<LedgerStep>? work, ChatEntryParameters parameters)
     {
-        ledger.Visibility = Shown(work is not null);
         if (work is not null)
         {
-            ledger.Parameters = parameters;
-            ledger.Show(work);
+            slot ??= new();
+            slot.Visibility = Visibility.Visible;
+            slot.Parameters = parameters;
+            slot.Show(work);
         }
+        else
+        {
+            slot?.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RefreshTimestamp()
+    {
+        var at = shown?.At;
+        timestamp.Visibility = Shown(at is not null);
+        if (at is not { } sent)
+        {
+            timestampFull = null;
+            return;
+        }
+
+        var zone = TimeZoneInfo.Local;
+        var format = with?.TimeFormat ?? MessageTimeFormat.TwelveHour;
+        var label = MessageTimes.Label(sent, DateTimeOffset.UtcNow, zone, format);
+        var full = MessageTimes.Full(sent, zone, format);
+        if (timestamp.Content is string shownLabel && shownLabel == label && timestampFull == full)
+        {
+            return;
+        }
+
+        timestampFull = full;
+        timestamp.Tag = full;
+        timestamp.Content = label;
+        ToolTipService.SetToolTip(timestamp, full);
+        AutomationProperties.SetName(timestamp, full);
+        if (timestampDetail is { Content: TextBlock detail })
+        {
+            detail.Text = full;
+        }
+    }
+
+    private void ShowTimestampDetail()
+    {
+        if (timestampFull is null)
+        {
+            return;
+        }
+
+        if (timestampDetail is null)
+        {
+            var detail = Styles.Text(timestampFull);
+            detail.TextWrapping = TextWrapping.Wrap;
+            detail.MaxWidth = Tokens.Number("DvTooltipWidth");
+            timestampDetail = new() { Placement = FlyoutPlacementMode.Top, Content = detail };
+        }
+        else if (timestampDetail.Content is TextBlock existing)
+        {
+            existing.Text = timestampFull;
+        }
+
+        timestampDetail.ShowAt(timestamp);
+    }
+
+    private bool HasAnyShown()
+    {
+        // Only words further on in a bot's turn ask this. A suggested rule stands only under a person's words, and its
+        // card keeps itself visible while empty, so it is not counted here.
+        return hasFooter
+            || words?.Visibility is Visibility.Visible
+            || unusableReply?.Visibility is Visibility.Visible
+            || sources?.Visibility is Visibility.Visible
+            || tools?.Visibility is Visibility.Visible
+            || files?.Visibility is Visibility.Visible
+            || reactions?.Visibility is Visibility.Visible
+            || outreach?.Visibility is Visibility.Visible;
     }
 
     private void Paint()
     {
-        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var clear = Tokens.Transparent;
         var bubbles = ThemeTokens.Current.Surfaces.Conversation is ConversationStyle.Bubbles;
         var ringed = (moment || reveals) && FocusState is not FocusState.Unfocused;
         ring.BorderBrush = ringed ? Tokens.Brush(this, Tokens.Focus) : clear;
-        plate.Edge = shown?.Streaming is true ? Tokens.Brush(this, "DvIon") : null;
+
+        plate?.Edge = shown?.Streaming is true ? Tokens.Brush(this, "DvIon") : null;
 
         // A bubble where both sides speak in bubbles has no line around it: its edge is its own surface.
-        var hasPersonText = said.Visibility is Visibility.Visible;
-        bubble.Fill = hasPersonText ? Tokens.Brush(this, "DvBubble") : clear;
-        bubble.Edge = bubbles || !hasPersonText ? bubble.Fill : null;
-        reply.Fill = reply.Edge = words.Visibility is Visibility.Visible || outreachModel is not null
-            ? Tokens.Brush(this, "DvBg2")
-            : clear;
-        name.Foreground = Tokens.Brush(this, "DvText3");
+        if (bubble is not null)
+        {
+            var hasPersonText = said?.Visibility is Visibility.Visible;
+            bubble.Fill = hasPersonText ? Tokens.Brush(this, "DvBubble") : clear;
+            bubble.Edge = bubbles || !hasPersonText ? bubble.Fill : null;
+        }
+
+        if (reply is not null)
+        {
+            var replyBrush = words?.Visibility is Visibility.Visible || outreachModel is not null
+                ? Tokens.Brush(this, "DvBg2")
+                : clear;
+            reply.Fill = replyBrush;
+            reply.Edge = replyBrush;
+        }
+
+        name?.Foreground = Tokens.Brush(this, "DvText3");
+    }
+
+    // A conversation is worked out anew each time it changes, so a message that did not change comes as a new
+    // object that says the same. Fast scalar checks reject differing messages without allocating a `with` copy.
+    private static bool Same(ChatMessage message, ChatMessage? before)
+    {
+        if (before is null)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(message, before))
+        {
+            return true;
+        }
+
+        if (message.Key != before.Key
+            || message.Text != before.Text
+            || message.Streaming != before.Streaming
+            || message.Pending != before.Pending
+            || message.Reasoning != before.Reasoning
+            || message.Thinking != before.Thinking
+            || message.At != before.At
+            || message.Model != before.Model
+            || message.FromPerson != before.FromPerson
+            || message.Tools.Count != before.Tools.Count
+            || message.Files.Count != before.Files.Count
+            || message.Sources.Count != before.Sources.Count)
+        {
+            return false;
+        }
+
+        return message with
+        {
+            Tools = before.Tools,
+            Files = before.Files,
+            Sources = before.Sources,
+            Ledger = before.Ledger,
+            LedgerAfter = before.LedgerAfter,
+        } == before
+            && SameTools(message.Tools, before.Tools)
+            && SameSequence(message.Files, before.Files)
+            && SameSequence(message.Sources, before.Sources)
+            && SameLedger(message.Ledger, before.Ledger)
+            && SameLedger(message.LedgerAfter, before.LedgerAfter);
+    }
+
+    private static bool SameTools(IReadOnlyList<ToolCard> a, IReadOnlyList<ToolCard> b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < a.Count; index++)
+        {
+            if (!SameTool(a[index], b[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameTool(ToolCard a, ToolCard b) =>
+        ReferenceEquals(a, b)
+        || (a.Id == b.Id
+            && a.Phase == b.Phase
+            && a.Output.Count == b.Output.Count
+            && a.Facts.Count == b.Facts.Count
+            && a with { Output = b.Output, Facts = b.Facts, Delegation = b.Delegation } == b
+            && SameSequence(a.Output, b.Output)
+            && SameSequence(a.Facts, b.Facts)
+            && SameDelegation(a.Delegation, b.Delegation));
+
+    private static bool SameDelegation(DelegationItem? a, DelegationItem? b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a is null || b is null || a.Work.Count != b.Work.Count || a with { Work = b.Work } != b)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < a.Work.Count; index++)
+        {
+            if (!Same(a.Work[index], b.Work[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameSequence<T>(IReadOnlyList<T> a, IReadOnlyList<T> b) =>
+        ReferenceEquals(a, b) || (a.Count == b.Count && a.SequenceEqual(b));
+
+    #endregion
+
+    #region Lazy Controls
+
+    private Facet EnsurePlate() =>
+        plate ??= new()
+        {
+            Role = FacetRole.Control,
+            Padding = new(Tokens.Number("DvSpace1")),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+
+    private Avatar EnsureHead() => head ??= new() { Size = 48 };
+
+    private TextBlock EnsureName()
+    {
+        if (name is null)
+        {
+            name = Styles.Text(null, "DvTextCaption");
+            name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightBody"];
+            name.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetAccessibilityView(name, AccessibilityView.Raw);
+        }
+
+        return name;
+    }
+
+    private Link EnsureRun()
+    {
+        if (run is null)
+        {
+            run = new()
+            {
+                Text = "Show activity",
+                MinHeight = Targets.Minimum,
+                FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightBody"],
+                HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            if (fromGrid is not null)
+            {
+                Grid.SetColumn(run, fromGrid.ColumnDefinitions.Count - 1);
+                fromGrid.Children.Add(run);
+            }
+        }
+
+        return run;
+    }
+
+    private MarkdownView EnsureWords()
+    {
+        if (words is null)
+        {
+            words = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+            words.LinkPressed += LinkPressed;
+        }
+
+        return words;
+    }
+
+    private UnusableToolRequestCard EnsureUnusableReply()
+    {
+        if (unusableReply is null)
+        {
+            unusableReply = new();
+            unusableReply.Retry += async (_, _) => await Act();
+        }
+
+        return unusableReply;
+    }
+
+    private ReplyReasoning EnsureReasoning() => reasoning ??= new();
+
+    private ReplySources EnsureSources() => sources ??= new();
+
+    private StackPanel EnsureTools() => tools ??= new() { Spacing = Tokens.Number("DvSpace2") };
+
+    private StackPanel EnsureFiles() => files ??= new() { Spacing = Tokens.Number("DvSpace2") };
+
+    private Facet EnsureBubble() =>
+        bubble ??= new()
+        {
+            Padding = Tokens.Space("DvSpace4", "DvSpace2"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+
+    private Facet EnsureReply()
+    {
+        if (reply is null)
+        {
+            replyBody = new() { Spacing = Tokens.Number("DvSpace2") };
+            reply = new() { Padding = Tokens.Space("DvSpace4", "DvSpace2") };
+            reply.Children.Add(replyBody);
+        }
+
+        return reply;
+    }
+
+    private TextBlock EnsureSaid()
+    {
+        if (said is null)
+        {
+            said = Styles.Text(null);
+            said.IsTextSelectionEnabled = true;
+        }
+
+        return said;
+    }
+
+    private TextBlock EnsureSentBy()
+    {
+        if (sentBy is null)
+        {
+            sentBy = Styles.Text(null, "DvTextCaption");
+            sentBy.HorizontalAlignment = HorizontalAlignment.Right;
+            sentBy.TextAlignment = TextAlignment.Right;
+        }
+
+        return sentBy;
+    }
+
+    private Disclosure EnsureReceived()
+    {
+        if (received is null)
+        {
+            receivedBody = new() { Bounded = true, CopyLabel = ChatRows.CopyReceived };
+            received = new() { Title = ChatRows.ReceivedWithCall, Inset = "DvSpace3", Body = receivedBody };
+        }
+
+        return received;
+    }
+
+    private TextBlock EnsurePending()
+    {
+        if (pending is null)
+        {
+            pending = Styles.Text(null, "DvTextCaption");
+            pending.HorizontalAlignment = HorizontalAlignment.Right;
+        }
+
+        return pending;
+    }
+
+    private QuoteAbove EnsureQuoteAbove()
+    {
+        if (quoteAbove is null)
+        {
+            quoteAbove = new();
+            quoteAbove.Pressed += QuotePressed;
+        }
+
+        return quoteAbove;
+    }
+
+    private RuleSuggestionCard EnsureSuggestion() => suggestion ??= new();
+
+    private OutreachRow EnsureOutreach() => outreach ??= new();
+
+    private ReplyFooter EnsureFooter()
+    {
+        if (footer is null)
+        {
+            footer = new();
+            footer.UsageClosed += () => DispatcherQueue.TryEnqueue(ShowFocus);
+        }
+
+        return footer;
+    }
+
+    private MessageVersions EnsureVersions() => versions ??= new();
+
+    private Menu EnsureMore() => more ??= new() { TriggerIcon = IconName.More, ShowTriggerLabel = false };
+
+    private ReactionBar EnsureReactionBar() => reactionBar ??= new();
+
+    private ReactionChips EnsureReactions() => reactions ??= new();
+
+    private void EnsureEditor()
+    {
+        if (editor is not null)
+        {
+            return;
+        }
+
+        editor = new() { Spacing = Tokens.Number("DvSpace2") };
+        edit = new() { Rows = 3 };
+        sendEdit = new() { Kind = ButtonKind.Primary, Content = ChatRows.SendEditLabel };
+        cancelEdit = new() { Kind = ButtonKind.Quiet, Content = ChatRows.CancelEditLabel };
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = Tokens.Number("DvSpace2"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        buttons.Children.Add(cancelEdit);
+        buttons.Children.Add(sendEdit);
+        editor.Children.Add(edit);
+        editor.Children.Add(buttons);
+        editor.KeyDown += (_, args) =>
+        {
+            if (args.Key is Windows.System.VirtualKey.Escape)
+            {
+                args.Handled = true;
+                StopEditing();
+            }
+        };
+        sendEdit.Click += async (_, _) => await SendEdit();
+        cancelEdit.Click += (_, _) => StopEditing();
     }
 
     #endregion
@@ -1394,7 +2135,10 @@ public sealed class ChatEntry : ContentControl
                 return false;
             }
 
-            if (ReferenceEquals(at, words) || ReferenceEquals(at, reply) || ReferenceEquals(at, unusableReply) || ReferenceEquals(at, fromRow))
+            if ((words is not null && ReferenceEquals(at, words))
+                || (reply is not null && ReferenceEquals(at, reply))
+                || (unusableReply is not null && ReferenceEquals(at, unusableReply))
+                || (fromGrid is not null && ReferenceEquals(at, fromGrid)))
             {
                 return true;
             }

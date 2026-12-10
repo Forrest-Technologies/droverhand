@@ -8,6 +8,14 @@ namespace Drover.Native.Controls;
 /// </summary>
 public abstract class Pressable : Microsoft.UI.Xaml.Controls.Button
 {
+    #region Private Fields
+
+    private static Microsoft.UI.Input.InputCursor? handCursor;
+
+    private static Microsoft.UI.Input.InputCursor? disabledCursor;
+
+    #endregion
+
     #region Constructors
 
     protected Pressable(string template)
@@ -60,8 +68,13 @@ public abstract class Pressable : Microsoft.UI.Xaml.Controls.Button
 
     protected void Repaint()
     {
-        ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(
-            IsEnabled ? Microsoft.UI.Input.InputSystemCursorShape.Hand : Microsoft.UI.Input.InputSystemCursorShape.UniversalNo);
+        var cursor = IsEnabled
+            ? handCursor ??= Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand)
+            : disabledCursor ??= Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.UniversalNo);
+        if (!ReferenceEquals(ProtectedCursor, cursor))
+        {
+            ProtectedCursor = cursor;
+        }
 
         if (Frame is not null)
         {
