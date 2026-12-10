@@ -714,6 +714,341 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
 
     #endregion
 
+    #region Screen Results
+
+    [Fact]
+    public async Task Screen_result_bytes_never_reach_the_job_row()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var world = await CreateWorld(clock);
+        var host = world.IdleHost();
+        var broker = host.Services.GetRequiredService<ConnectorBroker>();
+        var connector = await SeedConnector(world, clock.GetUtcNow());
+        var seededCall = await SeedCall(world);
+        var picture = SamplePicture(64 * 1024);
+
+        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
+
+        // The row as it stands once the result has committed and before the waiting call takes and deletes it.
+        ConnectorJob? storedRow = null;
+        broker.AfterResultStored = async () =>
+            storedRow = await world.Read(db => db.ConnectorJobs.AsNoTracking().SingleAsync(RunWorld.Token));
+
+        var runTask = broker.RunScreenJob(
+            seededCall,
+            connector.Id,
+            ConnectorJobKind.Run,
+            JsonElement.Parse("""{"window":"7"}"""),
+            RunWorld.Token);
+        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        var claimed = await broker.Claim(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            connector.CredentialStamp,
+            RunWorld.Token);
+        claimed.Outcome.Should().Be(ClaimJobOutcome.Assigned);
+
+        // FakeTimeProvider is never advanced: the picture and the wake both come through the hub.
+        var submitted = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            claimed.Job!.Id,
+            new ConnectorJobResultRequest(
+                claimed.Job.ClaimId,
+                JsonElement.Parse("""{"width":1280,"height":800}"""),
+                Picture: picture),
+            RunWorld.Token);
+        submitted.Outcome.Should().Be(JobWriteOutcome.Accepted);
+
+        var outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        outcome.IsError.Should().BeFalse();
+        outcome.Picture.Should().Equal(picture);
+        Names(outcome.Result).Should().BeEquivalentTo("width", "height");
+
+        // The row holds the width and the height and nothing else.
+        storedRow.Should().NotBeNull();
+        storedRow!.Status.Should().Be(ConnectorJobStatus.Done);
+        var stored = storedRow.Result!.Value;
+        Names(stored).Should().BeEquivalentTo("payload", "isError");
+        stored.GetProperty("isError").GetBoolean().Should().BeFalse();
+        Names(stored.GetProperty("payload")).Should().BeEquivalentTo("width", "height");
+        stored.GetProperty("payload").GetProperty("width").GetInt32().Should().Be(1280);
+        stored.GetProperty("payload").GetProperty("height").GetInt32().Should().Be(800);
+        JsonSerializer.Serialize(storedRow).Should().NotContain(Convert.ToBase64String(picture)[..64]);
+        (await CountAllJobs(world)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task No_waiter_drops_the_bytes_and_fails_the_call()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var world = await CreateWorld(clock);
+        var waitingBroker = world.IdleHost().Services.GetRequiredService<ConnectorBroker>();
+
+        // A second host shares only the database, so its hub holds no waiter for the job.
+        var otherBroker = world.IdleHost().Services.GetRequiredService<ConnectorBroker>();
+        var connector = await SeedConnector(world, clock.GetUtcNow());
+        var seededCall = await SeedCall(world);
+        var picture = SamplePicture(64 * 1024);
+
+        var parked = NextArmedWait(waitingBroker);
+        var runTask = waitingBroker.RunScreenJob(
+            seededCall,
+            connector.Id,
+            ConnectorJobKind.Run,
+            JsonElement.Parse("""{"window":"7"}"""),
+            RunWorld.Token);
+        await parked.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        // The call must see the claim and arm its timer again before the clock moves.
+        parked = NextArmedWait(waitingBroker);
+        var claimed = await waitingBroker.Claim(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            connector.CredentialStamp,
+            RunWorld.Token);
+        claimed.Outcome.Should().Be(ClaimJobOutcome.Assigned);
+        await parked.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        var submitted = await otherBroker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            claimed.Job!.Id,
+            new ConnectorJobResultRequest(
+                claimed.Job.ClaimId,
+                JsonElement.Parse("""{"width":1280,"height":800}"""),
+                Picture: picture),
+            RunWorld.Token);
+        submitted.Outcome.Should().Be(JobWriteOutcome.Accepted);
+
+        var storedRow = await world.Read(db => db.ConnectorJobs.AsNoTracking().SingleAsync(RunWorld.Token));
+        var stored = storedRow.Result!.Value;
+        Names(stored).Should().BeEquivalentTo("payload", "isError");
+        stored.GetProperty("isError").GetBoolean().Should().BeTrue();
+        Names(stored.GetProperty("payload")).Should().BeEquivalentTo("error");
+        stored.GetProperty("payload").GetProperty("error").GetString()
+            .Should().Be("The picture did not arrive. Try again.");
+        JsonSerializer.Serialize(storedRow).Should().NotContain(Convert.ToBase64String(picture)[..64]);
+        runTask.IsCompleted.Should().BeFalse();
+
+        // Nothing woke the call in its own process; it finds the failed result on its next re-read of the row.
+        clock.Advance(ConnectorBroker.FallbackPollInterval);
+
+        var outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        outcome.IsError.Should().BeTrue();
+        outcome.Picture.Should().BeNull();
+        outcome.Result.GetProperty("error").GetString().Should().Be(ConnectorBroker.PictureLostSentence);
+        (await CountAllJobs(world)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Screen_result_over_4_MB_is_refused()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var world = await CreateWorld(clock);
+        var host = world.IdleHost();
+        var broker = host.Services.GetRequiredService<ConnectorBroker>();
+        var connector = await SeedConnector(world, clock.GetUtcNow());
+        var seededCall = await SeedCall(world);
+
+        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
+
+        var runTask = broker.RunScreenJob(
+            seededCall,
+            connector.Id,
+            ConnectorJobKind.Run,
+            JsonElement.Parse("""{"window":"7"}"""),
+            RunWorld.Token);
+        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        var claimed = await broker.Claim(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            connector.CredentialStamp,
+            RunWorld.Token);
+        claimed.Outcome.Should().Be(ClaimJobOutcome.Assigned);
+
+        var refused = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            claimed.Job!.Id,
+            new ConnectorJobResultRequest(
+                claimed.Job.ClaimId,
+                JsonElement.Parse("""{"width":1280,"height":800}"""),
+                Picture: SamplePicture(ConnectorBroker.MaxPictureBytes + 1)),
+            RunWorld.Token);
+        refused.Outcome.Should().Be(JobWriteOutcome.TooLarge);
+        refused.Problem.Should().Be("A picture must be at most 4 MiB.");
+
+        // The refusal changed nothing: the job is still claimed and the call still waits.
+        var row = await world.Read(db => db.ConnectorJobs.AsNoTracking().SingleAsync(RunWorld.Token));
+        row.Status.Should().Be(ConnectorJobStatus.Claimed);
+        row.Result.Should().BeNull();
+        runTask.IsCompleted.Should().BeFalse();
+
+        // A picture of exactly the limit is taken.
+        var largest = SamplePicture(ConnectorBroker.MaxPictureBytes);
+        var submitted = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            claimed.Job.Id,
+            new ConnectorJobResultRequest(
+                claimed.Job.ClaimId,
+                JsonElement.Parse("""{"width":1280,"height":800}"""),
+                Picture: largest),
+            RunWorld.Token);
+        submitted.Outcome.Should().Be(JobWriteOutcome.Accepted);
+
+        var outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        outcome.Picture.Should().BeSameAs(largest);
+    }
+
+    [Fact]
+    public async Task A_picture_for_a_job_that_takes_none_or_that_is_not_a_PNG_is_refused()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var world = await CreateWorld(clock);
+        var host = world.IdleHost();
+        var broker = host.Services.GetRequiredService<ConnectorBroker>();
+        var connector = await SeedConnector(world, clock.GetUtcNow());
+        var seededCall = await SeedCall(world);
+
+        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
+
+        var runTask = broker.RunJob(
+            seededCall,
+            connector.Id,
+            ConnectorJobKind.Run,
+            JsonElement.Parse("""{"command":"echo no picture"}"""),
+            RunWorld.Token);
+        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        var claimed = await broker.Claim(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            connector.CredentialStamp,
+            RunWorld.Token);
+        claimed.Outcome.Should().Be(ClaimJobOutcome.Assigned);
+
+        var notWanted = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            claimed.Job!.Id,
+            new ConnectorJobResultRequest(
+                claimed.Job.ClaimId,
+                JsonElement.Parse("""{"exitCode":0}"""),
+                Picture: SamplePicture(1024)),
+            RunWorld.Token);
+        notWanted.Outcome.Should().Be(JobWriteOutcome.Invalid);
+        notWanted.Problem.Should().Be("This job takes no picture.");
+
+        var notPng = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            claimed.Job.Id,
+            new ConnectorJobResultRequest(
+                claimed.Job.ClaimId,
+                JsonElement.Parse("""{"exitCode":0}"""),
+                Picture: new byte[1024]),
+            RunWorld.Token);
+        notPng.Outcome.Should().Be(JobWriteOutcome.Invalid);
+        notPng.Problem.Should().Be("A picture must be a PNG.");
+
+        var submitted = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            claimed.Job.Id,
+            new ConnectorJobResultRequest(claimed.Job.ClaimId, JsonElement.Parse("""{"exitCode":0}""")),
+            RunWorld.Token);
+        submitted.Outcome.Should().Be(JobWriteOutcome.Accepted);
+
+        var outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        outcome.IsError.Should().BeFalse();
+        outcome.Picture.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_picture_reaches_only_the_waiter_of_its_own_connector_space_and_person()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var world = await CreateWorld(clock);
+        var host = world.IdleHost();
+        var broker = host.Services.GetRequiredService<ConnectorBroker>();
+        var hub = host.Services.GetRequiredService<ConnectorHub>();
+        var connector = await SeedConnector(world, clock.GetUtcNow());
+        var otherConnector = await SeedConnector(world, clock.GetUtcNow(), name: "Sam's desktop");
+        var seededCall = await SeedCall(world);
+        var picture = SamplePicture(1024);
+
+        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
+
+        var runTask = broker.RunScreenJob(
+            seededCall,
+            connector.Id,
+            ConnectorJobKind.Run,
+            JsonElement.Parse("""{"window":"7"}"""),
+            RunWorld.Token);
+        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        var claimed = await broker.Claim(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            connector.CredentialStamp,
+            RunWorld.Token);
+        claimed.Outcome.Should().Be(ClaimJobOutcome.Assigned);
+        var job = claimed.Job!;
+
+        // Knowing the job id and its claim id is not enough: another space, another person, or another connector of
+        // the same person finds no waiter, and the hub keeps none of the bytes.
+        hub.OfferPicture(job.Id, connector.Id, Guid.CreateVersion7(), world.UserId, job.ClaimId, picture)
+            .Should().Be(ConnectorHub.PictureOffer.NoWaiter);
+        hub.OfferPicture(job.Id, connector.Id, world.SpaceId, Guid.CreateVersion7(), job.ClaimId, picture)
+            .Should().Be(ConnectorHub.PictureOffer.NoWaiter);
+
+        var fromOther = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            otherConnector.Id,
+            job.Id,
+            new ConnectorJobResultRequest(job.ClaimId, JsonElement.Parse("""{"width":1,"height":1}"""), Picture: picture),
+            RunWorld.Token);
+        fromOther.Outcome.Should().Be(JobWriteOutcome.Conflict);
+        runTask.IsCompleted.Should().BeFalse();
+
+        // The job's own connector then answers with no picture; nothing offered before is handed to the call.
+        var submitted = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            job.Id,
+            new ConnectorJobResultRequest(job.ClaimId, JsonElement.Parse("""{"width":1280,"height":800}""")),
+            RunWorld.Token);
+        submitted.Outcome.Should().Be(JobWriteOutcome.Accepted);
+
+        var outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        outcome.IsError.Should().BeFalse();
+        outcome.Picture.Should().BeNull();
+    }
+
+    #endregion
+
     #region Test Setup
 
     private Task<RunWorld> CreateWorld(FakeTimeProvider clock) =>
@@ -802,6 +1137,19 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
             AudienceUserId = world.UserId,
         };
     }
+
+    /// <summary>A sample of <paramref name="length"/> bytes that starts as a PNG does. Not a real picture.</summary>
+    private static byte[] SamplePicture(int length)
+    {
+        var picture = new byte[length];
+        new Random(1520).NextBytes(picture);
+        byte[] signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        signature.CopyTo(picture, 0);
+        return picture;
+    }
+
+    private static IEnumerable<string> Names(JsonElement element) =>
+        element.EnumerateObject().Select(property => property.Name);
 
     private static Task<int> CountAllJobs(RunWorld world) =>
         world.Read(db => db.ConnectorJobs.AsNoTracking().CountAsync(RunWorld.Token));

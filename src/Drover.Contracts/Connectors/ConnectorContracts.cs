@@ -83,5 +83,13 @@ public sealed record ConnectorJobHeartbeatResponse(bool Cancel);
 public sealed record ConnectorJobOutputRequest(Guid ClaimId, string Stream, string Text);
 
 
-/// <summary>The final result of a claimed job posted to <c>POST /api/connector/jobs/{id}/result</c>.</summary>
-public sealed record ConnectorJobResultRequest(Guid ClaimId, JsonElement Result, bool IsError = false);
+/// <summary>
+/// The final result of a claimed job posted to <c>POST /api/connector/jobs/{id}/result</c>. A screen job sends its
+/// PNG in <see cref="Picture"/> (base64 on the wire) and only its <c>width</c>, <c>height</c> and text in
+/// <see cref="Result"/>: the server hands the picture to the waiting call and never stores it.
+/// </summary>
+public sealed record ConnectorJobResultRequest(
+    Guid ClaimId,
+    JsonElement Result,
+    bool IsError = false,
+    byte[]? Picture = null);

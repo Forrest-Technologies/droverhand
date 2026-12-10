@@ -12,7 +12,7 @@ A person signs in to the desktop app, turns on "Let bots use this screen", and a
 | Layer 2: `Drover.Connector` (`ConnectorLoop`) | The loop the app runs |
 | Layer 4: the desktop app runs the loop while it is open and pairs with the person's own session | The only place the screen is offered |
 
-The screen layer starts after layer 4 merges. It relies on one thing issue 661 leaves unstated: a job insert signals the connector's waiting claim in process, and the result route signals the waiting tool call in process. Neither waits on a database poll. A screen action then costs about one round trip and two short writes, which is small beside a model call. Like issue 661, this holds for one server process (#473).
+The screen layer starts after layer 4 merges. It relies on what `ConnectorBroker` and `ConnectorHub` do today ([23-local-connector.md](23-local-connector.md)): a job insert signals the connector's waiting claim in process, and the result route signals the waiting tool call in process. Neither waits on a database poll; the 5-second re-read of the row is a fallback only. A screen action then costs about one round trip and two short writes, which is small beside a model call. Like issue 661, this holds for one server process (#473).
 
 ## Linking a computer
 
@@ -70,7 +70,7 @@ With more than one screen-capable computer, each tool takes `computer` (its name
 
 **Coordinates.** A picture is scaled on the device so its longest side is at most 1280 pixels and keeps the window's or display's shape. A bot's `x` and `y` are in the last picture's pixels for that window. The device maps them back and refuses a point outside the window. Only the primary display is shared.
 
-**The picture.** The device returns PNG bytes in the job result, and the tree as text. The bytes travel from the result route to the waiting call through the in-process hub issue 661 uses for output; the row's `result` holds only `width`, `height` and the tree. With no waiter the bytes are dropped and the call fails. The result route caps a screen result at 4 MB. `LocalScreenTools` hands the bytes to `BuiltinToolCall.Attach` exactly as `ComputerTools` does, so `TransientImages` and the screen reader need no change, and the picture is never stored.
+**The picture.** The device returns PNG bytes in the job result's `picture` field, and the tree as text in its `result`. The bytes travel from the result route to the waiting call through the in-process hub issue 661 uses for output (built: `ConnectorBroker.RunScreenJob` returns them in `ConnectorJobOutcome.Picture`, see "Screen results" in [23-local-connector.md](23-local-connector.md)); the row's `result` holds only `width`, `height` and the tree. The hub hands a picture only to the waiting call of the same connector, space and person. With no waiter the bytes are dropped and the call fails with "The picture did not arrive. Try again." The result route caps a screen result's picture at 4 MiB (413 past it) and its JSON at 2 MiB as for every job. `LocalScreenTools` hands the bytes to `BuiltinToolCall.Attach` exactly as `ComputerTools` does, so `TransientImages` and the screen reader need no change, and the picture is never stored.
 
 ## Approval
 
@@ -157,7 +157,7 @@ After issue 661's layers 1, 2 and 4. One issue, one pull request each, docs upda
 ## Tests
 
 - `ConnectorStateTests.Screen_is_stored_and_cleared`; the hosted preset row.
-- `ConnectorBrokerTests`: `Screen_result_bytes_never_reach_the_job_row`, `Claim_wakes_on_insert_without_polling`, `No_waiter_drops_the_bytes_and_fails_the_call`.
+- `ConnectorBrokerTests`: `Screen_result_bytes_never_reach_the_job_row`, `Claim_wakes_on_insert_without_polling`, `No_waiter_drops_the_bytes_and_fails_the_call`, `Screen_result_over_4_MB_is_refused`.
 - `LocalScreenToolsTests`: `Offered_only_with_every_condition`, `A_second_members_run_never_queues_a_screen_job`, `A_routine_run_is_never_offered_them`, `Look_attaches_and_taints_and_is_not_stored`, `Reader_gets_the_picture_and_the_bot_gets_words`.
 - `LocalScreenApprovalTests`: `Folder_approval_does_not_cover_the_screen` and the reverse, `An_admins_answer_gets_403`, `Second_call_runs_without_asking`.
 - `ScreenJobTests` (connector, fake `IScreen`): `Out_of_range_point_is_refused`, `Unknown_key_is_refused`, `Refused_app_key_and_text_never_reach_the_screen`, `Secure_field_is_never_typed_into`, `First_action_in_an_app_asks_once`, `Paused_screen_answers_at_once`, `Focusing_the_bots_window_pauses_between_actions`, `Input_elsewhere_does_not_pause`, `Background_refusal_is_said_in_words`, `Second_run_is_told_the_screen_is_in_use`, `Typing_stops_between_chunks`.

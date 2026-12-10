@@ -67,8 +67,11 @@ public sealed record UpdateConnectorStateResult(UpdateConnectorStateOutcome Outc
 }
 
 
-/// <summary>The completed result returned by <see cref="ConnectorBroker.RunJob"/>.</summary>
-public sealed record ConnectorJobOutcome(JsonElement Result, bool IsError, bool Truncated);
+/// <summary>
+/// The completed result returned by <see cref="ConnectorBroker.RunJob"/>. <see cref="Picture"/> is the PNG a screen
+/// job's result carried, handed over in process and never stored; null for every other job.
+/// </summary>
+public sealed record ConnectorJobOutcome(JsonElement Result, bool IsError, bool Truncated, byte[]? Picture = null);
 
 
 /// <summary>Outcome of a connector's long-poll claim request.</summary>
@@ -105,6 +108,7 @@ public enum JobWriteOutcome
 {
     Accepted,
     Invalid,
+    TooLarge,
     Conflict,
     Gone,
 }
@@ -116,6 +120,8 @@ public sealed record JobWriteResult(JobWriteOutcome Outcome, string? Problem = n
     public static JobWriteResult Accepted() => new(JobWriteOutcome.Accepted);
 
     public static JobWriteResult Invalid(string problem) => new(JobWriteOutcome.Invalid, problem);
+
+    public static JobWriteResult TooLarge(string problem) => new(JobWriteOutcome.TooLarge, problem);
 
     public static JobWriteResult Conflict() => new(JobWriteOutcome.Conflict);
 
