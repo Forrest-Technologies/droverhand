@@ -30,11 +30,35 @@ internal sealed class SampleScreenSource : IScreenSource
 
     public static readonly ScreenCaller Caller = new(Guid.Parse("00000000-0000-7000-8000-0000000000c1"), "Sample computer", "Sample person");
 
+    /// <summary>The lines of a computer where nothing stands in the screen's way.</summary>
+    public static readonly ScreenReport Passing = new([new(ScreenCheckKind.WindowsSession, ScreenFinding.Passed), new(ScreenCheckKind.DriverFolder, ScreenFinding.Passed)]);
+
     #endregion
 
     #region Properties
 
-    public ScreenReadiness Readiness { get; set; } = ScreenReadiness.Ready;
+    /// <summary>What the system is said to find, as the one check line that stands for it.</summary>
+    public ScreenReadiness Readiness
+    {
+        get => Report.Readiness;
+        set => Report = value switch
+        {
+            ScreenReadiness.NotInThisBuild => ScreenReport.NotInThisBuild,
+            ScreenReadiness.NoDesktopSession => new([new(ScreenCheckKind.WindowsSession, ScreenFinding.NoDesktopSession)]),
+            ScreenReadiness.ProtectedFolder => new([new(ScreenCheckKind.DriverFolder, ScreenFinding.ProtectedFolder)]),
+            ScreenReadiness.UnsignedBuild => new([new(ScreenCheckKind.MacBuild, ScreenFinding.UnsignedBuild)]),
+            ScreenReadiness.DesktopNotSupported => new([new(ScreenCheckKind.LinuxSession, ScreenFinding.DesktopNotSupported)]),
+            ScreenReadiness.MissingPermission => new([new(ScreenCheckKind.MacAccessibility, ScreenFinding.AccessibilityMissing)]),
+            ScreenReadiness.RestartNeeded => new([new(ScreenCheckKind.MacScreenRecording, ScreenFinding.ScreenRecordingNeedsRestart)]),
+            _ => Passing,
+        };
+    }
+
+    /// <summary>Every check line the source answers with.</summary>
+    public ScreenReport Report { get; set; } = Passing;
+
+    /// <summary>Each fix a check line's button asked for, in order.</summary>
+    public List<ScreenFix> Fixes { get; } = [];
 
     /// <summary>Whether the stop key would be held now, had the sample screen one.</summary>
     public bool Held { get; private set; }
@@ -45,7 +69,15 @@ internal sealed class SampleScreenSource : IScreenSource
 
     public bool EscStops => false;
 
-    public Task<ScreenReadiness> Check(CancellationToken cancellationToken) => Task.FromResult(Readiness);
+    public Task<ScreenReport> Check(CancellationToken cancellationToken) => Task.FromResult(Report);
+
+    public Task Request(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task Fix(ScreenFix fix, CancellationToken cancellationToken)
+    {
+        Fixes.Add(fix);
+        return Task.CompletedTask;
+    }
 
     public Task<IScreen> Start(Action stop, CancellationToken cancellationToken) => Task.FromResult<IScreen>(new SampleScreen());
 

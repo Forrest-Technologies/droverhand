@@ -367,9 +367,15 @@ public sealed class ActivityPanelTests : IDisposable
         var page = await OpenFinished(ThreeBots);
         var sentences = Sentences(page);
         var redraws = 0;
-        page.PropertyChanged += (_, _) => redraws++;
+        var choosing = false;
 
+        // Only what the choice itself raises is counted: the redraw the last event of the run asked for comes a moment
+        // later, on its own, and may land after this test starts listening.
+        page.PropertyChanged += (_, _) => redraws += choosing ? 1 : 0;
+
+        choosing = true;
         page.AsList = true;
+        choosing = false;
 
         redraws.Should().Be(1);
         (ActivityPanelViewModel.FormName, ActivityPanelViewModel.TimelineForm, ActivityPanelViewModel.ListForm).Should().Be(("Show the run as", "Timeline", "List"));

@@ -285,6 +285,10 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
 
     public Task CheckScreen() => thisScreen?.Check() ?? Task.CompletedTask;
 
+    public Task FixScreen(ScreenFix fix) => thisScreen?.Fix(fix) ?? Task.CompletedTask;
+
+    public Task TestScreen() => thisScreen?.Test() ?? Task.CompletedTask;
+
     public Task SetAllowScreen(bool allowed) => thisScreen?.SetAllowed(allowed) ?? Task.CompletedTask;
 
     public Task SetTakeOver(bool allowed) => thisScreen?.SetTakeOver(allowed) ?? Task.CompletedTask;

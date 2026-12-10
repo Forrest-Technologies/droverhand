@@ -80,7 +80,7 @@ internal sealed class FakeDriver : IDisposable
     #region Properties
 
     /// <summary>A screen system with nothing to refuse: no window is elevated, nothing is locked, each app is named after its process.</summary>
-    public static ScreenSystem Plain { get; } = new(pid => $"sample-app-{pid}", () => false, _ => false, (_, _) => null);
+    public static ScreenSystem Plain { get; } = new(pid => $"sample-app-{pid}", _ => Task.FromResult(false), _ => false, (_, _) => null);
 
     public DriverPin Pin { get; }
 
@@ -134,15 +134,28 @@ internal sealed class FakeDriver : IDisposable
         new(Pin, System, KeptFolder, () => new HttpClient(new Packages(this), disposeHandler: true), NullLogger.Instance);
 #pragma warning restore RS0030
 
-    public DriverScreenSource Source(ScreenSystem? system = null, IStopKey? stopKey = null, Func<ScreenFacts>? facts = null) =>
-        new(Pin, Store(), system ?? Plain, stopKey, "1.2.3", NullLogger.Instance, facts);
+    public DriverScreenSource Source(ScreenSystem? system = null, IStopKey? stopKey = null, Func<ScreenFacts>? facts = null, ScreenProbes? probes = null) =>
+        new(Pin, Store(), system ?? Plain, stopKey, "1.2.3", NullLogger.Instance, facts, probes: probes);
 
     public async Task<CuaDriverScreen> Start(ScreenSystem? system = null, IStopKey? stopKey = null) =>
         (CuaDriverScreen)await Source(system, stopKey).Start(() => { }, TestContext.Current.CancellationToken);
 
     /// <summary>Every line the child wrote to its log.</summary>
-    public IReadOnlyList<JsonObject> Log() =>
-        File.Exists(LogFile) ? [.. File.ReadAllLines(LogFile).Select(line => JsonNode.Parse(line)!.AsObject())] : [];
+    public IReadOnlyList<JsonObject> Log()
+    {
+        if (!File.Exists(LogFile))
+        {
+            return [];
+        }
+
+        // The child may be writing a line at this moment. Windows refuses a reader that does not let it, and a line
+        // is whole only once its end is written.
+        using var file = new FileStream(LogFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(file);
+        var written = reader.ReadToEnd();
+        var whole = written[..(written.LastIndexOf('\n') + 1)];
+        return [.. whole.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonNode.Parse(line)!.AsObject())];
+    }
 
     /// <summary>The environment the child was started with.</summary>
     public JsonObject Environment() => Log().Single(entry => (string?)entry["event"] == "started")["environment"]!.AsObject();

@@ -377,7 +377,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
 
         model.ScreenState.Should().Be(ScreenCardState.Hidden, "the screen is offered through this space's connector, and there is none yet");
         model.ScreenExplanation.Should().BeNull();
-        model.ScreenProblem.Should().BeNull();
+        model.ScreenCheckRows.Should().BeEmpty();
         model.AllowedApps.Should().BeEmpty();
 
         here.Current = Paired();
@@ -404,7 +404,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
         model.ScreenExplanation.Should().Be(
             "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model. To stop it, press Pause here or click into the window it is using.",
             "Esc is promised only where this computer made it a stop key");
-        model.ScreenProblem.Should().BeNull();
+        model.ScreenCheckRows.Should().BeEmpty();
         model.ScreenActivity.Should().BeNull();
         model.ShowsTakeOver.Should().BeFalse("the second switch is there only while the first is on");
         here.Checks.Should().Be(1, "opening the card asks the system again");
@@ -441,43 +441,54 @@ public sealed class ComputersViewModelTests : ViewModelTest
     }
 
     [Theory]
-    [InlineData(ScreenReadiness.MissingPermission, ScreenCardState.MissingPermission, ComputersViewModel.MissingPermissionSentence)]
-    [InlineData(ScreenReadiness.RestartNeeded, ScreenCardState.RestartNeeded, ComputersViewModel.RestartNeededSentence)]
-    public async Task On_with_something_missing_says_what_and_what_to_do(ScreenReadiness readiness, ScreenCardState state, string sentence)
+    [InlineData(ScreenReadiness.MissingPermission, ScreenCardState.MissingPermission, ScreenCheckKind.MacAccessibility, ScreenFinding.AccessibilityMissing, ScreenCheckPanel.MacAccessibilityMissingSentence)]
+    [InlineData(ScreenReadiness.RestartNeeded, ScreenCardState.RestartNeeded, ScreenCheckKind.MacScreenRecording, ScreenFinding.ScreenRecordingNeedsRestart, ScreenCheckPanel.MacRestartNeededSentence)]
+    public async Task On_with_something_missing_says_what_and_what_to_do(
+        ScreenReadiness readiness,
+        ScreenCardState state,
+        ScreenCheckKind kind,
+        ScreenFinding finding,
+        string sentence)
     {
-        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Readiness = readiness } };
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Readiness = readiness, Checks = [new(kind, finding)] } };
         var model = Model(here);
         await model.Open();
 
         model.ScreenState.Should().Be(ScreenCardState.Off, "nothing is asked of the system until the person turns the switch on");
-        model.ScreenProblem.Should().BeNull();
+        model.ScreenCheckRows.Should().BeEmpty("no check is listed before the person asks for the screen");
 
         here.Shown = here.Shown with { Allowed = true };
         here.Raise();
 
         model.ScreenState.Should().Be(state);
-        model.ScreenProblem.Should().Be(sentence);
+        model.ScreenCheckRows.Should().ContainSingle().Which.Should().Match<ScreenCheckRow>(row =>
+            row.Sentence == sentence && row.Status == "Not passed" && row.FixWords != null);
+        model.ScreenCheckSummary.Should().Be("1 check has not passed");
+        model.CanTestScreen.Should().BeFalse("the test waits for every check");
         model.CanAllowScreen.Should().BeTrue("the person can turn it off again");
         model.ScreenExplanation.Should().StartWith(ComputersViewModel.ScreenSentence);
         model.ScreenActivity.Should().BeNull();
     }
 
     [Theory]
-    [InlineData(ScreenReadiness.UnsignedBuild, ScreenCardState.UnsignedBuild, ComputersViewModel.UnsignedBuildSentence)]
-    [InlineData(ScreenReadiness.DesktopNotSupported, ScreenCardState.DesktopNotSupported, "Your desktop does not let apps control other windows yet.")]
-    [InlineData(ScreenReadiness.NoDesktopSession, ScreenCardState.NoDesktopSession, ComputersViewModel.NoDesktopSessionSentence)]
-    [InlineData(ScreenReadiness.ProtectedFolder, ScreenCardState.ProtectedFolder, ComputersViewModel.ProtectedFolderSentence)]
+    [InlineData(ScreenReadiness.UnsignedBuild, ScreenCardState.UnsignedBuild, ScreenCheckKind.MacBuild, ScreenFinding.UnsignedBuild, ComputersViewModel.UnsignedBuildSentence)]
+    [InlineData(ScreenReadiness.DesktopNotSupported, ScreenCardState.DesktopNotSupported, ScreenCheckKind.LinuxSession, ScreenFinding.DesktopNotSupported, "Your desktop does not let apps control other windows yet.")]
+    [InlineData(ScreenReadiness.NoDesktopSession, ScreenCardState.NoDesktopSession, ScreenCheckKind.WindowsSession, ScreenFinding.NoDesktopSession, ComputersViewModel.NoDesktopSessionSentence)]
+    [InlineData(ScreenReadiness.ProtectedFolder, ScreenCardState.ProtectedFolder, ScreenCheckKind.DriverFolder, ScreenFinding.ProtectedFolder, ComputersViewModel.ProtectedFolderSentence)]
     public async Task Where_the_screen_can_never_be_offered_the_switch_cannot_be_turned_and_the_card_says_why(
         ScreenReadiness readiness,
         ScreenCardState state,
+        ScreenCheckKind kind,
+        ScreenFinding finding,
         string sentence)
     {
-        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Readiness = readiness, Allowed = true } };
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Readiness = readiness, Checks = [new(kind, finding)] } };
         var model = Model(here);
         await model.Open();
 
         model.ScreenState.Should().Be(state);
-        model.ScreenProblem.Should().Be(sentence);
+        model.ScreenCheckRows.Should().ContainSingle("the reason is said though the switch is off, because it cannot be turned")
+            .Which.Should().Match<ScreenCheckRow>(row => row.Sentence == sentence && row.Fix == ScreenFix.None && row.FixWords == null);
         model.CanAllowScreen.Should().BeFalse();
         model.ScreenExplanation.Should().BeNull("nothing is promised about a screen that cannot be shared");
         model.ShowsTakeOver.Should().BeFalse();
@@ -494,18 +505,171 @@ public sealed class ComputersViewModelTests : ViewModelTest
         var model = Model(here);
         await model.Open();
 
-        model.ScreenStarting.Should().Be("Getting this screen ready. The first time, Drover downloads its screen driver.");
+        model.ScreenCheckRows.Should().BeEmpty("the fake reports no line yet");
+
+        here.Shown = here.Shown with { Checks = [new(ScreenCheckKind.Driver, ScreenFinding.Checking)] };
+        here.Raise();
+        model.ScreenCheckRows.Should().ContainSingle().Which.Should().Match<ScreenCheckRow>(row =>
+            row.Sentence == "Getting this screen ready. The first time, Drover downloads its screen driver."
+            && row.Status == "Checking" && row.Waiting && row.FixWords == null);
 
         var refused = "The screen driver on this computer is not the file Drover expects, so it was not started.";
-        here.Shown = here.Shown with { Starting = false, Problem = refused };
+        here.Shown = here.Shown with { Starting = false, Problem = refused, Checks = [new(ScreenCheckKind.Driver, ScreenFinding.DriverFailed)] };
         here.Raise();
 
-        model.ScreenStarting.Should().BeNull();
-        model.ScreenProblem.Should().Be(refused);
+        model.ScreenCheckRows.Should().ContainSingle().Which.Should().Match<ScreenCheckRow>(row =>
+            row.Sentence == refused && row.Status == "Not passed" && row.FixWords == "Try again");
+        await model.FixScreen(ScreenFix.TryAgain);
+        await model.FixScreen(ScreenFix.None);
+        here.Asked.Should().Equal("fix TryAgain");
 
-        here.Shown = Ready() with { Starting = true };
+        here.Shown = Ready() with { Starting = true, Checks = [new(ScreenCheckKind.Driver, ScreenFinding.Checking)] };
         here.Raise();
-        model.ScreenStarting.Should().BeNull("a screen that is off is not being made ready");
+        model.ScreenCheckRows.Should().BeEmpty("a screen that is off is not being made ready");
+    }
+
+    [Theory]
+    [InlineData(ScreenCheckKind.Driver, ScreenFinding.Passed, "The screen driver is the file Drover expects, and it answers.", "Passed", null)]
+    [InlineData(ScreenCheckKind.Driver, ScreenFinding.NotCheckedYet, "The screen driver is fetched and checked once the other checks pass.", "Not checked yet", null)]
+    [InlineData(ScreenCheckKind.Driver, ScreenFinding.DriverFailed, "This computer's screen could not be started.", "Not passed", "Try again")]
+    [InlineData(ScreenCheckKind.WindowsSession, ScreenFinding.Passed, "Drover runs in your own desktop session.", "Passed", null)]
+    [InlineData(ScreenCheckKind.DriverFolder, ScreenFinding.Passed, "Windows can start the screen driver from the folder it is kept in.", "Passed", null)]
+    [InlineData(ScreenCheckKind.MacBuild, ScreenFinding.Passed, "This is a signed build of Drover, so macOS keeps what you allow it.", "Passed", null)]
+    [InlineData(ScreenCheckKind.MacAccessibility, ScreenFinding.Passed, "macOS lets Drover use other apps' windows.", "Passed", null)]
+    [InlineData(ScreenCheckKind.MacAccessibility, ScreenFinding.AccessibilityMissing, ScreenCheckPanel.MacAccessibilityMissingSentence, "Not passed", "Open Accessibility settings")]
+    [InlineData(ScreenCheckKind.MacScreenRecording, ScreenFinding.Passed, "macOS lets Drover see this screen.", "Passed", null)]
+    [InlineData(ScreenCheckKind.MacScreenRecording, ScreenFinding.ScreenRecordingMissing, ScreenCheckPanel.MacScreenRecordingMissingSentence, "Not passed", "Open Screen Recording settings")]
+    [InlineData(ScreenCheckKind.MacScreenRecording, ScreenFinding.ScreenRecordingNeedsRestart, "macOS counts Screen Recording only after Drover starts again.", "Not passed", "Restart Drover")]
+    [InlineData(ScreenCheckKind.LinuxSession, ScreenFinding.Passed, "The screen driver can use this desktop session.", "Passed", null)]
+    [InlineData(ScreenCheckKind.LinuxSession, ScreenFinding.NoSession, ScreenCheckPanel.LinuxNoSessionSentence, "Not passed", null)]
+    [InlineData(ScreenCheckKind.LinuxAccessibility, ScreenFinding.Passed, "The accessibility service (AT-SPI) is running.", "Passed", null)]
+    [InlineData(ScreenCheckKind.LinuxAccessibility, ScreenFinding.AccessibilityNotRunning, ScreenCheckPanel.LinuxAccessibilityNotRunningSentence, "Not passed", "Turn on accessibility")]
+    [InlineData(ScreenCheckKind.LinuxAccessibility, ScreenFinding.AccessibilityNotInstalled, ScreenCheckPanel.LinuxAccessibilityNotInstalledSentence, "Not passed", null)]
+    [InlineData(ScreenCheckKind.LinuxPortal, ScreenFinding.Passed, "The desktop portal is running, which is how this desktop lets the screen driver in.", "Passed", null)]
+    [InlineData(ScreenCheckKind.LinuxPortal, ScreenFinding.PortalNotRunning, ScreenCheckPanel.LinuxPortalNotRunningSentence, "Not passed", null)]
+    public async Task Every_check_line_says_its_sentence_its_state_and_at_most_one_fix(
+        ScreenCheckKind kind,
+        ScreenFinding finding,
+        string sentence,
+        string status,
+        string? fix)
+    {
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Allowed = true, Checks = [new(kind, finding)] } };
+        var model = Model(here);
+        await model.Open();
+
+        var row = model.ScreenCheckRows.Should().ContainSingle().Subject;
+        row.Sentence.Should().Be(sentence).And.EndWith(".", "a line is a whole sentence");
+        row.Status.Should().Be(status);
+        row.FixWords.Should().Be(fix);
+        row.Passed.Should().Be(finding is ScreenFinding.Passed);
+
+        if (fix is not null)
+        {
+            await model.FixScreen(row.Fix);
+            here.Asked.Should().Equal($"fix {row.Fix}");
+        }
+    }
+
+    [Fact]
+    public async Task A_desktop_the_driver_cannot_use_is_named_in_its_line()
+    {
+        var here = new FakeThisComputer
+        {
+            Current = Paired(),
+            Shown = Ready() with
+            {
+                Readiness = ScreenReadiness.DesktopNotSupported,
+                Checks = [new(ScreenCheckKind.LinuxSession, ScreenFinding.DesktopNotSupported, "Wayland on a sample desktop")],
+            },
+        };
+        var model = Model(here);
+        await model.Open();
+
+        model.ScreenCheckRows.Should().ContainSingle().Which.Sentence.Should().Be(
+            "This desktop session is Wayland on a sample desktop. Your desktop does not let apps control other windows yet.");
+
+        here.Shown = Ready() with { Allowed = true, Checks = [new(ScreenCheckKind.LinuxSession, ScreenFinding.Passed, "X11")] };
+        here.Raise();
+        model.ScreenCheckRows.Should().ContainSingle().Which.Sentence.Should().Be("This desktop session is X11, which the screen driver can use.");
+    }
+
+    [Fact]
+    public async Task While_a_check_has_not_passed_the_system_is_asked_again_every_second_and_not_once_all_pass()
+    {
+        var here = new FakeThisComputer
+        {
+            Current = Paired(),
+            Shown = Ready() with
+            {
+                Allowed = true,
+                Readiness = ScreenReadiness.MissingPermission,
+                Checks = [new(ScreenCheckKind.MacAccessibility, ScreenFinding.AccessibilityMissing)],
+            },
+        };
+        var model = Model(here);
+        await model.Open();
+        here.Checks.Should().Be(1, "opening the card asks once");
+
+        time.Advance(ComputersViewModel.ScreenCheckEvery);
+        await Eventually(() => here.Checks == 2);
+        time.Advance(ComputersViewModel.ScreenCheckEvery);
+        await Eventually(() => here.Checks == 3);
+
+        here.Shown = Ready() with { Allowed = true, Checks = [new(ScreenCheckKind.MacAccessibility, ScreenFinding.Passed)] };
+        here.Raise();
+        model.ScreenCheckSummary.Should().Be("Every check passes", "the permission the person gave shows without a press");
+        time.Advance(ComputersViewModel.ScreenCheckEvery * 3);
+        await Task.Yield();
+        here.Checks.Should().Be(3, "nothing is asked while every check passes");
+
+        here.Shown = here.Shown with { Checks = [new(ScreenCheckKind.MacAccessibility, ScreenFinding.AccessibilityMissing)] };
+        model.Leave();
+        time.Advance(ComputersViewModel.ScreenCheckEvery * 3);
+        await Task.Yield();
+        here.Checks.Should().Be(3, "a card that was left asks nothing");
+    }
+
+    [Fact]
+    public async Task The_self_test_is_offered_once_every_check_passed_and_says_how_it_went()
+    {
+        var here = new FakeThisComputer
+        {
+            Current = Paired(),
+            Shown = Ready() with { Allowed = true, Checks = [new(ScreenCheckKind.Driver, ScreenFinding.Checking)] },
+        };
+        var model = Model(here);
+        await model.Open();
+
+        model.CanTestScreen.Should().BeFalse();
+        await model.TestScreen();
+        here.Asked.Should().BeEmpty("a test that is not offered asks nothing");
+
+        here.Shown = here.Shown with { Checks = [new(ScreenCheckKind.Driver, ScreenFinding.Passed)] };
+        here.Raise();
+        model.CanTestScreen.Should().BeTrue();
+        model.ScreenTestResult.Should().BeNull("no test was run yet");
+
+        await model.TestScreen();
+        here.Asked.Should().Equal("test");
+
+        here.Shown = here.Shown with { SelfTest = ScreenSelfTest.Running };
+        here.Raise();
+        model.CanTestScreen.Should().BeFalse("one test at a time");
+        model.ScreenTestResult.Should().Be("The screen driver is reading a small window Drover opened and clicking its button.");
+
+        here.Shown = here.Shown with { SelfTest = ScreenSelfTest.Passed };
+        here.Raise();
+        model.ScreenTestResult.Should().Be("The test passed: the screen driver read Drover's test window and clicked its button.");
+
+        here.Shown = here.Shown with { SelfTest = ScreenSelfTest.Failed };
+        here.Raise();
+        model.ScreenTestResult.Should().Be("The test did not pass: the screen driver could not read Drover's test window and click its button.");
+        model.CanTestScreen.Should().BeTrue("a failed test can be run again");
+
+        here.Shown = here.Shown with { InUse = true, Bot = "Sample bot" };
+        here.Raise();
+        model.CanTestScreen.Should().BeFalse("the test uses the screen, and a bot holds it");
     }
 
     [Fact]
@@ -542,12 +706,16 @@ public sealed class ComputersViewModelTests : ViewModelTest
     public async Task A_screen_that_could_not_start_says_so()
     {
         const string Problem = "A sample reason the screen did not start.";
-        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Allowed = true, Problem = Problem } };
+        var here = new FakeThisComputer
+        {
+            Current = Paired(),
+            Shown = Ready() with { Allowed = true, Problem = Problem, Checks = [new(ScreenCheckKind.Driver, ScreenFinding.DriverFailed)] },
+        };
         var model = Model(here);
         await model.Open();
 
         model.ScreenState.Should().Be(ScreenCardState.On);
-        model.ScreenProblem.Should().Be(Problem);
+        model.ScreenCheckRows.Should().ContainSingle().Which.Sentence.Should().Be(Problem);
     }
 
     [Fact]
@@ -785,6 +953,10 @@ public sealed class ComputersViewModelTests : ViewModelTest
             Checks++;
             return Task.CompletedTask;
         }
+
+        public Task FixScreen(ScreenFix fix) => Record($"fix {fix}");
+
+        public Task TestScreen() => Record("test");
 
         public Task SetAllowScreen(bool allowed) => Record($"screen {allowed}");
 

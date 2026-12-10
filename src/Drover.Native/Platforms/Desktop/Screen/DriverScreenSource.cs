@@ -13,8 +13,10 @@ namespace Drover.Native.Platform;
 /// <param name="stopKey">The key that stops a bot, or null on a system that has none yet.</param>
 /// <param name="clientVersion">This app's version, as it names itself to the driver.</param>
 /// <param name="logger">Where the kind of a failure is written.</param>
-/// <param name="facts">Reads what the readiness is told from. With none given, this computer's own facts.</param>
+/// <param name="facts">Reads what the checks are told from. With none given, this computer's own facts.</param>
 /// <param name="inherited">The variables the driver's environment takes from this app's. With none given, the fixed list.</param>
+/// <param name="open">Opens a settings page of the system. With none given, no page is opened.</param>
+/// <param name="probes">Asks the session what only it can answer. With none given, nothing is asked and those lines pass.</param>
 internal sealed class DriverScreenSource(
     DriverPin pin,
     DriverStore store,
@@ -23,7 +25,9 @@ internal sealed class DriverScreenSource(
     string clientVersion,
     ILogger logger,
     Func<ScreenFacts>? facts = null,
-    IReadOnlyList<string>? inherited = null) : IScreenSource, IDisposable
+    IReadOnlyList<string>? inherited = null,
+    Func<Uri, Task>? open = null,
+    ScreenProbes? probes = null) : IScreenSource, IDisposable
 {
     #region Constants
 
@@ -36,8 +40,46 @@ internal sealed class DriverScreenSource(
 
     public bool EscStops => stopKey?.Works ?? false;
 
-    public Task<ScreenReadiness> Check(CancellationToken cancellationToken) =>
-        Task.FromResult(ScreenPlatform.Readiness(facts?.Invoke() ?? ScreenPlatform.Read(store)));
+    public async Task<ScreenReport> Check(CancellationToken cancellationToken)
+    {
+        var here = Facts();
+
+        // The session is asked only where its answer is a line: a session the driver cannot use says so and no more.
+        if (probes is not null && here is { System: "linux", HasDriver: true, Linux.Session: LinuxDesktop.X11 })
+        {
+            here = here with { Accessibility = await probes.Accessibility(cancellationToken) };
+        }
+
+        return ScreenPlatform.Report(here);
+    }
+
+    public Task Request(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task Fix(ScreenFix fix, CancellationToken cancellationToken)
+    {
+        if (fix is ScreenFix.TurnOnAccessibility)
+        {
+            await (probes?.TurnOnAccessibility(cancellationToken) ?? Task.CompletedTask);
+            return;
+        }
+
+        var here = Facts();
+
+        if (open is null || ScreenFixLinks.For(here.System, here.Version, fix) is not { } page)
+        {
+            return;
+        }
+
+        try
+        {
+            await open(page);
+        }
+        catch (Exception refused) when (refused is InvalidOperationException or NotSupportedException or IOException or ExternalException)
+        {
+            // The line stays as it is, and its sentence already names the place in the system's settings.
+            logger.LogWarning("The system's settings page for {Fix} could not be opened: {Failure}", fix, refused.GetType().Name);
+        }
+    }
 
     public async Task<IScreen> Start(Action stop, CancellationToken cancellationToken)
     {
@@ -62,6 +104,12 @@ internal sealed class DriverScreenSource(
     public void Hold(bool held) => stopKey?.Hold(held);
 
     public void Dispose() => stopKey?.Dispose();
+
+    #endregion
+
+    #region Private Methods
+
+    private ScreenFacts Facts() => facts?.Invoke() ?? ScreenPlatform.Read(store);
 
     #endregion
 }

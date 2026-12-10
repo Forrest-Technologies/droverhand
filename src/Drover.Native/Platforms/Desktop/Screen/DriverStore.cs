@@ -20,10 +20,10 @@ internal sealed class DriverStore(DriverPin pin, string? system, string folder, 
     public const string HttpClient = "screen-driver";
 
     public const string FetchFailedSentence =
-        "The screen driver could not be downloaded. Check this computer's connection, then turn \"Let bots use this screen\" off and on.";
+        "The screen driver could not be downloaded. Check this computer's connection, then try again.";
 
     public const string WrongFileSentence =
-        "The screen driver on this computer is not the file Drover expects, so it was not started. Turn \"Let bots use this screen\" off and on to fetch it again.";
+        "The screen driver on this computer is not the file Drover expects, so it was not started and the file was removed. Try again to fetch it.";
 
     /// <summary>The longest a package may take to arrive.</summary>
     public static readonly TimeSpan FetchLimit = TimeSpan.FromMinutes(10);

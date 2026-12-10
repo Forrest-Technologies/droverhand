@@ -25,21 +25,30 @@ internal static class ScreenPlatform
     #region Public Methods
 
     /// <summary>
-    /// Whether the screen can be offered, from what was read of the system. Only Windows is offered for now. Session 0
-    /// is where services run and has no desktop a person sees. A program under <c>WindowsApps</c> is started by
-    /// Windows for its own package only, so a driver kept there could not be started by this app.
+    /// What stands between this computer's screen and bots, one line for each condition, from what was read of the
+    /// system. Only Windows is offered for now. Session 0 is where services run and has no desktop a person sees. A
+    /// program under <c>WindowsApps</c> is started by Windows for its own package only, so a driver kept there could
+    /// not be started by this app.
     /// </summary>
-    public static ScreenReadiness Readiness(ScreenFacts facts) => facts switch
+    public static ScreenReport Report(ScreenFacts facts) => facts switch
     {
-        { System: not "windows" } or { HasDriver: false } => ScreenReadiness.NotInThisBuild,
-        { Session: 0 } => ScreenReadiness.NoDesktopSession,
-        _ when IsUnderWindowsApps(facts.DriverFolder) => ScreenReadiness.ProtectedFolder,
-        _ => ScreenReadiness.Ready,
+        { HasDriver: false } => ScreenReport.NotInThisBuild,
+        { System: "windows" } => new(
+        [
+            new(ScreenCheckKind.WindowsSession, facts.Session == 0 ? ScreenFinding.NoDesktopSession : ScreenFinding.Passed),
+            new(ScreenCheckKind.DriverFolder, IsUnderWindowsApps(facts.DriverFolder) ? ScreenFinding.ProtectedFolder : ScreenFinding.Passed),
+        ]),
+        { System: "linux" } => Linux(facts),
+        _ => ScreenReport.NotInThisBuild,
     };
 
     /// <summary>The facts of this computer now.</summary>
     public static ScreenFacts Read(DriverStore store) =>
-        new(LocalProcess.Platform, LocalProcess.Session, System.IO.Path.GetFullPath(store.VersionFolder), store.Artifact is not null);
+        new(LocalProcess.Platform, LocalProcess.Session, System.IO.Path.GetFullPath(store.VersionFolder), store.Artifact is not null)
+        {
+            Version = Environment.OSVersion.Version,
+            Linux = OperatingSystem.IsLinux() ? LinuxDesktop.Detect(Environment.GetEnvironmentVariable) : LinuxDesktop.None,
+        };
 
     public static bool IsUnderWindowsApps(string folder) =>
         folder.Split('\\', '/').Any(part => string.Equals(part, "WindowsApps", StringComparison.OrdinalIgnoreCase));
@@ -108,6 +117,35 @@ internal static class ScreenPlatform
 
     #endregion
 
+    #region Private Methods
+
+    // A Linux session: which kind it is and whose, and, where the driver can use it, the service windows are read
+    // through. X11 is the session the driver uses; a session it cannot use says so and asks nothing more.
+    private static ScreenReport Linux(ScreenFacts facts)
+    {
+        var session = facts.Linux.Session switch
+        {
+            LinuxDesktop.X11 => ScreenFinding.Passed,
+            LinuxDesktop.Wayland => ScreenFinding.DesktopNotSupported,
+            _ => ScreenFinding.NoSession,
+        };
+        List<ScreenCheck> checks = [new(ScreenCheckKind.LinuxSession, session, facts.Linux.Named is { Length: > 0 } named ? named : null)];
+
+        if (session is ScreenFinding.Passed)
+        {
+            checks.Add(new(ScreenCheckKind.LinuxAccessibility, facts.Accessibility switch
+            {
+                LinuxAccessibility.Running => ScreenFinding.Passed,
+                LinuxAccessibility.NotRunning => ScreenFinding.AccessibilityNotRunning,
+                _ => ScreenFinding.AccessibilityNotInstalled,
+            }));
+        }
+
+        return new(checks);
+    }
+
+    #endregion
+
     #region Windows
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -137,7 +175,17 @@ internal static class ScreenPlatform
 
 
 /// <summary>
-/// What the readiness of the screen is read from: the system, the session this app runs in, the folder the driver is
-/// kept in, and whether the pin has a package for this computer.
+/// What the checks of the screen are read from: the system and its version, the session this app runs in, the folder
+/// the driver is kept in, and whether the pin has a package for this computer.
 /// </summary>
-internal sealed record ScreenFacts(string System, int Session, string DriverFolder, bool HasDriver);
+internal sealed record ScreenFacts(string System, int Session, string DriverFolder, bool HasDriver)
+{
+    /// <summary>The version of the system, which decides the settings page a fix opens.</summary>
+    public Version Version { get; init; } = new(0, 0);
+
+    /// <summary>On Linux, the kind of the session and its desktop.</summary>
+    public LinuxDesktop Linux { get; init; } = LinuxDesktop.None;
+
+    /// <summary>On Linux, what the session says of its accessibility service.</summary>
+    public LinuxAccessibility Accessibility { get; init; }
+}

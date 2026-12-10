@@ -153,7 +153,20 @@ public sealed class DesktopConnectorTests : IDisposable
     {
         var connector = await Paired(source);
 
-        connector.Screen.Should().BeEquivalentTo(new ThisScreenState(ScreenReadiness.Ready, false, false, [], Asking: [], Freedoms: []));
+        connector.Screen.Should().BeEquivalentTo(new ThisScreenState(
+            ScreenReadiness.Ready,
+            false,
+            false,
+            [],
+            Asking: [],
+            Freedoms: [],
+            Checks:
+            [
+                new(ScreenCheckKind.WindowsSession, ScreenFinding.Passed),
+                new(ScreenCheckKind.DriverFolder, ScreenFinding.Passed),
+                new(ScreenCheckKind.Driver, ScreenFinding.NotCheckedYet),
+            ],
+            System: LocalProcess.Platform));
         server.States.Should().ContainSingle().Which.Screen.Should().BeNull();
         source.Started.Should().BeEmpty("nothing about the screen starts until its person turns it on");
     }
@@ -220,7 +233,7 @@ public sealed class DesktopConnectorTests : IDisposable
 
         await connector.SetAllowScreen(true);
 
-        connector.Screen.Should().BeEquivalentTo(ThisScreenState.None with { Asking = [], Freedoms = [] });
+        connector.Screen.Should().BeEquivalentTo(ThisScreenState.None with { Asking = [], Freedoms = [], Checks = [], System = LocalProcess.Platform });
         storage.Values[DesktopScreen.SettingsKey].Should().Contain("\"allowed\":false");
         server.States.Should().HaveCount(states, "nothing changed, so no connector started again");
         server.States.Should().OnlyContain(state => state.Screen == null);
@@ -599,8 +612,25 @@ public sealed class DesktopConnectorTests : IDisposable
 
         // A pipe or a socket shows no length, and reading one would wait for ever; a token is never empty.
         return existing.SelectMany(place => Directory.EnumerateFiles(place, "*", flat))
-            .Concat(droverFolders.SelectMany(directory => Directory.EnumerateFiles(directory, "*", deep)))
-            .Where(file => File.GetLastWriteTimeUtc(file) >= since && new FileInfo(file).Length is > 0 and < 1024 * 1024);
+            .Concat(droverFolders.SelectMany(directory => FilesBeneath(directory, deep)))
+            .Where(file => File.GetLastWriteTimeUtc(file) >= since && new FileInfo(file) is { Exists: true, Length: > 0 and < 1024 * 1024 });
+    }
+
+    /// <summary>
+    /// Every file beneath a folder. Other tests keep folders of the app's name in the temporary folder and remove
+    /// them when they end; one that goes while it is being read holds nothing this test wrote.
+    /// </summary>
+    private static List<string> FilesBeneath(string directory, EnumerationOptions deep)
+    {
+        try
+        {
+            return [.. Directory.EnumerateFiles(directory, "*", deep)];
+        }
+        catch (DirectoryNotFoundException gone)
+        {
+            // A folder that is gone holds no file.
+            return gone is null ? [directory] : [];
+        }
     }
 
     private static bool Holds(string file, string? text)
