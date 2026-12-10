@@ -2,7 +2,9 @@ namespace Drover.Native.Controls;
 
 /// <summary>
 /// A section that opens and closes, on a faceted frame. While it is closed, one line says what it is set to, inside
-/// the control that opens it, so the line is read out with the title.
+/// the control that opens it, so the line is read out with the title. It opens and closes through a <see cref="Fold"/>,
+/// and only when a person or its owner says so. Where <see cref="CopyText"/> is set, a copy icon stands in its top
+/// right corner, beside the control that opens it and never inside it.
 /// </summary>
 [Microsoft.UI.Xaml.Markup.ContentProperty(Name = nameof(Body))]
 public sealed class Disclosure : Grid
@@ -25,6 +27,28 @@ public sealed class Disclosure : Grid
 
     private readonly ContentPresenter body = new();
 
+    // Only in a frame of its own: a card frame folds its own parts.
+    private readonly Fold fold = new();
+
+    // Named from the start: an icon button without a name may not load, even while it is hidden.
+    private readonly CopyButton copy = new()
+    {
+        Label = OutputWords.CopyOutput,
+        Ink = "DvText3",
+        VerticalAlignment = VerticalAlignment.Top,
+        Visibility = Visibility.Collapsed,
+    };
+
+    private readonly StackPanel words = new();
+
+    private readonly FlowPanel titleRow = new() { Gap = Tokens.Number("DvSpace2") };
+
+    // The title with its summary after it, then the status, on one line: for a dense section whose summary keeps to
+    // one line. The two share one run of text, so a narrow screen cuts the summary short and never the status.
+    private readonly Grid line = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
+
+    private bool? onOneLine;
+
     #endregion
 
     #region Constructors
@@ -39,12 +63,8 @@ public sealed class Disclosure : Grid
         title = Styles.Text(null);
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level2);
 
-        var titleRow = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
-        titleRow.Children.Add(title);
-        titleRow.Children.Add(status);
-        var words = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
-        words.Children.Add(titleRow);
-        words.Children.Add(summary);
+        line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
 
         var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
         content.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
@@ -57,28 +77,42 @@ public sealed class Disclosure : Grid
         {
             HoverFill = cardFrame is null ? "DvBg2" : "DvBg3",
             RingInside = true,
-            Radius = null,
+
+            // The frame's own corner, one line in: the fill under the pointer follows the frame and leaves its edge showing.
+            Radius = "DvRadiusCard",
+            Margin = new(Tokens.Number("DvBorder")),
             Content = content,
         };
         toggle.MinHeight = Targets.Minimum;
         toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
         toggle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         toggle.Click += (_, _) => Open = !Open;
+        copy.Text = () => CopyText?.Invoke() ?? string.Empty;
+
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        SetColumn(copy, 1);
+        header.Children.Add(toggle);
+        header.Children.Add(copy);
 
         if (cardFrame is null)
         {
             frame = new Facet();
             frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
             frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            SetRow(body, 1);
-            frame.Children.Add(toggle);
-            frame.Children.Add(body);
+            fold.Child = body;
+            fold.Closed += Emptied;
+            SetRow(fold, 1);
+            frame.Children.Add(header);
+            frame.Children.Add(fold);
             Children.Add(frame);
         }
         else
         {
-            cardFrame.UseDisclosureHeader(toggle);
+            cardFrame.UseDisclosureHeader(header);
             cardFrame.Body.Content = body;
+            cardFrame.DisclosureClosed += Emptied;
             Children.Add(cardFrame);
         }
 
@@ -115,6 +149,14 @@ public sealed class Disclosure : Grid
         Dp.Register<Disclosure, int>(nameof(SummaryLines), 0, section => section.Show());
 
     public static readonly DependencyProperty InsetProperty = Dp.Register<Disclosure, string>(nameof(Inset), "DvSpace4", section => section.Show());
+
+    public static readonly DependencyProperty DenseProperty = Dp.Register<Disclosure, bool>(nameof(Dense), false, section => section.Show());
+
+    public static readonly DependencyProperty CopyTextProperty =
+        Dp.Register<Disclosure, Func<string>?>(nameof(CopyText), null, section => section.Show());
+
+    public static readonly DependencyProperty CopyLabelProperty =
+        Dp.Register<Disclosure, string>(nameof(CopyLabel), OutputWords.CopyOutput, section => section.Show());
 
     /// <summary>What the section holds, in a word or two.</summary>
     public string Title
@@ -196,6 +238,27 @@ public sealed class Disclosure : Grid
         set => SetValue(InsetProperty, value);
     }
 
+    /// <summary>True for a section in a conversation, which keeps less room above and below its line than a form's does.</summary>
+    public bool Dense
+    {
+        get => (bool)GetValue(DenseProperty);
+        set => SetValue(DenseProperty, value);
+    }
+
+    /// <summary>What the copy icon in the section's corner copies, read when it is pressed. No icon when null.</summary>
+    public Func<string>? CopyText
+    {
+        get => (Func<string>?)GetValue(CopyTextProperty);
+        set => SetValue(CopyTextProperty, value);
+    }
+
+    /// <summary>The copy icon's name: "Copy output", "Copy reasoning".</summary>
+    public string CopyLabel
+    {
+        get => (string)GetValue(CopyLabelProperty);
+        set => SetValue(CopyLabelProperty, value);
+    }
+
     #endregion
 
     #region Public Methods
@@ -228,25 +291,37 @@ public sealed class Disclosure : Grid
 
     private void Show()
     {
-        title.Text = Title;
+        Lay(Dense && !SummaryWraps);
+        ShowTitle();
         title.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[TitleWeight];
         summary.TextWrapping = SummaryWraps ? TextWrapping.Wrap : TextWrapping.NoWrap;
         summary.TextTrimming = SummaryWraps && SummaryLines == 0 ? TextTrimming.None : TextTrimming.CharacterEllipsis;
         summary.MaxLines = SummaryLines;
         status.Content = Status;
         summary.Text = Summary ?? string.Empty;
-        summary.Visibility = !Open && Summary is not null ? Visibility.Visible : Visibility.Collapsed;
+        summary.Visibility = !Open && Summary is not null && onOneLine is false ? Visibility.Visible : Visibility.Collapsed;
         mark.NameOfIcon = Open ? IconName.ChevronDown : IconName.ChevronRight;
         mark.Foreground = Tokens.Brush(this, "DvText3");
-        body.Content = Open ? Body : null;
-        body.Visibility = Open ? Visibility.Visible : Visibility.Collapsed;
+        words.Spacing = Dense ? 0 : Tokens.Number("DvSpace1");
+        copy.Label = CopyLabel;
+        copy.Visibility = CopyText is null ? Visibility.Collapsed : Visibility.Visible;
+        copy.VerticalAlignment = Dense ? VerticalAlignment.Center : VerticalAlignment.Top;
+        copy.Margin = Dense ? new(0, 0, Tokens.Number("DvSpace1"), 0) : new(0, Tokens.Number("DvSpace1"), Tokens.Number("DvSpace1"), 0);
+
+        // What it holds stays while it closes, and leaves once nothing of it shows.
+        if (Open)
+        {
+            body.Content = Body;
+        }
+
         var edge = Running ? "DvEmber" : Edge ?? Resting;
-        toggle.Padding = Tokens.Space(Inset, "DvSpace3");
+        toggle.Padding = Tokens.Space(Inset, Dense ? "DvSpace2" : "DvSpace3");
         if (frame is not null)
         {
-            body.Padding = new(Tokens.Number(Inset), Tokens.Number("DvSpace2"), Tokens.Number(Inset), Tokens.Number("DvSpace5"));
+            body.Padding = new(Tokens.Number(Inset), Tokens.Number(Dense ? "DvSpace1" : "DvSpace2"), Tokens.Number(Inset), Tokens.Number(Dense ? "DvSpace3" : "DvSpace5"));
             frame.Role = FacetRole.Frame;
             frame.Edge = Tokens.Brush(this, edge);
+            fold.Show(Open);
         }
         else
         {
@@ -254,6 +329,67 @@ public sealed class Disclosure : Grid
         }
 
         AutomationProperties.SetName(toggle, !Open && Summary is not null ? $"{Title}, {Summary}" : Title);
+    }
+
+    // The words of the line: the title and status over the summary, or all three on one line.
+    private void Lay(bool oneLine)
+    {
+        if (onOneLine == oneLine)
+        {
+            return;
+        }
+
+        onOneLine = oneLine;
+        titleRow.Children.Clear();
+        line.Children.Clear();
+        words.Children.Clear();
+        title.VerticalAlignment = oneLine ? VerticalAlignment.Center : VerticalAlignment.Top;
+        title.TextWrapping = oneLine ? TextWrapping.NoWrap : TextWrapping.Wrap;
+        title.TextTrimming = oneLine ? TextTrimming.CharacterEllipsis : TextTrimming.None;
+        SetColumn(status, oneLine ? 1 : 0);
+
+        if (oneLine)
+        {
+            line.Children.Add(title);
+            line.Children.Add(status);
+            words.Children.Add(line);
+        }
+        else
+        {
+            titleRow.Children.Add(title);
+            titleRow.Children.Add(status);
+            words.Children.Add(titleRow);
+            words.Children.Add(summary);
+        }
+    }
+
+    // On one line the summary follows the title in the caption's size and color, and stays as the section opens, so
+    // the line under the pointer never changes height.
+    private void ShowTitle()
+    {
+        if (onOneLine is not true || Summary is not { Length: > 0 } after)
+        {
+            title.Text = Title;
+            return;
+        }
+
+        title.Inlines.Clear();
+        title.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = Title });
+        title.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+        {
+            Text = $"  {after}",
+            FontSize = Tokens.Number("DvText12"),
+            FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightBody"],
+            Foreground = Tokens.Brush(this, "DvText3"),
+        });
+    }
+
+    private void Emptied()
+    {
+        if (!Open)
+        {
+            body.Content = null;
+        }
     }
 
     private void ShowOpenState()

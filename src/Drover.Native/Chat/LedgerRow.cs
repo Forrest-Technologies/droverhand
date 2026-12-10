@@ -6,7 +6,8 @@ namespace Drover.Native.Chat;
 /// word "Running" while it runs, while the ledger's frame takes a still edge in the theme's own color. A failed step says why on a second line.
 /// The row is a button: its name says all of it and whether it is open, and opening it shows the call in place, its
 /// command or arguments and then what it printed and returned, drawn by what they hold. A group opens to its calls;
-/// reasoning opens to its words.
+/// reasoning opens to its words. It eases open and closed through a <see cref="Fold"/>, and while it is open a copy
+/// icon stands at the row's top right, beside the button and never inside it, and copies all of the step.
 /// </summary>
 internal sealed class LedgerRow : StackPanel
 {
@@ -16,7 +17,8 @@ internal sealed class LedgerRow : StackPanel
 
     private readonly Border divider = new();
 
-    private readonly PlainButton toggle = new() { HoverFill = "DvBg2", RingInside = true, Radius = null };
+    // The frame's own corner, one line in: the fill under the pointer follows the frame and leaves its edge showing.
+    private readonly PlainButton toggle = new() { HoverFill = "DvBg2", RingInside = true, Radius = "DvRadiusCard", Margin = new(Tokens.Number("DvBorder")) };
 
     private readonly Icon kind = new() { VerticalAlignment = VerticalAlignment.Center };
 
@@ -35,6 +37,17 @@ internal sealed class LedgerRow : StackPanel
     private readonly Icon mark = new() { VerticalAlignment = VerticalAlignment.Center };
 
     private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace3") };
+
+    private readonly Fold fold = new();
+
+    // Named from the start: an icon button without a name may not load, even while it is hidden.
+    private readonly CopyButton copy = new()
+    {
+        Label = TurnLedger.CopyStep,
+        Ink = "DvText3",
+        VerticalAlignment = VerticalAlignment.Top,
+        Visibility = Visibility.Collapsed,
+    };
 
     private readonly OutputBox liveOutput = new() { Label = ToolCallCardViewModel.OutputTitle, FollowsEnd = true, CopyLabel = OutputWords.CopyOutput };
 
@@ -94,12 +107,18 @@ internal sealed class LedgerRow : StackPanel
         ToolTipService.SetToolTip(state, null);
 
         divider.Height = Tokens.Number("DvBorder");
+        copy.Text = () => step is { } shown ? TurnLedger.CopyText(shown) : string.Empty;
+        top.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(copy, 1);
         top.Children.Add(toggle);
+        top.Children.Add(copy);
         body.Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), Tokens.Number("DvSpace3"));
-        body.Visibility = Visibility.Collapsed;
+        fold.Child = body;
+        fold.Closed += Emptied;
         Children.Add(divider);
         Children.Add(top);
-        Children.Add(body);
+        Children.Add(fold);
         Loaded += (_, _) => toggle.MinHeight = Targets.Minimum;
         this.WhenShownOrRethemed(Paint);
     }
@@ -110,6 +129,9 @@ internal sealed class LedgerRow : StackPanel
 
     /// <summary>The parameters the conversation draws its tool calls with.</summary>
     public ChatEntryParameters? Parameters { get; set; }
+
+    /// <summary>True while the row shows its call.</summary>
+    public bool IsOpen => open;
 
     /// <summary>True for every row but the first, which a line sets apart from the one above.</summary>
     public bool Divided
@@ -181,19 +203,25 @@ internal sealed class LedgerRow : StackPanel
     private void SetOpen(bool value)
     {
         open = value;
-        body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        copy.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
 
         if (open)
         {
             DrawBody();
         }
-        else
+
+        fold.Show(open);
+        Paint();
+    }
+
+    // What the row showed stays while it closes, and leaves once nothing of it shows.
+    private void Emptied()
+    {
+        if (!open)
         {
             body.Children.Clear();
             drawn = null;
         }
-
-        Paint();
     }
 
     private void Paint()

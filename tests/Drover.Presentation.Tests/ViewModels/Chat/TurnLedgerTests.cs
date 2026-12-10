@@ -282,6 +282,51 @@ public sealed class TurnLedgerTests
 
     #endregion
 
+    #region Copying
+
+    [Fact]
+    public void Copying_a_command_gives_its_label_command_output_exit_code_and_result()
+    {
+        var call = Call("sandbox.run", "ls") with
+        {
+            Arguments = """{"command":"ls -la"}""",
+            Output = [new("stdout", "notes.txt\n"), new(OutputWords.ErrorStream, "ls: sample: no such file\n")],
+            ExitCode = 2,
+            Result = "failed",
+        };
+
+        TurnLedger.CopyText(new LedgerStep([call], null, false)).Should().Be(string.Join(
+            Environment.NewLine,
+            "Ran a command",
+            "ls -la",
+            "notes.txt\nls: sample: no such file",
+            "Exit code 2",
+            "failed"));
+    }
+
+    [Fact]
+    public void Copying_a_call_gives_its_facts_or_its_arguments_and_leaves_out_empty_ones()
+    {
+        var asked = Call("web.fetch", "https://example.test") with { Arguments = """{"url":"https://example.test"}""" };
+        var named = asked with { Facts = [new("Address", "https://example.test")] };
+        var bare = Call("web.fetch", string.Empty);
+
+        TurnLedger.CopyText(asked).Should().Be($"Did a thing{Environment.NewLine}{asked.Arguments}");
+        TurnLedger.CopyText(named).Should().Be($"Did a thing{Environment.NewLine}Address: https://example.test");
+        TurnLedger.CopyText(bare).Should().Be("Did a thing");
+    }
+
+    [Fact]
+    public void Copying_reasoning_gives_its_words_and_copying_a_group_gives_each_call()
+    {
+        var group = new LedgerStep([Call("web.fetch", "a"), Call("web.fetch", "b")], null, false);
+
+        TurnLedger.CopyText(LedgerStep.Thought("1", "Look them up.", false)).Should().Be("Look them up.");
+        TurnLedger.CopyText(group).Should().Be($"Did a thing{Environment.NewLine}{Environment.NewLine}Did a thing");
+    }
+
+    #endregion
+
     #region Private Methods
 
     private static ChatMessage Person(string key, string text) => new(key, true, text);

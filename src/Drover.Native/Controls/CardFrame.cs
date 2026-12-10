@@ -21,6 +21,9 @@ internal sealed class CardFrame : Grid
 
     private readonly StatusNote note = new();
 
+    // A disclosure's parts open and close through this. A plain card's parts are always there.
+    private readonly Fold fold = new();
+
     private readonly bool bare;
 
     private string? edge;
@@ -78,6 +81,9 @@ internal sealed class CardFrame : Grid
 
     public FlowPanel Actions { get; } = new() { Gap = Tokens.Number("DvSpace2") };
 
+    /// <summary>Raised once a closed disclosure shows nothing of its parts any more.</summary>
+    public event Action? DisclosureClosed;
+
     #endregion
 
     #region Public Methods
@@ -122,7 +128,11 @@ internal sealed class CardFrame : Grid
         disclosure = true;
         frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
         frame.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        SetRow(parts, 1);
+        frame.Children.Remove(parts);
+        fold.Child = parts;
+        fold.Closed += () => DisclosureClosed?.Invoke();
+        SetRow(fold, 1);
+        frame.Children.Add(fold);
         frame.Children.Add(toggle);
         detail.Visibility = Visibility.Collapsed;
         Actions.Visibility = Visibility.Collapsed;
@@ -131,7 +141,7 @@ internal sealed class CardFrame : Grid
     public void ShowDisclosure(string name, bool open, string inset, string edge)
     {
         AutomationProperties.SetName(this, name);
-        parts.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        fold.Show(open);
         SetInset(inset);
         SetEdge(edge);
     }

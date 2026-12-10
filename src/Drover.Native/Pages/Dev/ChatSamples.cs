@@ -190,6 +190,39 @@ internal static class ChatSamples
         return list;
     }
 
+    /// <summary>
+    /// A sample finished turn whose work stands in one ledger above its answer (reasoning, two commands, a tool), with
+    /// one call that stays a card under the answer.
+    /// </summary>
+    public static MessageListViewModel Work()
+    {
+        IReadOnlyList<ChatMessage> messages =
+        [
+            new("sample-work-question", true, "A sample question that takes some work."),
+            new("sample-work-steps", false, string.Empty)
+            {
+                RunId = sampleStrongerRun,
+                Reasoning = "A sample of reasoning before the work.",
+                Tools =
+                [
+                    SampleCommand("ls sample", "sample-notes.txt\nsample-plan.md\n", 0),
+                    SampleCommand("cat sample-missing.txt", "cat: sample-missing.txt: No such file or directory\n", 1),
+                    SampleTool(ToolPhase.Done, "Ran sample_tool") with { Arguments = """{"sample":"value"}""", Result = """{"sample":"result"}""", ResultLanguage = "json", DurationMs = 400 },
+                ],
+            },
+            new("sample-work-answer", false, "A sample answer after the work.")
+            {
+                RunId = sampleStrongerRun,
+                Tools = [SampleTool(ToolPhase.Done, "Remembered a sample note") with { NoteId = Guid.CreateVersion7(), NoteText = "A sample note", Result = "A sample note" }],
+                EndsReply = true,
+                FinishesReply = true,
+                Model = "sample-vendor/sample-model",
+            },
+        ];
+
+        return Sample(messages.InTurns());
+    }
+
     /// <summary>A sample turn of two messages after an older reply that holds a link.</summary>
     public static MessageListViewModel Turn()
     {
@@ -248,6 +281,23 @@ internal static class ChatSamples
         list.Update();
         return list;
     }
+
+    private static ToolCard SampleCommand(string command, string printed, int exitCode) =>
+        new(
+            Guid.CreateVersion7(),
+            exitCode is 0 ? ToolPhase.Done : ToolPhase.Failed,
+            "Ran a command",
+            "run a command",
+            command,
+            JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }),
+            true,
+            null,
+            exitCode,
+            [new(exitCode is 0 ? "stdout" : OutputWords.ErrorStream, printed)])
+        {
+            Tool = "sandbox.run",
+            DurationMs = 1200,
+        };
 
     private static ToolCard SampleTool(ToolPhase phase, string label) =>
         new(Guid.CreateVersion7(), phase, label, "run sample_tool", "sample", "{}", true, null, null, []) { Tool = "sample.tool" };
