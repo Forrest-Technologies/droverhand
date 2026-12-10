@@ -4,7 +4,8 @@ namespace Drover.Native.Platform;
 /// What the app is given on a desktop beyond any device: saving and opening a conversation's files, keeping the
 /// sign-in in the operating system's credential store, and a listener on this computer's loopback address that a
 /// browser comes back to after a tool server's sign-in page. The listener starts the first time a sign-in asks for it.
-/// A model provider's sign-in has its own listener, which listens only while one is waiting.
+/// A model provider's sign-in has its own listener, which listens only while one is waiting. The connector that lets the
+/// person's bots work in a folder here runs inside the app (<see cref="DesktopConnector"/>).
 /// </summary>
 internal static class DesktopServices
 {
@@ -29,6 +30,24 @@ internal static class DesktopServices
                 provider.GetRequiredService<ILogger<DesktopSignInReturn>>()))
             .AddSingleton(provider => new AppSignInReturn(provider.GetRequiredService<DesktopSignInReturn>().Address))
             .AddSingleton<IModelSignInListener, DesktopModelSignInListener>()
-            .AddSingleton<IDesktopUpdates, DesktopUpdates>();
+            .AddSingleton<IDesktopUpdates, DesktopUpdates>()
+            .AddSingleton<IThisComputer>(provider => new DesktopConnector(
+                provider.GetRequiredService<DroverApi>(),
+                provider.GetRequiredService<SessionState>(),
+                provider.GetRequiredService<ISecureStorage>(),
+                PickFolder,
+                ConnectorHttp.Create,
+                provider.GetRequiredService<ILogger<DesktopConnector>>(),
+                typeof(App).Assembly.GetName().Version?.ToString(3)));
+    }
+
+    private static async Task<string?> PickFolder()
+    {
+        var picker = new Windows.Storage.Pickers.FolderPicker
+        {
+            SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+        };
+        picker.FileTypeFilter.Add("*");
+        return (await picker.PickSingleFolderAsync())?.Path;
     }
 }

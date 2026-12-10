@@ -307,6 +307,13 @@
     <ProjectReference Include="..\Drover.Presentation\Drover.Presentation.csproj" />
   </ItemGroup>
 
+  <!-- The connector that lets the person's bots work in a folder of this computer runs inside the desktop app only
+       (docs/architecture/23-local-connector.md). A phone or a browser never carries it. -->
+  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'desktop'">
+    <ProjectReference Include="..\Drover.Connector\Drover.Connector.csproj" />
+    <Using Include="Drover.Connector" />
+  </ItemGroup>
+
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'desktop'">
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="NetSparkleUpdater.SparkleUpdater" />

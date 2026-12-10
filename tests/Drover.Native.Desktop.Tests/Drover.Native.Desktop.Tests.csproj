@@ -21,11 +21,18 @@
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/DesktopSignInReturn.cs" Link="Desktop/DesktopSignInReturn.cs" />
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/DesktopModelSignInListener.cs" Link="Desktop/DesktopModelSignInListener.cs" />
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/SystemSecrets.cs" Link="Desktop/SystemSecrets.cs" />
+    <Compile Include="../../src/Drover.Native/Platforms/Desktop/DesktopConnector.cs" Link="Desktop/DesktopConnector.cs" />
+    <Compile Include="../../src/Drover.Native/Platforms/Desktop/SecureTokenStore.cs" Link="Desktop/SecureTokenStore.cs" />
   </ItemGroup>
 
   <!-- The desktop's microphone and loudspeaker stand behind the audio interfaces of Drover.Presentation. -->
   <ItemGroup>
     <ProjectReference Include="..\..\src\Drover.Presentation\Drover.Presentation.csproj" />
+  </ItemGroup>
+
+  <!-- The desktop app runs the connector that lets the person's bots work in a folder here. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Drover.Connector\Drover.Connector.csproj" />
   </ItemGroup>
 
 </Project>

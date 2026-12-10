@@ -1,0 +1,366 @@
+namespace Drover.Native.Desktop.Tests;
+
+/// <summary>
+/// The desktop app as one of the person's computers, against an in-process server: the one button pairs with no code
+/// shown, the token lives in secure storage only, the two switches start off and are set here, and the connector stops
+/// when the app closes and starts again when it opens. The people, spaces and folders are samples.
+/// </summary>
+public sealed class DesktopConnectorTests : IDisposable
+{
+    #region Private Fields
+
+    private static readonly Guid personId = Guid.Parse("0196f1a0-0000-7000-8000-0000000000d1");
+
+    private static readonly Guid spaceId = Guid.Parse("0196f1a0-0000-7000-8000-0000000000d2");
+
+    private static readonly Uri origin = new("http://127.0.0.1:5998");
+
+    private readonly ServerFake server = new();
+
+    private readonly MemoryStorage storage = new();
+
+    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("drover-desktop-connector-");
+
+    private readonly List<DesktopConnector> made = [];
+
+    #endregion
+
+    #region Properties
+
+    /// <summary>The folder as the connector keeps it: links resolved, as on macOS where the temporary folder is under a link.</summary>
+    private string KeptFolder => new FolderGuard([new ConnectorFolderItem(folder.Name, folder.FullName)], null).Folders[0].Path;
+
+    #endregion
+
+    #region Public Methods
+
+    [Fact]
+    public async Task The_button_pairs_with_no_code_shown()
+    {
+        var connector = Make();
+        var told = 0;
+        connector.Changed += () => told++;
+
+        await connector.AddFolder(spaceId);
+        await server.Claiming.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        server.Requests.Should().ContainInOrder($"POST /api/spaces/{spaceId}/connectors/pairing", "POST /api/connector/pair");
+        server.PairedWith.Should().Be(server.Code, "the code the server gave is handed straight to the connector");
+        var state = connector.State(spaceId);
+        state.Should().BeEquivalentTo(new ThisComputerState(true, server.ConnectorId, [KeptFolder], false, false));
+        JsonSerializer.Serialize(state).Should().NotContain(server.Code, "no code reaches the screen");
+        told.Should().BePositive();
+        server.States.Should().ContainSingle().Which.Folders.Should().ContainSingle().Which.Path.Should().Be(KeptFolder);
+    }
+
+    [Fact]
+    public async Task The_token_is_kept_in_secure_storage_and_no_file_is_written()
+    {
+        var since = DateTime.UtcNow.AddSeconds(-1);
+        var connector = Make();
+
+        await connector.AddFolder(spaceId);
+        await server.Claiming.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        var kept = storage.Values.Values.Where(value => value.Contains(server.RefreshToken, StringComparison.Ordinal)).ToList();
+        kept.Should().ContainSingle("the token after the last refresh is kept under one key of the secure storage");
+        WrittenSince(since).Where(file => Holds(file, server.RefreshToken) || Holds(file, server.FirstRefreshToken))
+            .Should().BeEmpty("the token never reaches a file");
+    }
+
+    [Fact]
+    public async Task The_two_settings_are_off_by_default_and_set_only_on_this_computer()
+    {
+        var connector = Make();
+
+        await connector.AddFolder(spaceId);
+        await server.Claiming.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var spacesRequests = server.Requests.Count(request => request.Contains("/api/spaces/", StringComparison.Ordinal));
+        server.States.Should().ContainSingle().Which.Should().Match<ConnectorStateRequest>(state => !state.AllowRoutines && !state.AllowShared);
+
+        server.Claiming = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await connector.SetAllowRoutines(spaceId, true);
+        await server.Claiming.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        connector.State(spaceId).Should().Match<ThisComputerState>(state => state.AllowRoutines && !state.AllowShared);
+        server.States.Last().Should().Match<ConnectorStateRequest>(state => state.AllowRoutines && !state.AllowShared);
+        storage.Values[$"drover.connector.{spaceId:N}"].Should().Contain("\"allowRoutines\":true").And.Contain("\"allowShared\":false");
+        server.Requests.Count(request => request.Contains("/api/spaces/", StringComparison.Ordinal))
+            .Should().Be(spacesRequests, "a switch is set on this computer and tells the server only through the connector's own state");
+    }
+
+    [Fact]
+    public async Task The_loop_stops_when_the_app_closes()
+    {
+        var connector = Make();
+        await connector.AddFolder(spaceId);
+        await server.Claiming.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        connector.Running.Should().Equal(spaceId);
+
+        connector.Dispose();
+
+        connector.Running.Should().BeEmpty("closing the app waits for the connector to stop");
+        server.ClaimsCancelled.Should().BePositive("the waiting claim ends with the app");
+        var after = server.Requests.Count;
+        await Task.Delay(TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken);
+        server.Requests.Count.Should().Be(after, "nothing is asked of the server once the app has closed");
+
+        server.Claiming = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reopened = Make();
+        await reopened.Resume();
+        await server.Claiming.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        reopened.Running.Should().Equal([spaceId], "the app starts the connector again when it opens, with no button and no code");
+        server.Requests.Count(request => request.EndsWith("/pairing", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
+    public void Non_desktop_targets_do_not_reference_the_connector()
+    {
+        var root = RepositoryRoot();
+        var project = XDocument.Load(Path.Combine(root, "src", "Drover.Native", "Drover.Native.csproj"));
+
+        var references = project.Descendants("ProjectReference")
+            .Where(reference => reference.Attribute("Include")?.Value.Contains("Drover.Connector", StringComparison.Ordinal) is true)
+            .ToList();
+        references.Should().ContainSingle();
+        references[0].Parent!.Attribute("Condition")?.Value.Should()
+            .Be("$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'desktop'", "Android, iOS and browser builds carry none of it");
+
+        var native = Path.Combine(root, "src", "Drover.Native");
+        var desktopOnly = $"{Path.Combine(native, "Platforms", "Desktop")}{Path.DirectorySeparatorChar}";
+        Directory.EnumerateFiles(native, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                && !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(file => File.ReadAllText(file).Contains("Drover.Connector", StringComparison.Ordinal)
+                || File.ReadAllText(file).Contains("ConnectorLoop", StringComparison.Ordinal))
+            .Should().OnlyContain(file => file.StartsWith(desktopOnly, StringComparison.Ordinal), "only the desktop folder uses the connector");
+    }
+
+    public void Dispose()
+    {
+        foreach (var connector in made)
+        {
+            connector.Dispose();
+        }
+
+        server.Dispose();
+        folder.Delete(recursive: true);
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private DesktopConnector Make()
+    {
+        // The in-process server stands in for the network: a client over it is the only way to reach it.
+#pragma warning disable RS0030
+        var api = new DroverApi(new HttpClient(server, disposeHandler: false) { BaseAddress = origin });
+#pragma warning restore RS0030
+        var session = new SessionState(api, new ShareInbox());
+        session.Begin(new SessionResponse(personId, "sample@example.test", "Sample person", [new SpaceSummary(spaceId, "personal", "Sample space", "sample", "owner")]));
+        var connector = new DesktopConnector(
+            api,
+            session,
+            storage,
+            () => Task.FromResult<string?>(folder.FullName),
+            Connect,
+            NullLogger<DesktopConnector>.Instance,
+            "1.0.0");
+        made.Add(connector);
+        return connector;
+    }
+
+    private HttpClient Connect(Uri address)
+    {
+#pragma warning disable RS0030 // The in-process server stands in for the network.
+        return new HttpClient(server, disposeHandler: false) { BaseAddress = address, Timeout = Timeout.InfiniteTimeSpan };
+#pragma warning restore RS0030
+    }
+
+    // Where a program keeps its files: the files at the top of each place, and everything in any folder there named
+    // after Drover, as the command line connector's own settings folder is.
+    private IEnumerable<string> WrittenSince(DateTime since)
+    {
+        string[] places =
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Path.GetTempPath(),
+            folder.FullName,
+            Directory.GetCurrentDirectory(),
+        ];
+
+        var flat = new EnumerationOptions { IgnoreInaccessible = true };
+        var deep = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        var existing = places.Where(place => place.Length > 0 && Directory.Exists(place)).ToList();
+        var droverFolders = existing
+            .SelectMany(place => Directory.EnumerateDirectories(place, "*", flat))
+            .Where(directory => Path.GetFileName(directory).Contains("drover", StringComparison.OrdinalIgnoreCase)
+                && !directory.StartsWith(folder.FullName, StringComparison.Ordinal));
+
+        // A pipe or a socket shows no length, and reading one would wait for ever; a token is never empty.
+        return existing.SelectMany(place => Directory.EnumerateFiles(place, "*", flat))
+            .Concat(droverFolders.SelectMany(directory => Directory.EnumerateFiles(directory, "*", deep)))
+            .Where(file => File.GetLastWriteTimeUtc(file) >= since && new FileInfo(file).Length is > 0 and < 1024 * 1024);
+    }
+
+    private static bool Holds(string file, string? text)
+    {
+        if (text is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return File.ReadAllText(file).Contains(text, StringComparison.Ordinal);
+        }
+        catch (Exception unreadable) when (unreadable is IOException or UnauthorizedAccessException)
+        {
+            // A file another program holds open cannot hold what this test wrote.
+            return unreadable is null;
+        }
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Drover.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("The repository root was not found.");
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    /// <summary>The app's secure storage, in memory.</summary>
+    private sealed class MemoryStorage : ISecureStorage
+    {
+        #region Properties
+
+        public ConcurrentDictionary<string, string> Values { get; } = new();
+
+        #endregion
+
+        #region Interface Implementations
+
+#pragma warning disable DRV0001 // The storage API's own names.
+        public Task<string?> GetAsync(string key) => Task.FromResult(Values.GetValueOrDefault(key));
+
+        public Task SetAsync(string key, string value)
+        {
+            Values[key] = value;
+            return Task.CompletedTask;
+        }
+#pragma warning restore DRV0001
+
+        public bool Remove(string key) => Values.TryRemove(key, out _);
+
+        #endregion
+    }
+
+    /// <summary>
+    /// The server as the app and its connector see it: one pairing code, the pair and refresh routes with tokens the
+    /// test makes, the connector's state, and a claim that waits until the connector stops.
+    /// </summary>
+    private sealed class ServerFake : HttpMessageHandler
+    {
+        #region Private Fields
+
+        private int claimsCancelled;
+
+        #endregion
+
+        #region Properties
+
+        public string Code { get; } = $"{RandomNumberGenerator.GetHexString(4)}-{RandomNumberGenerator.GetHexString(4)}-{RandomNumberGenerator.GetHexString(4)}";
+
+        public Guid ConnectorId { get; } = Guid.NewGuid();
+
+        public string? PairedWith { get; private set; }
+
+        public string? FirstRefreshToken { get; private set; }
+
+        public string RefreshToken { get; private set; } = string.Empty;
+
+        public ConcurrentQueue<string> Requests { get; } = new();
+
+        public ConcurrentQueue<ConnectorStateRequest> States { get; } = new();
+
+        public TaskCompletionSource Claiming { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int ClaimsCancelled => claimsCancelled;
+
+        #endregion
+
+        #region Overrides
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            Requests.Enqueue($"{request.Method} {path}");
+
+            switch (request.Method.Method, path)
+            {
+                case ("POST", var pairing) when pairing.EndsWith("/connectors/pairing", StringComparison.Ordinal):
+                    return Ok(new ConnectorPairingResponse(ConnectorId, Code, DateTimeOffset.UtcNow.AddMinutes(10)));
+                case ("POST", "/api/connector/pair"):
+                    PairedWith = (await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken)).GetProperty("code").GetString();
+                    FirstRefreshToken = NewToken();
+                    RefreshToken = FirstRefreshToken;
+                    return Ok(new
+                    {
+                        accessToken = NewToken(),
+                        expiresIn = 600,
+                        refreshToken = RefreshToken,
+                        connectorId = ConnectorId,
+                        connectorName = "Sample laptop",
+                        accountName = "Sample person",
+                        spaceName = "Sample space",
+                    });
+                case ("POST", "/api/connector/refresh"):
+                    RefreshToken = NewToken();
+                    return Ok(new { accessToken = NewToken(), expiresIn = 600, refreshToken = RefreshToken });
+                case ("PUT", "/api/connector/state"):
+                    States.Enqueue((await request.Content!.ReadFromJsonAsync<ConnectorStateRequest>(JsonSerializerOptions.Web, cancellationToken))!);
+                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                case ("DELETE", "/api/connector"):
+                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                case ("POST", "/api/connector/jobs/claim"):
+                    Claiming.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        Interlocked.Increment(ref claimsCancelled);
+                        throw;
+                    }
+
+                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                default:
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+        }
+
+        #endregion
+
+        #region Private Methods
+
+        private static string NewToken() => RandomNumberGenerator.GetHexString(32);
+
+        private static HttpResponseMessage Ok(object body) =>
+            new(HttpStatusCode.OK) { Content = JsonContent.Create(body, options: JsonSerializerOptions.Web) };
+
+        #endregion
+    }
+
+    #endregion
+}

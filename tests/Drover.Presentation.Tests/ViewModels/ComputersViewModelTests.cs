@@ -268,12 +268,109 @@ public sealed class ComputersViewModelTests : ViewModelTest
         menu.Should().Contain("ComputersViewModel.ScreenTitle").And.Contain("Addresses.Computers");
     }
 
+    [Fact]
+    public async Task Without_a_desktop_there_is_no_card_for_this_computer()
+    {
+        var model = Model();
+
+        await model.Open();
+
+        model.OffersThisComputer.Should().BeFalse();
+        model.ThisComputer.Should().Be(ThisComputerState.NotShared);
+    }
+
+    [Fact]
+    public async Task On_a_desktop_this_computer_has_its_own_card_and_the_list_shows_the_others()
+    {
+        Server.Answer(
+            "GET",
+            connectors,
+            (ConnectorSummary[])
+            [
+                SampleComputer(laptopId, "Sam's laptop", connected: true),
+                SampleComputer(desktopId, "Office desktop", connected: false, lastSeenAt: now.AddHours(-2)),
+            ]);
+        var here = new FakeThisComputer { Current = new ThisComputerState(true, laptopId, ["/home/sam/site"], false, false) };
+        var model = Model(here);
+
+        await model.Open();
+
+        model.OffersThisComputer.Should().BeTrue();
+        model.ThisComputer.Folders.Should().Equal("/home/sam/site");
+        model.ThisComputerStatus.Should().Be(ComputersViewModel.ConnectedWords, "the server's own words for this computer");
+        model.OtherComputers.Select(row => row.Id).Should().Equal([desktopId], "this computer is shown once, in its own card");
+        model.IsEmpty.Should().BeFalse();
+        ComputersViewModel.ThisComputerTitle.Should().Be("This computer");
+        ComputersViewModel.LetBotsWorkWords.Should().Be("Let bots work on this computer");
+        ComputersViewModel.RoutinesSwitchWords.Should().Be("Routines can use this computer");
+        ComputersViewModel.SharedSwitchWords.Should().Be("Shared conversations can use this computer");
+        ComputersViewModel.SwitchesSentence.Should().Be("Only this computer can turn these on.");
+        ComputersViewModel.StopSharingWords.Should().Be("Stop letting bots work here");
+        ComputersViewModel.RemoveFolderAccessibleName("/home/sam/site").Should().Be("Stop offering /home/sam/site");
+    }
+
+    [Fact]
+    public async Task On_a_desktop_with_no_other_computer_the_list_says_so()
+    {
+        var model = Model(new FakeThisComputer());
+
+        await model.Open();
+
+        model.IsEmpty.Should().BeTrue();
+        ComputersViewModel.OtherEmptySentence.Should().Be("No other computers yet. Add one to let a bot work in a folder on it.");
+    }
+
+    [Fact]
+    public async Task The_button_pairs_this_computer_and_the_list_is_read_again_once()
+    {
+        var here = new FakeThisComputer();
+        var model = Model(here);
+        await model.Open();
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sam's laptop", connected: true)]);
+        here.Paired = new ThisComputerState(true, laptopId, ["/home/sam/site"], false, false);
+
+        await model.AddFolder();
+
+        here.Asked.Should().Equal($"add {SpaceId}");
+        model.ThisComputer.Shared.Should().BeTrue();
+        model.PairingOpen.Should().BeFalse("no pairing sheet and no code on this computer");
+        Server.Addresses.Count(address => address == $"GET {connectors}").Should().Be(2);
+        model.ThisComputerStatus.Should().Be(ComputersViewModel.ConnectedWords);
+        model.OtherComputers.Should().BeEmpty();
+
+        here.Raise();
+        Server.Addresses.Count(address => address == $"GET {connectors}").Should().Be(2, "the list is read again once for each pairing");
+    }
+
+    [Fact]
+    public async Task The_switches_and_stopping_go_to_this_computer_only()
+    {
+        var here = new FakeThisComputer { Current = new ThisComputerState(true, laptopId, ["/home/sam/site"], false, false) };
+        var model = Model(here);
+        await model.Open();
+        var before = Server.Addresses.Count;
+
+        await model.SetAllowRoutines(true);
+        await model.SetAllowShared(true);
+        await model.RemoveFolder("/home/sam/site");
+
+        here.Asked.Should().Equal($"routines {SpaceId} True", $"shared {SpaceId} True", $"remove {SpaceId} /home/sam/site");
+        Server.Addresses.Count.Should().Be(before, "the two switches are set on this computer, never through the server's routes");
+
+        await model.StopSharing();
+
+        here.Asked.Should().EndWith($"stop {SpaceId}");
+    }
+
     #endregion
 
     #region Private Methods
 
     private ComputersViewModel Model(Func<Uri?>? signedInOrigin = null) =>
         new(Server.CreateApi(timeProvider: time, signedInOrigin: signedInOrigin), Session, time, NullLogger<ComputersViewModel>.Instance);
+
+    private ComputersViewModel Model(IThisComputer here) =>
+        new(Server.CreateApi(timeProvider: time), Session, time, NullLogger<ComputersViewModel>.Instance, here);
 
     private static ConnectorSummary SampleComputer(
         Guid id,
@@ -295,6 +392,64 @@ public sealed class ComputersViewModelTests : ViewModelTest
             connected,
             lastSeenAt,
             now.AddDays(-1));
+
+    #endregion
+
+    #region Nested Types
+
+    /// <summary>A desktop's own computer, which records what the screen asked of it.</summary>
+    private sealed class FakeThisComputer : IThisComputer
+    {
+        #region Properties
+
+        public event Action? Changed;
+
+        public ThisComputerState Current { get; set; } = ThisComputerState.NotShared;
+
+        public ThisComputerState? Paired { get; set; }
+
+        public List<string> Asked { get; } = [];
+
+        #endregion
+
+        #region Public Methods
+
+        public void Raise() => Changed?.Invoke();
+
+        #endregion
+
+        #region Interface Implementations
+
+        public ThisComputerState State(Guid spaceId) => Current;
+
+        public Task AddFolder(Guid spaceId)
+        {
+            Asked.Add($"add {spaceId}");
+            Current = Paired ?? Current;
+            Changed?.Invoke();
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveFolder(Guid spaceId, string folder) => Record($"remove {spaceId} {folder}");
+
+        public Task SetAllowRoutines(Guid spaceId, bool allowed) => Record($"routines {spaceId} {allowed}");
+
+        public Task SetAllowShared(Guid spaceId, bool allowed) => Record($"shared {spaceId} {allowed}");
+
+        public Task StopSharing(Guid spaceId) => Record($"stop {spaceId}");
+
+        #endregion
+
+        #region Private Methods
+
+        private Task Record(string asked)
+        {
+            Asked.Add(asked);
+            return Task.CompletedTask;
+        }
+
+        #endregion
+    }
 
     #endregion
 }

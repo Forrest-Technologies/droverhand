@@ -88,6 +88,8 @@ public partial class App : Application
         DialogSurface.Navigator = navigator;
         PlatformShell.Start(navigator);
         services.GetRequiredService<ILiveNotifications>().Start();
+        // A desktop starts the connectors of this computer once the session is read, so it is made now.
+        _ = services.GetService<IThisComputer>();
 #if ANDROID
         AndroidFileDelivery.ClearSharedCopiesOnSignOut(
             services.GetRequiredService<SessionState>(),
@@ -117,6 +119,8 @@ public partial class App : Application
             MainWindow = new Window { Title = "DroverHand" };
             MainWindow.Activated += (_, activated) =>
                 IsActive = activated.WindowActivationState is not WindowActivationState.Deactivated;
+            // Closing the window ends the app: the connectors of this computer stop, and the agents they started.
+            MainWindow.Closed += (_, _) => (services?.GetService<IThisComputer>() as IDisposable)?.Dispose();
 #if DROVER_TIMELINE_FOCUS_CHECK
             if (Environment.GetEnvironmentVariable("DROVER_TIMELINE_FOCUS_CHECK") == "1")
             {

@@ -94,6 +94,9 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("project back", ProjectBack);
                 await Step("target sizes", TargetSizes);
                 await Step("voice page", VoicePage);
+#if !__ANDROID__ && !__IOS__
+                await Step("this computer", ThisComputer);
+#endif
 #if !__IOS__
                 await Step("tool server sheet", ToolServerSheet);
 #endif
@@ -725,6 +728,41 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 
         await Back();
     }
+
+#if !__ANDROID__ && !__IOS__
+    /// <summary>
+    /// On a desktop the Computers screen offers this computer: one press picks the run's folder (the harness answers
+    /// the system's dialog), pairs with the signed-in session, shows no code, and the connector reaches the server, which
+    /// then lists the computer as connected, once, in this computer's own card. Both widths the app must work at.
+    /// </summary>
+    private async Task ThisComputer()
+    {
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        // The name, not the whole path: the app shows the path with links resolved (/private/var on macOS).
+        var folder = System.IO.Path.GetFileName(Checks.CheckFolder.Path);
+        await AtWidth(requiredWidths[0]);
+        navigator.NavigateTo(Addresses.Computers);
+        await Press("LetBotsWorkButton");
+        await Until("the connected folder", () =>
+            WindowSays(folder) && WindowSays(ComputersViewModel.ConnectedWords) ? window.Content : null, TimeSpan.FromSeconds(60));
+
+        if (WindowSays("drover-connector ") || !WindowSays(ComputersViewModel.AddComputerWords))
+        {
+            throw new CheckFailedException("this computer showed a pairing command, or the way to add another computer went");
+        }
+
+        foreach (var width in requiredWidths)
+        {
+            await AtWidth(width);
+            await Shown("AllowRoutinesSwitch");
+            await Shown("AllowSharedSwitch");
+        }
+
+        navigator.NavigateTo(Addresses.Home);
+        await Shown("CrewRow");
+        await AtWidth(PhoneWidth);
+    }
+#endif
 
     /// <summary>
     /// The header's back button on a project takes a person to the projects screen, at both widths the app must work
