@@ -17,6 +17,13 @@ public static class Tokens
 
     #endregion
 
+    #region Constants
+
+    /// <summary>The ink of a focus ring and of a focused field's edge: plain text ink, never an accent.</summary>
+    public const string Focus = "DvText2";
+
+    #endregion
+
     #region Properties
 
     /// <summary>The token file, loaded once and merged into the application's resources by the app.</summary>

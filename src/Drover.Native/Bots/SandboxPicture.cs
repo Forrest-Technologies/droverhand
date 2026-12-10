@@ -105,7 +105,7 @@ internal sealed class SandboxPicture : UserControl
 
         layer.Show(model.Picture, model.Control ? model.PointerAt : null, model.PictureWidth, model.PictureHeight, model.Zoom.Scale);
         frame.Background = Tokens.Brush(this, "DvBg2");
-        frame.BorderBrush = Tokens.Brush(this, model.Control ? "DvEmber" : "DvLine");
+        frame.BorderBrush = Tokens.Brush(this, model.Control ? Tokens.Focus : "DvLine");
         IsTabStop = focusable;
 
         // Enlarged, a finger on the picture moves the picture, not the page; in control it drives the sandbox. Either
@@ -379,7 +379,7 @@ internal sealed class SandboxPicture : UserControl
         }
     }
 
-    // The ember ring, outside the frame with a gap, only when the keyboard moved the focus here.
+    // The focus ring, outside the frame with a gap, only when the keyboard moved the focus here.
     private void ShowRing()
     {
         var width = Tokens.Number("DvFocusWidth");
@@ -387,7 +387,7 @@ internal sealed class SandboxPicture : UserControl
 
         // The platform draws the ring only when the keyboard moved the focus, which is the rule.
         UseSystemFocusVisuals = true;
-        FocusVisualPrimaryBrush = Tokens.Brush(this, "DvEmber");
+        FocusVisualPrimaryBrush = Tokens.Brush(this, Tokens.Focus);
         FocusVisualPrimaryThickness = new(width);
         FocusVisualSecondaryThickness = new(0);
         FocusVisualMargin = new(-offset);

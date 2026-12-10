@@ -2,7 +2,7 @@ namespace Drover.Native.Controls;
 
 /// <summary>
 /// A pressable control on a plain surface, the base of the icon button, the menu's items, the tabs, and the links
-/// of the bar. Its colors are token names, set by the control that uses it. Its focus ring is the ember ring, two
+/// of the bar. Its colors are token names, set by the control that uses it. Its focus ring is the plain ink ring, two
 /// wide: outside the control with a gap of two, or inside it where something would clip a ring outside.
 /// </summary>
 public class PlainButton : Pressable
@@ -72,7 +72,7 @@ public class PlainButton : Pressable
 
         // The platform draws the ring only when the keyboard moved the focus, which is the rule.
         UseSystemFocusVisuals = true;
-        FocusVisualPrimaryBrush = Tokens.Brush(this, "DvEmber");
+        FocusVisualPrimaryBrush = Tokens.Brush(this, Tokens.Focus);
         FocusVisualPrimaryThickness = new(focus);
         FocusVisualSecondaryThickness = new(0);
         FocusVisualMargin = new(-offset);

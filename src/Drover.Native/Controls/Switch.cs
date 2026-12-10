@@ -134,7 +134,7 @@ public sealed class Switch : ToggleButton
         ringed.BorderThickness = new(0);
         ringed.CornerRadius = new(ringed.ActualHeight / 2);
         ringed.Padding = new(Tokens.Number("DvFocusOffset"));
-        ringed.BorderBrush = Tokens.Brush(this, "DvEmber");
+        ringed.BorderBrush = Tokens.Brush(this, Tokens.Focus);
         ringed.BorderThickness = new(hasKeyboardFocus ? Tokens.Number("DvFocusWidth") : 0);
         ringed.Margin = new(hasKeyboardFocus ? 0 : Tokens.Number("DvFocusWidth"));
     }

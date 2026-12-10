@@ -34,8 +34,9 @@ Not: playful, loud, decorative, stiff, or "AI-themed".
 
 **Light means live.** Glow and motion mark what is working right now. Bot and tool icons can also carry a steady identity hue.
 
-- Warm (`ember`) is a person's intent: the primary action, the focus ring, send, and the tint of their own messages. It is the one color a person may turn: to an accent the theme offers, never to one near the other two.
-- Cool (`ion`) is a bot working: thinking and streaming. A running tool is the one exception: its tick on the trail and its frame's edge take the theme's own color, `ember`, so they match the accent a person chose.
+- Warm (`ember`) is a person's intent: the primary action, send, and the tint of their own messages. It is the one color a person may turn: to an accent the theme offers, never to one near the other two.
+- Cool (`ion`) is a bot working: thinking and streaming. A running tool is the one exception: its tick on the trail takes the theme's own color, `ember`, so it matches the accent a person chose. No frame takes an accent edge while work runs: the trail, the ticker and the card's own words say it.
+- Focus is plain ink, not an accent: a focused field's edge and the keyboard's focus ring are `text-2`. A field a person clicked into shows the edge only; the ring is for the keyboard.
 - Violet is work passing between bots.
 - A live thing blooms: a soft light in its own accent color, around the thing that is working and nothing else.
 - If nothing is happening, nothing glows and nothing moves.
@@ -188,7 +189,7 @@ These are the habits that make an interface look generated. Each one is checked 
 **Controls that are not controls**
 
 - A button is a `button`, a link is an `a`, a field has a `label`. No clickable `div`. (test)
-- Focus is always visible: a 2 px ember ring with 2 px offset. Never removed. (test)
+- Focus is always visible: a 2 px ring in `text-2` with 2 px offset, drawn when the keyboard moved the focus. Never removed. (test)
 - An icon-only control has an accessible name. (test)
 - State is never shown by color alone.
 

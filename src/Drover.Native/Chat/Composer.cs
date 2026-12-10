@@ -242,7 +242,7 @@ public sealed class Composer : Grid
     }
 
     /// <summary>
-    /// The frame takes the ember edge and the line of words says it will take the files held over the conversation.
+    /// The frame takes the focus edge and the line of words says it will take the files held over the conversation.
     /// </summary>
     public void ShowDropping(bool value)
     {
@@ -466,7 +466,7 @@ public sealed class Composer : Grid
     private void Paint()
     {
         frame.Fill = Tokens.Brush(this, "DvBg1");
-        frame.Edge = Tokens.Brush(this, focusWithin || (model?.Dropping ?? false) ? "DvEmber" : "DvLine");
+        frame.Edge = Tokens.Brush(this, model?.Dropping is true ? Tokens.Focus : focusWithin ? "DvEdge" : "DvLine");
         field.Foreground = Tokens.Brush(this, model?.Disabled is true ? "DvText3" : "DvText");
         placeholder.Foreground = Tokens.Brush(this, "DvText3");
         dropNote.Foreground = voiceStatus.Foreground = Tokens.Brush(this, "DvText2");

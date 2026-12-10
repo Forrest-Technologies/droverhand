@@ -124,7 +124,7 @@ internal sealed class PaneDivider : UserControl
         var focused = FocusState is FocusState.Keyboard;
         var active = hovered || pointerId is not null;
         grip.Background = Tokens.Brush(this, active || focused ? "DvBg3" : "DvBg1");
-        line.Background = Tokens.Brush(this, focused ? "DvEmber" : active ? "DvText2" : "DvLine");
+        line.Background = Tokens.Brush(this, focused ? Tokens.Focus : active ? "DvText2" : "DvLine");
     }
 
     #endregion

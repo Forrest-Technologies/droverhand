@@ -164,8 +164,8 @@ public sealed class Select : StackPanel
         error.Foreground = Tokens.Brush(this, "DvDanger");
         list.Foreground = Tokens.Brush(this, Disabled ? "DvText3" : "DvText");
         frame.Fill = Tokens.Brush(this, "DvBg0");
-        frame.Edge = Tokens.Brush(this, focused ? "DvEmber" : "DvEdge");
-        frame.Ring = focused ? Tokens.Brush(this, "DvEmber") : null;
+        frame.Edge = Tokens.Brush(this, focused ? Tokens.Focus : "DvEdge");
+        frame.Ring = focused && list.FocusState is FocusState.Keyboard ? Tokens.Brush(this, Tokens.Focus) : null;
     }
 
     #endregion

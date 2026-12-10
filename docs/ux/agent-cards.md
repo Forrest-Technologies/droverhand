@@ -138,7 +138,7 @@ The state `Badge`:
 
 Rules of the frame:
 
-- Nothing in it moves. A card is not a live state, so it never glows or pulses. The one exception is the slot of a running tool call, whose still `ember` edge is the tool card's own.
+- Nothing in it moves. A card is not a live state, so it never glows or pulses.
 - No icon in the header. The title says what the card is, and an icon would have no job.
 - No stripe, no fill color for a state, no shadow.
 - The frame keeps its height while the state changes, when it can: a sent answer replaces the body with the answer line in the same frame, and focus moves to that line.
@@ -524,7 +524,7 @@ The limits are the numbers of `CardLimits` (1.3), read by the server, never sent
 
 ## 10. Light, dark and every theme
 
-- Tokens only: `bg-2`, `line`, `warn` for the waiting edge and badge, `text`, `text-2`, `text-3`, `ok`, `danger` for state words, `ember` only on the primary button and the focus ring. No `ion` and no `violet` on any card: a card is not a bot working and not work passing between bots.
+- Tokens only: `bg-2`, `line`, `warn` for the waiting edge and badge, `text`, `text-2`, `text-3`, `ok`, `danger` for state words, `ember` only on the primary button. No `ion` and no `violet` on any card: a card is not a bot working and not work passing between bots.
 - `Facet` draws the corners in the theme's language, so a card is round in Front Office, cut in Night Yard, and square or ticked where a theme says so.
 - In `bubbles` a card stands under the bot's bubble at the full width; in `document` under the bot's words beside its head.
 - Black mode moves the card surface down one level with every other surface. `text-2` on `bg-2` keeps 4.5:1 in every theme and mode; the theme gates already check that pair.

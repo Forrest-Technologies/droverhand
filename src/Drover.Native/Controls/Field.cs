@@ -390,8 +390,8 @@ public sealed class Field : StackPanel
     private void Paint()
     {
         frame.Fill = Tokens.Brush(this, "DvBg0");
-        frame.Edge = Tokens.Brush(this, focused ? "DvEmber" : Error is null ? "DvEdge" : "DvDanger");
-        frame.Ring = focused ? Tokens.Brush(this, "DvEmber") : null;
+        frame.Edge = Tokens.Brush(this, focused ? Tokens.Focus : Error is null ? "DvEdge" : "DvDanger");
+        frame.Ring = focused && input.FocusState is FocusState.Keyboard ? Tokens.Brush(this, Tokens.Focus) : null;
         var foreground = Disabled ? "DvText3" : "DvText";
         input.Foreground = Tokens.Brush(this, foreground);
 #if ANDROID

@@ -169,7 +169,7 @@ public sealed class QuoteAbove : Grid
     {
         frame.Fill = Tokens.Brush(this, "DvBg2");
         frame.Edge = Tokens.Brush(this, "DvLine");
-        frame.Ring = button.FocusState is FocusState.Keyboard ? Tokens.Brush(this, "DvEmber") : null;
+        frame.Ring = button.FocusState is FocusState.Keyboard ? Tokens.Brush(this, Tokens.Focus) : null;
         hook.Stroke = Tokens.Brush(this, "DvLine");
         author.Foreground = Tokens.Brush(this, "DvText3");
         text.Foreground = Tokens.Brush(this, "DvText2");

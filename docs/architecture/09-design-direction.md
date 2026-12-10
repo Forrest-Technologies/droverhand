@@ -29,7 +29,7 @@ One file, `src/Drover.Native/Theme/tokens.css`, as CSS custom properties: the sp
 | `--dv-text` | `#E9EDF5` | Primary text |
 | `--dv-text-2` | `#AEB7C7` | Secondary text |
 | `--dv-text-3` | `#8791A5` | Captions, timestamps |
-| `--dv-ember` | `#FFB454` | Human intent: primary buttons, focus ring, the send action |
+| `--dv-ember` | `#FFB454` | Human intent: primary buttons, the send action |
 | `--dv-ion` | `#67E8F9` | Bot activity: thinking, streaming |
 | `--dv-violet` | `#B4A0FF` | Delegation between bots |
 | `--dv-ok` | `#4ADE80` | Success |
@@ -189,7 +189,7 @@ Every theme must pass the same accessibility bar, and the build enforces it, not
 | Gate | Check | Where it runs |
 | --- | --- | --- |
 | Text contrast | Every text and status color (`text`, `text-2`, `text-3`, `ember`, `ion`, `violet`, `ok`, `warn`, `danger`) 4.5:1 on every surface; `on-accent` 4.5:1 on `ember`; `text` and `text-2` 4.5:1 on a person's bubble | `ThemeGates`, unit tests |
-| Interface contrast | Control edges (`text-3`) and the focus ring (`ember`) 3:1 on every surface | `ThemeGates`, unit tests |
+| Interface contrast | Control edges (`text-3`) and the accent (`ember`) 3:1 on every surface; the focus ring is `text-2`, which passes as text | `ThemeGates`, unit tests |
 | Bot hues | Each of the twelve hues 4.5:1 on every surface; each head 3:1 against the visor at rest, lit and failed | `ThemeGates`, unit tests |
 | Bounds | Every value inside the bounds of the table in "Theme files": density, base size, durations, bloom, radii and the rest | `ThemeFileReader` through `ThemeGates`, unit tests |
 | Touch targets | Control and list row heights at the theme's density give 44 px for a finger and 32 px for a pointer | `ThemeGates`, unit tests |
@@ -382,7 +382,7 @@ Setup is three steps with one decision each: create your account, connect a mode
 
 Required for every component, and tested:
 
-- Full keyboard operation, visible focus (a 2 px ember ring with 2 px offset), logical tab order, no keyboard traps.
+- Full keyboard operation, visible focus (a 2 px ring in `text-2` with 2 px offset), logical tab order, no keyboard traps.
 - Names, roles, and states for assistive technology. Streaming messages use a polite live region that announces completed sentences, not every token. Tool state changes are announced once.
 - Text contrast 4.5:1, interface elements 3:1, as computed above.
 - Reduced motion, as above. Text scales to 200 percent without loss.

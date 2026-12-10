@@ -141,8 +141,8 @@ public sealed class SearchBox : Grid
     private void Paint()
     {
         frame.Fill = Tokens.Brush(this, "DvBg0");
-        frame.Edge = Tokens.Brush(this, focused ? "DvEmber" : "DvLine");
-        frame.Ring = focused ? Tokens.Brush(this, "DvEmber") : null;
+        frame.Edge = Tokens.Brush(this, focused ? Tokens.Focus : "DvLine");
+        frame.Ring = focused && input.FocusState is FocusState.Keyboard ? Tokens.Brush(this, Tokens.Focus) : null;
         input.Foreground = Tokens.Brush(this, "DvText");
         placeholder.Foreground = Tokens.Brush(this, "DvText3");
         icon.ColorToken = "DvText3";

@@ -246,7 +246,6 @@ public sealed class Timeline : StackPanel
     {
         section.Title = Timelines.Sentence(Model, node);
         section.Summary = node.Event.Summary;
-        section.Running = node.Event is { State: TimelineState.Live, Kind: TimelineKind.Tool };
         section.Open = opened == node.Event.Id;
         var body = section.Open ? Detail?.Invoke(node) : null;
         if (!ReferenceEquals(section.Body, body))
