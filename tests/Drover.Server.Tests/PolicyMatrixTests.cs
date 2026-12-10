@@ -600,6 +600,16 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
     }
 
     [Fact]
+    public void AllowLocalScreen_decides_whether_the_screen_tools_of_a_persons_own_computer_are_offered()
+    {
+        var rules = Services.GetRequiredService<IOptions<DeploymentPolicyOptions>>().Value.Rules;
+
+        rules.AllowLocalScreen.Should().Be(Setting(nameof(DeploymentPolicy.AllowLocalScreen)) == "true");
+        Services.GetServices<BuiltinTool>().Select(tool => tool.Name).Should().Contain(LocalScreenTools.Names, "the screen tools are in every server's catalog");
+        DeploymentPolicy.Rules.Single(rule => rule.Name == nameof(DeploymentPolicy.AllowLocalScreen)).Enforcement.IsEnforced.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task SubscriptionSignIn_decides_whether_a_personal_plan_may_be_signed_in_to_and_a_sign_in_open_to_any_app_stays_on()
     {
         var (email, password, _, spaceId) = await SeedPerson("planner");

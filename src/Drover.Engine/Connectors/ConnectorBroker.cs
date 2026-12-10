@@ -873,6 +873,12 @@ public sealed class ConnectorBroker(
         ConnectorJobKind.WriteFile => "write_file",
         ConnectorJobKind.ListFiles => "list_files",
         ConnectorJobKind.Agent => "agent",
+        ConnectorJobKind.ScreenWindows => ConnectorJobKinds.ScreenWindows,
+        ConnectorJobKind.ScreenLook => ConnectorJobKinds.ScreenLook,
+        ConnectorJobKind.ScreenClick => ConnectorJobKinds.ScreenClick,
+        ConnectorJobKind.ScreenType => ConnectorJobKinds.ScreenType,
+        ConnectorJobKind.ScreenKey => ConnectorJobKinds.ScreenKey,
+        ConnectorJobKind.ScreenScroll => ConnectorJobKinds.ScreenScroll,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown connector job kind."),
     };
 

@@ -440,7 +440,8 @@ public sealed partial class RunExecutor(
             approvalLevel,
             sandboxHasScreen,
             localReach is { Usable.Count: > 0 },
-            localReach?.Usable.Any(computer => computer.Connector.Agents.Count > 0) ?? false);
+            localReach?.Usable.Any(computer => computer.Connector.Agents.Count > 0) ?? false,
+            LocalScreenPlatformsOf(localReach));
     }
 
     /// <summary>
@@ -464,15 +465,26 @@ public sealed partial class RunExecutor(
 
     /// <summary>
     /// Which of its person's own computers the run's tree may use: none unless the server allows it and a local tool
-    /// is granted, then what <see cref="LocalReach"/> finds for how the root run started and who reads its
-    /// conversation. Read only when a local tool is granted.
+    /// or a screen tool is granted, then what <see cref="LocalReach"/> finds for how the root run started and who
+    /// reads its conversation. Read only when one of those tools is granted.
     /// </summary>
     private async Task<LocalReach?> LocalReachOf(
         IServiceProvider services, Run run, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken) =>
         deployment.Value.Rules.AllowLocalConnectors
-        && granted.Any(tool => tool.Tool.SourceKind is ToolSourceKind.Builtin && LocalTools.IsLocalTool(tool.Tool.Name))
+        && granted.Any(tool => tool.Tool.SourceKind is ToolSourceKind.Builtin
+            && (LocalTools.IsLocalTool(tool.Tool.Name) || LocalScreenTools.IsScreenTool(tool.Tool.Name)))
             ? await LocalReach.Read(services, run.Id, connectorHub.HasOpenClaim, time.GetUtcNow(), cancellationToken)
             : null;
+
+    /// <summary>
+    /// The system of each computer whose screen the run's tree may use: none unless the server allows the screen, the
+    /// root run was started by its person's own message, and one of that person's computers is connected and
+    /// reported a screen. Another member's computer is never read: the reach is read as the run's person.
+    /// </summary>
+    private IReadOnlyList<string> LocalScreenPlatformsOf(LocalReach? reach) =>
+        reach is not null && deployment.Value.Rules.AllowLocalScreen
+            ? [.. LocalScreens.Offered(reach).Select(computer => computer.Connector.Screen!.Platform)]
+            : [];
 
     private static async Task<string?> ReadLatestPersonMessage(
         IServiceProvider services,
@@ -726,7 +738,7 @@ public sealed partial class RunExecutor(
     /// <summary>
     /// A granted tool as this run uses it. A built-in tool needs its code on this server; a sandbox tool also needs a
     /// bot with a sandbox, and a computer tool a sandbox with a screen and a model that sees images or a model set to
-    /// read the screen for the bot, a crew tool a server that lets bots build bots, a web tool a server that offers the
+    /// read the screen for the bot, a screen tool of a person's own computer every rule of <see cref="LocalScreens"/>, a crew tool a server that lets bots build bots, a web tool a server that offers the
     /// web tools, and a memory tool a bot with memory on in a conversation private to the run's person. A server's tool needs tool connections allowed on this server and its own connection switched on, and is named for the model
     /// with the connection's own prefix, so no server can take another's names or a built-in's.
     /// </summary>
@@ -779,6 +791,16 @@ public sealed partial class RunExecutor(
 
             // The agent tool also needs one of those computers to report an agent program its person named there.
             if (granted.Tool.Name == LocalTools.AgentName && !loaded.LocalAgentUsable)
+            {
+                return null;
+            }
+
+            // A screen tool needs every rule at once: a server that allows the screen, a root run its person started
+            // with their own message (a routine or an initiative never, because nobody may be at the computer), a
+            // computer of that person that is connected and reported a screen, and something that can read a picture.
+            if (LocalScreenTools.IsScreenTool(granted.Tool.Name)
+                && !(loaded.LocalScreenPlatforms.Count > 0
+                    && (modelSeesImages || bot?.SandboxSettings.ScreenReader is not null)))
             {
                 return null;
             }
@@ -1322,6 +1344,7 @@ public sealed partial class RunExecutor(
         {
             DelegateTool.MessageBotName => DelegateTool.DescribeMessages(loaded.Recipients),
             DelegateTool.Name => DelegateTool.DescribeFor(loaded.Children),
+            { } name when LocalScreenTools.IsScreenTool(name) => LocalScreenTools.DescribeFor(tool.Builtin!.Description, loaded.LocalScreenPlatforms),
             _ => tool.Builtin?.Description ?? tool.Tool.Description,
         },
         IsDelegation = tool.IsDelegation,
@@ -2044,7 +2067,8 @@ public sealed partial class RunExecutor(
         ApprovalLevel ApprovalLevel,
         bool SandboxHasScreen,
         bool LocalUsable,
-        bool LocalAgentUsable);
+        bool LocalAgentUsable,
+        IReadOnlyList<string> LocalScreenPlatforms);
 
     /// <summary>
     /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the

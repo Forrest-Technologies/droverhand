@@ -49,7 +49,7 @@ public static class ComputerTools
     /// <summary>Registers the seven tools. Needs the <see cref="SandboxBroker"/>.</summary>
     public static IServiceCollection AddComputerTools(this IServiceCollection services)
     {
-        services.AddSingleton<ScreenDescriber>();
+        services.TryAddSingleton<ScreenDescriber>();
         services.AddSingleton(provider => Screenshot(provider.GetRequiredService<SandboxBroker>(), provider.GetRequiredService<ScreenDescriber>()));
         services.AddSingleton(provider => Click(provider.GetRequiredService<SandboxBroker>()));
         services.AddSingleton(provider => Type(provider.GetRequiredService<SandboxBroker>()));
@@ -361,10 +361,10 @@ public static class ComputerTools
             }
             """);
 
-    private static BuiltinToolException Missing(string name) => new($"The argument {name} is required.");
+    internal static BuiltinToolException Missing(string name) => new($"The argument {name} is required.");
 
     /// <summary>A whole number, or null when the argument is left out. Any other value is refused.</summary>
-    private static int? Integer(JsonElement arguments, string name)
+    internal static int? Integer(JsonElement arguments, string name)
     {
         if (arguments.ValueKind is not JsonValueKind.Object || !arguments.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null)
         {
@@ -377,7 +377,7 @@ public static class ComputerTools
     }
 
     /// <summary>One of an enumeration's names in lower case, or null when the argument is left out.</summary>
-    private static T? Word<T>(JsonElement arguments, string name)
+    internal static T? Word<T>(JsonElement arguments, string name)
         where T : struct, Enum
     {
         if (arguments.ValueKind is not JsonValueKind.Object || !arguments.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null)
@@ -391,7 +391,7 @@ public static class ComputerTools
                 : throw new BuiltinToolException($"The argument {name} is one of: {string.Join(", ", Enum.GetNames<T>().Select(known => known.ToLowerInvariant()))}.");
     }
 
-    private static bool Flag(JsonElement arguments, string name) =>
+    internal static bool Flag(JsonElement arguments, string name) =>
         arguments.ValueKind is JsonValueKind.Object && arguments.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True;
 
     #endregion

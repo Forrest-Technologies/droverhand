@@ -668,6 +668,7 @@ public sealed class CrewService(
         || ComputerTools.IsComputerTool(tool.Name)
         || SandboxTools.IsSandboxTool(tool.Name)
         || LocalTools.IsLocalTool(tool.Name)
+        || LocalScreenTools.IsScreenTool(tool.Name)
         || (tool.ToolConnectionId is not null && tool.SensitivityOn(connection) is not ToolSensitivity.Read);
 
     private async Task<LoadedToolCatalog> LoadToolCatalog(bool ensureBuiltins, CancellationToken cancellationToken)

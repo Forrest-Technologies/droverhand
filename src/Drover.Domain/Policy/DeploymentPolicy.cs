@@ -939,7 +939,7 @@ public sealed record DeploymentPolicy
         PolicyRule.Permission(
             nameof(AllowLocalScreen),
             policy => policy.AllowLocalScreen,
-            Enforcement.Later("The screen tools on a person's own computer (22-your-own-computer.md)"),
+            Enforcement.Now("RunExecutor, which offers no screen tool of a person's own computer; LocalScreens, on every call of one, before any screen job is queued"),
             allowedWhenHosted: true),
         PolicyRule.Permission(
             nameof(AllowBotsBuildingBots),
