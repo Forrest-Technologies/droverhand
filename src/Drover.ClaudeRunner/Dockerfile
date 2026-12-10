@@ -3,7 +3,7 @@
 # It references no other DroverHand project. CapRover builds it through captain-definition-claude-runner.
 # Base images are pinned by digest; dependabot proposes new digests.
 
-FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:2794448a07118a6eaf00f29ab5d2bf44928517ce5ff86505a63a69230374f599 AS runner-build
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS runner-build
 WORKDIR /src
 ENV DOTNET_NOLOGO=1 \
     DOTNET_CLI_TELEMETRY_OPTOUT=1
@@ -15,7 +15,7 @@ RUN dotnet publish src/Drover.ClaudeRunner/Drover.ClaudeRunner.csproj -c Release
 # The provider's command line tool is not in this image. The runner installs it with the provider's own installer into
 # the drover-claude-cli volume at the first Claude sign-in, so the image holds only the runner and a server where
 # nobody signs in with a Claude plan never fetches the tool (docs/self-hosting.md).
-FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ca396ece3f2a2e62c7a03f1d7d710b8bc7e8c9dea5597d091178d9f5bfca13f0 AS claude-runner
+FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ec42ae2b180bd5ac1bb71d9aa746edacde13428a75ebc4d859917742a63edc30 AS claude-runner
 WORKDIR /app
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # curl fetches the installer; ca-certificates lets it and the tool check the provider's certificates.
