@@ -26,6 +26,9 @@ internal sealed class SampleServer : HttpMessageHandler
 
     public static string Space => $"/api/spaces/{SpaceId}";
 
+    /// <summary>Raised with the address and the body of each request that carries one, so a sample can show what it sent.</summary>
+    public event Action<string, string>? Received;
+
     #endregion
 
     #region Public Methods
@@ -40,9 +43,11 @@ internal sealed class SampleServer : HttpMessageHandler
         return this;
     }
 
-    public SampleServer AnswerBytes(string path, byte[] body, string contentType)
+    public SampleServer AnswerBytes(string path, byte[] body, string contentType) => AnswerBytes("GET", path, body, contentType);
+
+    public SampleServer AnswerBytes(string method, string path, byte[] body, string contentType)
     {
-        answers[$"GET {path}"] = () => new ByteArrayContent(body) { Headers = { ContentType = new(contentType) } };
+        answers[$"{method} {path}"] = () => new ByteArrayContent(body) { Headers = { ContentType = new(contentType) } };
         return this;
     }
 
@@ -103,6 +108,11 @@ internal sealed class SampleServer : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var asked = $"{request.Method.Method} {request.RequestUri!.AbsolutePath}";
+        if (Received is not null && request.Content is { } sent)
+        {
+            Received(asked, await sent.ReadAsStringAsync(cancellationToken));
+        }
+
         if (refusals.TryGetValue(asked, out var refusal))
         {
             return new(refusal);

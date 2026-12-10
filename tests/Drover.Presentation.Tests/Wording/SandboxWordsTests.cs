@@ -122,5 +122,13 @@ public sealed class SandboxWordsTests
             .Should().Equal(2, 4, 8, 16, 30, 30);
     }
 
+    [Fact]
+    public void While_a_person_drives_the_screen_it_waits_one_second_and_the_usual_time_after_a_failure()
+    {
+        SandboxWords.NextPictureAfter(0, driving: true).TotalSeconds.Should().Be(1);
+        SandboxWords.NextPictureAfter(1, driving: true).TotalSeconds.Should().Be(4);
+        SandboxWords.NextPictureAfter(0, driving: false).TotalSeconds.Should().Be(2);
+    }
+
     #endregion
 }

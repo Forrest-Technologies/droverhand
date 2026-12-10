@@ -10,6 +10,8 @@ public static class SandboxWords
 
     private static readonly TimeSpan refresh = TimeSpan.FromSeconds(2);
 
+    private static readonly TimeSpan refreshWhileDriving = TimeSpan.FromSeconds(1);
+
     private static readonly TimeSpan longestWait = TimeSpan.FromSeconds(30);
 
     #endregion
@@ -119,6 +121,13 @@ public static class SandboxWords
         var wait = refresh * Math.Pow(2, Math.Clamp(failuresInARow, 0, 8));
         return wait < longestWait ? wait : longestWait;
     }
+
+    /// <summary>
+    /// The same wait while a person drives the screen: one second when nothing failed, so what the sandbox does on
+    /// its own after an input (a page loading, a window opening) shows sooner. After a failure it is the usual wait.
+    /// </summary>
+    public static TimeSpan NextPictureAfter(int failuresInARow, bool driving) =>
+        driving && failuresInARow <= 0 ? refreshWhileDriving : NextPictureAfter(failuresInARow);
 
     #endregion
 }

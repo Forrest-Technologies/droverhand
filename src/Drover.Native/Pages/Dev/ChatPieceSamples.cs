@@ -70,6 +70,7 @@ public static class ChatPieceSamples
         new("Conversation search", "The box above the crew, empty, with sample results, with older messages not yet searched, searching, finding nothing, and failing. A result opens its conversation at the message.", () => PanelSamples.Searches()),
         new("Summary panel", "The summary the server keeps of a conversation, and what it says when there is none.", () => PanelSamples.Summaries()),
         new("Screen panel", "The panel around a bot's screen: every state with no screen to show, and the sandbox's state above one that is. Here a labeled box stands where the screen is drawn.", () => PanelSamples.Screens()),
+        new("Sandbox screen", "A bot's sandbox screen, driven and then only looked at. The picture is a sample surface.", () => PanelSamples.SandboxScreens()),
         new("Activity panel", "A run as a timeline, read from its stream. This sample run waits for a person, so nothing in it moves.", () => PanelSamples.Activities()),
     ];
 

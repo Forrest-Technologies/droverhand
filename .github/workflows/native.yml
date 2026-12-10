@@ -173,18 +173,6 @@ jobs:
           global-json-file: global.json
       - name: Require Xcode 27.2
         run: xcodebuild -version | grep -F 'Xcode 27.2'
-      - name: Boot the simulator before the builds
-        # A simulator's first boot leaves the machine busy for minutes after simctl reports it booted. Started
-        # here, that work is over by the time the builds end, so the screen checks do not share the machine
-        # with it (#1606).
-        run: |
-          device="$(xcrun simctl list devices available --json \
-            | jq -r '[.devices["com.apple.CoreSimulator.SimRuntime.iOS-27-2"][]?
-              | select(.name | startswith("iPhone"))][0].udid // empty')"
-          test -n "$device"
-          xcrun simctl boot "$device" || true
-          xcrun simctl bootstatus "$device" -b
-          echo "IOS_DEVICE=$device" >> "$GITHUB_ENV"
       - name: Install the iOS workload
         run: dotnet workload install ios --version 11.0.100
       - name: Build iOS, warnings are errors
@@ -237,8 +225,11 @@ jobs:
           echo "DROVER_TEST_POSTGRES=Host=127.0.0.1;Port=5432;Username=postgres;Password=$password" >> "$GITHUB_ENV"
       - name: Open the app and pass the shared screen checks after a restart
         run: |
-          device="$IOS_DEVICE"
+          device="$(xcrun simctl list devices available --json \
+            | jq -r '[.devices["com.apple.CoreSimulator.SimRuntime.iOS-27-2"][]?
+              | select(.name | startswith("iPhone"))][0].udid // empty')"
           test -n "$device"
+          xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
           trap 'xcrun simctl shutdown "$device" || true' EXIT
           # What the machine is busy with as the checks start and, if they fail, as they end: a check that
@@ -246,8 +237,21 @@ jobs:
           busy() {
             echo "The machine $1 the screen checks:"
             uptime
-            top -l 1 -n 8 -o cpu -stats pid,command,cpu,mem | tail -n 9
+            top -l 2 -n 8 -o cpu -stats pid,command,cpu,mem | tail -n 9
           }
+          # A simulator's first boot leaves the machine busy for minutes after simctl reports it booted, and
+          # checks started then time out at a different step each run (#1606). Booting before the builds
+          # doubled the build time instead. So wait here, for ten minutes at most, until the load over the
+          # last minute is under one per core, then start whatever the load is.
+          cores="$(sysctl -n hw.ncpu)"
+          for ((waited = 0; waited < 600; waited += 15)); do
+            load="$(sysctl -n vm.loadavg | awk '{print $2}')"
+            if awk -v load="$load" -v cores="$cores" 'BEGIN { exit !(load < cores) }'; then
+              break
+            fi
+            sleep 15
+          done
+          echo "Waited $waited s for the machine to settle: load $load on $cores cores"
           busy "before"
           trap 'busy "after a failure in"' ERR
           app="$(find "$RUNNER_TEMP/ui-checks-ios" -type d -name 'Drover.Native.app' -print -quit)"
