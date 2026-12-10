@@ -1,6 +1,6 @@
 # 24. The Android companion: a phone's screen
 
-Status: design. Nothing in this document is built yet. Decision: [ADR 0044](../adr/0044-an-android-companion-offers-the-phones-screen.md). Tracking: issue 1604, under issue 1517.
+Status: design, with the first build beside it. Built: the server takes a screen whose platform is `android`; Android's own refused apps in the connector library, and which of them a person's choice lifts on a phone (`ScreenLimits.PersonMayLift`); the companion's two switches as the `ScreenChoices` a desktop already has; the companion's logic that needs no phone, with its tests; and the companion app itself (`src/Drover.Companion`), which CI builds. Not verified: the app has not been packaged or run on a phone, see "What is not checked yet". Not built: the hand-over of a pairing from the DroverHand app, and signing and publishing the companion's APK. Decision: [ADR 0044](../adr/0044-an-android-companion-offers-the-phones-screen.md). Tracking: issue 1604, under issue 1517.
 
 A person installs a second, small app beside DroverHand on their Android phone, pairs it, turns on its accessibility service, and a bot they talk to can then see the apps on that phone and use them, with the six `local.*` screen tools a desktop already has. It is opt in at every step, and the person stops it from a notification or by touching the screen.
 
@@ -55,7 +55,7 @@ MediaProjection, which issue 1604 names, is not used. It asks its own question e
 
 **Background and foreground.** A desktop acts in a window behind the person's own. A phone has one screen and whatever a bot uses is on it. `PhoneScreen` therefore answers every action as done in the background and never asks for "Let bots take over the screen", which the companion does not have: turning the service on is that choice.
 
-**A point must be the window's.** Before a tap, a long press or a swipe at a point, `PhonePicture.Covering` reads the windows on the screen now: when another window lies over that point (the keyboard, a notification that dropped in, a system dialog), nothing is sent and the bot is told "Something else is over that point now. Look at the window again." So a bot cannot type on the keyboard by tapping its keys, which would pass by the secure-field check, and cannot answer a system question by tapping through the app beneath it.
+**A point must be the window's.** Before a tap, a long press or a swipe at a point, `PhonePicture.NotTheWindows` reads the windows on the screen now: when another window lies over that point (the keyboard, a notification that dropped in, a system dialog), nothing is sent and the bot is told "Something else is over that point now. Look at the window again." So a bot cannot type on the keyboard by tapping its keys, which would pass by the secure-field check, and cannot answer a system question by tapping through the app beneath it.
 
 **Secure fields.** `Field` reads the node now: a password node is `Secure`, an editable one `Open`, anything else `Unknown`, and `ScreenJobs` types only into `Open`. No setting changes this.
 
@@ -75,13 +75,13 @@ The notification's own window belongs to the system's interface, which no bot is
 
 The first action in an app in a conversation asks, as on a desktop. The question is a notification: "Atlas needs your yes to use Mail.", with "Allow once", "Always allow" and "Don't allow". Until it is answered each action in that app gets that sentence and the run does not wait. "Always allow" is kept in a file on the phone, listed in the companion under "Apps bots may always use", each with Remove.
 
-Three switches in the companion, each the person's own choice, kept on the phone only (`PhoneSettings`, a file in the app's storage). Nothing the server sends reads or sets them. The first two are the choices a desktop has under "Advanced" ([22-your-own-computer.md](22-your-own-computer.md), "What the person can turn off", [ADR 0043](../adr/0043-a-person-may-loosen-the-screens-safeguards.md)): `PhoneSettings.Choices` turns them into the `ScreenChoices` the companion hands `ScreenJobs.Choices`, which is the one place a person's choice reaches the checks. The third is the companion's own.
+Three switches in the companion, each the person's own choice, kept on the phone only (`PhoneSettings`, a file in the app's storage). Nothing the server sends reads or sets them. The first two are the choices a desktop has under "Advanced" ([22-your-own-computer.md](22-your-own-computer.md), "What the person can turn off", [ADR 0043](../adr/0043-a-person-may-loosen-the-screens-safeguards.md)): `PhoneSwitches.Choices` turns them into the `ScreenChoices` the companion hands `ScreenJobs.Choices`, which is the one place a person's choice reaches the checks. The third is the companion's own.
 
 | Switch | Default | What it changes |
 | --- | --- | --- |
 | "Always allow every app" | Off | On: no app asks; an app the person answered "Don't allow" for in a conversation stays refused there. `ScreenChoices.AskForEachApp` false |
 | "Let bots into password and money apps" | Off | On: an app that keeps passwords or money is treated like any other. It still asks for its yes unless the switch above is on. `ScreenChoices.RefuseApps` false, which on Android lifts those apps only (`ScreenLimits.PersonMayLift`) |
-| "Pause when I touch the screen" | On | Off: a touch no longer pauses. Stop in the notification always does. Not a `ScreenChoices` flag: `TouchWatch` reads it |
+| "Pause when I touch the screen" | On | Off: a touch no longer pauses. Stop in the notification always does. Not a `ScreenChoices` flag: the companion reads it when a touch begins |
 
 The companion has no switch for the refused key combinations or the refused text, so `ScreenChoices.RefuseKeys` and `RefuseText` stay true on a phone.
 
@@ -97,7 +97,7 @@ Nothing is asked at install. The companion's one screen is a short list, and eac
 
 1. **Pair this phone.** See "Pairing".
 2. **Allow notifications.** Stop and the questions live there, so no screen is offered without them. On Android 13 and later this is the system's own question.
-3. **Let Android offer the switch.** For an app installed from a file, Android 13 and later hide the accessibility switch until the person allows it: "Open App info, press the three dots at the top right, and choose Allow restricted settings." with "Open App info". The companion cannot see whether this was done, so the line stays until step 4 is.
+3. **Let Android offer the switch.** For an app installed from a file, Android 13 and later hide the accessibility switch until the person allows it: "Open App info, press the three dots at the top right, and choose Allow restricted settings." with "Open App info". Android shows that choice only after the person has tried the switch once and been refused, and the line says so. The companion cannot see whether this was done, so the line stays until step 4 is.
 4. **Turn on the accessibility service.** "Open Accessibility, choose DroverHand Companion, and turn it on." with "Open Accessibility".
 
 Said plainly where they apply: "Android does not allow this while you are on a call. End the call, then try again." (Android 15 and later), and "If this phone has Advanced Protection on, Android does not let an app installed from a file use accessibility. The companion cannot work on this phone while it is on."
@@ -113,17 +113,19 @@ When all four are done the service starts the connector and reports the screen. 
 | File | Holds |
 | --- | --- |
 | `Phone/*.cs` | Everything that needs no phone: `PhoneTree`, `PhoneKeys`, `PhonePicture`, `TouchWatch`, `PhoneSettings`, `PairingText`, `PhoneGuide`. Compiled into `Drover.Connector.Tests` as well, where its tests are |
-| `ScreenService.cs` | The accessibility service: runs the `ConnectorLoop` while it is on, keeps the notification, watches for a touch |
+| `ScreenService.cs` | The accessibility service: what Android gives the companion while it is on, and the one-pixel window that is told a touch began |
+| `Companion.cs` | One for the process: pairing, the switches, the `ConnectorLoop` while the service is on, Pause and Resume |
 | `PhoneScreen.cs` | `IScreen` over the service |
 | `MainActivity.cs` | The one screen: the list above, the three switches, the apps always allowed, Pause and Resume, "Remove this phone" |
-| `ScreenNotices.cs`, `NoticeReceiver.cs` | The ongoing notification, the question for an app, and their buttons |
-| `KeystoreTokenStore.cs` | `IConnectorTokenStore` |
+| `ScreenNotices.cs` | The ongoing notification, the question for an app, and `NoticeReceiver`, which takes their buttons and is not exported |
+| `KeystoreTokenStore.cs` | `IConnectorTokenStore`: the refresh token in a file encrypted with a key the Android Keystore holds |
+| `Packages.cs`, `AndroidLog.cs` | An app's name as the phone shows it; the log |
 
-It asks for three permissions: the network, notifications, and to be bound as an accessibility service. It declares that it looks up the names of apps that can be started, to show "Mail" for a package name.
+It asks for the network, for notifications, and to read whether Advanced Protection is on (so it can say why the service cannot be turned on), and its service may be bound only by the system as an accessibility service. It declares that it looks up the names of apps that can be started, to show "Mail" for a package name.
 
 ## Signing and release
 
-- The companion is built by the job that builds the DroverHand APK (`android-build.yml`), from the same commit and with the same version, and uploaded as its own artifact. That is the whole of the CI change, and it is in this layer.
+- The companion is built by the job that builds the DroverHand APK (`android-build.yml`), from the same commit and with the same version, checked for its package name, version and accessibility service, and uploaded as its own artifact, `unsigned-android-companion-apk`. A pull request that changes `src/Drover.Companion` or `src/Drover.Connector` runs that job. That is the whole of the CI change, and it is in this layer. The project is in no solution, because it builds only with the Android workload.
 - **Not built, and the owner's to set up:** the companion is signed with a key of its own, never the DroverHand app's, so neither app can be replaced by the other's signer, and a person who trusts one has not thereby trusted the other. The signing step is the one the DroverHand APK already has (align, sign, verify the certificate against the digest the environment names, write the SHA-256), with its own keystore secret and certificate digest. The signed file `drover-companion-<tag>.apk` and its `.sha256` are attached to the same GitHub release as the app. Release notes say how to check the digest and how to install from a file.
 - It is distributed from GitHub releases only. It is never submitted to an app store: stores limit apps that use accessibility to drive other apps, and the companion must not be mistaken for an accessibility tool, which it does not claim to be (`isAccessibilityTool` is not set).
 - No image, no registry.
@@ -134,12 +136,12 @@ The hand-over from the DroverHand app; signing and publishing; opening an app by
 
 ## What is not checked yet
 
-Nothing here has run on a phone. Issue 1604's acceptance criteria that need one (the guide reaches an enabled service on a sideloaded install; a bot reads and taps; Stop halts within one action; refused apps are never acted on, on Android 13 and 15) are open until a `Live` run by hand is recorded.
+Said plainly. The companion's Android code (`ScreenService`, `PhoneScreen`, `Companion`, `MainActivity`, the notices, the token store) has been compiled against the Android reference assembly with the repository's analyzers and no warnings. It has not been packaged into an APK where it was written, because the Android SDK could not be downloaded there, so the CI steps above have not run either: resources, the manifest, linking and trimming are unproven until that job passes. It has not run on a phone or an emulator, and its screen has not been looked at in dark or light. Nothing here says a bot has read or tapped in an app on Android; the picture, the gestures, the touch window and the notifications are written to Android's documentation and untried. Issue 1604's acceptance criteria that need one (the guide reaches an enabled service on a sideloaded install; a bot reads and taps; Stop halts within one action; refused apps are never acted on, on Android 13 and 15) are open until a `Live` run by hand is recorded.
 
 ## Tests
 
 - `Drover.Server.Tests`: `ConnectorStateTests.A_phone_reports_its_screen_as_android`, and the refused platform still refused.
 - `Drover.Engine.Tests`: `LocalScreenToolsTests.A_phone_is_described_with_its_own_keys`.
 - `Drover.Connector.Tests`, `ScreenJobTests`: `On_a_phone_password_and_money_apps_stay_refused_until_their_person_lets_bots_in`, `On_a_phone_no_choice_lets_a_bot_into_settings_a_shell_or_the_app_itself`, `A_screen_is_reported_with_the_platform_of_its_limits`, beside the tests of the choices themselves that doc 22 lists. `ScreenLimitsTests`: Android's refused apps and the ordinary ones that pass, and `Which_refused_apps_a_person_may_turn_off_depends_on_the_system`.
-- `Drover.Connector.Tests`, `Companion/`: `PhoneTreeTests` (a password's text is never written, ids only on what can be used, the limits), `PhoneKeysTests`, `PhonePictureTests` (scaling, a point mapped back, a point another window covers), `TouchWatchTests`, `PhoneSettingsTests` (safe defaults, a file that cannot be read, the two switches as `ScreenChoices`), `PairingTextTests`, `PhoneGuideTests`.
+- `Drover.Connector.Tests`, `Companion/`: `PhoneTreeTests` (a password's text is never written, ids only on what can be used, the limits), `PhoneKeysTests`, `PhonePictureTests` (scaling, a point mapped back, a point another window covers), `TouchWatchTests`, `PhoneSettingsTests` (safe defaults, a file that cannot be read, the two switches as `ScreenChoices`), `PairingTextTests`, `PhoneGuideTests` (the steps in order, and Android's description of the service equal to the companion's).
 - `Live`, by hand on a phone with Android 13 and with Android 15, recorded in the pull request: the four acceptance criteria above.

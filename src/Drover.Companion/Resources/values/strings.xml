@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The words Android itself shows of the companion. The service's description is PhoneGuide.ServiceDescription; a
+     test holds the two equal. Every other sentence is in Phone/PhoneGuide.cs. -->
+<resources>
+  <string name="app_name">DroverHand Companion</string>
+  <string name="screen_service_summary">Lets the bots you allow use this screen.</string>
+  <string name="screen_service_description">Lets the bots you allow in DroverHand see this screen and use apps for you. Stop them at any time from the notification.</string>
+</resources>

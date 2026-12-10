@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DroverHand's mark on the first surface of the default theme. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <path android:fillColor="#16181C" android:pathData="M0 0H96V96H0Z" />
+    <group android:translateX="16" android:translateY="16">
+        <group android:rotation="-7" android:pivotX="32" android:pivotY="36">
+            <path android:fillColor="#EDEEF0" android:pathData="M12 14L52 14L56.2 27.5L9.6 21.7Z" />
+            <path android:fillColor="#EDEEF0" android:pathData="M7.2 30.4L53.8 36.2L44 55L20 55Z" />
+        </group>
+    </group>
+</vector>

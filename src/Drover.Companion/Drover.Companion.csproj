@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Android companion: a separate app, installed beside DroverHand, that offers a phone's screen to the bots
+       its person allows through an accessibility service (docs/architecture/24-android-companion.md, ADR 0044). It
+       hosts Drover.Connector as the command line program and the desktop app do. It is in no solution, because it
+       builds only with the Android workload; the job that builds the DroverHand APK builds it by its path. The files
+       in Phone/ need no phone and are compiled into tests/Drover.Connector.Tests as well. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Drover.Companion</RootNamespace>
+    <!-- Android 11: the first with a picture and an enter action an accessibility service may ask for. -->
+    <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
+
+    <ApplicationTitle>DroverHand Companion</ApplicationTitle>
+    <ApplicationId>com.forresttechnologies.drover.companion</ApplicationId>
+    <ApplicationDisplayVersion Condition="'$(ApplicationDisplayVersion)' == ''">0.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion Condition="'$(ApplicationVersion)' == ''">1</ApplicationVersion>
+
+    <!-- The connector's contracts are read and written as JSON by reflection, as in the DroverHand app, so a
+         published app keeps those assemblies whole. -->
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <TrimmerRootAssembly Include="Drover.Contracts" />
+    <TrimmerRootAssembly Include="Drover.Connector" />
+    <TrimmerRootAssembly Include="Drover.Companion" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Drover.Connector\Drover.Connector.csproj" />
+  </ItemGroup>
+
+</Project>

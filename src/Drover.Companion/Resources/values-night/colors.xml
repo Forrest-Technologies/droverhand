@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Front Office, dark (DESIGN.md, "Palette"). -->
+<resources>
+  <color name="dv_bg_0">#16181C</color>
+  <color name="dv_bg_2">#24282E</color>
+  <color name="dv_text">#EDEEF0</color>
+  <color name="dv_text_2">#B6BAC2</color>
+  <color name="dv_ember">#F08D5F</color>
+  <color name="dv_on_ember">#16181C</color>
+  <color name="dv_danger">#F47B76</color>
+  <color name="dv_ok">#6AD18A</color>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The companion talks to one HTTPS server and nothing else: clear text traffic is off and no backup takes its data.
+     Stop, and the question a bot asks before it uses an app, are notifications. The accessibility service is declared
+     by ScreenService and is off until its person turns it on in Android's settings. The app reads whether Advanced
+     Protection is on, to say plainly why Android will not let it work there. It looks up the names of apps that can
+     be started, to show "Mail" for a package name; it asks for no list of every installed app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.QUERY_ADVANCED_PROTECTION_MODE" />
+  <application android:allowBackup="false" android:supportsRtl="true" android:usesCleartextTraffic="false"
+               android:label="@string/app_name" android:icon="@drawable/companion_icon"
+               android:theme="@style/CompanionTheme" />
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
+  </queries>
+</manifest>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The companion's one screen in Front Office's colors (DESIGN.md, "Palette"), restated here because a plain
+     Android app cannot read Tokens.xaml: the app background, text, the edge of a field, and the person's own accent
+     for the one primary button. values-night holds the dark ones, which Android picks by the system's setting. -->
+<resources>
+  <color name="dv_bg_0">#F6F6F7</color>
+  <color name="dv_bg_2">#EEEEF0</color>
+  <color name="dv_text">#131518</color>
+  <color name="dv_text_2">#454A53</color>
+  <color name="dv_ember">#A24A1C</color>
+  <color name="dv_on_ember">#FFFFFF</color>
+  <color name="dv_danger">#A83636</color>
+  <color name="dv_ok">#007338</color>
+
+  <style name="CompanionTheme" parent="@android:style/Theme.DeviceDefault.DayNight">
+    <item name="android:windowActionBar">false</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowBackground">@color/dv_bg_0</item>
+    <item name="android:colorBackground">@color/dv_bg_0</item>
+    <item name="android:textColorPrimary">@color/dv_text</item>
+    <item name="android:textColorSecondary">@color/dv_text_2</item>
+    <item name="android:colorAccent">@color/dv_ember</item>
+    <item name="android:statusBarColor">@color/dv_bg_0</item>
+    <item name="android:navigationBarColor">@color/dv_bg_0</item>
+  </style>
+</resources>
