@@ -38,6 +38,8 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
 
     private string? problem;
 
+    private bool starting;
+
     #endregion
 
     #region Constants
@@ -96,7 +98,8 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
                     status?.App,
                     [.. asking.Select(waiting => new ScreenAppRequest(waiting.Id, waiting.Question.Bot, waiting.Question.App))],
                     source.EscStops,
-                    problem);
+                    problem,
+                    starting);
             }
         }
     }
@@ -169,7 +172,8 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
             }
 
             readiness = ready;
-            allowed = allowed && ready is not (ScreenReadiness.NotInThisBuild or ScreenReadiness.UnsignedBuild or ScreenReadiness.DesktopNotSupported);
+            allowed = allowed && ready is not (ScreenReadiness.NotInThisBuild or ScreenReadiness.UnsignedBuild
+                or ScreenReadiness.DesktopNotSupported or ScreenReadiness.NoDesktopSession or ScreenReadiness.ProtectedFolder);
             problem = null;
             changed = kept = kept with { Allowed = allowed };
         }
@@ -297,6 +301,14 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
     {
         IScreen started;
 
+        // The first start fetches the driver, which takes a while: the card says so meanwhile.
+        lock (gate)
+        {
+            starting = true;
+        }
+
+        Changed?.Invoke();
+
         try
         {
             started = await source.Start(Pause, CancellationToken.None);
@@ -308,10 +320,18 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
 
             lock (gate)
             {
-                problem = StartFailedSentence;
+                // A start refused for a reason the person can act on carries this app's own sentence for it.
+                problem = exception is ScreenStartException refused ? refused.Message : StartFailedSentence;
             }
 
             return;
+        }
+        finally
+        {
+            lock (gate)
+            {
+                starting = false;
+            }
         }
 
         var made = new ScreenJobs(started, logger, always: always, ask: Ask);
@@ -339,6 +359,9 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
             (ended, screen) = (screen, null);
         }
 
+        // No bot holds a screen that is off, so the stop key goes back to whatever app the person is in.
+        source.Hold(false);
+
         // The connectors stop using the screen, and tell the server it is gone, before it is let go.
         await Reconnected();
 
@@ -363,7 +386,12 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
 
     private Task Keep(Kept changed) => storage.SetAsync(SettingsKey, JsonSerializer.Serialize(changed, json));
 
-    private void Tell() => Changed?.Invoke();
+    /// <summary>The screen jobs changed: the stop key is held only while a bot holds the screen and is not paused.</summary>
+    private void Tell()
+    {
+        source.Hold(Jobs?.Status is { Active: true, Paused: false });
+        Changed?.Invoke();
+    }
 
     #endregion
 

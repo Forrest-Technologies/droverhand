@@ -38,6 +38,12 @@ public enum ScreenReadiness
 
     /// <summary>A Wayland desktop that does not let one app use another's windows.</summary>
     DesktopNotSupported,
+
+    /// <summary>The app runs where Windows shows no desktop to a person, as a service does.</summary>
+    NoDesktopSession,
+
+    /// <summary>The screen driver is kept in a folder Windows starts programs from for its own packages only.</summary>
+    ProtectedFolder,
 }
 
 
@@ -62,7 +68,8 @@ public enum ScreenAppChoice
 /// This computer's screen as the app shows it. The two switches, the apps and Pause belong to the computer, across
 /// every space it is paired in, and are kept on it only. <see cref="Bot"/> and <see cref="App"/> are text the
 /// connector already made safe to show. <see cref="EscStops"/> is true only when the head registered Esc as a stop
-/// key, so the app never promises a key that does nothing.
+/// key, so the app never promises a key that does nothing. <see cref="Starting"/> is true while the screen is being
+/// made ready, which the first time fetches its driver.
 /// </summary>
 public sealed record ThisScreenState(
     ScreenReadiness Readiness,
@@ -75,7 +82,8 @@ public sealed record ThisScreenState(
     string? App = null,
     IReadOnlyList<ScreenAppRequest>? Asking = null,
     bool EscStops = false,
-    string? Problem = null)
+    string? Problem = null,
+    bool Starting = false)
 {
     public static readonly ThisScreenState None = new(ScreenReadiness.NotInThisBuild, false, false, []);
 }

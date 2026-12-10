@@ -19,7 +19,14 @@ internal interface IScreenSource
     /// <summary>
     /// Starts the screen, after <see cref="Check"/> answered <see cref="ScreenReadiness.Ready"/> and the person turned
     /// "Let bots use this screen" on. <paramref name="stop"/> is called when the person presses the stop key. What it
-    /// returns is disposed when the person turns the switch off or the app closes.
+    /// returns is disposed when the person turns the switch off or the app closes. A start that fails for a reason
+    /// the person can act on throws <see cref="ScreenStartException"/>, whose sentence the card shows.
     /// </summary>
     Task<IScreen> Start(Action stop, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A bot took the screen, or it let go or was paused. The stop key is registered with the system only while a bot
+    /// holds the screen, so at every other time the key is every app's own.
+    /// </summary>
+    void Hold(bool held);
 }

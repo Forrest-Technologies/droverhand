@@ -788,6 +788,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         {
             (ScreenReadiness.UnsignedBuild, ComputersViewModel.UnsignedBuildSentence, false),
             (ScreenReadiness.DesktopNotSupported, ComputersViewModel.DesktopNotSupportedSentence, false),
+            (ScreenReadiness.NoDesktopSession, ComputersViewModel.NoDesktopSessionSentence, false),
+            (ScreenReadiness.ProtectedFolder, ComputersViewModel.ProtectedFolderSentence, false),
             (ScreenReadiness.MissingPermission, ComputersViewModel.MissingPermissionSentence, true),
             (ScreenReadiness.RestartNeeded, ComputersViewModel.RestartNeededSentence, true),
         })

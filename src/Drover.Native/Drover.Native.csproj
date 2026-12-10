@@ -314,6 +314,16 @@
     <Using Include="Drover.Connector" />
   </ItemGroup>
 
+  <!-- The pinned screen driver: its version, where it is fetched from and its hashes are one file, read at start
+       (docs/architecture/22-your-own-computer.md, "The driver"). The app starts it through the connector's
+       LocalProcess, the one place a program is started on a person's computer. -->
+  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'desktop'">
+    <EmbeddedResource Include="Platforms/Desktop/Screen/driver.json" LogicalName="Drover.Native.ScreenDriver.json" />
+    <Using Include="System.IO.Compression" />
+    <Using Include="System.Text.Json.Nodes" />
+    <Using Include="System.Text.Json.Serialization" />
+  </ItemGroup>
+
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'desktop'">
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="NetSparkleUpdater.SparkleUpdater" />

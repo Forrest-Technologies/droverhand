@@ -35,6 +35,19 @@ public static class LocalProcess
     public static string Platform =>
         OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
 
+    /// <summary>
+    /// The session of the system this program runs in. On Windows, session 0 is where services run and has no desktop
+    /// a person sees.
+    /// </summary>
+    public static int Session
+    {
+        get
+        {
+            using var self = Process.GetCurrentProcess();
+            return self.SessionId;
+        }
+    }
+
     #endregion
 
     #region Public Methods
@@ -178,6 +191,84 @@ public static class LocalProcess
                 process.Kill(entireProcessTree: true);
                 process.Dispose();
             });
+    }
+
+    /// <summary>
+    /// Starts a helper program the desktop app runs for the person, such as the screen driver, with its pipes. It is
+    /// started without a shell and with exactly <paramref name="environment"/>: nothing of this program's own
+    /// environment reaches it unless the caller put it there. Its stderr is read and dropped. Kill stops its whole
+    /// tree and releases the process.
+    /// </summary>
+    public static AgentChannel StartHelper(string program, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string> environment)
+    {
+        var start = new ProcessStartInfo(program)
+        {
+            WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(program)),
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        start.Environment.Clear();
+
+        foreach (var (name, value) in environment)
+        {
+            start.Environment[name] = value;
+        }
+
+        Process process;
+
+        try
+        {
+            process = Process.Start(start) ?? throw new ConnectorRefusedException("The helper program could not be started on this computer.");
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            throw new ConnectorRefusedException($"The helper program could not be started on this computer: {exception.Message}");
+        }
+
+        _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        var killed = 0;
+        return new AgentChannel(
+            process.StandardInput.BaseStream,
+            process.StandardOutput.BaseStream,
+            () =>
+            {
+                if (Interlocked.Exchange(ref killed, 1) != 0)
+                {
+                    return;
+                }
+
+                process.Kill(entireProcessTree: true);
+                process.Dispose();
+            });
+    }
+
+    /// <summary>
+    /// What the system calls the program a process runs: the name of its program file, with no folder. Null when the
+    /// process ended or the system will not say.
+    /// </summary>
+    public static string? ProgramOf(int processId, ILogger logger)
+    {
+        try
+        {
+            using var owner = Process.GetProcessById(processId);
+            return owner.ProcessName;
+        }
+        catch (Exception gone) when (gone is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            logger.LogDebug("The program of process {Process} could not be read: {Failure}", processId, gone.GetType().Name);
+            return null;
+        }
     }
 
     #endregion

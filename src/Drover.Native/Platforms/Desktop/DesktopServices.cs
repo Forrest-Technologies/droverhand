@@ -6,13 +6,14 @@ namespace Drover.Native.Platform;
 /// browser comes back to after a tool server's sign-in page. The listener starts the first time a sign-in asks for it.
 /// A model provider's sign-in has its own listener, which listens only while one is waiting. The connector that lets the
 /// person's bots work in a folder here runs inside the app (<see cref="DesktopConnector"/>), and with it this
-/// computer's screen (<see cref="DesktopScreen"/>), which this build has no driver for yet (<see cref="NoScreenSource"/>).
+/// computer's screen (<see cref="DesktopScreen"/>), through the pinned driver (<see cref="DriverScreenSource"/>).
 /// </summary>
 internal static class DesktopServices
 {
     public static IServiceCollection AddDevice(this IServiceCollection services)
     {
         services.AddHttpClient("desktop-updates");
+        services.AddHttpClient(DriverStore.HttpClient);
         return services
             .AddSingleton<IFileDelivery, DesktopFileDelivery>()
             .AddSingleton<DesktopAudio>()
@@ -32,7 +33,7 @@ internal static class DesktopServices
             .AddSingleton(provider => new AppSignInReturn(provider.GetRequiredService<DesktopSignInReturn>().Address))
             .AddSingleton<IModelSignInListener, DesktopModelSignInListener>()
             .AddSingleton<IDesktopUpdates, DesktopUpdates>()
-            .AddSingleton<IScreenSource, NoScreenSource>()
+            .AddSingleton<IScreenSource>(ScreenSource)
             .AddSingleton(provider => new DesktopScreen(
                 provider.GetRequiredService<IScreenSource>(),
                 provider.GetRequiredService<ISecureStorage>(),
@@ -47,6 +48,24 @@ internal static class DesktopServices
                 provider.GetRequiredService<ILogger<DesktopConnector>>(),
                 typeof(App).Assembly.GetName().Version?.ToString(3),
                 provider.GetRequiredService<DesktopScreen>()));
+    }
+
+    /// <summary>
+    /// The screen through the pinned driver. The driver is fetched by a client of its own, which sends no cookie and
+    /// no credential of this app, to the one address the pin names.
+    /// </summary>
+    private static DriverScreenSource ScreenSource(IServiceProvider provider)
+    {
+        var logger = provider.GetRequiredService<ILogger<DriverScreenSource>>();
+        var pin = DriverPin.Read();
+        var clients = provider.GetRequiredService<IHttpClientFactory>();
+        return new DriverScreenSource(
+            pin,
+            new DriverStore(pin, DriverPin.ThisSystem, DriverStore.DefaultFolder, () => clients.CreateClient(DriverStore.HttpClient), logger),
+            new ScreenSystem(pid => LocalProcess.ProgramOf(pid, logger), ScreenPlatform.IsLocked, ScreenPlatform.IsElevated, ScreenPictures.AsPng),
+            OperatingSystem.IsWindows() ? new WindowsStopKey(logger) : null,
+            typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
+            logger);
     }
 
     private static async Task<string?> PickFolder()

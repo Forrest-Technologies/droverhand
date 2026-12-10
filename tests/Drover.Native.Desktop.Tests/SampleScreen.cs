@@ -18,6 +18,12 @@ internal sealed class SampleScreenSource : IScreenSource
     /// <summary>What the source was given to call when the person presses the stop key.</summary>
     public Action? Stop { get; private set; }
 
+    /// <summary>Makes the next start refuse in these words, as a driver that is not the pinned file does.</summary>
+    public string? Refuses { get; set; }
+
+    /// <summary>Each time the source was told to hold the stop key or to let it go, in order.</summary>
+    public List<bool> Held { get; } = [];
+
     #endregion
 
     #region Interface Implementations
@@ -33,10 +39,17 @@ internal sealed class SampleScreenSource : IScreenSource
             throw new InvalidOperationException("A sample driver that did not answer.");
         }
 
+        if (Refuses is not null)
+        {
+            throw new ScreenStartException(Refuses);
+        }
+
         Stop = stop;
         Started.Add(new SampleScreen());
         return Task.FromResult<IScreen>(Started[^1]);
     }
+
+    public void Hold(bool held) => Held.Add(held);
 
     #endregion
 }

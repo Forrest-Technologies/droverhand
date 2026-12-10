@@ -214,7 +214,8 @@ public sealed class DesktopConnectorTests : IDisposable
     [Fact]
     public async Task A_build_with_no_screen_shows_none_and_its_switch_cannot_be_turned_on()
     {
-        var connector = await Paired(new NoScreenSource());
+        source.Readiness = ScreenReadiness.NotInThisBuild;
+        var connector = await Paired(source);
         var states = server.States.Count;
 
         await connector.SetAllowScreen(true);
@@ -228,6 +229,8 @@ public sealed class DesktopConnectorTests : IDisposable
     [Theory]
     [InlineData(ScreenReadiness.UnsignedBuild)]
     [InlineData(ScreenReadiness.DesktopNotSupported)]
+    [InlineData(ScreenReadiness.NoDesktopSession)]
+    [InlineData(ScreenReadiness.ProtectedFolder)]
     public async Task Where_the_screen_can_never_be_offered_the_switch_stays_off(ScreenReadiness readiness)
     {
         source.Readiness = readiness;
@@ -279,6 +282,40 @@ public sealed class DesktopConnectorTests : IDisposable
 
         connector.Screen.Problem.Should().BeNull();
         server.States.Last().Screen.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task A_driver_that_is_not_the_pinned_file_says_so_in_its_own_sentence()
+    {
+        source.Refuses = DriverStore.WrongFileSentence;
+        var connector = await Paired(source);
+
+        await connector.SetAllowScreen(true);
+
+        connector.Screen.Should().Match<ThisScreenState>(state => state.Problem == DriverStore.WrongFileSentence && !state.Starting);
+        source.Started.Should().BeEmpty();
+        server.States.Should().OnlyContain(state => state.Screen == null);
+    }
+
+    [Fact]
+    public async Task The_stop_key_is_held_only_while_a_bot_holds_the_screen_and_it_is_not_paused()
+    {
+        using var screen = NewScreen(source);
+        await screen.Open(personId);
+        await screen.SetAllowed(true);
+        var jobs = screen.Jobs!;
+
+        source.Held.Should().NotContain(true, "no bot has the screen yet, so Esc is everyone's key");
+
+        await jobs.Do(ConnectorJobKinds.ScreenWindows, Job(new LocalScreenJob(run, conversation, "Sample bot")), caller, TestContext.Current.CancellationToken);
+        source.Held[^1].Should().BeTrue("a bot holds the screen");
+
+        screen.Pause();
+        source.Held[^1].Should().BeFalse("a paused screen takes nothing from the keyboard");
+
+        screen.Resume();
+        await screen.SetAllowed(false);
+        source.Held[^1].Should().BeFalse();
     }
 
     [Fact]

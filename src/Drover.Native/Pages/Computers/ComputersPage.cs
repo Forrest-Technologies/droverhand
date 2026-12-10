@@ -330,7 +330,7 @@ public sealed class ComputersPage : Screen
 
     // Everything the screen part of the card says, so the card is drawn again only when one of them changed.
     private string ScreenShown() =>
-        $"{model.ScreenState}|{model.ScreenExplanation}|{model.ScreenProblem}|{model.ScreenActivity}|{model.ShowsTakeOver}|{string.Join('\n', model.AllowedApps.Select(app => $"{app.Id}\t{app.Name}"))}";
+        $"{model.ScreenState}|{model.ScreenExplanation}|{model.ScreenProblem}|{model.ScreenStarting}|{model.ScreenActivity}|{model.ShowsTakeOver}|{string.Join('\n', model.AllowedApps.Select(app => $"{app.Id}\t{app.Name}"))}";
 
     private void ShowScreenAction()
     {
@@ -357,6 +357,11 @@ public sealed class ComputersPage : Screen
         if (model.ScreenProblem is { } problem)
         {
             yield return new StatusNote { Kind = model.Screen.Problem == problem ? NoteKind.Danger : NoteKind.Info, Text = problem };
+        }
+
+        if (model.ScreenStarting is { } starting)
+        {
+            yield return PageParts.Waiting(starting);
         }
 
         if (model.ScreenActivity is { } activity)

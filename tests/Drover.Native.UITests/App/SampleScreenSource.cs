@@ -36,6 +36,9 @@ internal sealed class SampleScreenSource : IScreenSource
 
     public ScreenReadiness Readiness { get; set; } = ScreenReadiness.Ready;
 
+    /// <summary>Whether the stop key would be held now, had the sample screen one.</summary>
+    public bool Held { get; private set; }
+
     #endregion
 
     #region Interface Implementations
@@ -45,6 +48,8 @@ internal sealed class SampleScreenSource : IScreenSource
     public Task<ScreenReadiness> Check(CancellationToken cancellationToken) => Task.FromResult(Readiness);
 
     public Task<IScreen> Start(Action stop, CancellationToken cancellationToken) => Task.FromResult<IScreen>(new SampleScreen());
+
+    public void Hold(bool held) => Held = held;
 
     #endregion
 

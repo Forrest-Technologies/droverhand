@@ -122,11 +122,11 @@ The `docker-gate` service in `compose.yaml` is built from `src/Drover.EngineGate
 | --- | --- | --- | --- | --- |
 | `ghcr.io/wollomatic/socket-proxy` 1.14.0 | MIT | One maintainer, active, small Go program with no dependencies beyond the standard library | Forwards the Docker calls the sandbox adapter makes and refuses all others, so the server never holds the engine's socket | By digest, as `ntfy` is |
 
-The desktop app's screen layer will run one program it does not build, as a child process over MCP stdio, not a library ([ADR 0042](../adr/0042-the-screen-runs-through-a-pinned-driver.md)). Planned, not yet fetched by any code:
+The desktop app's screen layer runs one program it does not build, as a child process over MCP stdio, not a library ([ADR 0042](../adr/0042-the-screen-runs-through-a-pinned-driver.md)). It is not a NuGet package and is not bundled: the app fetches it the first time a person turns on "Let bots use this screen" ([22-your-own-computer.md](22-your-own-computer.md), "The driver"):
 
 | Program | License | Standing | Use | Pinned |
 | --- | --- | --- | --- | --- |
-| cua-driver (trycua/cua `libs/cua-driver`), default MIT driver only; the AGPL-3.0 perception extension is never fetched | MIT | Trycua, active, frequent releases; macOS parts use private system interfaces that system updates can break | Reads windows and their accessibility trees and drives input on the person's own Windows, macOS and Linux desktop | By version and per-platform SHA-256 in `driver.json`; macOS bundle signature checked before launch; telemetry off |
+| cua-driver (trycua/cua `libs/cua-driver`), default MIT driver only; the AGPL-3.0 perception extension is never fetched | MIT | Trycua, active, frequent releases; macOS parts use private system interfaces that system updates can break | Reads windows and their accessibility trees and drives input on the person's own desktop. Offered on Windows; macOS and Linux wait for their checks | Version 0.73.1, the `cua-driver` package of the Python package index (license checked in that version's package metadata: MIT). `src/Drover.Native/Platforms/Desktop/Screen/driver.json` pins each system's package and each program file in it by SHA-256 and size; every file is checked before every start; telemetry, the update check and the script runner are off. Used at one place, `Platforms/Desktop/Screen/CuaDriverScreen.cs`. macOS bundle signature check comes with macOS |
 
 ## Test and build dependencies
 

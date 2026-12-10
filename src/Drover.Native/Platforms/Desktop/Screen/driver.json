@@ -1,0 +1,91 @@
+{
+  "name": "cua-driver",
+  "version": "0.73.1",
+  "license": "MIT",
+  "arguments": [
+    "mcp"
+  ],
+  "environment": {
+    "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0",
+    "CUA_TELEMETRY_ENABLED": "0",
+    "CUA_DRIVER_RS_UPDATE_CHECK": "0",
+    "CUA_DRIVER_DISABLE_RUN_SCRIPT": "1"
+  },
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://files.pythonhosted.org/packages/5c/3c/d1bcf5a7d9f4d8a44da1c9c3c01cf40e06aa765f80f228713bfbfeceec40/cua_driver-0.73.1-py3-none-win_amd64.whl",
+      "sha256": "f6ab3c50623a65a666275c9dd4fbe845d9b282e0a2426a7c7370456d7fc0b02f",
+      "size": 30902017,
+      "run": "cua_driver/bin/cua-driver.exe",
+      "files": [
+        {
+          "path": "cua_driver/bin/cua-driver-uia.exe",
+          "sha256": "afe7a67cd3d05809930ad573b6739b4df455205eae6bb5a4e4e7adf901ec009c",
+          "size": 22687056
+        },
+        {
+          "path": "cua_driver/bin/cua-driver.exe",
+          "sha256": "944c37c04f9d82628e5bf95f1a555e8ed0ae97c6448bee218f21427080d75aba",
+          "size": 33963848
+        }
+      ]
+    },
+    "windows-arm64": {
+      "url": "https://files.pythonhosted.org/packages/ba/70/8211c2f02dfd13f9d25145febbd8eda24e90fc16ddeaa14049bec8717207/cua_driver-0.73.1-py3-none-win_arm64.whl",
+      "sha256": "146e84a6f45036da1a4e5313cf0c0b745669a198f85e83e5df696ff31c6a3ca0",
+      "size": 28576705,
+      "run": "cua_driver/bin/cua-driver.exe",
+      "files": [
+        {
+          "path": "cua_driver/bin/cua-driver-uia.exe",
+          "sha256": "6f09f0ad4d3c90f48ae5b47692550523255fb827d460b7ecf8d45816ce26cf74",
+          "size": 19742032
+        },
+        {
+          "path": "cua_driver/bin/cua-driver.exe",
+          "sha256": "fba3581973aba9a0b74799168c4e9a1648b05dd1390178d2453b8d06f7707761",
+          "size": 29089104
+        }
+      ]
+    },
+    "macos": {
+      "url": "https://files.pythonhosted.org/packages/c3/e3/06c6f1a38da47c8c48f6cebd6e3c9d8aeddadeede4b6ab8eb986e113cc6c/cua_driver-0.73.1-py3-none-macosx_13_0_universal2.whl",
+      "sha256": "572fe54bf9a556f5cc790349769ccda007fac61a4fa54211e767f5ce39c6c71b",
+      "size": 42752523,
+      "run": "cua_driver/bin/cua-driver",
+      "files": [
+        {
+          "path": "cua_driver/bin/cua-driver",
+          "sha256": "ac9a2dbf156066231f611a7f5f994b2d3681e3fd9c5e8ef2dac3f57485356998",
+          "size": 54660656
+        }
+      ]
+    },
+    "linux-x64": {
+      "url": "https://files.pythonhosted.org/packages/88/cd/4f170ae78347a24a6bd44f503c4f14155babf21c380153a34c5bf5bba5d0/cua_driver-0.73.1-py3-none-manylinux_2_31_x86_64.whl",
+      "sha256": "9b3cc6f56c9fe8d87ce3d3ebb49f0a4993eb1cb622a5a25c18d2c2f6f29a79fa",
+      "size": 29623080,
+      "run": "cua_driver/bin/cua-driver",
+      "files": [
+        {
+          "path": "cua_driver/bin/cua-driver",
+          "sha256": "ac3af2ceda49641087c9f1425c2baa1dc18c20dd425dfb1e2f3df0618caf8c9e",
+          "size": 38292736
+        }
+      ]
+    },
+    "linux-arm64": {
+      "url": "https://files.pythonhosted.org/packages/c6/c0/01a5fbd9699df4710cd476d105125bc82228dfa0dbca1cbb227df0e04b9d/cua_driver-0.73.1-py3-none-manylinux_2_31_aarch64.whl",
+      "sha256": "c17c045487d673530cdec1c9d1b5768ab98e336f4f0618280a53689cf09b12ca",
+      "size": 27609038,
+      "run": "cua_driver/bin/cua-driver",
+      "files": [
+        {
+          "path": "cua_driver/bin/cua-driver",
+          "sha256": "6811aa1e7da8a68a498748310d86cfab77131cdcf6779a25bc23c33a18df298e",
+          "size": 33696944
+        }
+      ]
+    }
+  }
+}

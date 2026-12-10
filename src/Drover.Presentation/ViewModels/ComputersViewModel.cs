@@ -30,6 +30,8 @@ public enum ScreenCardState
     RestartNeeded,
     UnsignedBuild,
     DesktopNotSupported,
+    NoDesktopSession,
+    ProtectedFolder,
     InUse,
     Paused,
 }
@@ -174,9 +176,11 @@ public sealed partial class ComputersViewModel(
     public const string ScreenSentence =
         "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model.";
 
-    public const string EscStopsSentence = "Press Esc to stop it at any time.";
+    public const string EscStopsSentence = "To stop it, press Esc, press Pause here, or click into the window it is using.";
 
-    public const string PauseStopsSentence = "Press Pause here to stop it at any time.";
+    public const string PauseStopsSentence = "To stop it, press Pause here or click into the window it is using.";
+
+    public const string ScreenStartingWords = "Getting this screen ready. The first time, Drover downloads its screen driver.";
 
     public const string TakeOverSwitchWords = "Let bots take over the screen";
 
@@ -205,6 +209,12 @@ public sealed partial class ComputersViewModel(
         "This is an unsigned build of Drover, and macOS will not keep the screen's permissions for it. Install a signed build to let bots use this screen.";
 
     public const string DesktopNotSupportedSentence = "Your desktop does not let apps control other windows yet.";
+
+    public const string NoDesktopSessionSentence =
+        "Drover is running where Windows shows no desktop, as a service does, so there is no screen for a bot to use. Open Drover from your own desktop.";
+
+    public const string ProtectedFolderSentence =
+        "Windows will not start Drover's screen driver from the folder this install keeps it in. Install Drover with its own installer to let bots use this screen.";
 
     #endregion
 
@@ -241,6 +251,8 @@ public sealed partial class ComputersViewModel(
         (false, _) or (_, { Readiness: ScreenReadiness.NotInThisBuild }) => ScreenCardState.Hidden,
         (_, { Readiness: ScreenReadiness.UnsignedBuild }) => ScreenCardState.UnsignedBuild,
         (_, { Readiness: ScreenReadiness.DesktopNotSupported }) => ScreenCardState.DesktopNotSupported,
+        (_, { Readiness: ScreenReadiness.NoDesktopSession }) => ScreenCardState.NoDesktopSession,
+        (_, { Readiness: ScreenReadiness.ProtectedFolder }) => ScreenCardState.ProtectedFolder,
         (_, { Allowed: false }) => ScreenCardState.Off,
         (_, { Readiness: ScreenReadiness.MissingPermission }) => ScreenCardState.MissingPermission,
         (_, { Readiness: ScreenReadiness.RestartNeeded }) => ScreenCardState.RestartNeeded,
@@ -251,7 +263,8 @@ public sealed partial class ComputersViewModel(
 
     /// <summary>False where the switch could never work on this computer; the card then says why in its place.</summary>
     public bool CanAllowScreen =>
-        ScreenState is not (ScreenCardState.Hidden or ScreenCardState.UnsignedBuild or ScreenCardState.DesktopNotSupported);
+        ScreenState is not (ScreenCardState.Hidden or ScreenCardState.UnsignedBuild or ScreenCardState.DesktopNotSupported
+            or ScreenCardState.NoDesktopSession or ScreenCardState.ProtectedFolder);
 
     /// <summary>
     /// What the person is told under the switch: what turning it on shares and how to stop a bot. Esc is named only
@@ -268,8 +281,13 @@ public sealed partial class ComputersViewModel(
         ScreenCardState.RestartNeeded => RestartNeededSentence,
         ScreenCardState.UnsignedBuild => UnsignedBuildSentence,
         ScreenCardState.DesktopNotSupported => DesktopNotSupportedSentence,
+        ScreenCardState.NoDesktopSession => NoDesktopSessionSentence,
+        ScreenCardState.ProtectedFolder => ProtectedFolderSentence,
         _ => Screen.Problem,
     };
+
+    /// <summary>What the card says while the screen is being made ready, which the first time fetches its driver.</summary>
+    public string? ScreenStarting => CanAllowScreen && Screen is { Allowed: true, Starting: true } ? ScreenStartingWords : null;
 
     /// <summary>"Atlas is using Mail" while a bot uses the screen, "Paused" while the person stopped it, else null.</summary>
     public string? ScreenActivity => ScreenState switch

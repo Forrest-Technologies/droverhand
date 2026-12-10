@@ -402,7 +402,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
         model.ScreenState.Should().Be(ScreenCardState.Off);
         model.CanAllowScreen.Should().BeTrue();
         model.ScreenExplanation.Should().Be(
-            "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model. Press Pause here to stop it at any time.",
+            "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model. To stop it, press Pause here or click into the window it is using.",
             "Esc is promised only where this computer made it a stop key");
         model.ScreenProblem.Should().BeNull();
         model.ScreenActivity.Should().BeNull();
@@ -413,7 +413,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
         here.Raise();
 
         model.ScreenExplanation.Should().Be(
-            "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model. Press Esc to stop it at any time.");
+            "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model. To stop it, press Esc, press Pause here, or click into the window it is using.");
     }
 
     [Fact]
@@ -465,6 +465,8 @@ public sealed class ComputersViewModelTests : ViewModelTest
     [Theory]
     [InlineData(ScreenReadiness.UnsignedBuild, ScreenCardState.UnsignedBuild, ComputersViewModel.UnsignedBuildSentence)]
     [InlineData(ScreenReadiness.DesktopNotSupported, ScreenCardState.DesktopNotSupported, "Your desktop does not let apps control other windows yet.")]
+    [InlineData(ScreenReadiness.NoDesktopSession, ScreenCardState.NoDesktopSession, ComputersViewModel.NoDesktopSessionSentence)]
+    [InlineData(ScreenReadiness.ProtectedFolder, ScreenCardState.ProtectedFolder, ComputersViewModel.ProtectedFolderSentence)]
     public async Task Where_the_screen_can_never_be_offered_the_switch_cannot_be_turned_and_the_card_says_why(
         ScreenReadiness readiness,
         ScreenCardState state,
@@ -483,6 +485,27 @@ public sealed class ComputersViewModelTests : ViewModelTest
         await model.SetAllowScreen(true);
 
         here.Asked.Should().NotContain("screen True");
+    }
+
+    [Fact]
+    public async Task While_the_screen_is_made_ready_the_card_says_so_and_a_start_that_was_refused_says_why()
+    {
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Allowed = true, Starting = true } };
+        var model = Model(here);
+        await model.Open();
+
+        model.ScreenStarting.Should().Be("Getting this screen ready. The first time, Drover downloads its screen driver.");
+
+        var refused = "The screen driver on this computer is not the file Drover expects, so it was not started.";
+        here.Shown = here.Shown with { Starting = false, Problem = refused };
+        here.Raise();
+
+        model.ScreenStarting.Should().BeNull();
+        model.ScreenProblem.Should().Be(refused);
+
+        here.Shown = Ready() with { Starting = true };
+        here.Raise();
+        model.ScreenStarting.Should().BeNull("a screen that is off is not being made ready");
     }
 
     [Fact]
