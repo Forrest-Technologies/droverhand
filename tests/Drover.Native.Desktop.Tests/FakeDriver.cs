@@ -141,8 +141,21 @@ internal sealed class FakeDriver : IDisposable
         (CuaDriverScreen)await Source(system, stopKey).Start(() => { }, TestContext.Current.CancellationToken);
 
     /// <summary>Every line the child wrote to its log.</summary>
-    public IReadOnlyList<JsonObject> Log() =>
-        File.Exists(LogFile) ? [.. File.ReadAllLines(LogFile).Select(line => JsonNode.Parse(line)!.AsObject())] : [];
+    public IReadOnlyList<JsonObject> Log()
+    {
+        if (!File.Exists(LogFile))
+        {
+            return [];
+        }
+
+        // The child may be writing a line at this moment. Windows refuses a reader that does not let it, and a line
+        // is whole only once its end is written.
+        using var file = new FileStream(LogFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(file);
+        var written = reader.ReadToEnd();
+        var whole = written[..(written.LastIndexOf('\n') + 1)];
+        return [.. whole.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonNode.Parse(line)!.AsObject())];
+    }
 
     /// <summary>The environment the child was started with.</summary>
     public JsonObject Environment() => Log().Single(entry => (string?)entry["event"] == "started")["environment"]!.AsObject();
