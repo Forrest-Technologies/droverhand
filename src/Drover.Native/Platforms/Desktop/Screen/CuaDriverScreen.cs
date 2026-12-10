@@ -119,7 +119,7 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
             : throw new DriverFailedException("The screen driver gave no size for the display.");
     }
 
-    public Task<bool> Locked(CancellationToken cancellationToken) => Task.FromResult(system.Locked());
+    public Task<bool> Locked(CancellationToken cancellationToken) => system.Locked(cancellationToken);
 
     public async Task<IReadOnlyList<ScreenWindow>> Windows(CancellationToken cancellationToken) =>
         [.. (await List(cancellationToken)).Select(window => new ScreenWindow(window.Id, window.App, window.Title, system.AppOf(window.Pid)))];
@@ -541,6 +541,6 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
 /// </summary>
 internal sealed record ScreenSystem(
     Func<int, string?> AppOf,
-    Func<bool> Locked,
+    Func<CancellationToken, Task<bool>> Locked,
     Func<int, bool> Elevated,
     Func<byte[], int, ScreenCapture?> AsPng);

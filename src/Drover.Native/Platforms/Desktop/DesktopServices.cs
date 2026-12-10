@@ -97,11 +97,29 @@ internal static class DesktopServices
         return new DriverScreenSource(
             pin,
             new DriverStore(pin, DriverPin.ThisSystem, DriverStore.DefaultFolder, () => clients.CreateClient(DriverStore.HttpClient), logger),
-            new ScreenSystem(pid => LocalProcess.ProgramOf(pid, logger), ScreenPlatform.IsLocked, ScreenPlatform.IsElevated, ScreenPictures.AsPng),
-            OperatingSystem.IsWindows() ? new WindowsStopKey(logger) : null,
+            new ScreenSystem(
+                pid => LocalProcess.ProgramOf(pid, logger),
+                OperatingSystem.IsLinux() ? cancellationToken => LinuxSessionBus.Locked(logger, cancellationToken) : _ => Task.FromResult(ScreenPlatform.IsLocked()),
+                ScreenPlatform.IsElevated,
+                ScreenPictures.AsPng),
+            StopKey(logger),
             typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
             logger,
-            open: async page => await Launcher.LaunchUriAsync(page));
+            open: async page => await Launcher.LaunchUriAsync(page),
+            probes: OperatingSystem.IsLinux() ? LinuxSessionBus.Probes(logger) : null);
+    }
+
+    // Esc where the system lets an app have it: Windows, and an X11 session. A Wayland session has no such key.
+    private static IStopKey? StopKey(ILogger logger)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new WindowsStopKey(logger);
+        }
+
+        return OperatingSystem.IsLinux() && LinuxDesktop.Detect(Environment.GetEnvironmentVariable).Session == LinuxDesktop.X11
+            ? new X11StopKey(logger)
+            : null;
     }
 
     private static async Task<string?> PickFolder()

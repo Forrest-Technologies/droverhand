@@ -42,4 +42,5 @@ global using SoundFlow.Backends.MiniAudio.Enums;
 global using SoundFlow.Enums;
 global using SoundFlow.Exceptions;
 global using SoundFlow.Structs;
+global using Tmds.DBus.Protocol;
 global using Xunit;

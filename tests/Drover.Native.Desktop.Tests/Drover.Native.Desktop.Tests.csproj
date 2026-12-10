@@ -12,6 +12,7 @@
     <PackageReference Include="AwesomeAssertions" />
     <PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" />
     <PackageReference Include="SoundFlow" />
+    <PackageReference Include="Tmds.DBus.Protocol" />
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
 
@@ -24,6 +25,7 @@
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/DesktopConnector.cs" Link="Desktop/DesktopConnector.cs" />
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/SecureTokenStore.cs" Link="Desktop/SecureTokenStore.cs" />
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/Screen/*.cs" Link="Desktop/Screen/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Drover.Native/Platforms/Desktop/LinuxSessionBus.cs" Link="Desktop/LinuxSessionBus.cs" />
     <EmbeddedResource Include="../../src/Drover.Native/Platforms/Desktop/Screen/driver.json" Link="Desktop/Screen/driver.json" LogicalName="Drover.Native.ScreenDriver.json" />
   </ItemGroup>
 

@@ -16,6 +16,7 @@ namespace Drover.Native.Platform;
 /// <param name="facts">Reads what the checks are told from. With none given, this computer's own facts.</param>
 /// <param name="inherited">The variables the driver's environment takes from this app's. With none given, the fixed list.</param>
 /// <param name="open">Opens a settings page of the system. With none given, no page is opened.</param>
+/// <param name="probes">Asks the session what only it can answer. With none given, nothing is asked and those lines pass.</param>
 internal sealed class DriverScreenSource(
     DriverPin pin,
     DriverStore store,
@@ -25,7 +26,8 @@ internal sealed class DriverScreenSource(
     ILogger logger,
     Func<ScreenFacts>? facts = null,
     IReadOnlyList<string>? inherited = null,
-    Func<Uri, Task>? open = null) : IScreenSource, IDisposable
+    Func<Uri, Task>? open = null,
+    ScreenProbes? probes = null) : IScreenSource, IDisposable
 {
     #region Constants
 
@@ -38,12 +40,29 @@ internal sealed class DriverScreenSource(
 
     public bool EscStops => stopKey?.Works ?? false;
 
-    public Task<ScreenReport> Check(CancellationToken cancellationToken) => Task.FromResult(ScreenPlatform.Report(Facts()));
+    public async Task<ScreenReport> Check(CancellationToken cancellationToken)
+    {
+        var here = Facts();
+
+        // The session is asked only where its answer is a line: a session the driver cannot use says so and no more.
+        if (probes is not null && here is { System: "linux", HasDriver: true, Linux.Session: LinuxDesktop.X11 })
+        {
+            here = here with { Accessibility = await probes.Accessibility(cancellationToken) };
+        }
+
+        return ScreenPlatform.Report(here);
+    }
 
     public Task Request(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task Fix(ScreenFix fix, CancellationToken cancellationToken)
     {
+        if (fix is ScreenFix.TurnOnAccessibility)
+        {
+            await (probes?.TurnOnAccessibility(cancellationToken) ?? Task.CompletedTask);
+            return;
+        }
+
         var here = Facts();
 
         if (open is null || ScreenFixLinks.For(here.System, here.Version, fix) is not { } page)

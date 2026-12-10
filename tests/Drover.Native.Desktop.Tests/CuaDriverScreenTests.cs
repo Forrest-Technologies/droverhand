@@ -397,7 +397,7 @@ public sealed class CuaDriverScreenTests : IDisposable
     [InlineData("windows", 1, @"C:\Users\sample\AppData\Local\Microsoft\windowsapps\driver", true, ScreenReadiness.ProtectedFolder)]
     [InlineData("windows", 1, @"C:\Users\sample\driver", false, ScreenReadiness.NotInThisBuild)]
     [InlineData("macos", 1, "/Users/sample/Library/Drover/Screen/driver", true, ScreenReadiness.NotInThisBuild)]
-    [InlineData("linux", 1, "/home/sample/.local/share/Drover/Screen/driver", true, ScreenReadiness.NotInThisBuild)]
+    [InlineData("linux", 1, "/home/sample/.local/share/Drover/Screen/driver", false, ScreenReadiness.NotInThisBuild)]
     public async Task The_system_says_whether_the_screen_can_be_offered(string system, int session, string folder, bool hasDriver, ScreenReadiness expected)
     {
         var source = fake.Source(facts: () => new ScreenFacts(system, session, folder, hasDriver));
@@ -407,7 +407,7 @@ public sealed class CuaDriverScreenTests : IDisposable
         report.Readiness.Should().Be(expected);
         report.Checks.Select(check => check.Kind).Should().Equal(
             expected is ScreenReadiness.NotInThisBuild ? [] : [ScreenCheckKind.WindowsSession, ScreenCheckKind.DriverFolder],
-            "Windows has two conditions of its own, and each is a line");
+            "Windows has two conditions of its own, and each is a line; Linux's are in ScreenPlatformTests");
         fake.Fetched.Should().BeEmpty("asking whether the screen can be offered fetches and starts nothing");
         fake.Log().Should().BeEmpty();
     }
