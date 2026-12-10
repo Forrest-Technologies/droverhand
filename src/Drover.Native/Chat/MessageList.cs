@@ -102,9 +102,10 @@ public sealed class MessageList : Grid
     // Set while a suggested rule collapses, so the foot is not followed and the offset is put back after focus moves.
     private double? keptOffset;
 
-    // A reply being written takes the reader to its top once, when it is long enough to start there, and then leaves
-    // them where they are. Until then the page follows the foot, as the whole reply is in view. A reader who scrolls
-    // away first is not taken anywhere. The run last taken to is kept so a reply is only ever taken to once.
+    // A reply being written stops at the top of the view once, when it has grown long enough to reach it, and then
+    // leaves the reader where they are. Until then the page follows the foot, as the whole reply is in view. The page
+    // only ever moves forward for this: a reply whose top is already above the view keeps following the foot. A reader
+    // who scrolls away first is not taken anywhere. The run last taken to is kept so a reply is only ever taken to once.
     private string? replyKey;
 
     private string? replyRun;
@@ -831,14 +832,14 @@ public sealed class MessageList : Grid
 
         if (replyKey is not null && column.Children.OfType<ChatEntry>().FirstOrDefault(entry => entry.Tag as string == replyKey) is { } reply)
         {
-            var top = Top(reply);
-            if (scroller.VerticalOffset - top > scroller.ViewportHeight)
+            // The page never moves back by itself. A reply whose top is already above the view, because its words came
+            // after work that filled the view or the page was opened in the middle of it, is followed to its end.
+            var rest = ReplyViewport.RestAt(scroller.VerticalOffset, Top(reply), scroller.ScrollableHeight, Tokens.Number("DvFocusWidth"), out var forget);
+            if (forget)
             {
-                // The reader is already well past where the reply began, as on a page opened in the middle of one:
-                // going back up would take them away from what they are reading, so the reply is left to follow the foot.
                 replyKey = null;
             }
-            else if (top <= scroller.ScrollableHeight)
+            else if (rest is { } top)
             {
                 // The reply is long enough to stand at the top of the view: it is put there, and the page stops following.
                 (atFoot, replyKey) = (false, null);
