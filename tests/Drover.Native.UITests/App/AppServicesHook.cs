@@ -34,7 +34,14 @@ public static partial class AppServices
             settings.Transport()));
 #if !__ANDROID__ && !__IOS__
         // This computer's connector reaches the same test server, and the system's folder dialog, which no check can
-        // answer, is answered with a folder made for the run.
+        // answer, is answered with a folder made for the run. Its screen is a sample one, with its list of apps kept
+        // beside that folder.
+        services.AddSingleton<Checks.SampleScreenSource>();
+        services.AddSingleton(provider => new DesktopScreen(
+            provider.GetRequiredService<Checks.SampleScreenSource>(),
+            provider.GetRequiredService<ISecureStorage>(),
+            $"{Checks.CheckFolder.Path}-screen/allowed-apps.json",
+            provider.GetRequiredService<ILogger<DesktopScreen>>()));
         services.AddSingleton<IThisComputer>(provider => new DesktopConnector(
             provider.GetRequiredService<DroverApi>(),
             provider.GetRequiredService<SessionState>(),
@@ -42,7 +49,8 @@ public static partial class AppServices
             () => Task.FromResult<string?>(Checks.CheckFolder.Path),
             origin => Checks.CheckFolder.Client(settings, origin),
             provider.GetRequiredService<ILogger<DesktopConnector>>(),
-            "0.0.0"));
+            "0.0.0",
+            provider.GetRequiredService<DesktopScreen>()));
 #endif
     }
 

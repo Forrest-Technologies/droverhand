@@ -5,6 +5,9 @@ namespace Drover.Native.Pages;
 /// remove one. Pairing opens a <see cref="Sheet"/> with the command built from the signed-in origin and a
 /// <see cref="CopyButton"/>; removing acts at once with no confirmation dialog. On a desktop, this computer comes first,
 /// in a card of its own: one button picks a folder and pairs it with no code, and its two switches are set there.
+/// The same card holds this computer's screen, once the computer is paired: the switch that lets bots use it and what
+/// that shares, why it cannot be used where it cannot, which bot is using which app with Pause, and the apps the
+/// person always allows. The apps are one row for each app the person chose "Always allow" for on this computer.
 /// </summary>
 public sealed class ComputersPage : Screen
 {
@@ -42,6 +45,18 @@ public sealed class ComputersPage : Screen
     private readonly Switch allowRoutines = new() { Label = ComputersViewModel.RoutinesSwitchWords };
 
     private readonly Switch allowShared = new() { Label = ComputersViewModel.SharedSwitchWords };
+
+    private readonly Switch allowScreen = new() { Label = ComputersViewModel.ScreenSwitchWords };
+
+    private readonly Switch takeOver = new() { Label = ComputersViewModel.TakeOverSwitchWords };
+
+    private readonly Disclosure advanced = new() { Title = ComputersViewModel.AdvancedTitle };
+
+    // The switches under "Advanced", made once and kept: turning one never redraws the card, so the keyboard stays on it.
+    private readonly Dictionary<ScreenFreedom, Switch> freedoms = [];
+
+    // Pause becomes Resume in place, so the key that paused the bot is still on the button that resumes it.
+    private readonly Button screenAction = new() { VerticalAlignment = VerticalAlignment.Center };
 
     private string? thisComputerShown;
 
@@ -86,6 +101,36 @@ public sealed class ComputersPage : Screen
                 _ = model.SetAllowShared(allowShared.Value);
             }
         });
+
+        AutomationProperties.SetAutomationId(allowScreen, "AllowScreenSwitch");
+        AutomationProperties.SetAutomationId(takeOver, "TakeOverSwitch");
+        AutomationProperties.SetAutomationId(advanced, "ScreenAdvanced");
+        AutomationProperties.SetAutomationId(screenAction, "ScreenPauseButton");
+        allowScreen.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) =>
+        {
+            if (!updating && allowScreen.Value != model.Screen.Allowed)
+            {
+                _ = model.SetAllowScreen(allowScreen.Value);
+            }
+        });
+        takeOver.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) =>
+        {
+            if (!updating && takeOver.Value != model.Screen.TakeOver)
+            {
+                _ = model.SetTakeOver(takeOver.Value);
+            }
+        });
+        screenAction.Click += (_, _) =>
+        {
+            if (model.ScreenState is ScreenCardState.Paused)
+            {
+                model.ResumeScreen();
+            }
+            else
+            {
+                model.PauseScreen();
+            }
+        };
 
         ready.Children.Add(othersEmpty);
         ready.Children.Add(addComputer);
@@ -198,15 +243,20 @@ public sealed class ComputersPage : Screen
         allowRoutines.Value = here.AllowRoutines;
         allowShared.Value = here.AllowShared;
         allowRoutines.IsEnabled = allowShared.IsEnabled = !here.Busy;
+        allowScreen.Value = model.Screen.Allowed && model.CanAllowScreen;
+        allowScreen.IsEnabled = model.CanAllowScreen;
+        takeOver.Value = model.Screen.TakeOver;
+        ShowFreedoms();
+        ShowScreenAction();
 
-        var state = $"{here.Shared}|{here.Busy}|{here.Problem}|{model.ThisComputerStatus}|{string.Join('\n', here.Folders)}";
+        var state = $"{here.Shared}|{here.Busy}|{here.Problem}|{model.ThisComputerStatus}|{string.Join('\n', here.Folders)}|{ScreenShown()}";
         if (state == thisComputerShown)
         {
             return;
         }
 
         thisComputerShown = state;
-        foreach (var held in new[] { allowRoutines, allowShared })
+        foreach (var held in new FrameworkElement[] { allowRoutines, allowShared, allowScreen, takeOver, screenAction, advanced })
         {
             (held.Parent as Panel)?.Children.Remove(held);
         }
@@ -269,6 +319,11 @@ public sealed class ComputersPage : Screen
         yield return Styles.Text(ComputersViewModel.SwitchesSentence, "DvTextSecondary");
         yield return Styles.Text(ComputersViewModel.PairingPrivacyNotice, "DvTextSecondary");
 
+        foreach (var part in DrawScreen())
+        {
+            yield return part;
+        }
+
         var stop = new Button
         {
             Content = ComputersViewModel.StopSharingWords,
@@ -278,6 +333,160 @@ public sealed class ComputersPage : Screen
         AutomationProperties.SetName(stop, ComputersViewModel.StopSharingWords);
         stop.Click += async (_, _) => await model.StopSharing();
         yield return stop;
+    }
+
+    // Everything the screen part of the card says, so the card is drawn again only when one of them changed.
+    private string ScreenShown() =>
+        $"{model.ScreenState}|{model.ScreenExplanation}|{model.ScreenProblem}|{model.ScreenStarting}|{model.ScreenActivity}|{model.ShowsTakeOver}|{string.Join('\n', model.AllowedApps.Select(app => $"{app.Id}\t{app.Name}"))}";
+
+    private void ShowScreenAction()
+    {
+        var paused = model.ScreenState is ScreenCardState.Paused;
+        screenAction.Content = paused ? ComputersViewModel.ResumeWords : ComputersViewModel.PauseWords;
+        screenAction.Kind = paused ? ButtonKind.Quiet : ButtonKind.Primary;
+        AutomationProperties.SetName(screenAction, paused ? ComputersViewModel.ResumeAccessibleName : ComputersViewModel.PauseAccessibleName);
+    }
+
+    private IEnumerable<UIElement> DrawScreen()
+    {
+        if (model.ScreenState is ScreenCardState.Hidden)
+        {
+            yield break;
+        }
+
+        yield return allowScreen;
+
+        if (model.ScreenExplanation is { } explanation)
+        {
+            yield return Styles.Text(explanation, "DvTextSecondary");
+        }
+
+        if (model.ScreenProblem is { } problem)
+        {
+            yield return new StatusNote { Kind = model.Screen.Problem == problem ? NoteKind.Danger : NoteKind.Info, Text = problem };
+        }
+
+        if (model.ScreenStarting is { } starting)
+        {
+            yield return PageParts.Waiting(starting);
+        }
+
+        if (model.ScreenActivity is { } activity)
+        {
+            yield return ScreenActivityRow(activity);
+        }
+
+        if (model.ShowsTakeOver)
+        {
+            yield return takeOver;
+            yield return Styles.Text(ComputersViewModel.TakeOverSentence, "DvTextSecondary");
+        }
+
+        if (model.ScreenFreedoms.Count > 0)
+        {
+            yield return advanced;
+        }
+
+        if (model.AllowedApps.Count > 0)
+        {
+            var title = Styles.Text(ComputersViewModel.AlwaysAllowedTitle, "DvTextLabel");
+            AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level3);
+            yield return title;
+
+            foreach (var app in model.AllowedApps)
+            {
+                yield return AppRow(app);
+            }
+        }
+    }
+
+    // The switches a person seldom needs, folded away: each lets bots work faster and says what that risks. Closed,
+    // the fold says whether every safeguard is on.
+    private void ShowFreedoms()
+    {
+        var rows = model.ScreenFreedoms;
+
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        if (freedoms.Count == 0)
+        {
+            advanced.Body = Freedoms(rows);
+        }
+
+        foreach (var row in rows)
+        {
+            freedoms[row.Freedom].Value = row.On;
+        }
+
+        advanced.Summary = model.ScreenFreedomsSummary;
+    }
+
+    private StackPanel Freedoms(IReadOnlyList<ScreenFreedomRow> rows)
+    {
+        var body = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+        body.Children.Add(Styles.Text(ComputersViewModel.FreedomsSentence, "DvTextSecondary"));
+
+        foreach (var row in rows)
+        {
+            var freedom = new Switch { Label = row.Label, Value = row.On };
+            AutomationProperties.SetAutomationId(freedom, $"ScreenFreedom{row.Freedom}");
+            AutomationProperties.SetHelpText(freedom, row.Risk);
+            freedom.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) =>
+            {
+                if (!updating && freedom.Value != (model.Screen.Freedoms?.Contains(row.Freedom) ?? false))
+                {
+                    _ = model.SetScreenFreedom(row.Freedom, freedom.Value);
+                }
+            });
+            freedoms[row.Freedom] = freedom;
+            body.Children.Add(freedom);
+            body.Children.Add(Styles.Text(row.Risk, "DvTextSecondary"));
+        }
+
+        return body;
+    }
+
+    // The state is said in words; its color only repeats it: a bot at work, or stopped by the person.
+    private Grid ScreenActivityRow(string activity)
+    {
+        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+
+        var words = Styles.Text(activity, "DvTextLabel");
+        words.TextWrapping = TextWrapping.Wrap;
+        words.VerticalAlignment = VerticalAlignment.Center;
+        var token = model.ScreenState is ScreenCardState.Paused ? "DvWarn" : "DvIon";
+        words.WhenShownOrRethemed(() => words.Foreground = Tokens.Brush(words, token));
+        AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(words, "ScreenActivity");
+
+        Grid.SetColumn(screenAction, 1);
+        row.Children.Add(words);
+        row.Children.Add(screenAction);
+        return row;
+    }
+
+    private Grid AppRow(AllowedScreenApp app)
+    {
+        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+
+        var name = Styles.Text(app.Name, "DvTextParagraph");
+        name.TextWrapping = TextWrapping.Wrap;
+        name.VerticalAlignment = VerticalAlignment.Center;
+
+        var remove = QuietAction(ComputersViewModel.RemoveWords, () => model.RemoveAllowedApp(app.Id));
+        AutomationProperties.SetName(remove, ComputersViewModel.RemoveAppAccessibleName(app.Name));
+        Grid.SetColumn(remove, 1);
+
+        row.Children.Add(name);
+        row.Children.Add(remove);
+        return row;
     }
 
     private Grid FolderRow(string folder)

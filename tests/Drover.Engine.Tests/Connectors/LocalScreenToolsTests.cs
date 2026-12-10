@@ -292,7 +292,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         job.Kind.Should().Be(ConnectorJobKinds.ScreenLook);
         JsonElement.DeepEquals(
             job.Request,
-            JsonSerializer.SerializeToElement(new LocalScreenLookJob(runId.ToString("N"), threadId.ToString("N"), "w1"))).Should().BeTrue(job.Request.GetRawText());
+            JsonSerializer.SerializeToElement(new LocalScreenLookJob(runId.ToString("N"), threadId.ToString("N"), "w1", "Helper"))).Should().BeTrue(job.Request.GetRawText());
 
         // The picture reaches the next model call once, and the tree reaches it as text.
         world.Model.ImagesSeen.Select(images => images.Count).Should().Equal(0, 1);
@@ -442,10 +442,10 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
             ConnectorJobKinds.ScreenClick, ConnectorJobKinds.ScreenType, ConnectorJobKinds.ScreenKey, ConnectorJobKinds.ScreenScroll);
         JsonElement[] requests =
         [
-            JsonSerializer.SerializeToElement(new LocalScreenClickJob(root, conversation, "w1", "e12", null, null, "left", true)),
-            JsonSerializer.SerializeToElement(new LocalScreenTypeJob(root, conversation, "w1", "Milk\n", "e13")),
-            JsonSerializer.SerializeToElement(new LocalScreenKeyJob(root, conversation, "w1", ["ctrl", "s"])),
-            JsonSerializer.SerializeToElement(new LocalScreenScrollJob(root, conversation, "w1", "down", 3, null, 10, 20)),
+            JsonSerializer.SerializeToElement(new LocalScreenClickJob(root, conversation, "w1", "e12", null, null, "left", true, "Helper")),
+            JsonSerializer.SerializeToElement(new LocalScreenTypeJob(root, conversation, "w1", "Milk\n", "e13", "Helper")),
+            JsonSerializer.SerializeToElement(new LocalScreenKeyJob(root, conversation, "w1", ["ctrl", "s"], "Helper")),
+            JsonSerializer.SerializeToElement(new LocalScreenScrollJob(root, conversation, "w1", "down", 3, null, 10, 20, "Helper")),
         ];
 
         foreach (var (job, request) in computer.Jobs.Zip(requests))
@@ -458,6 +458,38 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         JsonElement.DeepEquals(calls[0].Result!.Value, JsonElement.Parse("""{"done":true}""")).Should().BeTrue();
         JsonElement.DeepEquals(calls[3].Result!.Value, JsonSerializer.SerializeToElement(new { done = false, note = Refusal })).Should().BeTrue();
         calls.Skip(4).Should().OnlyContain(call => call.IsError, "a point outside any picture, an unknown key and a click with no target never reach the computer");
+    }
+
+    [Fact]
+    public async Task A_job_names_the_bot_the_person_talks_to_whichever_bot_beneath_it_made_the_call()
+    {
+        await using var world = await ScreenWorld(new ScriptedModel([new TextOutput("On it.")]));
+        await GrantAll(world);
+        var connector = await SeedConnector(world);
+        var host = world.StartHost();
+        await using var computer = LookingComputer(host, world, connector);
+        var threadId = await NewAllowedThread(world, connector);
+        var rootRunId = await world.Post(threadId, "Have Scout check my notes");
+        (await world.WaitForStatus(rootRunId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        // A bot beneath the one the person talks to, at work for that conversation's run.
+        var scoutId = await world.NewBotBeneath(world.BotId, "Scout");
+        var scoutRunId = await world.Transact(services =>
+        {
+            var run = new Run { ThreadId = threadId, BotId = scoutId, PrincipalUserId = world.UserId, ParentRunId = rootRunId, RootRunId = rootRunId };
+            services.GetRequiredService<DroverDbContext>().Runs.Add(run);
+            return Task.FromResult(run.Id);
+        });
+        var call = Call(host, world, world.UserId, scoutRunId, "{}") with { BotId = scoutId };
+        var windows = host.Services.GetServices<BuiltinTool>().Single(tool => tool.Name == LocalScreenTools.WindowsName);
+
+        await windows.Run(call, RunWorld.Token);
+
+        var job = computer.Jobs.Should().ContainSingle().Subject;
+        JsonElement.DeepEquals(
+            job.Request,
+            JsonSerializer.SerializeToElement(new LocalScreenJob(rootRunId.ToString("N"), threadId.ToString("N"), "Helper")))
+            .Should().BeTrue($"the approval and each app's yes are for the root bot and the bots it hands work to: {job.Request.GetRawText()}");
     }
 
     #endregion

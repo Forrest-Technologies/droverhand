@@ -3,7 +3,9 @@ namespace Drover.Presentation.Tests.ViewModels;
 /// <summary>
 /// The Computers screen against a fake server: empty, loading, failed with retry, pairing with the command built from
 /// the signed-in origin and both sentences, code expiry, connected and last-seen wording, routines and shared
-/// conversation allowances, removal, and accessible names. Every computer, folder, and code here is a sample.
+/// conversation allowances, removal, and accessible names. On a desktop, this computer's screen: every state with
+/// its sentence, the two switches, Pause and Resume, the apps bots may always use, and the question for an app with
+/// its three answers. Every computer, folder, code, bot and app here is a sample.
 /// </summary>
 public sealed class ComputersViewModelTests : ViewModelTest
 {
@@ -364,7 +366,341 @@ public sealed class ComputersViewModelTests : ViewModelTest
 
     #endregion
 
+    #region This Computer's Screen
+
+    [Fact]
+    public async Task Nothing_about_the_screen_is_shown_until_this_computer_is_paired_or_in_a_build_without_it()
+    {
+        var here = new FakeThisComputer { Shown = Ready() };
+        var model = Model(here);
+        await model.Open();
+
+        model.ScreenState.Should().Be(ScreenCardState.Hidden, "the screen is offered through this space's connector, and there is none yet");
+        model.ScreenExplanation.Should().BeNull();
+        model.ScreenProblem.Should().BeNull();
+        model.AllowedApps.Should().BeEmpty();
+
+        here.Current = Paired();
+        here.Shown = ThisScreenState.None with { Allowed = true, Apps = [new("com.sample.mail", "Sample mail")] };
+        here.Raise();
+
+        model.ScreenState.Should().Be(ScreenCardState.Hidden, "a build with no screen driver offers no switch that would do nothing");
+        model.CanAllowScreen.Should().BeFalse();
+        model.ShowsTakeOver.Should().BeFalse();
+        model.AllowedApps.Should().BeEmpty();
+        await model.SetAllowScreen(true);
+        here.Asked.Should().NotContain("screen True");
+    }
+
+    [Fact]
+    public async Task Off_says_what_turning_it_on_shares_and_how_to_stop_a_bot()
+    {
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() };
+        var model = Model(here);
+        await model.Open();
+
+        model.ScreenState.Should().Be(ScreenCardState.Off);
+        model.CanAllowScreen.Should().BeTrue();
+        model.ScreenExplanation.Should().Be(
+            "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model. To stop it, press Pause here or click into the window it is using.",
+            "Esc is promised only where this computer made it a stop key");
+        model.ScreenProblem.Should().BeNull();
+        model.ScreenActivity.Should().BeNull();
+        model.ShowsTakeOver.Should().BeFalse("the second switch is there only while the first is on");
+        here.Checks.Should().Be(1, "opening the card asks the system again");
+
+        here.Shown = Ready() with { EscStops = true };
+        here.Raise();
+
+        model.ScreenExplanation.Should().Be(
+            "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model. To stop it, press Esc, press Pause here, or click into the window it is using.");
+    }
+
+    [Fact]
+    public async Task On_shows_the_second_switch_and_both_are_set_on_this_computer_only()
+    {
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sample laptop", connected: true)]);
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() };
+        var model = Model(here);
+        await model.Open();
+        var before = Server.Addresses.Count;
+
+        await model.SetAllowScreen(true);
+        here.Shown = Ready() with { Allowed = true };
+        here.Raise();
+
+        model.ScreenState.Should().Be(ScreenCardState.On);
+        model.ShowsTakeOver.Should().BeTrue();
+        model.ScreenActivity.Should().BeNull("nothing is said about a bot while none uses the screen");
+
+        await model.SetTakeOver(true);
+        await model.SetAllowScreen(false);
+
+        here.Asked.Should().Equal("screen True", "take over True", "screen False");
+        Server.Addresses.Count.Should().Be(before, "the switches are kept on this computer; the server hears of the screen from the connector");
+    }
+
+    [Theory]
+    [InlineData(ScreenReadiness.MissingPermission, ScreenCardState.MissingPermission, ComputersViewModel.MissingPermissionSentence)]
+    [InlineData(ScreenReadiness.RestartNeeded, ScreenCardState.RestartNeeded, ComputersViewModel.RestartNeededSentence)]
+    public async Task On_with_something_missing_says_what_and_what_to_do(ScreenReadiness readiness, ScreenCardState state, string sentence)
+    {
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Readiness = readiness } };
+        var model = Model(here);
+        await model.Open();
+
+        model.ScreenState.Should().Be(ScreenCardState.Off, "nothing is asked of the system until the person turns the switch on");
+        model.ScreenProblem.Should().BeNull();
+
+        here.Shown = here.Shown with { Allowed = true };
+        here.Raise();
+
+        model.ScreenState.Should().Be(state);
+        model.ScreenProblem.Should().Be(sentence);
+        model.CanAllowScreen.Should().BeTrue("the person can turn it off again");
+        model.ScreenExplanation.Should().StartWith(ComputersViewModel.ScreenSentence);
+        model.ScreenActivity.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(ScreenReadiness.UnsignedBuild, ScreenCardState.UnsignedBuild, ComputersViewModel.UnsignedBuildSentence)]
+    [InlineData(ScreenReadiness.DesktopNotSupported, ScreenCardState.DesktopNotSupported, "Your desktop does not let apps control other windows yet.")]
+    [InlineData(ScreenReadiness.NoDesktopSession, ScreenCardState.NoDesktopSession, ComputersViewModel.NoDesktopSessionSentence)]
+    [InlineData(ScreenReadiness.ProtectedFolder, ScreenCardState.ProtectedFolder, ComputersViewModel.ProtectedFolderSentence)]
+    public async Task Where_the_screen_can_never_be_offered_the_switch_cannot_be_turned_and_the_card_says_why(
+        ScreenReadiness readiness,
+        ScreenCardState state,
+        string sentence)
+    {
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Readiness = readiness, Allowed = true } };
+        var model = Model(here);
+        await model.Open();
+
+        model.ScreenState.Should().Be(state);
+        model.ScreenProblem.Should().Be(sentence);
+        model.CanAllowScreen.Should().BeFalse();
+        model.ScreenExplanation.Should().BeNull("nothing is promised about a screen that cannot be shared");
+        model.ShowsTakeOver.Should().BeFalse();
+
+        await model.SetAllowScreen(true);
+
+        here.Asked.Should().NotContain("screen True");
+    }
+
+    [Fact]
+    public async Task While_the_screen_is_made_ready_the_card_says_so_and_a_start_that_was_refused_says_why()
+    {
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Allowed = true, Starting = true } };
+        var model = Model(here);
+        await model.Open();
+
+        model.ScreenStarting.Should().Be("Getting this screen ready. The first time, Drover downloads its screen driver.");
+
+        var refused = "The screen driver on this computer is not the file Drover expects, so it was not started.";
+        here.Shown = here.Shown with { Starting = false, Problem = refused };
+        here.Raise();
+
+        model.ScreenStarting.Should().BeNull();
+        model.ScreenProblem.Should().Be(refused);
+
+        here.Shown = Ready() with { Starting = true };
+        here.Raise();
+        model.ScreenStarting.Should().BeNull("a screen that is off is not being made ready");
+    }
+
+    [Fact]
+    public async Task In_use_names_the_bot_and_the_app_with_pause_and_paused_offers_resume()
+    {
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Allowed = true, InUse = true, Bot = "Sample bot" } };
+        var model = Model(here);
+        await model.Open();
+
+        model.ScreenState.Should().Be(ScreenCardState.InUse);
+        model.ScreenActivity.Should().Be("Sample bot is using this screen", "before its first action in an app");
+
+        here.Shown = here.Shown with { App = "Sample mail" };
+        here.Raise();
+        model.ScreenActivity.Should().Be("Sample bot is using Sample mail");
+
+        model.PauseScreen();
+        here.Shown = here.Shown with { Paused = true };
+        here.Raise();
+
+        model.ScreenState.Should().Be(ScreenCardState.Paused);
+        model.ScreenActivity.Should().Be("Paused");
+
+        model.ResumeScreen();
+        here.Shown = here.Shown with { Paused = false, InUse = false, Bot = null, App = null };
+        here.Raise();
+
+        model.ScreenState.Should().Be(ScreenCardState.On);
+        here.Asked.Should().Equal("pause", "resume");
+        ComputersViewModel.UsingWords(null, "Sample mail").Should().Be("A bot is using Sample mail", "an older server sends no name");
+    }
+
+    [Fact]
+    public async Task A_screen_that_could_not_start_says_so()
+    {
+        const string Problem = "A sample reason the screen did not start.";
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Allowed = true, Problem = Problem } };
+        var model = Model(here);
+        await model.Open();
+
+        model.ScreenState.Should().Be(ScreenCardState.On);
+        model.ScreenProblem.Should().Be(Problem);
+    }
+
+    [Fact]
+    public async Task The_apps_bots_may_always_use_are_listed_and_removed_on_this_computer()
+    {
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sample laptop", connected: true)]);
+        IReadOnlyList<AllowedScreenApp> apps = [new("com.sample.mail", "Sample mail"), new("com.sample.notes", "Sample notes")];
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Apps = apps } };
+        var model = Model(here);
+        await model.Open();
+        var before = Server.Addresses.Count;
+
+        model.ScreenState.Should().Be(ScreenCardState.Off);
+        model.AllowedApps.Should().Equal(apps, "an app allowed earlier can be removed while the switch is off");
+
+        model.RemoveAllowedApp("com.sample.mail");
+        here.Shown = here.Shown with { Apps = [apps[1]] };
+        here.Raise();
+
+        here.Asked.Should().Contain("remove app com.sample.mail");
+        model.AllowedApps.Should().Equal(apps[1]);
+        Server.Addresses.Count.Should().Be(before, "the list is kept on this computer only");
+    }
+
+    [Fact]
+    public async Task Advanced_holds_four_switches_that_start_off_and_each_says_what_it_risks()
+    {
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sample laptop", connected: true)]);
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() };
+        var model = Model(here);
+        await model.Open();
+        var before = Server.Addresses.Count;
+
+        model.ScreenFreedoms.Should().BeEmpty("there is nothing to loosen on a screen that is off");
+        await model.SetScreenFreedom(ScreenFreedom.EveryApp, true);
+        here.Asked.Should().NotContain(asked => asked.StartsWith("freedom", StringComparison.Ordinal));
+
+        here.Shown = here.Shown with { Allowed = true };
+        here.Raise();
+
+        model.ScreenFreedoms.Should().Equal(
+            new ScreenFreedomRow(ScreenFreedom.EveryApp, "Always allow every app", "Bots stop asking before they use an app, so a bot can act in any app that is open.", false),
+            new ScreenFreedomRow(
+                ScreenFreedom.GuardedApps,
+                "Let bots into password, banking, terminal and settings apps",
+                "A bot can then see and change what those apps hold, and run commands in a terminal.",
+                false),
+            new ScreenFreedomRow(
+                ScreenFreedom.AnyKeys,
+                "Let bots press any key combination",
+                "A bot can then lock the screen, sign you out, open a place to run commands, or delete for good.",
+                false),
+            new ScreenFreedomRow(ScreenFreedom.AnyText, "Let bots type any text", "A bot can then type a command that destroys data or runs a download.", false));
+        model.ScreenFreedomsSummary.Should().Be("Every safeguard is on");
+        ComputersViewModel.AdvancedTitle.Should().Be("Advanced");
+        ComputersViewModel.FreedomsSentence.Should().Contain("no bot and no server can change them");
+
+        await model.SetScreenFreedom(ScreenFreedom.EveryApp, true);
+        await model.SetScreenFreedom(ScreenFreedom.AnyText, true);
+        await model.SetScreenFreedom(ScreenFreedom.AnyText, false);
+
+        here.Asked.Should().ContainInOrder("freedom EveryApp True", "freedom AnyText True", "freedom AnyText False");
+        Server.Addresses.Count.Should().Be(before, "these are kept on this computer only");
+
+        here.Shown = here.Shown with { Freedoms = [ScreenFreedom.EveryApp] };
+        here.Raise();
+        model.ScreenFreedoms.Select(row => row.On).Should().Equal(true, false, false, false);
+        model.ScreenFreedomsSummary.Should().Be("1 safeguard is off", "a safeguard that is off is said while Advanced is closed");
+
+        here.Shown = here.Shown with { Freedoms = [ScreenFreedom.EveryApp, ScreenFreedom.AnyKeys, ScreenFreedom.AnyText] };
+        here.Raise();
+        model.ScreenFreedomsSummary.Should().Be("3 safeguards are off");
+    }
+
+    [Fact]
+    public void Every_control_of_the_screen_has_words_and_an_accessible_name()
+    {
+        ComputersViewModel.ScreenSwitchWords.Should().Be("Let bots use this screen");
+        ComputersViewModel.TakeOverSwitchWords.Should().Be("Let bots take over the screen");
+        ComputersViewModel.AlwaysAllowedTitle.Should().Be("Apps bots may always use");
+        ComputersViewModel.PauseWords.Should().Be("Pause");
+        ComputersViewModel.ResumeWords.Should().Be("Resume");
+        ComputersViewModel.PauseAccessibleName.Should().StartWith(ComputersViewModel.PauseWords, "a name a person can say starts with what the button shows");
+        ComputersViewModel.ResumeAccessibleName.Should().StartWith(ComputersViewModel.ResumeWords);
+        ComputersViewModel.RemoveAppAccessibleName("Sample mail").Should().Be("Remove Sample mail from the apps bots may always use");
+        ScreenAppPromptViewModel.AllowOnceWords.Should().Be("Allow once");
+        ScreenAppPromptViewModel.DontAllowWords.Should().Be("Don't allow");
+        ScreenAppPromptViewModel.AlwaysAllowFor("Sample mail").Should().Be("Always allow Sample mail");
+    }
+
+    [Fact]
+    public void The_question_for_an_app_names_the_bot_and_the_app_and_takes_one_of_three_answers()
+    {
+        var first = new ScreenAppRequest(Guid.Parse("0196f1a0-0000-7000-8000-0000000000e1"), "Sample bot", "Sample mail");
+        var second = new ScreenAppRequest(Guid.Parse("0196f1a0-0000-7000-8000-0000000000e2"), "Sample bot", "Sample notes");
+        var third = new ScreenAppRequest(Guid.Parse("0196f1a0-0000-7000-8000-0000000000e3"), "A bot", "Sample files");
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Allowed = true } };
+        var prompt = new ScreenAppPromptViewModel(here);
+        List<string?> told = [];
+        prompt.PropertyChanged += (_, changed) => told.Add(changed.PropertyName);
+
+        prompt.Open.Should().BeFalse("nothing asks until a bot acts in an app");
+        prompt.Question.Should().BeNull();
+
+        here.Shown = here.Shown with { Asking = [first, second, third] };
+        here.Raise();
+
+        told.Should().Contain(nameof(ScreenAppPromptViewModel.Open));
+        prompt.Open.Should().BeTrue();
+        prompt.Question.Should().Be("Sample bot needs your yes to use Sample mail.");
+        prompt.AlwaysAllowWords.Should().Be("Always allow Sample mail");
+
+        prompt.Answer(ScreenAppChoice.AllowOnce);
+        here.Shown = here.Shown with { Asking = [second, third] };
+        here.Raise();
+        prompt.Question.Should().Be("Sample bot needs your yes to use Sample notes.", "the next request waits its turn");
+
+        prompt.Answer(ScreenAppChoice.AlwaysAllow);
+        here.Shown = here.Shown with { Asking = [third] };
+        here.Raise();
+        prompt.Question.Should().Be("A bot needs your yes to use Sample files.");
+
+        prompt.Answer(ScreenAppChoice.DontAllow);
+        here.Shown = here.Shown with { Asking = [] };
+        here.Raise();
+
+        prompt.Open.Should().BeFalse();
+        prompt.Answer(ScreenAppChoice.AllowOnce);
+        here.Asked.Should().Equal(
+            [$"answer {first.Id} AllowOnce", $"answer {second.Id} AlwaysAllow", $"answer {third.Id} DontAllow"],
+            "an answer goes to the request it was given for, and nothing is answered when nothing asks");
+    }
+
+    [Fact]
+    public void Closing_the_question_allows_nothing()
+    {
+        var request = new ScreenAppRequest(Guid.Parse("0196f1a0-0000-7000-8000-0000000000e1"), "Sample bot", "Sample mail");
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() with { Allowed = true, Asking = [request] } };
+        var prompt = new ScreenAppPromptViewModel(here);
+
+        prompt.Close();
+
+        here.Asked.Should().Equal($"answer {request.Id} closed");
+        new ScreenAppPromptViewModel().Open.Should().BeFalse("a phone or a browser is not one of the person's computers");
+    }
+
+    #endregion
+
     #region Private Methods
+
+    private static ThisComputerState Paired() => new(true, laptopId, ["/home/sample/site"], false, false);
+
+    private static ThisScreenState Ready() => new(ScreenReadiness.Ready, false, false, []);
 
     private ComputersViewModel Model(Func<Uri?>? signedInOrigin = null) =>
         new(Server.CreateApi(timeProvider: time, signedInOrigin: signedInOrigin), Session, time, NullLogger<ComputersViewModel>.Instance);
@@ -408,6 +744,10 @@ public sealed class ComputersViewModelTests : ViewModelTest
 
         public ThisComputerState? Paired { get; set; }
 
+        public ThisScreenState Shown { get; set; } = ThisScreenState.None;
+
+        public int Checks { get; private set; }
+
         public List<string> Asked { get; } = [];
 
         #endregion
@@ -437,6 +777,28 @@ public sealed class ComputersViewModelTests : ViewModelTest
         public Task SetAllowShared(Guid spaceId, bool allowed) => Record($"shared {spaceId} {allowed}");
 
         public Task StopSharing(Guid spaceId) => Record($"stop {spaceId}");
+
+        public ThisScreenState Screen => Shown;
+
+        public Task CheckScreen()
+        {
+            Checks++;
+            return Task.CompletedTask;
+        }
+
+        public Task SetAllowScreen(bool allowed) => Record($"screen {allowed}");
+
+        public Task SetTakeOver(bool allowed) => Record($"take over {allowed}");
+
+        public Task SetScreenFreedom(ScreenFreedom freedom, bool allowed) => Record($"freedom {freedom} {allowed}");
+
+        public void PauseScreen() => Asked.Add("pause");
+
+        public void ResumeScreen() => Asked.Add("resume");
+
+        public void RemoveAllowedApp(string id) => Asked.Add($"remove app {id}");
+
+        public void AnswerApp(Guid request, ScreenAppChoice? choice) => Asked.Add($"answer {request} {choice?.ToString() ?? "closed"}");
 
         #endregion
 

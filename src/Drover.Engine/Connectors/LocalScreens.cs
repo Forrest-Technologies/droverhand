@@ -85,9 +85,7 @@ public sealed class LocalScreens(
             throw new BuiltinToolException(found.Refusal!);
         }
 
-        var botName = await call.Tenant.Transact(
-            async services => (await services.GetRequiredService<BotRepository>().FindBot(reach.RootBotId, cancellationToken))?.Name ?? "This bot",
-            cancellationToken);
+        var botName = found.RootBot ?? "This bot";
         var arguments = JsonNode.Parse(call.Arguments.GetRawText()) as JsonObject ?? [];
         arguments["computer"] = computer.Name;
         var consent = ConsentSentence(botName, computer.Name);
@@ -104,8 +102,8 @@ public sealed class LocalScreens(
 
     public async Task<JsonElement> Windows(BuiltinToolCall call, CancellationToken cancellationToken)
     {
-        var (computer, reach) = await Choose(call, cancellationToken);
-        var request = new LocalScreenJob(RunOf(reach), ConversationOf(reach));
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenJob(RunOf(reach), ConversationOf(reach), bot);
         var outcome = await broker.RunJob(call, computer.Id, ConnectorJobKind.ScreenWindows, JsonSerializer.SerializeToElement(request), cancellationToken);
 
         // The titles of the person's windows are text from anywhere.
@@ -134,7 +132,7 @@ public sealed class LocalScreens(
     {
         var window = Id(call.Arguments, "window");
         var question = ScreenDescriber.ReadQuestion(call.Arguments);
-        var (computer, reach) = await Choose(call, cancellationToken);
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
         var reader = await describer.FindReader(call, cancellationToken);
 
         if (reader is null && !call.ModelSeesImages)
@@ -142,7 +140,7 @@ public sealed class LocalScreens(
             throw new BuiltinToolException(CannotSeeSentence);
         }
 
-        var request = new LocalScreenLookJob(RunOf(reach), ConversationOf(reach), window);
+        var request = new LocalScreenLookJob(RunOf(reach), ConversationOf(reach), window, bot);
         var outcome = await broker.RunScreenJob(call, computer.Id, ConnectorJobKind.ScreenLook, JsonSerializer.SerializeToElement(request), cancellationToken);
 
         // What the screen shows is text and pixels from anywhere.
@@ -189,8 +187,8 @@ public sealed class LocalScreens(
         var (element, x, y) = Target(arguments, required: true);
         var button = ComputerTools.Word<MouseButton>(arguments, "button") ?? MouseButton.Left;
         var twice = ComputerTools.Flag(arguments, "double");
-        var (computer, reach) = await Choose(call, cancellationToken);
-        var request = new LocalScreenClickJob(RunOf(reach), ConversationOf(reach), window, element, x, y, button.ToString().ToLowerInvariant(), twice);
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenClickJob(RunOf(reach), ConversationOf(reach), window, element, x, y, button.ToString().ToLowerInvariant(), twice, bot);
         return await Act(call, computer, ConnectorJobKind.ScreenClick, JsonSerializer.SerializeToElement(request), cancellationToken);
     }
 
@@ -215,8 +213,8 @@ public sealed class LocalScreens(
         }
 
         var element = Id(arguments, "element");
-        var (computer, reach) = await Choose(call, cancellationToken);
-        var request = new LocalScreenTypeJob(RunOf(reach), ConversationOf(reach), window, text, element);
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenTypeJob(RunOf(reach), ConversationOf(reach), window, text, element, bot);
         return await Act(call, computer, ConnectorJobKind.ScreenType, JsonSerializer.SerializeToElement(request), cancellationToken);
     }
 
@@ -225,8 +223,8 @@ public sealed class LocalScreens(
         var arguments = call.Arguments;
         var window = RequiredId(arguments, "window");
         var keys = Keys(arguments);
-        var (computer, reach) = await Choose(call, cancellationToken);
-        var request = new LocalScreenKeyJob(RunOf(reach), ConversationOf(reach), window, keys);
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenKeyJob(RunOf(reach), ConversationOf(reach), window, keys, bot);
         return await Act(call, computer, ConnectorJobKind.ScreenKey, JsonSerializer.SerializeToElement(request), cancellationToken);
     }
 
@@ -243,8 +241,8 @@ public sealed class LocalScreens(
         }
 
         var (element, x, y) = Target(arguments, required: false);
-        var (computer, reach) = await Choose(call, cancellationToken);
-        var request = new LocalScreenScrollJob(RunOf(reach), ConversationOf(reach), window, direction.ToString().ToLowerInvariant(), amount, element, x, y);
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenScrollJob(RunOf(reach), ConversationOf(reach), window, direction.ToString().ToLowerInvariant(), amount, element, x, y, bot);
         return await Act(call, computer, ConnectorJobKind.ScreenScroll, JsonSerializer.SerializeToElement(request), cancellationToken);
     }
 
@@ -256,9 +254,11 @@ public sealed class LocalScreens(
     /// The computer the call runs on, with every rule read again when it runs: the server may have turned the screen
     /// off, the computer may have stopped offering it, or the bot may have lost its reader, since the call was
     /// offered. Read as the run's person, so row-level security leaves out every other member's computer. The
-    /// computer picked now must be one whose screen its person allowed in this conversation.
+    /// computer picked now must be one whose screen its person allowed in this conversation. With it comes the name
+    /// of the bot the person talks to there, the root run's bot, which every job carries so the computer can tell
+    /// its person who asks: the approval and each app's yes are for that bot and the bots it hands work to.
     /// </summary>
-    private async Task<(Connector Computer, LocalReach Reach)> Choose(BuiltinToolCall call, CancellationToken cancellationToken)
+    private async Task<(Connector Computer, LocalReach Reach, string? Bot)> Choose(BuiltinToolCall call, CancellationToken cancellationToken)
     {
         var found = await Find(call, cancellationToken);
 
@@ -268,45 +268,50 @@ public sealed class LocalScreens(
         }
 
         return await Approved(call, computer, reach, cancellationToken)
-            ? (computer, reach)
+            ? (computer, reach, found.RootBot)
             : throw new BuiltinToolException(
                 $"The screen of {computer.Name} was not allowed in this conversation. Name the computer its person allowed, or ask again.");
     }
 
-    /// <summary>The computer a call means and the run's reach, or the sentence that says why it may use none.</summary>
-    private async Task<(Connector? Computer, LocalReach? Reach, string? Refusal)> Find(BuiltinToolCall call, CancellationToken cancellationToken)
+    /// <summary>
+    /// The computer a call means, the run's reach and the root bot's name, or the sentence that says why it may use
+    /// none.
+    /// </summary>
+    private async Task<(Connector? Computer, LocalReach? Reach, string? Refusal, string? RootBot)> Find(BuiltinToolCall call, CancellationToken cancellationToken)
     {
         if (!deployment.Value.Rules.AllowLocalConnectors)
         {
-            return (null, null, ConnectorService.TurnedOff);
+            return (null, null, ConnectorService.TurnedOff, null);
         }
 
         if (!deployment.Value.Rules.AllowLocalScreen)
         {
-            return (null, null, TurnedOff);
+            return (null, null, TurnedOff, null);
         }
 
-        var (reach, hasReader) = await call.Tenant.Transact(
+        var (reach, hasReader, rootBot) = await call.Tenant.Transact(
             async services =>
             {
                 var read = await LocalReach.Read(services, call.RunId, hub.HasOpenClaim, time.GetUtcNow(), cancellationToken);
-                var bot = await services.GetRequiredService<BotRepository>().FindBot(call.BotId, cancellationToken);
-                return (read, bot?.SandboxSettings.ScreenReader is not null);
+                var bots = services.GetRequiredService<BotRepository>();
+                var bot = await bots.FindBot(call.BotId, cancellationToken);
+                var root = read.RootBotId == call.BotId ? bot : await bots.FindBot(read.RootBotId, cancellationToken);
+                return (read, bot?.SandboxSettings.ScreenReader is not null, root?.Name);
             },
             cancellationToken);
 
         if (reach.Kind is not LocalRootKind.Attended)
         {
-            return (null, reach, AttendedOnlySentence);
+            return (null, reach, AttendedOnlySentence, rootBot);
         }
 
         if (!call.ModelSeesImages && !hasReader)
         {
-            return (null, reach, CannotSeeSentence);
+            return (null, reach, CannotSeeSentence, rootBot);
         }
 
         var (computer, refusal) = Pick(reach, ComputerName(call.Arguments));
-        return (computer?.Connector, reach, refusal);
+        return (computer?.Connector, reach, refusal, rootBot);
     }
 
     /// <summary>

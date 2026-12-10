@@ -6,7 +6,8 @@ namespace Drover.Native.Platform;
 /// shown. The connector's token, its folders and the two switches are kept in the app's secure storage, never in a
 /// file, under the space they belong to. One connector runs for each space while the app is open and the person who
 /// paired it is signed in to the same server; signing out, or closing the app, stops every one, and with them every
-/// agent program they started.
+/// agent program they started. The computer's screen is the one <see cref="DesktopScreen"/> beside it: every space's
+/// connector is handed its screen jobs, and is started again when the screen is turned on or off, so each reports it.
 /// </summary>
 internal sealed class DesktopConnector : IThisComputer, IDisposable
 {
@@ -25,6 +26,8 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
     private readonly ILogger<DesktopConnector> logger;
 
     private readonly string? version;
+
+    private readonly DesktopScreen? thisScreen;
 
     private readonly Lock gate = new();
 
@@ -65,7 +68,8 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
         Func<Task<string?>> pickFolder,
         Func<Uri, HttpClient> connect,
         ILogger<DesktopConnector> logger,
-        string? version)
+        string? version,
+        DesktopScreen? thisScreen = null)
     {
         this.api = api;
         this.session = session;
@@ -74,6 +78,9 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
         this.connect = connect;
         this.logger = logger;
         this.version = version;
+        this.thisScreen = thisScreen;
+        thisScreen?.Changed += Tell;
+        thisScreen?.Reconnect = Reconnect;
         session.Changed += OnSessionChanged;
     }
 
@@ -117,6 +124,12 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
         }
 
         servingFor = person;
+        if (thisScreen is not null)
+        {
+            // Before the connectors start, so each reports the screen from its first state on.
+            await thisScreen.Open(person.Value);
+        }
+
         foreach (var spaceId in await Spaces())
         {
             if (await Read(spaceId) is not { } kept || kept.UserId != person)
@@ -162,6 +175,11 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
         }
 
         await Task.WhenAll(stopping.Select(entry => entry.Task)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (thisScreen is not null)
+        {
+            await thisScreen.Close();
+        }
+
         Tell();
     }
 
@@ -182,6 +200,13 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
         if (session.Current?.UserId is not { } person)
         {
             return;
+        }
+
+        if (thisScreen is not null && servingFor is null)
+        {
+            // The app was opened by somebody already signed in: their screen switches are read before they pair.
+            servingFor = person;
+            await thisScreen.Open(person);
         }
 
         try
@@ -256,6 +281,24 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
         await Forget(spaceId);
     }
 
+    public ThisScreenState Screen => thisScreen?.State ?? ThisScreenState.None;
+
+    public Task CheckScreen() => thisScreen?.Check() ?? Task.CompletedTask;
+
+    public Task SetAllowScreen(bool allowed) => thisScreen?.SetAllowed(allowed) ?? Task.CompletedTask;
+
+    public Task SetTakeOver(bool allowed) => thisScreen?.SetTakeOver(allowed) ?? Task.CompletedTask;
+
+    public Task SetScreenFreedom(ScreenFreedom freedom, bool allowed) => thisScreen?.SetFreedom(freedom, allowed) ?? Task.CompletedTask;
+
+    public void PauseScreen() => thisScreen?.Pause();
+
+    public void ResumeScreen() => thisScreen?.Resume();
+
+    public void RemoveAllowedApp(string id) => thisScreen?.RemoveApp(id);
+
+    public void AnswerApp(Guid request, ScreenAppChoice? choice) => thisScreen?.Answer(request, choice);
+
     /// <summary>
     /// Stops every connector when the app closes. The process ends right after, so this waits, a few seconds at most,
     /// for each connector to stop the agent programs it started; a wait that cannot use await is the one way to do it.
@@ -282,6 +325,12 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
         }
 
         SpinWait.SpinUntil(() => stopping.TrueForAll(task => task.IsCompleted), StopWithin);
+        if (thisScreen is not null)
+        {
+            thisScreen.Changed -= Tell;
+            thisScreen.Reconnect = null;
+            thisScreen.Dispose();
+        }
     }
 
     #endregion
@@ -381,7 +430,7 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
                 using var http = connect(credential.Origin);
                 using var connector = new ConnectorApi(http, store, TimeProvider.System);
                 var settings = new ConnectorSettings(guard.Folders, AgentRegistry.Installed(), version, kept.AllowRoutines, kept.AllowShared);
-                using var loop = new ConnectorLoop(connector, settings, guard, store, logger);
+                using var loop = new ConnectorLoop(connector, settings, guard, store, logger, screen: thisScreen?.Jobs);
                 await loop.Run(stopping);
                 return;
             }
@@ -409,6 +458,26 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
             catch (OperationCanceledException stopped) when (stopping.IsCancellationRequested)
             {
                 logger.LogDebug(stopped, "The connector stopped while it waited to try again");
+            }
+        }
+    }
+
+    // The screen was turned on or off: each running connector starts again and reports the screen it is now handed.
+    private async Task Reconnect()
+    {
+        List<Guid> spaces;
+        lock (gate)
+        {
+            spaces = [.. serving.Keys];
+        }
+
+        foreach (var spaceId in spaces)
+        {
+            if (await Read(spaceId) is { } kept
+                && await new SecureTokenStore(storage, CredentialKey(spaceId)).Load(CancellationToken.None) is { } credential)
+            {
+                await StopServing(spaceId);
+                Start(spaceId, kept, credential);
             }
         }
     }

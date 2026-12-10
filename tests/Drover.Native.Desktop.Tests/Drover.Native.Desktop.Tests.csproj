@@ -23,7 +23,25 @@
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/SystemSecrets.cs" Link="Desktop/SystemSecrets.cs" />
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/DesktopConnector.cs" Link="Desktop/DesktopConnector.cs" />
     <Compile Include="../../src/Drover.Native/Platforms/Desktop/SecureTokenStore.cs" Link="Desktop/SecureTokenStore.cs" />
+    <Compile Include="../../src/Drover.Native/Platforms/Desktop/Screen/*.cs" Link="Desktop/Screen/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../src/Drover.Native/Platforms/Desktop/Screen/driver.json" Link="Desktop/Screen/driver.json" LogicalName="Drover.Native.ScreenDriver.json" />
   </ItemGroup>
+
+  <!-- The stand-in for the screen driver that the screen's tests start as a child. Only its program files are wanted
+       beside the tests; nothing of it is compiled in. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Drover.Native.Desktop.FakeDriver\Drover.Native.Desktop.FakeDriver.csproj" ReferenceOutputAssembly="false" OutputItemType="FakeDriverFile" />
+  </ItemGroup>
+
+  <Target Name="CopyFakeDriver" AfterTargets="Build">
+    <PropertyGroup>
+      <FakeDriverFolder>@(FakeDriverFile->'%(RootDir)%(Directory)')</FakeDriverFolder>
+    </PropertyGroup>
+    <ItemGroup>
+      <FakeDriverProgram Include="$(FakeDriverFolder)fake-screen-driver*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FakeDriverProgram)" DestinationFolder="$(OutDir)fake-driver" SkipUnchangedFiles="true" />
+  </Target>
 
   <!-- The desktop's microphone and loudspeaker stand behind the audio interfaces of Drover.Presentation. -->
   <ItemGroup>
