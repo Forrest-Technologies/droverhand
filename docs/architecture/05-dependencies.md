@@ -122,6 +122,12 @@ The `docker-gate` service in `compose.yaml` is built from `src/Drover.EngineGate
 | --- | --- | --- | --- | --- |
 | `ghcr.io/wollomatic/socket-proxy` 1.14.0 | MIT | One maintainer, active, small Go program with no dependencies beyond the standard library | Forwards the Docker calls the sandbox adapter makes and refuses all others, so the server never holds the engine's socket | By digest, as `ntfy` is |
 
+The desktop app's screen layer will run one program it does not build, as a child process over MCP stdio, not a library ([ADR 0042](../adr/0042-the-screen-runs-through-a-pinned-driver.md)). Planned, not yet fetched by any code:
+
+| Program | License | Standing | Use | Pinned |
+| --- | --- | --- | --- | --- |
+| cua-driver (trycua/cua `libs/cua-driver`), default MIT driver only; the AGPL-3.0 perception extension is never fetched | MIT | Trycua, active, frequent releases; macOS parts use private system interfaces that system updates can break | Reads windows and their accessibility trees and drives input on the person's own Windows, macOS and Linux desktop | By version and per-platform SHA-256 in `driver.json`; macOS bundle signature checked before launch; telemetry off |
+
 ## Test and build dependencies
 
 The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/tree/1.9.1) (MIT) to package the existing Linux publish output. Both the tool and the [20251108 type-2 launcher](https://github.com/AppImage/type2-runtime/tree/20251108) are checksum-pinned. The launcher is a separate executable outside the DroverHand app. Its upstream license and notices, including libfuse's LGPL 2.1 terms, ship inside the AppImage under `usr/share/licenses/appimage`. The [launcher source and build instructions](https://github.com/AppImage/type2-runtime/blob/20251108/BUILD.md) identify the code needed to build a replacement runtime. Extract the DroverHand AppDir with `--appimage-extract` and use the replacement with appimagetool's `--runtime-file`.

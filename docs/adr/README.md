@@ -52,7 +52,8 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0035](0035-chat-interruptions-and-routine-destinations.md) | Chat waits for three kinds of human input | Proposed |
 | [0036](0036-surfaces-by-fill-and-a-derived-control-edge.md) | Surfaces are told apart by fill, and controls get a derived edge | Proposed in its pull request; supersedes the control radius of 0034 |
 | [0037](0037-external-agent-runtime-boundaries.md) | Govern external agent runtimes behind the run boundary | Accepted |
-| [0038](0038-bots-use-a-persons-own-screen-through-the-connector.md) | Bots use a person's own screen through the desktop app's connector | Proposed |
+| [0038](0038-bots-use-a-persons-own-screen-through-the-connector.md) | Bots use a person's own screen through the desktop app's connector | Proposed; driver, stopping and apps superseded by 0042 |
 | [0039](0039-a-connector-on-a-persons-own-computer.md) | A connector on a person's own computer uses outbound polling and its own bearer scheme | Accepted |
 | [0040](0040-claude-plan-through-the-official-cli.md) | The Claude plan runs the official Claude Code command line tool in a separate runner | Proposed in its pull request; supersedes part of 0037 |
 | [0041](0041-focus-and-running-frames-take-no-accent.md) | Focus and running frames take no accent color | Proposed in its pull request; supersedes part of 0030 |
+| [0042](0042-the-screen-runs-through-a-pinned-driver.md) | The screen runs through a pinned open source driver, structured first, in the background | Proposed in its pull request; supersedes part of 0038 |
