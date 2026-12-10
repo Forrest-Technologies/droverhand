@@ -10,14 +10,13 @@ internal sealed class Fold : Panel
 {
     #region Private Fields
 
-    private readonly System.Diagnostics.Stopwatch clock = new();
+    // Stops the move under way, when there is one.
+    private Action? stop;
 
     // How far open: 0 is closed, 1 is open.
     private double shown;
 
-    private double from;
-
-    private bool moving;
+    private bool Moving => stop is not null;
 
     #endregion
 
@@ -72,14 +71,19 @@ internal sealed class Fold : Panel
             return;
         }
 
-        from = shown;
+        var from = shown;
+        stop?.Invoke();
+        stop = null;
         Visibility = Visibility.Visible;
-        clock.Restart();
-        if (!moving)
-        {
-            moving = true;
-            CompositionTarget.Rendering += Step;
-        }
+        stop = Motion.Ease(
+            "DvDur2",
+            eased =>
+            {
+                shown = from + (((IsOpen ? 1 : 0) - from) * eased);
+                Opacity = shown;
+                InvalidateMeasure();
+            },
+            Rest);
     }
 
     #endregion
@@ -105,7 +109,7 @@ internal sealed class Fold : Panel
         }
 
         // Only while it moves: at rest it is as tall as what it holds, and a clip would cut a focus ring at its edge.
-        Clip = moving ? new RectangleGeometry { Rect = new(0, 0, finalSize.Width, finalSize.Height) } : null;
+        Clip = Moving ? new RectangleGeometry { Rect = new(0, 0, finalSize.Width, finalSize.Height) } : null;
         return finalSize;
     }
 
@@ -113,33 +117,11 @@ internal sealed class Fold : Panel
 
     #region Private Methods
 
-    // One frame: the same ease-out the dialogs use, from where it was to where it is going.
-    private void Step(object? sender, object e)
-    {
-        var whole = Motion.Duration("DvDur2").TotalMilliseconds;
-        var part = whole <= 0 ? 1 : Math.Min(1, clock.Elapsed.TotalMilliseconds / whole);
-        if (part >= 1)
-        {
-            Rest();
-            return;
-        }
-
-        var eased = 1 - Math.Pow(1 - part, 3);
-        shown = from + (((IsOpen ? 1 : 0) - from) * eased);
-        Opacity = shown;
-        InvalidateMeasure();
-    }
-
     // Open or closed, with nothing moving.
     private void Rest()
     {
-        if (moving)
-        {
-            moving = false;
-            CompositionTarget.Rendering -= Step;
-        }
-
-        clock.Reset();
+        stop?.Invoke();
+        stop = null;
         shown = IsOpen ? 1 : 0;
         Opacity = 1;
         Visibility = IsOpen ? Visibility.Visible : Visibility.Collapsed;

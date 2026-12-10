@@ -183,6 +183,51 @@ public static class Motion
         storyboard.Begin();
     }
 
+    /// <summary>
+    /// A transition: something opens or closes. <paramref name="at"/> is told how far along it is, from 0 to 1 on
+    /// the ease-out the dialogs use, once for each frame the screen draws over the duration, then
+    /// <paramref name="done"/> is called once. It runs once and stops; nothing repeats. With reduced motion
+    /// <paramref name="done"/> is called at once. Calling what it returns stops it where it is, without calling
+    /// <paramref name="done"/>.
+    /// </summary>
+    public static Action Ease(string durationKey, Action<double> at, Action done)
+    {
+        var whole = Duration(durationKey).TotalMilliseconds;
+        if (whole <= 0)
+        {
+            done();
+            return () => { };
+        }
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var stopped = false;
+
+        void Stop()
+        {
+            if (!stopped)
+            {
+                stopped = true;
+                CompositionTarget.Rendering -= Frame;
+            }
+        }
+
+        void Frame(object? sender, object e)
+        {
+            var part = Math.Min(1, clock.Elapsed.TotalMilliseconds / whole);
+            if (part >= 1)
+            {
+                Stop();
+                done();
+                return;
+            }
+
+            at(1 - Math.Pow(1 - part, 3));
+        }
+
+        CompositionTarget.Rendering += Frame;
+        return Stop;
+    }
+
     public static void StopTyping(TextBlock block)
     {
         if (typing.Remove(block, out var before))
