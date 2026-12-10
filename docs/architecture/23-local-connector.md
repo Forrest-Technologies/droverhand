@@ -101,6 +101,7 @@ The desktop head of `Drover.Native` references `Drover.Connector` in its desktop
 ## What never leaves the computer, and what does
 
 - **Stays on the person's computer:** the connector's refresh token, any local agent's own sign-in, that agent's model traffic and reasoning, and any file no job read.
+- **Never handed to a command a bot runs:** a variable whose name holds TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or APIKEY, ends in `_KEY`, or starts with `DROVER_` (`LocalProcess.IsSecretName`). An agent program keeps its variables, since it signs in with them. This does not stop a command from reading a key file inside an offered folder; offer only folders a bot may read in full.
 - **Reaches the server (and the bot's model provider when a job runs):** offered folder names and paths, reported agent names, client version, the two per-computer switches (shown to the connector's owner only), and whatever a job reads, prints, or returns as its result.
 
 ## Remaining layers (planned in #661)
