@@ -377,7 +377,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
 
         model.ScreenState.Should().Be(ScreenCardState.Hidden, "the screen is offered through this space's connector, and there is none yet");
         model.ScreenExplanation.Should().BeNull();
-        model.ScreenChecks.Should().BeEmpty();
+        model.ScreenCheckRows.Should().BeEmpty();
         model.AllowedApps.Should().BeEmpty();
 
         here.Current = Paired();
@@ -404,7 +404,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
         model.ScreenExplanation.Should().Be(
             "A bot you allow can see the apps on this screen and use them. What it sees goes to the bot's model. To stop it, press Pause here or click into the window it is using.",
             "Esc is promised only where this computer made it a stop key");
-        model.ScreenChecks.Should().BeEmpty();
+        model.ScreenCheckRows.Should().BeEmpty();
         model.ScreenActivity.Should().BeNull();
         model.ShowsTakeOver.Should().BeFalse("the second switch is there only while the first is on");
         here.Checks.Should().Be(1, "opening the card asks the system again");
@@ -455,15 +455,15 @@ public sealed class ComputersViewModelTests : ViewModelTest
         await model.Open();
 
         model.ScreenState.Should().Be(ScreenCardState.Off, "nothing is asked of the system until the person turns the switch on");
-        model.ScreenChecks.Should().BeEmpty("no check is listed before the person asks for the screen");
+        model.ScreenCheckRows.Should().BeEmpty("no check is listed before the person asks for the screen");
 
         here.Shown = here.Shown with { Allowed = true };
         here.Raise();
 
         model.ScreenState.Should().Be(state);
-        model.ScreenChecks.Should().ContainSingle().Which.Should().Match<ScreenCheckRow>(row =>
+        model.ScreenCheckRows.Should().ContainSingle().Which.Should().Match<ScreenCheckRow>(row =>
             row.Sentence == sentence && row.Status == "Not passed" && row.FixWords != null);
-        model.ScreenChecksSummary.Should().Be("1 check has not passed");
+        model.ScreenCheckSummary.Should().Be("1 check has not passed");
         model.CanTestScreen.Should().BeFalse("the test waits for every check");
         model.CanAllowScreen.Should().BeTrue("the person can turn it off again");
         model.ScreenExplanation.Should().StartWith(ComputersViewModel.ScreenSentence);
@@ -487,7 +487,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
         await model.Open();
 
         model.ScreenState.Should().Be(state);
-        model.ScreenChecks.Should().ContainSingle("the reason is said though the switch is off, because it cannot be turned")
+        model.ScreenCheckRows.Should().ContainSingle("the reason is said though the switch is off, because it cannot be turned")
             .Which.Should().Match<ScreenCheckRow>(row => row.Sentence == sentence && row.Fix == ScreenFix.None && row.FixWords == null);
         model.CanAllowScreen.Should().BeFalse();
         model.ScreenExplanation.Should().BeNull("nothing is promised about a screen that cannot be shared");
@@ -505,11 +505,11 @@ public sealed class ComputersViewModelTests : ViewModelTest
         var model = Model(here);
         await model.Open();
 
-        model.ScreenChecks.Should().BeEmpty("the fake reports no line yet");
+        model.ScreenCheckRows.Should().BeEmpty("the fake reports no line yet");
 
         here.Shown = here.Shown with { Checks = [new(ScreenCheckKind.Driver, ScreenFinding.Checking)] };
         here.Raise();
-        model.ScreenChecks.Should().ContainSingle().Which.Should().Match<ScreenCheckRow>(row =>
+        model.ScreenCheckRows.Should().ContainSingle().Which.Should().Match<ScreenCheckRow>(row =>
             row.Sentence == "Getting this screen ready. The first time, Drover downloads its screen driver."
             && row.Status == "Checking" && row.Waiting && row.FixWords == null);
 
@@ -517,7 +517,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
         here.Shown = here.Shown with { Starting = false, Problem = refused, Checks = [new(ScreenCheckKind.Driver, ScreenFinding.DriverFailed)] };
         here.Raise();
 
-        model.ScreenChecks.Should().ContainSingle().Which.Should().Match<ScreenCheckRow>(row =>
+        model.ScreenCheckRows.Should().ContainSingle().Which.Should().Match<ScreenCheckRow>(row =>
             row.Sentence == refused && row.Status == "Not passed" && row.FixWords == "Try again");
         await model.FixScreen(ScreenFix.TryAgain);
         await model.FixScreen(ScreenFix.None);
@@ -525,7 +525,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
 
         here.Shown = Ready() with { Starting = true, Checks = [new(ScreenCheckKind.Driver, ScreenFinding.Checking)] };
         here.Raise();
-        model.ScreenChecks.Should().BeEmpty("a screen that is off is not being made ready");
+        model.ScreenCheckRows.Should().BeEmpty("a screen that is off is not being made ready");
     }
 
     [Theory]
@@ -558,7 +558,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
         var model = Model(here);
         await model.Open();
 
-        var row = model.ScreenChecks.Should().ContainSingle().Subject;
+        var row = model.ScreenCheckRows.Should().ContainSingle().Subject;
         row.Sentence.Should().Be(sentence).And.EndWith(".", "a line is a whole sentence");
         row.Status.Should().Be(status);
         row.FixWords.Should().Be(fix);
@@ -586,12 +586,12 @@ public sealed class ComputersViewModelTests : ViewModelTest
         var model = Model(here);
         await model.Open();
 
-        model.ScreenChecks.Should().ContainSingle().Which.Sentence.Should().Be(
+        model.ScreenCheckRows.Should().ContainSingle().Which.Sentence.Should().Be(
             "This desktop session is Wayland on a sample desktop. Your desktop does not let apps control other windows yet.");
 
         here.Shown = Ready() with { Allowed = true, Checks = [new(ScreenCheckKind.LinuxSession, ScreenFinding.Passed, "X11")] };
         here.Raise();
-        model.ScreenChecks.Should().ContainSingle().Which.Sentence.Should().Be("This desktop session is X11, which the screen driver can use.");
+        model.ScreenCheckRows.Should().ContainSingle().Which.Sentence.Should().Be("This desktop session is X11, which the screen driver can use.");
     }
 
     [Fact]
@@ -618,7 +618,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
 
         here.Shown = Ready() with { Allowed = true, Checks = [new(ScreenCheckKind.MacAccessibility, ScreenFinding.Passed)] };
         here.Raise();
-        model.ScreenChecksSummary.Should().Be("Every check passes", "the permission the person gave shows without a press");
+        model.ScreenCheckSummary.Should().Be("Every check passes", "the permission the person gave shows without a press");
         time.Advance(ComputersViewModel.ScreenCheckEvery * 3);
         await Task.Yield();
         here.Checks.Should().Be(3, "nothing is asked while every check passes");
@@ -715,7 +715,7 @@ public sealed class ComputersViewModelTests : ViewModelTest
         await model.Open();
 
         model.ScreenState.Should().Be(ScreenCardState.On);
-        model.ScreenChecks.Should().ContainSingle().Which.Sentence.Should().Be(Problem);
+        model.ScreenCheckRows.Should().ContainSingle().Which.Sentence.Should().Be(Problem);
     }
 
     [Fact]

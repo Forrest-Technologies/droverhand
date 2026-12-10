@@ -120,7 +120,7 @@ public sealed class ComputersPage : Screen
         AutomationProperties.SetAutomationId(allowScreen, "AllowScreenSwitch");
         AutomationProperties.SetAutomationId(takeOver, "TakeOverSwitch");
         AutomationProperties.SetAutomationId(advanced, "ScreenAdvanced");
-        AutomationProperties.SetAutomationId(checks, "ScreenChecks");
+        AutomationProperties.SetAutomationId(checks, "ScreenCheckRows");
         checks.CopyText = () => model.ScreenDetails;
         AutomationProperties.SetAutomationId(screenAction, "ScreenPauseButton");
         allowScreen.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) =>
@@ -355,7 +355,7 @@ public sealed class ComputersPage : Screen
 
     // Everything the screen part of the card says, so the card is drawn again only when one of them changed.
     private string ScreenShown() =>
-        $"{model.ScreenState}|{model.ScreenExplanation}|{model.ScreenChecks.Count > 0}|{model.ScreenActivity}|{model.ShowsTakeOver}|{string.Join('\n', model.AllowedApps.Select(app => $"{app.Id}\t{app.Name}"))}";
+        $"{model.ScreenState}|{model.ScreenExplanation}|{model.ScreenCheckRows.Count > 0}|{model.ScreenActivity}|{model.ShowsTakeOver}|{string.Join('\n', model.AllowedApps.Select(app => $"{app.Id}\t{app.Name}"))}";
 
     private void ShowScreenAction()
     {
@@ -379,7 +379,7 @@ public sealed class ComputersPage : Screen
             yield return Styles.Text(explanation, "DvTextSecondary");
         }
 
-        if (model.ScreenChecks.Count > 0)
+        if (model.ScreenCheckRows.Count > 0)
         {
             yield return checks;
         }
@@ -417,7 +417,7 @@ public sealed class ComputersPage : Screen
     // check stops passing, because that line is then what the person has to act on.
     private void ShowChecks()
     {
-        var rows = model.ScreenChecks;
+        var rows = model.ScreenCheckRows;
         var shown = $"{string.Join('\n', rows.Select(row => $"{row.Kind}\t{row.Finding}\t{row.Sentence}"))}|{model.CanTestScreen}|{model.Screen.SelfTest}";
 
         if (shown == checksShown)
@@ -427,7 +427,7 @@ public sealed class ComputersPage : Screen
 
         var failedBefore = checksFailing;
         checksShown = shown;
-        checks.Summary = model.ScreenChecksSummary;
+        checks.Summary = model.ScreenCheckSummary;
 
         if (rows.Count == 0)
         {

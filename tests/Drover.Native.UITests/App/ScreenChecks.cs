@@ -809,7 +809,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 $"the screen's switch can{(stays ? "not" : string.Empty)} be turned while the system says {readiness}");
             Require(screen.Jobs is null, $"a screen is offered to bots while the system says {readiness}");
             Require(
-                await Shown("ScreenChecks") is Disclosure { Open: true, Summary: "1 check has not passed" },
+                await Shown("ScreenCheckRows") is Disclosure { Open: true, Summary: "1 check has not passed" },
                 $"the check panel is not open on its failing line while the system says {readiness}");
             Require(WindowSays(ScreenCheckPanel.NotPassedWords), $"the failing line does not say so in words while the system says {readiness}");
             Require(!ScrollsSideways(await Shown("AllowScreenSwitch")), $"the card scrolls sideways while the system says {readiness}");
@@ -831,7 +831,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         await Until("the fix to reach this computer", () => source.Fixes.Contains(ScreenFix.AccessibilitySettings) ? window.Content : null);
         Require(Find("ScreenTestStart") is null, "the self-test is offered while a check has not passed");
         await Turn("AllowScreenSwitch", on: false);
-        Require(Find("ScreenChecks") is null, "a screen that is off and can be turned on lists checks");
+        Require(Find("ScreenCheckRows") is null, "a screen that is off and can be turned on lists checks");
 
         source.Readiness = ScreenReadiness.Ready;
         await here.CheckScreen();
@@ -842,7 +842,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         // the self-test, which says how it went. The check build opens no test window, so its test does not pass.
         var checks = (Disclosure)await Until(
             "the check panel to say every check passes",
-            () => Find("ScreenChecks") is Disclosure { Summary: ScreenCheckPanel.EveryCheckPassesWords } panel ? panel : null);
+            () => Find("ScreenCheckRows") is Disclosure { Summary: ScreenCheckPanel.EveryCheckPassesWords } panel ? panel : null);
         Require(ScreenCheckPanel.Json(here.Screen).Contains("\"status\": \"ok\"", StringComparison.Ordinal), "the details do not say what the panel says");
         checks.Open = true;
         var test = (Button)await Shown("ScreenTestStart");

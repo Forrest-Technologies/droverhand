@@ -309,11 +309,11 @@ public sealed partial class ComputersViewModel(
     /// there once the person turned the switch on, and where the switch cannot be turned, to say why. Before that
     /// nothing is listed, because nothing is asked of the person before they ask for the screen.
     /// </summary>
-    public IReadOnlyList<ScreenCheckRow> ScreenChecks =>
+    public IReadOnlyList<ScreenCheckRow> ScreenCheckRows =>
         ScreenState is not ScreenCardState.Hidden && (Screen.Allowed || !CanAllowScreen) ? ScreenCheckPanel.Rows(Screen) : [];
 
     /// <summary>What the panel says while it is closed.</summary>
-    public string ScreenChecksSummary => ScreenCheckPanel.Summary(ScreenChecks);
+    public string ScreenCheckSummary => ScreenCheckPanel.Summary(ScreenCheckRows);
 
     /// <summary>The same lines as JSON, for "Copy details".</summary>
     public string ScreenDetails => ScreenCheckPanel.Json(Screen);
@@ -323,11 +323,11 @@ public sealed partial class ComputersViewModel(
     /// itself.
     /// </summary>
     public bool CanTestScreen =>
-        ScreenState is ScreenCardState.On && ScreenChecks is { Count: > 0 } rows && rows.All(row => row.Passed)
+        ScreenState is ScreenCardState.On && ScreenCheckRows is { Count: > 0 } rows && rows.All(row => row.Passed)
         && Screen.SelfTest is not ScreenSelfTest.Running;
 
     /// <summary>How the self-test went, in one sentence, or null before one was run.</summary>
-    public string? ScreenTestResult => ScreenChecks.Count > 0 ? ScreenCheckPanel.SelfTestSentence(Screen.SelfTest) : null;
+    public string? ScreenTestResult => ScreenCheckRows.Count > 0 ? ScreenCheckPanel.SelfTestSentence(Screen.SelfTest) : null;
 
     /// <summary>"Atlas is using Mail" while a bot uses the screen, "Paused" while the person stopped it, else null.</summary>
     public string? ScreenActivity => ScreenState switch
@@ -721,7 +721,7 @@ public sealed partial class ComputersViewModel(
         {
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                if (ScreenChecks.Any(row => !row.Passed))
+                if (ScreenCheckRows.Any(row => !row.Passed))
                 {
                     await here.CheckScreen();
                 }
