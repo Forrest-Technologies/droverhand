@@ -218,6 +218,8 @@ jobs:
           start_image() {
             local name=$1
             shift
+            # The single quotes are deliberate: the inner shell expands $0 and $@, not this one.
+            # shellcheck disable=SC2016
             setsid nohup bash -c 'docker build "$@" > "$0.log" 2>&1; echo $? > "$0.rc"' \
               "$RUNNER_TEMP/images/$name" "$@" < /dev/null > /dev/null 2>&1 &
           }
