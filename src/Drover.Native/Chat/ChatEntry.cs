@@ -1196,7 +1196,7 @@ public sealed class ChatEntry : ContentControl
         var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         var bubbles = ThemeTokens.Current.Surfaces.Conversation is ConversationStyle.Bubbles;
         var ringed = (moment || reveals) && FocusState is not FocusState.Unfocused;
-        ring.BorderBrush = ringed ? Tokens.Brush(this, "DvEmber") : clear;
+        ring.BorderBrush = ringed ? Tokens.Brush(this, Tokens.Focus) : clear;
         plate.Edge = shown?.Streaming is true ? Tokens.Brush(this, "DvIon") : null;
 
         // A bubble where both sides speak in bubbles has no line around it: its edge is its own surface.

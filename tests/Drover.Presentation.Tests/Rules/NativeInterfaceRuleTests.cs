@@ -217,6 +217,20 @@ public sealed partial class NativeInterfaceRuleTests
     }
 
     [Fact]
+    public void No_edge_or_focus_ring_takes_the_accent()
+    {
+        // ADR 0041: a frame's edge and a focus ring are plain ink. The accent is for what a person acts with. A switch
+        // that is on fills its track's line with the accent, which is its state and not an outline of a frame.
+        var found = from file in Repository.NativeFiles(".cs")
+                    where file.Path is not "Controls/Switch.cs" && !file.Path.StartsWith("Pages/Dev/", StringComparison.Ordinal)
+                    from line in file.Text.Split('\n')
+                    where line.Contains("\"DvEmber\"", StringComparison.Ordinal) && AccentOutline().IsMatch(line)
+                    select $"{file.Path}: {line.Trim()}";
+
+        found.Should().BeEmpty("an edge, a border and a focus ring take Tokens.Focus or a line token, never the accent");
+    }
+
+    [Fact]
     public void No_named_color_but_transparent_is_used_in_code()
     {
         var found = from file in Repository.NativeFiles(".cs")
@@ -989,6 +1003,9 @@ public sealed partial class NativeInterfaceRuleTests
 
     [GeneratedRegex(@"\b(no data|coming soon|sorry|oops|powerful|seamless|supercharge|magic|next-gen|AI-powered)\b|!""", RegexOptions.IgnoreCase)]
     private static partial Regex Filler();
+
+    [GeneratedRegex(@"\b(Edge|HoverEdge|Ring|BorderBrush|FocusVisualPrimaryBrush)\s*=")]
+    private static partial Regex AccentOutline();
 
     #endregion
 }

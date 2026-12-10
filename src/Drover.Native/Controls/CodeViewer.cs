@@ -219,7 +219,7 @@ internal sealed class CodeViewer
         panel.BorderBrush = Tokens.Brush(layer, "DvLine");
         header.BorderBrush = Tokens.Brush(layer, "DvLine");
         title.Foreground = Tokens.Brush(layer, "DvText");
-        scroll.FocusVisualPrimaryBrush = Tokens.Brush(layer, "DvEmber");
+        scroll.FocusVisualPrimaryBrush = Tokens.Brush(layer, Tokens.Focus);
 
         title.Text = shown.Label;
         AutomationProperties.SetName(panel, model.Title);

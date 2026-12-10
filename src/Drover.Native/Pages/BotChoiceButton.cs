@@ -27,7 +27,7 @@ public sealed class BotChoiceButton : Pressable
         frame.Role = FacetRole.Frame;
         frame.Fill = Tokens.Brush(this, IsHovered ? "DvBg2" : "DvBg1");
         frame.Edge = Tokens.Brush(this, "DvLine");
-        frame.Ring = HasKeyboardFocus ? Tokens.Brush(this, "DvEmber") : null;
+        frame.Ring = HasKeyboardFocus ? Tokens.Brush(this, Tokens.Focus) : null;
         Foreground = Tokens.Brush(this, "DvText");
     }
 

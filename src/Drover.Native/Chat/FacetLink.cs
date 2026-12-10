@@ -85,7 +85,7 @@ internal sealed class FacetLink : Pressable
         facet.Role = FacetRole.Control;
         facet.Fill = fill is null ? clear : Tokens.Brush(this, fill);
         facet.Edge = edge is null ? clear : Tokens.Brush(this, edge);
-        facet.Ring = HasKeyboardFocus ? Tokens.Brush(this, "DvEmber") : null;
+        facet.Ring = HasKeyboardFocus ? Tokens.Brush(this, Tokens.Focus) : null;
         Foreground = ink;
         InkParts(Content, ink);
     }

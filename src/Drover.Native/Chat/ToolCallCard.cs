@@ -274,7 +274,6 @@ public sealed class ToolCallCard : Grid
     {
         section.Title = model.Card.Label;
         section.Summary = model.Summary;
-        section.Running = model.Running;
         section.Open = model.Open;
         state.Text = model.Card.DecisionState ?? model.Card.State;
         state.Foreground = Tokens.Brush(this, model.StateKind switch

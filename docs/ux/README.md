@@ -64,7 +64,7 @@ A spec that needs a control that does not exist says so under "New pieces" and g
 ### Accessibility
 
 - Every control has an accessible name. For a `Field` it is its label. For an `IconButton` it is its `Label`. A spec gives the name where it differs from the visible text.
-- Focus order is reading order unless a spec gives another. Focus is always visible: the 2 px ember ring.
+- Focus order is reading order unless a spec gives another. Focus is always visible: the 2 px ring in plain `text-2` ink.
 - Touch targets are 44 px, pointer targets 32 px (`Targets.Minimum`).
 - A change the person did not cause (a result arriving, a failure) is announced through a live region: polite for results, assertive only for a failure that stops their work.
 - When a dialog or sheet opens, focus moves to its first field, or to its least destructive button when it has no field. When it closes, focus returns to the control that opened it.

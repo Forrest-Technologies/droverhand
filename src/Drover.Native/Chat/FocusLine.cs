@@ -26,7 +26,7 @@ internal sealed class FocusLine : ContentControl
         FocusVisualSecondaryThickness = new(0);
         FocusVisualMargin = new(-(Tokens.Number("DvFocusOffset") + Tokens.Number("DvFocusWidth")));
         LostFocus += (_, _) => IsTabStop = false;
-        this.WhenShownOrRethemed(() => FocusVisualPrimaryBrush = Tokens.Brush(this, "DvEmber"));
+        this.WhenShownOrRethemed(() => FocusVisualPrimaryBrush = Tokens.Brush(this, Tokens.Focus));
     }
 
     #endregion

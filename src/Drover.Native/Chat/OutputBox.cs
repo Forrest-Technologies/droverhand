@@ -119,7 +119,7 @@ internal sealed class OutputBox : Grid
         box.Background = Tokens.Brush(this, Fill);
         box.BorderBrush = Tokens.Brush(this, "DvLine");
         box.CornerRadius = new(Rounded ? Tokens.Number("DvRadiusCard") : 0);
-        scroll.FocusVisualPrimaryBrush = Tokens.Brush(this, "DvEmber");
+        scroll.FocusVisualPrimaryBrush = Tokens.Brush(this, Tokens.Focus);
         words.Foreground = Tokens.Brush(this, "DvText");
         words.Inlines.Clear();
 

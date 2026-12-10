@@ -132,9 +132,6 @@ public sealed class Disclosure : Grid
 
     public static readonly DependencyProperty EdgeProperty = Dp.Register<Disclosure, string?>(nameof(Edge), null, section => section.Show());
 
-    public static readonly DependencyProperty RunningProperty =
-        Dp.Register<Disclosure, bool>(nameof(Running), false, section => section.Show());
-
     public static readonly DependencyProperty OpenProperty =
         Dp.Register<Disclosure, bool>(nameof(Open), false, section => section.ShowOpenState());
 
@@ -184,13 +181,6 @@ public sealed class Disclosure : Grid
     {
         get => (string?)GetValue(EdgeProperty);
         set => SetValue(EdgeProperty, value);
-    }
-
-    /// <summary>True while a tool the section is about runs: its frame's edge lies still in the theme's own color.</summary>
-    public bool Running
-    {
-        get => (bool)GetValue(RunningProperty);
-        set => SetValue(RunningProperty, value);
     }
 
     // The edge's color when nothing marks it.
@@ -314,7 +304,7 @@ public sealed class Disclosure : Grid
             body.Content = Body;
         }
 
-        var edge = Running ? "DvEmber" : Edge ?? Resting;
+        var edge = Edge ?? Resting;
         toggle.Padding = Tokens.Space(Inset, Dense ? "DvSpace2" : "DvSpace3");
         if (frame is not null)
         {

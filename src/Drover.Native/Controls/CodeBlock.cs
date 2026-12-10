@@ -198,7 +198,7 @@ public sealed class CodeBlock : Grid
         box.BorderBrush = Tokens.Brush(this, "DvLine");
         bar.BorderBrush = Tokens.Brush(this, "DvLine");
         label.Foreground = Tokens.Brush(this, "DvText2");
-        body.FocusVisualPrimaryBrush = Tokens.Brush(this, "DvEmber");
+        body.FocusVisualPrimaryBrush = Tokens.Brush(this, Tokens.Focus);
 
         var read = Shown;
         label.Text = read.Label;

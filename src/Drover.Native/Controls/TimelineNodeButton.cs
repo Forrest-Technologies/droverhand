@@ -8,9 +8,6 @@ internal sealed class TimelineNodeButton : Pressable
 {
     #region Private Fields
 
-    // The live mark of a running tool, which is its frame's still edge rather than a layer of its own.
-    private const string RunningTool = "running tool";
-
     private readonly TextBlock label = Styles.Text(null);
 
     private readonly TextBlock summary = Styles.Text(null, "DvTextCaption");
@@ -80,13 +77,12 @@ internal sealed class TimelineNodeButton : Pressable
     #region Private Methods
 
     // A step being thought through carries a band of light on its top edge that breathes, like the bot's visor.
-    // A running tool's frame takes a still edge in the theme's own color. With reduced motion the band holds still. A
-    // mark that is still the right one is left running.
+    // A running tool has no mark of its own: its badge says it runs. With reduced motion the band holds still. A mark
+    // that is still the right one is left running.
     private void ShowLiveMark(TimelineEvent happening)
     {
         var wanted = happening switch
         {
-            { State: TimelineState.Live, Kind: TimelineKind.Tool } => RunningTool,
             { State: TimelineState.Live, Kind: TimelineKind.Step, Writing: false } => nameof(LiveLight),
             _ => null,
         };
@@ -120,8 +116,8 @@ internal sealed class TimelineNodeButton : Pressable
         var frame = (Facet)Frame!;
         frame.Role = FacetRole.Control;
         frame.Fill = Tokens.Brush(this, isOpen || IsHovered ? "DvBg3" : "DvBg2");
-        frame.Edge = Tokens.Brush(this, edge ?? (liveMark is RunningTool ? "DvEmber" : "DvLine"));
-        frame.Ring = HasKeyboardFocus ? Tokens.Brush(this, "DvEmber") : null;
+        frame.Edge = Tokens.Brush(this, edge ?? "DvLine");
+        frame.Ring = HasKeyboardFocus ? Tokens.Brush(this, Tokens.Focus) : null;
         Foreground = Tokens.Brush(this, "DvText");
         label.Foreground = Tokens.Brush(this, "DvText");
     }

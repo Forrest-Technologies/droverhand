@@ -177,7 +177,7 @@ public sealed class WorkLedger : Grid
         var running = steps.Any(step => TurnLedger.StateOf(step) is LedgerState.Running);
         frame.Cut = Tokens.Number("DvCut");
         frame.Fill = Tokens.Brush(this, "DvBg1");
-        frame.Edge = Tokens.Brush(this, running ? "DvEmber" : "DvLine");
+        frame.Edge = Tokens.Brush(this, "DvLine");
 
         if (Summed && !open && fold.IsOpen && FocusIsInRows())
         {

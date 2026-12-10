@@ -76,7 +76,7 @@ public sealed class CheckItem : CheckBox
         }
 
         Foreground = Tokens.Brush(this, "DvText");
-        FocusVisualPrimaryBrush = ember;
+        FocusVisualPrimaryBrush = Tokens.Brush(this, Tokens.Focus);
         FocusVisualPrimaryThickness = new(Tokens.Number("DvFocusWidth"));
         FocusVisualSecondaryThickness = new(0);
     }

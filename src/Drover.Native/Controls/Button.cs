@@ -39,7 +39,7 @@ public sealed class Button : Pressable
         frame.Role = FacetRole.Control;
         frame.Fill = Tokens.Brush(this, fill);
         frame.Edge = Tokens.Brush(this, edge);
-        frame.Ring = HasKeyboardFocus ? Tokens.Brush(this, Kind is ButtonKind.Primary ? "DvOnAccent" : "DvEmber") : null;
+        frame.Ring = HasKeyboardFocus ? Tokens.Brush(this, Kind is ButtonKind.Primary ? "DvOnAccent" : Tokens.Focus) : null;
         Foreground = Tokens.Brush(this, ink);
         FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[Kind is ButtonKind.Primary && IsEnabled ? "DvWeightHeading" : "DvWeightLabel"];
     }
