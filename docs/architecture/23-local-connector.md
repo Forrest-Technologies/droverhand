@@ -4,7 +4,7 @@ Decision: [ADR 0039](../adr/0039-a-connector-on-a-persons-own-computer.md). Trac
 
 A person pairs their own computer with a space so bots they talk to can work in folders they offer on that machine. The connector makes outbound HTTPS requests only: the server never opens a connection to the person's computer.
 
-## Built today (layers 1a, 1b, 1c, 1d, 2a, 2b, 2c, 3, and 4)
+## Built today (layers 1a, 1b, 1c, 1d, 2a, 2b, 2c, 3, 4, and 5)
 
 ### Data and tenancy (layer 1a)
 
@@ -53,7 +53,7 @@ A person pairs their own computer with a space so bots they talk to can work in 
 
 ### Agents over ACP (layer 3)
 
-`local.agent` (`prompt`, optional `folder`, `agent`, `timeout_seconds`, `computer`) gives a prompt to an agent program the person named on that computer, and returns `agent`, `stop_reason`, and `message`. It is `ToolSensitivity.Write`, risky, holds for a person like the other four, taints the run, and is offered only when a usable computer reports at least one agent. Its timeout follows the `local.run` rule. The server sends the agent's reported name, never a command line, and the root conversation's id so the computer can keep one session per conversation. An agent the computer did not report is refused before a job is made. Any error from the computer (a refusal, a sign-in, a broken or stopped agent) is an error result with what the agent said before it.
+`local.agent` (`prompt`, optional `folder`, `agent`, `timeout_seconds`, `computer`) gives a prompt to an agent program on that computer (one the person named, or a known one already installed, see layer 5), and returns `agent`, `stop_reason`, and `message`. It is `ToolSensitivity.Write`, risky, holds for a person like the other four, taints the run, and is offered only when a usable computer reports at least one agent. Its timeout follows the `local.run` rule. The server sends the agent's reported name, never a command line, and the root conversation's id so the computer can keep one session per conversation. An agent the computer did not report is refused before a job is made. Any error from the computer (a refusal, a sign-in, a broken or stopped agent) is an error result with what the agent said before it.
 
 On the computer (`AcpAgents`, `AcpConnection`, `AgentCommand`; ACP written by hand, no package):
 
@@ -65,6 +65,33 @@ On the computer (`AcpAgents`, `AcpConnection`, `AgentCommand`; ACP written by ha
 - **Sessions.** One process and session per agent, conversation, and folder while the connector runs, at most 4 processes; a fifth is refused. One prompt per session at a time, a second is refused as busy. A session idle for 15 minutes is closed and its process tree killed. A cancel from the server (or the time limit) sends `session/cancel`, answers any later permission request `cancelled`, waits 10 seconds, kills the process, and discards the session. Stopping the connector kills every agent.
 
 Tests: `Drover.Connector.Tests` `AcpAgentTests` (a scripted agent over pipes) and `Drover.Engine.Tests` `LocalAgentToolTests`. A live check with a real registry agent is a manual step, not in pull request CI.
+
+### Finding installed agents, and loading a session (layer 5)
+
+**Discovery.** The connector offers, without `--agent`, each agent of its bundled registry copy whose program is already on the computer's `PATH` (`AgentRegistry.Installed`), under the agent's registry id, started with the program's full path and the registry's arguments. It downloads nothing and never asks the network: an agent that is not installed is not offered. An agent the person named with `--agent` wins over an installed one of the same name. The command line program prints the agents it offers when it starts. The desktop app offers the installed ones too; an app started from the desktop on macOS gets a shorter `PATH` than a terminal, so it may find fewer.
+
+**The registry.** The ACP agent registry is one JSON file, `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`. Recorded 2026-12-10, registry version 1.0.0, 47 agents:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | string | The registry's own version |
+| `agents[]` | array | One entry per agent |
+| `agents[].id` | string | Stable id, lower case with hyphens |
+| `agents[].name`, `version`, `description` | string | Shown to people |
+| `agents[].authors` | string array | |
+| `agents[].license`, `license_url` | string | |
+| `agents[].icon` | string | An address of an image |
+| `agents[].repository`, `website` | string, optional | |
+| `agents[].distribution` | object | One or more of `binary`, `npx`, `uvx` |
+| `distribution.binary.<platform>` | object | `archive` (address), `cmd` (the program inside it, such as `./goose`), optional `args` (string array), optional `sha256`, optional `env` (name to value). Platforms seen: `darwin-aarch64`, `darwin-x86_64`, `linux-aarch64`, `linux-x86_64`, `linux-aarch64-musl`, `linux-x86_64-musl`, `windows-aarch64`, `windows-x86_64` |
+| `distribution.npx`, `distribution.uvx` | object | `package` (name and version), optional `args`, optional `env` |
+| `extensions` | array | Not used |
+
+**The bundled copy.** `src/Drover.Connector/AgentRegistry.json`, embedded in the connector and rebuilt by `scripts/update-agent-registry.py <registry.json>`, holds `id`, `name`, `command` and `arguments` for each agent kept. An agent is kept only when the registry gives it a `binary` whose command name (without folder, `.exe` or `.cmd`) and arguments are the same on every platform and which needs no `env`. Agents the registry starts through `npx` or `uvx` are left out, because starting one downloads and runs a package; a person who wants one names it with `--agent`. Raising the copy is a pull request.
+
+**Loading a session.** The connector remembers each session's id by agent, conversation and folder (`AgentSessionBook`): the command line program in `agent-sessions.json` in its settings folder, which no job can reach, and the desktop app only while it runs. When it opens a session it had before (after a restart, or after an idle close) and the agent's `initialize` answer has `agentCapabilities.loadSession` true, it sends `session/load` with that id, the folder and no `mcpServers`. What the agent replays of the old conversation is dropped and never reaches the bot. An agent that does not advertise it, or answers the load with an error, gets `session/new`. A cancelled session is forgotten. The file holds ids only.
+
+Tests: `Drover.Connector.Tests` `AgentDiscoveryTests`.
 
 ### The connector program (layer 2a)
 
@@ -100,10 +127,6 @@ The desktop head of `Drover.Native` references `Drover.Connector` in its desktop
 
 ## What never leaves the computer, and what does
 
-- **Stays on the person's computer:** the connector's refresh token, any local agent's own sign-in, that agent's model traffic and reasoning, and any file no job read.
+- **Stays on the person's computer:** the connector's refresh token, any local agent's own sign-in, the remembered agent session ids, that agent's model traffic and reasoning, and any file no job read.
 - **Never handed to a command a bot runs:** a variable whose name holds TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or APIKEY, ends in `_KEY`, or starts with `DROVER_` (`LocalProcess.IsSecretName`). An agent program keeps its variables, since it signs in with them. This does not stop a command from reading a key file inside an offered folder; offer only folders a bot may read in full.
 - **Reaches the server (and the bot's model provider when a job runs):** offered folder names and paths, reported agent names, client version, the two per-computer switches (shown to the connector's owner only), and whatever a job reads, prints, or returns as its result.
-
-## Remaining layers (planned in #661)
-
-- **Layer 5 (#1541):** bundled registry discovery of installed agents, with `session/load`.

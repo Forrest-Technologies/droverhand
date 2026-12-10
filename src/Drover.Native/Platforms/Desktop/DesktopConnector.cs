@@ -380,7 +380,7 @@ internal sealed class DesktopConnector : IThisComputer, IDisposable
                 var guard = Guard(kept.Folders);
                 using var http = connect(credential.Origin);
                 using var connector = new ConnectorApi(http, store, TimeProvider.System);
-                var settings = new ConnectorSettings(guard.Folders, [], version, kept.AllowRoutines, kept.AllowShared);
+                var settings = new ConnectorSettings(guard.Folders, AgentRegistry.Installed(), version, kept.AllowRoutines, kept.AllowShared);
                 using var loop = new ConnectorLoop(connector, settings, guard, store, logger);
                 await loop.Run(stopping);
                 return;

@@ -5,13 +5,15 @@ namespace Drover.Connector;
 /// job's prompt. It keeps one agent process and session per agent, conversation and folder while it runs, at most
 /// <see cref="MaxProcesses"/> at once, one prompt at a time in each. It advertises no file system or terminal and
 /// gives no MCP servers, so the agent works with its own tools. A permission request is answered with the
-/// <c>allow_once</c> option, never <c>allow_always</c>. Thoughts never leave the computer.
+/// <c>allow_once</c> option, never <c>allow_always</c>. Thoughts never leave the computer. It remembers each
+/// session's id, and after a restart or an idle close asks an agent that advertises <c>loadSession</c> to load it.
 /// </summary>
 public sealed class AcpAgents(
     IReadOnlyList<AgentCommand> agents,
     Func<AgentCommand, string, AgentChannel> start,
     ILogger logger,
-    TimeProvider? clock = null) : IAsyncDisposable
+    TimeProvider? clock = null,
+    string? sessionsFile = null) : IAsyncDisposable
 {
     #region Private Fields
 
@@ -20,6 +22,8 @@ public sealed class AcpAgents(
     private readonly Lock gate = new();
 
     private readonly TimeProvider time = clock ?? TimeProvider.System;
+
+    private readonly AgentSessionBook remembered = new(sessionsFile, logger);
 
     private bool stopped;
 
@@ -143,7 +147,7 @@ public sealed class AcpAgents(
         {
             if (session.Connection is null)
             {
-                await Open(session, agent, folder, cancellationToken);
+                await Open(session, key, agent, folder, cancellationToken);
             }
 
             return await Ask(session, key, agent, job, output, cancellationToken);
@@ -201,7 +205,12 @@ public sealed class AcpAgents(
 
     #region Private Methods
 
-    private async Task Open(AgentSession session, AgentCommand agent, string folder, CancellationToken cancellationToken)
+    private async Task Open(
+        AgentSession session,
+        (string Agent, string Conversation, string Folder) key,
+        AgentCommand agent,
+        string folder,
+        CancellationToken cancellationToken)
     {
         var connection = new AcpConnection(start(agent, folder), logger)
         {
@@ -226,6 +235,12 @@ public sealed class AcpAgents(
             throw new AcpFailedException(VersionSentence(version.ValueKind is JsonValueKind.Undefined ? "unknown" : version.ToString()));
         }
 
+        if (CanLoad(initialized) && remembered.Find(key) is { } earlier && await Load(connection, earlier, folder, cancellationToken))
+        {
+            session.Id = earlier;
+            return;
+        }
+
         JsonElement created;
 
         try
@@ -242,6 +257,35 @@ public sealed class AcpAgents(
             && id.ValueKind is JsonValueKind.String
                 ? id.GetString()
                 : throw new AcpFailedException(AcpConnection.InvalidSentence);
+        remembered.Remember(key, session.Id!);
+    }
+
+    private static bool CanLoad(JsonElement initialized) =>
+        initialized.TryGetProperty("agentCapabilities", out var capabilities)
+        && capabilities.ValueKind is JsonValueKind.Object
+        && capabilities.TryGetProperty("loadSession", out var load)
+        && load.ValueKind is JsonValueKind.True;
+
+    /// <summary>
+    /// Asks the agent to load a session it had before. What it replays of the old conversation is dropped: nothing
+    /// listens for updates until a prompt is sent. An agent that no longer has the session starts a new one.
+    /// </summary>
+    private async Task<bool> Load(AcpConnection connection, string id, string folder, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await connection.Request("session/load", new { sessionId = id, cwd = folder, mcpServers = Array.Empty<object>() }, cancellationToken);
+            return true;
+        }
+        catch (AcpErrorException error) when (error.Code == AuthRequired)
+        {
+            throw new AcpFailedException(SignInSentence);
+        }
+        catch (AcpErrorException gone)
+        {
+            logger.LogInformation(gone, "An agent could not load its earlier session, so it starts a new one.");
+            return false;
+        }
     }
 
     private async Task<LocalJobOutcome> Ask(
@@ -270,6 +314,7 @@ public sealed class AcpAgents(
         if (await Task.WhenAny(prompting, stopped) != prompting)
         {
             await Cancel(session, prompting);
+            remembered.Forget(key);
             Discard(key, session);
             cancellationToken.ThrowIfCancellationRequested();
             return Error(new LocalAgentResult(agent.Name, "cancelled", message.ToString(), TimedOutSentence));
@@ -284,6 +329,7 @@ public sealed class AcpAgents(
 
         if (reason == "cancelled")
         {
+            remembered.Forget(key);
             Discard(key, session);
         }
 

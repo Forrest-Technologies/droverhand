@@ -1,0 +1,144 @@
+{
+  "registryVersion": "1.0.0",
+  "agents": [
+    {
+      "id": "amp-acp",
+      "name": "Amp",
+      "command": "amp-acp",
+      "arguments": []
+    },
+    {
+      "id": "autohand",
+      "name": "Autohand Code",
+      "command": "autohand",
+      "arguments": [
+        "--acp"
+      ]
+    },
+    {
+      "id": "claude-acp",
+      "name": "Claude Agent",
+      "command": "claude-agent-acp",
+      "arguments": []
+    },
+    {
+      "id": "cortex-code",
+      "name": "Cortex Code",
+      "command": "cortex",
+      "arguments": [
+        "acp",
+        "serve"
+      ]
+    },
+    {
+      "id": "corust-agent",
+      "name": "Corust Agent",
+      "command": "corust-agent-acp",
+      "arguments": []
+    },
+    {
+      "id": "crow-cli",
+      "name": "crow-cli",
+      "command": "crow-cli",
+      "arguments": [
+        "acp"
+      ]
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "command": "cursor-agent",
+      "arguments": [
+        "acp"
+      ]
+    },
+    {
+      "id": "devin",
+      "name": "Devin",
+      "command": "devin",
+      "arguments": [
+        "acp"
+      ]
+    },
+    {
+      "id": "goose",
+      "name": "goose",
+      "command": "goose",
+      "arguments": [
+        "acp"
+      ]
+    },
+    {
+      "id": "harn",
+      "name": "Harn",
+      "command": "harn",
+      "arguments": [
+        "serve",
+        "acp"
+      ]
+    },
+    {
+      "id": "junie",
+      "name": "Junie",
+      "command": "junie",
+      "arguments": [
+        "--acp=true"
+      ]
+    },
+    {
+      "id": "kilo",
+      "name": "Kilo",
+      "command": "kilo",
+      "arguments": [
+        "acp"
+      ]
+    },
+    {
+      "id": "kimchi",
+      "name": "Kimchi",
+      "command": "kimchi",
+      "arguments": [
+        "--mode",
+        "acp"
+      ]
+    },
+    {
+      "id": "kimi",
+      "name": "Kimi CLI (Legacy)",
+      "command": "kimi",
+      "arguments": [
+        "acp"
+      ]
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro CLI",
+      "command": "kiro-cli",
+      "arguments": [
+        "acp"
+      ]
+    },
+    {
+      "id": "mistral-vibe",
+      "name": "Mistral Vibe",
+      "command": "vibe-acp",
+      "arguments": []
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "command": "opencode",
+      "arguments": [
+        "acp"
+      ]
+    },
+    {
+      "id": "stakpak",
+      "name": "Stakpak",
+      "command": "stakpak",
+      "arguments": [
+        "acp"
+      ]
+    }
+  ]
+}
