@@ -241,17 +241,23 @@ jobs:
           }
           # A simulator's first boot leaves the machine busy for minutes after simctl reports it booted, and
           # checks started then time out at a different step each run (#1606). Booting before the builds
-          # doubled the build time instead. So wait here, for ten minutes at most, until the load over the
-          # last minute is under one per core, then start whatever the load is.
-          cores="$(sysctl -n hw.ncpu)"
+          # doubled the build time instead. So wait here, for ten minutes at most, until half the processor
+          # is idle in two samples running, then start whatever it is doing. The load average is no use for
+          # this: these machines report about 200 on 3 cores with nothing running.
+          calm=0
           for ((waited = 0; waited < 600; waited += 15)); do
-            load="$(sysctl -n vm.loadavg | awk '{print $2}')"
-            if awk -v load="$load" -v cores="$cores" 'BEGIN { exit !(load < cores) }'; then
+            idle="$(top -l 2 -n 0 | awk '/CPU usage/ { idle = $7 } END { sub(/%/, "", idle); print idle }')"
+            if awk -v idle="$idle" 'BEGIN { exit !(idle >= 50) }'; then
+              calm=$((calm + 1))
+            else
+              calm=0
+            fi
+            if ((calm == 2)); then
               break
             fi
             sleep 15
           done
-          echo "Waited $waited s for the machine to settle: load $load on $cores cores"
+          echo "Waited $waited s for the machine to settle: $idle% of the processor idle"
           busy "before"
           trap 'busy "after a failure in"' ERR
           app="$(find "$RUNNER_TEMP/ui-checks-ios" -type d -name 'Drover.Native.app' -print -quit)"
