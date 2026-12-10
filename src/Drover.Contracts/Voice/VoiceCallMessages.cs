@@ -19,6 +19,18 @@ public static class VoiceCallMessages
     /// <summary>Turns the bot's live video off. The avatar session at the provider is closed, not paused.</summary>
     public const string VideoOff = "video_off";
 
+    /// <summary>
+    /// The client has taken avatar pictures off the socket and shown them. <c>frames</c> counts every picture taken
+    /// since the call began, so the server knows how many it sent are still on their way and holds the next one back
+    /// instead of letting pictures pile up behind a slow connection or a slow screen.
+    /// </summary>
+    public const string AvatarAck = "avatar_ack";
+
+    /// <summary>The query key a client sets to <see cref="AvatarAcksOn"/> when it sends <see cref="AvatarAck"/>.</summary>
+    public const string AvatarAcksQuery = "va";
+
+    public const string AvatarAcksOn = "1";
+
     #endregion
 
     #region Server To Client
@@ -77,7 +89,8 @@ public static class VoiceCallEndReasons
 /// <summary>
 /// One text frame of a call. Only the members its <see cref="Type"/> uses are set: <c>ready</c> has the model, the
 /// voice and the limit in minutes (null for none); the words frames have <see cref="Text"/>; <c>failed</c> has
-/// <see cref="Message"/>; <c>ended</c> has <see cref="Reason"/>; <c>interrupt</c> has <see cref="HeardMs"/>.
+/// <see cref="Message"/>; <c>ended</c> has <see cref="Reason"/>; <c>interrupt</c> has <see cref="HeardMs"/>;
+/// <c>avatar_ack</c> has <see cref="Frames"/>.
 /// </summary>
 public sealed record VoiceCallFrame(string Type)
 {
@@ -113,6 +126,9 @@ public sealed record VoiceCallFrame(string Type)
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? HeardMs { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? Frames { get; init; }
 
     #endregion
 }

@@ -105,6 +105,112 @@ public sealed class VoiceCallBinaryTests
         received[3].Should().BeOfType<VoiceCallEnded>();
     }
 
+    [Fact]
+    public async Task Each_avatar_picture_is_acknowledged_once_the_reader_comes_back_for_more()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var socket = new FeedSocket();
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0x01];
+        var packed = new byte[VoiceCallBinary.MeasureAvatarFrame(jpeg.Length, null, null)];
+        VoiceCallBinary.WriteAvatarFrame(packed, jpeg, null, null);
+        socket.Enqueue(WebSocketMessageType.Binary, packed);
+        socket.Enqueue(WebSocketMessageType.Binary, [10, 0, 20, 0]);
+        socket.Enqueue(WebSocketMessageType.Binary, packed);
+        socket.Enqueue(WebSocketMessageType.Text, JsonSerializer.SerializeToUtf8Bytes(
+            new VoiceCallFrame(VoiceCallMessages.Ended) { Reason = VoiceCallEndReasons.HungUp },
+            json));
+
+        await using var call = new VoiceCall(socket, binaryVideo: true, avatarAcks: true);
+        List<int> acknowledgedWhenRead = [];
+        await foreach (var happened in call.Read(cancellation))
+        {
+            acknowledgedWhenRead.Add(socket.Sent.Count);
+        }
+
+        acknowledgedWhenRead.Should().Equal([0, 1, 1, 2], "a picture is acknowledged after it was handled, and audio is not");
+        socket.Sent.Select(sent => JsonSerializer.Deserialize<VoiceCallFrame>(sent, json))
+            .Should().BeEquivalentTo(
+                [
+                    new VoiceCallFrame(VoiceCallMessages.AvatarAck) { Frames = 1 },
+                    new VoiceCallFrame(VoiceCallMessages.AvatarAck) { Frames = 2 },
+                ],
+                options => options.WithStrictOrdering());
+    }
+
+    [Fact]
+    public async Task An_acknowledgement_that_failed_is_sent_with_the_next_picture()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var socket = new FeedSocket { SendsToFail = 1 };
+        var packed = PackedPicture();
+        socket.Enqueue(WebSocketMessageType.Binary, packed);
+        socket.Enqueue(WebSocketMessageType.Binary, packed);
+
+        await using var call = new VoiceCall(socket, binaryVideo: true, avatarAcks: true);
+        await foreach (var happened in call.Read(cancellation))
+        {
+            happened.Should().NotBeNull();
+        }
+
+        socket.Sent.Select(sent => JsonSerializer.Deserialize<VoiceCallFrame>(sent, json))
+            .Should().BeEquivalentTo([new VoiceCallFrame(VoiceCallMessages.AvatarAck) { Frames = 2 }]);
+    }
+
+    [Fact]
+    public async Task An_acknowledgement_that_failed_is_sent_when_reading_starts_again_with_no_new_picture()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var socket = new FeedSocket { SendsToFail = 1 };
+        socket.Enqueue(WebSocketMessageType.Binary, PackedPicture());
+
+        await using var call = new VoiceCall(socket, binaryVideo: true, avatarAcks: true);
+        await foreach (var happened in call.Read(cancellation))
+        {
+            happened.Should().NotBeNull();
+        }
+
+        socket.Sent.Should().BeEmpty("the only send was made to fail");
+
+        await foreach (var happened in call.Read(cancellation))
+        {
+            happened.Should().NotBeNull();
+        }
+
+        socket.Sent.Select(sent => JsonSerializer.Deserialize<VoiceCallFrame>(sent, json))
+            .Should().BeEquivalentTo([new VoiceCallFrame(VoiceCallMessages.AvatarAck) { Frames = 1 }]);
+    }
+
+    [Fact]
+    public async Task Without_asking_for_it_no_avatar_picture_is_acknowledged()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var socket = new FeedSocket();
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0x01];
+        var packed = new byte[VoiceCallBinary.MeasureAvatarFrame(jpeg.Length, null, null)];
+        VoiceCallBinary.WriteAvatarFrame(packed, jpeg, null, null);
+        socket.Enqueue(WebSocketMessageType.Binary, packed);
+
+        await using var call = new VoiceCall(socket, binaryVideo: true);
+        await foreach (var happened in call.Read(cancellation))
+        {
+            happened.Should().NotBeNull();
+        }
+
+        socket.Sent.Should().BeEmpty();
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private static byte[] PackedPicture()
+    {
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0x01];
+        var packed = new byte[VoiceCallBinary.MeasureAvatarFrame(jpeg.Length, null, null)];
+        VoiceCallBinary.WriteAvatarFrame(packed, jpeg, null, null);
+        return packed;
+    }
+
     #endregion
 
     #region Nested Types
@@ -114,6 +220,15 @@ public sealed class VoiceCallBinaryTests
         #region Private Fields
 
         private readonly Queue<(WebSocketMessageType Type, byte[] Payload)> incoming = [];
+
+        #endregion
+
+        #region Properties
+
+        public List<byte[]> Sent { get; } = [];
+
+        /// <summary>How many of the next sends fail as a cancelled one does, leaving the socket usable.</summary>
+        public int SendsToFail { get; set; }
 
         #endregion
 
@@ -160,8 +275,17 @@ public sealed class VoiceCallBinaryTests
         }
 
         public override Task SendAsync(
-            ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+            ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+        {
+            if (SendsToFail > 0)
+            {
+                SendsToFail--;
+                return Task.FromCanceled(new CancellationToken(canceled: true));
+            }
+
+            Sent.Add([.. buffer]);
+            return Task.CompletedTask;
+        }
 
         #endregion
     }

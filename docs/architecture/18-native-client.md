@@ -353,11 +353,20 @@ call receives JPEG frames through the existing call socket in the browser, on de
 picture to the available width and keeps the source aspect ratio. Phones and narrow browser windows receive frames
 up to 360 pixels on the long edge and 15 frames per second. The usual limits are 720 pixels and 25 frames per
 second. The sender drops aging or replaced pictures and prioritizes audio, allowing a fresh picture through
-during sustained backlog every two seconds. The avatar receives speech after the call socket has sent it. Frames
+during sustained backlog five times a second. The client answers each picture it has taken off the
+socket and handed to the screen with `avatar_ack` and the count of pictures so far (it asks for this with `va=1` on
+the call address). The server keeps at most three pictures on their way to such a client and holds the newest one
+back until an earlier one is acknowledged, so a slow connection or a slow reader gets fewer pictures and never a
+growing queue of old ones: the lips stay with the voice. The limit has no timeout. In the browser a picture is
+decoded before it is acknowledged; the other heads decode beside the reader and skip to the newest picture
+themselves. The avatar receives speech after the
+call socket has sent it. Frames
 with a speech position wait briefly for the device's audio playback to reach that position. If playback stops
 advancing or video stays more than a second ahead, the newest picture shows while timing recovers. The call stays
 connecting and leaves the microphone off until the first usable picture arrives or avatar setup falls back to
-voice and the bot's usual look. The server requests a keyframe when decoding needs one. After four seconds
+voice and the bot's usual look. For a call that starts with video, the server starts the provider's avatar session
+while it opens the live model, so the call waits for the slower of the two. The server requests a keyframe when
+decoding needs one. After four seconds
 without a picture, the call keeps its voice and shows the bot's usual look. A source stall keeps the live stream
 open so the next picture restores video. With reduced motion the client requests voice only.
 

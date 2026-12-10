@@ -22,8 +22,11 @@ public sealed class ScriptedCall : WebSocket
     /// <summary>The audio the client sent, piece by piece.</summary>
     public List<byte[]> AudioSent { get; } = [];
 
-    /// <summary>The text frames the client sent, read as frames.</summary>
+    /// <summary>The commands the client sent, read as frames.</summary>
     public List<VoiceCallFrame> FramesSent { get; } = [];
+
+    /// <summary>How many avatar pictures the client said it had shown, each time it said so.</summary>
+    public List<long?> AvatarAcks { get; } = [];
 
     public override WebSocketCloseStatus? CloseStatus => null;
 
@@ -89,6 +92,13 @@ public sealed class ScriptedCall : WebSocket
         }
 
         var frame = JsonSerializer.Deserialize<VoiceCallFrame>(buffer.Span, json)!;
+
+        if (frame.Type is VoiceCallMessages.AvatarAck)
+        {
+            AvatarAcks.Add(frame.Frames);
+            return ValueTask.CompletedTask;
+        }
+
         FramesSent.Add(frame);
 
         if (frame.Type is VoiceCallMessages.Hangup)

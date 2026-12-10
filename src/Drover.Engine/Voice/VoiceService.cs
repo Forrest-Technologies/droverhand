@@ -691,8 +691,13 @@ public sealed class VoiceService(
         try
         {
             using var attempt = OutboundAttempt.Begin(plan.Policy);
+            var started = time.GetTimestamp();
             var session = await plan.Adapter.Open(plan.Endpoint, plan.Key, plan.Options, cancellationToken);
-            logger.LogInformation("Live call opened in thread {ThreadId} through connection {ConnectionId}", plan.ThreadId, plan.ConnectionId);
+            logger.LogInformation(
+                "Live call opened in thread {ThreadId} through connection {ConnectionId} in {ElapsedMs} ms",
+                plan.ThreadId,
+                plan.ConnectionId,
+                (long)time.GetElapsedTime(started).TotalMilliseconds);
             return new VoiceOutcome<IRealtimeVoiceSession>(session, null);
         }
         catch (ModelProviderException failure)

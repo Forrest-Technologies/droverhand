@@ -132,6 +132,10 @@ public sealed class CallViewModelTests : VoiceTest
         line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [1, 2, 3] });
         await Until(() => model.AvatarFrame is not null);
 
+        // The server is told the picture was shown, so it sends the next one only as fast as this device shows them.
+        await Until(() => line.AvatarAcks.Count == 1);
+        line.AvatarAcks.Should().Equal(1);
+
         await model.ToggleVideo();
         model.VideoOn.Should().BeFalse();
         model.AvatarFrame.Should().BeNull("the bot's picture stands in again");

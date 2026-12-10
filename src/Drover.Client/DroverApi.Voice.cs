@@ -158,11 +158,13 @@ public sealed partial class DroverApi
         }
 
         query.Add($"{VoiceCallBinary.QueryKey}={VoiceCallBinary.BinaryFormat}");
+        query.Add($"{VoiceCallMessages.AvatarAcksQuery}={VoiceCallMessages.AvatarAcksOn}");
         address.Query = string.Join('&', query);
 
         try
         {
-            return new VoiceCall(await (connect ?? ConnectPlainly)(address.Uri, cancellationToken), binaryVideo: true);
+            var socket = await (connect ?? ConnectPlainly)(address.Uri, cancellationToken);
+            return new VoiceCall(socket, binaryVideo: true, avatarAcks: true);
         }
         catch (Exception refused) when (refused is WebSocketException or InvalidOperationException or HttpRequestException)
         {

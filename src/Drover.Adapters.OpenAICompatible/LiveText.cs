@@ -36,6 +36,8 @@ internal static class LiveText
             {keep} for greetings, thanks, simple questions about your name or role, or requests to repeat, slow down or stop.
             Answer name and role questions using your configured identity and description.
             {handOver} for all other questions, requests for opinions, or requests to do or change anything.
+            Each time you hand a request to the backend, first say one short sentence aloud that you are on it, such as
+            "Let me check that." or "One moment, I'm looking into it.", so the person is not left in silence.
             Speak the backend's answers in the first person. Never claim work is done before the backend says so.
             Interruption policy: stop speaking when the person interrupts.
             """;

@@ -7,8 +7,9 @@ internal static class SimliIce
 
     private static readonly TimeSpan totalGatherBudget = TimeSpan.FromSeconds(4);
 
-    // Once at least one server has answered, slow or unreachable servers only get a brief grace window.
-    private static readonly TimeSpan postSuccessGrace = TimeSpan.FromMilliseconds(400);
+    // Once at least one server has answered, slow or unreachable servers only get a brief grace window. The call
+    // waits for this before it can show a face, and one working candidate is enough to reach the provider's relay.
+    private static readonly TimeSpan postSuccessGrace = TimeSpan.FromMilliseconds(150);
 
     #endregion
 
