@@ -33,8 +33,7 @@ public static class ChatTimeline
             }
         }
 
-        positioned.Sort((left, right) => Nullable.Compare(left.Position, right.Position));
-        return ([.. positioned.Select(MessageView.From)], [.. pending.Select(MessageView.From)]);
+        return ([.. positioned.OrderBy(message => message.Position).Select(MessageView.From)], [.. pending.Select(MessageView.From)]);
     }
 
     public static ImmutableList<MessageView> Merge(

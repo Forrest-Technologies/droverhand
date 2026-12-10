@@ -47,6 +47,8 @@ public sealed class Avatar : ContentControl
         Loaded += (_, _) => Update();
         Unloaded += (_, _) =>
         {
+            // Stopped here, so the next Loaded must not be skipped as already shown.
+            rendered = null;
             canvas.StopMoving();
             sheetCanvas.Stop();
         };

@@ -200,6 +200,14 @@ public sealed class MarkdownView : StackPanel
 
     private void Draw()
     {
+        // Kept blocks were built under the recorded theme. When it has moved, build them all again.
+        if (drawnBlocks.Count > 0
+            && (drawnTheme != ActualTheme || !ReferenceEquals(drawnThemeFile, ThemeTokens.Current) || drawnBlack != ThemeTokens.Black))
+        {
+            drawnBlocks.Clear();
+            Children.Clear();
+        }
+
         drawnTheme = ActualTheme;
         drawnThemeFile = ThemeTokens.Current;
         drawnBlack = ThemeTokens.Black;

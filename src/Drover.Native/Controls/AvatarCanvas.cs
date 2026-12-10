@@ -44,6 +44,8 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
     private bool initialized;
 
+    private ElementTheme drawnTheme;
+
     private CompiledLook? compiled;
 
     #endregion
@@ -64,12 +66,14 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
     public void Show(BotLook character, int hueStep, int edge, AvatarState doing)
     {
-        if (initialized && look == character && hue == hueStep && size == edge && state == doing)
+        var unchanged = initialized && look == character && hue == hueStep && size == edge && state == doing;
+        if (unchanged && drawnTheme == ActualTheme && (clock.IsEnabled || !Moves(doing)))
         {
             return;
         }
 
         initialized = true;
+        drawnTheme = ActualTheme;
         if (look != character)
         {
             ClearCompiled();
@@ -77,12 +81,7 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
         (look, hue, size, state) = (character, hueStep, edge, doing);
 
-        // Only a live state moves, and only while motion is wanted. Nothing loops at rest. A theme that fades its
-        // states gives thinking one fade up and holds a running tool still.
-        var moves = Motion.Loops
-            ? state is AvatarState.Thinking or AvatarState.Tool
-            : Motion.Fades && state is AvatarState.Thinking;
-        if (moves)
+        if (Moves(state))
         {
             elapsed.Start();
             clock.Start();
@@ -165,6 +164,13 @@ internal sealed class AvatarCanvas : SKCanvasElement
         ClearCompiled();
         return compiled = CompiledLook.From(look);
     }
+
+    // Only a live state moves, and only while motion is wanted. Nothing loops at rest. A theme that fades its
+    // states gives thinking one fade up and holds a running tool still.
+    private static bool Moves(AvatarState doing) =>
+        Motion.Loops
+            ? doing is AvatarState.Thinking or AvatarState.Tool
+            : Motion.Fades && doing is AvatarState.Thinking;
 
     private void ClearCompiled()
     {
