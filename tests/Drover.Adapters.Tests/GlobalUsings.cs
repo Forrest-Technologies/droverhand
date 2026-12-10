@@ -117,9 +117,8 @@ global using tryAGI.WebRTC;
 global using Xunit;
 // Drover.Domain.Runs.AgentSession is the stored row; in these tests the name means the framework session.
 global using AgentSession = Microsoft.Agents.AI.AgentSession;
-
-[assembly: AssemblyFixture(typeof(PostgresServer))]
-
 // Microsoft.Extensions.AI 11.1 ships types with these names; the tests mean the domain ones.
 global using DecisionQuestion = Drover.Domain.Decisions.DecisionQuestion;
 global using DecisionRequest = Drover.Domain.Decisions.DecisionRequest;
+
+[assembly: AssemblyFixture(typeof(PostgresServer))]
