@@ -1,6 +1,6 @@
 # Your own computer: the screen
 
-Status: design, built in layers. Built so far: the reported screen and `AllowLocalScreen`, screen results in process, the six tools on the server ("The tools"), and the approval once per conversation ("Approval"). Not built yet: everything on the computer, so no screen job is answered yet. Decisions: [ADR 0038](../adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), and [ADR 0042](../adr/0042-the-screen-runs-through-a-pinned-driver.md) for the driver, stopping and apps. Tracking: issue 661 (the connector) and the screen issues linked from it.
+Status: design, built in layers. Built so far: the reported screen and `AllowLocalScreen`, screen results in process, the six tools on the server ("The tools"), the approval once per conversation ("Approval"), and the connector library's screen jobs against an `IScreen` ("On the computer": the checks, the session and its holder, Pause, background first, typing in pieces). Not built yet: the per-app yes and the device's own refusals of apps, keys and text ("Apps"), the desktop app's switches, and the driver. Until the desktop app supplies an `IScreen`, no connector reports a screen and each screen job is answered "This computer does not offer its screen. Its person can turn on "Let bots use this screen" in the desktop app there." Decisions: [ADR 0038](../adr/0038-bots-use-a-persons-own-screen-through-the-connector.md), and [ADR 0042](../adr/0042-the-screen-runs-through-a-pinned-driver.md) for the driver, stopping and apps. Tracking: issue 661 (the connector) and the screen issues linked from it.
 
 A person signs in to the desktop app, turns on "Let bots use this screen", and a bot they talk to can see the apps on that computer, read and use their windows, and fall back to its screen and mouse, with the tools granted like any other. The work goes through a pinned open source driver, in the background where the system allows, so the person keeps using the computer. This document covers the screen. Pairing, the `ConnectorBearer` credential, the job channel, `ConnectorBroker`, the folder tools and the once-per-conversation approval are issue 661's, and this layer adds to them without changing what they do for folders.
 
@@ -108,6 +108,38 @@ It is the folder approval's own mechanism ([23-local-connector.md](23-local-conn
 
 `Drover.Connector` gains a job kind per action and an `IScreen` the desktop head supplies. The library holds no platform code, no image code and no driver code. Before any call it checks the job: the window was listed, the point is inside it, the key names are from the fixed list, the text is within the limit, and the app, keys and text pass the refusals below, so the server cannot widen what runs.
 
+### The library (built)
+
+`ScreenJobs` does every screen job on a computer. The host makes one and hands it to each space's `ConnectorLoop`; a loop given none reports no screen and answers each screen job with the sentence in the status line above. A loop given one reports `IScreen.Size` and its own system as `screen` in its state. A screen job marked unattended is refused whatever "Let routines use this computer" says: "A routine cannot use this computer's screen, because nobody may be at the computer."
+
+`IScreen` is what the desktop head implements:
+
+| Member | What it does |
+| --- | --- |
+| `Size` | The primary display in pixels, for the reported state |
+| `Locked` | True while the computer is locked |
+| `Windows` | The open windows: id, app, title |
+| `Focused` | The id of the window that has focus, never what is typed |
+| `Capture(window)` | A PNG of the window with its tree as text, or of the display with no tree; with the picture's width and height |
+| `Click`, `Type`, `Key`, `Scroll` | One action on one window, each told whether to act in the background or the foreground, each answering done or "not in the background" |
+| `Release` | Lets go of every held modifier key and mouse button |
+
+A point handed to `IScreen` is in the pixels of the last picture it returned of that window; mapping it to the window is the head's, beside its scaling.
+
+**Checked before `IScreen` is touched**, in this order, each refused with one sentence:
+
+- the job has its `run` and `conversation`, each 32 hexadecimal digits;
+- the screen is not paused, and the session is this run's (below);
+- the job is of the shape its kind has, and the window is in the last list `screen_windows` returned in this session. A look at the whole display names none;
+- an element or window id is at most 256 characters with no control character; a click names an element or a point and never both; a scroll may name neither;
+- a point is inside the last picture this session returned of that window. With no picture of it yet: "Look at that window first: x and y are in the pixels of its last picture.";
+- 1 to 5 keys, each in `ScreenKeys.Names` exactly as written (`Drover.Contracts`; a test holds it equal to the sandbox's list);
+- text of 1 to 2000 characters with no control character but a new line or a tab; a button of `left`, `right` or `middle`; a direction of `up` or `down`; 1 to 20 wheel clicks.
+
+Then `Locked` is asked, and a locked computer runs nothing.
+
+**What comes back.** An action the computer refuses is `{"done":false,"note":"..."}` and not an error. A refused `screen_windows` or `screen_look`, and anything that fails, is the error result every job has. A failure says "The screen could not do that." and nothing of the exception, whose message could quote what was typed or shown; the log keeps the kind of failure only. A look's picture leaves in the result request's `picture` and is kept nowhere on the computer: only its width and height are remembered, for the point check. A picture that is not a PNG, is over 4 MiB, or has a side over 1280 is an error and is not sent. A tree over 200,000 characters is cut there and ends "(The rest of the tree was left out.)", so the result stays within what the result route takes. One screen job runs at a time on a computer.
+
 ### The driver
 
 The desktop head implements `IScreen` as an MCP client of cua-driver (trycua/cua `libs/cua-driver`, MIT), started as a child process over stdio while the switch is on. The default MIT driver only; the AGPL perception extension is never fetched.
@@ -121,9 +153,15 @@ The desktop head implements `IScreen` as an MCP client of cua-driver (trycua/cua
 
 An action names one window. The driver acts on it without moving the person's pointer or taking focus. When it cannot (the driver answers that background input is unavailable or the window is covered), the device answers "Mail cannot be used in the background." unless "Let bots take over the screen" is on, in which case it brings the window forward and acts in the foreground for that action.
 
+Built in `ScreenJobs`: every action is first asked for in the background. On "not in the background" it answers the sentence with the app's name from the last list, or, with `ScreenJobs.TakeOver` on, asks once more in the foreground. A window the bot brought forward this way has focus because of the bot, so that focus does not count as the person's (see "Stopped") until focus has been somewhere else.
+
 ### One session, one holder
 
 A screen session starts at the first screen job of a root run and ends 120 seconds after its last screen job, so a slow model step or screen reader call does not end it. Every screen job carries its root run's id; the device cannot see a run end, so a session ends only by going idle. The session, the holder and Pause belong to the computer, across every space's connector on it. The device gives the screen to one root run per session; a job from another run, conversation or space is answered at once with "Sam's laptop's screen is in use by another conversation."
+
+Built in `ScreenJobs`: the holder is the connector, the run and the conversation of the session's first job. Each of the holder's jobs, when it starts and when it ends, moves the end of the session to 120 seconds later, and a session never ends while one of its jobs runs. A refused job of another run changes nothing. When a session ends, its list of windows and its pictures' sizes go with it, so the next session lists and looks again. The sentence names the computer as the asking connector knows it.
+
+The session is shared by every `ConnectorLoop` in one process, which is every space's connector of one running desktop app, the only program that offers a screen. Two copies of the desktop app running on one computer at once (two system accounts, or the app started twice) each keep their own session and Pause; nothing coordinates them yet.
 
 ### Apps
 
@@ -136,7 +174,7 @@ The device refuses, whatever the server sends:
 - text: a fixed list of destructive command shapes (a download piped to a shell, recursive deletion of a root or home folder, fork bombs, disk formatting);
 - typing into an element the tree marks as a secure (password) field.
 
-**Typing** is sent in chunks of up to 32 characters with a stop check between them. Stopping releases any held modifier keys and mouse buttons.
+**Typing** is sent in chunks of up to 32 characters with a stop check between them. Stopping releases any held modifier keys and mouse buttons. Built: each chunk is one `IScreen.Type` call, a chunk never ends inside a surrogate pair, and `IScreen.Release` is called whenever an action ends short of done: stopped by the person, refused, failed, or cancelled by the server.
 
 **Images.** Scaling and PNG encoding use the SkiaSharp the desktop head already has, inside `Drover.Native`.
 
@@ -156,6 +194,7 @@ The device refuses, whatever the server sends:
 - **Shown.** While a bot holds a window, the app's card says "Atlas is using Mail", and a thin frame marks that window where the system allows a window that does not take input. Nothing shows outside a session.
 - **Stopped.** Esc anywhere, Pause in the app, or the person focusing the window the bot is working in stops the current action, releases held keys and buttons, and pauses the screen. The device checks the focused window before each action and between typing chunks. The person typing or clicking in another window does not stop the bot. The call that was running, or the next one, gets `{"done":false,"note":"The person took the screen back. Ask them before you try again."}`. While paused, every screen job is answered at once with "Sam paused the screen of Sam's laptop." and the run never waits.
 - **Resumed** only from the app, by the person.
+- **Built in `ScreenJobs`.** `Pause()` is what Esc and the Pause button call, and `Resume()` what the Resume button calls; nothing else resumes, and a pause outlives its session. Pause cancels the `IScreen` call that is running. Before each action, and between typing chunks, `IScreen.Focused` is read: focus on the window the action names pauses the screen, unless the bot's own foreground action put it there; focus anywhere else, or nowhere, changes nothing. That holds for the first action in a window too: a window the person is in is theirs. A look and a list read only and are not stopped by focus. After a pause, one action of the holding run is told the person took the screen back (the one that was running, else the next), and every later job, and every look, list and job of another run, gets the paused sentence, an action as `{"done":false,"note":...}` and a look or list as an error. The names in the sentences are the ones the server gave the connector at pairing.
 - **Locked.** A locked computer answers "Sam's laptop is locked." and runs nothing. A sleeping one is reported as not connected, by issue 661's own sentence.
 - The app registers Esc as a global shortcut only during a session, and reads which window has focus, never what the person types.
 
@@ -188,7 +227,7 @@ After issue 661's layers 1, 2 and 4. One issue, one pull request each, docs upda
 - `ConnectorBrokerTests`: `Screen_result_bytes_never_reach_the_job_row`, `Claim_wakes_on_insert_without_polling`, `No_waiter_drops_the_bytes_and_fails_the_call`, `Screen_result_over_4_MB_is_refused`.
 - `LocalScreenToolsTests`: `Offered_only_with_every_condition`, `A_second_members_run_never_queues_a_screen_job`, `A_routine_run_is_never_offered_them`, `Look_attaches_and_taints_and_is_not_stored`, `Reader_gets_the_picture_and_the_bot_gets_words`, and beside them the two-computer choice, the missing picture, and what each action sends.
 - `LocalScreenApprovalTests`: `Folder_approval_does_not_cover_the_screen` and the reverse, `An_admins_answer_gets_403`, `Second_call_runs_without_asking`, and beside them a denied card, a grant of Ask, and a private approval in a shared conversation. `Drover.Server.Tests`: `ConnectorScreenApprovalApiTests` reads the 403 from the API, and `ConnectorStateTests.Turning_the_screen_off_deletes_its_screen_approvals_and_keeps_its_folder_approvals`. `Drover.Presentation.Tests`: `ToolCardTests.A_bot_asking_to_use_a_persons_screen_says_what_approving_allows_on_which_computer` for the card's words and accessible names.
-- `ScreenJobTests` (connector, fake `IScreen`): `Out_of_range_point_is_refused`, `Unknown_key_is_refused`, `Refused_app_key_and_text_never_reach_the_screen`, `Secure_field_is_never_typed_into`, `First_action_in_an_app_asks_once`, `Paused_screen_answers_at_once`, `Focusing_the_bots_window_pauses_between_actions`, `Input_elsewhere_does_not_pause`, `Background_refusal_is_said_in_words`, `Second_run_is_told_the_screen_is_in_use`, `Typing_stops_between_chunks`.
+- `ScreenJobTests` (connector, fake `IScreen`): `Out_of_range_point_is_refused`, `Unknown_key_is_refused`, `Paused_screen_answers_at_once`, `Focusing_the_bots_window_pauses_between_actions`, `Input_elsewhere_does_not_pause`, `Background_refusal_is_said_in_words`, `Second_run_is_told_the_screen_is_in_use`, `Typing_stops_between_chunks`, and beside them the text limit, a window that was not listed, the session's 120 seconds, a locked computer, the foreground with "Let bots take over the screen", a failure and a cancel letting go, the reported screen, and the picture posted and written nowhere. With the per-app yes and the device's refusals ("Apps"): `Refused_app_key_and_text_never_reach_the_screen`, `Secure_field_is_never_typed_into`, `First_action_in_an_app_asks_once`. `Drover.Engine.Tests`: `DesktopCommandsTests.A_persons_own_computer_takes_the_same_key_names`.
 - `CuaDriverScreenTests` (desktop, a scripted MCP peer): `A_hash_mismatch_never_starts_the_driver`, `Each_driver_tool_maps_to_one_screen_call`, `Telemetry_is_off_at_start`.
 - `ComputersViewModelTests`: every check line and state sentence, keyboard and accessible names.
 - Per system: `ScreenPlatformTests` for the system checks, and `Live` tests run by hand and recorded in the pull request.

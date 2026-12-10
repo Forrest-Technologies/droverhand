@@ -61,6 +61,14 @@ public sealed class DesktopCommandsTests
     }
 
     [Fact]
+    public void A_persons_own_computer_takes_the_same_key_names()
+    {
+        ScreenKeys.Names.Should().BeEquivalentTo(
+            DesktopCommands.KeyNames,
+            "the computer checks a local.key job against the list the server checked the call against");
+    }
+
+    [Fact]
     public void Starting_the_display_holds_nothing_but_drovers_own_text()
     {
         var start = DesktopCommands.StartDisplay();

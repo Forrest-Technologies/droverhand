@@ -1,0 +1,128 @@
+namespace Drover.Connector.Tests;
+
+/// <summary>
+/// A screen with two sample windows that does nothing and remembers every call. A test sets what has focus, which
+/// windows cannot be used in the background, and what happens when an action arrives.
+/// </summary>
+public sealed class FakeScreen : IScreen
+{
+    #region Constants
+
+    public const string Mail = "w-mail";
+
+    public const string Notes = "w-notes";
+
+    public const string Tree = "window \"Inbox (sample)\"\n  button \"Reply\" [e12]\n  text field \"Search\" [e13]";
+
+    /// <summary>The start of a PNG and some bytes after it: enough for a library that holds no image code.</summary>
+    public static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4, 5, 6, 7, 8];
+
+    #endregion
+
+    #region Properties
+
+    public List<LocalScreenWindow> Open { get; } = [new(Mail, "Mail", "Inbox (sample)"), new(Notes, "Notes", "Shopping (sample)")];
+
+    public ScreenCapture Picture { get; set; } = new(Png, 800, 600, Tree);
+
+    public string? HasFocus { get; set; }
+
+    public bool IsLocked { get; set; }
+
+    public HashSet<string> NeedForeground { get; } = [];
+
+    /// <summary>Runs as each action arrives, before it is remembered, with the calls so far.</summary>
+    public Func<Touch, Task>? OnAction { get; set; }
+
+    /// <summary>Every call of any member but <see cref="Size"/>, in order.</summary>
+    public ConcurrentQueue<Touch> Calls { get; } = new();
+
+    public IEnumerable<Touch> Actions => Calls.Where(call => call.Name is "click" or "type" or "key" or "scroll");
+
+    public int Releases => Calls.Count(call => call.Name == "release");
+
+    #endregion
+
+    #region Interface Implementations
+
+    public Task<ScreenSize> Size(CancellationToken cancellationToken) => Task.FromResult(new ScreenSize(2560, 1440));
+
+    public Task<bool> Locked(CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("locked"));
+        return Task.FromResult(IsLocked);
+    }
+
+    public Task<IReadOnlyList<LocalScreenWindow>> Windows(CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("windows"));
+        return Task.FromResult<IReadOnlyList<LocalScreenWindow>>([.. Open]);
+    }
+
+    public Task<string?> Focused(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Calls.Enqueue(new Touch("focused"));
+        return Task.FromResult(HasFocus);
+    }
+
+    public Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("capture", window));
+        return Task.FromResult(Picture);
+    }
+
+    public Task<ScreenAct> Click(string window, ScreenTarget target, ScreenButton button, bool twice, bool foreground, CancellationToken cancellationToken) =>
+        Action(new Touch("click", window, $"{target.Element}{target.X},{target.Y} {button} {twice}", foreground), cancellationToken);
+
+    public Task<ScreenAct> Type(string window, string? element, string text, bool foreground, CancellationToken cancellationToken) =>
+        Action(new Touch("type", window, text, foreground), cancellationToken);
+
+    public Task<ScreenAct> Key(string window, IReadOnlyList<string> keys, bool foreground, CancellationToken cancellationToken) =>
+        Action(new Touch("key", window, string.Join('+', keys), foreground), cancellationToken);
+
+    public Task<ScreenAct> Scroll(string window, ScreenTarget target, bool up, int clicks, bool foreground, CancellationToken cancellationToken) =>
+        Action(new Touch("scroll", window, $"{(up ? "up" : "down")} {clicks}", foreground), cancellationToken);
+
+    public Task Release(CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("release"));
+        return Task.CompletedTask;
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private async Task<ScreenAct> Action(Touch call, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (OnAction is not null)
+        {
+            await OnAction(call);
+        }
+
+        Calls.Enqueue(call);
+
+        if (!call.Foreground && NeedForeground.Contains(call.Window!))
+        {
+            return ScreenAct.NotInBackground;
+        }
+
+        if (call.Foreground)
+        {
+            HasFocus = call.Window;
+        }
+
+        return ScreenAct.Done;
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    public sealed record Touch(string Name, string? Window = null, string? Detail = null, bool Foreground = false);
+
+    #endregion
+}

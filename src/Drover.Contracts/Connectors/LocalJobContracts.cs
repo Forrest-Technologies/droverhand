@@ -38,6 +38,36 @@ public static class ConnectorLimits
     /// <summary>The most wheel clicks of one <c>local.scroll</c>.</summary>
     public const int MaxScrollClicks = 20;
 
+    /// <summary>The most bytes of a screen picture: four mebibytes.</summary>
+    public const int MaxPictureBytes = 4 * 1024 * 1024;
+
+    /// <summary>The most characters <c>local.type</c> sends the screen at a time, with a stop check between.</summary>
+    public const int TypedChunkCharacters = 32;
+
+    #endregion
+}
+
+
+/// <summary>
+/// The key names <c>local.key</c> takes: the fixed list of the sandbox's <c>computer.key</c>, in lower case. The
+/// server checks a call against the sandbox's own list and the computer checks the job against this one, so a test
+/// holds the two equal.
+/// </summary>
+public static class ScreenKeys
+{
+    #region Properties
+
+    public static IReadOnlySet<string> Names { get; } = new HashSet<string>(
+        [
+            "alt", "alt_left", "alt_right", "backspace", "caps_lock", "ctrl", "control", "ctrl_left", "ctrl_right",
+            "delete", "down", "end", "enter", "escape", "esc", "home", "insert", "left", "menu", "page_down", "page_up",
+            "right", "shift", "shift_left", "shift_right", "space", "super", "tab", "up", "minus", "equal", "period",
+            "comma", "slash",
+            .. Enumerable.Range(1, 12).Select(function => $"f{function}"),
+            .. "abcdefghijklmnopqrstuvwxyz0123456789".Select(character => character.ToString()),
+        ],
+        StringComparer.Ordinal);
+
     #endregion
 }
 

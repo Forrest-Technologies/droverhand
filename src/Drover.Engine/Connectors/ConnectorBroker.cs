@@ -30,7 +30,7 @@ public sealed class ConnectorBroker(
     public const long MaxResultBodyBytes = 2 * 1024 * 1024;
 
     /// <summary>The most a screen result's PNG may take.</summary>
-    public const int MaxPictureBytes = 4 * 1024 * 1024;
+    public const int MaxPictureBytes = ConnectorLimits.MaxPictureBytes;
 
     /// <summary>
     /// The body limit of the result route: the JSON, the largest picture as base64, and room for the field names.
