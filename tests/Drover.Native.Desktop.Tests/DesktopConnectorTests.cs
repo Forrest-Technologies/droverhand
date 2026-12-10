@@ -193,9 +193,9 @@ public sealed class DesktopConnectorTests : IDisposable
             .Where(directory => Path.GetFileName(directory).Contains("drover", StringComparison.OrdinalIgnoreCase)
                 && !directory.StartsWith(folder.FullName, StringComparison.Ordinal));
 
+        // A pipe or a socket shows no length, and reading one would wait for ever; a token is never empty.
         return existing.SelectMany(place => Directory.EnumerateFiles(place, "*", flat))
             .Concat(droverFolders.SelectMany(directory => Directory.EnumerateFiles(directory, "*", deep)))
-            // A pipe or a socket shows no length, and reading one would wait for ever; a token is never empty.
             .Where(file => File.GetLastWriteTimeUtc(file) >= since && new FileInfo(file).Length is > 0 and < 1024 * 1024);
     }
 
