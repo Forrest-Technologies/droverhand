@@ -92,21 +92,12 @@ internal static class AppRestart
     #region Private Methods
 
     // The bundle a program inside "Name.app/Contents/MacOS/" belongs to.
+    // The nearest folder above the program whose name ends in .app. The path is macOS's own, read as text, so the
+    // answer is the same on whichever system asks.
     private static string? Bundle(string program)
     {
-        var folder = System.IO.Path.GetDirectoryName(program);
-
-        while (!string.IsNullOrEmpty(folder))
-        {
-            if (folder.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
-            {
-                return folder;
-            }
-
-            folder = System.IO.Path.GetDirectoryName(folder);
-        }
-
-        return null;
+        var end = program.LastIndexOf(".app/", StringComparison.OrdinalIgnoreCase);
+        return end < 0 ? null : program[..(end + ".app".Length)];
     }
 
     #endregion
