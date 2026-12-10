@@ -76,6 +76,13 @@ public partial class Dialog : Grid
         init => surface.AtOnce = value;
     }
 
+    /// <summary>The width the body wants when it is more than a form's, as a picture is. The window still bounds it.</summary>
+    public double BodyWidth
+    {
+        get => surface.BodyWidth;
+        set => surface.BodyWidth = value;
+    }
+
     /// <summary>The control that takes the focus when the surface opens, before its own Close button.</summary>
     public FrameworkElement? InitialFocus { get; init; }
 

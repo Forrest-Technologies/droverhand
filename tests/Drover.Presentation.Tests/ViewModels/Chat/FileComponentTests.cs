@@ -102,12 +102,15 @@ public sealed class FileComponentTests : IDisposable
         var first = card.Export(save: true);
         card.Exporting.Should().BeTrue();
         card.ExportingWords.Should().Be("Working");
+        card.ExportingNote.Should().Be("Getting report.txt.", "the card says a press did something while the file is on its way");
         await card.Export(save: true);
         release.SetResult();
         await first;
 
         delivery.SaveCalls.Should().Be(1, "the second press started nothing");
         card.ExportingWords.Should().BeNull();
+        card.ExportingNote.Should().BeNull();
+        card.RetryPictureName.Should().Be("Try again to show report.txt");
     }
 
     [Fact]

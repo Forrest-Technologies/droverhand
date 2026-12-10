@@ -76,6 +76,9 @@ public sealed class FileCardViewModel(ILogger<FileCardViewModel> logger, IFileDe
     /// </summary>
     public string? ExportingWords => Exporting ? "Working" : null;
 
+    /// <summary>What the card says while a file is on its way to the device, so a press is seen to have done something.</summary>
+    public string? ExportingNote => Exporting ? $"Getting {File.Name}." : null;
+
     /// <summary>How saving or sharing ended, as a sentence.</summary>
     public string? ExportStatus { get; private set; }
 
@@ -262,7 +265,10 @@ public sealed class FileCardViewModel(ILogger<FileCardViewModel> logger, IFileDe
 
     public const string PreviewFile = "Preview";
 
-    public const string PictureFailed = "This picture could not be shown.";
+    public const string PictureFailed = "This picture could not be shown. Press to try again.";
+
+    /// <summary>The accessible name of a failed picture, which reads it again when pressed.</summary>
+    public string RetryPictureName => $"Try again to show {File.Name}";
 
     #endregion
 

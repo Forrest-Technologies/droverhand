@@ -123,7 +123,17 @@ public sealed class FileCard : Grid
         pictureFrame.HorizontalAlignment = HorizontalAlignment.Left;
         picture.Content = pictureFrame;
         picture.Padding = new(0);
-        picture.Click += (_, _) => OpenMedia();
+        picture.Click += (_, _) =>
+        {
+            if (pictureFailed)
+            {
+                ReadPictureAgain();
+            }
+            else
+            {
+                OpenMedia();
+            }
+        };
 
         showAll.Click += async (_, _) => await model.ShowAll();
         save.Click += async (_, _) => await model.Export(save: true);
@@ -207,6 +217,13 @@ public sealed class FileCard : Grid
         Visibility = Visibility.Collapsed;
         model.PropertyChanged += (_, _) => batch.Draw();
         this.WhenShownOrRethemed(batch.Draw);
+        SizeChanged += (_, _) =>
+        {
+            if (mediaDialog.Open)
+            {
+                FitViewedPicture();
+            }
+        };
     }
 
     #endregion
@@ -298,8 +315,8 @@ public sealed class FileCard : Grid
         AutomationProperties.SetName(download, model.DownloadName);
         ToolTipService.SetToolTip(download, model.DownloadName);
 
-        exported.Kind = model.ExportFailed ? NoteKind.Danger : NoteKind.Ok;
-        exported.Text = model.ExportStatus;
+        exported.Kind = model.ExportFailed ? NoteKind.Danger : model.ExportingNote is null ? NoteKind.Ok : NoteKind.Info;
+        exported.Text = model.ExportingNote ?? model.ExportStatus;
         caption.Text = model.Caption ?? string.Empty;
         caption.Visibility = model.Caption is null ? Visibility.Collapsed : Visibility.Visible;
 
@@ -364,7 +381,7 @@ public sealed class FileCard : Grid
             (pictureFrame.Width, pictureFrame.Height) = (double.NaN, double.NaN);
         }
 
-        var pictureName = $"View {model.PictureName}";
+        var pictureName = pictureFailed ? model.RetryPictureName : $"View {model.PictureName}";
         AutomationProperties.SetName(picture, pictureName);
         AutomationProperties.SetName(pictureFrame, pictureName);
     }
@@ -541,6 +558,7 @@ public sealed class FileCard : Grid
         mediaDialog.Title = file.Name;
         keepMedia.Content = model.Delivers ? FileCardViewModel.Save : FileCardViewModel.Download;
         AutomationProperties.SetName(keepMedia, model.Delivers ? model.SaveName : model.DownloadName);
+        FitViewedPicture();
         mediaDialog.Open = true;
         DrawMedia();
 
@@ -558,7 +576,7 @@ public sealed class FileCard : Grid
         }
 
         mediaExportStatus.Kind = exported.Kind;
-        mediaExportStatus.Text = model.ExportStatus;
+        mediaExportStatus.Text = model.ExportingNote ?? model.ExportStatus;
         if (model.Kind is FileKind.Image)
         {
             viewedPicture.Source = pictureSource;
@@ -567,6 +585,39 @@ public sealed class FileCard : Grid
             mediaStatus.Text = pictureSource is not null ? null
                 : pictureFailed ? FileCardViewModel.PictureFailed : "Loading picture.";
         }
+    }
+
+    // The viewer shows the picture as large as the window allows and never larger than the picture is, so a small one
+    // is not blown up and a large one is read whole without scrolling.
+    private void FitViewedPicture()
+    {
+        if (model.Kind is not FileKind.Image || model.File is not { Width: > 0 and var wide, Height: > 0 and var high } || XamlRoot is not { } root)
+        {
+            mediaDialog.BodyWidth = double.NaN;
+            (viewedPicture.Width, viewedPicture.Height) = (double.NaN, double.NaN);
+            return;
+        }
+
+        var (pad, edge, bar) = (Tokens.Number("DvSpace4"), Tokens.Number("DvSpace6"), Targets.Minimum + (2 * Tokens.Number("DvSpace4")));
+        var widest = Math.Max(1, root.Size.Width - edge - (2 * pad) - (2 * Tokens.Number("DvBorder")));
+        var tallest = Math.Max(1, root.Size.Height - edge - (2 * bar) - (2 * pad) - Targets.Minimum);
+        var scale = Math.Min(1, Math.Min(widest / wide, tallest / high));
+        (viewedPicture.Width, viewedPicture.Height) = (Math.Round(wide * scale), Math.Round(high * scale));
+        mediaDialog.BodyWidth = viewedPicture.Width;
+    }
+
+    // A picture that could not be read is read again when the person asks, from its first attempt.
+    private void ReadPictureAgain()
+    {
+        if (model.File is not { } file)
+        {
+            return;
+        }
+
+        pictureGeneration++;
+        (pictureSource, pictureFailed) = (null, false);
+        batch.Draw();
+        LoadPicture(file, pictureGeneration, attempt: 1);
     }
 
     private void ResetMedia()

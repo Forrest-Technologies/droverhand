@@ -2341,7 +2341,7 @@ try {
                         await new Promise(resolve => setTimeout(resolve, 50));
                     }
                     assert.equal(exhaustedPictureRequests, 2, 'A busy picture preview should retry only once.');
-                    await shown(page, 'This picture could not be shown.')
+                    await shown(page, 'This picture could not be shown. Press to try again.')
                         .waitFor({ state: 'attached', timeout: 10000 });
                 }
                 if (Object.hasOwn(headerNames, name)) {

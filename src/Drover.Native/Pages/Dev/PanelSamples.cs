@@ -8,9 +8,9 @@ internal static class PanelSamples
 {
     #region Private Fields
 
-    private const int PictureWidth = 320;
+    private const int PictureWidth = 1280;
 
-    private const int PictureHeight = 180;
+    private const int PictureHeight = 720;
 
     private static readonly DateTimeOffset sampleStart = new(2026, 1, 5, 8, 0, 0, TimeSpan.Zero);
 
@@ -33,7 +33,9 @@ internal static class PanelSamples
     public static FileCard Picture()
     {
         var id = Id(0x701);
-        var server = new SampleServer().AnswerBytes($"{space}/files/{id}", SamplePicture(), "image/png");
+        var server = new SampleServer()
+            .AnswerBytes($"{space}/files/{id}", SamplePicture(), "image/png")
+            .Answer("GET", $"{space}/files/{id}/native-preview", new NativeFilePreview(Image: SamplePicture()));
         var (api, _) = server.Connect();
         var picture = new SharedFile(id, "sample-chart.png", "image/png", 9_000, api.FileAddress(SampleServer.SpaceId, id), true, sampleStart, Width: PictureWidth, Height: PictureHeight);
         return new(new(Log.For<FileCardViewModel>()), api) { File = picture };
