@@ -7,6 +7,12 @@ namespace Drover.Presentation.Drawing;
 /// </summary>
 public static class SvgParts
 {
+    #region Private Fields
+
+    private static readonly ConcurrentDictionary<string, IReadOnlyList<SvgShape>> cache = new(StringComparer.Ordinal);
+
+    #endregion
+
     #region Public Methods
 
     public static IReadOnlyList<SvgShape> Read(string markup)
@@ -16,13 +22,18 @@ public static class SvgParts
             return [];
         }
 
-        var root = XElement.Parse($"<g>{markup}</g>");
-        return [.. root.Elements().Select(Shape)];
+        return cache.GetOrAdd(markup, Parse);
     }
 
     #endregion
 
     #region Private Methods
+
+    private static IReadOnlyList<SvgShape> Parse(string markup)
+    {
+        var root = XElement.Parse($"<g>{markup}</g>");
+        return [.. root.Elements().Select(Shape)];
+    }
 
     private static SvgShape Shape(XElement element)
     {

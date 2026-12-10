@@ -11,16 +11,64 @@ public static class ChatTimeline
 
     public static ImmutableList<MessageView> Merge(IEnumerable<MessageResponse> stored, RunView? run)
     {
-        List<MessageResponse> all = [.. stored];
-        ImmutableList<MessageView> timeline =
-        [
-            .. all.Where(message => message.Position is not null).OrderBy(message => message.Position).Select(MessageView.From),
-        ];
-        var known = timeline.Select(message => message.Id).ToHashSet();
-        var fromRun = (run?.Messages ?? []).Where(message => known.Add(message.Id)).ToList();
-        return timeline
-            .AddRange(fromRun)
-            .AddRange(all.Where(message => message.Position is null && known.Add(message.Id)).Select(MessageView.From));
+        var (positioned, pending) = PrepareStored(stored);
+        return Merge(positioned, pending, run);
+    }
+
+    public static (ImmutableList<MessageView> Positioned, ImmutableList<MessageView> Pending) PrepareStored(
+        IEnumerable<MessageResponse> stored)
+    {
+        List<MessageResponse> positioned = [];
+        List<MessageResponse> pending = [];
+
+        foreach (var message in stored)
+        {
+            if (message.Position is not null)
+            {
+                positioned.Add(message);
+            }
+            else
+            {
+                pending.Add(message);
+            }
+        }
+
+        positioned.Sort((left, right) => Nullable.Compare(left.Position, right.Position));
+        return ([.. positioned.Select(MessageView.From)], [.. pending.Select(MessageView.From)]);
+    }
+
+    public static ImmutableList<MessageView> Merge(
+        ImmutableList<MessageView> positioned,
+        ImmutableList<MessageView> pending,
+        RunView? run)
+    {
+        if (run is null or { Messages.Count: 0 } && pending.Count == 0)
+        {
+            return positioned;
+        }
+
+        var known = positioned.Select(message => message.Id).ToHashSet();
+        var merged = positioned;
+
+        if (run is { Messages.Count: > 0 })
+        {
+            var fromRun = run.Messages.Where(message => known.Add(message.Id)).ToList();
+            if (fromRun.Count > 0)
+            {
+                merged = merged.AddRange(fromRun);
+            }
+        }
+
+        if (pending.Count > 0)
+        {
+            var trailing = pending.Where(message => known.Add(message.Id)).ToList();
+            if (trailing.Count > 0)
+            {
+                merged = merged.AddRange(trailing);
+            }
+        }
+
+        return merged;
     }
 
     #endregion

@@ -203,6 +203,8 @@ public sealed class CrewList : Grid
 
         private Handoff? shownHandoff;
 
+        private (BotSummary Bot, bool Selected, bool Working, Attention? Attention, Handoff? Handoff, string? Picture)? shown;
+
         #endregion
 
         #region Constructors
@@ -261,6 +263,15 @@ public sealed class CrewList : Grid
             Handoff? handoff,
             string? picture)
         {
+            var isWorking = working.Contains(bot.Id);
+            var forBot = forYou.GetValueOrDefault(bot.Id);
+            var next = (bot, selected, isWorking, forBot, handoff, picture);
+            if (shown == next)
+            {
+                return;
+            }
+
+            shown = next;
             link.Address = Addresses.Talk(bot.Id);
             link.ShowCurrent(selected);
             AutomationProperties.SetName(link, ChatRows.CrewRowName(bot, working, forYou));
@@ -269,7 +280,7 @@ public sealed class CrewList : Grid
             avatar.ImageUrl = picture;
             avatar.State = BotLookState.Of(working.Contains(bot.Id), forYou.GetValueOrDefault(bot.Id));
             name.Text = bot.Name;
-            attention.Attention = forYou.GetValueOrDefault(bot.Id);
+            attention.Attention = forBot;
             paused.Visibility = ChatRows.IsPaused(bot) ? Visibility.Visible : Visibility.Collapsed;
             link.Refresh();
             ShowWire(handoff);

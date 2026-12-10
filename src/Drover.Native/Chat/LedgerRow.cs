@@ -55,6 +55,12 @@ internal sealed class LedgerRow : StackPanel
 
     private LedgerStep? drawn;
 
+    private ChatEntryParameters? drawnParameters;
+
+    private MarkdownView? reasoningView;
+
+    private Guid? liveCallId;
+
     private bool open;
 
     // What the person chose by opening or closing the row, or true once they answered the call in it. Until then it is closed.
@@ -163,7 +169,13 @@ internal sealed class LedgerRow : StackPanel
     /// </summary>
     public void Show(LedgerStep shown)
     {
+        if (step is not null && drawnParameters == Parameters && ChatEntry.SameStep(shown, step))
+        {
+            return;
+        }
+
         step = shown;
+        drawnParameters = Parameters;
         if (chosen is null && Parameters is { } shownWith && shown.Calls.Any(call => shownWith.Answered.Contains(call.Id)))
         {
             chosen = true;
@@ -178,9 +190,9 @@ internal sealed class LedgerRow : StackPanel
 
         Paint();
 
-        if (open && !Equals(shown, drawn))
+        if (open && (drawn is null || !ChatEntry.SameStep(shown, drawn)))
         {
-            DrawBody();
+            UpdateBody(shown);
         }
     }
 
@@ -221,6 +233,8 @@ internal sealed class LedgerRow : StackPanel
         {
             body.Children.Clear();
             drawn = null;
+            reasoningView = null;
+            liveCallId = null;
         }
     }
 
@@ -273,6 +287,30 @@ internal sealed class LedgerRow : StackPanel
 
     #region Opened
 
+    private void UpdateBody(LedgerStep shown)
+    {
+        if (shown.Reasoning is { } reasoning && reasoningView is not null
+            && body.Children.Count == 1 && ReferenceEquals(body.Children[0], reasoningView))
+        {
+            drawn = shown;
+            reasoningView.Streaming = shown.Thinking;
+            reasoningView.Text = reasoning;
+            return;
+        }
+
+        if (shown is { Reasoning: null, IsGroup: false }
+            && shown.Calls[0] is { IsLive: true, Output.Count: > 0 } liveCall
+            && liveCallId == liveCall.Id
+            && liveOutput.Parent is not null)
+        {
+            drawn = shown;
+            liveOutput.Show(null, null, liveCall.Output);
+            return;
+        }
+
+        DrawBody();
+    }
+
     private void DrawBody()
     {
         if (step is not { } shown)
@@ -281,12 +319,15 @@ internal sealed class LedgerRow : StackPanel
         }
 
         drawn = shown;
+        reasoningView = null;
+        liveCallId = null;
         body.Children.Clear();
 
         switch (shown)
         {
             case { Reasoning: { } reasoning }:
-                body.Children.Add(new MarkdownView { Text = reasoning, Streaming = shown.Thinking });
+                reasoningView = new MarkdownView { Text = reasoning, Streaming = shown.Thinking };
+                body.Children.Add(reasoningView);
                 break;
             case { IsGroup: true }:
                 var calls = new StackPanel();
@@ -352,6 +393,7 @@ internal sealed class LedgerRow : StackPanel
 
         if (card.IsLive)
         {
+            liveCallId = card.Id;
             liveOutput.Show(null, null, card.Output);
             shown.Children.Add(liveOutput);
             return shown;

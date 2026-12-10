@@ -429,6 +429,36 @@ public sealed class RunReducerTests
         ChatTimeline.Merge([userMessage], null).Should().ContainSingle();
     }
 
+    [Fact]
+    public void Coalescing_a_batch_of_deltas_and_output_matches_applying_each_event_one_by_one()
+    {
+        var runId = Guid.CreateVersion7();
+        var messageId = Guid.CreateVersion7();
+        var callId = Guid.CreateVersion7();
+        var start = RunView.Start(runId);
+        var at = DateTimeOffset.UnixEpoch;
+        List<RunEventResponse> batch =
+        [
+            new(1, runId, RunEventTypes.StepStarted, RunEventTypes.Write(new StepChanged(1, messageId)), at),
+            new(2, runId, RunEventTypes.MessageDelta, RunEventTypes.Write(new MessageDelta(messageId, 0, "text", "Hello ")), at.AddMilliseconds(10)),
+            new(3, runId, RunEventTypes.MessageDelta, RunEventTypes.Write(new MessageDelta(messageId, 0, "text", "world")), at.AddMilliseconds(20)),
+            new(3, runId, RunEventTypes.MessageDelta, RunEventTypes.Write(new MessageDelta(messageId, 0, "text", "DUPLICATE")), at.AddMilliseconds(25)),
+            new(4, runId, RunEventTypes.MessageDelta, RunEventTypes.Write(new MessageDelta(messageId, 0, "text", "!")), at.AddMilliseconds(30)),
+            new(5, runId, RunEventTypes.ToolRequested, RunEventTypes.Write(new ToolRequested(callId, "sandbox.run", "Run", "{}", "allow")), at.AddMilliseconds(40)),
+            new(6, runId, RunEventTypes.ToolOutput, RunEventTypes.Write(new ToolOutput(callId, "stdout", "line 1\n")), at.AddMilliseconds(50)),
+            new(7, runId, RunEventTypes.ToolOutput, RunEventTypes.Write(new ToolOutput(callId, "stdout", "line 2\n")), at.AddMilliseconds(60)),
+            new(8, runId, RunEventTypes.ToolOutput, RunEventTypes.Write(new ToolOutput(callId, "stderr", "warn\n")), at.AddMilliseconds(70)),
+        ];
+
+        var oneByOne = batch.Aggregate(start, RunReducer.Apply);
+        var batched = RunReducer.Apply(start, batch);
+
+        Snapshot(batched).Should().Be(Snapshot(oneByOne));
+        batched.Messages.Single().At.Should().Be(at.AddMilliseconds(10));
+        batched.Messages.Single().Parts.Single().Text.Should().Be("Hello world!");
+        batched.ToolCalls.Single().Pieces.Should().HaveCount(2);
+    }
+
     #endregion
 
     #region Private Methods

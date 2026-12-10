@@ -297,7 +297,20 @@ public sealed class ToolCallCard : Grid
 
         if (model.Open && (!ReferenceEquals(drawn, model.Card) || !drawnOpen))
         {
-            DrawBody();
+            if (drawnOpen
+                && drawn is { IsLive: true }
+                && model.Running
+                && drawn.Id == model.Card.Id
+                && drawn.Arguments == model.Card.Arguments
+                && output.Parent is not null
+                && model.ShowsOutput)
+            {
+                output.Show(null, null, model.Card.Output);
+            }
+            else
+            {
+                DrawBody();
+            }
         }
 
         drawnOpen = model.Open;
