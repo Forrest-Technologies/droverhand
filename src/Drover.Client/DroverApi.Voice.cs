@@ -146,18 +146,23 @@ public sealed partial class DroverApi
 
         var address = new UriBuilder(new Uri(http.BaseAddress!, path));
         address.Scheme = address.Scheme == Uri.UriSchemeHttp ? "ws" : "wss";
+        List<string> query = [];
         if (liveAvatar)
         {
-            address.Query = narrowAvatar ? "avatar=1&video=narrow" : "avatar=1";
+            query.Add("avatar=1");
         }
-        else if (narrowAvatar)
+
+        if (narrowAvatar)
         {
-            address.Query = "video=narrow";
+            query.Add("video=narrow");
         }
+
+        query.Add($"{VoiceCallBinary.QueryKey}={VoiceCallBinary.BinaryFormat}");
+        address.Query = string.Join('&', query);
 
         try
         {
-            return new VoiceCall(await (connect ?? ConnectPlainly)(address.Uri, cancellationToken));
+            return new VoiceCall(await (connect ?? ConnectPlainly)(address.Uri, cancellationToken), binaryVideo: true);
         }
         catch (Exception refused) when (refused is WebSocketException or InvalidOperationException or HttpRequestException)
         {

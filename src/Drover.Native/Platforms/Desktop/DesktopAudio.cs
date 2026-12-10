@@ -13,6 +13,10 @@ internal sealed class DesktopAudio(ILogger<DesktopAudio> logger, IReadOnlyList<M
 {
     #region Private Fields
 
+    // Coalesce tiny native capture callbacks into ~20 ms chunks (480 samples = 960 bytes at 24 kHz) so upstream
+    // WebSockets are not flooded with 100+ tiny packets per second.
+    private const int CaptureChunkBytes = PcmAudio.SampleRate * PcmAudio.BytesPerSample / 50;
+
     private readonly Lock opening = new();
 
     private MiniAudioEngine? engine;
@@ -43,7 +47,7 @@ internal sealed class DesktopAudio(ILogger<DesktopAudio> logger, IReadOnlyList<M
     public Task<IAudioRecording> Record(CancellationToken cancellationToken = default) => PcmRecording.Start(Listen, cancellationToken);
 
     public Task<IAsyncDisposable> Listen(Action<ReadOnlyMemory<byte>> heard, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IAsyncDisposable>(new Listening(Capture(heard)));
+        Task.FromResult<IAsyncDisposable>(Capture(heard));
 
     public Task<IAudioOutput> Open(int sampleRate, CancellationToken cancellationToken = default)
     {
@@ -83,7 +87,7 @@ internal sealed class DesktopAudio(ILogger<DesktopAudio> logger, IReadOnlyList<M
     }
 
     // Opens the default microphone and hands over what it hears as 16-bit samples, on the system's sound thread.
-    private AudioCaptureDevice Capture(Action<ReadOnlyMemory<byte>> heard)
+    private Listening Capture(Action<ReadOnlyMemory<byte>> heard)
     {
         try
         {
@@ -96,9 +100,9 @@ internal sealed class DesktopAudio(ILogger<DesktopAudio> logger, IReadOnlyList<M
             }
 
             var device = sound.InitializeCaptureDevice(null, Format(PcmAudio.SampleRate));
-            device.OnAudioProcessed += (samples, _) => heard(ToBytes(samples));
-            device.Start();
-            return device;
+            var listening = new Listening(device, heard);
+            listening.Start();
+            return listening;
         }
         catch (Exception failure) when (IsDeviceFailure(failure))
         {
@@ -114,44 +118,131 @@ internal sealed class DesktopAudio(ILogger<DesktopAudio> logger, IReadOnlyList<M
     private static bool Refused(Exception failure) =>
         failure is BackendException && failure.Message.Contains("access", StringComparison.OrdinalIgnoreCase);
 
-    private static byte[] ToBytes(ReadOnlySpan<float> samples)
-    {
-        var bytes = new byte[samples.Length * PcmAudio.BytesPerSample];
-
-        for (var index = 0; index < samples.Length; index++)
-        {
-            var sample = Math.Clamp(samples[index], -1f, 1f);
-            BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(index * PcmAudio.BytesPerSample), (short)(sample * short.MaxValue));
-        }
-
-        return bytes;
-    }
-
     #endregion
 
     #region Nested Types
 
-    private sealed class Listening(AudioCaptureDevice device) : IAsyncDisposable
+    private sealed class Listening(AudioCaptureDevice device, Action<ReadOnlyMemory<byte>> heard) : IAsyncDisposable
     {
+        #region Private Fields
+
+        private readonly Lock buffering = new();
+
+        private byte[] scratch = new byte[CaptureChunkBytes];
+
+        private int filled;
+
+        private bool stopped;
+
+        #endregion
+
+        #region Public Methods
+
+        public void Start()
+        {
+            device.OnAudioProcessed += (samples, _) => Take(samples);
+            device.Start();
+        }
+
+        public void Take(ReadOnlySpan<float> samples)
+        {
+            if (samples.IsEmpty)
+            {
+                return;
+            }
+
+            lock (buffering)
+            {
+                if (stopped)
+                {
+                    return;
+                }
+
+                var incomingBytes = samples.Length * PcmAudio.BytesPerSample;
+                var required = filled + incomingBytes;
+                if (required > scratch.Length)
+                {
+                    Array.Resize(ref scratch, Math.Max(required, scratch.Length * 2));
+                }
+
+                ConvertFloatToPcm16(samples, scratch.AsSpan(filled, incomingBytes));
+                filled = required;
+
+                if (filled >= CaptureChunkBytes)
+                {
+                    heard(scratch.AsMemory(0, filled));
+                    filled = 0;
+                }
+            }
+        }
+
+        #endregion
+
+        #region Interface Implementations
+
         public ValueTask DisposeAsync()
         {
             device.Stop();
+            lock (buffering)
+            {
+                stopped = true;
+                if (filled > 0)
+                {
+                    heard(scratch.AsMemory(0, filled));
+                    filled = 0;
+                }
+            }
+
             device.Dispose();
             return ValueTask.CompletedTask;
         }
+
+        #endregion
+
+        #region Private Methods
+
+        private static void ConvertFloatToPcm16(ReadOnlySpan<float> samples, Span<byte> destination)
+        {
+            if (BitConverter.IsLittleEndian)
+            {
+                var target = MemoryMarshal.Cast<byte, short>(destination);
+                for (var index = 0; index < samples.Length; index++)
+                {
+                    var sample = Math.Clamp(samples[index], -1f, 1f);
+                    target[index] = (short)(sample * short.MaxValue);
+                }
+
+                return;
+            }
+
+            for (var index = 0; index < samples.Length; index++)
+            {
+                var sample = Math.Clamp(samples[index], -1f, 1f);
+                BinaryPrimitives.WriteInt16LittleEndian(
+                    destination[(index * PcmAudio.BytesPerSample)..], (short)(sample * short.MaxValue));
+            }
+        }
+
+        #endregion
     }
 
     // What is to be played, as a part of the system's sound graph: the system asks it for the next samples on its
-    // own thread, and gets silence while nothing is queued.
+    // own thread, and gets silence while nothing is queued. Uses a reusable ring buffer to avoid per-chunk allocations.
     private sealed class Output(AudioEngine sound, AudioFormat format, AudioPlaybackDevice device) : SoundComponent(sound, format), IAudioOutput
     {
         #region Private Fields
 
+        private const float SampleScale = 1f / short.MaxValue;
+
         private readonly Lock queueing = new();
 
-        private readonly Queue<float[]> waiting = [];
+        private float[] ring = new float[format.SampleRate * 4];
 
-        private int offset;
+        private int readIndex;
+
+        private int writeIndex;
+
+        private int buffered;
 
         private long playedFrames;
 
@@ -184,16 +275,27 @@ internal sealed class DesktopAudio(ILogger<DesktopAudio> logger, IReadOnlyList<M
 
         public void Queue(ReadOnlyMemory<byte> samples)
         {
-            var piece = new float[samples.Length / PcmAudio.BytesPerSample];
-
-            for (var index = 0; index < piece.Length; index++)
+            var count = samples.Length / PcmAudio.BytesPerSample;
+            if (count <= 0)
             {
-                piece[index] = BinaryPrimitives.ReadInt16LittleEndian(samples.Span[(index * PcmAudio.BytesPerSample)..]) / (float)short.MaxValue;
+                return;
             }
 
+            var span = samples.Span;
             lock (queueing)
             {
-                waiting.Enqueue(piece);
+                EnsureCapacity(buffered + count);
+                var first = Math.Min(count, ring.Length - writeIndex);
+                ConvertPcm16ToFloat(span[..(first * PcmAudio.BytesPerSample)], ring.AsSpan(writeIndex, first));
+                if (first < count)
+                {
+                    ConvertPcm16ToFloat(
+                        span.Slice(first * PcmAudio.BytesPerSample, (count - first) * PcmAudio.BytesPerSample),
+                        ring.AsSpan(0, count - first));
+                }
+
+                writeIndex = (writeIndex + count) % ring.Length;
+                buffered += count;
                 playing = true;
             }
         }
@@ -202,8 +304,9 @@ internal sealed class DesktopAudio(ILogger<DesktopAudio> logger, IReadOnlyList<M
         {
             lock (queueing)
             {
-                waiting.Clear();
-                offset = 0;
+                readIndex = 0;
+                writeIndex = 0;
+                buffered = 0;
                 playing = false;
             }
         }
@@ -224,36 +327,44 @@ internal sealed class DesktopAudio(ILogger<DesktopAudio> logger, IReadOnlyList<M
 
         protected override void GenerateAudio(Span<float> buffer, int channels)
         {
-            buffer.Clear();
             var drained = false;
 
             lock (queueing)
             {
                 var frames = buffer.Length / channels;
-                var written = 0;
+                var taken = Math.Min(frames, buffered);
 
-                while (written < frames && waiting.TryPeek(out var piece))
+                if (taken > 0)
                 {
-                    var taken = Math.Min(frames - written, piece.Length - offset);
-
-                    for (var index = 0; index < taken; index++)
+                    var first = Math.Min(taken, ring.Length - readIndex);
+                    if (channels == 1)
                     {
-                        buffer.Slice((written + index) * channels, channels).Fill(piece[offset + index]);
+                        ring.AsSpan(readIndex, first).CopyTo(buffer[..first]);
+                        if (first < taken)
+                        {
+                            ring.AsSpan(0, taken - first).CopyTo(buffer.Slice(first, taken - first));
+                        }
+                    }
+                    else
+                    {
+                        FillChannels(ring.AsSpan(readIndex, first), buffer, 0, channels);
+                        if (first < taken)
+                        {
+                            FillChannels(ring.AsSpan(0, taken - first), buffer, first, channels);
+                        }
                     }
 
-                    written += taken;
-                    offset += taken;
-
-                    if (offset == piece.Length)
-                    {
-                        waiting.Dequeue();
-                        offset = 0;
-                    }
+                    readIndex = (readIndex + taken) % ring.Length;
+                    buffered -= taken;
+                    Interlocked.Add(ref playedFrames, taken);
                 }
 
-                Interlocked.Add(ref playedFrames, written);
+                if (taken < frames)
+                {
+                    buffer[(taken * channels)..].Clear();
+                }
 
-                if (playing && waiting.Count == 0)
+                if (playing && buffered == 0)
                 {
                     playing = false;
                     drained = true;
@@ -263,6 +374,62 @@ internal sealed class DesktopAudio(ILogger<DesktopAudio> logger, IReadOnlyList<M
             if (drained)
             {
                 Drained?.Invoke();
+            }
+        }
+
+        private void EnsureCapacity(int required)
+        {
+            if (required <= ring.Length)
+            {
+                return;
+            }
+
+            var nextCapacity = ring.Length;
+            while (nextCapacity < required)
+            {
+                nextCapacity *= 2;
+            }
+
+            var nextRing = new float[nextCapacity];
+            if (buffered > 0)
+            {
+                var first = Math.Min(buffered, ring.Length - readIndex);
+                ring.AsSpan(readIndex, first).CopyTo(nextRing);
+                if (first < buffered)
+                {
+                    ring.AsSpan(0, buffered - first).CopyTo(nextRing.AsSpan(first));
+                }
+            }
+
+            ring = nextRing;
+            readIndex = 0;
+            writeIndex = buffered;
+        }
+
+        private static void ConvertPcm16ToFloat(ReadOnlySpan<byte> source, Span<float> destination)
+        {
+            if (BitConverter.IsLittleEndian)
+            {
+                var samples = MemoryMarshal.Cast<byte, short>(source);
+                for (var index = 0; index < destination.Length; index++)
+                {
+                    destination[index] = samples[index] * SampleScale;
+                }
+
+                return;
+            }
+
+            for (var index = 0; index < destination.Length; index++)
+            {
+                destination[index] = BinaryPrimitives.ReadInt16LittleEndian(source[(index * PcmAudio.BytesPerSample)..]) * SampleScale;
+            }
+        }
+
+        private static void FillChannels(ReadOnlySpan<float> source, Span<float> destination, int frameOffset, int channels)
+        {
+            for (var index = 0; index < source.Length; index++)
+            {
+                destination.Slice((frameOffset + index) * channels, channels).Fill(source[index]);
             }
         }
 

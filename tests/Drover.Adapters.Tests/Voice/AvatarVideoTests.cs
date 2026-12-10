@@ -90,5 +90,29 @@ public sealed class AvatarVideoTests
         fullNext.Should().NotBeNull("the full profile keeps its 25 frame per second limit");
     }
 
+    [Fact]
+    public void Repeated_decoded_frames_reuse_buffers_and_preserve_pixel_accuracy()
+    {
+        var accessUnit = Convert.FromBase64String(WideRedFrame);
+        using var avatar = new AvatarVideo(AvatarVideoLimits.Default);
+
+        byte[]? last = null;
+        for (uint frame = 0; frame < 30; frame++)
+        {
+            last = avatar.Decode(
+                new EncodedVideoFrame(VideoCodec.H264, 1, frame * 3600, (ushort)(frame + 1), (ushort)(frame + 1), true, accessUnit),
+                out var damaged);
+            damaged.Should().BeFalse();
+            last.Should().NotBeNull();
+        }
+
+        using var decoded = SKBitmap.Decode(last);
+        (decoded.Width, decoded.Height).Should().Be((400, 2));
+        var sample = decoded.GetPixel(200, 1);
+        sample.Red.Should().BeGreaterThan(220);
+        sample.Green.Should().BeLessThan(25);
+        sample.Blue.Should().BeLessThan(25);
+    }
+
     #endregion
 }

@@ -730,6 +730,34 @@ public sealed class CallViewModelTests : VoiceTest
         Server.Requests.Count(request => request.Path == callPath).Should().Be(1);
     }
 
+    [Fact]
+    public async Task Steady_audio_and_transcript_streaming_emit_targeted_notifications_instead_of_full_refreshes()
+    {
+        var model = await Ready();
+        line.Play(new byte[960]);
+        await Until(() => model.State is CallState.Speaking);
+
+        List<string?> notifications = [];
+        model.PropertyChanged += (_, change) => notifications.Add(change.PropertyName);
+
+        for (var chunk = 0; chunk < 100; chunk++)
+        {
+            line.Play(new byte[960]);
+        }
+
+        await Until(() => Playback.Output!.Queued.Count == 101);
+        notifications.Should().BeEmpty("steady-state audio chunks must not trigger full UI refreshes");
+
+        for (var token = 0; token < 20; token++)
+        {
+            line.Say(new(VoiceCallMessages.BotSaying) { Text = "word " });
+        }
+
+        await Until(() => model.BotWords.Length >= 100);
+        notifications.Should().NotContain(string.Empty, "streaming transcript deltas update BotWords without full refreshes");
+        notifications.Should().OnlyContain(name => name == nameof(CallViewModel.BotWords));
+    }
+
     #endregion
 
     #region Private Methods

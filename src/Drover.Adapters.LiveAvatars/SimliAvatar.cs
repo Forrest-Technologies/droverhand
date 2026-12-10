@@ -121,7 +121,8 @@ internal sealed class SimliAvatar(
     public async IAsyncEnumerable<LiveAvatarFrame> Video([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var receiving = CancellationTokenSource.CreateLinkedTokenSource(ended.Token, cancellationToken);
-        await foreach (var frame in new AvatarVideo(videoLimits).Read(peer, logger, receiving.Token))
+        using var video = new AvatarVideo(videoLimits);
+        await foreach (var frame in video.Read(peer, logger, receiving.Token))
         {
             yield return frame;
         }

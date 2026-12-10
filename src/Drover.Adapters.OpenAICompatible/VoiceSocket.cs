@@ -15,9 +15,13 @@ internal sealed class VoiceSocket(ClientWebSocket socket) : IDisposable
 
     private const int MaxErrorCodeDigits = 8;
 
+    private const int InitialReceiveBufferBytes = 64 * 1024;
+
     private static readonly string[] unsafeCodePrefixes = ["sk-", "key-", "bearer", "ghp_", "gho_", "xai-", "aiza"];
 
     private readonly SemaphoreSlim sending = new(1, 1);
+
+    private byte[]? receiveBuffer;
 
     #endregion
 
@@ -77,41 +81,86 @@ internal sealed class VoiceSocket(ClientWebSocket socket) : IDisposable
     }
 
 
+    public async ValueTask SendBase64Wrapped(
+        byte[] prefix, ReadOnlyMemory<byte> payload, byte[] suffix, CancellationToken cancellationToken)
+    {
+        var maxEncoded = Base64.GetMaxEncodedToUtf8Length(payload.Length);
+        var rented = ArrayPool<byte>.Shared.Rent(prefix.Length + maxEncoded + suffix.Length);
+        try
+        {
+            prefix.CopyTo(rented, 0);
+            Base64.EncodeToUtf8(payload.Span, rented.AsSpan(prefix.Length), out _, out var encoded);
+            suffix.CopyTo(rented, prefix.Length + encoded);
+            var total = prefix.Length + encoded + suffix.Length;
+            await sending.WaitAsync(cancellationToken);
+
+            try
+            {
+                await socket.SendAsync(rented.AsMemory(0, total), WebSocketMessageType.Text, true, cancellationToken);
+            }
+            catch (Exception exception) when (exception is WebSocketException or IOException or ObjectDisposedException)
+            {
+                throw ModelProviderException.FromNetwork();
+            }
+            finally
+            {
+                sending.Release();
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
     /// <summary>The next whole text message, or null when the call has ended. A message past the size bound ends it.</summary>
     public async Task<JsonDocument?> Receive(CancellationToken cancellationToken)
     {
-        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
-        using var message = new MemoryStream();
+        var buffer = receiveBuffer ??= ArrayPool<byte>.Shared.Rent(InitialReceiveBufferBytes);
+        var filled = 0;
 
         try
         {
             while (true)
             {
-                var result = await socket.ReceiveAsync(buffer.AsMemory(), cancellationToken);
+                if (filled == buffer.Length)
+                {
+                    if (buffer.Length >= MaxEventBytes)
+                    {
+                        throw ModelProviderException.FromLimit("call event");
+                    }
+
+                    var grown = ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length * 2, MaxEventBytes));
+                    buffer.AsSpan(0, filled).CopyTo(grown);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = receiveBuffer = grown;
+                }
+
+                var result = await socket.ReceiveAsync(buffer.AsMemory(filled), cancellationToken);
 
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
                     return null;
                 }
 
-                if (message.Length + result.Count > MaxEventBytes)
+                if (filled + result.Count > MaxEventBytes)
                 {
                     throw ModelProviderException.FromLimit("call event");
                 }
 
-                await message.WriteAsync(buffer.AsMemory(0, result.Count), cancellationToken);
+                filled += result.Count;
 
                 if (!result.EndOfMessage)
                 {
                     continue;
                 }
 
-                if (result.MessageType == WebSocketMessageType.Text && TryParse(message, out var document))
+                if (result.MessageType == WebSocketMessageType.Text && TryParse(buffer.AsSpan(0, filled), out var document))
                 {
                     return document;
                 }
 
-                message.SetLength(0);
+                filled = 0;
             }
         }
         catch (Exception exception) when (exception is WebSocketException or IOException or ObjectDisposedException)
@@ -122,10 +171,6 @@ internal sealed class VoiceSocket(ClientWebSocket socket) : IDisposable
             }
 
             throw ModelProviderException.FromNetwork();
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -187,6 +232,21 @@ internal sealed class VoiceSocket(ClientWebSocket socket) : IDisposable
         };
     }
 
+    public static bool TryReadBase64(JsonElement element, string name, out ReadOnlyMemory<byte> samples)
+    {
+        if (element.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.String
+            && value.TryGetBytesFromBase64(out var bytes)
+            && bytes.Length > 0)
+        {
+            samples = bytes;
+            return true;
+        }
+
+        samples = default;
+        return false;
+    }
+
     public static bool TryDecode(string encoded, out ReadOnlyMemory<byte> samples)
     {
         var buffer = new byte[(encoded.Length * 3 / 4) + 3];
@@ -218,6 +278,10 @@ internal sealed class VoiceSocket(ClientWebSocket socket) : IDisposable
         socket.Abort();
         socket.Dispose();
         sending.Dispose();
+        if (Interlocked.Exchange(ref receiveBuffer, null) is { } buffer)
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     #endregion
@@ -277,9 +341,9 @@ internal sealed class VoiceSocket(ClientWebSocket socket) : IDisposable
         return lower;
     }
 
-    private static bool TryParse(MemoryStream message, out JsonDocument document)
+    private static bool TryParse(ReadOnlySpan<byte> payload, out JsonDocument document)
     {
-        var reader = new Utf8JsonReader(message.GetBuffer().AsSpan(0, (int)message.Length));
+        var reader = new Utf8JsonReader(payload);
 
         if (JsonDocument.TryParseValue(ref reader, out var parsed) && parsed.RootElement.ValueKind == JsonValueKind.Object)
         {

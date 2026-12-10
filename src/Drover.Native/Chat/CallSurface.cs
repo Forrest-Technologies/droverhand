@@ -14,11 +14,7 @@ public sealed class CallSurface : Grid
 
     private readonly Avatar head = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
 
-    private readonly Image liveAvatar = new()
-    {
-        HorizontalAlignment = HorizontalAlignment.Center,
-        Stretch = Stretch.Uniform,
-    };
+    private readonly LiveAvatarCanvas liveAvatar = new();
 
     private byte[]? displayedFrame;
 
@@ -63,6 +59,10 @@ public sealed class CallSurface : Grid
     // How the parts were last placed: as the bar or the full surface, and which of them showed.
     private string? placedAs;
 
+    private ElementTheme? paintedTheme;
+
+    private bool paintedNotStarted;
+
     #endregion
 
     #region Constructors
@@ -89,6 +89,7 @@ public sealed class CallSurface : Grid
         }
 
         layout.SizeChanged += (_, _) => SizeAvatar();
+        liveAvatar.FrameReady += OnAvatarFrameReady;
         box.Child = layout;
         box.BorderThickness = new(0, 0, 0, Tokens.Number("DvBorder"));
         Children.Add(box);
@@ -113,13 +114,20 @@ public sealed class CallSurface : Grid
         close.Click += (_, _) => model.Close();
         model.PropertyChanged += (_, change) =>
         {
-            if (change.PropertyName == nameof(CallViewModel.AvatarFrame))
+            switch (change.PropertyName)
             {
-                ShowAvatarIfVisible();
-            }
-            else
-            {
-                Show();
+                case nameof(CallViewModel.AvatarFrame):
+                    ShowAvatarIfVisible();
+                    break;
+                case nameof(CallViewModel.Elapsed):
+                    UpdateClock();
+                    break;
+                case nameof(CallViewModel.BotWords):
+                    UpdateWords();
+                    break;
+                default:
+                    Show();
+                    break;
             }
         };
         this.WhenShownOrRethemed(Paint);
@@ -209,7 +217,59 @@ public sealed class CallSurface : Grid
 
         // The state is read out when it changes; the clock is never read out by itself.
         spoken.Say(model.StateWord.Length > 0 ? model.StateWord : model.Problem);
-        Paint();
+        PaintIfChanged();
+    }
+
+    private void UpdateClock()
+    {
+        if (Visibility is not Visibility.Visible)
+        {
+            return;
+        }
+
+        clock.Text = model.Elapsed;
+        var nextVisibility = Shown(model.Elapsed.Length > 0);
+        if (clock.Visibility != nextVisibility)
+        {
+            clock.Visibility = nextVisibility;
+            state.Visibility = Shown(model.StateWord.Length > 0 || model.Elapsed.Length > 0);
+        }
+    }
+
+    private void UpdateWords()
+    {
+        if (Visibility is not Visibility.Visible || !model.WordsShown || model.Shrunk || model.Bot is not { } bot)
+        {
+            return;
+        }
+
+        botWords.Text = model.BotWords.Length > 0 ? $"{VoiceWords.BotSaid(bot.Name)}: {model.BotWords}" : string.Empty;
+        var nextBotVisibility = Shown(model.BotWords.Length > 0);
+        var nextSaidVisibility = Shown(model.InCall && model.WordsShown && !model.Shrunk
+            && (model.PersonWords.Length > 0 || model.BotWords.Length > 0));
+        if (botWords.Visibility != nextBotVisibility || said.Visibility != nextSaidVisibility)
+        {
+            botWords.Visibility = nextBotVisibility;
+            said.Visibility = nextSaidVisibility;
+            Place(bar: false);
+        }
+    }
+
+    private void OnAvatarFrameReady()
+    {
+        if (model.Shrunk || !model.InCall || !model.VideoOn || Motion.IsReduced || !liveAvatar.HasFrame)
+        {
+            return;
+        }
+
+        SizeAvatar();
+        var previous = liveAvatar.Visibility;
+        head.Visibility = Visibility.Collapsed;
+        liveAvatar.Visibility = Visibility.Visible;
+        if (previous != liveAvatar.Visibility)
+        {
+            Place(bar: false);
+        }
     }
 
     private void ShowAvatarIfVisible()
@@ -233,54 +293,47 @@ public sealed class CallSurface : Grid
             return;
         }
 
-        if (ReferenceEquals(frame, displayedFrame))
+        if (ReferenceEquals(frame, displayedFrame) && liveAvatar.HasFrame)
         {
             return;
         }
 
-        using var pixels = AvatarPictures.Decode(frame, maxPixels: 1280 * 720);
-        if (pixels is null)
-        {
-            return;
-        }
-
-        if (liveAvatar.Source is not Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap bitmap
-            || bitmap.PixelWidth != pixels.Width || bitmap.PixelHeight != pixels.Height)
-        {
-            bitmap = new(pixels.Width, pixels.Height);
-            liveAvatar.Source = bitmap;
-            SizeAvatar();
-        }
-
-        using (var target = bitmap.PixelBuffer.AsStream())
-        {
-            target.Write(pixels.GetPixelSpan());
-        }
-
-        bitmap.Invalidate();
         displayedFrame = frame;
-        head.Visibility = Visibility.Collapsed;
-        liveAvatar.Visibility = Visibility.Visible;
+        liveAvatar.ShowFrame(frame);
+        if (liveAvatar.HasFrame)
+        {
+            SizeAvatar();
+            head.Visibility = Visibility.Collapsed;
+            liveAvatar.Visibility = Visibility.Visible;
+        }
     }
 
     private void SizeAvatar()
     {
-        if (liveAvatar.Source is not Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap bitmap || layout.ActualWidth <= 0)
+        if (!liveAvatar.HasFrame || layout.ActualWidth <= 0)
         {
             return;
         }
 
-        var aspect = (double)bitmap.PixelWidth / bitmap.PixelHeight;
+        var aspect = (double)liveAvatar.PixelWidth / liveAvatar.PixelHeight;
         var maxHeight = 3 * Tokens.Number("DvAvatar96");
         var maxWidth = Math.Min(layout.ActualWidth, Tokens.Number("DvImageWidth"));
-        liveAvatar.Width = Math.Min(maxWidth, maxHeight * aspect);
-        liveAvatar.Height = liveAvatar.Width / aspect;
+        var nextWidth = Math.Min(maxWidth, maxHeight * aspect);
+        var nextHeight = nextWidth / aspect;
+        if (double.IsNaN(liveAvatar.Width)
+            || double.IsNaN(liveAvatar.Height)
+            || Math.Abs(liveAvatar.Width - nextWidth) > 0.5
+            || Math.Abs(liveAvatar.Height - nextHeight) > 0.5)
+        {
+            liveAvatar.Width = nextWidth;
+            liveAvatar.Height = nextHeight;
+        }
     }
 
     private void ClearAvatar()
     {
         displayedFrame = null;
-        liveAvatar.Source = null;
+        liveAvatar.Clear();
         liveAvatar.Visibility = Visibility.Collapsed;
         head.Visibility = Visibility.Visible;
     }
@@ -376,12 +429,25 @@ public sealed class CallSurface : Grid
 
     private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 
+    private void PaintIfChanged()
+    {
+        var notStarted = model.State is CallState.NotStarted;
+        if (paintedTheme == ActualTheme && paintedNotStarted == notStarted)
+        {
+            return;
+        }
+
+        Paint();
+    }
+
     private void Paint()
     {
+        paintedTheme = ActualTheme;
+        paintedNotStarted = model.State is CallState.NotStarted;
         box.Background = Tokens.Brush(this, "DvBg1");
         box.BorderBrush = Tokens.Brush(this, "DvLine");
         clock.Foreground = Tokens.Brush(this, "DvText2");
-        problem.Foreground = Tokens.Brush(this, model.State is CallState.NotStarted ? "DvText" : "DvText2");
+        problem.Foreground = Tokens.Brush(this, paintedNotStarted ? "DvText" : "DvText2");
     }
 
     #endregion

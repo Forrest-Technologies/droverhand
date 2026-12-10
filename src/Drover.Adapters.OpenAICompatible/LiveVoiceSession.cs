@@ -32,6 +32,10 @@ internal sealed class LiveVoiceSession(VoiceSocket socket, TimeProvider time) : 
     private static readonly byte[] previewSilence = new byte[
         RealtimeAudio.SampleRate * RealtimeAudio.BytesPerSample * RealtimeAudio.Channels / 10];
 
+    private static readonly byte[] audioAppendPrefix = "{\"type\":\"session.input_audio.append\",\"audio\":\""u8.ToArray();
+
+    private static readonly byte[] audioAppendSuffix = "\"}"u8.ToArray();
+
     private readonly Utterance person = new();
 
     private bool preview;
@@ -50,7 +54,7 @@ internal sealed class LiveVoiceSession(VoiceSocket socket, TimeProvider time) : 
     public ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken) =>
         samples.IsEmpty
             ? ValueTask.CompletedTask
-            : socket.Send(new { type = "session.input_audio.append", audio = Convert.ToBase64String(samples.Span) }, cancellationToken);
+            : socket.SendBase64Wrapped(audioAppendPrefix, samples, audioAppendSuffix, cancellationToken);
 
     /// <summary>The protocol has no way to cut an answer off or to say how much of it was heard: the model yields by itself.</summary>
     public ValueTask Interrupt(int heardMilliseconds, CancellationToken cancellationToken) => ValueTask.CompletedTask;
@@ -225,7 +229,7 @@ internal sealed class LiveVoiceSession(VoiceSocket socket, TimeProvider time) : 
         switch (VoiceSocket.ReadString(root, "type"))
         {
             case "session.output_audio.delta":
-                if (VoiceSocket.ReadString(root, "delta") is { Length: > 0 } audio && VoiceSocket.TryDecode(audio, out var samples))
+                if (VoiceSocket.TryReadBase64(root, "delta", out var samples))
                 {
                     if (preview)
                     {

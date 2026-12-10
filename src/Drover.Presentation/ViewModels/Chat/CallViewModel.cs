@@ -106,6 +106,10 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private readonly List<long> avatarAnswerOrder = [];
 
+    private readonly StringBuilder botWordsBuilder = new();
+
+    private int avatarTickQueued;
+
     private int? maxMinutes;
 
     private CallState state;
@@ -268,6 +272,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         VideoOn = video && OffersVideoWith(bot);
         var askedVideo = VideoOn;
         (PersonWords, BotWords, elapsed, muted, WordsShown, Shrunk) = (string.Empty, string.Empty, string.Empty, false, false, false);
+        botWordsBuilder.Clear();
         (answering, answerWhole, droppingAnswer) = (false, false, false);
         Show(CallState.Connecting);
 
@@ -463,10 +468,20 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
                 Show(answering ? state : CallState.Thinking);
                 break;
             case VoiceCallBotSaying saying when !droppingAnswer:
+                var clearedProblem = Problem is not null;
                 Problem = null;
                 BeginAnswer();
-                BotWords = $"{BotWords}{saying.Text}";
-                Show(CallState.Speaking);
+                botWordsBuilder.Append(saying.Text);
+                BotWords = botWordsBuilder.ToString();
+                if (state is not CallState.Speaking || clearedProblem)
+                {
+                    Show(CallState.Speaking);
+                }
+                else
+                {
+                    OnPropertyChanged(nameof(BotWords));
+                }
+
                 break;
             case VoiceCallAudio sound:
                 ReceiveAudio(sound.Samples);
@@ -557,6 +572,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
             return;
         }
 
+        var clearedProblem = Problem is not null;
         Problem = null;
         var startsAt = PcmAudio.Milliseconds(queuedAudioBytes);
         BeginAnswer();
@@ -576,7 +592,10 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         GuardIfStarting(speaker);
         speaker.Queue(samples);
         queuedAudioBytes += samples.Length;
-        Show(CallState.Speaking);
+        if (state is not CallState.Speaking || clearedProblem)
+        {
+            Show(CallState.Speaking);
+        }
     }
 
     // The person talked over the bot: its voice stops at once, and the server is told how much of the answer was
@@ -611,6 +630,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
         (answering, answerWhole) = (true, false);
         answerStartedAt = audio?.PlayedMilliseconds ?? 0;
+        botWordsBuilder.Clear();
         BotWords = string.Empty;
     }
 
@@ -637,6 +657,8 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
         if (text.Length > 0)
         {
+            botWordsBuilder.Clear();
+            botWordsBuilder.Append(text);
             BotWords = text;
         }
 
@@ -848,17 +870,25 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         lastAvatarFrameAt = now;
         if (dueAt <= played)
         {
-            waitingAvatarFrames.RemoveAll(waiting => waiting.DueAt <= played);
+            RemoveWaitingFramesDueBy(played);
             ShowAvatarFrame(frame.Jpeg);
             StopAvatarFrameClockIfIdle();
             return;
         }
 
-        waitingAvatarFrames.Add(new(frame.Jpeg, dueAt, now));
-        waitingAvatarFrames.Sort((one, other) => one.DueAt.CompareTo(other.DueAt));
+        InsertWaitingAvatarFrame(new(frame.Jpeg, dueAt, now));
         PruneWaitingAvatarFrames();
         avatarFrameClock ??= time.CreateTimer(
-            _ => ui.Post(ShowReadyAvatarFrame), null, avatarFrameTick, avatarFrameTick);
+            _ =>
+            {
+                if (Interlocked.Exchange(ref avatarTickQueued, 1) == 0)
+                {
+                    ui.Post(ShowReadyAvatarFrame);
+                }
+            },
+            null,
+            avatarFrameTick,
+            avatarFrameTick);
     }
 
     private int? AvatarAnswerStart(long? answer, long now)
@@ -940,11 +970,13 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private void ShowReadyAvatarFrame()
     {
+        Volatile.Write(ref avatarTickQueued, 0);
         PruneWaitingAvatarFrames();
         if (audio is not { } speaker)
         {
-            if (waitingAvatarFrames.LastOrDefault() is { } latest)
+            if (waitingAvatarFrames.Count > 0)
             {
+                var latest = waitingAvatarFrames[^1];
                 ClearWaitingAvatarFrames();
                 ShowAvatarFrame(latest.Jpeg);
             }
@@ -958,7 +990,16 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
             ObserveAvatarPlayback(played, time.GetTimestamp());
         }
 
-        var eligible = waitingAvatarFrames.FindLastIndex(frame => frame.DueAt <= played);
+        var eligible = -1;
+        for (var index = waitingAvatarFrames.Count - 1; index >= 0; index--)
+        {
+            if (waitingAvatarFrames[index].DueAt <= played)
+            {
+                eligible = index;
+                break;
+            }
+        }
+
         if (eligible >= 0)
         {
             var latest = waitingAvatarFrames[eligible];
@@ -969,14 +1010,76 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         StopAvatarFrameClockIfIdle();
     }
 
+    private void InsertWaitingAvatarFrame(WaitingAvatarFrame frame)
+    {
+        var count = waitingAvatarFrames.Count;
+        if (count == 0 || waitingAvatarFrames[count - 1].DueAt <= frame.DueAt)
+        {
+            waitingAvatarFrames.Add(frame);
+            return;
+        }
+
+        var index = count - 1;
+        while (index > 0 && waitingAvatarFrames[index - 1].DueAt > frame.DueAt)
+        {
+            index--;
+        }
+
+        waitingAvatarFrames.Insert(index, frame);
+    }
+
+    private void RemoveWaitingFramesDueBy(int played)
+    {
+        var removeCount = 0;
+        while (removeCount < waitingAvatarFrames.Count && waitingAvatarFrames[removeCount].DueAt <= played)
+        {
+            removeCount++;
+        }
+
+        if (removeCount > 0)
+        {
+            waitingAvatarFrames.RemoveRange(0, removeCount);
+        }
+    }
+
     private void PruneWaitingAvatarFrames()
     {
-        waitingAvatarFrames.RemoveAll(frame => time.GetElapsedTime(frame.ReceivedAt) > avatarFrameWindow);
-        while (waitingAvatarFrames.Count > MostAvatarFramesWaiting
-            || waitingAvatarFrames is [var first, .., var last]
-                && last.DueAt - first.DueAt > avatarFrameWindow.TotalMilliseconds)
+        var write = 0;
+        var now = time.GetTimestamp();
+        for (var read = 0; read < waitingAvatarFrames.Count; read++)
         {
-            waitingAvatarFrames.RemoveAt(0);
+            var candidate = waitingAvatarFrames[read];
+            if (time.GetElapsedTime(candidate.ReceivedAt, now) <= avatarFrameWindow)
+            {
+                waitingAvatarFrames[write++] = candidate;
+            }
+        }
+
+        if (write < waitingAvatarFrames.Count)
+        {
+            waitingAvatarFrames.RemoveRange(write, waitingAvatarFrames.Count - write);
+        }
+
+        var drop = 0;
+        var count = waitingAvatarFrames.Count;
+        if (count > MostAvatarFramesWaiting)
+        {
+            drop = count - MostAvatarFramesWaiting;
+        }
+
+        if (count - drop >= 2)
+        {
+            var latestDue = waitingAvatarFrames[count - 1].DueAt;
+            var windowMs = avatarFrameWindow.TotalMilliseconds;
+            while (count - drop >= 2 && latestDue - waitingAvatarFrames[drop].DueAt > windowMs)
+            {
+                drop++;
+            }
+        }
+
+        if (drop > 0)
+        {
+            waitingAvatarFrames.RemoveRange(0, drop);
         }
 
         StopAvatarFrameClockIfIdle();
@@ -1006,6 +1109,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     private void ClearWaitingAvatarFrames()
     {
         waitingAvatarFrames.Clear();
+        Volatile.Write(ref avatarTickQueued, 0);
         avatarFrameClock?.Dispose();
         avatarFrameClock = null;
     }

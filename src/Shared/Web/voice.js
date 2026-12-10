@@ -16,6 +16,7 @@ let recording = null;
 let recorded = null;
 let listening = null;
 let heardPieces = [];
+let heardBytes = 0;
 const outputs = new Map();
 let lastOutput = 0;
 
@@ -129,9 +130,7 @@ export function discardRecording() {
     }
 }
 
-// Turns samples at the microphone's own rate into the sound a call carries. Each output sample is the average of
-// the input samples it covers, which also keeps out what the lower rate cannot hold. What does not fill a sample
-// yet waits for the next piece.
+// Fallback resampler for browsers without AudioWorklet.
 function resampler(fromRate) {
     const step = fromRate / callRate;
     let tail = new Float32Array(0);
@@ -179,12 +178,11 @@ export async function startListening(heard) {
         context = new AudioContext();
         wake(context);
         const source = context.createMediaStreamSource(stream);
-        const convert = resampler(context.sampleRate);
-        const take = samples => {
-            const converted = convert(samples);
-            if (converted.length > 0) {
-                heardPieces.push(new Uint8Array(converted.buffer));
-                heard(heardPieces.reduce((total, piece) => total + piece.length, 0));
+        const pushBytes = chunk => {
+            if (chunk.length > 0) {
+                heardPieces.push(chunk);
+                heardBytes += chunk.length;
+                heard(heardBytes);
             }
         };
 
@@ -197,15 +195,22 @@ export async function startListening(heard) {
         if (context.audioWorklet) {
             await context.audioWorklet.addModule(new URL('voice-worklet.js', import.meta.url));
             node = new AudioWorkletNode(context, 'drover-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
-            node.port.onmessage = event => take(event.data);
+            node.port.onmessage = event => pushBytes(new Uint8Array(event.data));
         } else {
+            const convert = resampler(context.sampleRate);
             node = context.createScriptProcessor(2048, 1, 1);
-            node.onaudioprocess = event => take(event.inputBuffer.getChannelData(0));
+            node.onaudioprocess = event => {
+                const converted = convert(event.inputBuffer.getChannelData(0));
+                if (converted.length > 0) {
+                    pushBytes(new Uint8Array(converted.buffer));
+                }
+            };
         }
 
         source.connect(node);
         node.connect(silence);
         heardPieces = [];
+        heardBytes = 0;
         listening = { stream, context, node };
         return 'ok';
     } catch {
@@ -221,8 +226,14 @@ export async function startListening(heard) {
 // Hands over everything heard since the last time, as one run of samples.
 export function takeHeard() {
     const pieces = heardPieces;
+    const total = heardBytes;
     heardPieces = [];
-    const all = new Uint8Array(pieces.reduce((total, piece) => total + piece.length, 0));
+    heardBytes = 0;
+    if (pieces.length === 1) {
+        return pieces[0];
+    }
+
+    const all = new Uint8Array(total);
     let at = 0;
     for (const piece of pieces) {
         all.set(piece, at);
@@ -236,6 +247,7 @@ export async function stopListening() {
     const current = listening;
     listening = null;
     heardPieces = [];
+    heardBytes = 0;
     if (current) {
         if (current.node.port) {
             current.node.port.onmessage = null;
@@ -247,6 +259,25 @@ export async function stopListening() {
         release(current.stream);
         await current.context.close();
     }
+}
+
+function pcm16ToFloat32(bytes) {
+    const count = bytes.length >> 1;
+    const floats = new Float32Array(count);
+    const inv = 1 / 0x8000;
+    if ((bytes.byteOffset & 1) === 0) {
+        const samples = new Int16Array(bytes.buffer, bytes.byteOffset, count);
+        for (let index = 0; index < count; index++) {
+            floats[index] = samples[index] * inv;
+        }
+    } else {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, count * 2);
+        for (let index = 0; index < count; index++) {
+            floats[index] = view.getInt16(index * 2, true) * inv;
+        }
+    }
+
+    return floats;
 }
 
 // Opens an output that plays 16-bit samples of one channel at `rate`, one piece after another with no gap.
@@ -268,7 +299,51 @@ export async function openOutput(rate, drained) {
     }
 
     const id = ++lastOutput;
-    outputs.set(id, { context, rate, drained, sources: new Set(), next: 0, scheduled: 0 });
+    let worklet = null;
+    if (context.audioWorklet && context.sampleRate === rate) {
+        try {
+            await context.audioWorklet.addModule(new URL('voice-worklet.js', import.meta.url));
+            worklet = new AudioWorkletNode(context, 'drover-playback', {
+                numberOfInputs: 0,
+                numberOfOutputs: 1,
+                outputChannelCount: [1],
+            });
+            worklet.connect(context.destination);
+        } catch {
+            worklet = null;
+        }
+    }
+
+    if (worklet) {
+        const state = {
+            context,
+            rate,
+            drained,
+            worklet,
+            active: false,
+            epoch: 0,
+            queuedSamples: 0,
+            playedSamples: 0,
+            reportedAt: 0,
+        };
+        worklet.port.onmessage = event => {
+            const message = event.data;
+            if (!message || message.epoch !== state.epoch) {
+                return;
+            }
+
+            state.playedSamples = Math.max(state.playedSamples, message.played);
+            state.reportedAt = context.currentTime;
+            if (message.type === 'drained' && state.active && state.playedSamples >= state.queuedSamples) {
+                state.active = false;
+                drained(id);
+            }
+        };
+        outputs.set(id, state);
+        return id;
+    }
+
+    outputs.set(id, { context, rate, drained, worklet: null, sources: new Set(), next: 0, scheduled: 0 });
     return id;
 }
 
@@ -278,17 +353,25 @@ export function queue(id, bytes) {
         return;
     }
 
-    const samples = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length >> 1);
-    const buffer = output.context.createBuffer(1, samples.length, output.rate);
-    const channel = buffer.getChannelData(0);
-    for (let index = 0; index < samples.length; index++) {
-        channel[index] = samples[index] / 0x8000;
+    wake(output.context);
+    const floats = pcm16ToFloat32(bytes);
+    if (output.worklet) {
+        if (!output.active) {
+            output.active = true;
+            output.reportedAt = output.context.currentTime;
+        }
+
+        output.queuedSamples += floats.length;
+        output.worklet.port.postMessage({ type: 'push', buffer: floats.buffer }, [floats.buffer]);
+        return;
     }
 
+    const buffer = output.context.createBuffer(1, floats.length, output.rate);
+    buffer.getChannelData(0).set(floats);
     const source = output.context.createBufferSource();
     source.buffer = buffer;
     source.connect(output.context.destination);
-    const at = Math.max(output.context.currentTime + 0.03, output.next);
+    const at = Math.max(output.context.currentTime + 0.01, output.next);
     source.start(at);
     output.next = at + buffer.duration;
     output.scheduled += buffer.duration;
@@ -304,10 +387,30 @@ function waiting(output) {
     return Math.max(0, output.next - output.context.currentTime);
 }
 
+function workletPlayedSamples(output) {
+    if (!output.active) {
+        return output.playedSamples;
+    }
+
+    const elapsed = Math.max(0, output.context.currentTime - output.reportedAt);
+    const estimated = output.playedSamples + Math.round(elapsed * output.rate);
+    return Math.min(output.queuedSamples, estimated);
+}
+
 // Stops at once and drops what was queued. What was not played is taken off the count of what was.
 export function flush(id) {
     const output = outputs.get(id);
     if (!output) {
+        return;
+    }
+
+    if (output.worklet) {
+        const playedNow = workletPlayedSamples(output);
+        output.playedSamples = playedNow;
+        output.queuedSamples = playedNow;
+        output.active = false;
+        output.epoch++;
+        output.worklet.port.postMessage({ type: 'flush', epoch: output.epoch });
         return;
     }
 
@@ -324,18 +427,35 @@ export function flush(id) {
 // How much has been played since the output was opened, in milliseconds.
 export function played(id) {
     const output = outputs.get(id);
-    return output ? Math.max(0, Math.round((output.scheduled - waiting(output)) * 1000)) : 0;
+    if (!output) {
+        return 0;
+    }
+
+    if (output.worklet) {
+        return Math.max(0, Math.round((workletPlayedSamples(output) * 1000) / output.rate));
+    }
+
+    return Math.max(0, Math.round((output.scheduled - waiting(output)) * 1000));
 }
 
 export function playing(id) {
     const output = outputs.get(id);
-    return !!output && output.sources.size > 0;
+    if (!output) {
+        return false;
+    }
+
+    return output.worklet ? output.active : output.sources.size > 0;
 }
 
 export async function closeOutput(id) {
     const output = outputs.get(id);
     if (output) {
         flush(id);
+        if (output.worklet) {
+            output.worklet.port.onmessage = null;
+            output.worklet.disconnect();
+        }
+
         outputs.delete(id);
         await output.context.close();
     }

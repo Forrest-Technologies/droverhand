@@ -10,6 +10,10 @@ internal sealed class RealtimeVoiceSession(VoiceSocket socket, RealtimeDialect d
     // Sent with the events of an interruption, so an error that answers one of them is known for what it is.
     private const string InterruptEvent = "drover_interrupt";
 
+    private static readonly byte[] audioAppendPrefix = "{\"type\":\"input_audio_buffer.append\",\"audio\":\""u8.ToArray();
+
+    private static readonly byte[] audioAppendSuffix = "\"}"u8.ToArray();
+
     private readonly StringBuilder spoken = new();
 
     private readonly Lock answer = new();
@@ -34,7 +38,7 @@ internal sealed class RealtimeVoiceSession(VoiceSocket socket, RealtimeDialect d
     public ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken) =>
         samples.IsEmpty
             ? ValueTask.CompletedTask
-            : socket.Send(new { type = "input_audio_buffer.append", audio = Convert.ToBase64String(samples.Span) }, cancellationToken);
+            : socket.SendBase64Wrapped(audioAppendPrefix, samples, audioAppendSuffix, cancellationToken);
 
     /// <summary>
     /// The provider cuts its own answer off when it hears the person, so the answer is cancelled here only while it
@@ -217,7 +221,7 @@ internal sealed class RealtimeVoiceSession(VoiceSocket socket, RealtimeDialect d
                 break;
 
             case "response.output_audio.delta" or "response.audio.delta":
-                if (VoiceSocket.ReadString(root, "delta") is { Length: > 0 } audio && VoiceSocket.TryDecode(audio, out var samples))
+                if (VoiceSocket.TryReadBase64(root, "delta", out var samples))
                 {
                     Speaking(VoiceSocket.ReadString(root, "item_id"), samples.Length);
                     yield return new RealtimeAudioOut(samples);

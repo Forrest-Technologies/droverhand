@@ -39,7 +39,7 @@ public sealed record VoiceCallEnded(string Reason) : VoiceCallEvent;
 /// One live call with a bot over a WebSocket. One reader takes the events with <see cref="Read"/>; audio and
 /// commands may be sent from anywhere, and are written one at a time. Disposing it hangs up.
 /// </summary>
-public sealed class VoiceCall(WebSocket socket) : IAsyncDisposable
+public sealed class VoiceCall(WebSocket socket, bool binaryVideo = false) : IAsyncDisposable
 {
     #region Private Fields
 
@@ -77,7 +77,7 @@ public sealed class VoiceCall(WebSocket socket) : IAsyncDisposable
     /// </summary>
     public async IAsyncEnumerable<VoiceCallEvent> Read([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var buffer = new byte[16 * 1024];
+        var buffer = new byte[64 * 1024];
 
         while (true)
         {
@@ -199,10 +199,15 @@ public sealed class VoiceCall(WebSocket socket) : IAsyncDisposable
         }
     }
 
-    private static VoiceCallEvent? ToEvent(WebSocketMessageType type, ReadOnlyMemory<byte> bytes)
+    private VoiceCallEvent? ToEvent(WebSocketMessageType type, ReadOnlyMemory<byte> bytes)
     {
         if (type is WebSocketMessageType.Binary)
         {
+            if (binaryVideo && VoiceCallBinary.TryReadAvatarFrame(bytes.Span, out var binaryJpeg, out var answer, out var audioMs))
+            {
+                return new VoiceCallAvatarFrame(binaryJpeg.ToArray(), audioMs, answer);
+            }
+
             return new VoiceCallAudio(bytes.ToArray());
         }
 

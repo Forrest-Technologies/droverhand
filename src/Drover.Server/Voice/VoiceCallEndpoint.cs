@@ -98,7 +98,9 @@ public static class VoiceCallEndpoint
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await using var guard = SessionGuard.Start(context);
             using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping, guard.Ended);
-            var call = new VoiceCallSession(plan, session, socket, voice, time, loggers.CreateLogger(typeof(VoiceCallEndpoint)));
+            var binaryVideo = context.Request.Query[VoiceCallBinary.QueryKey] == VoiceCallBinary.BinaryFormat;
+            var call = new VoiceCallSession(
+                plan, session, socket, voice, time, loggers.CreateLogger(typeof(VoiceCallEndpoint)), binaryVideo);
             var avatarLog = loggers.CreateLogger<CallAvatars>();
             var videoLimits = SelectAvatarVideoLimits(context.Request.Query["video"].ToString());
             call.UseAvatar(

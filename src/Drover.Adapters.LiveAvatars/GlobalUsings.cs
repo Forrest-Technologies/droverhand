@@ -1,6 +1,7 @@
 extern alias SimliSdk;
 
 global using System;
+global using System.Buffers;
 global using System.Buffers.Binary;
 global using System.Collections.Generic;
 global using System.IO;
@@ -11,6 +12,8 @@ global using System.Net.Http.Json;
 global using System.Net.Sockets;
 global using System.Net.WebSockets;
 global using System.Runtime.CompilerServices;
+global using System.Runtime.InteropServices;
+global using System.Runtime.Intrinsics;
 global using System.Security.Authentication;
 global using System.Security.Cryptography;
 global using System.Text.Json;
