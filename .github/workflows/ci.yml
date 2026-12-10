@@ -224,7 +224,7 @@ jobs:
           start_image sandbox --tag drover-sandbox:local sandbox-images/base
           start_image desktop --tag drover-sandbox-desktop:local sandbox-images/desktop
           start_image gate --tag drover-gate:local --file src/Drover.EngineGate/Dockerfile .
-          start_image runner --target claude-runner --tag drover-claude-runner:local .
+          start_image runner --tag drover-claude-runner:local --file src/Drover.ClaudeRunner/Dockerfile .
       - name: Build image under the memory budget a small VPS has
         # BuildKit ignores a memory flag on `docker build`, so the budget is set on the builder container
         # that runs every build step. If a step needs more than 2 GB, the builder is killed and this step fails.
