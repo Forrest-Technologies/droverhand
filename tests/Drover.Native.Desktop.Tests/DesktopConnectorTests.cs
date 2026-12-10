@@ -25,6 +25,13 @@ public sealed class DesktopConnectorTests : IDisposable
 
     #endregion
 
+    #region Properties
+
+    /// <summary>The folder as the connector keeps it: links resolved, as on macOS where the temporary folder is under a link.</summary>
+    private string KeptFolder => new FolderGuard([new ConnectorFolderItem(folder.Name, folder.FullName)], null).Folders[0].Path;
+
+    #endregion
+
     #region Public Methods
 
     [Fact]
@@ -40,10 +47,10 @@ public sealed class DesktopConnectorTests : IDisposable
         server.Requests.Should().ContainInOrder($"POST /api/spaces/{spaceId}/connectors/pairing", "POST /api/connector/pair");
         server.PairedWith.Should().Be(server.Code, "the code the server gave is handed straight to the connector");
         var state = connector.State(spaceId);
-        state.Should().BeEquivalentTo(new ThisComputerState(true, server.ConnectorId, [folder.FullName], false, false));
+        state.Should().BeEquivalentTo(new ThisComputerState(true, server.ConnectorId, [KeptFolder], false, false));
         JsonSerializer.Serialize(state).Should().NotContain(server.Code, "no code reaches the screen");
         told.Should().BePositive();
-        server.States.Should().ContainSingle().Which.Folders.Should().ContainSingle().Which.Path.Should().Be(folder.FullName);
+        server.States.Should().ContainSingle().Which.Folders.Should().ContainSingle().Which.Path.Should().Be(KeptFolder);
     }
 
     [Fact]

@@ -738,7 +738,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     private async Task ThisComputer()
     {
         var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
-        var folder = Checks.CheckFolder.Path;
+        // The name, not the whole path: the app shows the path with links resolved (/private/var on macOS).
+        var folder = System.IO.Path.GetFileName(Checks.CheckFolder.Path);
         await AtWidth(requiredWidths[0]);
         navigator.NavigateTo(Addresses.Computers);
         await Press("LetBotsWorkButton");
