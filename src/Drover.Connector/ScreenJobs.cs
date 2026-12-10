@@ -5,11 +5,27 @@ namespace Drover.Connector;
 /// and hands it to each <see cref="ConnectorLoop"/>. It holds what belongs to the computer: the one screen session and
 /// the root run that holds it, Pause, and "Let bots take over the screen". Before <see cref="IScreen"/> is called it
 /// checks the job again, whatever the server sent: the window was listed in this session, the point is inside the
-/// last picture of that window, the keys are from the fixed list and the text is within the limit. A job for a paused
-/// screen, or from a run that does not hold the session, never reaches the screen. What the screen shows comes back
-/// as data and is never read here. Neither a picture nor typed text is logged or written anywhere.
+/// last picture of that window, the keys are from the fixed list and the text is within the limit, the app, the keys
+/// and the text are none that <see cref="ScreenLimits"/> refuses, and the person said yes to the app. A job for a
+/// paused screen, or from a run that does not hold the session, never reaches the screen. What the screen shows comes
+/// back as data and is never read here. Neither a picture nor typed text is logged or written anywhere.
 /// </summary>
-public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clock = null) : IDisposable
+/// <param name="screen">The computer's screen, as the desktop app supplies it.</param>
+/// <param name="logger">Where the kind of a failure is written, never what was typed or shown.</param>
+/// <param name="clock">The clock a session's end is read from.</param>
+/// <param name="always">The apps the person always allows. With none given, nothing is kept past this process.</param>
+/// <param name="ask">
+/// Shows the person the prompt for an app and answers with their choice, however long they take. With none given no
+/// app can be allowed, so every action is refused in words.
+/// </param>
+/// <param name="limits">What this computer refuses whatever is asked. With none given, its own system's limits.</param>
+public sealed class ScreenJobs(
+    IScreen screen,
+    ILogger logger,
+    TimeProvider? clock = null,
+    AllowedApps? always = null,
+    Func<ScreenAppQuestion, CancellationToken, Task<ScreenAppAnswer>>? ask = null,
+    ScreenLimits? limits = null) : IDisposable
 {
     #region Private Fields
 
@@ -21,7 +37,31 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
     private readonly TimeProvider time = clock ?? TimeProvider.System;
 
     /// <summary>The windows of the session's last list, by id.</summary>
-    private readonly Dictionary<string, LocalScreenWindow> listed = [];
+    private readonly Dictionary<string, ScreenWindow> listed = [];
+
+    private readonly ScreenLimits refused = limits ?? ScreenLimits.For(LocalProcess.Platform);
+
+    private readonly AllowedApps alwaysAllowed = always ?? new AllowedApps(null, logger);
+
+    /// <summary>
+    /// What the person answered for an app in a conversation, kept while this process runs. Null while the prompt is
+    /// still open.
+    /// </summary>
+    private readonly Dictionary<Asked, ScreenAppAnswer?> asked = [];
+
+    /// <summary>
+    /// The end of what was typed into each listed window in this session, so a refused text cannot be typed in two
+    /// harmless halves. Kept in memory only, and gone with the session.
+    /// </summary>
+    private readonly Dictionary<string, string> typed = [];
+
+    /// <summary>Ends a prompt that is still open when this is disposed.</summary>
+    private readonly CancellationTokenSource closing = new();
+
+    private ITimer? idle;
+
+    /// <summary>The app of the window the session last acted in.</summary>
+    private string? inUse;
 
     /// <summary>The size of the last picture of each listed window, which a point is checked against.</summary>
     private readonly Dictionary<string, ScreenSize> pictures = [];
@@ -69,7 +109,28 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
 
     public const string FailedSentence = "The screen could not do that.";
 
+    /// <summary>What a bot is called until a screen job carries its name.</summary>
+    public const string UnnamedBot = "A bot";
+
+    public const string RefusedKeysSentence =
+        "That key combination is refused on this computer: it locks the screen, ends the session, opens a place to run commands, or deletes for good.";
+
+    public const string RefusedTextSentence =
+        "That text is refused on this computer: it has the shape of a command that destroys data or runs a download. If the person wants it, they type it themselves.";
+
+    public const string SecureFieldSentence =
+        "That is a password field, and a bot never types into one. Ask the person to type it on their own screen, then continue.";
+
+    public const string UnknownFieldSentence =
+        "This computer cannot tell whether that is a password field, so nothing is typed there. Look at the window again and name an element from its tree, or ask the person to type it.";
+
+    public const string UnidentifiedAppSentence =
+        "This computer could not tell which app that window belongs to, so no bot is let into it.";
+
     public const string TreeCutLine = "(The rest of the tree was left out.)";
+
+    /// <summary>The most characters remembered of what was typed into one window.</summary>
+    public const int TypedTailCharacters = 256;
 
     /// <summary>The most characters of a window's tree that are sent, so a result stays within what the server takes.</summary>
     public const int MaxTreeCharacters = 200_000;
@@ -104,6 +165,25 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
         }
     }
 
+    /// <summary>What the desktop app shows of the screen now. <see cref="Changed"/> says when to read it again.</summary>
+    public ScreenStatus Status
+    {
+        get
+        {
+            lock (gate)
+            {
+                var ended = running == 0 && time.GetUtcNow() - lastJobAt >= SessionIdle;
+                return new ScreenStatus(holder is not null && !ended, paused, holder is null || ended ? null : inUse);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Raised when <see cref="Status"/> changed: a session started or ended, the screen was paused or resumed, or the
+    /// bot moved to another app. Raised on whichever thread the change happened on.
+    /// </summary>
+    public event Action? Changed;
+
     #endregion
 
     #region Public Methods
@@ -119,6 +199,20 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
     public static string LockedSentence(string computer) => $"{computer} is locked.";
 
     public static string BackgroundSentence(string app) => $"{app} cannot be used in the background.";
+
+    /// <summary>What the first action in an app in a conversation is answered, while the app shows its prompt.</summary>
+    public static string NeedsYesSentence(string bot, string app) => $"{bot} needs your yes to use {app}.";
+
+    public static string NotAllowedSentence(string person, string app) => $"{person} did not allow {app} in this conversation.";
+
+    public static string CannotAskSentence(string app) =>
+        $"{app} needs its person's yes, and this computer has no way to ask for it yet.";
+
+    public static string RefusedAppSentence(string app) =>
+        $"Bots are never let into {app} on this computer. Ask the person to do that part themselves.";
+
+    public static string WholeScreenSentence(string app) =>
+        $"The whole screen is not pictured while {app} is open, because what it shows is never sent to a bot. Look at one window instead.";
 
     /// <summary>The screen as a connector reports it in its state: the primary display and this computer's system.</summary>
     public async Task<ConnectorScreenItem> Offered(CancellationToken cancellationToken)
@@ -144,6 +238,8 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
             takenBackUnsaid = true;
             acting?.Cancel();
         }
+
+        Announce();
     }
 
     /// <summary>Only the person resumes, from the app.</summary>
@@ -154,6 +250,8 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
             paused = false;
             takenBackUnsaid = false;
         }
+
+        Announce();
     }
 
     /// <summary>
@@ -196,7 +294,13 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
         }
     }
 
-    public void Dispose() => turn.Dispose();
+    public void Dispose()
+    {
+        closing.Cancel();
+        closing.Dispose();
+        idle?.Dispose();
+        turn.Dispose();
+    }
 
     #endregion
 
@@ -208,6 +312,8 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
     /// </summary>
     private string? Enter(Holder asking, ScreenCaller caller, bool action)
     {
+        bool started;
+
         lock (gate)
         {
             if (WhilePaused(asking, caller, action) is { } stopped)
@@ -222,6 +328,7 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
                 EndSession();
             }
 
+            started = holder is null;
             holder ??= asking;
 
             if (holder != asking)
@@ -231,8 +338,14 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
 
             running++;
             lastJobAt = now;
-            return null;
         }
+
+        if (started)
+        {
+            Announce();
+        }
+
+        return null;
     }
 
     private void Leave()
@@ -241,7 +354,29 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
         {
             running--;
             lastJobAt = time.GetUtcNow();
+
+            if (running == 0)
+            {
+                // The host is told when the session ends, which nothing else would wake this for.
+                idle ??= time.CreateTimer(_ => EndWhenIdle(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                idle.Change(SessionIdle, Timeout.InfiniteTimeSpan);
+            }
         }
+    }
+
+    private void EndWhenIdle()
+    {
+        lock (gate)
+        {
+            if (holder is null || running > 0 || time.GetUtcNow() - lastJobAt < SessionIdle)
+            {
+                return;
+            }
+
+            EndSession();
+        }
+
+        Announce();
     }
 
     private void EndSession()
@@ -249,7 +384,22 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
         holder = null;
         listed.Clear();
         pictures.Clear();
+        typed.Clear();
         broughtForward = null;
+        inUse = null;
+    }
+
+    private void Announce()
+    {
+        try
+        {
+            Changed?.Invoke();
+        }
+        catch (Exception exception)
+        {
+            // What the host does with the news must not end a screen job.
+            logger.LogWarning("Telling the app the screen changed failed: {Failure}", exception.GetType().Name);
+        }
     }
 
     /// <summary>
@@ -302,6 +452,7 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
         }
 
         var focused = await screen.Focused(cancellationToken);
+        bool took;
 
         lock (gate)
         {
@@ -311,10 +462,17 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
             }
 
             // Focus on the bot's window is the person's unless the bot's own foreground action put it there.
-            paused = paused || (string.Equals(focused, window, StringComparison.Ordinal) && broughtForward is null);
+            took = !paused && string.Equals(focused, window, StringComparison.Ordinal) && broughtForward is null;
+            paused = paused || took;
             takenBackUnsaid = takenBackUnsaid && !paused;
-            return paused;
         }
+
+        if (took)
+        {
+            Announce();
+        }
+
+        return Paused;
     }
 
     #endregion
@@ -359,6 +517,11 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
                 return Refused(action, LockedSentence(caller.Computer));
             }
 
+            if (job.App is { } app && Unanswered(asking, caller, app) is { } unanswered)
+            {
+                return Refused(action, unanswered);
+            }
+
             return await job.Work(cancellationToken);
         }
         catch (ConnectorRefusedException refusal)
@@ -381,17 +544,22 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
         {
             listed.Clear();
 
-            foreach (var window in windows.Where(window => IsId(window.Id)))
+            foreach (var window in windows.Where(window => window is not null && IsId(window.Id)))
             {
                 listed[window.Id] = window;
             }
 
-            foreach (var gone in pictures.Keys.Where(id => !listed.ContainsKey(id)).ToList())
+            foreach (var gone in pictures.Keys.Concat(typed.Keys).Where(id => !listed.ContainsKey(id)).ToList())
             {
                 pictures.Remove(gone);
+                typed.Remove(gone);
             }
 
-            return Ok(new LocalScreenWindowsResult([.. listed.Values]));
+            // A window no bot is let into is listed by its app alone: its title may say what it holds.
+            return Ok(new LocalScreenWindowsResult([.. listed.Values.Select(window => new LocalScreenWindow(
+                window.Id,
+                window.App,
+                refused.AppLimit(window.AppId, window.App) is ScreenAppLimit.None ? window.Title : null))]));
         }
     }
 
@@ -408,11 +576,27 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
     }
 
     /// <summary>
+    /// The app whose window keeps the whole screen from being pictured: one that shows secrets or money, wherever on
+    /// the screen it is. Read from the windows open now, not from the last list.
+    /// </summary>
+    private async Task<string?> KeptOutOfThePicture(CancellationToken cancellationToken) =>
+        (await screen.Windows(cancellationToken))
+            .FirstOrDefault(window => window is not null && refused.AppLimit(window.AppId, window.App) is ScreenAppLimit.Secrets or ScreenAppLimit.Money)
+            is { } kept
+                ? WholeScreenSentence(NameOf(kept))
+                : null;
+
+    /// <summary>
     /// The picture, with the window's tree as text. The picture goes out beside the result and is kept nowhere; only
     /// its size is remembered, to check a later point against.
     /// </summary>
     private async Task<LocalJobOutcome> Look(string? window, CancellationToken cancellationToken)
     {
+        if (window is null && await KeptOutOfThePicture(cancellationToken) is { } kept)
+        {
+            return Error(kept);
+        }
+
         var capture = await screen.Capture(window, cancellationToken);
 
         if (!CanBeSent(capture))
@@ -459,10 +643,13 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
         }
 
         var target = new ScreenTarget(job.Element, job.X, job.Y);
-        return new(null, cancellationToken => Act(
-            job.Window,
-            [(foreground, stopping) => screen.Click(job.Window, target, pressed, job.Twice, foreground, stopping)],
-            cancellationToken));
+        return new(
+            null,
+            cancellationToken => Act(
+                job.Window,
+                [(foreground, stopping) => screen.Click(job.Window, target, pressed, job.Twice, foreground, stopping)],
+                cancellationToken),
+            Listed(job.Window));
     }
 
     /// <summary>
@@ -476,17 +663,57 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
             return new(IncompleteSentence, null);
         }
 
-        if ((WindowRefusal(job.Window) ?? ElementRefusal(job.Element) ?? TextRefusal(job.Text)) is { } refusal)
+        if ((WindowRefusal(job.Window) ?? ElementRefusal(job.Element) ?? TextRefusal(job.Text) ?? ShapeRefusal(job.Window, job.Text)) is { } refusal)
         {
             return new(refusal, null);
         }
 
-        return new(null, cancellationToken => Act(
-            job.Window,
-            Chunks(job.Text).Select<string, Func<bool, CancellationToken, Task<ScreenAct>>>(
-                chunk => (foreground, stopping) => screen.Type(job.Window, job.Element, chunk, foreground, stopping)),
-            cancellationToken));
+        return new(
+            null,
+            cancellationToken => Act(
+                job.Window,
+                Chunks(job.Text).Select<string, Func<bool, CancellationToken, Task<ScreenAct>>>(
+                    chunk => (foreground, stopping) => TypeAndRemember(job.Window, job.Element, chunk, foreground, stopping)),
+                cancellationToken,
+                stopping => FieldRefusal(job.Window, job.Element, stopping)),
+            Listed(job.Window));
     }
+
+    private async Task<ScreenAct> TypeAndRemember(string window, string? element, string text, bool foreground, CancellationToken cancellationToken)
+    {
+        var came = await screen.Type(window, element, text, foreground, cancellationToken);
+
+        if (came is ScreenAct.Done)
+        {
+            Remember(window, text);
+        }
+
+        return came;
+    }
+
+    private async Task<ScreenAct> PressAndRemember(string window, List<string> keys, bool foreground, CancellationToken cancellationToken)
+    {
+        var came = await screen.Key(window, keys, foreground, cancellationToken);
+
+        if (came is ScreenAct.Done && ScreenLimits.Typed(keys) is { } character)
+        {
+            Remember(window, character.ToString());
+        }
+
+        return came;
+    }
+
+    /// <summary>
+    /// Why nothing is typed where the text or the key would land: the field is a password field, or the system cannot
+    /// say that it is not one. Asked of the screen each time, since focus moves and a tree grows old.
+    /// </summary>
+    private async Task<string?> FieldRefusal(string window, string? element, CancellationToken cancellationToken) =>
+        await screen.Field(window, element, cancellationToken) switch
+        {
+            ScreenField.Open => null,
+            ScreenField.Secure => SecureFieldSentence,
+            _ => UnknownFieldSentence,
+        };
 
     private Checked Key(LocalScreenKeyJob? job)
     {
@@ -495,16 +722,20 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
             return new(IncompleteSentence, null);
         }
 
-        if ((WindowRefusal(job.Window) ?? KeysRefusal(job.Keys)) is { } refusal)
+        if ((WindowRefusal(job.Window) ?? KeysRefusal(job.Keys) ?? CombinationRefusal(job.Window, job.Keys)) is { } refusal)
         {
             return new(refusal, null);
         }
 
         List<string> keys = [.. job.Keys];
-        return new(null, cancellationToken => Act(
-            job.Window,
-            [(foreground, stopping) => screen.Key(job.Window, keys, foreground, stopping)],
-            cancellationToken));
+        return new(
+            null,
+            cancellationToken => Act(
+                job.Window,
+                [(foreground, stopping) => PressAndRemember(job.Window, keys, foreground, stopping)],
+                cancellationToken,
+                ScreenLimits.WouldType(keys) ? stopping => FieldRefusal(job.Window, null, stopping) : null),
+            Listed(job.Window));
     }
 
     private Checked Scroll(LocalScreenScrollJob? job)
@@ -530,10 +761,13 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
         }
 
         var target = new ScreenTarget(job.Element, job.X, job.Y);
-        return new(null, cancellationToken => Act(
-            job.Window,
-            [(foreground, stopping) => screen.Scroll(job.Window, target, job.Direction == "up", job.Amount, foreground, stopping)],
-            cancellationToken));
+        return new(
+            null,
+            cancellationToken => Act(
+                job.Window,
+                [(foreground, stopping) => screen.Scroll(job.Window, target, job.Direction == "up", job.Amount, foreground, stopping)],
+                cancellationToken),
+            Listed(job.Window));
     }
 
     #endregion
@@ -542,14 +776,15 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
 
     /// <summary>
     /// Runs a checked action step by step, in the background first. Before each step it looks whether the person
-    /// took the screen back. A step the system cannot do in the background is said in words, or done in the
+    /// took the screen back, and a step that types asks where it would land. A step the system cannot do in the background is said in words, or done in the
     /// foreground when the person turned that on. However it ends short of done (stopped, refused, failed or
     /// cancelled), held keys and buttons are let go.
     /// </summary>
     private async Task<LocalJobOutcome> Act(
         string window,
         IEnumerable<Func<bool, CancellationToken, Task<ScreenAct>>> steps,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<string?>>? landsWhereItMayNot = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var finished = false;
@@ -568,6 +803,11 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
                 if (await TakenBack(window, stop.Token))
                 {
                     return NotDone(TakenBackSentence);
+                }
+
+                if (landsWhereItMayNot is not null && await landsWhereItMayNot(stop.Token) is { } field)
+                {
+                    return NotDone(field);
                 }
 
                 var came = await step(foreground, stop.Token);
@@ -641,20 +881,42 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
         }
     }
 
-    private string AppOf(string window)
+    private string AppOf(string window) => Listed(window) is { } known ? NameOf(known) : "That window";
+
+    private static string NameOf(ScreenWindow window) => string.IsNullOrWhiteSpace(window.App) ? "That window" : window.App;
+
+    private ScreenWindow? Listed(string window)
     {
         lock (gate)
         {
-            return listed.TryGetValue(window, out var known) && !string.IsNullOrWhiteSpace(known.App) ? known.App : "That window";
+            return listed.GetValueOrDefault(window);
         }
     }
 
-    /// <summary>The text in pieces of at most <see cref="ConnectorLimits.TypedChunkCharacters"/>, never splitting a surrogate pair.</summary>
+    private void Remember(string window, string text)
+    {
+        lock (gate)
+        {
+            var all = $"{typed.GetValueOrDefault(window)}{text}";
+            typed[window] = all[Math.Max(0, all.Length - TypedTailCharacters)..];
+        }
+    }
+
+    /// <summary>
+    /// The text in pieces of at most <see cref="ConnectorLimits.TypedChunkCharacters"/>, never splitting a surrogate
+    /// pair. A piece ends at a new line or a tab, which can move the keyboard to another field, so the next piece asks
+    /// again where it lands.
+    /// </summary>
     internal static IEnumerable<string> Chunks(string text)
     {
         for (var start = 0; start < text.Length;)
         {
             var length = Math.Min(ConnectorLimits.TypedChunkCharacters, text.Length - start);
+
+            if (text.IndexOfAny(['\n', '\t'], start, length) is >= 0 and var moves)
+            {
+                length = moves - start + 1;
+            }
 
             if (length > 1 && start + length < text.Length && char.IsHighSurrogate(text[start + length - 1]))
             {
@@ -663,6 +925,101 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
 
             yield return text.Substring(start, length);
             start += length;
+        }
+    }
+
+    #endregion
+
+    #region The Person's Yes For An App
+
+    /// <summary>
+    /// Null when the person allowed the app: always, or in this conversation. Otherwise the sentence the action is
+    /// answered at once, and at the first action in the app in a conversation the prompt is shown. The run never
+    /// waits for the answer: its next action in the app finds it.
+    /// </summary>
+    private string? Unanswered(Holder asking, ScreenCaller caller, ScreenWindow window)
+    {
+        if (ScreenLimits.Identity(window.AppId) is not { } identity)
+        {
+            return UnidentifiedAppSentence;
+        }
+
+        var app = NameOf(window);
+        var about = new Asked(asking.Connector, asking.Conversation, identity);
+        var allowed = false;
+        var moved = false;
+        var first = false;
+
+        lock (gate)
+        {
+            var known = asked.TryGetValue(about, out var answer);
+
+            if (alwaysAllowed.Allows(identity) || answer is ScreenAppAnswer.AllowOnce)
+            {
+                allowed = true;
+                moved = !string.Equals(inUse, app, StringComparison.Ordinal);
+                inUse = app;
+            }
+            else if (answer is ScreenAppAnswer.DontAllow)
+            {
+                return NotAllowedSentence(caller.Person, app);
+            }
+            else if (!known && ask is null)
+            {
+                return CannotAskSentence(app);
+            }
+            else
+            {
+                first = !known;
+                asked[about] = null;
+            }
+        }
+
+        if (first)
+        {
+            // The prompt is the host's code, so it is never called while this holds its own state.
+            _ = Ask(about, new ScreenAppQuestion(app, identity, asking.Conversation, caller));
+        }
+
+        if (moved)
+        {
+            Announce();
+        }
+
+        return allowed ? null : NeedsYesSentence(UnnamedBot, app);
+    }
+
+    /// <summary>
+    /// Shows the prompt and keeps the answer. "Always allow" is kept on the computer; the other two are kept for the
+    /// conversation. A prompt that fails or is closed without an answer allows nothing, and the app asks again.
+    /// </summary>
+    private async Task Ask(Asked about, ScreenAppQuestion question)
+    {
+        ScreenAppAnswer? answer = null;
+
+        try
+        {
+            answer = await ask!(question, closing.Token);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning("Asking the person about an app failed: {Failure}", exception.GetType().Name);
+        }
+
+        lock (gate)
+        {
+            if (answer is ScreenAppAnswer.AllowOnce or ScreenAppAnswer.DontAllow)
+            {
+                asked[about] = answer;
+                return;
+            }
+
+            asked.Remove(about);
+
+            if (answer is ScreenAppAnswer.AlwaysAllow)
+            {
+                alwaysAllowed.Add(question.AppId, question.App);
+            }
         }
     }
 
@@ -677,10 +1034,42 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
             return IncompleteSentence;
         }
 
+        return Listed(window) is { } known ? AppRefusal(known) : NotListedSentence;
+    }
+
+    /// <summary>Why no bot is let into the window's app whatever its person says, or null when they may be asked.</summary>
+    private string? AppRefusal(ScreenWindow window) =>
+        refused.AppLimit(window.AppId, window.App) switch
+        {
+            ScreenAppLimit.None => null,
+            ScreenAppLimit.Unidentified => UnidentifiedAppSentence,
+            _ => RefusedAppSentence(NameOf(window)),
+        };
+
+    /// <summary>Refuses a text of a refused shape, read together with the end of what was typed there before it.</summary>
+    private string? ShapeRefusal(string window, string text)
+    {
+        string before;
+
         lock (gate)
         {
-            return listed.ContainsKey(window) ? null : NotListedSentence;
+            before = typed.GetValueOrDefault(window) ?? string.Empty;
         }
+
+        return ScreenLimits.RefusesText(text) || ScreenLimits.RefusesText($"{before}{text}") ? RefusedTextSentence : null;
+    }
+
+    /// <summary>
+    /// Refuses a refused combination, and a key that would finish typing a refused text one key at a time.
+    /// </summary>
+    private string? CombinationRefusal(string window, IReadOnlyList<string> keys)
+    {
+        if (refused.RefusesKeys(keys))
+        {
+            return RefusedKeysSentence;
+        }
+
+        return ScreenLimits.Typed(keys) is { } character ? ShapeRefusal(window, character.ToString()) : null;
     }
 
     private static string? ElementRefusal(string? element) =>
@@ -804,7 +1193,11 @@ public sealed class ScreenJobs(IScreen screen, ILogger logger, TimeProvider? clo
     private sealed record Holder(Guid Connector, string Run, string Conversation);
 
     /// <summary>A job after its checks: the sentence it is refused with, or the work on the screen it may now do.</summary>
-    private readonly record struct Checked(string? Refusal, Func<CancellationToken, Task<LocalJobOutcome>>? Work);
+    /// <summary><c>App</c> is the window an action lands in, whose app needs the person's yes; a look and a list have none.</summary>
+    private readonly record struct Checked(string? Refusal, Func<CancellationToken, Task<LocalJobOutcome>>? Work, ScreenWindow? App = null);
+
+    /// <summary>An app in a conversation of one space's connector: what the person is asked about once.</summary>
+    private readonly record struct Asked(Guid Connector, string Conversation, string App);
 
     #endregion
 }

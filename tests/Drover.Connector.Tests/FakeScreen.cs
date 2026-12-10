@@ -2,7 +2,7 @@ namespace Drover.Connector.Tests;
 
 /// <summary>
 /// A screen with two sample windows that does nothing and remembers every call. A test sets what has focus, which
-/// windows cannot be used in the background, and what happens when an action arrives.
+/// windows cannot be used in the background, which fields are secure, and what happens when an action arrives.
 /// </summary>
 public sealed class FakeScreen : IScreen
 {
@@ -17,11 +17,25 @@ public sealed class FakeScreen : IScreen
     /// <summary>The start of a PNG and some bytes after it: enough for a library that holds no image code.</summary>
     public static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4, 5, 6, 7, 8];
 
+    public const string MailApp = "com.sample.mail";
+
+    public const string NotesApp = "com.sample.notes";
+
     #endregion
 
     #region Properties
 
-    public List<LocalScreenWindow> Open { get; } = [new(Mail, "Mail", "Inbox (sample)"), new(Notes, "Notes", "Shopping (sample)")];
+    public List<ScreenWindow> Open { get; } =
+    [
+        new(Mail, "Mail", "Inbox (sample)", MailApp),
+        new(Notes, "Notes", "Shopping (sample)", NotesApp),
+    ];
+
+    /// <summary>The elements the tree marks as secure.</summary>
+    public HashSet<string> SecureElements { get; } = [];
+
+    /// <summary>What kind of field has the keyboard, for typing that names no element.</summary>
+    public ScreenField HasKeyboard { get; set; } = ScreenField.Open;
 
     public ScreenCapture Picture { get; set; } = new(Png, 800, 600, Tree);
 
@@ -53,10 +67,17 @@ public sealed class FakeScreen : IScreen
         return Task.FromResult(IsLocked);
     }
 
-    public Task<IReadOnlyList<LocalScreenWindow>> Windows(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<ScreenWindow>> Windows(CancellationToken cancellationToken)
     {
         Calls.Enqueue(new Touch("windows"));
-        return Task.FromResult<IReadOnlyList<LocalScreenWindow>>([.. Open]);
+        return Task.FromResult<IReadOnlyList<ScreenWindow>>([.. Open]);
+    }
+
+    public Task<ScreenField> Field(string window, string? element, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Calls.Enqueue(new Touch("field", window, element));
+        return Task.FromResult(element is null ? HasKeyboard : SecureElements.Contains(element) ? ScreenField.Secure : ScreenField.Open);
     }
 
     public Task<string?> Focused(CancellationToken cancellationToken)

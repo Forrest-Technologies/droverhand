@@ -2,8 +2,9 @@ namespace Drover.Connector;
 
 /// <summary>
 /// The screen of the computer the connector runs on, as the desktop app supplies it. <see cref="ScreenJobs"/> checks
-/// every job before it calls any member, so an implementation is handed only a window it listed, a point inside the
-/// last picture it returned of that window, key names from the fixed list and text within the limit. It holds the
+/// every job before it calls any member, so an implementation is handed only a window it listed whose app the person
+/// allowed, a point inside the last picture it returned of that window, key names from the fixed list and text within
+/// the limit, none of them refused by <see cref="ScreenLimits"/>. It holds the
 /// platform, picture and driver code; this library holds none.
 /// </summary>
 public interface IScreen
@@ -14,8 +15,11 @@ public interface IScreen
     /// <summary>True while the computer is locked, when nothing may run.</summary>
     Task<bool> Locked(CancellationToken cancellationToken);
 
-    /// <summary>The open apps' windows, each with an id that stays the window's until it closes.</summary>
-    Task<IReadOnlyList<LocalScreenWindow>> Windows(CancellationToken cancellationToken);
+    /// <summary>
+    /// The open apps' windows, each with an id that stays the window's until it closes and with what the system calls
+    /// its app. A window whose app the system does not name is refused by <see cref="ScreenJobs"/>.
+    /// </summary>
+    Task<IReadOnlyList<ScreenWindow>> Windows(CancellationToken cancellationToken);
 
     /// <summary>The id of the window that has focus, or null for none or one not listed. Never what the person types.</summary>
     Task<string?> Focused(CancellationToken cancellationToken);
@@ -26,6 +30,13 @@ public interface IScreen
     /// <see cref="ConnectorLimits.MaxPictureSide"/> pixels.
     /// </summary>
     Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What kind of field typing would land in, read from the system now and not from an earlier tree: the element
+    /// named, or with none the element of the window that has the keyboard. Asked before each piece of text and before
+    /// a key that types. <see cref="ScreenField.Unknown"/> when it cannot be told, and nothing is typed then.
+    /// </summary>
+    Task<ScreenField> Field(string window, string? element, CancellationToken cancellationToken);
 
     /// <summary>Clicks an element of the window's tree, or a point in the pixels of the last picture of that window.</summary>
     Task<ScreenAct> Click(string window, ScreenTarget target, ScreenButton button, bool twice, bool foreground, CancellationToken cancellationToken);
@@ -58,12 +69,32 @@ public enum ScreenAct
 }
 
 
+/// <summary>
+/// Whether a field may be typed into. Only <see cref="Open"/> is typed into: a field the tree marks as secure (a
+/// password field) never is, and neither is one the system cannot describe.
+/// </summary>
+public enum ScreenField
+{
+    Unknown,
+    Open,
+    Secure,
+}
+
+
 public enum ScreenButton
 {
     Left,
     Right,
     Middle,
 }
+
+
+/// <summary>
+/// One open window. <see cref="AppId"/> is what the system calls the window's app and the app cannot change while it
+/// runs: its bundle identifier on macOS, the name of its program file on Windows, its desktop entry or program name on
+/// Linux. <see cref="ScreenLimits"/> and the person's yes go by it, never by <see cref="Title"/>, which the app writes.
+/// </summary>
+public sealed record ScreenWindow(string Id, string App, string? Title, string? AppId);
 
 
 /// <summary>A size in pixels.</summary>
