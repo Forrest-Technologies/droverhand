@@ -24,7 +24,7 @@ The desktop app's "Computers" section shows, on a desktop, "This computer" first
 - "Apps bots may always use", the apps the person chose "Always allow" for, each with Remove. Kept on this computer only.
 - While a bot uses the screen: "Atlas is using Mail" and a Pause button; while paused, "Paused" and Resume. A tray line is added when issue 607 lands.
 
-`connectors.screen` (jsonb, null) holds `width`, `height` (the primary display in pixels) and `platform`, added by a migration. `PUT /api/connector/state` gains `screen`. A connector whose `screen` is null is never sent a screen job.
+`connectors.screen` (jsonb, null) holds `width`, `height` (the primary display in pixels) and `platform`, added by a migration. `PUT /api/connector/state` gains `screen`: `width` and `height` are each from 1 to 16384 and `platform` is `windows`, `macos` or `linux`, anything else is refused, and a state with no `screen` clears the stored one. A connector whose `screen` is null is never sent a screen job.
 
 ### Asked when needed
 
@@ -133,7 +133,7 @@ The device refuses, whatever the server sends:
 
 ## Deployment policy
 
-`AllowLocalScreen`: true on both presets. The work and the screen are on the person's own machine, so it cannot harm another tenant; the rule is the operator's off switch. Row in `16-deployment-policies.md` and in the hosted preset test.
+`AllowLocalScreen`: true on both presets. The work and the screen are on the person's own machine, so it cannot harm another tenant; the rule is the operator's off switch. Row in `16-deployment-policies.md` and in the hosted preset test. Until the screen tools are built nothing reads the rule, and it is listed as enforced later.
 
 ## Not in this layer
 

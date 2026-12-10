@@ -108,6 +108,78 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
     }
 
     [Fact]
+    public async Task Screen_is_stored_and_cleared()
+    {
+        var owner = await SeedPerson("screen-owner");
+        var client = await SignIn(owner.Email, owner.Password);
+        var paired = await PairConnector(client, owner.SpaceId, name: "Screen Mac");
+
+        (await ReadScreen(paired.ConnectorId)).Should().BeNull("a newly paired connector offers no screen");
+
+        using (var stored = await SendState(paired.AccessToken, StateWith(new(2560, 1440, "macos"))))
+        {
+            stored.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await ReadScreen(paired.ConnectorId)).Should().Be(new ConnectorScreenItem(2560, 1440, "macos"));
+
+        using (var replaced = await SendState(paired.AccessToken, StateWith(new(16384, 1, "linux"))))
+        {
+            replaced.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await ReadScreen(paired.ConnectorId)).Should().Be(new ConnectorScreenItem(16384, 1, "linux"));
+
+        ConnectorScreenItem[] badScreens =
+        [
+            new(0, 1080, "windows"),
+            new(1920, 0, "windows"),
+            new(-1, 1080, "windows"),
+            new(16385, 1080, "windows"),
+            new(1920, 16385, "windows"),
+            new(1920, 1080, "android"),
+            new(1920, 1080, "Windows"),
+            new(1920, 1080, ""),
+            new(1920, 1080, null!),
+        ];
+
+        foreach (var bad in badScreens)
+        {
+            using var refused = await SendState(paired.AccessToken, StateWith(bad));
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, $"{bad} is not a screen");
+        }
+
+        (await ReadScreen(paired.ConnectorId)).Should().Be(
+            new ConnectorScreenItem(16384, 1, "linux"),
+            "a refused state changes nothing");
+
+        using (var cleared = await SendState(paired.AccessToken, StateWith(null)))
+        {
+            cleared.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await ReadScreen(paired.ConnectorId)).Should().BeNull();
+
+        using (var storedAgain = await SendState(paired.AccessToken, StateWith(new(1920, 1080, "windows"))))
+        {
+            storedAgain.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await ReadScreen(paired.ConnectorId)).Should().Be(new ConnectorScreenItem(1920, 1080, "windows"));
+
+        // A connector that does not know about screens sends no screen member at all, which also clears it.
+        using (var withoutMember = await NewConnectorClient(paired.AccessToken).PutAsJsonAsync(
+            "/api/connector/state",
+            new { folders = Array.Empty<object>(), agents = Array.Empty<string>(), version = "1.0.0", allowRoutines = false, allowShared = false },
+            Token))
+        {
+            withoutMember.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await ReadScreen(paired.ConnectorId)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task No_spaces_route_changes_the_two_settings()
     {
         var owner = await SeedPerson("settings-owner");
@@ -205,6 +277,23 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
         }
 
         return await http.SendAsync(request, Token);
+    }
+
+    private static ConnectorStateRequest StateWith(ConnectorScreenItem? screen) =>
+        new([], [], "1.0.0", AllowRoutines: false, AllowShared: false, screen);
+
+    private async Task<ConnectorScreenItem?> ReadScreen(Guid connectorId)
+    {
+        await using var connection = new NpgsqlConnection(AdminConnectionString);
+        await connection.OpenAsync(Token);
+        await using var command = new NpgsqlCommand(
+            "SELECT screen::text FROM connectors WHERE id = @id",
+            connection);
+        command.Parameters.AddWithValue("id", connectorId);
+
+        return await command.ExecuteScalarAsync(Token) is string json
+            ? JsonSerializer.Deserialize<ConnectorScreenItem>(json, JsonSerializerOptions.Web)
+            : null;
     }
 
     private async Task<(bool AllowRoutines, bool AllowShared)> ReadSettings(Guid connectorId)

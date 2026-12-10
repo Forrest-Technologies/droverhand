@@ -40,15 +40,24 @@ public sealed record PairConnectorRequest(string Code, string Name, string Platf
 
 
 /// <summary>
-/// The state a connector reports for itself: offered folders, installed agents, client version, and the two
-/// per-computer switches (<see cref="AllowRoutines"/> and <see cref="AllowShared"/>) that only the connector may set.
+/// The screen a connector offers: the primary display in pixels and the system it runs (<c>windows</c>,
+/// <c>macos</c> or <c>linux</c>).
+/// </summary>
+public sealed record ConnectorScreenItem(int Width, int Height, string Platform);
+
+
+/// <summary>
+/// The state a connector reports for itself: offered folders, installed agents, client version, the two
+/// per-computer switches (<see cref="AllowRoutines"/> and <see cref="AllowShared"/>) that only the connector may set,
+/// and the screen it offers. A null <see cref="Screen"/> means it offers none and clears the one stored.
 /// </summary>
 public sealed record ConnectorStateRequest(
     IReadOnlyList<ConnectorFolderItem> Folders,
     IReadOnlyList<string> Agents,
     string? Version,
     bool AllowRoutines,
-    bool AllowShared);
+    bool AllowShared,
+    ConnectorScreenItem? Screen = null);
 
 
 /// <summary>One job handed to a connector by <c>POST /api/connector/jobs/claim</c>.</summary>

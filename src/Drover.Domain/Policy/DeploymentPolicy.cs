@@ -400,6 +400,13 @@ public sealed record DeploymentPolicy
     public bool AllowLocalConnectors { get; init; } = true;
 
     /// <summary>
+    /// A bot may see and use the screen of a person's own paired computer. On in both presets: the work and the
+    /// screen are on the person's own machine, so it cannot harm another tenant. It is the operator's off switch for
+    /// the screen tools; off, no screen tool is offered and no screen job is sent.
+    /// </summary>
+    public bool AllowLocalScreen { get; init; } = true;
+
+    /// <summary>
     /// A bot granted the crew tools may make, change, pause, and remove bots beneath itself, inside the space's caps and
     /// its own build limits, acting with the authority of the person its run is for. On in both presets, by the
     /// owner's decision: what it could cost is bounded by <see cref="MaxBotsPerSpace"/> on every path that makes a bot,
@@ -928,6 +935,11 @@ public sealed record DeploymentPolicy
             nameof(AllowLocalConnectors),
             policy => policy.AllowLocalConnectors,
             Enforcement.Now("ConnectorService, when creating or redeeming a pairing code"),
+            allowedWhenHosted: true),
+        PolicyRule.Permission(
+            nameof(AllowLocalScreen),
+            policy => policy.AllowLocalScreen,
+            Enforcement.Later("The screen tools on a person's own computer (22-your-own-computer.md)"),
             allowedWhenHosted: true),
         PolicyRule.Permission(
             nameof(AllowBotsBuildingBots),

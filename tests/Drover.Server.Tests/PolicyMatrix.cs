@@ -42,6 +42,7 @@ public static class PolicyMatrix
         new(nameof(DeploymentPolicy.AllowOpenSandboxNetwork), "true", "false"),
         new(nameof(DeploymentPolicy.AllowDesktopSandboxes), "true", "false"),
         new(nameof(DeploymentPolicy.AllowLocalConnectors), "true", "true"),
+        new(nameof(DeploymentPolicy.AllowLocalScreen), "true", "true"),
         new(nameof(DeploymentPolicy.AllowBotsBuildingBots), "true", "true"),
         new(nameof(DeploymentPolicy.AllowBotMessaging), "true", "true"),
         new(nameof(DeploymentPolicy.MaxBotsPerSpace), "1000", "100"),

@@ -32,6 +32,8 @@ public sealed class ConnectorService(
 
     public const int MaxFolderPathLength = 1024;
 
+    public const int MaxScreenSide = 16384;
+
     public const string TurnedOff =
         "Local connectors are turned off on this server (deployment rule AllowLocalConnectors).";
 
@@ -215,7 +217,8 @@ public sealed class ConnectorService(
     }
 
     /// <summary>
-    /// Stores the folders, agents, version, and per-computer switches reported by the connector itself. Writes
+    /// Stores the folders, agents, version, per-computer switches, and screen reported by the connector itself. A
+    /// state with no screen clears the one stored. Writes
     /// <c>last_seen_at</c> at most once per <see cref="LastSeenWriteInterval"/>. Runs inside the connector's tenant scope.
     /// </summary>
     public async Task<UpdateConnectorStateResult> UpdateState(
@@ -224,7 +227,7 @@ public sealed class ConnectorService(
         ConnectorStateRequest request,
         CancellationToken cancellationToken)
     {
-        if (ValidateState(request, out var folders, out var agents, out var version) is { } problem)
+        if (ValidateState(request, out var folders, out var agents, out var version, out var screen) is { } problem)
         {
             return UpdateConnectorStateResult.Invalid(problem);
         }
@@ -239,6 +242,7 @@ public sealed class ConnectorService(
         connector.Folders = folders;
         connector.Agents = agents;
         connector.Version = version;
+        connector.Screen = screen;
         connector.AllowRoutines = request.AllowRoutines;
         connector.AllowShared = request.AllowShared;
 
@@ -362,11 +366,13 @@ public sealed class ConnectorService(
         ConnectorStateRequest request,
         out List<ConnectorFolder> folders,
         out List<string> agents,
-        out string? version)
+        out string? version,
+        out ConnectorScreen? screen)
     {
         folders = [];
         agents = [];
         version = null;
+        screen = null;
 
         if (request.Version is not null)
         {
@@ -443,6 +449,30 @@ public sealed class ConnectorService(
 
             agents.Add(agentName);
         }
+
+        return ValidateScreen(request.Screen, out screen);
+    }
+
+    private static string? ValidateScreen(ConnectorScreenItem? item, out ConnectorScreen? screen)
+    {
+        screen = null;
+
+        if (item is null)
+        {
+            return null;
+        }
+
+        if (item.Width is < 1 or > MaxScreenSide || item.Height is < 1 or > MaxScreenSide)
+        {
+            return $"The screen's width and height must each be between 1 and {MaxScreenSide} pixels.";
+        }
+
+        if (item.Platform is not ("windows" or "macos" or "linux"))
+        {
+            return "The screen's platform must be windows, macos, or linux.";
+        }
+
+        screen = new ConnectorScreen(item.Width, item.Height, item.Platform);
 
         return null;
     }

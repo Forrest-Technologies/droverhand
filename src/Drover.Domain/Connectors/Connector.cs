@@ -24,6 +24,9 @@ public sealed class Connector : ISpaceOwned, IAudienceScoped
 
     public List<string> Agents { get; set; } = [];
 
+    /// <summary>The screen this computer offers, or null when it offers none. Only the computer itself reports it.</summary>
+    public ConnectorScreen? Screen { get; set; }
+
     public bool AllowRoutines { get; set; }
 
     public bool AllowShared { get; set; }

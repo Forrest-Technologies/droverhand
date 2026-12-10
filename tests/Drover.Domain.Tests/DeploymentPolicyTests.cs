@@ -48,6 +48,7 @@ public sealed class DeploymentPolicyTests
 
         allowed.Select(rule => rule.Name).Should().Equal(
             nameof(DeploymentPolicy.AllowLocalConnectors),
+            nameof(DeploymentPolicy.AllowLocalScreen),
             nameof(DeploymentPolicy.AllowBotsBuildingBots),
             nameof(DeploymentPolicy.AllowBotMessaging),
             nameof(DeploymentPolicy.AllowConversationSummaries),
@@ -56,6 +57,7 @@ public sealed class DeploymentPolicyTests
         (DeploymentPolicy.Hosted with
         {
             AllowLocalConnectors = false,
+            AllowLocalScreen = false,
             AllowBotsBuildingBots = false,
             AllowBotMessaging = false,
             AllowConversationSummaries = false,
