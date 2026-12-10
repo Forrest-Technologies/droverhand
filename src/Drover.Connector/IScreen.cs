@@ -1,0 +1,122 @@
+namespace Drover.Connector;
+
+/// <summary>
+/// The screen of the computer the connector runs on, as the desktop app supplies it. <see cref="ScreenJobs"/> checks
+/// every job before it calls any member, so an implementation is handed only a window it listed whose app the person
+/// allowed, a point inside the last picture it returned of that window, key names from the fixed list and text within
+/// the limit, none of them refused by <see cref="ScreenLimits"/>. It holds the
+/// platform, picture and driver code; this library holds none.
+/// </summary>
+public interface IScreen
+{
+    /// <summary>The primary display in pixels.</summary>
+    Task<ScreenSize> Size(CancellationToken cancellationToken);
+
+    /// <summary>True while the computer is locked, when nothing may run.</summary>
+    Task<bool> Locked(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The open apps' windows, each with an id that stays the window's until it closes and with what the system calls
+    /// its app. A window whose app the system does not name is refused by <see cref="ScreenJobs"/>.
+    /// </summary>
+    Task<IReadOnlyList<ScreenWindow>> Windows(CancellationToken cancellationToken);
+
+    /// <summary>The id of the window that has focus, or null for none or one not listed. Never what the person types.</summary>
+    Task<string?> Focused(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A picture of one window with its accessibility tree as text, or of the whole primary display with no tree when
+    /// <paramref name="window"/> is null. The picture is a PNG whose longest side is at most
+    /// <see cref="ConnectorLimits.MaxPictureSide"/> pixels.
+    /// </summary>
+    Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What kind of field typing would land in, read from the system now and not from an earlier tree: the element
+    /// named, or with none the element of the window that has the keyboard. Asked before each piece of text and before
+    /// a key that types. <see cref="ScreenField.Unknown"/> when it cannot be told, and nothing is typed then.
+    /// </summary>
+    Task<ScreenField> Field(string window, string? element, CancellationToken cancellationToken);
+
+    /// <summary>Clicks an element of the window's tree, or a point in the pixels of the last picture of that window.</summary>
+    Task<ScreenAct> Click(string window, ScreenTarget target, ScreenButton button, bool twice, bool foreground, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Types one piece of a text into the window, or into one element of it. A longer text arrives as several calls,
+    /// in order, each adding to the one before.
+    /// </summary>
+    Task<ScreenAct> Type(string window, string? element, string text, bool foreground, CancellationToken cancellationToken);
+
+    /// <summary>Presses the keys together in the window and lets them go.</summary>
+    Task<ScreenAct> Key(string window, IReadOnlyList<string> keys, bool foreground, CancellationToken cancellationToken);
+
+    /// <summary>Scrolls by wheel clicks at the target, or where the window last scrolled when it has none.</summary>
+    Task<ScreenAct> Scroll(string window, ScreenTarget target, bool up, int clicks, bool foreground, CancellationToken cancellationToken);
+
+    /// <summary>Lets go of every modifier key and mouse button an action may still hold.</summary>
+    Task Release(CancellationToken cancellationToken);
+}
+
+
+/// <summary>
+/// What an action on the screen came to. <see cref="NotInBackground"/> is the answer to an action asked for in the
+/// background that the system cannot do without bringing the window forward and moving the person's pointer.
+/// </summary>
+public enum ScreenAct
+{
+    Done,
+    NotInBackground,
+}
+
+
+/// <summary>
+/// Whether a field may be typed into. Only <see cref="Open"/> is typed into: a field the tree marks as secure (a
+/// password field) never is, and neither is one the system cannot describe.
+/// </summary>
+public enum ScreenField
+{
+    Unknown,
+    Open,
+    Secure,
+}
+
+
+public enum ScreenButton
+{
+    Left,
+    Right,
+    Middle,
+}
+
+
+/// <summary>
+/// One open window. <see cref="AppId"/> is what the system calls the window's app and the app cannot change while it
+/// runs: its bundle identifier on macOS, the name of its program file on Windows, its desktop entry or program name on
+/// Linux. <see cref="ScreenLimits"/> and the person's yes go by it, never by <see cref="Title"/>, which the app writes.
+/// </summary>
+public sealed record ScreenWindow(string Id, string App, string? Title, string? AppId);
+
+
+/// <summary>A size in pixels.</summary>
+public readonly record struct ScreenSize(int Width, int Height);
+
+
+/// <summary>Where an action lands: an element of the window's tree, a point in its last picture, or neither.</summary>
+public readonly record struct ScreenTarget(string? Element, int? X, int? Y);
+
+
+/// <summary>
+/// A picture of a window or of the display as PNG bytes, its size in pixels, and the window's tree as text. Prints
+/// only its size, so the picture and what the screen showed never reach a log.
+/// </summary>
+public sealed record ScreenCapture(byte[] Picture, int Width, int Height, string? Tree)
+{
+    public override string ToString() => $"{nameof(ScreenCapture)} {{ {Width} by {Height} }}";
+}
+
+
+/// <summary>
+/// Whose job it is: the connector that claimed it, and the names its sentences use, as the server gave them at
+/// pairing.
+/// </summary>
+public sealed record ScreenCaller(Guid Connector, string Computer, string Person);

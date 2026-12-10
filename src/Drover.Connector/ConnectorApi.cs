@@ -127,7 +127,7 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
     public async Task Result(ConnectorJobAssignment job, LocalJobOutcome outcome, CancellationToken cancellationToken)
     {
         using var response = await Send(
-            () => Json(HttpMethod.Post, $"/api/connector/jobs/{job.Id}/result", new ConnectorJobResultRequest(job.ClaimId, outcome.Result, outcome.IsError)),
+            () => Json(HttpMethod.Post, $"/api/connector/jobs/{job.Id}/result", new ConnectorJobResultRequest(job.ClaimId, outcome.Result, outcome.IsError, outcome.Picture)),
             cancellationToken);
     }
 

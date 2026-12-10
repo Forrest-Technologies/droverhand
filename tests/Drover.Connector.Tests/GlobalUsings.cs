@@ -16,6 +16,7 @@ global using AwesomeAssertions;
 global using Drover.Connector;
 global using Drover.Connector.Cli;
 global using Drover.Contracts.Connectors;
+global using Microsoft.Extensions.Logging;
 global using Microsoft.Extensions.Logging.Abstractions;
 global using Microsoft.Extensions.Time.Testing;
 global using Xunit;

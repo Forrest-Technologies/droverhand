@@ -1,14 +1,18 @@
 namespace Drover.Connector;
 
-/// <summary>What a job returns to the server: its result, and whether it is an error.</summary>
-public sealed record LocalJobOutcome(JsonElement Result, bool IsError);
+/// <summary>
+/// What a job returns to the server: its result, whether it is an error, and for a look at the screen its picture as
+/// PNG bytes, which travel beside the result and are kept nowhere on this computer.
+/// </summary>
+public sealed record LocalJobOutcome(JsonElement Result, bool IsError, byte[]? Picture = null);
 
 /// <summary>
 /// Does one job on the person's own computer: runs a command, reads, writes or lists a file, always through
-/// <see cref="FolderGuard"/> for paths, or hands a prompt to an agent program through <see cref="AcpAgents"/>. An
-/// unknown kind gets an error result, never silence.
+/// <see cref="FolderGuard"/> for paths, hands a prompt to an agent program through <see cref="AcpAgents"/>, or hands
+/// a screen job to <see cref="ScreenJobs"/> when this computer offers its screen. An unknown kind gets an error
+/// result, never silence.
 /// </summary>
-public sealed class LocalJobs(FolderGuard guard, AcpAgents? agents = null)
+public sealed class LocalJobs(FolderGuard guard, AcpAgents? agents = null, ScreenJobs? screen = null, ScreenCaller? caller = null)
 {
     #region Constants
 
@@ -37,6 +41,9 @@ public sealed class LocalJobs(FolderGuard guard, AcpAgents? agents = null)
                 ConnectorJobKinds.WriteFile => await WriteFile(Read<LocalWriteFileJob>(request), cancellationToken),
                 ConnectorJobKinds.ListFiles => ListFiles(Read<LocalPathJob>(request)),
                 ConnectorJobKinds.Agent => await Agent(Read<LocalAgentJob>(request), output, cancellationToken),
+                _ when ScreenJobs.IsScreenJob(kind) => screen is null || caller is null
+                    ? Error(ScreenJobs.NoScreenSentence)
+                    : await screen.Do(kind, request, caller, cancellationToken),
                 _ => Error($"This connector does not do {kind} jobs. Update the connector on this computer."),
             };
         }
