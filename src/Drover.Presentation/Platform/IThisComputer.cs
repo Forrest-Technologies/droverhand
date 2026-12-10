@@ -47,6 +47,119 @@ public enum ScreenReadiness
 }
 
 
+/// <summary>One condition this computer's screen needs, as a line of the check panel under the switch.</summary>
+public enum ScreenCheckKind
+{
+    /// <summary>The screen driver: the pinned file, checked, started and answering.</summary>
+    Driver,
+
+    /// <summary>Windows: the app runs in a session that has a desktop.</summary>
+    WindowsSession,
+
+    /// <summary>Windows: the driver is kept where Windows lets a program be started from.</summary>
+    DriverFolder,
+
+    /// <summary>macOS: this is a signed build, which the system keeps permissions for.</summary>
+    MacBuild,
+
+    MacAccessibility,
+
+    MacScreenRecording,
+
+    /// <summary>Linux: X11 or Wayland, and which desktop.</summary>
+    LinuxSession,
+
+    /// <summary>Linux: the accessibility service the driver reads windows through.</summary>
+    LinuxAccessibility,
+
+    /// <summary>Linux on Wayland: the desktop's portal, which is how the desktop lets the driver in.</summary>
+    LinuxPortal,
+}
+
+
+/// <summary>What one check found. Each finding has one sentence, and at most one fix.</summary>
+public enum ScreenFinding
+{
+    Passed,
+
+    /// <summary>The driver is fetched and checked only once the person turns the switch on.</summary>
+    NotCheckedYet,
+
+    /// <summary>The driver is being fetched, checked or started now.</summary>
+    Checking,
+
+    /// <summary>The driver could not be fetched, was not the pinned file, or did not start. The state's problem says which.</summary>
+    DriverFailed,
+
+    NoDesktopSession,
+
+    ProtectedFolder,
+
+    UnsignedBuild,
+
+    AccessibilityMissing,
+
+    ScreenRecordingMissing,
+
+    /// <summary>macOS allowed Screen Recording, which counts only after the app starts again.</summary>
+    ScreenRecordingNeedsRestart,
+
+    /// <summary>Linux: neither an X11 nor a Wayland session was found.</summary>
+    NoSession,
+
+    /// <summary>A Wayland desktop the driver cannot work on.</summary>
+    DesktopNotSupported,
+
+    AccessibilityNotRunning,
+
+    AccessibilityNotInstalled,
+
+    PortalNotRunning,
+}
+
+
+/// <summary>
+/// One line of the check panel. <see cref="Detail"/> is a few plain words the head read from the system and made
+/// safe to show, such as "X11" for the session.
+/// </summary>
+public sealed record ScreenCheck(ScreenCheckKind Kind, ScreenFinding Finding, string? Detail = null)
+{
+    public bool Passed => Finding is ScreenFinding.Passed;
+}
+
+
+/// <summary>The one thing the app can do about a failing check when the person presses its button.</summary>
+public enum ScreenFix
+{
+    None,
+
+    /// <summary>Fetch, check and start the driver again.</summary>
+    TryAgain,
+
+    /// <summary>Close the app and open it again on this card.</summary>
+    Restart,
+
+    /// <summary>Open the system's own Accessibility settings.</summary>
+    AccessibilitySettings,
+
+    /// <summary>Open the system's own Screen Recording settings.</summary>
+    ScreenRecordingSettings,
+
+    /// <summary>Linux: start the accessibility service and turn it on for the desktop.</summary>
+    TurnOnAccessibility,
+}
+
+
+/// <summary>The self-test at the end of the check panel: the driver reads and clicks a button in a window the app opens.</summary>
+public enum ScreenSelfTest
+{
+    NotRun,
+    Running,
+    Passed,
+    Failed,
+}
+
+
 /// <summary>An app the person chose "Always allow" for: what the system calls it, and its name as they saw it.</summary>
 public sealed record AllowedScreenApp(string Id, string Name);
 
@@ -90,7 +203,9 @@ public enum ScreenAppChoice
 /// connector already made safe to show. <see cref="EscStops"/> is true only when the head registered Esc as a stop
 /// key, so the app never promises a key that does nothing. <see cref="Starting"/> is true while the screen is being
 /// made ready, which the first time fetches its driver. <see cref="Freedoms"/> holds what the person let bots do
-/// beyond the limits every computer starts with; with none, every limit holds.
+/// beyond the limits every computer starts with; with none, every limit holds. <see cref="Checks"/> are the lines of
+/// the check panel in the order they are shown, <see cref="System"/> is <c>windows</c>, <c>macos</c> or <c>linux</c>,
+/// and <see cref="SelfTest"/> is how the last self-test went.
 /// </summary>
 public sealed record ThisScreenState(
     ScreenReadiness Readiness,
@@ -105,7 +220,10 @@ public sealed record ThisScreenState(
     bool EscStops = false,
     string? Problem = null,
     bool Starting = false,
-    IReadOnlyList<ScreenFreedom>? Freedoms = null)
+    IReadOnlyList<ScreenFreedom>? Freedoms = null,
+    IReadOnlyList<ScreenCheck>? Checks = null,
+    string? System = null,
+    ScreenSelfTest SelfTest = ScreenSelfTest.NotRun)
 {
     public static readonly ThisScreenState None = new(ScreenReadiness.NotInThisBuild, false, false, []);
 }
@@ -139,6 +257,15 @@ public interface IThisComputer
 
     /// <summary>Reads again what the screen can do on this computer, as when its card is opened.</summary>
     Task CheckScreen();
+
+    /// <summary>Does the one thing the app can do about a failing check: open a settings page, try again, restart.</summary>
+    Task FixScreen(ScreenFix fix);
+
+    /// <summary>
+    /// Runs the self-test: the app opens a small window, and the driver reads it and clicks its button. How it went
+    /// is in <see cref="ThisScreenState.SelfTest"/>.
+    /// </summary>
+    Task TestScreen();
 
     /// <summary>
     /// "Let bots use this screen". Off stops offering the screen in every space and ends what a bot was doing on it.

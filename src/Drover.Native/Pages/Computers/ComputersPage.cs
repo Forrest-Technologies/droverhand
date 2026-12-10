@@ -52,6 +52,14 @@ public sealed class ComputersPage : Screen
 
     private readonly Disclosure advanced = new() { Title = ComputersViewModel.AdvancedTitle };
 
+    // What stands between the switch and a working screen, one line a check. It is one control for the life of the
+    // page, so it stays open or closed as the person left it while its lines change.
+    private readonly Disclosure checks = new() { Title = ScreenCheckPanel.Title, CopyLabel = ScreenCheckPanel.CopyDetailsWords };
+
+    private string? checksShown;
+
+    private bool checksFailing;
+
     // The switches under "Advanced", made once and kept: turning one never redraws the card, so the keyboard stays on it.
     private readonly Dictionary<ScreenFreedom, Switch> freedoms = [];
 
@@ -65,6 +73,13 @@ public sealed class ComputersPage : Screen
     private string? pairingShown;
 
     private bool updating;
+
+    #endregion
+
+    #region Constants
+
+    // Under this width a check's state no longer fits beside its sentence.
+    private const double NarrowCheckLine = 420;
 
     #endregion
 
@@ -105,6 +120,8 @@ public sealed class ComputersPage : Screen
         AutomationProperties.SetAutomationId(allowScreen, "AllowScreenSwitch");
         AutomationProperties.SetAutomationId(takeOver, "TakeOverSwitch");
         AutomationProperties.SetAutomationId(advanced, "ScreenAdvanced");
+        AutomationProperties.SetAutomationId(checks, "ScreenChecks");
+        checks.CopyText = () => model.ScreenDetails;
         AutomationProperties.SetAutomationId(screenAction, "ScreenPauseButton");
         allowScreen.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) =>
         {
@@ -247,6 +264,7 @@ public sealed class ComputersPage : Screen
         allowScreen.IsEnabled = model.CanAllowScreen;
         takeOver.Value = model.Screen.TakeOver;
         ShowFreedoms();
+        ShowChecks();
         ShowScreenAction();
 
         var state = $"{here.Shared}|{here.Busy}|{here.Problem}|{model.ThisComputerStatus}|{string.Join('\n', here.Folders)}|{ScreenShown()}";
@@ -256,7 +274,7 @@ public sealed class ComputersPage : Screen
         }
 
         thisComputerShown = state;
-        foreach (var held in new FrameworkElement[] { allowRoutines, allowShared, allowScreen, takeOver, screenAction, advanced })
+        foreach (var held in new FrameworkElement[] { allowRoutines, allowShared, allowScreen, takeOver, screenAction, advanced, checks })
         {
             (held.Parent as Panel)?.Children.Remove(held);
         }
@@ -337,7 +355,7 @@ public sealed class ComputersPage : Screen
 
     // Everything the screen part of the card says, so the card is drawn again only when one of them changed.
     private string ScreenShown() =>
-        $"{model.ScreenState}|{model.ScreenExplanation}|{model.ScreenProblem}|{model.ScreenStarting}|{model.ScreenActivity}|{model.ShowsTakeOver}|{string.Join('\n', model.AllowedApps.Select(app => $"{app.Id}\t{app.Name}"))}";
+        $"{model.ScreenState}|{model.ScreenExplanation}|{model.ScreenChecks.Count > 0}|{model.ScreenActivity}|{model.ShowsTakeOver}|{string.Join('\n', model.AllowedApps.Select(app => $"{app.Id}\t{app.Name}"))}";
 
     private void ShowScreenAction()
     {
@@ -361,14 +379,9 @@ public sealed class ComputersPage : Screen
             yield return Styles.Text(explanation, "DvTextSecondary");
         }
 
-        if (model.ScreenProblem is { } problem)
+        if (model.ScreenChecks.Count > 0)
         {
-            yield return new StatusNote { Kind = model.Screen.Problem == problem ? NoteKind.Danger : NoteKind.Info, Text = problem };
-        }
-
-        if (model.ScreenStarting is { } starting)
-        {
-            yield return PageParts.Waiting(starting);
+            yield return checks;
         }
 
         if (model.ScreenActivity is { } activity)
@@ -399,6 +412,131 @@ public sealed class ComputersPage : Screen
             }
         }
     }
+
+    // The check panel: closed while every check passes, where its one line says so, and opened by the page when a
+    // check stops passing, because that line is then what the person has to act on.
+    private void ShowChecks()
+    {
+        var rows = model.ScreenChecks;
+        var shown = $"{string.Join('\n', rows.Select(row => $"{row.Kind}\t{row.Finding}\t{row.Sentence}"))}|{model.CanTestScreen}|{model.Screen.SelfTest}";
+
+        if (shown == checksShown)
+        {
+            return;
+        }
+
+        var failedBefore = checksFailing;
+        checksShown = shown;
+        checks.Summary = model.ScreenChecksSummary;
+
+        if (rows.Count == 0)
+        {
+            checks.Body = null;
+            checksFailing = false;
+            return;
+        }
+
+        var failing = rows.Any(row => !row.Passed && !row.Waiting);
+        var body = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+
+        foreach (var row in rows)
+        {
+            body.Children.Add(CheckRow(row));
+        }
+
+        if (model.CanTestScreen || model.Screen.SelfTest is not ScreenSelfTest.NotRun)
+        {
+            var test = QuietAction(ScreenCheckPanel.TestWords, () => _ = model.TestScreen());
+            test.IsEnabled = model.CanTestScreen;
+            AutomationProperties.SetAutomationId(test, "ScreenTestStart");
+            body.Children.Add(test);
+        }
+
+        if (model.ScreenTestResult is { } result)
+        {
+            var words = PageParts.Waiting(result);
+            words.TextWrapping = TextWrapping.Wrap;
+            AutomationProperties.SetAutomationId(words, "ScreenTestResult");
+
+            // The sentence says how the test went; its color only repeats it.
+            if (model.Screen.SelfTest is ScreenSelfTest.Passed or ScreenSelfTest.Failed)
+            {
+                var token = model.Screen.SelfTest is ScreenSelfTest.Passed ? "DvOk" : "DvWarn";
+                words.WhenShownOrRethemed(() => words.Foreground = Tokens.Brush(words, token));
+            }
+            body.Children.Add(words);
+        }
+
+        checks.Body = body;
+
+        if (failing && !failedBefore)
+        {
+            checks.Open = true;
+        }
+
+        checksFailing = failing;
+    }
+
+    // One check: what it found, in a sentence that wraps, its state as the one chip, and under them the button that
+    // puts a failing check right.
+    private StackPanel CheckRow(ScreenCheckRow row)
+    {
+        var line = new Grid { ColumnSpacing = Tokens.Number("DvSpace3"), RowSpacing = Tokens.Number("DvSpace1") };
+        line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        line.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        line.RowDefinitions.Add(new() { Height = GridLength.Auto });
+
+        var sentence = Styles.Text(row.Sentence, "DvTextParagraph");
+        sentence.TextWrapping = TextWrapping.Wrap;
+        var state = new Badge
+        {
+            Text = row.Status,
+            Kind = row.Passed ? BadgeKind.Ok : row.Waiting ? BadgeKind.Neutral : BadgeKind.Warn,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        line.Children.Add(sentence);
+        line.Children.Add(state);
+
+        // Beside the sentence where there is room for both; on a narrow card the state stands over the sentence, so
+        // the sentence keeps the card's whole width.
+        void Place()
+        {
+            var narrow = line.ActualWidth > 0 && line.ActualWidth < NarrowCheckLine;
+            state.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            Grid.SetColumn(state, narrow ? 0 : 1);
+            Grid.SetRow(sentence, narrow ? 1 : 0);
+            Grid.SetColumnSpan(sentence, narrow ? 2 : 1);
+        }
+
+        Place();
+        line.SizeChanged += (_, _) => Place();
+
+        var part = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+        AutomationProperties.SetAutomationId(part, $"ScreenCheck{row.Kind}");
+        AutomationProperties.SetName(part, $"{row.Sentence} {row.Status}");
+        part.Children.Add(line);
+
+        if (row.FixWords is { } fix)
+        {
+            var button = QuietAction(fix, () => _ = model.FixScreen(row.Fix));
+            AutomationProperties.SetAutomationId(button, FixId(row.Fix));
+            part.Children.Add(button);
+        }
+
+        return part;
+    }
+
+    // Each finding has a fix of its own, so no two lines carry the same button.
+    private static string FixId(ScreenFix fix) => fix switch
+    {
+        ScreenFix.TryAgain => "ScreenFixTryAgain",
+        ScreenFix.Restart => "ScreenFixRestart",
+        ScreenFix.AccessibilitySettings => "ScreenFixAccessibilitySettings",
+        ScreenFix.ScreenRecordingSettings => "ScreenFixScreenRecordingSettings",
+        ScreenFix.TurnOnAccessibility => "ScreenFixTurnOnAccessibility",
+        _ => "ScreenFix",
+    };
 
     // The switches a person seldom needs, folded away: each lets bots work faster and says what that risks. Closed,
     // the fold says whether every safeguard is on.

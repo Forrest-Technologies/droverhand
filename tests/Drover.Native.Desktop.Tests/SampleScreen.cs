@@ -6,9 +6,42 @@ namespace Drover.Native.Desktop.Tests;
 /// </summary>
 internal sealed class SampleScreenSource : IScreenSource
 {
+    #region Constants
+
+    private static readonly ScreenReport passing = new([new(ScreenCheckKind.WindowsSession, ScreenFinding.Passed), new(ScreenCheckKind.DriverFolder, ScreenFinding.Passed)]);
+
+    #endregion
+
     #region Properties
 
-    public ScreenReadiness Readiness { get; set; } = ScreenReadiness.Ready;
+    /// <summary>What the system is said to find, as the one check line that stands for it.</summary>
+    public ScreenReadiness Readiness
+    {
+        get => Report.Readiness;
+        set => Report = value switch
+        {
+            ScreenReadiness.NotInThisBuild => ScreenReport.NotInThisBuild,
+            ScreenReadiness.NoDesktopSession => new([new(ScreenCheckKind.WindowsSession, ScreenFinding.NoDesktopSession)]),
+            ScreenReadiness.ProtectedFolder => new([new(ScreenCheckKind.DriverFolder, ScreenFinding.ProtectedFolder)]),
+            ScreenReadiness.UnsignedBuild => new([new(ScreenCheckKind.MacBuild, ScreenFinding.UnsignedBuild)]),
+            ScreenReadiness.DesktopNotSupported => new([new(ScreenCheckKind.LinuxSession, ScreenFinding.DesktopNotSupported)]),
+            ScreenReadiness.MissingPermission => new([new(ScreenCheckKind.MacAccessibility, ScreenFinding.AccessibilityMissing)]),
+            ScreenReadiness.RestartNeeded => new([new(ScreenCheckKind.MacScreenRecording, ScreenFinding.ScreenRecordingNeedsRestart)]),
+            _ => passing,
+        };
+    }
+
+    /// <summary>Every check line the source answers with.</summary>
+    public ScreenReport Report { get; set; } = passing;
+
+    /// <summary>How often the person was asked for the system's permissions.</summary>
+    public int Requests { get; private set; }
+
+    /// <summary>Each fix the source was asked for, in order.</summary>
+    public List<ScreenFix> Fixes { get; } = [];
+
+    /// <summary>The screen the next start hands out, in place of a sample one.</summary>
+    public IScreen? Next { get; set; }
 
     /// <summary>Makes the next start fail, as a driver that does not answer would.</summary>
     public bool FailsToStart { get; set; }
@@ -30,7 +63,19 @@ internal sealed class SampleScreenSource : IScreenSource
 
     public bool EscStops { get; set; }
 
-    public Task<ScreenReadiness> Check(CancellationToken cancellationToken) => Task.FromResult(Readiness);
+    public Task<ScreenReport> Check(CancellationToken cancellationToken) => Task.FromResult(Report);
+
+    public Task Request(CancellationToken cancellationToken)
+    {
+        Requests++;
+        return Task.CompletedTask;
+    }
+
+    public Task Fix(ScreenFix fix, CancellationToken cancellationToken)
+    {
+        Fixes.Add(fix);
+        return Task.CompletedTask;
+    }
 
     public Task<IScreen> Start(Action stop, CancellationToken cancellationToken)
     {
@@ -45,6 +90,12 @@ internal sealed class SampleScreenSource : IScreenSource
         }
 
         Stop = stop;
+
+        if (Next is { } next)
+        {
+            return Task.FromResult(next);
+        }
+
         Started.Add(new SampleScreen());
         return Task.FromResult<IScreen>(Started[^1]);
     }

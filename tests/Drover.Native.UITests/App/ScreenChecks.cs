@@ -790,8 +790,8 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             (ScreenReadiness.DesktopNotSupported, ComputersViewModel.DesktopNotSupportedSentence, false),
             (ScreenReadiness.NoDesktopSession, ComputersViewModel.NoDesktopSessionSentence, false),
             (ScreenReadiness.ProtectedFolder, ComputersViewModel.ProtectedFolderSentence, false),
-            (ScreenReadiness.MissingPermission, ComputersViewModel.MissingPermissionSentence, true),
-            (ScreenReadiness.RestartNeeded, ComputersViewModel.RestartNeededSentence, true),
+            (ScreenReadiness.MissingPermission, ScreenCheckPanel.MacAccessibilityMissingSentence, true),
+            (ScreenReadiness.RestartNeeded, ScreenCheckPanel.MacRestartNeededSentence, true),
         })
         {
             source.Readiness = readiness;
@@ -808,6 +808,10 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Shown("AllowScreenSwitch") is Switch { IsEnabled: var enabled } && enabled == stays,
                 $"the screen's switch can{(stays ? "not" : string.Empty)} be turned while the system says {readiness}");
             Require(screen.Jobs is null, $"a screen is offered to bots while the system says {readiness}");
+            Require(
+                await Shown("ScreenChecks") is Disclosure { Open: true, Summary: "1 check has not passed" },
+                $"the check panel is not open on its failing line while the system says {readiness}");
+            Require(WindowSays(ScreenCheckPanel.NotPassedWords), $"the failing line does not say so in words while the system says {readiness}");
             Require(!ScrollsSideways(await Shown("AllowScreenSwitch")), $"the card scrolls sideways while the system says {readiness}");
 
             if (stays)
@@ -816,10 +820,37 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             }
         }
 
+        // A line the app can put right has one button, named for what it does, and the button reaches the source.
+        source.Readiness = ScreenReadiness.MissingPermission;
+        await here.CheckScreen();
+        await Turn("AllowScreenSwitch", on: true);
+        var fix = (Button)await Shown("ScreenFixAccessibilitySettings");
+        Require(AutomationProperties.GetName(fix) == ScreenCheckPanel.AccessibilitySettingsWords, "the fix is not named for what it does");
+        Require(!ScrollsSideways(fix), "the check panel scrolls sideways");
+        await Press("ScreenFixAccessibilitySettings");
+        await Until("the fix to reach this computer", () => source.Fixes.Contains(ScreenFix.AccessibilitySettings) ? window.Content : null);
+        Require(Find("ScreenTestStart") is null, "the self-test is offered while a check has not passed");
+        await Turn("AllowScreenSwitch", on: false);
+        Require(Find("ScreenChecks") is null, "a screen that is off and can be turned on lists checks");
+
         source.Readiness = ScreenReadiness.Ready;
         await here.CheckScreen();
         await Turn("AllowScreenSwitch", on: true);
         await Until("the screen to be offered", () => screen.Jobs is not null ? window.Content : null);
+
+        // Every check passed: the panel says so in its one line, and opened it lists each line as passed and offers
+        // the self-test, which says how it went. The check build opens no test window, so its test does not pass.
+        var checks = (Disclosure)await Until(
+            "the check panel to say every check passes",
+            () => Find("ScreenChecks") is Disclosure { Summary: ScreenCheckPanel.EveryCheckPassesWords } panel ? panel : null);
+        Require(ScreenCheckPanel.Json(here.Screen).Contains("\"status\": \"ok\"", StringComparison.Ordinal), "the details do not say what the panel says");
+        checks.Open = true;
+        var test = (Button)await Shown("ScreenTestStart");
+        Require(AutomationProperties.GetName(test) == ScreenCheckPanel.TestWords, "the self-test's button is not named");
+        Require(!WindowSays(ScreenCheckPanel.NotPassedWords), "a line says it has not passed while every check passes");
+        await Press("ScreenTestStart");
+        await Until("the self-test to say how it went", () => WindowSays(ScreenCheckPanel.TestFailedSentence) ? window.Content : null);
+        checks.Open = false;
         var jobs = screen.Jobs!;
         await Turn("TakeOverSwitch", on: true);
         await Until("take over to reach the screen jobs", () => jobs.TakeOver ? window.Content : null);

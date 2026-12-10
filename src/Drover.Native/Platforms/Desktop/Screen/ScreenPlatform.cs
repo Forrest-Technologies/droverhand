@@ -25,21 +25,28 @@ internal static class ScreenPlatform
     #region Public Methods
 
     /// <summary>
-    /// Whether the screen can be offered, from what was read of the system. Only Windows is offered for now. Session 0
-    /// is where services run and has no desktop a person sees. A program under <c>WindowsApps</c> is started by
-    /// Windows for its own package only, so a driver kept there could not be started by this app.
+    /// What stands between this computer's screen and bots, one line for each condition, from what was read of the
+    /// system. Only Windows is offered for now. Session 0 is where services run and has no desktop a person sees. A
+    /// program under <c>WindowsApps</c> is started by Windows for its own package only, so a driver kept there could
+    /// not be started by this app.
     /// </summary>
-    public static ScreenReadiness Readiness(ScreenFacts facts) => facts switch
+    public static ScreenReport Report(ScreenFacts facts) => facts switch
     {
-        { System: not "windows" } or { HasDriver: false } => ScreenReadiness.NotInThisBuild,
-        { Session: 0 } => ScreenReadiness.NoDesktopSession,
-        _ when IsUnderWindowsApps(facts.DriverFolder) => ScreenReadiness.ProtectedFolder,
-        _ => ScreenReadiness.Ready,
+        { HasDriver: false } => ScreenReport.NotInThisBuild,
+        { System: "windows" } => new(
+        [
+            new(ScreenCheckKind.WindowsSession, facts.Session == 0 ? ScreenFinding.NoDesktopSession : ScreenFinding.Passed),
+            new(ScreenCheckKind.DriverFolder, IsUnderWindowsApps(facts.DriverFolder) ? ScreenFinding.ProtectedFolder : ScreenFinding.Passed),
+        ]),
+        _ => ScreenReport.NotInThisBuild,
     };
 
     /// <summary>The facts of this computer now.</summary>
     public static ScreenFacts Read(DriverStore store) =>
-        new(LocalProcess.Platform, LocalProcess.Session, System.IO.Path.GetFullPath(store.VersionFolder), store.Artifact is not null);
+        new(LocalProcess.Platform, LocalProcess.Session, System.IO.Path.GetFullPath(store.VersionFolder), store.Artifact is not null)
+        {
+            Version = Environment.OSVersion.Version,
+        };
 
     public static bool IsUnderWindowsApps(string folder) =>
         folder.Split('\\', '/').Any(part => string.Equals(part, "WindowsApps", StringComparison.OrdinalIgnoreCase));
@@ -137,7 +144,11 @@ internal static class ScreenPlatform
 
 
 /// <summary>
-/// What the readiness of the screen is read from: the system, the session this app runs in, the folder the driver is
-/// kept in, and whether the pin has a package for this computer.
+/// What the checks of the screen are read from: the system and its version, the session this app runs in, the folder
+/// the driver is kept in, and whether the pin has a package for this computer.
 /// </summary>
-internal sealed record ScreenFacts(string System, int Session, string DriverFolder, bool HasDriver);
+internal sealed record ScreenFacts(string System, int Session, string DriverFolder, bool HasDriver)
+{
+    /// <summary>The version of the system, which decides the settings page a fix opens.</summary>
+    public Version Version { get; init; } = new(0, 0);
+}

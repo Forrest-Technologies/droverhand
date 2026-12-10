@@ -153,7 +153,20 @@ public sealed class DesktopConnectorTests : IDisposable
     {
         var connector = await Paired(source);
 
-        connector.Screen.Should().BeEquivalentTo(new ThisScreenState(ScreenReadiness.Ready, false, false, [], Asking: [], Freedoms: []));
+        connector.Screen.Should().BeEquivalentTo(new ThisScreenState(
+            ScreenReadiness.Ready,
+            false,
+            false,
+            [],
+            Asking: [],
+            Freedoms: [],
+            Checks:
+            [
+                new(ScreenCheckKind.WindowsSession, ScreenFinding.Passed),
+                new(ScreenCheckKind.DriverFolder, ScreenFinding.Passed),
+                new(ScreenCheckKind.Driver, ScreenFinding.NotCheckedYet),
+            ],
+            System: LocalProcess.Platform));
         server.States.Should().ContainSingle().Which.Screen.Should().BeNull();
         source.Started.Should().BeEmpty("nothing about the screen starts until its person turns it on");
     }
@@ -220,7 +233,7 @@ public sealed class DesktopConnectorTests : IDisposable
 
         await connector.SetAllowScreen(true);
 
-        connector.Screen.Should().BeEquivalentTo(ThisScreenState.None with { Asking = [], Freedoms = [] });
+        connector.Screen.Should().BeEquivalentTo(ThisScreenState.None with { Asking = [], Freedoms = [], Checks = [], System = LocalProcess.Platform });
         storage.Values[DesktopScreen.SettingsKey].Should().Contain("\"allowed\":false");
         server.States.Should().HaveCount(states, "nothing changed, so no connector started again");
         server.States.Should().OnlyContain(state => state.Screen == null);

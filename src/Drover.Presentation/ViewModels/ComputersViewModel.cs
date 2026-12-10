@@ -19,7 +19,6 @@ public sealed record ComputerRow(
     string RemoveLabel);
 
 
-/// <summary>What the screen part of this computer's card is showing. One at a time, the most pressing first.</summary>
 /// <summary>
 /// One switch under "Advanced" on this computer's screen: what turning it on lets bots do, and in one line what that
 /// risks.
@@ -27,6 +26,7 @@ public sealed record ComputerRow(
 public sealed record ScreenFreedomRow(ScreenFreedom Freedom, string Label, string Risk, bool On);
 
 
+/// <summary>What the screen part of this computer's card is showing. One at a time, the most pressing first.</summary>
 public enum ScreenCardState
 {
     /// <summary>Nothing about the screen is shown: not a desktop, not paired in this space, or a build without it.</summary>
@@ -53,6 +53,8 @@ public enum ScreenCardState
 /// The same card holds this computer's screen. That part's job: turn your computer's screen on for bots, see when a
 /// bot is using it, and stop it. It renders what <see cref="IThisComputer.Screen"/> reports and sends the person's
 /// intent back; what a bot may do on the screen is decided by the connector on this computer and by the server.
+/// What stands between the switch and a working screen is the check panel (<see cref="ScreenCheckPanel"/>): while a
+/// line of it has not passed, the system is asked again every second, so a line turns to passed without a press.
 /// </summary>
 public sealed partial class ComputersViewModel(
     DroverApi api,
@@ -80,6 +82,8 @@ public sealed partial class ComputersViewModel(
     private DateTimeOffset? pairingExpiresAt;
 
     private bool pairingExpired;
+
+    private CancellationTokenSource? screenWatch;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(State), nameof(IsEmpty))]
@@ -229,11 +233,8 @@ public sealed partial class ComputersViewModel(
 
     public const string ResumeAccessibleName = "Resume bots on this screen";
 
-    public const string MissingPermissionSentence =
-        "macOS has not allowed this yet. Allow Accessibility and Screen Recording for Drover's screen driver in System Settings, then open this screen again.";
-
-    public const string RestartNeededSentence =
-        "macOS counts Screen Recording only after a restart. Close Drover and open it again.";
+    /// <summary>How often the system is asked again while a line of the check panel has not passed.</summary>
+    public static readonly TimeSpan ScreenCheckEvery = TimeSpan.FromSeconds(1);
 
     public const string UnsignedBuildSentence =
         "This is an unsigned build of Drover, and macOS will not keep the screen's permissions for it. Install a signed build to let bots use this screen.";
@@ -303,21 +304,30 @@ public sealed partial class ComputersViewModel(
     public string? ScreenExplanation =>
         CanAllowScreen ? $"{ScreenSentence} {(Screen.EscStops ? EscStopsSentence : PauseStopsSentence)}" : null;
 
-    /// <summary>Why the screen cannot be used now, with the one thing to do about it, or null when nothing stands in the way.</summary>
-    public string? ScreenProblem => ScreenState switch
-    {
-        ScreenCardState.Hidden => null,
-        ScreenCardState.MissingPermission => MissingPermissionSentence,
-        ScreenCardState.RestartNeeded => RestartNeededSentence,
-        ScreenCardState.UnsignedBuild => UnsignedBuildSentence,
-        ScreenCardState.DesktopNotSupported => DesktopNotSupportedSentence,
-        ScreenCardState.NoDesktopSession => NoDesktopSessionSentence,
-        ScreenCardState.ProtectedFolder => ProtectedFolderSentence,
-        _ => Screen.Problem,
-    };
+    /// <summary>
+    /// The lines of the check panel: one sentence and at most one fix for each condition the screen needs. They are
+    /// there once the person turned the switch on, and where the switch cannot be turned, to say why. Before that
+    /// nothing is listed, because nothing is asked of the person before they ask for the screen.
+    /// </summary>
+    public IReadOnlyList<ScreenCheckRow> ScreenChecks =>
+        ScreenState is not ScreenCardState.Hidden && (Screen.Allowed || !CanAllowScreen) ? ScreenCheckPanel.Rows(Screen) : [];
 
-    /// <summary>What the card says while the screen is being made ready, which the first time fetches its driver.</summary>
-    public string? ScreenStarting => CanAllowScreen && Screen is { Allowed: true, Starting: true } ? ScreenStartingWords : null;
+    /// <summary>What the panel says while it is closed.</summary>
+    public string ScreenChecksSummary => ScreenCheckPanel.Summary(ScreenChecks);
+
+    /// <summary>The same lines as JSON, for "Copy details".</summary>
+    public string ScreenDetails => ScreenCheckPanel.Json(Screen);
+
+    /// <summary>
+    /// The self-test is offered once every check passed and while no bot holds the screen, since it uses the screen
+    /// itself.
+    /// </summary>
+    public bool CanTestScreen =>
+        ScreenState is ScreenCardState.On && ScreenChecks is { Count: > 0 } rows && rows.All(row => row.Passed)
+        && Screen.SelfTest is not ScreenSelfTest.Running;
+
+    /// <summary>How the self-test went, in one sentence, or null before one was run.</summary>
+    public string? ScreenTestResult => ScreenChecks.Count > 0 ? ScreenCheckPanel.SelfTestSentence(Screen.SelfTest) : null;
 
     /// <summary>"Atlas is using Mail" while a bot uses the screen, "Paused" while the person stopped it, else null.</summary>
     public string? ScreenActivity => ScreenState switch
@@ -446,6 +456,7 @@ public sealed partial class ComputersViewModel(
 
             // The person may have changed a system setting since the card was last shown.
             await Here(here => here.CheckScreen());
+            WatchScreenChecks();
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
@@ -596,6 +607,12 @@ public sealed partial class ComputersViewModel(
 
     public Task SetTakeOver(bool allowed) => Here(here => here.SetTakeOver(allowed));
 
+    /// <summary>The button of a line of the check panel. A line with no fix has no button.</summary>
+    public Task FixScreen(ScreenFix fix) => fix is ScreenFix.None ? Task.CompletedTask : Here(here => here.FixScreen(fix));
+
+    /// <summary>"Test this screen": the driver reads a small window the app opens and clicks its button.</summary>
+    public Task TestScreen() => CanTestScreen ? Here(here => here.TestScreen()) : Task.CompletedTask;
+
     /// <summary>One switch under "Advanced". Kept on this computer; no request goes to the server.</summary>
     public Task SetScreenFreedom(ScreenFreedom freedom, bool allowed) =>
         ShowsTakeOver ? Here(here => here.SetScreenFreedom(freedom, allowed)) : Task.CompletedTask;
@@ -612,6 +629,9 @@ public sealed partial class ComputersViewModel(
         loadGeneration++;
         pairingGeneration++;
         CancelPairingWatch();
+        screenWatch?.Cancel();
+        screenWatch?.Dispose();
+        screenWatch = null;
         if (thisComputer is not null && listening)
         {
             listening = false;
@@ -673,6 +693,43 @@ public sealed partial class ComputersViewModel(
         {
             reloadedFor = id;
             reloading = Load();
+        }
+    }
+
+    /// <summary>
+    /// Asks the system again every second for as long as the card is open and a line of the panel has not passed, so
+    /// a permission the person grants in the system's settings shows here without a press. Nothing is asked while
+    /// every line passed or none is shown.
+    /// </summary>
+    private void WatchScreenChecks()
+    {
+        if (thisComputer is null || screenWatch is not null)
+        {
+            return;
+        }
+
+        var watch = new CancellationTokenSource();
+        screenWatch = watch;
+        _ = WatchScreenChecks(thisComputer, watch.Token);
+    }
+
+    private async Task WatchScreenChecks(IThisComputer here, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(ScreenCheckEvery, time);
+
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (ScreenChecks.Any(row => !row.Passed))
+                {
+                    await here.CheckScreen();
+                }
+            }
+        }
+        catch (OperationCanceledException stopped) when (cancellationToken.IsCancellationRequested)
+        {
+            logger.LogDebug(stopped, "The watch of the screen's checks stopped");
         }
     }
 

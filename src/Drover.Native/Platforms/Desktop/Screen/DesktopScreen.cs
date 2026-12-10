@@ -6,13 +6,24 @@ namespace Drover.Native.Platform;
 /// the person always allows (kept in a file of the app's own data folder), and the one <see cref="ScreenJobs"/> every
 /// space's connector is handed, so one bot holds the screen at a time and Pause stops them all. The screen runs only
 /// while that person is signed in, the first switch is on and <see cref="IScreenSource.Check"/> answers ready. A
-/// change of that stops the connectors, which then report a screen or none, before the old screen is let go.
+/// change of that stops the connectors, which then report a screen or none, before the old screen is let go. What
+/// stands in the way is told as the lines of the check panel: the system's own lines, then the driver's.
 /// </summary>
 /// <param name="source">What the screen can do on this system, and the screen itself.</param>
 /// <param name="storage">Where the two switches are kept.</param>
 /// <param name="appsFile">The file "Apps bots may always use" is kept in.</param>
 /// <param name="logger">Where a failure to start is written.</param>
-internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage, string appsFile, ILogger logger) : IDisposable
+/// <param name="openTestWindow">Opens the small window of the self-test. With none given, the test cannot pass.</param>
+/// <param name="restart">Closes the app and opens it again on this card. With none given, a restart does nothing.</param>
+/// <param name="time">The clock the self-test waits by.</param>
+internal sealed class DesktopScreen(
+    IScreenSource source,
+    ISecureStorage storage,
+    string appsFile,
+    ILogger logger,
+    Func<Task<IScreenTestWindow>>? openTestWindow = null,
+    Func<Task>? restart = null,
+    TimeProvider? time = null) : IDisposable
 {
     #region Private Fields
 
@@ -30,7 +41,9 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
 
     private Kept kept = Kept.Off;
 
-    private ScreenReadiness readiness = ScreenReadiness.NotInThisBuild;
+    private ScreenReport report = ScreenReport.NotInThisBuild;
+
+    private ScreenSelfTest selfTest = ScreenSelfTest.NotRun;
 
     private IScreen? screen;
 
@@ -46,8 +59,7 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
 
     public const string SettingsKey = "drover.connector.screen";
 
-    public const string StartFailedSentence =
-        "This computer's screen could not be started. Turn \"Let bots use this screen\" off and on to try again.";
+    public const string StartFailedSentence = "This computer's screen could not be started.";
 
     private static readonly JsonSerializerOptions json = JsonSerializerOptions.Web;
 
@@ -88,7 +100,7 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
             {
                 var status = jobs?.Status;
                 return new ThisScreenState(
-                    readiness,
+                    report.Readiness,
                     kept.Allowed,
                     kept.TakeOver,
                     [.. always.List().Select(app => new AllowedScreenApp(app.Id, ScreenJobs.Shown(app.Name, app.Id)))],
@@ -100,7 +112,10 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
                     source.EscStops,
                     problem,
                     starting,
-                    Freedoms(kept));
+                    Freedoms(kept),
+                    Checks(),
+                    LocalProcess.Platform,
+                    selfTest);
             }
         }
     }
@@ -120,7 +135,7 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
             person = signedIn;
             // What another person signed in here turned on is not theirs to inherit.
             kept = read is not null && read.UserId == signedIn ? read : Kept.Off with { UserId = signedIn };
-            readiness = ready;
+            report = ready;
         }
 
         await Apply();
@@ -138,22 +153,94 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
         await Apply();
     }
 
-    /// <summary>Asks the system again, as when the card is opened after the person changed a system setting.</summary>
+    /// <summary>
+    /// Asks the system again, as when the card is opened after the person changed a system setting, and every second
+    /// while a line of the check panel has not passed. Nothing is told when every line says what it said before.
+    /// </summary>
     public async Task Check()
     {
         var ready = await source.Check(CancellationToken.None);
 
         lock (gate)
         {
-            if (readiness == ready)
+            if (report.Says(ready))
             {
                 return;
             }
 
-            readiness = ready;
+            report = ready;
         }
 
         await Apply();
+    }
+
+    /// <summary>
+    /// The button of a failing line. Trying again fetches, checks and starts the driver once more; a restart closes
+    /// the app and opens it on this card; anything else is the system's own, and the system is asked again after it.
+    /// </summary>
+    public async Task Fix(ScreenFix fix)
+    {
+        switch (fix)
+        {
+            case ScreenFix.None:
+                return;
+            case ScreenFix.TryAgain:
+                lock (gate)
+                {
+                    problem = null;
+                }
+
+                await Apply();
+                return;
+            case ScreenFix.Restart:
+                await (restart?.Invoke() ?? Task.CompletedTask);
+                return;
+            default:
+                await source.Fix(fix, CancellationToken.None);
+                await Check();
+                return;
+        }
+    }
+
+    /// <summary>
+    /// The self-test: the app opens a small window, and the screen finds it, reads it and clicks its button. It runs
+    /// only while the screen is offered and no bot holds it, one at a time, and tells how it went.
+    /// </summary>
+    public async Task Test()
+    {
+        IScreen? tested;
+
+        lock (gate)
+        {
+            if (screen is null || selfTest is ScreenSelfTest.Running || jobs?.Status.Active is true)
+            {
+                return;
+            }
+
+            tested = screen;
+            selfTest = ScreenSelfTest.Running;
+        }
+
+        Changed?.Invoke();
+        var passed = false;
+
+        try
+        {
+            passed = openTestWindow is not null
+                && await ScreenTest.Run(tested, openTestWindow, time ?? TimeProvider.System, logger, CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // What the driver said could quote the screen; the person is told how it went, the log what kind it was.
+            logger.LogWarning("The screen's self-test failed: {Failure}", exception.GetType().Name);
+        }
+
+        lock (gate)
+        {
+            selfTest = passed ? ScreenSelfTest.Passed : ScreenSelfTest.Failed;
+        }
+
+        Changed?.Invoke();
     }
 
     /// <summary>
@@ -172,14 +259,21 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
                 return;
             }
 
-            readiness = ready;
-            allowed = allowed && ready is not (ScreenReadiness.NotInThisBuild or ScreenReadiness.UnsignedBuild
+            report = ready;
+            allowed = allowed && ready.Readiness is not (ScreenReadiness.NotInThisBuild or ScreenReadiness.UnsignedBuild
                 or ScreenReadiness.DesktopNotSupported or ScreenReadiness.NoDesktopSession or ScreenReadiness.ProtectedFolder);
             problem = null;
             changed = kept = kept with { Allowed = allowed };
         }
 
         await Keep(changed);
+
+        if (allowed)
+        {
+            // The one moment the system may ask the person for something: they just asked for the screen.
+            await source.Request(CancellationToken.None);
+        }
+
         await Apply();
     }
 
@@ -308,7 +402,7 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
 
             lock (gate)
             {
-                wanted = person is not null && kept.Allowed && readiness is ScreenReadiness.Ready;
+                wanted = person is not null && kept.Allowed && report.Readiness is ScreenReadiness.Ready && problem is null;
                 running = jobs is not null;
             }
 
@@ -390,6 +484,7 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
         {
             (ending, jobs) = (jobs, null);
             (ended, screen) = (screen, null);
+            selfTest = ScreenSelfTest.NotRun;
         }
 
         // No bot holds a screen that is off, so the stop key goes back to whatever app the person is in.
@@ -413,6 +508,28 @@ internal sealed class DesktopScreen(IScreenSource source, ISecureStorage storage
                 leaving.Dispose();
                 break;
         }
+    }
+
+    /// <summary>
+    /// The lines of the check panel: what the system says, then the driver, which is fetched, checked and started
+    /// only once the person turned the switch on and every line before it passed. Called with the gate held.
+    /// </summary>
+    private List<ScreenCheck> Checks()
+    {
+        if (!report.Offered)
+        {
+            return [];
+        }
+
+        var driver = (jobs, starting, problem) switch
+        {
+            ({ }, _, _) => ScreenFinding.Passed,
+            (_, true, _) => ScreenFinding.Checking,
+            (_, _, { }) => ScreenFinding.DriverFailed,
+            _ => ScreenFinding.NotCheckedYet,
+        };
+
+        return [.. report.Checks, new ScreenCheck(ScreenCheckKind.Driver, driver)];
     }
 
     /// <summary>What the screen jobs are told of the person's choices: a limit holds unless its freedom was turned on.</summary>

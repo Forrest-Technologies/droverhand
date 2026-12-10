@@ -322,6 +322,7 @@
     <Using Include="System.IO.Compression" />
     <Using Include="System.Text.Json.Nodes" />
     <Using Include="System.Text.Json.Serialization" />
+    <Using Include="System.Text.RegularExpressions" />
   </ItemGroup>
 
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'desktop'">

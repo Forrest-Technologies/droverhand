@@ -402,7 +402,12 @@ public sealed class CuaDriverScreenTests : IDisposable
     {
         var source = fake.Source(facts: () => new ScreenFacts(system, session, folder, hasDriver));
 
-        (await source.Check(TestContext.Current.CancellationToken)).Should().Be(expected);
+        var report = await source.Check(TestContext.Current.CancellationToken);
+
+        report.Readiness.Should().Be(expected);
+        report.Checks.Select(check => check.Kind).Should().Equal(
+            expected is ScreenReadiness.NotInThisBuild ? [] : [ScreenCheckKind.WindowsSession, ScreenCheckKind.DriverFolder],
+            "Windows has two conditions of its own, and each is a line");
         fake.Fetched.Should().BeEmpty("asking whether the screen can be offered fetches and starts nothing");
         fake.Log().Should().BeEmpty();
     }

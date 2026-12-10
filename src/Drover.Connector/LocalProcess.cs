@@ -254,6 +254,30 @@ public static class LocalProcess
     }
 
     /// <summary>
+    /// Starts a program the desktop app hands the person's session over to and does not wait for, such as the app
+    /// itself when it starts again. It is started without a shell, with this program's own environment, and none of
+    /// its pipes are kept.
+    /// </summary>
+    public static void StartDetached(string program, IReadOnlyList<string> arguments)
+    {
+        var start = new ProcessStartInfo(program) { UseShellExecute = false };
+
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        try
+        {
+            using var started = Process.Start(start) ?? throw new ConnectorRefusedException($"{Path.GetFileName(program)} could not be started on this computer.");
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            throw new ConnectorRefusedException($"{Path.GetFileName(program)} could not be started on this computer: {exception.Message}");
+        }
+    }
+
+    /// <summary>
     /// What the system calls the program a process runs: the name of its program file, with no folder. Null when the
     /// process ended or the system will not say.
     /// </summary>
