@@ -60,9 +60,12 @@ public sealed class PushKeyStore(string keyRingPath, IDataProtectionProvider pro
     #region Private Methods
 
     /// <summary>
-    /// Creates the file only if it is not there yet, and writes the new pair into that one file. A file created
-    /// exclusively is the insert that decides the winner: when another server process got there first, this attempt
-    /// fails at the create and the caller reads the stored pair, so two servers never hold different pairs.
+    /// Writes the new pair to a file of its own, then links it under the stored name, which fails when a pair is there
+    /// already (a move does not: it can replace a pair another server stored a moment before). The link is the insert
+    /// that decides the winner: when another server process got there first it fails, and the caller reads
+    /// the stored pair, so two servers never hold different pairs. The stored file is whole from the moment it has
+    /// its name. Creating it under its name and writing afterwards let a reader open it empty, and on Unix that
+    /// reader's lock could make the writer give up, leaving an empty file no server could read.
     /// </summary>
     private void TryCreate(IDataProtector protector, string subject)
     {
@@ -80,27 +83,34 @@ public sealed class PushKeyStore(string keyRingPath, IDataProtectionProvider pro
             options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         }
 
-        var created = false;
+        var draft = $"{FilePath}.{Guid.NewGuid():N}";
         try
         {
-            using (var writer = new FileStream(FilePath, options))
+            using (var writer = new FileStream(draft, options))
             {
-                created = true;
                 writer.Write(stored, 0, stored.Length);
                 writer.Flush(flushToDisk: true);
             }
 
-            logger.LogInformation("Made the server's Web Push key pair");
+            try
+            {
+                File.CreateHardLink(FilePath, draft);
+                logger.LogInformation("Made the server's Web Push key pair");
+            }
+            catch (IOException exception) when (File.Exists(FilePath))
+            {
+                logger.LogInformation(exception, "Another server process made the Web Push key pair first; using it");
+            }
         }
-        catch (IOException exception) when (!created && File.Exists(FilePath))
+        finally
         {
-            logger.LogInformation(exception, "Another server process made the Web Push key pair first; using it");
+            File.Delete(draft);
         }
     }
 
     /// <summary>
-    /// Reads the stored pair while another process may still be writing the one it created. A writer holds the file
-    /// exclusively until it is complete, so a reader waits for that and then sees the whole pair.
+    /// Reads the stored pair. It is whole whenever it is there, so the further attempts are only for a file system
+    /// that is slow to show a file another process has just linked into place.
     /// </summary>
     private PushAvailability Read(IDataProtector protector, string subject)
     {
