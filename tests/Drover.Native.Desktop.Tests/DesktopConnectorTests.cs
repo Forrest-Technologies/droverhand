@@ -612,8 +612,25 @@ public sealed class DesktopConnectorTests : IDisposable
 
         // A pipe or a socket shows no length, and reading one would wait for ever; a token is never empty.
         return existing.SelectMany(place => Directory.EnumerateFiles(place, "*", flat))
-            .Concat(droverFolders.SelectMany(directory => Directory.EnumerateFiles(directory, "*", deep)))
-            .Where(file => File.GetLastWriteTimeUtc(file) >= since && new FileInfo(file).Length is > 0 and < 1024 * 1024);
+            .Concat(droverFolders.SelectMany(directory => FilesBeneath(directory, deep)))
+            .Where(file => File.GetLastWriteTimeUtc(file) >= since && new FileInfo(file) is { Exists: true, Length: > 0 and < 1024 * 1024 });
+    }
+
+    /// <summary>
+    /// Every file beneath a folder. Other tests keep folders of the app's name in the temporary folder and remove
+    /// them when they end; one that goes while it is being read holds nothing this test wrote.
+    /// </summary>
+    private static List<string> FilesBeneath(string directory, EnumerationOptions deep)
+    {
+        try
+        {
+            return [.. Directory.EnumerateFiles(directory, "*", deep)];
+        }
+        catch (DirectoryNotFoundException gone)
+        {
+            // A folder that is gone holds no file.
+            return gone is null ? [directory] : [];
+        }
     }
 
     private static bool Holds(string file, string? text)
