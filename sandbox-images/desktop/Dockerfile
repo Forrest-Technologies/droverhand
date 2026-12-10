@@ -204,6 +204,25 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --home-dir /home/user --shell /bin/bash --uid 1000 user
 
+# Firefox reads the proxy address from the environment but not the login inside it, so one started from a bot's
+# command, rather than from the desktop, stops at a proxy sign-in box. The desktop runs a relay on 127.0.0.1:3128
+# that adds the login (DesktopCommands.ProxyLoginRelay); this wrapper points Firefox at it whenever it is up, and
+# otherwise leaves the environment as it is. The 3128 here must match DesktopCommands.RelayPort.
+RUN printf '%s\n' \
+        '#!/bin/bash' \
+        'case "${HTTPS_PROXY:-}" in' \
+        '  http://*:*@*)' \
+        '    if (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null; then' \
+        '      relay=http://127.0.0.1:3128' \
+        '      export HTTPS_PROXY=$relay HTTP_PROXY=$relay https_proxy=$relay http_proxy=$relay' \
+        '    fi' \
+        '    ;;' \
+        'esac' \
+        'exec /usr/bin/firefox-esr "$@"' \
+        > /usr/local/bin/firefox-esr \
+    && chmod 0755 /usr/local/bin/firefox-esr \
+    && ln -s /usr/local/bin/firefox-esr /usr/local/bin/firefox
+
 # No accessibility bridge: nothing in the sandbox reads it, and it starts a bus service that has nothing to serve.
 ENV NO_AT_BRIDGE=1
 
