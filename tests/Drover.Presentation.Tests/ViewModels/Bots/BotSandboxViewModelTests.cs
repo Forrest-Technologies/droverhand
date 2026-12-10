@@ -703,11 +703,11 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
         Screen.TypeLabel.Should().Be("Text to type");
         SandboxScreenViewModel.KeysLabel.Should().Be("Keys");
         SandboxScreenViewModel.Keys.Select(key => key.Name)
-            .Should().Equal("Enter", "Tab", "Escape", "Backspace", "Arrow left", "Arrow up", "Arrow down", "Arrow right");
-        SandboxScreenViewModel.Keys.Select(key => key.Label).Should().Equal("Enter", "Tab", "Esc", "Backspace", "Left", "Up", "Down", "Right");
+            .Should().Equal("Backspace", "Enter", "Escape", "Tab", "Arrow left", "Arrow up", "Arrow down", "Arrow right");
+        SandboxScreenViewModel.Keys.Select(key => key.Label).Should().Equal("Backspace", "Enter", "Esc", "Tab", "Left", "Up", "Down", "Right");
         SandboxScreenViewModel.CombinationsLabel.Should().Be("Shortcuts");
         SandboxScreenViewModel.Combinations.Select(key => key.Label)
-            .Should().Equal("Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+A", "Ctrl+L", "Alt+Tab", "Alt+F4");
+            .Should().Equal("Alt+F4", "Alt+Tab", "Ctrl+A", "Ctrl+C", "Ctrl+L", "Ctrl+V", "Ctrl+X", "Ctrl+Z");
     }
 
     [Fact]
@@ -830,7 +830,7 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
         Screen.Typed = "sample text";
         await Screen.TypeText();
         Sent<SandboxInputRequest>($"{sandbox}/input").Should().ContainSingle();
-        await Screen.Press(SandboxScreenViewModel.Keys[0].Keys);
+        await Screen.Press(SandboxScreenViewModel.Keys[1].Keys);
 
         Sent<SandboxInputRequest>($"{sandbox}/input").Should().BeEquivalentTo(
             [new SandboxInputRequest("type", Text: "sample text"), new SandboxInputRequest("key", Keys: ["enter"])],

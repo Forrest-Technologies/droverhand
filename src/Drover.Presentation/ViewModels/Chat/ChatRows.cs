@@ -419,7 +419,7 @@ public static class ChatRows
     private const string FooterCopyLabel = "Copy reply";
 
     /// <summary>
-    /// What a message's menu holds, in order. A person's message and a bot's reply have the same set: copy, change the
+    /// What a message's menu holds, in the order of the alphabet with deleting last. A person's message and a bot's reply have the same set: copy, change the
     /// words in place, write it again (a person's edits and sends, a reply is answered again), and delete. An action
     /// that is not allowed now is left out, never shown disabled. A message that still arrives can only be copied.
     /// The ability to act at all comes from the screen: <paramref name="canResend"/>, <paramref name="canAnother"/>,
@@ -434,38 +434,36 @@ public static class ChatRows
         bool canReply = false,
         bool editing = false)
     {
+        // In the order of the alphabet by the name each has in the menu, so one is found by its name. Deleting
+        // removes something and stays last.
+        var settled = !message.Streaming;
         List<MessageAction> actions = [];
-        if (canReply && !editing && message.MayReply && !message.Streaming && !message.Pending)
-        {
-            actions.Add(MessageAction.Reply);
-        }
-
         if (message.Text.Length > 0 && !message.UnusableToolRequest)
         {
             actions.Add(MessageAction.Copy);
         }
 
-        if (message.Streaming)
-        {
-            return actions;
-        }
-
-        if (canChange && message.MayChangeText)
-        {
-            actions.Add(MessageAction.EditText);
-        }
-
-        if (canResend && message.MayResend)
+        if (settled && canResend && message.MayResend)
         {
             actions.Add(MessageAction.EditResend);
         }
 
-        if (canAnother && message.MayAnother)
+        if (settled && canChange && message.MayChangeText)
+        {
+            actions.Add(MessageAction.EditText);
+        }
+
+        if (settled && canReply && !editing && message.MayReply && !message.Pending)
+        {
+            actions.Add(MessageAction.Reply);
+        }
+
+        if (settled && canAnother && message.MayAnother)
         {
             actions.Add(MessageAction.AnotherReply);
         }
 
-        if (canDelete && message.MayDelete)
+        if (settled && canDelete && message.MayDelete)
         {
             actions.Add(MessageAction.Delete);
         }

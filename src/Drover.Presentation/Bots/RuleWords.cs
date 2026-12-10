@@ -112,8 +112,8 @@ public static class RuleWords
     /// <summary>The moments a sentence rule can use. A sentence is checked before a tool or before a reply.</summary>
     public static IReadOnlyList<RuleChoice> SentenceWhen { get; } =
     [
-        new(BeforeTool, "Before the bot uses a tool"),
         new(BeforeReply, "Before the bot replies"),
+        new(BeforeTool, "Before the bot uses a tool"),
     ];
 
     /// <summary>What a sentence rule can do. A reply cannot ask a person first.</summary>
@@ -122,12 +122,12 @@ public static class RuleWords
             ? [new RuleChoice("block", "Hold the bot to it"), new("stop", "Stop the run")]
             : [new RuleChoice("ask", "Ask me"), new("block", "Hold the bot to it"), new("stop", "Stop the run")];
 
-    /// <summary>Which tools a sentence rule about a tool covers. The first is filled in.</summary>
+    /// <summary>Which tools a sentence rule about a tool covers, in the order of the alphabet. Tools that change something is filled in.</summary>
     public static IReadOnlyList<RuleChoice> SentenceApplies { get; } =
     [
-        new(AppliesChanging, "Tools that change something"),
-        new(AppliesEvery, "Every tool"),
         new(AppliesChosen, "Chosen tools"),
+        new(AppliesEvery, "Every tool"),
+        new(AppliesChanging, "Tools that change something"),
     ];
 
     /// <summary>The whole rule as one sentence: "When a tool is about to run, if the tool writes, then ask a person first."</summary>

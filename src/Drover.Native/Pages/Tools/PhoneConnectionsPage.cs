@@ -396,8 +396,8 @@ public sealed class PhoneConnectionsPage : Screen
             TriggerIcon = IconName.More,
             ShowTriggerLabel = false,
         };
-        menu.Items.Add(PageParts.MenuEntry("Test connection", () => _ = Submit(() => model.Test(connection.Kind)), enabled));
         menu.Items.Add(PageParts.MenuEntry("Replace key", () => _ = Submit(() => model.OpenReplacement(connection)), enabled));
+        menu.Items.Add(PageParts.MenuEntry("Test connection", () => _ = Submit(() => model.Test(connection.Kind)), enabled));
         menu.Items.Add(PageParts.MenuEntry($"Disconnect {connection.DisplayName}", () => _ = Submit(() => model.OpenDisconnect(connection)), enabled));
         return menu;
     }

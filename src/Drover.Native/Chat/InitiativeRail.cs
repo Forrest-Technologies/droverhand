@@ -167,9 +167,9 @@ public sealed class InitiativeRail : Grid
         newList.Options =
         [
             new("goals", "Goals"),
-            new("upcoming", "Upcoming"),
-            new("loops", "Open loops"),
             new("ideas", "Ideas"),
+            new("loops", "Open loops"),
+            new("upcoming", "Upcoming"),
         ];
         newList.Value = "goals";
         level.OnChanged(() => showing, value => model.Level = value);

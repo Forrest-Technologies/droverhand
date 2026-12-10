@@ -125,35 +125,46 @@ public sealed class AccountMenu : Grid
         menu.Items.Clear();
 
         // The shell shows the choices, over whichever screen is open, because a choice makes the screen again.
-        menu.Items.Add(Item("Appearance", model.OpenAppearance));
-        menu.Items.Add(Item(InstructionsViewModel.ScreenTitle, () => model.Open(Addresses.Instructions)));
-        menu.Items.Add(Item(RulesViewModel.ScreenTitle, () => model.Open(Addresses.Rules)));
-        menu.Items.Add(Item(ApprovalsViewModel.ScreenTitle, () => model.Open(Addresses.Approvals)));
-        menu.Items.Add(Item(RoutinesPageViewModel.Heading, () => model.Open(Addresses.Routines)));
-        menu.Items.Add(Item(BotDefaultsViewModel.ScreenTitle, () => model.Open(Addresses.BotDefaults)));
-        menu.Items.Add(Item("Models", () => model.Open(Addresses.Models)));
-        menu.Items.Add(Item("Extensions", () => model.Open(Addresses.Extensions)));
+        // Everyone reads usage: a member reads their own runs, an owner or admin the whole space.
+        List<(string Label, Action Choose)> choices =
+        [
+            ("About DroverHand", model.OpenAbout),
+            ("Appearance", model.OpenAppearance),
+            (ApprovalsViewModel.ScreenTitle, () => model.Open(Addresses.Approvals)),
+            (BotDefaultsViewModel.ScreenTitle, () => model.Open(Addresses.BotDefaults)),
+            (ComputersViewModel.ScreenTitle, () => model.Open(Addresses.Computers)),
+            ("Extensions", () => model.Open(Addresses.Extensions)),
+            (InstructionsViewModel.ScreenTitle, () => model.Open(Addresses.Instructions)),
+            ("Models", () => model.Open(Addresses.Models)),
+            ("Notifications", model.OpenNotifications),
+            (RoutinesPageViewModel.Heading, () => model.Open(Addresses.Routines)),
+            (RulesViewModel.ScreenTitle, () => model.Open(Addresses.Rules)),
+            ("Usage", () => model.Open(Addresses.Usage)),
+            (VoiceWords.PageTitle, () => model.Open(Addresses.Voice)),
+        ];
+
         if (model.ShowsGit)
         {
-            menu.Items.Add(Item(GitViewModel.ScreenTitle, () => model.Open(Addresses.Git)));
+            choices.Add((GitViewModel.ScreenTitle, () => model.Open(Addresses.Git)));
         }
 
-        menu.Items.Add(Item(ComputersViewModel.ScreenTitle, () => model.Open(Addresses.Computers)));
-        menu.Items.Add(Item("Notifications", model.OpenNotifications));
-        menu.Items.Add(Item(VoiceWords.PageTitle, () => model.Open(Addresses.Voice)));
         if (model.ShowsUpdates)
         {
-            menu.Items.Add(Item(model.UpdatesLabel, model.OpenUpdates));
+            choices.Add((model.UpdatesLabel, model.OpenUpdates));
         }
 
-        // Everyone reads usage: a member reads their own runs, an owner or admin the whole space.
-        menu.Items.Add(Item("Usage", () => model.Open(Addresses.Usage)));
         if (model.ShowsStatus)
         {
-            menu.Items.Add(Item("Status", () => model.Open(Addresses.Status)));
+            choices.Add(("Status", () => model.Open(Addresses.Status)));
         }
 
-        menu.Items.Add(Item("About DroverHand", model.OpenAbout));
+        // The choices are in the order of the alphabet, so one is found by its name. Signing out ends the session
+        // and stays last.
+        foreach (var (label, choose) in choices.OrderBy(choice => choice.Label, StringComparer.CurrentCultureIgnoreCase))
+        {
+            menu.Items.Add(Item(label, choose));
+        }
+
         menu.Items.Add(Item("Sign out", () => _ = model.SignOut()));
     }
 

@@ -712,7 +712,7 @@ public sealed class ModelConnectionsPage : Screen
         var enabled = !model.ChangePending;
         var shown = model.ShownCatalog == connection.Id;
 
-        menu.Items.Add(PageParts.MenuEntry(shown ? "Hide models" : "View models", () =>
+        var catalog = PageParts.MenuEntry(shown ? "Hide models" : "View models", () =>
         {
             if (shown)
             {
@@ -722,26 +722,37 @@ public sealed class ModelConnectionsPage : Screen
             {
                 Run(() => model.ShowCatalog(connection));
             }
-        }, enabled));
-        if (shown && model.CanEdit)
+        }, enabled);
+
+        // In the order of the alphabet, so one is found by its name. Signing out stays last.
+        if (shown)
         {
-            menu.Items.Add(PageParts.MenuEntry("Refresh models", () => Run(() => model.RefreshCatalog(connection)), enabled));
+            menu.Items.Add(catalog);
+            if (model.CanEdit)
+            {
+                menu.Items.Add(PageParts.MenuEntry("Refresh models", () => Run(() => model.RefreshCatalog(connection)), enabled));
+            }
         }
 
-        if (model.CanEdit)
+        if (model.CanEdit && connection.SignIn is null)
         {
-            menu.Items.Add(PageParts.MenuEntry("Test connection", () => Run(() => model.Test(connection)), enabled));
-
-            if (connection.SignIn is null)
-            {
-                menu.Items.Add(PageParts.MenuEntry("Replace key", () => OpenReplace(connection), enabled));
-            }
+            menu.Items.Add(PageParts.MenuEntry("Replace key", () => OpenReplace(connection), enabled));
         }
 
         if (connection.SignIn is { Status: Drover.Contracts.Models.ModelSignInStatuses.Active }
             && model.SignInKindOf(connection) is not null && !model.IsOff(connection))
         {
             menu.Items.Add(PageParts.MenuEntry("Sign in again", () => Run(() => model.SignInAgain(connection, ModelSignInPanel.OpenApprovalPage)), enabled));
+        }
+
+        if (model.CanEdit)
+        {
+            menu.Items.Add(PageParts.MenuEntry("Test connection", () => Run(() => model.Test(connection)), enabled));
+        }
+
+        if (!shown)
+        {
+            menu.Items.Add(catalog);
         }
 
         // Rare, so it is a text item here: it removes the caller's own sign-in and asks nothing.

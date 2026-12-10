@@ -28,7 +28,7 @@ public sealed class ToolConnectionsPage : Screen
     private readonly SegmentedControl kind = new()
     {
         Label = "How DroverHand signs in to this server",
-        Options = [new("none", "No credentials"), new("header", "Header"), new("oauth", "OAuth sign-in")],
+        Options = [new("header", "Header"), new("none", "No credentials"), new("oauth", "OAuth sign-in")],
     };
 
     private readonly StackPanel kindPart;

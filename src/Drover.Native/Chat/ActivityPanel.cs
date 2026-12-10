@@ -15,8 +15,8 @@ public sealed class ActivityPanel : Grid
 
     private static readonly SegmentOption<string>[] forms =
     [
-        new(TimelineValue, ActivityPanelViewModel.TimelineForm),
         new(ListValue, ActivityPanelViewModel.ListForm),
+        new(TimelineValue, ActivityPanelViewModel.TimelineForm),
     ];
 
     private ActivityPanelViewModel model;

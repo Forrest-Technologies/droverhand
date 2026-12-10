@@ -13,13 +13,28 @@ public sealed class ReplyTests
     #region Public Methods
 
     [Fact]
-    public void Reply_is_the_first_menu_item_on_a_reply_and_on_the_persons_own_message()
+    public void A_messages_menu_is_in_the_order_of_the_alphabet_with_deleting_last()
+    {
+        var message = new ChatMessage(Guid.NewGuid().ToString(), false, "Words")
+        {
+            MayReply = true,
+            MayAnother = true,
+            MayChangeText = true,
+            MayDelete = true,
+        };
+
+        ChatRows.MessageActions(message, true, true, true, true, canReply: true).Should().Equal(
+            MessageAction.Copy, MessageAction.EditText, MessageAction.Reply, MessageAction.AnotherReply, MessageAction.Delete);
+    }
+
+    [Fact]
+    public void Reply_is_offered_on_a_reply_and_on_the_persons_own_message()
     {
         bool[] sides = [true, false];
         foreach (var own in sides)
         {
             var message = new ChatMessage(Guid.NewGuid().ToString(), own, "Words") { MayReply = true };
-            ChatRows.MessageActions(message, true, true, true, true, canReply: true)[0].Should().Be(MessageAction.Reply);
+            ChatRows.MessageActions(message, true, true, true, true, canReply: true).Should().Equal(MessageAction.Copy, MessageAction.Reply);
         }
     }
 

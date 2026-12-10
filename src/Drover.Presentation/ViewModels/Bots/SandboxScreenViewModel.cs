@@ -91,10 +91,10 @@ public sealed partial class SandboxScreenViewModel(
 
     public static IReadOnlyList<SandboxKey> Keys { get; } =
     [
-        new("Enter", "Enter", ["enter"]),
-        new("Tab", "Tab", ["tab"]),
-        new("Esc", "Escape", ["escape"]),
         new("Backspace", "Backspace", ["backspace"]),
+        new("Enter", "Enter", ["enter"]),
+        new("Esc", "Escape", ["escape"]),
+        new("Tab", "Tab", ["tab"]),
         new("Left", "Arrow left", ["left"]),
         new("Up", "Arrow up", ["up"]),
         new("Down", "Arrow down", ["down"]),
@@ -103,14 +103,14 @@ public sealed partial class SandboxScreenViewModel(
 
     public static IReadOnlyList<SandboxKey> Combinations { get; } =
     [
+        new("Alt+F4", "Close window", ["alt", "f4"]),
+        new("Alt+Tab", "Next window", ["alt", "tab"]),
+        new("Ctrl+A", "Select all", ["ctrl", "a"]),
         new("Ctrl+C", "Copy", ["ctrl", "c"]),
+        new("Ctrl+L", "Address bar", ["ctrl", "l"]),
         new("Ctrl+V", "Paste", ["ctrl", "v"]),
         new("Ctrl+X", "Cut", ["ctrl", "x"]),
         new("Ctrl+Z", "Undo", ["ctrl", "z"]),
-        new("Ctrl+A", "Select all", ["ctrl", "a"]),
-        new("Ctrl+L", "Address bar", ["ctrl", "l"]),
-        new("Alt+Tab", "Next window", ["alt", "tab"]),
-        new("Alt+F4", "Close window", ["alt", "f4"]),
     ];
 
     public static string ControlLabel => "Control the desktop";

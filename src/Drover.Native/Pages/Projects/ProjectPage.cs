@@ -391,7 +391,7 @@ public sealed class ProjectPage : Screen
     private void ShowConversations()
     {
         var add = new Menu { Label = "New conversation", TriggerIcon = IconName.Plus, ShowTriggerLabel = false };
-        foreach (var bot in model.ActiveBots)
+        foreach (var bot in model.ActiveBots.OrderBy(bot => bot.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             add.Items.Add(TaskItem(bot.Name, () => model.Start(bot.Id)));
         }
