@@ -3,8 +3,8 @@ namespace Drover.Engine.Connectors;
 /// <summary>
 /// In-process wake and output hub for local connectors: tracks open long-poll claims (which count as connected), wakes
 /// waiting claims when a job commits, forwards streamed output in arrival order, wakes waiting tool calls on claim,
-/// heartbeat, result, or cancellation, and ends open claims and live jobs immediately when a connector or member is
-/// removed.
+/// heartbeat, result, or cancellation, carries a screen result's picture to the waiting call without storing it, and
+/// ends open claims and live jobs immediately when a connector or member is removed.
 /// </summary>
 public sealed class ConnectorHub
 {
@@ -60,9 +60,15 @@ public sealed class ConnectorHub
     }
 
     /// <summary>Registers a live tool-call job before its row is inserted, so wakes and output are never missed.</summary>
-    public LiveJob RegisterJob(Guid jobId, Guid connectorId, Guid spaceId, Guid userId, int maxOutputChars)
+    public LiveJob RegisterJob(
+        Guid jobId,
+        Guid connectorId,
+        Guid spaceId,
+        Guid userId,
+        int maxOutputChars,
+        bool takesPicture)
     {
-        var job = new LiveJob(this, jobId, connectorId, spaceId, userId, maxOutputChars);
+        var job = new LiveJob(this, jobId, connectorId, spaceId, userId, maxOutputChars, takesPicture);
 
         lock (gate)
         {
@@ -161,6 +167,46 @@ public sealed class ConnectorHub
         }
 
         signal?.TrySetResult();
+    }
+
+    /// <summary>
+    /// Hands a screen result's picture to the call waiting on <paramref name="jobId"/>, before the result commits, so
+    /// the picture is there however the call learns the job is done. The picture is held only when the waiting job
+    /// belongs to this very connector, space and person, so no other connector's result can reach it. With no such
+    /// waiter the bytes are not kept anywhere.
+    /// </summary>
+    public PictureOffer OfferPicture(
+        Guid jobId,
+        Guid connectorId,
+        Guid spaceId,
+        Guid userId,
+        Guid claimId,
+        byte[] picture)
+    {
+        lock (gate)
+        {
+            if (!liveJobs.TryGetValue(jobId, out var job)
+                || job.ConnectorId != connectorId
+                || job.SpaceId != spaceId
+                || job.UserId != userId)
+            {
+                return PictureOffer.NoWaiter;
+            }
+
+            return job.HoldPictureUnderLock(claimId, picture) ? PictureOffer.Held : PictureOffer.NotWanted;
+        }
+    }
+
+    /// <summary>Drops <paramref name="picture"/> again when its result did not commit.</summary>
+    public void WithdrawPicture(Guid jobId, byte[] picture)
+    {
+        lock (gate)
+        {
+            if (liveJobs.TryGetValue(jobId, out var job))
+            {
+                job.DropPictureUnderLock(picture);
+            }
+        }
     }
 
     /// <summary>Queues one output chunk in arrival order for <paramref name="jobId"/>, dropping text past its cap.</summary>
@@ -466,6 +512,15 @@ public sealed class ConnectorHub
     }
 
 
+    /// <summary>What became of a picture offered to a waiting call.</summary>
+    public enum PictureOffer
+    {
+        Held,
+        NoWaiter,
+        NotWanted,
+    }
+
+
     /// <summary>Snapshot of a live job's in-process wake state.</summary>
     public readonly record struct LiveJobState(
         bool Claimed,
@@ -486,6 +541,12 @@ public sealed class ConnectorHub
 
         private readonly Channel<ToolOutputChunk> outputChannel = Channel.CreateUnbounded<ToolOutputChunk>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+
+        private readonly bool takesPicture;
+
+        private byte[]? picture;
+
+        private Guid pictureClaimId;
 
         private int remainingOutputChars;
 
@@ -519,9 +580,11 @@ public sealed class ConnectorHub
             Guid connectorId,
             Guid spaceId,
             Guid userId,
-            int maxOutputChars)
+            int maxOutputChars,
+            bool takesPicture)
         {
             this.hub = hub;
+            this.takesPicture = takesPicture;
             JobId = jobId;
             ConnectorId = connectorId;
             SpaceId = spaceId;
@@ -608,6 +671,20 @@ public sealed class ConnectorHub
             signal?.TrySetResult();
         }
 
+        /// <summary>
+        /// Takes the picture that came with the result of the claim that completed the job, or null when there is
+        /// none. The picture is handed over once and no longer held here.
+        /// </summary>
+        public byte[]? TakePicture(Guid? claimId)
+        {
+            lock (hub.gate)
+            {
+                var taken = claimId == pictureClaimId ? picture : null;
+                picture = null;
+                return taken;
+            }
+        }
+
         public IAsyncEnumerable<ToolOutputChunk> ReadOutput() => outputChannel.Reader.ReadAllAsync();
 
         public void CompleteOutput()
@@ -636,11 +713,32 @@ public sealed class ConnectorHub
             disposed = true;
             CompleteOutput();
             hub.UnregisterJob(this);
+            TakePicture(null);
         }
 
         #endregion
 
         #region Internal Methods
+
+        internal bool HoldPictureUnderLock(Guid claimId, byte[] offered)
+        {
+            if (!takesPicture)
+            {
+                return false;
+            }
+
+            picture = offered;
+            pictureClaimId = claimId;
+            return true;
+        }
+
+        internal void DropPictureUnderLock(byte[] offered)
+        {
+            if (ReferenceEquals(picture, offered))
+            {
+                picture = null;
+            }
+        }
 
         internal void EnqueueOutput(string stream, string text)
         {

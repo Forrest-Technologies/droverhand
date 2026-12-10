@@ -54,7 +54,7 @@ public static class ConnectorEndpoints
             .RequireRateLimiting(SecurityServiceExtensions.ConnectorOutputRateLimit)
             .WithName("PostConnectorJobOutput");
         jobs.MapPost("/{jobId:guid}/result", ResultJob)
-            .WithBodyLimit(ConnectorBroker.MaxResultBodyBytes)
+            .WithBodyLimit(ConnectorBroker.MaxScreenResultBodyBytes)
             .WithName("PostConnectorJobResult");
     }
 
@@ -296,6 +296,8 @@ public static class ConnectorEndpoints
         JobWriteOutcome.Accepted => TypedResults.NoContent(),
         JobWriteOutcome.Invalid =>
             TypedResults.Problem(title: result.Problem, statusCode: StatusCodes.Status400BadRequest),
+        JobWriteOutcome.TooLarge =>
+            TypedResults.Problem(title: result.Problem, statusCode: StatusCodes.Status413PayloadTooLarge),
         JobWriteOutcome.Gone => TypedResults.StatusCode(StatusCodes.Status410Gone),
         _ => TypedResults.Conflict(),
     };

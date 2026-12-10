@@ -4,7 +4,8 @@ namespace Drover.Engine.Connectors;
 /// Server-side broker for the connector job channel. Inserts a job in a short tenant scope, waits outside any tenant
 /// scope using in-process wakes from <see cref="ConnectorHub"/> with a 5-second database fallback, forwards streamed
 /// output in arrival order up to the per-job cap, enforces unclaimed (30 s) and lease (45 s) deadlines, and deletes
-/// the <c>connector_jobs</c> row on every exit.
+/// the <c>connector_jobs</c> row on every exit. A screen job's picture travels through the hub to the waiting call
+/// and is never written to the row.
 /// </summary>
 public sealed class ConnectorBroker(
     ConnectorHub hub,
@@ -13,13 +14,30 @@ public sealed class ConnectorBroker(
     TimeProvider time,
     ILogger<ConnectorBroker> logger)
 {
+    #region Private Fields
+
+    private static readonly byte[] pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    #endregion
+
     #region Constants
 
     public const int MaxActiveJobsPerConnector = 8;
 
     public const long MaxOutputBodyBytes = 256 * 1024;
 
+    /// <summary>The most a result's JSON may take, with or without a picture beside it.</summary>
     public const long MaxResultBodyBytes = 2 * 1024 * 1024;
+
+    /// <summary>The most a screen result's PNG may take.</summary>
+    public const int MaxPictureBytes = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// The body limit of the result route: the JSON, the largest picture as base64, and room for the field names.
+    /// </summary>
+    public const long MaxScreenResultBodyBytes = MaxResultBodyBytes + (((MaxPictureBytes + 2L) / 3) * 4) + 1024;
+
+    public const string PictureLostSentence = "The picture did not arrive. Try again.";
 
     private const int MaxStreamNameLength = 32;
 
@@ -42,6 +60,11 @@ public sealed class ConnectorBroker(
     internal Action? OnJobWaitEntered { get; set; }
 
     /// <summary>
+    /// Runs after a result has committed to the job row and before the waiting call is woken. Not used outside tests.
+    /// </summary>
+    internal Func<Task>? AfterResultStored { get; set; }
+
+    /// <summary>
     /// Runs each time a tool call's or a claim's wait has armed its timer. A timer is sized from a read of the clock,
     /// so a test moves a fake clock only after this, never between that read and the timer. Not used outside tests.
     /// </summary>
@@ -55,149 +78,25 @@ public sealed class ConnectorBroker(
     /// Queues one job for <paramref name="connectorId"/> in a short tenant scope, signals waiting claims after commit,
     /// then waits outside any tenant scope for output and the final result. Always deletes the job row before exit.
     /// </summary>
-    public async Task<ConnectorJobOutcome> RunJob(
+    public Task<ConnectorJobOutcome> RunJob(
         BuiltinToolCall call,
         Guid connectorId,
         ConnectorJobKind kind,
         JsonElement request,
-        CancellationToken cancellationToken)
-    {
-        var jobId = Guid.CreateVersion7();
-        var maxOutputChars = Math.Max(1, runOptions.Value.MaxToolResultCharacters / 2);
-        using var liveJob = hub.RegisterJob(jobId, connectorId, call.Tenant.SpaceId, call.Tenant.UserId, maxOutputChars);
+        CancellationToken cancellationToken) =>
+        QueueAndWait(call, connectorId, kind, request, takesPicture: false, cancellationToken);
 
-        var (connectorName, insertedAt) = await InsertJob(call, jobId, connectorId, kind, request, cancellationToken);
-        var rowDeleted = false;
-        var outputPump = PumpOutput(liveJob, call);
-
-        // Signal waiting claims only after the job insert transaction has committed.
-        hub.NotifyJobQueued(connectorId);
-
-        try
-        {
-            var unclaimedDeadline = insertedAt + UnclaimedTimeout;
-            OnJobWaitEntered?.Invoke();
-
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var state = liveJob.ReadState();
-
-                if (state.ConnectorRemoved)
-                {
-                    throw new BuiltinToolException(RemovedSentence(connectorName));
-                }
-
-                if (state.Cancelled)
-                {
-                    throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
-                }
-
-                if (state.Completed)
-                {
-                    var row = await TakeCompletedRow(call.Tenant, jobId);
-                    rowDeleted = true;
-                    liveJob.CompleteOutput();
-                    await outputPump;
-                    return BuildOutcome(row, connectorName, call, liveJob.OutputTruncated);
-                }
-
-                var now = time.GetUtcNow();
-
-                if (!state.Claimed)
-                {
-                    if (now >= unclaimedDeadline)
-                    {
-                        var synced = await SyncFromDatabase(call.Tenant, jobId, cancellationToken);
-
-                        if (synced is not null)
-                        {
-                            ApplyRowState(liveJob, synced, now);
-
-                            if (synced.Status != ConnectorJobStatus.Queued)
-                            {
-                                continue;
-                            }
-                        }
-
-                        throw new BuiltinToolException(NotConnectedSentence(connectorName));
-                    }
-                }
-                else
-                {
-                    var leaseDeadline = state.LeaseExpiresAt ?? (insertedAt + LeaseDuration);
-
-                    if (now >= leaseDeadline)
-                    {
-                        // Confirm lease loss with one database re-read before failing the call.
-                        var synced = await SyncFromDatabase(call.Tenant, jobId, cancellationToken);
-
-                        if (synced is not null)
-                        {
-                            if (synced.Status == ConnectorJobStatus.Done)
-                            {
-                                liveJob.SyncCompleted();
-                                continue;
-                            }
-
-                            if (synced.Status == ConnectorJobStatus.Claimed
-                                && synced.LeaseExpiresAt is { } freshLease
-                                && freshLease > time.GetUtcNow())
-                            {
-                                liveJob.SyncClaimed(freshLease);
-                                continue;
-                            }
-                        }
-
-                        throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
-                    }
-                }
-
-                var waitTask = liveJob.PrepareWait();
-                var nextDeadline = state.Claimed
-                    ? state.LeaseExpiresAt ?? (insertedAt + LeaseDuration)
-                    : unclaimedDeadline;
-                var remaining = nextDeadline - time.GetUtcNow();
-                var waitFor = remaining < FallbackPollInterval ? remaining : FallbackPollInterval;
-
-                if (waitFor > TimeSpan.Zero)
-                {
-                    var woken = await WaitForSignalOrDelay(
-                        waitTask,
-                        waitFor,
-                        time,
-                        () => OnWaitArmed?.Invoke(),
-                        cancellationToken);
-
-                    if (!woken)
-                    {
-                        var synced = await SyncFromDatabase(call.Tenant, jobId, cancellationToken)
-                            ?? throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
-
-                        ApplyRowState(liveJob, synced, time.GetUtcNow());
-                    }
-                }
-            }
-        }
-        finally
-        {
-            liveJob.CompleteOutput();
-
-            try
-            {
-                await outputPump;
-            }
-            catch (OperationCanceledException)
-            {
-                logger.LogDebug("Stopped output pump for cancelled connector job {JobId}", jobId);
-            }
-
-            if (!rowDeleted)
-            {
-                await DeleteRowQuietly(call.Tenant, jobId);
-            }
-        }
-    }
+    /// <summary>
+    /// <see cref="RunJob"/> for a job whose result may carry a picture of the screen. The picture reaches the outcome
+    /// through <see cref="ConnectorHub"/> and never through the job row. A job run any other way takes no picture.
+    /// </summary>
+    public Task<ConnectorJobOutcome> RunScreenJob(
+        BuiltinToolCall call,
+        Guid connectorId,
+        ConnectorJobKind kind,
+        JsonElement request,
+        CancellationToken cancellationToken) =>
+        QueueAndWait(call, connectorId, kind, request, takesPicture: true, cancellationToken);
 
     /// <summary>
     /// Long-polls up to <see cref="ClaimLongPollTimeout"/> for the oldest queued job for
@@ -428,7 +327,9 @@ public sealed class ConnectorBroker(
 
     /// <summary>
     /// Stores the final result for <paramref name="jobId"/> when the claim is still active, commits, and wakes the
-    /// waiting tool call after commit.
+    /// waiting tool call after commit. A picture in the request is handed to the waiting call through
+    /// <see cref="ConnectorHub"/> and never stored; with no call waiting in this process the bytes are dropped and the
+    /// stored result is the failure the call then reports.
     /// </summary>
     public async Task<JobWriteResult> SubmitResult(
         Guid spaceId,
@@ -443,8 +344,30 @@ public sealed class ConnectorBroker(
             return JobWriteResult.Invalid("A job result payload is required.");
         }
 
-        var sanitized = SanitizeJson(request.Result);
-        var stored = JsonSerializer.SerializeToElement(new StoredJobResult(sanitized, request.IsError));
+        if (ValidateResultSize(request) is { } tooLarge)
+        {
+            return JobWriteResult.TooLarge(tooLarge);
+        }
+
+        var picture = request.Picture;
+
+        if (picture is not null && !picture.AsSpan().StartsWith(pngSignature))
+        {
+            return JobWriteResult.Invalid("A picture must be a PNG.");
+        }
+
+        var offer = picture is null
+            ? ConnectorHub.PictureOffer.Held
+            : hub.OfferPicture(jobId, connectorId, spaceId, userId, request.ClaimId, picture);
+
+        if (offer == ConnectorHub.PictureOffer.NotWanted)
+        {
+            return JobWriteResult.Invalid("This job takes no picture.");
+        }
+
+        var stored = offer == ConnectorHub.PictureOffer.NoWaiter
+            ? JsonSerializer.SerializeToElement(new StoredJobResult(PictureLost(), true))
+            : JsonSerializer.SerializeToElement(new StoredJobResult(SanitizeJson(request.Result), request.IsError));
         var tenant = scopes.For(spaceId, userId);
 
         var outcome = await tenant.Transact(
@@ -473,8 +396,18 @@ public sealed class ConnectorBroker(
 
         if (outcome == JobWriteOutcome.Accepted)
         {
+            if (AfterResultStored is { } hook)
+            {
+                await hook();
+            }
+
             hub.NotifyJobCompleted(jobId);
             return JobWriteResult.Accepted();
+        }
+
+        if (picture is not null)
+        {
+            hub.WithdrawPicture(jobId, picture);
         }
 
         return outcome == JobWriteOutcome.Gone ? JobWriteResult.Gone() : JobWriteResult.Conflict();
@@ -494,6 +427,158 @@ public sealed class ConnectorBroker(
     #endregion
 
     #region Private Methods
+
+    private async Task<ConnectorJobOutcome> QueueAndWait(
+        BuiltinToolCall call,
+        Guid connectorId,
+        ConnectorJobKind kind,
+        JsonElement request,
+        bool takesPicture,
+        CancellationToken cancellationToken)
+    {
+        var jobId = Guid.CreateVersion7();
+        var maxOutputChars = Math.Max(1, runOptions.Value.MaxToolResultCharacters / 2);
+        using var liveJob = hub.RegisterJob(
+            jobId,
+            connectorId,
+            call.Tenant.SpaceId,
+            call.Tenant.UserId,
+            maxOutputChars,
+            takesPicture);
+
+        var (connectorName, insertedAt) = await InsertJob(call, jobId, connectorId, kind, request, cancellationToken);
+        var rowDeleted = false;
+        var outputPump = PumpOutput(liveJob, call);
+
+        // Signal waiting claims only after the job insert transaction has committed.
+        hub.NotifyJobQueued(connectorId);
+
+        try
+        {
+            var unclaimedDeadline = insertedAt + UnclaimedTimeout;
+            OnJobWaitEntered?.Invoke();
+
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var state = liveJob.ReadState();
+
+                if (state.ConnectorRemoved)
+                {
+                    throw new BuiltinToolException(RemovedSentence(connectorName));
+                }
+
+                if (state.Cancelled)
+                {
+                    throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
+                }
+
+                if (state.Completed)
+                {
+                    var row = await TakeCompletedRow(call.Tenant, jobId);
+                    rowDeleted = true;
+                    liveJob.CompleteOutput();
+                    await outputPump;
+                    var picture = liveJob.TakePicture(row?.ClaimId);
+                    return BuildOutcome(row, connectorName, call, liveJob.OutputTruncated, picture);
+                }
+
+                var now = time.GetUtcNow();
+
+                if (!state.Claimed)
+                {
+                    if (now >= unclaimedDeadline)
+                    {
+                        var synced = await SyncFromDatabase(call.Tenant, jobId, cancellationToken);
+
+                        if (synced is not null)
+                        {
+                            ApplyRowState(liveJob, synced, now);
+
+                            if (synced.Status != ConnectorJobStatus.Queued)
+                            {
+                                continue;
+                            }
+                        }
+
+                        throw new BuiltinToolException(NotConnectedSentence(connectorName));
+                    }
+                }
+                else
+                {
+                    var leaseDeadline = state.LeaseExpiresAt ?? (insertedAt + LeaseDuration);
+
+                    if (now >= leaseDeadline)
+                    {
+                        // Confirm lease loss with one database re-read before failing the call.
+                        var synced = await SyncFromDatabase(call.Tenant, jobId, cancellationToken);
+
+                        if (synced is not null)
+                        {
+                            if (synced.Status == ConnectorJobStatus.Done)
+                            {
+                                liveJob.SyncCompleted();
+                                continue;
+                            }
+
+                            if (synced.Status == ConnectorJobStatus.Claimed
+                                && synced.LeaseExpiresAt is { } freshLease
+                                && freshLease > time.GetUtcNow())
+                            {
+                                liveJob.SyncClaimed(freshLease);
+                                continue;
+                            }
+                        }
+
+                        throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
+                    }
+                }
+
+                var waitTask = liveJob.PrepareWait();
+                var nextDeadline = state.Claimed
+                    ? state.LeaseExpiresAt ?? (insertedAt + LeaseDuration)
+                    : unclaimedDeadline;
+                var remaining = nextDeadline - time.GetUtcNow();
+                var waitFor = remaining < FallbackPollInterval ? remaining : FallbackPollInterval;
+
+                if (waitFor > TimeSpan.Zero)
+                {
+                    var woken = await WaitForSignalOrDelay(
+                        waitTask,
+                        waitFor,
+                        time,
+                        () => OnWaitArmed?.Invoke(),
+                        cancellationToken);
+
+                    if (!woken)
+                    {
+                        var synced = await SyncFromDatabase(call.Tenant, jobId, cancellationToken)
+                            ?? throw new BuiltinToolException(StoppedAnsweringSentence(connectorName));
+
+                        ApplyRowState(liveJob, synced, time.GetUtcNow());
+                    }
+                }
+            }
+        }
+        finally
+        {
+            liveJob.CompleteOutput();
+
+            try
+            {
+                await outputPump;
+            }
+            catch (OperationCanceledException)
+            {
+                logger.LogDebug("Stopped output pump for cancelled connector job {JobId}", jobId);
+            }
+
+            if (!rowDeleted)
+            {
+                await DeleteRowQuietly(call.Tenant, jobId);
+            }
+        }
+    }
 
     private async Task<(string ConnectorName, DateTimeOffset InsertedAt)> InsertJob(
         BuiltinToolCall call,
@@ -673,7 +758,8 @@ public sealed class ConnectorBroker(
         ConnectorJob? row,
         string connectorName,
         BuiltinToolCall call,
-        bool outputTruncated)
+        bool outputTruncated,
+        byte[]? picture)
     {
         if (row?.Result is not { } stored)
         {
@@ -684,7 +770,7 @@ public sealed class ConnectorBroker(
         var redacted = call.RedactJson(payload);
         var truncated = outputTruncated || HasTruncatedTrue(redacted);
         var finalPayload = outputTruncated ? WithTruncatedTrue(redacted) : redacted;
-        return new ConnectorJobOutcome(finalPayload, isError, truncated);
+        return new ConnectorJobOutcome(finalPayload, isError, truncated, isError ? null : picture);
     }
 
     private static (JsonElement Payload, bool IsError) UnpackResult(JsonElement stored)
@@ -732,6 +818,19 @@ public sealed class ConnectorBroker(
 
         return JsonElement.Parse(raw.Replace("\\u0000", "\\uFFFD", StringComparison.OrdinalIgnoreCase));
     }
+
+    private static string? ValidateResultSize(ConnectorJobResultRequest request)
+    {
+        if (Encoding.UTF8.GetByteCount(request.Result.GetRawText()) > MaxResultBodyBytes)
+        {
+            return "A job result must be at most 2 MiB.";
+        }
+
+        return request.Picture is { Length: > MaxPictureBytes } ? "A picture must be at most 4 MiB." : null;
+    }
+
+    private static JsonElement PictureLost() =>
+        JsonSerializer.SerializeToElement(new JsonObject { ["error"] = PictureLostSentence });
 
     private static string? ValidateOutput(ConnectorJobOutputRequest request, out string stream)
     {

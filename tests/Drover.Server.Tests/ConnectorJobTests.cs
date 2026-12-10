@@ -532,6 +532,49 @@ public sealed class ConnectorJobTests(PostgresServer postgres) : ConnectorTestBa
     }
 
     [Fact]
+    public async Task The_result_route_takes_a_picture_up_to_4_MiB_and_stores_none_of_it()
+    {
+        var owner = await SeedPerson("picture-limit-owner");
+        var member = await SignIn(owner.Email, owner.Password);
+        var paired = await PairConnector(member, owner.SpaceId, name: "Picture Mac");
+        var call = await SeedConnectorCall(owner.SpaceId, owner.UserId);
+
+        var jobId = await InsertQueuedJobDirectly(owner.SpaceId, owner.UserId, paired.ConnectorId, call.ToolCallId);
+        var assignment = await ClaimOne(paired.AccessToken);
+        assignment.Id.Should().Be(jobId);
+        var size = JsonElement.Parse("""{"width":1280,"height":800}""");
+
+        // One byte over 4 MiB of picture gets 413 and changes nothing.
+        using (var tooLarge = await PostResult(
+            paired.AccessToken,
+            jobId,
+            new ConnectorJobResultRequest(assignment.ClaimId, size, Picture: SamplePicture(ConnectorBroker.MaxPictureBytes + 1))))
+        {
+            tooLarge.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+            (await tooLarge.Content.ReadAsStringAsync(Token)).Should().Contain("A picture must be at most 4 MiB.");
+        }
+
+        (await ReadJobStatusAndResult(jobId)).Should().Be(("claimed", false));
+
+        // Exactly 4 MiB fits the route's body limit. No call waits on this job, so the bytes are dropped and the row
+        // holds the failure in words.
+        var picture = SamplePicture(ConnectorBroker.MaxPictureBytes);
+
+        using (var taken = await PostResult(
+            paired.AccessToken,
+            jobId,
+            new ConnectorJobResultRequest(assignment.ClaimId, size, Picture: picture)))
+        {
+            taken.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        var stored = await ReadJobResultText(jobId);
+        JsonElement.Parse(stored).GetProperty("payload").GetProperty("error").GetString()
+            .Should().Be(ConnectorBroker.PictureLostSentence);
+        stored.Length.Should().BeLessThan(256);
+    }
+
+    [Fact]
     public async Task Open_claims_end_when_the_server_stops()
     {
         var owner = await SeedPerson("stopping-owner");
@@ -774,6 +817,25 @@ public sealed class ConnectorJobTests(PostgresServer postgres) : ConnectorTestBa
         await using var reader = await command.ExecuteReaderAsync(Token);
         (await reader.ReadAsync(Token)).Should().BeTrue();
         return (reader.GetString(0), reader.GetBoolean(1));
+    }
+
+    private async Task<string> ReadJobResultText(Guid jobId)
+    {
+        await using var connection = new NpgsqlConnection(AdminConnectionString);
+        await connection.OpenAsync(Token);
+        await using var command = new NpgsqlCommand("SELECT result::text FROM connector_jobs WHERE id = @id", connection);
+        command.Parameters.AddWithValue("id", jobId);
+        return (string)(await command.ExecuteScalarAsync(Token))!;
+    }
+
+    /// <summary>A sample of <paramref name="length"/> bytes that starts as a PNG does. Not a real picture.</summary>
+    private static byte[] SamplePicture(int length)
+    {
+        var picture = new byte[length];
+        new Random(1520).NextBytes(picture);
+        byte[] signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        signature.CopyTo(picture, 0);
+        return picture;
     }
 
     private async Task<long> CountJobsForConnector(Guid connectorId)
