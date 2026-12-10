@@ -27,7 +27,9 @@ public sealed class PushKeyStoreTests : IDisposable
 
             var opened = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => Store(folder, protection).Open(Subject))));
 
-            opened.Select(availability => availability.PublicKey).Distinct().Should().ContainSingle().Which.Should().NotBeNull();
+            opened.Select(availability => availability.PublicKey).Distinct().Should().ContainSingle().Which.Should().NotBeNull(
+                "every server must turn push on, but these were off: {0}",
+                string.Join(" | ", opened.Select(availability => availability.Problem).OfType<string>().Distinct()));
             Directory.GetFiles(folder).Select(Path.GetFileName).Should().Equal(PushKeyStore.FileName);
             Store(folder, protection).Open(Subject).PublicKey.Should().Be(opened[0].PublicKey, "a later start reads the same pair");
         }

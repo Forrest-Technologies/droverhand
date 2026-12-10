@@ -47,8 +47,8 @@ public static class ToolResults
         var read = Read(result);
         return toolName switch
         {
-            "sandbox.run" => CommandResult(read, result),
-            "sandbox.read_file" when read is { Form: ResultForm.Whole, Value.ValueKind: JsonValueKind.Object } => FileResult(read.Value, result, arguments),
+            "sandbox.run" or "local.run" => CommandResult(read, result),
+            "sandbox.read_file" or "local.read_file" when read is { Form: ResultForm.Whole, Value.ValueKind: JsonValueKind.Object } => FileResult(read.Value, result, arguments),
             _ => GeneralResult(read, result),
         };
     }

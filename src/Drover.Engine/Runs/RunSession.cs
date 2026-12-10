@@ -128,6 +128,9 @@ public sealed class RunSession(
     /// <summary>The session of the run that delegated to this one, executing in the same worker. Null for a root.</summary>
     public RunSession? Parent => parent;
 
+    /// <summary>The session of the run at the top of this tree, executing in the same worker: this one for a root.</summary>
+    public RunSession Root => parent?.Root ?? this;
+
     public Guid? ParentToolCallId => run.ParentToolCallId;
 
     public int Depth => run.Depth;

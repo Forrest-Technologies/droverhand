@@ -39,6 +39,7 @@ public sealed class ApprovalService(
     RunEventHub hub,
     UserSignalHub signals,
     IEnumerable<SandboxBroker> brokers,
+    LocalApprovals localApprovals,
     RunScopes runScopes,
     TimeProvider time,
     ILogger<ApprovalService> logger)
@@ -244,6 +245,12 @@ public sealed class ApprovalService(
                 approved ? RunEventTypes.ToolApproved : RunEventTypes.ToolDenied,
                 new ToolDecided(call.Id, answering.UserId));
             appended = await events.Append(root.Id, found.Thread!, [decided], cancellationToken);
+
+            // One answer to a person's computer covers every held call of the same computer in this run tree.
+            if (LocalTools.IsLocalTool(call.ToolName))
+            {
+                appended = [.. appended, .. await AnswerTogether(root, call, approved, answering.UserId, now, cancellationToken)];
+            }
             if (root.Trigger is RunTrigger.Initiative)
             {
                 outreachThreadId = (await threads.FindMainThread(root.BotId, root.PrincipalUserId, cancellationToken))?.Id;
@@ -301,10 +308,49 @@ public sealed class ApprovalService(
             return new Found(DecisionOutcome.NotFound);
         }
 
-        return run.PrincipalUserId != userId && (!isSpaceAdmin || ComputerTools.IsAskSecret(visible.ToolName))
+        return run.PrincipalUserId != userId && (!isSpaceAdmin || IsThePersonsOwn(visible.ToolName))
             ? new Found(DecisionOutcome.Forbidden)
             : new Found(null, visible, run, thread);
     }
+
+    /// <summary>
+    /// Settles the other held calls the answer to a local call covers and records a decision event for each, in the
+    /// answer's transaction.
+    /// </summary>
+    private async Task<IReadOnlyList<RunEvent>> AnswerTogether(
+        Run root,
+        ToolCall answered,
+        bool approved,
+        Guid userId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        List<RunEvent> appended = [];
+
+        foreach (var sibling in await localApprovals.Settle(answered, root, approved, userId, now, cancellationToken))
+        {
+            var thread = await threads.FindThread(sibling.ThreadId, cancellationToken);
+
+            if (thread is null)
+            {
+                continue;
+            }
+
+            var decided = RunEventWriter.Event(
+                sibling.RunId,
+                approved ? RunEventTypes.ToolApproved : RunEventTypes.ToolDenied,
+                new ToolDecided(sibling.Id, userId));
+            appended.AddRange(await events.Append(root.Id, thread, [decided], cancellationToken));
+        }
+
+        return appended;
+    }
+
+    /// <summary>
+    /// Calls only the run's own person may answer, never an admin: a secret typed on their behalf, and a bot's use of
+    /// their own computer.
+    /// </summary>
+    public static bool IsThePersonsOwn(string toolName) => ComputerTools.IsAskSecret(toolName) || LocalTools.IsLocalTool(toolName);
 
     /// <summary>
     /// The run no longer waits for a person at the screen, unless it asked for one again in the same step, so the

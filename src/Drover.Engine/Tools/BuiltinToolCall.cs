@@ -43,6 +43,15 @@ public sealed record BuiltinToolCall(
     /// <summary>The conversation the run works in. Null outside a run.</summary>
     public Guid? ThreadId { get; init; }
 
+    /// <summary>The run at the top of this run's tree: the run itself for a root.</summary>
+    public Guid RootRunId { get; init; }
+
+    /// <summary>The conversation of the run at the top of this run's tree. Null outside a run.</summary>
+    public Guid? RootThreadId { get; init; }
+
+    /// <summary>The bot of the run at the top of this run's tree.</summary>
+    public Guid RootBotId { get; init; }
+
     /// <summary>The audience of the conversation, used by records that carry a thread foreign key.</summary>
     public Guid AudienceUserId { get; init; }
 

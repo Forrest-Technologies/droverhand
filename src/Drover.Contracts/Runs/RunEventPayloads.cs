@@ -43,6 +43,12 @@ public sealed record ToolApprovalRequested(Guid ToolCallId, string RequestId, st
     public const string SecretWindowTitleDetail = "secret_window_title";
 
     public const string SecretOriginDetail = "secret_origin";
+
+    /// <summary>The name of the person's own computer a <c>local.*</c> call would work on.</summary>
+    public const string ComputerDetail = "computer";
+
+    /// <summary>What approving a <c>local.*</c> call lets the bots do, in the server's words.</summary>
+    public const string ConsentDetail = "consent";
 }
 
 /// <summary>One thing a person is shown about a call that waits for them: a stable name a screen can find it by, and its text.</summary>

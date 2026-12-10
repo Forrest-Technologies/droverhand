@@ -64,7 +64,7 @@ public sealed class RunMomentDetailViewModel : ObservableObject
     public string StepQuiet => Moment.EndedAt is null ? "Nothing written yet." : "It wrote nothing here and went on to its tools.";
 
     /// <summary>A sandbox command with something to show reads as a terminal.</summary>
-    public bool IsCommand => Card is { } card && RunTimelines.CallOf(Tree, Moment)?.ToolName is "sandbox.run" && card.Summary.Length > 0;
+    public bool IsCommand => Card is { } card && RunTimelines.CallOf(Tree, Moment)?.ToolName is "sandbox.run" or "local.run" && card.Summary.Length > 0;
 
     /// <summary>The command as typed, on the terminal's first line after the prompt.</summary>
     public string CommandLine => $"{Card?.Summary}\n";

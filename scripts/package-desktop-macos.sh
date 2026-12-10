@@ -115,5 +115,17 @@ stage="$temp/dmg"
 mkdir -p "$stage"
 cp -R "$app" "$stage/DroverHand.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname DroverHand -srcfolder "$stage" -ov -format UDZO "$dmg"
+# On hosted macOS runners hdiutil create intermittently fails with "Resource busy" while the system still holds the
+# staged files. Only that step is tried again, a bounded number of times; any other failure still ends the build.
+for attempt in 1 2 3 4; do
+  if hdiutil create -volname DroverHand -srcfolder "$stage" -ov -format UDZO "$dmg" >&2; then
+    break
+  fi
+  if ((attempt == 4)); then
+    echo "hdiutil create failed $attempt times" >&2
+    exit 1
+  fi
+  echo "hdiutil create failed; trying again in $((attempt * 5)) s" >&2
+  sleep $((attempt * 5))
+done
 printf '%s\n' "$dmg"
