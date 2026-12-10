@@ -1,0 +1,122 @@
+namespace Drover.Connector;
+
+/// <summary>What a command did: its exit code, or none when it was stopped, and whether its time ran out.</summary>
+public sealed record LocalProcessResult(int? ExitStatus, bool TimedOut);
+
+/// <summary>
+/// Starts a program on the person's own computer for a job, the one place the connector does. A command runs through
+/// the platform's shell (<c>/bin/sh -c</c>, or PowerShell on Windows) with the command as one argument, stdin closed,
+/// and its output streamed as it comes. A timeout or a cancel stops it and everything it started.
+/// </summary>
+public static class LocalProcess
+{
+    #region Constants
+
+    private const int ChunkCharacters = 4096;
+
+    #endregion
+
+    #region Properties
+
+    /// <summary>The platform name a run result reports, so the bot knows which shell it wrote for.</summary>
+    public static string Platform =>
+        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
+
+    #endregion
+
+    #region Public Methods
+
+    /// <summary>Runs <paramref name="command"/> through the platform's shell in <paramref name="folder"/>.</summary>
+    public static Task<LocalProcessResult> RunCommand(
+        string command,
+        string folder,
+        TimeSpan timeout,
+        Func<string, string, Task> output,
+        CancellationToken cancellationToken) =>
+        OperatingSystem.IsWindows()
+            ? Run("powershell", ["-NoProfile", "-NonInteractive", "-Command", command], folder, timeout, output, cancellationToken)
+            : Run("/bin/sh", ["-c", command], folder, timeout, output, cancellationToken);
+
+    /// <summary>Runs <paramref name="program"/> with <paramref name="arguments"/>, started without a shell.</summary>
+    public static async Task<LocalProcessResult> Run(
+        string program,
+        IReadOnlyList<string> arguments,
+        string folder,
+        TimeSpan timeout,
+        Func<string, string, Task> output,
+        CancellationToken cancellationToken)
+    {
+        var start = new ProcessStartInfo(program)
+        {
+            WorkingDirectory = folder,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(start) ?? throw new ConnectorRefusedException($"{program} could not be started on this computer.");
+        process.StandardInput.Close();
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        if (timeout != Timeout.InfiniteTimeSpan)
+        {
+            limit.CancelAfter(timeout);
+        }
+
+        var gate = new SemaphoreSlim(1, 1);
+        var reading = Task.WhenAll(
+            Pump(process.StandardOutput, "stdout", output, gate),
+            Pump(process.StandardError, "stderr", output, gate));
+
+        // A program the command left running in the background can hold its output open after the command ends:
+        // the time limit covers that wait too, and stopping the tree ends it.
+        await process.WaitForExitAsync(limit.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await reading.WaitAsync(limit.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        if (!limit.IsCancellationRequested)
+        {
+            return new LocalProcessResult(process.ExitCode, TimedOut: false);
+        }
+
+        process.Kill(entireProcessTree: true);
+        await reading.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new LocalProcessResult(null, TimedOut: true);
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private static async Task Pump(StreamReader reader, string stream, Func<string, string, Task> output, SemaphoreSlim gate)
+    {
+        var buffer = new char[ChunkCharacters];
+        int read;
+
+        while ((read = await reader.ReadAsync(buffer)) > 0)
+        {
+            await gate.WaitAsync();
+
+            try
+            {
+                await output(stream, new string(buffer, 0, read));
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+    }
+
+    #endregion
+}

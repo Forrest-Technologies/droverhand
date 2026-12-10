@@ -19,6 +19,8 @@
     <Project Path="src/Drover.Adapters.WebPush/Drover.Adapters.WebPush.csproj" />
     <Project Path="src/Drover.Agents/Drover.Agents.csproj" />
     <Project Path="src/Drover.Client/Drover.Client.csproj" />
+    <Project Path="src/Drover.Connector/Drover.Connector.csproj" />
+    <Project Path="src/Drover.Connector.Cli/Drover.Connector.Cli.csproj" />
     <Project Path="src/Drover.Contracts/Drover.Contracts.csproj" />
     <Project Path="src/Drover.Data/Drover.Data.csproj" />
     <Project Path="src/Drover.Domain/Drover.Domain.csproj" />
@@ -33,6 +35,7 @@
     <Project Path="tests/Drover.Analyzers.Tests/Drover.Analyzers.Tests.csproj" />
     <Project Path="tests/Drover.ClaudeRunner.Tests/Drover.ClaudeRunner.Tests.csproj" />
     <Project Path="tests/Drover.Client.Tests/Drover.Client.Tests.csproj" />
+    <Project Path="tests/Drover.Connector.Tests/Drover.Connector.Tests.csproj" />
     <Project Path="tests/Drover.Data.Tests/Drover.Data.Tests.csproj" />
     <Project Path="tests/Drover.Domain.Tests/Drover.Domain.Tests.csproj" />
     <Project Path="tests/Drover.Engine.Tests/Drover.Engine.Tests.csproj" />

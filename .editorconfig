@@ -246,6 +246,15 @@ dotnet_diagnostic.RS0030.severity = none
 [tests/Drover.Engine.Tests/OutboundHttpTests.cs]
 dotnet_diagnostic.RS0030.severity = none
 
+# The connector on a person's own computer is the one program that starts programs on the machine it runs on:
+# running the command its person allowed there is its job (docs/architecture/23-local-connector.md).
+[src/Drover.Connector/LocalProcess.cs]
+dotnet_diagnostic.RS0030.severity = none
+
+# The connector's command line program writes to the terminal its person started it in.
+[src/Drover.Connector.Cli/Program.cs]
+dotnet_diagnostic.RS0030.severity = none
+
 [**/obj/**/*.cs]
 # Build-generated files (for example the test entry point) are not ours to style
 generated_code = true

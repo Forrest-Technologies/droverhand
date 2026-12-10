@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- drover-connector: pairs this computer with a space and does the jobs its person allows
+       (docs/architecture/23-local-connector.md). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>drover-connector</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Drover.Connector\Drover.Connector.csproj" />
+  </ItemGroup>
+
+</Project>

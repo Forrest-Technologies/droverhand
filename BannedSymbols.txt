@@ -23,4 +23,4 @@ M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.
 M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0}});Use await (CODE_STYLE.md: Async / Await)
 M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},``0});Use await (CODE_STYLE.md: Async / Await)
 M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,``0});Use await (CODE_STYLE.md: Async / Await)
-T:System.Diagnostics.Process;Never start host processes. Commands run inside a sandbox through ISandboxProvider (docs/architecture/06-mcp.md)
+T:System.Diagnostics.Process;Never start host processes. Commands run inside a sandbox through ISandboxProvider (docs/architecture/06-mcp.md) (the connector on a person's own computer is the one exception)
