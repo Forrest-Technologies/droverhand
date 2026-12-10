@@ -320,7 +320,10 @@ public sealed class CallSurface : Grid
         var maxWidth = Math.Min(layout.ActualWidth, Tokens.Number("DvImageWidth"));
         var nextWidth = Math.Min(maxWidth, maxHeight * aspect);
         var nextHeight = nextWidth / aspect;
-        if (Math.Abs(liveAvatar.Width - nextWidth) > 0.5 || Math.Abs(liveAvatar.Height - nextHeight) > 0.5)
+        if (double.IsNaN(liveAvatar.Width)
+            || double.IsNaN(liveAvatar.Height)
+            || Math.Abs(liveAvatar.Width - nextWidth) > 0.5
+            || Math.Abs(liveAvatar.Height - nextHeight) > 0.5)
         {
             liveAvatar.Width = nextWidth;
             liveAvatar.Height = nextHeight;
