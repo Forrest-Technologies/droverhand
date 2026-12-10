@@ -32,6 +32,12 @@ public sealed record ChatMessage(string Key, bool FromPerson, string Text, bool 
     /// </summary>
     public string? ReceivedWithCall { get; init; }
 
+    /// <summary>
+    /// What an email sent with the message that started a routine, as text. It is material from outside, shown apart
+    /// from the message and closed until a person opens it.
+    /// </summary>
+    public string? ReceivedFromMail { get; init; }
+
     public QuoteView? Quote { get; init; }
 
     public bool MayReply { get; init; }

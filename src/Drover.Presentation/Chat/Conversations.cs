@@ -29,6 +29,8 @@ public static class Conversations
 
     private const string CallBodyKind = "call_body";
 
+    private const string EmailBodyKind = "email_body";
+
     #endregion
 
     #region Public Methods
@@ -270,6 +272,7 @@ public static class Conversations
         {
             SentBy = SentBy(message),
             ReceivedWithCall = message.Parts.FirstOrDefault(part => part.Kind is CallBodyKind)?.Text,
+            ReceivedFromMail = message.Parts.FirstOrDefault(part => part.Kind is EmailBodyKind)?.Text,
             MayReply = message.Position is not null && !message.IsStreaming && !message.IsPending && !message.Withheld,
             Reasoning = fromPerson ? null : Reasoning(message),
             Model = fromPerson ? null : message.Model,

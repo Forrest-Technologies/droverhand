@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261208134537_LocalConnectors";
+    public override string LastMigrationId => "20261208185943_EmailTrigger";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -683,6 +683,25 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("character varying(100)")
                     .HasColumnName("cron");
 
+                b.Property<byte[]>("EmailKeyHash")
+                    .HasColumnType("bytea")
+                    .HasColumnName("email_key_hash");
+
+                b.Property<string>("EmailSenderRule")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)")
+                    .HasDefaultValue("listed_senders")
+                    .HasColumnName("email_sender_rule");
+
+                b.Property<string[]>("EmailSenders")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("text[]")
+                    .HasColumnName("email_senders")
+                    .HasDefaultValueSql("'{}'::text[]");
+
                 b.Property<bool>("Enabled")
                     .HasColumnType("boolean")
                     .HasColumnName("enabled");
@@ -770,6 +789,11 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_bot_schedules_call_key")
                     .HasFilter("call_key IS NOT NULL");
 
+                b.HasIndex("EmailKeyHash")
+                    .IsUnique()
+                    .HasDatabaseName("ix_bot_schedules_email_key_hash")
+                    .HasFilter("email_key_hash IS NOT NULL");
+
                 b.HasIndex("NextRunAt")
                     .HasDatabaseName("ix_bot_schedules_next_run_at")
                     .HasFilter("enabled AND next_run_at IS NOT NULL");
@@ -785,15 +809,17 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("bot_schedules", t =>
                     {
-                        t.HasCheckConstraint("ck_bot_schedules_call", "(trigger = 'call' AND call_key IS NOT NULL AND cron = '' AND next_run_at IS NULL AND ((call_secret_hash IS NOT NULL AND call_signing_secret_id IS NULL AND call_auth IS NULL) OR (call_secret_hash IS NULL AND call_signing_secret_id IS NOT NULL AND call_auth IS NOT NULL))) OR (trigger = 'time' AND call_key IS NULL AND call_secret_hash IS NULL AND call_signing_secret_id IS NULL AND call_auth IS NULL AND event_filter IS NULL)");
+                        t.HasCheckConstraint("ck_bot_schedules_call", "(trigger = 'call' AND call_key IS NOT NULL AND cron = '' AND next_run_at IS NULL AND email_key_hash IS NULL AND ((call_secret_hash IS NOT NULL AND call_signing_secret_id IS NULL AND call_auth IS NULL) OR (call_secret_hash IS NULL AND call_signing_secret_id IS NOT NULL AND call_auth IS NOT NULL))) OR (trigger = 'email' AND email_key_hash IS NOT NULL AND cron = '' AND next_run_at IS NULL AND call_key IS NULL AND call_secret_hash IS NULL AND call_signing_secret_id IS NULL AND call_auth IS NULL AND event_filter IS NULL) OR (trigger = 'time' AND call_key IS NULL AND call_secret_hash IS NULL AND call_signing_secret_id IS NULL AND call_auth IS NULL AND event_filter IS NULL AND email_key_hash IS NULL)");
 
                         t.HasCheckConstraint("ck_bot_schedules_call_signing_audience", "audience_user_id = '00000000-0000-0000-0000-000000000000'::uuid");
+
+                        t.HasCheckConstraint("ck_bot_schedules_email_sender_rule", "email_sender_rule IN ('listed_senders', 'anyone')");
 
                         t.HasCheckConstraint("ck_bot_schedules_last_outcome", "last_outcome IN ('started', 'waiting_for_reply', 'bot_paused', 'bot_removed', 'owner_left', 'send_failed', 'still_waiting', 'time_zone_unknown', 'no_future_time', 'calls_over_rate', 'owner_not_admin')");
 
                         t.HasCheckConstraint("ck_bot_schedules_thread_mode", "thread_mode IN ('new_thread', 'same_thread', 'only_when_needed', 'daily_review')");
 
-                        t.HasCheckConstraint("ck_bot_schedules_trigger", "trigger IN ('time', 'call')");
+                        t.HasCheckConstraint("ck_bot_schedules_trigger", "trigger IN ('time', 'call', 'email')");
                     });
             });
 
@@ -969,11 +995,11 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("SpaceId", "ScheduleId", "ReceivedAt", "Id")
                     .HasDatabaseName("ix_routine_deliveries_log")
-                    .HasFilter("outcome IN ('refused', 'capped', 'rate_limited')");
+                    .HasFilter("outcome IN ('refused', 'capped', 'rate_limited', 'dropped')");
 
                 b.ToTable("routine_deliveries", t =>
                     {
-                        t.HasCheckConstraint("ck_routine_deliveries_outcome", "outcome IN ('started', 'filtered', 'rate_limited', 'capped', 'refused')");
+                        t.HasCheckConstraint("ck_routine_deliveries_outcome", "outcome IN ('started', 'filtered', 'rate_limited', 'capped', 'refused', 'dropped')");
                     });
             });
 

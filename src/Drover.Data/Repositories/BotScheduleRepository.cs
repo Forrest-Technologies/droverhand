@@ -6,6 +6,9 @@ public sealed record DueSchedule(Guid SpaceId, Guid ScheduleId, Guid OwnerUserId
 /// <summary>A call routine found by its address, as <c>sys.find_call_routine</c> returns it: ids only.</summary>
 public sealed record CalledRoutine(Guid SpaceId, Guid ScheduleId, Guid OwnerUserId);
 
+/// <summary>An email routine found by the hash of its address, as <c>sys.find_email_routine</c> returns it: ids only.</summary>
+public sealed record EmailRoutine(Guid SpaceId, Guid ScheduleId, Guid OwnerUserId);
+
 /// <summary>A bot's schedules, and the claim the scheduler makes on the ones that have come due.</summary>
 public sealed class BotScheduleRepository(DroverDbContext db)
 {
@@ -127,14 +130,30 @@ public sealed class BotScheduleRepository(DroverDbContext db)
             .ToListAsync(cancellationToken))
         .SingleOrDefault();
 
+    /// <summary>
+    /// The enabled email routine whose address hashes to <paramref name="addressHash"/>, in whatever space it is, or
+    /// null. An email carries no space, so this crosses spaces through <c>sys.find_email_routine</c>, which takes the
+    /// hash and returns ids only. The plain address never reaches SQL or a log.
+    /// </summary>
+    public async Task<EmailRoutine?> FindEmailRoutine(string addressHash, CancellationToken cancellationToken) =>
+        (await db.Database
+            .SqlQuery<EmailRoutine>(
+                $"""
+                SELECT space_id, schedule_id, owner_user_id
+                FROM sys.find_email_routine({addressHash})
+                """)
+            .ToListAsync(cancellationToken))
+        .SingleOrDefault();
+
     public Task<BotSchedule?> FindEnabledCall(Guid id, CancellationToken cancellationToken) =>
         db.BotSchedules.AsNoTracking()
             .SingleOrDefaultAsync(schedule => schedule.Id == id && schedule.Trigger == ScheduleTrigger.Call && schedule.Enabled,
                 cancellationToken);
 
-    public Task<BotSchedule?> FindCallSchedule(Guid botId, Guid scheduleId, CancellationToken cancellationToken) =>
+    /// <summary>The routine whose deliveries a space's admins may read: one started by a call or an email.</summary>
+    public Task<BotSchedule?> FindDeliverySchedule(Guid botId, Guid scheduleId, CancellationToken cancellationToken) =>
         SchedulesOfLiveBots().SingleOrDefaultAsync(schedule => schedule.BotId == botId && schedule.Id == scheduleId
-            && schedule.Trigger == ScheduleTrigger.Call, cancellationToken);
+            && (schedule.Trigger == ScheduleTrigger.Call || schedule.Trigger == ScheduleTrigger.Email), cancellationToken);
 
     public async Task<List<RoutineDelivery>> ListDeliveries(
         Guid scheduleId, DateTimeOffset? before, Guid? beforeId, int count, DateTimeOffset notBefore,
@@ -185,7 +204,8 @@ public sealed class BotScheduleRepository(DroverDbContext db)
         var logs = db.RoutineDeliveries.Where(row => row.SpaceId == spaceId && row.ScheduleId == scheduleId
             && (row.Outcome == RoutineDeliveryOutcome.Refused
                 || row.Outcome == RoutineDeliveryOutcome.Capped
-                || row.Outcome == RoutineDeliveryOutcome.RateLimited));
+                || row.Outcome == RoutineDeliveryOutcome.RateLimited
+                || row.Outcome == RoutineDeliveryOutcome.Dropped));
         var count = await logs.CountAsync(cancellationToken);
         var overflow = count - (RoutineDelivery.MaxLogRows - 1);
         if (overflow <= 0)

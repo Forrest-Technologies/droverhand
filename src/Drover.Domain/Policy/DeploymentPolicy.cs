@@ -118,6 +118,14 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxCallDeliveriesPerRoutinePerDay = 100;
 
+    public const int SelfHostedMaxInboundMailBytes = 1_048_576;
+
+    public const int HostedMaxInboundMailBytes = 262_144;
+
+    public const int SelfHostedMaxInboundAttachments = 10;
+
+    public const int HostedMaxInboundAttachments = 5;
+
     public const int DefaultRoutineDeliveryLogDays = 7;
 
     public const int SelfHostedMaxSandboxSecretsPerSpace = 100;
@@ -481,6 +489,14 @@ public sealed record DeploymentPolicy
     public int MaxCallsPerRoutinePerHour { get; init; } = SelfHostedMaxCallsPerRoutinePerHour;
 
     public int MaxCallDeliveriesPerRoutinePerDay { get; init; } = SelfHostedMaxCallDeliveriesPerRoutinePerDay;
+
+    /// <summary>
+    /// The most bytes one email to a routine may hold, its bodies and attachments. A larger message is dropped, not cut.
+    /// </summary>
+    public int MaxInboundMailBytes { get; init; } = SelfHostedMaxInboundMailBytes;
+
+    /// <summary>The most attachments one email to a routine may carry. A message with more is dropped.</summary>
+    public int MaxInboundAttachments { get; init; } = SelfHostedMaxInboundAttachments;
 
     public int RoutineDeliveryLogDays { get; init; } = DefaultRoutineDeliveryLogDays;
 
@@ -992,6 +1008,16 @@ public sealed record DeploymentPolicy
             policy => policy.MaxCallDeliveriesPerRoutinePerDay,
             HostedMaxCallDeliveriesPerRoutinePerDay,
             Enforcement.Now("ScheduleFiring, before queuing a verified call")),
+        PolicyRule.Limit(
+            nameof(MaxInboundMailBytes),
+            policy => policy.MaxInboundMailBytes,
+            HostedMaxInboundMailBytes,
+            Enforcement.Now("ScheduleFiring, on every email to a routine, before anything is stored or sent")),
+        PolicyRule.Limit(
+            nameof(MaxInboundAttachments),
+            policy => policy.MaxInboundAttachments,
+            HostedMaxInboundAttachments,
+            Enforcement.Now("ScheduleFiring, on every email to a routine, before any attachment is stored")),
         PolicyRule.Limit(
             nameof(RoutineDeliveryLogDays),
             policy => policy.RoutineDeliveryLogDays,

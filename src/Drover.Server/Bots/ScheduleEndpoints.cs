@@ -80,6 +80,9 @@ public static class ScheduleEndpoints
         routines.MapPost("/{scheduleId:guid}/call-secret", ReplaceCallSecret)
             .WithName("ReplaceBotScheduleCallSecret")
             .WithSummary("Gives a call routine a new secret, which ends the old one at once. The answer holds the new secret; it is never given again.");
+        routines.MapPost("/{scheduleId:guid}/email-address", ReplaceEmailAddress)
+            .WithName("ReplaceBotScheduleEmailAddress")
+            .WithSummary("Gives an email routine a new address, which ends the old one at once. The answer holds the new address; it is never given again.");
         return bot;
     }
 
@@ -145,6 +148,8 @@ public static class ScheduleEndpoints
             MaxCallsPerDay = null,
             CallsADayCap = null,
             AcceptingCalls = false,
+            EmailSenders = null,
+            EmailSenderRule = "listed_senders",
         };
 
     private static async Task<Results<Ok<BotScheduleResponse>, NotFound, ProblemHttpResult>> ReplaceCallSecret(
@@ -164,14 +169,36 @@ public static class ScheduleEndpoints
         return change.Schedule is null ? TypedResults.NotFound() : TypedResults.Ok(change.ToResponse());
     }
 
-    private static async Task<Ok<RoutineOptionsResponse>> GetRoutineOptions(HttpContext context, PolicyService policies)
+    private static async Task<Results<Ok<BotScheduleResponse>, NotFound, ProblemHttpResult>> ReplaceEmailAddress(
+        Guid botId,
+        Guid scheduleId,
+        HttpContext context,
+        ScheduleService schedules)
+    {
+        var change = await schedules.ReplaceEmailAddress(botId, scheduleId, context.GetSpaceAccess().UserId, context.RequestAborted);
+
+        if (change.Problem is { } problem)
+        {
+            return TypedResults.Problem(title: problem, statusCode: StatusCodes.Status409Conflict);
+        }
+
+        NoStoreWhenSecret(context, change);
+        return change.Schedule is null ? TypedResults.NotFound() : TypedResults.Ok(change.ToResponse());
+    }
+
+    private static async Task<Ok<RoutineOptionsResponse>> GetRoutineOptions(
+        HttpContext context, PolicyService policies, IOptions<InboundMailOptions> mail)
     {
         var limits = await policies.GetCalls(context.GetSpaceAccess().SpaceId, context.RequestAborted);
+        var mailbox = await policies.GetMail(context.GetSpaceAccess().SpaceId, context.RequestAborted);
         return TypedResults.Ok(new RoutineOptionsResponse(
             policies.Deployment.AllowCallRoutines,
             limits.MaxBodyBytes == int.MaxValue ? null : limits.MaxBodyBytes,
             limits.MaxPerRoutinePerHour == int.MaxValue ? null : limits.MaxPerRoutinePerHour,
-            limits.MaxPerRoutinePerDay == int.MaxValue ? null : limits.MaxPerRoutinePerDay));
+            limits.MaxPerRoutinePerDay == int.MaxValue ? null : limits.MaxPerRoutinePerDay,
+            mail.Value.IsConfigured ? mail.Value.Domain : null,
+            mailbox.MaxMessageBytes == int.MaxValue ? null : mailbox.MaxMessageBytes,
+            mailbox.MaxAttachments == int.MaxValue ? null : mailbox.MaxAttachments));
     }
 
     private static async Task<Results<NoContent, NotFound, ProblemHttpResult>> SetSpaceCallLimit(
@@ -241,10 +268,10 @@ public static class ScheduleEndpoints
 
     #region Answers That Hold A Secret
 
-    /// <summary>An answer that holds a call routine's secret is not kept by anything between here and the person.</summary>
+    /// <summary>An answer that holds a call routine's secret or an email routine's address is not kept by anything between here and the person.</summary>
     internal static void NoStoreWhenSecret(HttpContext context, ScheduleChange change)
     {
-        if (change.CallSecret is not null)
+        if (change.CallSecret is not null || change.EmailAddress is not null)
         {
             context.Response.Headers.CacheControl = "no-store";
         }

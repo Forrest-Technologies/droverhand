@@ -112,7 +112,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
             || shown.Concat(steers).Any(message =>
                 message is { Mark: MessageMark.Initiative, Tainted: true }
                 || message.Parts.Any(part =>
-                    part is ThreadReferencePart or HandoffPart or CallBodyPart
+                    part is ThreadReferencePart or HandoffPart or CallBodyPart or EmailBodyPart
                     || part is ToolCallPart call && call.CallId.StartsWith(
                         BotMentionCall.IdPrefix, StringComparison.Ordinal))))
         {

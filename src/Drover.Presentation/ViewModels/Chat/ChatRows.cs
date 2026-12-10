@@ -265,6 +265,9 @@ public static class ChatRows
     /// <summary>The name of what another system sent with a routine's call, shown closed under the routine's message.</summary>
     public const string ReceivedWithCall = "Received with the call";
 
+    /// <summary>The name of what an email sent with a routine's message, shown closed under the message.</summary>
+    public const string ReceivedFromMail = "Received with the email";
+
     public const string CopyReceived = "Copy what was received";
 
     public const string NothingReceived = "The call had no body.";

@@ -32,6 +32,7 @@ public static class EngineServiceExtensions
         services.AddScoped<StatusService>();
         services.AddSingleton<ModelProviderCatalog>();
         services.AddOptions<DeploymentPolicyOptions>();
+        services.AddOptions<InboundMailOptions>();
         services.AddOptions<MemoryOptions>();
         services.TryAddSingleton<IValidateOptions<MemoryOptions>, MemoryOptionsValidator>();
         services.TryAddSingleton<RunScopes>();
@@ -104,6 +105,8 @@ public static class EngineServiceExtensions
         services.AddScoped<ScheduleFiring>();
         services.AddSingleton<ScheduleRunner>();
         services.AddSingleton<RoutineCalls>();
+        services.AddSingleton<RoutineMail>();
+        services.AddSingleton<InboundMailRun>();
         services.AddScoped<RuleService>();
         services.AddSingleton<RuleSuggestions>();
         services.AddScoped<SandboxSecretService>();

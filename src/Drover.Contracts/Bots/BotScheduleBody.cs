@@ -5,8 +5,10 @@ namespace Drover.Contracts.Bots;
 /// thread mode is "same_thread" (the owner's main conversation or the private side chat where the bot set it up),
 /// "only_when_needed" (a quiet check), or "daily_review" (a private review of recent chat).
 /// Legacy "new_thread" schedules use the same destination as "same_thread".
-/// <see cref="Trigger"/> is "time" (the default) or "call": a call routine has no time, so its cron and time zone are
-/// not read, and it starts when another system calls its address with its secret.
+/// <see cref="Trigger"/> is "time" (the default), "call", or "email": a call routine and an email routine have no time,
+/// so their cron and time zone are not read, and they start when another system calls their address or an email reaches
+/// it. An email routine needs <see cref="EmailSenderRule"/>: "listed_senders" with <see cref="EmailSenders"/>, or
+/// "anyone".
 /// </summary>
 public sealed record BotScheduleBody(
     string? Cron,
@@ -18,7 +20,9 @@ public sealed record BotScheduleBody(
     RoutineCallAuthRequest? CallAuth = null,
     RoutineEventFilter? EventFilter = null,
     int? MaxCallsPerDay = null,
-    bool ClearMaxCallsPerDay = false)
+    bool ClearMaxCallsPerDay = false,
+    string? EmailSenderRule = null,
+    IReadOnlyList<string>? EmailSenders = null)
 {
     #region Public Methods
 
@@ -40,10 +44,11 @@ public sealed record BotScheduleBody(
 /// it failed, in words) are given only to a caller who can see that conversation. A run whose conversation is still hidden has no <see cref="LastThreadId"/>.
 /// A last outcome of "calls_over_rate" says a call routine was called more often in an hour than the server allows, and
 /// "owner_not_admin" that a call was refused because the routine's owner is no longer an owner or admin of the space.
-/// <see cref="Trigger"/> is "time" or "call". A call routine's <see cref="CallPath"/> is its address on this server,
-/// <c>/api/calls/{key}</c>, and <see cref="CallsToday"/> and <see cref="CallsRefusedToday"/> count the calls of the day
-/// <see cref="CallsDay"/>, in UTC. <see cref="CallSecret"/> is set only in the answer that made the secret: when a
-/// routine became a call routine or had its secret replaced. It is never given again.
+/// <see cref="Trigger"/> is "time", "call", or "email". A call routine's <see cref="CallPath"/> is its address on this
+/// server, <c>/api/calls/{key}</c>, and <see cref="CallsToday"/> and <see cref="CallsRefusedToday"/> count the calls of
+/// the day <see cref="CallsDay"/>, in UTC; an email routine shares those counts for its emails. <see cref="CallSecret"/>
+/// is set only in the answer that made the secret: when a routine became a call routine or had its secret replaced. It is
+/// never given again. <see cref="EmailAddress"/> is the same for an email routine's address.
 /// </summary>
 public sealed record BotScheduleResponse(
     Guid Id,
@@ -79,6 +84,18 @@ public sealed record BotScheduleResponse(
     public int CallsRepeatedToday { get; init; }
     public RoutineCallRefusal? LastRefusal { get; init; }
 
+    /// <summary>"listed_senders" or "anyone". A routine that is not started by an email leaves it at the first.</summary>
+    public string EmailSenderRule { get; init; } = "listed_senders";
+
+    /// <summary>The addresses and domains allowed to start an email routine, or null when it lists none. Never a credential.</summary>
+    public IReadOnlyList<string>? EmailSenders { get; init; }
+
+    /// <summary>
+    /// An email routine's address, set only in the answer that made it or replaced it. The address is the secret, so it
+    /// is never given again.
+    /// </summary>
+    public string? EmailAddress { get; init; }
+
     #endregion
 
     #region Public Methods
@@ -100,10 +117,13 @@ public sealed record ScheduleRunOnceResponse(Guid ThreadId, Guid? RunId);
 
 /// <summary>
 /// What the routine editor may offer on this server: whether a routine may be started by a call, and the limits on one
-/// (the largest body in bytes, and the most calls that start one routine in an hour), each null when there is none.
+/// (the largest body in bytes, and the most calls that start one routine in an hour), each null when there is none. An
+/// email routine is offered only when <see cref="EmailDomain"/> names the mailbox's domain; it carries the largest
+/// message in bytes and the most attachments, each null when there is no limit.
 /// </summary>
 public sealed record RoutineOptionsResponse(
-    bool AllowCalls, int? MaxCallBodyBytes, int? MaxCallsPerHour, int? CallsADayCap = null);
+    bool AllowCalls, int? MaxCallBodyBytes, int? MaxCallsPerHour, int? CallsADayCap = null, string? EmailDomain = null,
+    int? MaxMailBytes = null, int? MaxMailAttachments = null);
 
 public sealed record ScheduleAcceptingCallsBody([property: JsonRequired] bool AcceptingCalls);
 

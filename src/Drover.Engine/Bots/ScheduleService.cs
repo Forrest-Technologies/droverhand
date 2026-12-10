@@ -1,8 +1,8 @@
 namespace Drover.Engine.Bots;
 
 /// <summary>
-/// What a person sets on a schedule. A null thread mode or trigger is a word the request spelled wrongly. A call routine
-/// takes no time: its cron and time zone are not read.
+/// What a person sets on a schedule. A null thread mode or trigger is a word the request spelled wrongly. A call
+/// routine and an email routine take no time: their cron and time zone are not read.
 /// </summary>
 public sealed record ScheduleEdit(
     string Cron,
@@ -15,7 +15,9 @@ public sealed record ScheduleEdit(
     RoutineCallAuthRequest? CallAuth = null,
     RoutineEventFilter? EventFilter = null,
     int? MaxCallsPerDay = null,
-    bool ClearMaxCallsPerDay = false);
+    bool ClearMaxCallsPerDay = false,
+    EmailSenderRule? EmailSenderRule = null,
+    IReadOnlyList<string>? EmailSenders = null);
 
 /// <summary>
 /// The result of a change to a schedule, with how its last run stands for the person who made the change. With
@@ -29,6 +31,12 @@ public sealed record ScheduleChange(BotSchedule? Schedule, string? Problem, RunG
     /// </summary>
     public string? CallSecret { get; init; }
 
+    /// <summary>
+    /// An email routine's new address, set only by the change that made it or replaced it. The address is the secret,
+    /// so it is given here and never read again.
+    /// </summary>
+    public string? EmailAddress { get; init; }
+
     public int? CallsADayCap { get; init; }
 
     public static ScheduleChange NotFound { get; } = new(null, null);
@@ -36,6 +44,9 @@ public sealed record ScheduleChange(BotSchedule? Schedule, string? Problem, RunG
 
 /// <summary>A time checked before it is saved: the server's sentence when it would refuse it, or the next times it runs.</summary>
 public sealed record ScheduleCheck(string? Problem, IReadOnlyList<DateTimeOffset> Next);
+
+/// <summary>What a change to a routine produced once: a call routine's secret, or an email routine's address.</summary>
+public sealed record WhenSet(string? Secret = null, string? EmailAddress = null);
 
 /// <summary>
 /// A schedule and, when the last time it was due started a run whose conversation the caller can see, how that run
@@ -62,6 +73,7 @@ public sealed class ScheduleService(
     PolicyService policies,
     TimeProvider time,
     IOptions<DeploymentPolicyOptions> deployment,
+    IOptions<InboundMailOptions> mail,
     ILogger<ScheduleService> logger)
 {
     #region Private Fields
@@ -82,6 +94,8 @@ public sealed class ScheduleService(
 
     private const string NotACallRoutine = "Only a routine started by a call has a secret.";
 
+    private const string NotAnEmailRoutine = "Only a routine started by an email has an address.";
+
     private const string NotTheOwners =
         "Only the person who made this schedule can change what it sends or when, or turn it back on, because it runs as them. You can turn it off or remove it.";
 
@@ -94,6 +108,10 @@ public sealed class ScheduleService(
 
     /// <summary>Said when a call routine is asked for and the deployment's <c>AllowCallRoutines</c> is off.</summary>
     public const string CallRoutinesOff = "Routines started by a call are turned off on this server.";
+
+    /// <summary>Said when an email routine is asked for and this server has no mailbox to give it an address from.</summary>
+    public const string MailNotSetUp =
+        "Email is not set up on this server. Set the mailbox a routine's address is made under first.";
 
     #endregion
 
@@ -208,14 +226,18 @@ public sealed class ScheduleService(
             SourceThreadId = await FindSourceThread(botId, edit.SourceThreadId, actor, cancellationToken),
             Enabled = edit.Enabled,
         };
-        var secret = await SetWhen(schedule, edit, cancellationToken);
+        var when = await SetWhen(schedule, edit, cancellationToken);
         schedule.NextRunAt = NextRun(schedule);
         schedules.Add(schedule);
         RecordFilterChange(schedule, actor, before: null);
         audit.Record(actor, "bot.schedule_added", AuditTargets.Bot, botId, null, Snapshot(schedule), About(schedule));
 
         logger.LogInformation("Schedule {ScheduleId} added to bot {BotId}", schedule.Id, botId);
-        return await WithLastRun(schedule, cancellationToken) with { CallSecret = edit.CallAuth?.Secret is null ? secret : null };
+        return await WithLastRun(schedule, cancellationToken) with
+        {
+            CallSecret = edit.CallAuth?.Secret is null ? when.Secret : null,
+            EmailAddress = when.EmailAddress,
+        };
     }
 
     public Task<ScheduleChange> Update(Guid botId, Guid scheduleId, ScheduleEdit edit, Guid actorUserId, CancellationToken cancellationToken) =>
@@ -229,8 +251,11 @@ public sealed class ScheduleService(
             return ScheduleChange.NotFound;
         }
 
-        // A bot never reaches a call routine: its address and secret are for people who may edit the bot.
-        if (actor.BotId is not null && (schedule.Trigger is ScheduleTrigger.Call || edit.Trigger is ScheduleTrigger.Call))
+        // A bot never reaches a call or email routine: its address, its secret, and its sender rule are for people who
+        // may edit the bot. A bot cannot turn one into a timed routine with its own prompt either.
+        if (actor.BotId is not null
+            && (schedule.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email
+                || edit.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email))
         {
             return ScheduleChange.NotFound;
         }
@@ -260,9 +285,9 @@ public sealed class ScheduleService(
         var before = Snapshot(schedule);
         var beforeFilter = schedule.EventFilterJson;
         var hadAddress = schedule.CallKey is not null;
-        var secret = await SetWhen(schedule, edit, cancellationToken);
+        var when = await SetWhen(schedule, edit, cancellationToken);
         RecordFilterChange(schedule, actor, beforeFilter);
-        if (hadAddress && secret is not null)
+        if (hadAddress && when.Secret is not null)
         {
             RecordSecretReplacement(schedule, actor);
         }
@@ -278,7 +303,11 @@ public sealed class ScheduleService(
             logger.LogInformation("Schedule {ScheduleId} of bot {BotId} changed", schedule.Id, botId);
         }
 
-        return await WithLastRun(schedule, cancellationToken) with { CallSecret = edit.CallAuth?.Secret is null ? secret : null };
+        return await WithLastRun(schedule, cancellationToken) with
+        {
+            CallSecret = edit.CallAuth?.Secret is null ? when.Secret : null,
+            EmailAddress = when.EmailAddress,
+        };
     }
 
     /// <summary>
@@ -345,6 +374,40 @@ public sealed class ScheduleService(
         return await WithLastRun(schedule, cancellationToken) with { CallSecret = secret };
     }
 
+    /// <summary>
+    /// Gives an email routine a new address, which ends the old one at once, and returns it once. Any owner or admin of
+    /// the space may, not only the person who made the routine: replacing an address that may have leaked is a way to
+    /// stop deliveries, not to change what the routine does. Not found when there is no such bot or routine.
+    /// </summary>
+    public async Task<ScheduleChange> ReplaceEmailAddress(
+        Guid botId, Guid scheduleId, Guid actorUserId, CancellationToken cancellationToken)
+    {
+        if (await FindBot(botId, cancellationToken) is null
+            || await schedules.GetScheduleForUpdate(botId, scheduleId, cancellationToken) is not { } schedule)
+        {
+            return ScheduleChange.NotFound;
+        }
+
+        if (schedule.Trigger is not ScheduleTrigger.Email)
+        {
+            return new ScheduleChange(null, NotAnEmailRoutine);
+        }
+
+        if (!mail.Value.IsConfigured)
+        {
+            return new ScheduleChange(null, MailNotSetUp);
+        }
+
+        var localPart = MailAddress.NewLocalPart();
+        schedule.EmailKeyHash = MailAddress.HashBytes(localPart);
+        audit.Record(AuditActor.Person(actorUserId), "routine.address_replaced", AuditTargets.Bot, botId, null, null, About(schedule));
+        logger.LogInformation("The address of email routine {ScheduleId} of bot {BotId} was replaced", schedule.Id, botId);
+        return await WithLastRun(schedule, cancellationToken) with
+        {
+            EmailAddress = MailAddress.Full(localPart, mail.Value.Domain!.Trim()),
+        };
+    }
+
     public async Task<bool> SetSpaceCallLimit(
         Guid spaceId, int? limit, Guid userId, CancellationToken cancellationToken)
     {
@@ -369,7 +432,8 @@ public sealed class ScheduleService(
         Guid botId, Guid scheduleId, bool acceptingCalls, Guid userId, CancellationToken cancellationToken)
     {
         if (await FindBot(botId, cancellationToken) is null
-            || await schedules.GetScheduleForUpdate(botId, scheduleId, cancellationToken) is not { Trigger: ScheduleTrigger.Call } schedule)
+            || await schedules.GetScheduleForUpdate(botId, scheduleId, cancellationToken) is not
+            { Trigger: ScheduleTrigger.Call or ScheduleTrigger.Email } schedule)
         {
             return ScheduleChange.NotFound;
         }
@@ -389,7 +453,7 @@ public sealed class ScheduleService(
     public async Task<RoutineDeliveryPage?> ListDeliveries(
         Guid botId, Guid scheduleId, RoutineDeliveryCursor? before, CancellationToken cancellationToken)
     {
-        if (await schedules.FindCallSchedule(botId, scheduleId, cancellationToken) is not { } schedule)
+        if (await schedules.FindDeliverySchedule(botId, scheduleId, cancellationToken) is not { } schedule)
         {
             return null;
         }
@@ -425,7 +489,8 @@ public sealed class ScheduleService(
             return false;
         }
 
-        if (actor.BotId is not null && schedule.OwnerUserId != actor.UserId)
+        if (actor.BotId is not null
+            && (schedule.OwnerUserId != actor.UserId || schedule.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email))
         {
             return false;
         }
@@ -461,10 +526,11 @@ public sealed class ScheduleService(
     /// </summary>
     private ScheduleChange TurnOffForOwner(BotSchedule schedule, ScheduleEdit edit, Guid actorUserId)
     {
-        var call = schedule.Trigger is ScheduleTrigger.Call;
-        var rewrites = ChangesCallSettings(schedule, edit) || edit.Trigger != schedule.Trigger
-            || (!call && edit.Cron.Trim() != schedule.Cron)
-            || (!call && edit.TimeZone.Trim() != schedule.TimeZone)
+        var noTime = schedule.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email;
+        var rewrites = ChangesCallSettings(schedule, edit) || ChangesEmailSettings(schedule, edit)
+            || edit.Trigger != schedule.Trigger
+            || (!noTime && edit.Cron.Trim() != schedule.Cron)
+            || (!noTime && edit.TimeZone.Trim() != schedule.TimeZone)
             || edit.Prompt != schedule.Prompt
             || edit.ThreadMode != schedule.ThreadMode;
 
@@ -485,6 +551,12 @@ public sealed class ScheduleService(
 
         return new ScheduleChange(schedule, null);
     }
+
+    private static bool ChangesEmailSettings(BotSchedule schedule, ScheduleEdit edit) =>
+        schedule.Trigger is ScheduleTrigger.Email
+        && (edit.EmailSenderRule is { } rule && rule != schedule.EmailSenderRule
+            || edit.EmailSenders is { } senders && !senders.Select(sender => sender.Trim().ToLowerInvariant())
+                .SequenceEqual(schedule.EmailSenders));
 
     private static bool ChangesCallSettings(BotSchedule schedule, ScheduleEdit edit)
     {
@@ -509,8 +581,8 @@ public sealed class ScheduleService(
     {
         var runIds = page.Select(schedule => schedule.LastRunId).OfType<Guid>().ToArray();
         var glances = await runs.ListVisibleGlances(runIds, cancellationToken);
-        var spaceLimits = page.FirstOrDefault(schedule => schedule.Trigger == ScheduleTrigger.Call) is { } call
-            ? await policies.GetCalls(call.SpaceId, cancellationToken)
+        var spaceLimits = page.FirstOrDefault(schedule => schedule.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email) is { } called
+            ? await policies.GetCalls(called.SpaceId, cancellationToken)
             : null;
         return [.. page.Select(schedule => new ScheduleView(schedule, Glance(schedule, glances), DailyCap(schedule, spaceLimits)))];
     }
@@ -525,9 +597,10 @@ public sealed class ScheduleService(
     }
 
     private static int? DailyCap(BotSchedule schedule, CallLimits? spaceLimits) =>
-        schedule.Trigger == ScheduleTrigger.Call && spaceLimits?.DailyCap(schedule.MaxCallsPerDay) is < int.MaxValue and var cap
-            ? cap
-            : null;
+        schedule.Trigger is ScheduleTrigger.Call or ScheduleTrigger.Email
+            && spaceLimits?.DailyCap(schedule.MaxCallsPerDay) is < int.MaxValue and var cap
+                ? cap
+                : null;
 
     // Never the address or the secret's hash: the audit log is read by people who need neither.
     private static JsonObject Snapshot(BotSchedule schedule) =>
@@ -541,9 +614,10 @@ public sealed class ScheduleService(
             schedule.Enabled,
             schedule.AcceptingCalls,
             schedule.MaxCallsPerDay,
+            schedule.EmailSenderRule,
         });
 
-    private async Task<string?> SetWhen(BotSchedule schedule, ScheduleEdit edit, CancellationToken cancellationToken)
+    private async Task<WhenSet> SetWhen(BotSchedule schedule, ScheduleEdit edit, CancellationToken cancellationToken)
     {
         if (edit.Trigger is ScheduleTrigger.Call)
         {
@@ -552,7 +626,10 @@ public sealed class ScheduleService(
             var needsSecret = schedule.CallKey is null || (current is null) != (auth is null)
                 || current?.KeyEncoding != auth?.KeyEncoding || edit.CallAuth?.Secret is not null;
 
+            var wasNotCall = schedule.Trigger is not ScheduleTrigger.Call;
+            ClearEmail(schedule);
             schedule.Trigger = ScheduleTrigger.Call;
+            schedule.AcceptingCalls = wasNotCall ? true : schedule.AcceptingCalls;
             schedule.Cron = string.Empty;
             schedule.TimeZone = string.Empty;
             schedule.CallKey ??= Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(CallKeyBytes));
@@ -563,10 +640,16 @@ public sealed class ScheduleService(
                 schedule.EventFilterJson = WriteFilter(filter);
             }
 
-            return needsSecret ? await SetCallSecret(schedule, auth, edit.CallAuth?.Secret, cancellationToken) : null;
+            return new(needsSecret ? await SetCallSecret(schedule, auth, edit.CallAuth?.Secret, cancellationToken) : null);
+        }
+
+        if (edit.Trigger is ScheduleTrigger.Email)
+        {
+            return await SetEmail(schedule, edit, cancellationToken);
         }
 
         await DeleteSigningSecret(schedule, cancellationToken);
+        ClearEmail(schedule);
         schedule.Trigger = ScheduleTrigger.Time;
         schedule.AcceptingCalls = true;
         schedule.MaxCallsPerDay = null;
@@ -585,7 +668,51 @@ public sealed class ScheduleService(
         schedule.CallsRepeatedToday = 0;
         schedule.CallHourStartedAt = null;
         schedule.CallsThisHour = 0;
-        return null;
+        return new();
+    }
+
+    /// <summary>
+    /// Makes the routine an email routine, keeping its address unless it had none, and returns the address once when it
+    /// was made. An address that was replaced by hand is never restored: a save keeps the one the routine has.
+    /// </summary>
+    private async Task<WhenSet> SetEmail(BotSchedule schedule, ScheduleEdit edit, CancellationToken cancellationToken)
+    {
+        var hadAddress = schedule.Trigger is ScheduleTrigger.Email && schedule.EmailKeyHash is not null;
+        await DeleteSigningSecret(schedule, cancellationToken);
+
+        schedule.CallKey = null;
+        schedule.CallSecretHash = null;
+        schedule.CallAuthJson = null;
+        schedule.EventFilterJson = null;
+        schedule.LastCallRefusalJson = null;
+        schedule.Trigger = ScheduleTrigger.Email;
+        schedule.Cron = string.Empty;
+        schedule.TimeZone = string.Empty;
+        schedule.AcceptingCalls = hadAddress ? schedule.AcceptingCalls : true;
+        schedule.EmailSenderRule = edit.EmailSenderRule
+            ?? (hadAddress ? schedule.EmailSenderRule : EmailSenderRule.ListedSenders);
+        schedule.EmailSenders = NormalizeSenders(edit.EmailSenders ?? (hadAddress ? schedule.EmailSenders : []));
+        schedule.MaxCallsPerDay = edit.ClearMaxCallsPerDay ? null : edit.MaxCallsPerDay ?? schedule.MaxCallsPerDay;
+
+        if (hadAddress)
+        {
+            return new();
+        }
+
+        var localPart = MailAddress.NewLocalPart();
+        schedule.EmailKeyHash = MailAddress.HashBytes(localPart);
+        return new(EmailAddress: MailAddress.Full(localPart, mail.Value.Domain!.Trim()));
+    }
+
+    private static string[] NormalizeSenders(IReadOnlyList<string> senders) =>
+        [.. senders.Select(sender => sender.Trim().ToLowerInvariant()).Where(sender => sender.Length > 0).Distinct()];
+
+    /// <summary>Leaves an email routine's address, sender rule, and list behind when a routine is no longer one.</summary>
+    private static void ClearEmail(BotSchedule schedule)
+    {
+        schedule.EmailKeyHash = null;
+        schedule.EmailSenderRule = EmailSenderRule.ListedSenders;
+        schedule.EmailSenders = [];
     }
 
     private async Task<string> SetCallSecret(
@@ -645,7 +772,7 @@ public sealed class ScheduleService(
         switch (edit.Trigger)
         {
             case null:
-                return "Choose time or call for what starts the routine.";
+                return "Choose time, call, or email for what starts the routine.";
             case ScheduleTrigger.Call when actor.BotId is not null:
                 return "A bot cannot make a routine started by a call. Ask an owner or admin of the space.";
             case ScheduleTrigger.Call when !deployment.Value.Rules.AllowCallRoutines:
@@ -664,14 +791,52 @@ public sealed class ScheduleService(
 
                 var filter = edit.EventFilter ?? CallSettings.Read<RoutineEventFilter>(schedule?.EventFilterJson);
                 return FindPromptProblem(edit) ?? CallSettings.Validate(auth, edit.CallAuth?.Secret, filter);
+            case ScheduleTrigger.Email when actor.BotId is not null:
+                return "A bot cannot make a routine started by an email. Ask an owner or admin of the space.";
+            case ScheduleTrigger.Email when !mail.Value.IsConfigured:
+                return MailNotSetUp;
+            case ScheduleTrigger.Email:
+                return FindEmailProblem(edit, schedule) ?? FindPromptProblem(edit);
             default:
-                if (edit.CallAuth is not null || edit.EventFilter is not null || edit.MaxCallsPerDay is not null || edit.ClearMaxCallsPerDay)
+                if (edit.CallAuth is not null || edit.EventFilter is not null || edit.MaxCallsPerDay is not null || edit.ClearMaxCallsPerDay
+                    || edit.EmailSenderRule is not null || edit.EmailSenders is not null)
                 {
-                    return "Only a routine started by a call can verify, filter, or limit deliveries.";
+                    return "Only a routine started by a call or an email can take its own delivery settings.";
                 }
 
                 return FindWritingProblem(edit, time.GetUtcNow()) ?? await FindIntervalProblem(botId, scheduleId, edit, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Says so when an email routine's own settings cannot be saved: a cap that is not a positive number, a call-only
+    /// setting, no sender rule, or a sender list that is missing or unreadable.
+    /// </summary>
+    private static string? FindEmailProblem(ScheduleEdit edit, BotSchedule? schedule)
+    {
+        if (edit.CallAuth is not null || edit.EventFilter is not null)
+        {
+            return "Only a routine started by a call can verify or filter its deliveries.";
+        }
+
+        if (edit.MaxCallsPerDay is <= 0 || (edit.MaxCallsPerDay is not null && edit.ClearMaxCallsPerDay))
+        {
+            return "Set a positive number of messages a day or use the space's limit.";
+        }
+
+        if ((edit.EmailSenderRule ?? schedule?.EmailSenderRule) is not { } rule)
+        {
+            return "Choose who may start the routine: the senders it lists, or anyone with its address.";
+        }
+
+        var senders = edit.EmailSenders ?? schedule?.EmailSenders ?? [];
+
+        if (rule is EmailSenderRule.ListedSenders && senders.Count == 0)
+        {
+            return "List at least one sender or domain, or let anyone with the address start the routine.";
+        }
+
+        return rule is EmailSenderRule.ListedSenders ? MailAddress.ValidateSenders(senders) : null;
     }
 
     private static string? FindTimeProblem(ScheduleEdit edit, DateTimeOffset now)

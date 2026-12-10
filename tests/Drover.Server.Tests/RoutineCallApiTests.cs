@@ -1074,7 +1074,9 @@ public sealed class RoutineCallApiTests(PostgresServer postgres) : ServerTestBas
         var options = await GetFor<RoutineOptionsResponse>(owner, $"{Schedules(spaceId, botId)}/options");
 
         options.Should().Be(new RoutineOptionsResponse(true, MaxBodyBytes, MaxCallsPerHour,
-            DeploymentPolicy.SelfHostedMaxCallDeliveriesPerRoutinePerDay));
+            DeploymentPolicy.SelfHostedMaxCallDeliveriesPerRoutinePerDay,
+            MaxMailBytes: DeploymentPolicy.SelfHostedMaxInboundMailBytes,
+            MaxMailAttachments: DeploymentPolicy.SelfHostedMaxInboundAttachments));
     }
 
     [Fact]

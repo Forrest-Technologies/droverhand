@@ -137,6 +137,7 @@ public static class MessageParts
         ThreadReferencePart reference => new TextContent(
             ThreadReference.DescribeForModel(reference, readableThreads?.Contains(reference.ThreadId) ?? false)),
         CallBodyPart body => new TextContent(body.DescribeForModel()),
+        EmailBodyPart email => new TextContent(email.DescribeForModel()),
         _ => null,
     };
 

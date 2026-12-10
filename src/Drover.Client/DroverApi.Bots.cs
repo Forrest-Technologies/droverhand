@@ -86,6 +86,10 @@ public sealed partial class DroverApi
     public Task<BotScheduleResponse> ReplaceRoutineCallSecret(Guid spaceId, Guid botId, Guid scheduleId, CancellationToken cancellationToken = default) =>
         Post<BotScheduleResponse>($"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}/call-secret", null, cancellationToken);
 
+    /// <summary>Makes a new address for a routine started by an email; the old one stops working at once. The answer holds the new address, once.</summary>
+    public Task<BotScheduleResponse> ReplaceRoutineEmailAddress(Guid spaceId, Guid botId, Guid scheduleId, CancellationToken cancellationToken = default) =>
+        Post<BotScheduleResponse>($"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}/email-address", null, cancellationToken);
+
     public Task<BotScheduleResponse> SetScheduleAcceptingCalls(
         Guid spaceId, Guid botId, Guid scheduleId, bool acceptingCalls, CancellationToken cancellationToken = default) =>
         Send<BotScheduleResponse>(HttpMethod.Put, $"{Space(spaceId)}/bots/{botId}/schedules/{scheduleId}/accepting-calls",

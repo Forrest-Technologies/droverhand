@@ -43,6 +43,7 @@ public sealed class ThreadLine(
         }
 
         var fromCall = trigger.Parts.Any(part => part is CallBodyPart);
+        var fromOutside = trigger.Parts.Any(part => part is CallBodyPart or EmailBodyPart);
         var run = new Run
         {
             ThreadId = thread.Id,
@@ -50,7 +51,7 @@ public sealed class ThreadLine(
             PrincipalUserId = principalUserId,
             Trigger = TriggerOf(thread, trigger),
             TriggerMessageId = trigger.Id,
-            Tainted = fromCall,
+            Tainted = fromOutside,
             RequiresCallApproval = fromCall,
         };
         run.RootRunId = run.Id;
@@ -96,6 +97,10 @@ public sealed class ThreadLine(
         {
             run.Tainted = true;
             run.RequiresCallApproval = true;
+        }
+        else if (taken.Any(message => message.Parts.Any(part => part is EmailBodyPart)))
+        {
+            run.Tainted = true;
         }
 
         await messages.AppendMessages(thread, taken, cancellationToken);

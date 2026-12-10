@@ -447,7 +447,10 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
         var saved = await client.Client.Post(client.Schedules, new BotScheduleBody(null, null, "Read what came in.", "same_thread", true, "call"));
         var unknown = await NewOutsideClient().PostAsync($"/api/calls/{new string('k', 32)}", new StringContent("{}"), Token);
 
-        (await options.Content.ReadFromJsonAsync<RoutineOptionsResponse>(Token)).Should().Be(new RoutineOptionsResponse(allowed, maxBody, maxCalls, dailyCap));
+        (await options.Content.ReadFromJsonAsync<RoutineOptionsResponse>(Token)).Should().Be(new RoutineOptionsResponse(
+            allowed, maxBody, maxCalls, dailyCap,
+            MaxMailBytes: int.Parse(Setting(nameof(DeploymentPolicy.MaxInboundMailBytes)), CultureInfo.InvariantCulture),
+            MaxMailAttachments: int.Parse(Setting(nameof(DeploymentPolicy.MaxInboundAttachments)), CultureInfo.InvariantCulture)));
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         if (allowed)
