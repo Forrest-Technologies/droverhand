@@ -10,6 +10,7 @@ public sealed class LocalApprovals(
     ConnectorRepository connectors,
     ToolCallRepository toolCalls,
     ThreadRepository threads,
+    RunEventRepository events,
     AuditLog audit)
 {
     #region Constants
@@ -64,6 +65,13 @@ public sealed class LocalApprovals(
                 && string.Equals(ComputerName(call.Arguments), computer.Name, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
+        // Allowing narrows nothing a rule asked about: a sibling a rule held keeps its own card.
+        if (approved)
+        {
+            var ruled = await RuledCalls(siblings, cancellationToken);
+            siblings = [.. siblings.Where(sibling => !ruled.Contains(sibling.Id))];
+        }
+
         foreach (var sibling in siblings)
         {
             sibling.DecidedByUserId = userId;
@@ -85,6 +93,24 @@ public sealed class LocalApprovals(
     #endregion
 
     #region Private Methods
+
+    private async Task<HashSet<Guid>> RuledCalls(IReadOnlyList<ToolCall> calls, CancellationToken cancellationToken)
+    {
+        HashSet<Guid> ruled = [];
+
+        foreach (var runId in calls.Select(call => call.RunId).Distinct())
+        {
+            foreach (var fired in await events.ListEventsOfRun(runId, [RunEventTypes.RuleFired], cancellationToken))
+            {
+                if (fired.Data.Deserialize<RuleFired>(JsonSerializerOptions.Web) is { ToolCallId: { } id })
+                {
+                    ruled.Add(id);
+                }
+            }
+        }
+
+        return ruled;
+    }
 
     private async Task Approve(Connector computer, Run root, Guid userId, DateTimeOffset now, CancellationToken cancellationToken)
     {

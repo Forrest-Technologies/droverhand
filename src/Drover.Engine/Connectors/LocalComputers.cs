@@ -261,7 +261,25 @@ public sealed class LocalComputers(
         }
 
         var reach = await Reach(call, cancellationToken);
-        return reach.Pick(ComputerName(call.Arguments)).Connector;
+        var computer = reach.Pick(ComputerName(call.Arguments)).Connector;
+
+        // The computer picked now must be one its person allowed in this conversation: another computer may have
+        // connected since the call was held, and a card whose computer could not be read approved none.
+        if (reach.Kind is not LocalRootKind.Routine)
+        {
+            var approval = await call.Tenant.Transact(
+                services => services.GetRequiredService<ConnectorRepository>()
+                    .FindApproval(computer.Id, reach.RootThreadId, reach.RootBotId, cancellationToken),
+                cancellationToken);
+
+            if (approval is null || (reach.Shared && !approval.ApprovedShared))
+            {
+                throw new BuiltinToolException(
+                    $"{computer.Name} was not allowed in this conversation. Name the computer its person allowed, or ask again.");
+            }
+        }
+
+        return computer;
     }
 
     /// <summary>
