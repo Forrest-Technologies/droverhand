@@ -40,7 +40,8 @@ public sealed class SolutionLayoutTests
         ["Drover.Connector.Cli"] = ["Drover.Connector"],
         ["Drover.Client"] = ["Drover.Contracts"],
         ["Drover.Presentation"] = ["Drover.Client", "Drover.Contracts"],
-        ["Drover.Native"] = ["Drover.Presentation", "Drover.Client", "Drover.Contracts"],
+        // The desktop head alone runs the connector (doc 23, layer 4); its item group says so.
+        ["Drover.Native"] = ["Drover.Presentation", "Drover.Client", "Drover.Contracts", "Drover.Connector"],
         ["Drover.Server"] =
         [
             "Drover.Engine",

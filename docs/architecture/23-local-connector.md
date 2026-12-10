@@ -4,7 +4,7 @@ Decision: [ADR 0039](../adr/0039-a-connector-on-a-persons-own-computer.md). Trac
 
 A person pairs their own computer with a space so bots they talk to can work in folders they offer on that machine. The connector makes outbound HTTPS requests only: the server never opens a connection to the person's computer.
 
-## Built today (layers 1a, 1b, 1c, 1d, 2a, 2b, 2c, and 3)
+## Built today (layers 1a, 1b, 1c, 1d, 2a, 2b, 2c, 3, and 4)
 
 ### Data and tenancy (layer 1a)
 
@@ -68,7 +68,7 @@ Tests: `Drover.Connector.Tests` `AcpAgentTests` (a scripted agent over pipes) an
 
 ### The connector program (layer 2a)
 
-`src/Drover.Connector` is the library both hosts run (the command line program now, the desktop app in layer 4); `src/Drover.Connector.Cli` is `drover-connector`. The library references `Drover.Contracts` only, holds no process-wide state, and takes its token storage (`IConnectorTokenStore`) and its logger from the host, so one process can run a `ConnectorLoop` per space.
+`src/Drover.Connector` is the library both hosts run (the command line program, and the desktop app since layer 4); `src/Drover.Connector.Cli` is `drover-connector`. The library references `Drover.Contracts` only, holds no process-wide state, and takes its token storage (`IConnectorTokenStore`) and its logger from the host, so one process can run a `ConnectorLoop` per space.
 
 - **Use.** `drover-connector https://drover.example ABCD-EFGH-JKLM`, run in the folder to share, pairs, shows the account and space, and asks "Start the connector now? [y/N]"; declining removes the computer from the server and deletes the token. Later starts need no arguments. `--folder <path>` offers another folder, `--agent "<command>"` names an agent program (layer 3), `--name` names the computer at pairing, and `--allow-routines` and `--allow-shared` are off unless given on that start. Ctrl+C stops it. It prints one line per job.
 - **Files.** Settings and the credential live in the platform's application data folder under `drover-connector`. The credential file is created `0600` on Linux and macOS (an access list for the current user only on Windows), and a file others can read is refused with the `chmod` to run.
@@ -88,6 +88,16 @@ Tests: `Drover.Connector.Tests` `AcpAgentTests` (a scripted agent over pipes) an
 - **Computer rows:** each card shows the computer name, "Connected" (`DvOk`) or "Last seen …" (`DvText3`), its offered folders in full in `DvTextMono`, read-only badges when routines or shared conversations are allowed on that computer, and a one-click "Remove" action (accessible name "Remove \<computer\>").
 - **Mobile rule:** only this standard API-backed screen ships in the shared native client; connector loop and screen-control code never compile into Android, iOS, or browser builds.
 
+### The desktop app as a computer (layer 4)
+
+The desktop head of `Drover.Native` references `Drover.Connector` in its desktop-only item group, so Android, iOS and browser builds carry none of it, and only `Platforms/Desktop` uses it. `DesktopConnector` implements `IThisComputer` (`Drover.Presentation/Platform`); other heads register none, and the Computers screen then shows what layer 2c describes.
+
+- **One button, no code:** on a desktop the Computers screen opens with a "This computer" card. "Let bots work on this computer" (its one primary button) opens the system's folder picker. The first folder pairs the computer: the app asks `POST /api/spaces/{spaceId}/connectors/pairing` with the person's own session and hands the code straight to `ConnectorApi.Pair`, so no code is shown and nothing is typed. The computer takes `Environment.MachineName` as its name. "Add a folder" and each folder's "Remove" change what is offered; "Stop letting bots work here" removes the computer (`DELETE /api/connector`) and forgets it. The server's row for this computer is shown in the card (its "Connected" or "Last seen" words) and not again in the list of the person's other computers.
+- **Kept in secure storage only:** the connector's credential, its folders and the two switches are kept per space in the app's `ISecureStorage` (the operating system's credential store, or memory until the app closes where there is none), under `drover.connector.{spaceId}` keys. No file is written.
+- **The two switches:** "Routines can use this computer" and "Shared conversations can use this computer" start off and are set in this card only, because this is the computer; a change starts that space's connector again so the server hears it through `PUT /api/connector/state`. No server route changes them.
+- **Lifetime:** one `ConnectorLoop` runs for each paired space while the app is open and the person who paired it is signed in to the same server. Signing out, pointing the app at another server, or closing the window stops every loop, and with each loop every agent program it started; closing waits up to five seconds for that. A server that cannot be reached is tried again every five seconds. When the server no longer knows the computer, the app forgets it and says so in the card.
+- **Agents:** the desktop app reports no agents yet; finding installed agents is layer 5.
+
 ## What never leaves the computer, and what does
 
 - **Stays on the person's computer:** the connector's refresh token, any local agent's own sign-in, that agent's model traffic and reasoning, and any file no job read.
@@ -95,4 +105,4 @@ Tests: `Drover.Connector.Tests` `AcpAgentTests` (a scripted agent over pipes) an
 
 ## Remaining layers (planned in #661)
 
-- **Layers 4–5 (#1540–#1541):** desktop app hosting of `ConnectorLoop`, and bundled registry discovery with `session/load`.
+- **Layer 5 (#1541):** bundled registry discovery of installed agents, with `session/load`.

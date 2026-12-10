@@ -23,15 +23,23 @@ public sealed record ComputerRow(
 /// The signed-in person's own computers in this space. Its job: see which of your computers a bot can work on, and
 /// add or remove one. The pairing command is built from the origin this client is signed in to; the server never
 /// returns a command string. Per-computer switches (routines, shared conversations) are reported read-only here and
-/// can only be changed on the computer itself.
+/// can only be changed on the computer itself. On a desktop, <see cref="IThisComputer"/> adds this computer: one
+/// button picks a folder and pairs it with no code, and its two switches are set here because this is that computer.
 /// </summary>
 public sealed partial class ComputersViewModel(
     DroverApi api,
     SessionState session,
     TimeProvider time,
-    ILogger<ComputersViewModel> logger) : ObservableObject
+    ILogger<ComputersViewModel> logger,
+    IThisComputer? thisComputer = null) : ObservableObject
 {
     #region Private Fields
+
+    private Guid? reloadedFor;
+
+    private Task reloading = Task.CompletedTask;
+
+    private bool listening;
 
     private int loadGeneration;
 
@@ -54,7 +62,7 @@ public sealed partial class ComputersViewModel(
     private string? loadProblem;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    [NotifyPropertyChangedFor(nameof(IsEmpty), nameof(OtherComputers), nameof(ThisComputerStatus))]
     private IReadOnlyList<ComputerRow> computers = [];
 
     [ObservableProperty]
@@ -121,6 +129,27 @@ public sealed partial class ComputersViewModel(
 
     public const string RemoveWords = "Remove";
 
+    public const string OtherEmptySentence = "No other computers yet. Add one to let a bot work in a folder on it.";
+
+    public const string ThisComputerTitle = "This computer";
+
+    public const string LetBotsWorkWords = "Let bots work on this computer";
+
+    public const string ThisComputerOffSentence =
+        "Pick a folder, and bots you allow in this space can work in it while this app is open.";
+
+    public const string SettingUpWords = "Setting up this computer.";
+
+    public const string AddFolderWords = "Add a folder";
+
+    public const string RoutinesSwitchWords = "Routines can use this computer";
+
+    public const string SharedSwitchWords = "Shared conversations can use this computer";
+
+    public const string SwitchesSentence = "Only this computer can turn these on.";
+
+    public const string StopSharingWords = "Stop letting bots work here";
+
     #endregion
 
     #region Properties
@@ -132,7 +161,21 @@ public sealed partial class ComputersViewModel(
         _ => ProjectScreenState.Ready,
     };
 
-    public bool IsEmpty => Loaded && LoadProblem is null && Computers.Count == 0;
+    public bool IsEmpty => Loaded && LoadProblem is null && OtherComputers.Count == 0;
+
+    /// <summary>True on a desktop, where this computer can be offered from the app itself.</summary>
+    public bool OffersThisComputer => thisComputer is not null && session.Space is not null;
+
+    public ThisComputerState ThisComputer =>
+        thisComputer is not null && session.Space is { } space ? thisComputer.State(space.Id) : ThisComputerState.NotShared;
+
+    /// <summary>The server's words for this computer, once its list names it.</summary>
+    public string? ThisComputerStatus =>
+        ThisComputer.ConnectorId is { } id ? Computers.FirstOrDefault(row => row.Id == id)?.StatusText : null;
+
+    /// <summary>Every listed computer but this one, which has its own card.</summary>
+    public IReadOnlyList<ComputerRow> OtherComputers =>
+        ThisComputer.ConnectorId is { } id ? [.. Computers.Where(row => row.Id != id)] : Computers;
 
     /// <summary>True once a generated pairing code has reached its expiry time.</summary>
     public bool PairingExpired =>
@@ -164,6 +207,8 @@ public sealed partial class ComputersViewModel(
 
     public static string CommandAccessibleName(string command) => $"{CommandLabel}: {command}";
 
+    public static string RemoveFolderAccessibleName(string folder) => $"Stop offering {folder}";
+
     public static string FormatStatus(bool connected, DateTimeOffset? lastSeenAt, DateTimeOffset now)
     {
         if (connected)
@@ -194,6 +239,12 @@ public sealed partial class ComputersViewModel(
 
     public async Task Open()
     {
+        if (thisComputer is not null && !listening)
+        {
+            listening = true;
+            thisComputer.Changed += ThisComputerChanged;
+        }
+
         try
         {
             if (await session.Load() is not null)
@@ -325,12 +376,36 @@ public sealed partial class ComputersViewModel(
         }
     }
 
+    /// <summary>Picks a folder of this computer for the space's bots, pairing this computer first when it is not yet.</summary>
+    public async Task AddFolder()
+    {
+        await Here(here => here.AddFolder(SpaceId));
+        await reloading;
+    }
+
+    public Task RemoveFolder(string folder) => Here(here => here.RemoveFolder(SpaceId, folder));
+
+    public Task SetAllowRoutines(bool allowed) => Here(here => here.SetAllowRoutines(SpaceId, allowed));
+
+    public Task SetAllowShared(bool allowed) => Here(here => here.SetAllowShared(SpaceId, allowed));
+
+    public async Task StopSharing()
+    {
+        await Here(here => here.StopSharing(SpaceId));
+        await Load();
+    }
+
     /// <summary>Drops in-flight loads and cancels any active code-expiry timer when leaving the screen.</summary>
     public void Leave()
     {
         loadGeneration++;
         pairingGeneration++;
         CancelPairingWatch();
+        if (thisComputer is not null && listening)
+        {
+            listening = false;
+            thisComputer.Changed -= ThisComputerChanged;
+        }
     }
 
     #endregion
@@ -367,6 +442,23 @@ public sealed partial class ComputersViewModel(
             connector.AllowShared,
             allowances,
             RemoveAccessibleName(connector.Name));
+    }
+
+    private Task Here(Func<IThisComputer, Task> act) => thisComputer is null ? Task.CompletedTask : act(thisComputer);
+
+    // A computer paired from here shows in the server's list once it is read again; it is read once for each pairing.
+    private void ThisComputerChanged()
+    {
+        OnPropertyChanged(nameof(ThisComputer));
+        OnPropertyChanged(nameof(ThisComputerStatus));
+        OnPropertyChanged(nameof(OtherComputers));
+        OnPropertyChanged(nameof(IsEmpty));
+
+        if (ThisComputer.ConnectorId is { } id && Loaded && reloadedFor != id && Computers.All(row => row.Id != id))
+        {
+            reloadedFor = id;
+            reloading = Load();
+        }
     }
 
     private void StartPairingWatch(int ticket, DateTimeOffset expiresAt)
