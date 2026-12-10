@@ -29,6 +29,7 @@ public sealed class ConnectorMapping : IEntityTypeConfiguration<Connector>
         builder.Property(connector => connector.Version).HasMaxLength(64);
         builder.Property(connector => connector.Folders).HasJsonRecord("'[]'::jsonb");
         builder.Property(connector => connector.Agents).HasJsonRecord("'[]'::jsonb");
+        builder.Property(connector => connector.Screen).HasJsonRecord(defaultSql: null);
         builder.Property(connector => connector.AllowRoutines).HasDefaultValue(false);
         builder.Property(connector => connector.AllowShared).HasDefaultValue(false);
         builder.Property(connector => connector.PairingCodeHash).HasMaxLength(64);
