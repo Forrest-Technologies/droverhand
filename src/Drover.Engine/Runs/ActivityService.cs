@@ -12,6 +12,8 @@ public sealed class ActivityService(RunRepository runs, MessageRepository messag
     [
         ComputerTools.AskSecretName,
         BuiltinTool.ModelName(ComputerTools.AskSecretName),
+        .. LocalTools.Names,
+        .. LocalTools.Names.Select(BuiltinTool.ModelName),
     ];
 
     #endregion

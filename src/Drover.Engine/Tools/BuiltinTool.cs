@@ -25,6 +25,14 @@ public sealed record BuiltinTool(
     public bool AlwaysAsks { get; init; }
 
     /// <summary>
+    /// A call that <see cref="RequiresApprovalForCall"/> holds waits for a person, as an <see cref="AlwaysAsks"/> call
+    /// does, even where the run could not otherwise ask anyone. The grant still decides first: a call whose grant, read
+    /// through the approval level, is not allow is refused before any card. Set by the <c>local.*</c> tools, which ask
+    /// once per conversation before a bot works on a person's own computer.
+    /// </summary>
+    public bool HoldsForAPerson { get; init; }
+
+    /// <summary>
     /// Whether a call on this tool granted Ask still needs a person when the approval level asks only before risky
     /// actions. Every built-in tool states one: <c>BuiltinToolRiskTests</c> fails for a tool left at
     /// <see cref="ToolRisk.Unstated"/>, which the gate treats as risky.
