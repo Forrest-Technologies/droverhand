@@ -27,6 +27,7 @@ public static partial class ToolCards
         ("local.read_file", new("Reading a file on your computer", "Read a file on your computer", "read a file on your computer")),
         ("local.write_file", new("Writing a file on your computer", "Wrote a file on your computer", "write a file on your computer")),
         ("local.list_files", new("Listing files on your computer", "Listed files on your computer", "list files on your computer")),
+        ("local.agent", new("Asking an agent on your computer", "Asked an agent on your computer", "ask an agent on your computer")),
         ("computer.screenshot", new("Taking a screenshot", "Took a screenshot", "take a screenshot")),
         ("computer.click", new("Clicking", "Clicked", "click")),
         ("computer.type", new("Typing", "Typed", "type")),
@@ -344,6 +345,7 @@ public static partial class ToolCards
             "phone.call" => Text(values, "phone_number"),
             "local.run" => OneLine(Text(values, "command")),
             "local.read_file" or "local.write_file" or "local.list_files" => Text(values, "path"),
+            "local.agent" => OneLine(Text(values, "prompt")),
             _ => Generic(values),
         };
     }
@@ -395,7 +397,7 @@ public static partial class ToolCards
                 }),
             ],
             "phone.call" => PhoneFacts(values, answered, details),
-            "local.run" or "local.read_file" or "local.write_file" or "local.list_files" =>
+            "local.run" or "local.read_file" or "local.write_file" or "local.list_files" or "local.agent" =>
             [
                 ("Computer", Detail(ToolApprovalRequested.ComputerDetail)),
                 ("What this allows", Detail(ToolApprovalRequested.ConsentDetail)),

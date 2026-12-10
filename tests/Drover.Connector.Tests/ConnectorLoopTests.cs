@@ -128,7 +128,7 @@ public sealed class ConnectorLoopTests : IDisposable
     public async Task Full_state_is_sent_on_every_start()
     {
         var (server, http, tokens) = await Paired();
-        var settings = new ConnectorSettings([], ["claude"], "1.2.3", AllowRoutines: true, AllowShared: false);
+        var settings = new ConnectorSettings([], [AgentCommand.Parse("claude --acp")], "1.2.3", AllowRoutines: true, AllowShared: false);
 
         for (var start = 0; start < 2; start++)
         {

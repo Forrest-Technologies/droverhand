@@ -5,9 +5,10 @@ public sealed record LocalJobOutcome(JsonElement Result, bool IsError);
 
 /// <summary>
 /// Does one job on the person's own computer: runs a command, reads, writes or lists a file, always through
-/// <see cref="FolderGuard"/> for paths. An unknown kind gets an error result, never silence.
+/// <see cref="FolderGuard"/> for paths, or hands a prompt to an agent program through <see cref="AcpAgents"/>. An
+/// unknown kind gets an error result, never silence.
 /// </summary>
-public sealed class LocalJobs(FolderGuard guard)
+public sealed class LocalJobs(FolderGuard guard, AcpAgents? agents = null)
 {
     #region Constants
 
@@ -35,6 +36,7 @@ public sealed class LocalJobs(FolderGuard guard)
                 ConnectorJobKinds.ReadFile => await ReadFile(Read<LocalPathJob>(request), cancellationToken),
                 ConnectorJobKinds.WriteFile => await WriteFile(Read<LocalWriteFileJob>(request), cancellationToken),
                 ConnectorJobKinds.ListFiles => ListFiles(Read<LocalPathJob>(request)),
+                ConnectorJobKinds.Agent => await Agent(Read<LocalAgentJob>(request), output, cancellationToken),
                 _ => Error($"This connector does not do {kind} jobs. Update the connector on this computer."),
             };
         }
@@ -64,6 +66,11 @@ public sealed class LocalJobs(FolderGuard guard)
         var result = await LocalProcess.RunCommand(job.Command, folder, timeout, output, cancellationToken);
         return Ok(new LocalRunResult(result.ExitStatus, result.TimedOut, LocalProcess.Platform));
     }
+
+    private async Task<LocalJobOutcome> Agent(LocalAgentJob job, Func<string, string, Task> output, CancellationToken cancellationToken) =>
+        agents is null
+            ? Error(AcpAgents.NoAgentSentence)
+            : await agents.Prompt(job, guard.ResolveFolder(job.Folder), output, cancellationToken);
 
     private async Task<LocalJobOutcome> ReadFile(LocalPathJob job, CancellationToken cancellationToken)
     {

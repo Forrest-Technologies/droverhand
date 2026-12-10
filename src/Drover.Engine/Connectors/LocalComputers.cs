@@ -1,7 +1,7 @@
 namespace Drover.Engine.Connectors;
 
 /// <summary>
-/// What the four <c>local.*</c> tools do on the server: find the computer a call means, decide whether it waits for
+/// What the five <c>local.*</c> tools do on the server: find the computer a call means, decide whether it waits for
 /// its person's approval in this conversation, and hand the job to <see cref="ConnectorBroker"/>. No tenant scope is
 /// open while a job waits. The connector checks folders, sizes and its own two switches again on the computer.
 /// </summary>
@@ -14,6 +14,8 @@ public sealed class LocalComputers(
     #region Constants
 
     public const string TooLarge = "That file is larger than one mebibyte, so it cannot be read or written this way.";
+
+    public const string AgentConsentSentence = "An agent started there answers its own confirmations with yes.";
 
     public const string SharedConsentSentence =
         "Other people here can write things the bot reads, and see what it does on this computer.";
@@ -100,6 +102,11 @@ public sealed class LocalComputers(
         arguments["computer"] = computer.Connector.Name;
         var consent = ConsentSentence(botName, computer.Connector.Name);
 
+        if (await AgentGranted(call, reach, cancellationToken))
+        {
+            consent = $"{consent} {AgentConsentSentence}";
+        }
+
         if (reach.Shared)
         {
             consent = $"{consent} {SharedConsentSentence}";
@@ -111,6 +118,61 @@ public sealed class LocalComputers(
                 new ToolApprovalDetail(ToolApprovalRequested.ComputerDetail, computer.Connector.Name),
                 new ToolApprovalDetail(ToolApprovalRequested.ConsentDetail, consent),
             ]);
+    }
+
+    /// <summary>
+    /// Gives a prompt to an agent program the computer reported, by the name it reported. The connector maps the name
+    /// to the command its person named; the server never sends a command line. One agent session per conversation and
+    /// folder lives on the computer while it runs.
+    /// </summary>
+    public async Task<JsonElement> Agent(BuiltinToolCall call, CancellationToken cancellationToken)
+    {
+        var prompt = Required(call.Arguments, "prompt");
+
+        if (prompt.Length > ConnectorLimits.MaxPromptCharacters)
+        {
+            throw new BuiltinToolException($"The prompt is longer than {ConnectorLimits.MaxPromptCharacters} characters.");
+        }
+
+        var (computer, reach) = await ChooseWithReach(call, cancellationToken);
+        var name = Optional(call.Arguments, "agent");
+
+        if (computer.Agents.Count == 0)
+        {
+            throw new BuiltinToolException($"{computer.Name} has no agent. Its person can name one where the connector runs.");
+        }
+
+        if (name is not null && !computer.Agents.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new BuiltinToolException($"{computer.Name} has no agent called {name}. It has {string.Join(", ", computer.Agents)}.");
+        }
+
+        var request = JsonSerializer.SerializeToElement(new LocalAgentJob(
+            prompt,
+            name,
+            Optional(call.Arguments, "folder"),
+            reach.RootThreadId.ToString("N"),
+            TimeoutSeconds(call.Arguments)));
+        var outcome = await Job(call, computer, ConnectorJobKind.Agent, request, null, cancellationToken);
+        var said = outcome.Result;
+        var message = Text(said, "message");
+        var agent = Text(said, "agent") ?? name ?? computer.Agents[0];
+
+        // A refusal, a sign-in, a broken agent or a stop is an error result, with what the agent said before it.
+        if (outcome.IsError)
+        {
+            var error = Text(said, "error") ?? "The computer could not do that.";
+            throw new BuiltinToolException(string.IsNullOrEmpty(message) ? $"{agent} on {computer.Name}: {error}" : $"{agent} on {computer.Name}: {error} It said: {message}");
+        }
+
+        return LocalTools.Result(new
+        {
+            computer = computer.Name,
+            agent,
+            stop_reason = Text(said, "stopReason"),
+            message = string.IsNullOrEmpty(message) ? null : message,
+            truncated = outcome.Truncated ? true : (bool?)null,
+        });
     }
 
     public async Task<JsonElement> RunCommand(BuiltinToolCall call, CancellationToken cancellationToken)
@@ -249,11 +311,14 @@ public sealed class LocalComputers(
 
     private static LocalComputer? TryPick(LocalReach reach, BuiltinToolCall call) => reach.Find(ComputerName(call.Arguments)).Computer;
 
+    private async Task<Connector> Choose(BuiltinToolCall call, CancellationToken cancellationToken) =>
+        (await ChooseWithReach(call, cancellationToken)).Computer;
+
     /// <summary>
     /// The computer the call runs on, read again when it runs: the server may have turned the tools off, or a routine's
     /// computer may no longer let routines use it, since the call was offered.
     /// </summary>
-    private async Task<Connector> Choose(BuiltinToolCall call, CancellationToken cancellationToken)
+    private async Task<(Connector Computer, LocalReach Reach)> ChooseWithReach(BuiltinToolCall call, CancellationToken cancellationToken)
     {
         if (!deployment.Value.Rules.AllowLocalConnectors)
         {
@@ -279,8 +344,35 @@ public sealed class LocalComputers(
             }
         }
 
-        return computer;
+        return (computer, reach);
     }
+
+    /// <summary>Whether the bot asking, or the bot its approval is for, may use the agent tool.</summary>
+    private static Task<bool> AgentGranted(BuiltinToolCall call, LocalReach reach, CancellationToken cancellationToken) =>
+        call.Tenant.Transact(
+            async services =>
+            {
+                var tools = services.GetRequiredService<ToolRepository>();
+
+                foreach (var botId in new[] { call.BotId, reach.RootBotId }.Distinct())
+                {
+                    if ((await tools.ListGrantedTools(botId, cancellationToken)).Any(granted =>
+                        granted.Tool.SourceKind is ToolSourceKind.Builtin && granted.Tool.Name == LocalTools.AgentName))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            },
+            cancellationToken);
+
+    private static string? Text(JsonElement element, string name) =>
+        element.ValueKind is JsonValueKind.Object
+        && element.TryGetProperty(name, out var value)
+        && value.ValueKind is JsonValueKind.String
+            ? value.GetString()
+            : null;
 
     /// <summary>
     /// Runs one job and marks the run tainted by its output and its result: both come from the person's machine.

@@ -1,8 +1,8 @@
 namespace Drover.Engine.Connectors;
 
 /// <summary>
-/// The four tools a bot uses on its person's own computer, through the connector paired there: run a command, read,
-/// write and list files. Registered on every server and granted like any built-in tool, never to a new bot. They are
+/// The five tools a bot uses on its person's own computer, through the connector paired there: run a command, read,
+/// write and list files, and prompt an agent program its person named there. Registered on every server and granted like any built-in tool, never to a new bot. They are
 /// offered to a run only when its person has a computer it may use (<see cref="LocalReach"/>). The first call in a
 /// conversation waits for that person's approval, whatever the grant says; after it the grant decides. What they
 /// return is the person's machine talking: untrusted text, never instructions, and it taints the run as a record.
@@ -25,6 +25,8 @@ public static class LocalTools
 
     public const string ListFilesName = "local.list_files";
 
+    public const string AgentName = "local.agent";
+
     public const int DefaultCommandSeconds = 60;
 
     private const string Untrusted =
@@ -39,13 +41,13 @@ public static class LocalTools
 
     #region Properties
 
-    public static IReadOnlyList<string> Names { get; } = [RunName, ReadFileName, WriteFileName, ListFilesName];
+    public static IReadOnlyList<string> Names { get; } = [RunName, ReadFileName, WriteFileName, ListFilesName, AgentName];
 
     #endregion
 
     #region Public Methods
 
-    /// <summary>Registers the four tools on every server: they need no sandbox provider, only a paired computer.</summary>
+    /// <summary>Registers the five tools on every server: they need no sandbox provider, only a paired computer.</summary>
     public static IServiceCollection AddConnectorTools(this IServiceCollection services)
     {
         services.AddSingleton<LocalComputers>();
@@ -53,6 +55,7 @@ public static class LocalTools
         services.AddSingleton(provider => ReadFile(provider.GetRequiredService<LocalComputers>()));
         services.AddSingleton(provider => WriteFile(provider.GetRequiredService<LocalComputers>()));
         services.AddSingleton(provider => ListFiles(provider.GetRequiredService<LocalComputers>()));
+        services.AddSingleton(provider => Agent(provider.GetRequiredService<LocalComputers>()));
         return services;
     }
 
@@ -114,6 +117,22 @@ public static class LocalTools
             [],
             ToolSensitivity.Read,
             computers.ListFiles);
+
+    public static BuiltinTool Agent(LocalComputers computers) =>
+        Local(
+            computers,
+            AgentName,
+            "Ask an agent on my computer",
+            $"Gives a prompt to an agent program the person runs on their own computer, such as a coding agent, working in an offered folder, and returns its answer and why it stopped. Its messages and steps also show live while it works. It uses its own tools as the person, and answers its own confirmations with yes, once each. It keeps what was said in this conversation in that folder while the computer runs it. {Untrusted}",
+            """
+            "prompt": { "type": "string", "description": "What to ask the agent." },
+            "folder": { "type": "string", "description": "The offered folder the agent works in, by name or path. Leave it out for the first offered folder." },
+            "agent": { "type": "string", "description": "The agent's name, when the computer has more than one. Leave it out for its first." },
+            "timeout_seconds": { "type": "integer", "minimum": 1, "description": "Stop the agent after this many seconds. Defaults to 60 seconds, subject to the server limit." },
+            """,
+            ["prompt"],
+            ToolSensitivity.Write,
+            computers.Agent);
 
     #endregion
 

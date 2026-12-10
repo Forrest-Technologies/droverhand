@@ -1,7 +1,10 @@
 namespace Drover.Connector.Cli;
 
-/// <summary>What the program keeps between starts beside its credential: the server and the offered folders.</summary>
-public sealed record CliSettings(string Origin, IReadOnlyList<string> Folders)
+/// <summary>
+/// What the program keeps between starts beside its credential: the server, the offered folders, and the agent
+/// commands the person named.
+/// </summary>
+public sealed record CliSettings(string Origin, IReadOnlyList<string> Folders, IReadOnlyList<string>? Agents = null)
 {
     #region Public Methods
 

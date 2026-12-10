@@ -3,7 +3,8 @@ namespace Drover.Connector;
 /// <summary>
 /// One paired computer's connection to one space: it sends its full state, then asks the server for jobs and does at
 /// most <see cref="MaxJobs"/> at once. It holds no process-wide state, so a host may run one loop per space. It refuses,
-/// on this computer, a routine's job or a shared conversation's job unless the person allowed that here.
+/// on this computer, a routine's job or a shared conversation's job unless the person allowed that here. When it stops,
+/// every agent program it started stops with it.
 /// </summary>
 public sealed class ConnectorLoop(
     ConnectorApi api,
@@ -11,15 +12,16 @@ public sealed class ConnectorLoop(
     FolderGuard guard,
     IConnectorTokenStore store,
     ILogger logger,
-    TimeProvider? clock = null) : IDisposable
+    TimeProvider? clock = null,
+    Func<AgentCommand, string, AgentChannel>? startAgent = null) : IDisposable
 {
     #region Private Fields
 
     private readonly SemaphoreSlim slots = new(MaxJobs, MaxJobs);
 
-    private readonly LocalJobs jobs = new(guard);
-
     private readonly TimeProvider time = clock ?? TimeProvider.System;
+
+    private readonly AcpAgents agents = new(settings.Agents, startAgent ?? LocalProcess.StartAgent, logger, clock);
 
     #endregion
 
@@ -79,6 +81,7 @@ public sealed class ConnectorLoop(
         }
         finally
         {
+            await agents.DisposeAsync();
             await Task.WhenAll(running).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
@@ -90,7 +93,7 @@ public sealed class ConnectorLoop(
     #region Private Methods
 
     private ConnectorStateRequest State() =>
-        new(guard.Folders, settings.Agents, settings.Version, settings.AllowRoutines, settings.AllowShared);
+        new(guard.Folders, agents.Names, settings.Version, settings.AllowRoutines, settings.AllowShared);
 
     private async Task<ConnectorJobAssignment?> ClaimOrWait(CancellationToken cancellationToken)
     {
@@ -123,7 +126,7 @@ public sealed class ConnectorLoop(
             }
 
             var beating = Beat(job, cancel);
-            var outcome = await jobs.Do(
+            var outcome = await new LocalJobs(guard, agents).Do(
                 job.Kind,
                 job.Request,
                 async (stream, text) =>
@@ -181,6 +184,7 @@ public sealed class ConnectorLoop(
         var what = job.Kind switch
         {
             ConnectorJobKinds.Run => job.Request.TryGetProperty("command", out var command) ? command.GetString() : null,
+            ConnectorJobKinds.Agent => job.Request.TryGetProperty("agent", out var agent) && agent.ValueKind is JsonValueKind.String ? agent.GetString() : "the first agent",
             _ => job.Request.TryGetProperty("path", out var path) ? path.GetString() : null,
         };
         var line = what is null ? job.Kind : $"{job.Kind}: {what.ReplaceLineEndings(" ")}";
