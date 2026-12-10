@@ -5,8 +5,10 @@ namespace Drover.Engine.Connectors;
 /// there: list the open windows, read one window's tree and picture, and click, type, press keys and scroll in a
 /// window. Structured first: an element of the tree where one exists, a point in the picture as the fallback.
 /// Registered on every server and granted like any built-in tool, never to a new bot. They are offered to a run only
-/// when every rule of <see cref="LocalScreens"/> holds, and each call checks those rules again. What the screen shows
-/// is the person's machine and whatever is open on it talking: untrusted, never instructions.
+/// when every rule of <see cref="LocalScreens"/> holds, and each call checks those rules again. The first call in a
+/// conversation waits for that person's approval of the screen, whatever the grant allows; after it the grant
+/// decides. What the screen shows is the person's machine and whatever is open on it talking: untrusted, never
+/// instructions.
 /// </summary>
 public static class LocalScreenTools
 {
@@ -90,6 +92,7 @@ public static class LocalScreenTools
 
     public static BuiltinTool Windows(LocalScreens screens) =>
         Screen(
+            screens,
             WindowsName,
             "List the windows on my computer",
             $"Lists the apps open on the person's own computer and their windows: the app's name, the window's title, and the window id the other screen tools take. Start here, then read a window with local_look. {Untrusted}",
@@ -100,6 +103,7 @@ public static class LocalScreenTools
 
     public static BuiltinTool Look(LocalScreens screens) =>
         Screen(
+            screens,
             LookName,
             "Look at a window on my computer",
             $"Reads one window on the person's own computer: its accessibility tree as text, each thing you can act on with an element id, and its picture. Act on an element where the tree has one; use a point in the picture only when it does not. Leave window out for a picture of the whole primary display, with no tree. You see the picture with your next answer, once; look again to see it again. When another model reads the screen for this bot, you get its description in words instead of the picture, and question tells it what to look for. {Untrusted}",
@@ -113,6 +117,7 @@ public static class LocalScreenTools
 
     public static BuiltinTool Click(LocalScreens screens) =>
         Screen(
+            screens,
             ClickName,
             "Click in a window on my computer",
             $"Clicks in one window on the person's own computer: on an element from local_look, or at x and y in the pixels of the last picture of that window, x from its left edge and y from its top. Give element, or both x and y. {Background} {Untrusted}",
@@ -130,6 +135,7 @@ public static class LocalScreenTools
 
     public static BuiltinTool Type(LocalScreens screens) =>
         Screen(
+            screens,
             TypeName,
             "Type in a window on my computer",
             $"Types text into one window on the person's own computer, into an element from local_look when one is given. A new line presses Enter. {NeverAPassword} {Background} {Untrusted}",
@@ -144,6 +150,7 @@ public static class LocalScreenTools
 
     public static BuiltinTool Key(LocalScreens screens) =>
         Screen(
+            screens,
             KeyName,
             "Press keys in a window on my computer",
             $"Presses keys together in one window on the person's own computer and lets them go, such as [\"ctrl\", \"l\"] or [\"enter\"]. Keys are letters, digits, and: {string.Join(", ", DesktopCommands.KeyNames.Where(name => name.Length > 1))}. {Background} {Untrusted}",
@@ -157,6 +164,7 @@ public static class LocalScreenTools
 
     public static BuiltinTool Scroll(LocalScreens screens) =>
         Screen(
+            screens,
             ScrollName,
             "Scroll a window on my computer",
             $"Scrolls one window on the person's own computer with the wheel: at an element from local_look, or at x and y in the pixels of the last picture of that window, or in the window itself when neither is given. {Background} {Untrusted}",
@@ -177,6 +185,7 @@ public static class LocalScreenTools
     #region Private Methods
 
     private static BuiltinTool Screen(
+        LocalScreens screens,
         string name,
         string title,
         string description,
@@ -187,6 +196,10 @@ public static class LocalScreenTools
         new(name, title, description, Schema(properties, required), sensitivity, run)
         {
             Risk = ToolRisk.Risky,
+            HoldsForAPerson = true,
+            RequiresApprovalForCall = screens.RequiresApproval,
+            RefuseBeforeAsking = screens.RefuseBeforeAsking,
+            PrepareApproval = screens.PrepareApproval,
         };
 
     private static JsonElement Schema(string properties, string[] required) =>

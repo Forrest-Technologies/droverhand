@@ -129,30 +129,46 @@ public sealed class ConnectorRepository(DroverDbContext db)
         Guid connectorId,
         Guid threadId,
         Guid botId,
+        ConnectorApprovalScope scope,
         CancellationToken cancellationToken) =>
         db.ConnectorThreadApprovals.AsNoTracking()
             .SingleOrDefaultAsync(
                 approval => approval.ConnectorId == connectorId
                     && approval.ThreadId == threadId
-                    && approval.BotId == botId,
+                    && approval.BotId == botId
+                    && approval.Scope == scope,
                 cancellationToken);
 
     public Task<ConnectorThreadApproval?> GetApproval(
         Guid connectorId,
         Guid threadId,
         Guid botId,
+        ConnectorApprovalScope scope,
         CancellationToken cancellationToken) =>
         db.ConnectorThreadApprovals
             .SingleOrDefaultAsync(
                 approval => approval.ConnectorId == connectorId
                     && approval.ThreadId == threadId
-                    && approval.BotId == botId,
+                    && approval.BotId == botId
+                    && approval.Scope == scope,
                 cancellationToken);
 
-    public Task<bool> HasApprovalForBot(Guid connectorId, Guid botId, CancellationToken cancellationToken) =>
+    /// <summary>
+    /// True when the person approved the bot for this computer's folders in any conversation. An approval of the
+    /// screen does not count: it never covers the folders.
+    /// </summary>
+    public Task<bool> HasFolderApprovalForBot(Guid connectorId, Guid botId, CancellationToken cancellationToken) =>
         db.ConnectorThreadApprovals.AnyAsync(
-            approval => approval.ConnectorId == connectorId && approval.BotId == botId,
+            approval => approval.ConnectorId == connectorId
+                && approval.BotId == botId
+                && approval.Scope == ConnectorApprovalScope.Folder,
             cancellationToken);
+
+    /// <summary>Removes every approval of this computer's screen, in the caller's transaction. Folder approvals stay.</summary>
+    public Task<int> RemoveScreenApprovals(Guid connectorId, CancellationToken cancellationToken) =>
+        db.ConnectorThreadApprovals
+            .Where(approval => approval.ConnectorId == connectorId && approval.Scope == ConnectorApprovalScope.Screen)
+            .ExecuteDeleteAsync(cancellationToken);
 
     public Task<List<ConnectorThreadApproval>> ListApprovals(Guid connectorId, CancellationToken cancellationToken) =>
         db.ConnectorThreadApprovals.AsNoTracking()

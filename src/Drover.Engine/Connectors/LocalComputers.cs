@@ -53,7 +53,7 @@ public sealed class LocalComputers(
 
         var approval = await call.Tenant.Transact(
             services => services.GetRequiredService<ConnectorRepository>()
-                .FindApproval(computer.Connector.Id, reach.RootThreadId, reach.RootBotId, cancellationToken),
+                .FindApproval(computer.Connector.Id, reach.RootThreadId, reach.RootBotId, ConnectorApprovalScope.Folder, cancellationToken),
             cancellationToken);
         return approval is null || (reach.Shared && !approval.ApprovedShared);
     }
@@ -334,7 +334,7 @@ public sealed class LocalComputers(
         {
             var approval = await call.Tenant.Transact(
                 services => services.GetRequiredService<ConnectorRepository>()
-                    .FindApproval(computer.Id, reach.RootThreadId, reach.RootBotId, cancellationToken),
+                    .FindApproval(computer.Id, reach.RootThreadId, reach.RootBotId, ConnectorApprovalScope.Folder, cancellationToken),
                 cancellationToken);
 
             if (approval is null || (reach.Shared && !approval.ApprovedShared))

@@ -253,6 +253,59 @@ public sealed class ToolCardTests
         facts.Should().Equal(new ToolFact("The bots beneath it", "Kept, and moved up"));
     }
 
+    [Theory]
+    [InlineData("local_windows", """{"computer":"Sample laptop"}""")]
+    [InlineData("local.look", """{"computer":"Sample laptop","window":"w1"}""")]
+    [InlineData("local_click", """{"computer":"Sample laptop","window":"w1","element":"e12"}""")]
+    [InlineData("local_type", """{"computer":"Sample laptop","window":"w1","text":"milk"}""")]
+    [InlineData("local_key", """{"computer":"Sample laptop","window":"w1","keys":["enter"]}""")]
+    [InlineData("local_scroll", """{"computer":"Sample laptop","window":"w1","direction":"down"}""")]
+    public async Task A_bot_asking_to_use_a_persons_screen_says_what_approving_allows_on_which_computer(string tool, string arguments)
+    {
+        const string Consent =
+            "Sample bot and the bots it hands work to want to use the screen of Sample laptop for this conversation. They can see the apps on it and use them. Each app asks you once.";
+        const string Shared = "Everyone in this conversation sees what it does and what it tells them about your screen.";
+        List<(Guid, bool)> answers = [];
+        var call = Call(tool, arguments, "awaiting_approval") with
+        {
+            Title = "List the windows on my computer",
+            Details = [new(ToolApprovalRequested.ConsentDetail, Consent)],
+        };
+        var shared = call with
+        {
+            Details = [new(ToolApprovalRequested.ConsentDetail, $"{Consent} {Shared}")],
+        };
+
+        var card = Shown(call.ToCard());
+        card.Decide = (id, approved) =>
+        {
+            answers.Add((id, approved));
+            return Task.FromResult<string?>(null);
+        };
+
+        card.IsAsk.Should().BeTrue();
+        card.AskTitle.Should().Be("Sample bot asks to use your screen", "the title names the question, and each answer's accessible description is this title");
+        card.Card.State.Should().Be("Waiting for you");
+        card.Card.Facts.Should().Equal([new ToolFact("What this allows", Consent)], "the sentence names the computer, so nothing says it twice");
+        Shown(shared.ToCard()).Card.Facts.Should().Equal(new ToolFact("What this allows", $"{Consent} {Shared}"));
+        card.AskShowsArguments.Should().BeFalse("the card says what is asked in words, not as JSON");
+        card.CanAnswer.Should().BeTrue();
+        new[] { ToolCallCardViewModel.Approve, ToolCallCardViewModel.Deny }.Should().Equal(["Approve", "Deny"], "the two answers go by these accessible names");
+
+        await card.Answer(approved: true);
+
+        answers.Should().Equal((callId, true));
+        card.Deciding.Should().BeTrue("the buttons stay off once the answer is sent");
+    }
+
+    [Fact]
+    public void A_screen_call_that_runs_keeps_the_title_its_definition_gives()
+    {
+        var running = Call("local_windows", "{}", "running") with { Title = "List the windows on my computer" };
+
+        running.ToCard().Label.Should().Be("List the windows on my computer", "only the question a person answers has words of its own here");
+    }
+
     [Fact]
     public async Task A_call_waiting_for_an_answer_asks_in_plain_words_and_shows_every_argument_the_summary_leaves_out()
     {

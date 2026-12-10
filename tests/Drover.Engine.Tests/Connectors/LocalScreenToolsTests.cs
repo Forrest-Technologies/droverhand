@@ -77,7 +77,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     }
 
     [Fact]
-    public async Task Every_screen_tool_is_risky_holds_for_no_card_and_no_new_bot_is_granted_one()
+    public async Task Every_screen_tool_is_risky_holds_for_its_person_and_no_new_bot_is_granted_one()
     {
         await using var world = await ScreenWorld(new ScriptedModel([new TextOutput("Hi.")]));
         await SeedConnector(world);
@@ -90,7 +90,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         BuiltinTools.GrantedToNewBots.Should().NotContain(LocalScreenTools.Names);
         var tools = host.Services.GetServices<BuiltinTool>().Where(tool => LocalScreenTools.IsScreenTool(tool.Name)).ToList();
         tools.Select(tool => tool.Name).Should().BeEquivalentTo(LocalScreenTools.Names);
-        tools.Should().OnlyContain(tool => tool.Risk == ToolRisk.Risky);
+        tools.Should().OnlyContain(tool => tool.Risk == ToolRisk.Risky && tool.HoldsForAPerson && tool.RequiresApprovalForCall != null);
         tools.Where(tool => tool.Sensitivity is ToolSensitivity.Read).Select(tool => tool.Name)
             .Should().BeEquivalentTo(LocalScreenTools.WindowsName, LocalScreenTools.LookName);
         LocalScreenTools.Names.Should().OnlyContain(name => !LocalTools.IsLocalTool(name), "a folder approval never settles a screen call");
@@ -156,7 +156,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         await using var onLaptop = LookingComputer(host, world, laptop);
         await using var onDesktop = LookingComputer(host, world, desktop);
 
-        var runId = await world.Post(await world.NewThread(), "What is open?");
+        var runId = await world.Post(await NewAllowedThread(world, desktop), "What is open?");
         var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
 
         run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
@@ -281,7 +281,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         ConnectorJob? storedRow = null;
         host.Services.GetRequiredService<ConnectorBroker>().AfterResultStored = async () =>
             storedRow = await world.Read(db => db.ConnectorJobs.AsNoTracking().SingleAsync(RunWorld.Token));
-        var threadId = await world.NewThread();
+        var threadId = await NewAllowedThread(world, connector);
 
         var runId = await world.Post(threadId, "Look at my notes");
         var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
@@ -339,7 +339,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         await using var computer = LookingComputer(host, world, connector);
         computer.Picture = _ => null;
 
-        var runId = await world.Post(await world.NewThread(), "Look");
+        var runId = await world.Post(await NewAllowedThread(world, connector), "Look");
         var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
 
         run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
@@ -364,7 +364,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         var host = world.StartHost();
         await using var computer = LookingComputer(host, world, connector);
 
-        var runId = await world.Post(await world.NewThread(), "Look at my notes");
+        var runId = await world.Post(await NewAllowedThread(world, connector), "Look at my notes");
         var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
 
         run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
@@ -430,7 +430,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         computer.Answer = job => job.Kind == ConnectorJobKinds.ScreenScroll
             ? (JsonSerializer.SerializeToElement(new LocalScreenActionResult(false, Refusal)), false)
             : (JsonSerializer.SerializeToElement(new LocalScreenActionResult(true)), false);
-        var threadId = await world.NewThread();
+        var threadId = await NewAllowedThread(world, connector);
 
         var runId = await world.Post(threadId, "Add milk and save");
         var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
@@ -572,6 +572,29 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
             LocalScreenTools.ScrollName => """{"computer":"Sam's laptop","window":"w1","direction":"down"}""",
             _ => """{"computer":"Sam's laptop"}""",
         });
+
+    /// <summary>
+    /// A new conversation in which the world's person already allowed this computer's screen for the world's bot, as
+    /// their yes to its card leaves it. What the card asks and covers is <see cref="LocalScreenApprovalTests"/>'s.
+    /// </summary>
+    private static async Task<Guid> NewAllowedThread(RunWorld world, Connector connector)
+    {
+        var threadId = await world.NewThread();
+        await world.Transact(services =>
+        {
+            services.GetRequiredService<ConnectorRepository>().AddApproval(new ConnectorThreadApproval
+            {
+                AudienceUserId = world.UserId,
+                ConnectorId = connector.Id,
+                ThreadId = threadId,
+                BotId = world.BotId,
+                Scope = ConnectorApprovalScope.Screen,
+                ApprovedBy = world.UserId,
+            });
+            return Task.FromResult(true);
+        });
+        return threadId;
+    }
 
     private static Task<Connector> SeedConnector(
         RunWorld world,

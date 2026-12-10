@@ -175,7 +175,7 @@ public sealed record LocalReach(
         {
             LocalRootKind.Never => false,
             _ when shared && !connector.AllowShared => false,
-            LocalRootKind.Routine => connector.AllowRoutines && await connectors.HasApprovalForBot(connector.Id, rootBotId, cancellationToken),
+            LocalRootKind.Routine => connector.AllowRoutines && await connectors.HasFolderApprovalForBot(connector.Id, rootBotId, cancellationToken),
             _ => true,
         };
 
