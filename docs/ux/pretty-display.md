@@ -98,7 +98,7 @@ At 360 px
 
 (Samples.)
 
-- The label first, in the machine face, `text-3`: the language the fence named, or the kind's word as #677 has them (`JSON`, `Diff`, `Log`, `Output`, `Table, 12 rows`, `Binary output, {n} bytes`). A language name from a bot is untrusted: it is shown as text and only selects from the map of known languages.
+- The label first, in the machine face, `text-3`: the language the fence named, written as its name (`Python` for `py`, `C#` for `cs`; a word that is not a known language as it was written), or the kind's word as #677 has them (`JSON`, `Diff`, `Log`, `Output`, `Table, 12 rows`, `Binary output, {n} bytes`). A language name from a bot is untrusted: it is shown as text and only selects from the map of known languages.
 - Then `IconButton`s, in this order: `Wrap lines` (a toggle, pressed while lines wrap), `Save as file`, `Open full screen`, and the copy button (`Copy code`, `Copy output`, `Copy table`). They are the controls' usual size.
 - Below 560 px the bar holds the label, the copy button and one `Menu` (`More for {label}`) with `Wrap lines`, `Save as file` and `Open full screen`.
 - A button that does nothing for this block is not there: no wrap for a table or the hex view, no save for a block under 3 lines.
@@ -224,10 +224,10 @@ One table drawing for a markdown table, a table a program printed, and a bot's t
 
 ### 2.15 Highlighting
 
-- The tokenizer of #677 colors code by weight and by the text tiers (`text`, `text-2`, `text-3`). With a theme's `blocks.highlighting` set to `quiet`, quoted text and comments take the two bounded colors of #783. No accent color, ever.
+- The tokenizer of #677 colors code from the steady hues every theme and mode already keeps readable as text (the `hue` steps): keywords `hue-9` at label weight, keys `hue-7`, quoted text `hue-5`, numbers `hue-2`. Comments are `text-3` and punctuation `text-2`. The accents (`ember`, `ion`, `violet`) and the status colors are never syntax.
 - A block that is still streaming is one color. It is highlighted once, when its closing fence arrives, through the incremental drawing of #560.
 - A language that is not known is one color, with no note.
-- This settles #595's question about a syntax palette: there is none beyond #783's two quiet colors. A theme that wants more contrast uses weight.
+- The syntax palette is those four hue steps and nothing else. It adds no token: a theme that sets its hues has set its syntax colors.
 
 ### 2.16 Every theme and mode
 

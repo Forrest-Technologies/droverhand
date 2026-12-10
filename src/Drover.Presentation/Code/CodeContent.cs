@@ -38,7 +38,8 @@ public sealed record CodeContent(CodeKind Kind, string Source, string Text, stri
     public static CodeContent Detect(string text, string? languageHint = null, string plainLabel = PlainLabel)
     {
         var hint = languageHint?.Trim() is { Length: > 0 } named ? named : null;
-        var plain = new CodeContent(CodeKind.Plain, text, text, hint ?? plainLabel);
+        var label = hint is null ? plainLabel : CodeLanguages.NameOf(hint);
+        var plain = new CodeContent(CodeKind.Plain, text, text, label);
 
         if (text.Length > MaxDetectLength)
         {
@@ -48,17 +49,17 @@ public sealed record CodeContent(CodeKind Kind, string Source, string Text, stri
         return CodeLanguages.FamilyOf(hint) switch
         {
             CodeFamily.None => Detected(text) ?? plain,
-            CodeFamily.Shell => Command(text, hint),
+            CodeFamily.Shell => Command(text, label),
             CodeFamily.Json => Json(text) ?? plain with { Kind = CodeKind.Code, Family = CodeFamily.Json },
-            CodeFamily.Diff => new(CodeKind.Diff, text, text, hint!) { Family = CodeFamily.Diff },
+            CodeFamily.Diff => new(CodeKind.Diff, text, text, label) { Family = CodeFamily.Diff },
             CodeFamily.Table => CodeTable.Read(text, hasHeader: true) is { } table ? Tabled(text, table) : plain,
-            var family => new(CodeKind.Code, text, text, hint!) { Family = family },
+            var family => new(CodeKind.Code, text, text, label) { Family = family },
         };
     }
 
     /// <summary>A command for a shell, such as the command of a <c>sandbox.run</c> card.</summary>
     public static CodeContent Command(string text, string? shell = null) =>
-        new(CodeKind.Shell, text, text, shell ?? ShellLabel) { Family = CodeFamily.Shell };
+        new(CodeKind.Shell, text, text, CodeLanguages.NameOf(shell ?? ShellLabel)) { Family = CodeFamily.Shell };
 
     #endregion
 

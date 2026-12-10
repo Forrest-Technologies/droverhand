@@ -102,20 +102,34 @@ public sealed class CodeContentTests
     #region Hints
 
     [Theory]
-    [InlineData("cs", CodeFamily.CSharp)]
-    [InlineData("Python", CodeFamily.Python)]
-    [InlineData("tsx", CodeFamily.JavaScript)]
-    [InlineData("yml", CodeFamily.Yaml)]
-    [InlineData("html", CodeFamily.Markup)]
-    [InlineData("sql", CodeFamily.Sql)]
-    [InlineData("scss", CodeFamily.Css)]
-    public void A_known_language_is_code_highlighted_for_its_family(string language, CodeFamily family)
+    [InlineData("cs", CodeFamily.CSharp, "C#")]
+    [InlineData("Python", CodeFamily.Python, "Python")]
+    [InlineData("py", CodeFamily.Python, "Python")]
+    [InlineData("tsx", CodeFamily.JavaScript, "TSX")]
+    [InlineData("yml", CodeFamily.Yaml, "YAML")]
+    [InlineData("html", CodeFamily.Markup, "HTML")]
+    [InlineData("sql", CodeFamily.Sql, "SQL")]
+    [InlineData("scss", CodeFamily.Css, "SCSS")]
+    public void A_known_language_is_code_highlighted_for_its_family_and_labeled_by_its_name(string language, CodeFamily family, string label)
     {
         var content = CodeContent.Detect("{ x }", language);
 
         content.Kind.Should().Be(CodeKind.Code);
         content.Family.Should().Be(family);
-        content.Label.Should().Be(language);
+        content.Label.Should().Be(label);
+    }
+
+    [Theory]
+    [InlineData("rust", "Rust")]
+    [InlineData("go", "Go")]
+    [InlineData("Output", "Output")]
+    [InlineData("somelang", "somelang")]
+    public void A_language_with_no_highlighting_is_still_named_and_an_unknown_word_is_kept_as_written(string language, string label)
+    {
+        var content = CodeContent.Detect("x", language);
+
+        content.Kind.Should().Be(CodeKind.Plain);
+        content.Label.Should().Be(label);
     }
 
     [Theory]
@@ -126,8 +140,8 @@ public sealed class CodeContentTests
         CodeContent.Detect("ls -la", shell).Kind.Should().Be(CodeKind.Shell);
 
     [Fact]
-    public void A_command_is_a_shell_command_named_bash() =>
-        CodeContent.Command("curl -s https://example.test").Should().Match<CodeContent>(content => content.Kind == CodeKind.Shell && content.Label == "bash");
+    public void A_command_is_a_shell_command_named_Bash() =>
+        CodeContent.Command("curl -s https://example.test").Should().Match<CodeContent>(content => content.Kind == CodeKind.Shell && content.Label == "Bash");
 
     [Fact]
     public void An_unknown_language_draws_as_plain_text_under_its_name()

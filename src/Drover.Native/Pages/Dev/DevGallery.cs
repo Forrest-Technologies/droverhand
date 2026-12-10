@@ -8,7 +8,7 @@ namespace Drover.Native.Pages;
 /// sample conversation over its composer and status line instead, as wide as <c>DROVER_DEV_WIDTH</c> says, light or
 /// black when <c>DROVER_DEV_MODE</c> says so, and thinking or with a turn of two messages when
 /// <c>DROVER_DEV_STATE</c> says <c>thinking</c> or <c>turn</c>, at work on a tool when it says <c>working</c>, or after
-/// a turn's work when it says <c>work</c>, in the liveness style <c>DROVER_DEV_LIVENESS</c> names.
+/// a turn's work when it says <c>work</c>, with code when it says <c>code</c>, in the liveness style <c>DROVER_DEV_LIVENESS</c> names.
 /// <c>DROVER_DEV_OPEN</c> presses the pane's first buttons whose names hold its words, one for each word between
 /// commas, a moment apart, as a person opening a turn's work and then a step of it would. The word <c>splash</c> shows the real splash alone, light when that says so.
 /// The word <c>git</c> shows the git screen against samples (<see cref="GitSamples"/>).
@@ -104,6 +104,7 @@ internal static class DevGallery
             "working" => ChatSamples.Working(),
             "turn" => ChatSamples.Turn(),
             "work" => ChatSamples.Work(),
+            "code" => ChatSamples.Code(),
             _ => ChatSamples.Finished(),
         };
         var composer = ChatSamples.ComposerAndStatus(

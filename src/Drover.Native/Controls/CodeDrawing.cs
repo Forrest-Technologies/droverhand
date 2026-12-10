@@ -125,13 +125,16 @@ internal sealed class CodeDrawing(FrameworkElement scope)
         }
     }
 
-    // Syntax keeps to text colors and weights; the accents keep their one meaning each.
+    // Syntax is colored from the steady hues, which every theme and mode keeps readable as text. The accents (ember,
+    // ion, violet) and the status colors keep their one meaning each and are never syntax.
     private Microsoft.UI.Xaml.Documents.Run TokenRun(string text, CodeTokenKind kind) => kind switch
     {
-        CodeTokenKind.Keyword => Run(text, "DvText", "DvWeightHeading"),
-        CodeTokenKind.Key => Run(text, "DvText", "DvWeightLabel"),
+        CodeTokenKind.Keyword => Run(text, "DvHue9", "DvWeightLabel"),
+        CodeTokenKind.Key => Run(text, "DvHue7"),
+        CodeTokenKind.Quoted => Run(text, "DvHue5"),
+        CodeTokenKind.Number => Run(text, "DvHue2"),
         CodeTokenKind.Comment => Run(text, "DvText3"),
-        CodeTokenKind.Quoted or CodeTokenKind.Punctuation => Run(text, "DvText2"),
+        CodeTokenKind.Punctuation => Run(text, "DvText2"),
         _ => Run(text, "DvText"),
     };
 
