@@ -45,6 +45,9 @@ public sealed class ToolCallCard : Grid
 
     private ToolCard? drawn;
 
+    // The theme the ask and body were built under; their brushes are fixed at that time.
+    private ElementTheme drawnTheme;
+
     private bool drawnOpen;
 
     // True while the card last showed its tool running, so a success seen as it happens is marked once.
@@ -209,6 +212,12 @@ public sealed class ToolCallCard : Grid
             return;
         }
 
+        if (drawnTheme != ActualTheme)
+        {
+            drawn = null;
+            drawnTheme = ActualTheme;
+        }
+
         var answerHadFocus = !model.IsAsk && FocusedAnswer is not null;
         ask.Visibility = model.IsAsk ? Visibility.Visible : Visibility.Collapsed;
         card.Visibility = model.IsAsk ? Visibility.Collapsed : Visibility.Visible;
@@ -297,7 +306,20 @@ public sealed class ToolCallCard : Grid
 
         if (model.Open && (!ReferenceEquals(drawn, model.Card) || !drawnOpen))
         {
-            DrawBody();
+            if (drawnOpen
+                && drawn is { IsLive: true }
+                && model.Running
+                && drawn.Id == model.Card.Id
+                && drawn.Arguments == model.Card.Arguments
+                && output.Parent is not null
+                && model.ShowsOutput)
+            {
+                output.Show(null, null, model.Card.Output);
+            }
+            else
+            {
+                DrawBody();
+            }
         }
 
         drawnOpen = model.Open;

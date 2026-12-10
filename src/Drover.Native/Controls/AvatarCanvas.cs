@@ -42,6 +42,12 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
     private AvatarState state;
 
+    private bool initialized;
+
+    private ElementTheme drawnTheme;
+
+    private CompiledLook? compiled;
+
     #endregion
 
     #region Constructors
@@ -51,6 +57,7 @@ internal sealed class AvatarCanvas : SKCanvasElement
         IsHitTestVisible = false;
         AutomationProperties.SetAccessibilityView(this, AccessibilityView.Raw);
         clock.Tick += (_, _) => Tick();
+        Unloaded += (_, _) => ClearCompiled();
     }
 
     #endregion
@@ -59,14 +66,22 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
     public void Show(BotLook character, int hueStep, int edge, AvatarState doing)
     {
+        var unchanged = initialized && look == character && hue == hueStep && size == edge && state == doing;
+        if (unchanged && drawnTheme == ActualTheme && (clock.IsEnabled || !Moves(doing)))
+        {
+            return;
+        }
+
+        initialized = true;
+        drawnTheme = ActualTheme;
+        if (look != character)
+        {
+            ClearCompiled();
+        }
+
         (look, hue, size, state) = (character, hueStep, edge, doing);
 
-        // Only a live state moves, and only while motion is wanted. Nothing loops at rest. A theme that fades its
-        // states gives thinking one fade up and holds a running tool still.
-        var moves = Motion.Loops
-            ? state is AvatarState.Thinking or AvatarState.Tool
-            : Motion.Fades && state is AvatarState.Thinking;
-        if (moves)
+        if (Moves(state))
         {
             elapsed.Start();
             clock.Start();
@@ -107,23 +122,23 @@ internal sealed class AvatarCanvas : SKCanvasElement
         var topColor = head.MixWith(visor, 0.78).ToSkia();
         var markColor = head.MixWith(onHead, 0.40).ToSkia();
         var showsDetail = size >= SmallestSizeWithDetail;
-        using var headOutline = SKPath.ParseSvgPathData(look.Head);
+        var geometry = EnsureCompiled();
 
         canvas.Scale((float)area.Width / Grid);
         canvas.RotateDegrees(look.Tilt, 32, 36);
 
         if (showsDetail)
         {
-            DrawParts(canvas, look.Top, topColor, markColor);
+            DrawParts(canvas, geometry.Top, topColor, markColor);
         }
 
         using (var paint = new SKPaint { Color = head.ToSkia(), IsAntialias = true })
         {
-            canvas.DrawPath(headOutline, paint);
+            canvas.DrawPath(geometry.Head, paint);
         }
 
         canvas.Save();
-        canvas.ClipPath(headOutline, SKClipOperation.Intersect, antialias: true);
+        canvas.ClipPath(geometry.Head, SKClipOperation.Intersect, antialias: true);
         var facetAlpha = (byte)Math.Round(Tokens.Number("DvCharacterFacet") * byte.MaxValue);
         using (var facet = new SKPaint { Color = onHead.ToSkia().WithAlpha(facetAlpha) })
         {
@@ -132,42 +147,82 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
         if (showsDetail)
         {
-            DrawParts(canvas, look.Mark, markColor, markColor);
+            DrawParts(canvas, geometry.Mark, markColor, markColor);
         }
 
         canvas.Restore();
-        DrawVisor(canvas, headOutline, visor.ToSkia());
+        DrawVisor(canvas, geometry, visor.ToSkia());
+    }
+
+    private CompiledLook EnsureCompiled()
+    {
+        if (compiled is not null && compiled.Look == look)
+        {
+            return compiled;
+        }
+
+        ClearCompiled();
+        return compiled = CompiledLook.From(look);
+    }
+
+    // Only a live state moves, and only while motion is wanted. Nothing loops at rest. A theme that fades its
+    // states gives thinking one fade up and holds a running tool still.
+    private static bool Moves(AvatarState doing) =>
+        Motion.Loops
+            ? doing is AvatarState.Thinking or AvatarState.Tool
+            : Motion.Fades && doing is AvatarState.Thinking;
+
+    private void ClearCompiled()
+    {
+        compiled?.Dispose();
+        compiled = null;
     }
 
     // A part drawn as a line takes its color as a stroke; a dot on a top takes the lighter color.
-    private static void DrawParts(SKCanvas canvas, string markup, SKColor color, SKColor dotColor)
+    private static void DrawParts(SKCanvas canvas, IReadOnlyList<CompiledPart> parts, SKColor color, SKColor dotColor)
     {
-        foreach (var shape in SvgParts.Read(markup))
+        foreach (var part in parts)
         {
-            switch (shape.Class)
+            switch (part.Class)
             {
                 case "dv-character-line":
-                    ShapePainter.Stroke(canvas, shape, color, (float)Tokens.Number("DvCharacterLine"), round: true);
+                    using (var stroke = new SKPaint
+                    {
+                        Style = SKPaintStyle.Stroke,
+                        Color = color,
+                        StrokeWidth = (float)Tokens.Number("DvCharacterLine"),
+                        StrokeCap = SKStrokeCap.Round,
+                        StrokeJoin = SKStrokeJoin.Round,
+                        IsAntialias = true,
+                    })
+                    {
+                        canvas.DrawPath(part.Path, stroke);
+                    }
+
                     break;
                 case "dv-character-dot":
-                    ShapePainter.Fill(canvas, shape, dotColor);
+                    using (var dot = new SKPaint { Style = SKPaintStyle.Fill, Color = dotColor, IsAntialias = true })
+                    {
+                        canvas.DrawPath(part.Path, dot);
+                    }
+
                     break;
                 default:
-                    ShapePainter.Fill(canvas, shape, color);
+                    using (var fill = new SKPaint { Style = SKPaintStyle.Fill, Color = color, IsAntialias = true })
+                    {
+                        canvas.DrawPath(part.Path, fill);
+                    }
+
                     break;
             }
         }
     }
 
-    private void DrawVisor(SKCanvas canvas, SKPath headOutline, SKColor dark)
+    private void DrawVisor(SKCanvas canvas, CompiledLook geometry, SKColor dark)
     {
-        using var inner = new SKPath(headOutline);
-        inner.Transform(SKMatrix.CreateScale(0.8f, 0.8f, 32, 32));
-        using var band = ShapePainter.Outline(SvgParts.Read(look.Visor));
-
         canvas.Save();
-        canvas.ClipPath(inner, SKClipOperation.Intersect, antialias: true);
-        canvas.ClipPath(band, SKClipOperation.Intersect, antialias: true);
+        canvas.ClipPath(geometry.InnerHead, SKClipOperation.Intersect, antialias: true);
+        canvas.ClipPath(geometry.VisorBand, SKClipOperation.Intersect, antialias: true);
         canvas.DrawColor(dark);
 
         var lit = Tokens.Color(this, "DvVisorLit").ToSkia();
@@ -194,7 +249,7 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
         if (ThemeTokens.Current.Characters.Visor is VisorStyle.Outlined)
         {
-            DrawEdge(canvas, band);
+            DrawEdge(canvas, geometry.VisorBand);
         }
 
         canvas.Restore();
@@ -243,6 +298,83 @@ internal sealed class AvatarCanvas : SKCanvasElement
 
         var turn = (float)(elapsed.Elapsed.TotalMilliseconds / Tokens.Number("DvDurTravel") % 1);
         return SweepFrom + ((SweepTo - SweepFrom) * turn);
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed record CompiledPart(SKPath Path, string? Class);
+
+    private sealed class CompiledLook : IDisposable
+    {
+        #region Constructors
+
+        private CompiledLook(
+            BotLook look,
+            SKPath head,
+            SKPath innerHead,
+            SKPath visorBand,
+            IReadOnlyList<CompiledPart> top,
+            IReadOnlyList<CompiledPart> mark) =>
+            (Look, Head, InnerHead, VisorBand, Top, Mark) = (look, head, innerHead, visorBand, top, mark);
+
+        #endregion
+
+        #region Properties
+
+        public BotLook Look { get; }
+
+        public SKPath Head { get; }
+
+        public SKPath InnerHead { get; }
+
+        public SKPath VisorBand { get; }
+
+        public IReadOnlyList<CompiledPart> Top { get; }
+
+        public IReadOnlyList<CompiledPart> Mark { get; }
+
+        #endregion
+
+        #region Public Methods
+
+        public static CompiledLook From(BotLook look)
+        {
+            var head = SKPath.ParseSvgPathData(look.Head);
+            var inner = new SKPath(head);
+            inner.Transform(SKMatrix.CreateScale(0.8f, 0.8f, 32, 32));
+            var band = ShapePainter.Outline(SvgParts.Read(look.Visor));
+            var top = CompileParts(look.Top);
+            var mark = CompileParts(look.Mark);
+            return new(look, head, inner, band, top, mark);
+        }
+
+        public void Dispose()
+        {
+            Head.Dispose();
+            InnerHead.Dispose();
+            VisorBand.Dispose();
+
+            foreach (var part in Top)
+            {
+                part.Path.Dispose();
+            }
+
+            foreach (var part in Mark)
+            {
+                part.Path.Dispose();
+            }
+        }
+
+        #endregion
+
+        #region Private Methods
+
+        private static List<CompiledPart> CompileParts(string markup) =>
+            [.. SvgParts.Read(markup).Select(shape => new CompiledPart(ShapePainter.Outline(shape), shape.Class))];
+
+        #endregion
     }
 
     #endregion

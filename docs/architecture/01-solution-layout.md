@@ -66,10 +66,10 @@ Drover.slnx
 Drover.Native.slnx
   src/
     Drover.Native                 Uno Platform app: web (WebAssembly), desktop, Android, [iOS]
-    (references Drover.Presentation, Drover.Client, Drover.Contracts)
+    (references Drover.Presentation, Drover.Client, Drover.Contracts; the desktop head alone also Drover.Connector)
 ```
 
-`tests/Drover.Native.Desktop.Tests` runs the desktop credential store against the computer's real one. It is in neither solution: `Drover.slnx`'s Linux CI has no Secret Service, and the Android and browser jobs that license-check `Drover.Native.slnx` never restore a desktop project. The desktop workflow runs it by path on each system.
+`tests/Drover.Native.Desktop.Tests` runs the desktop credential store against the computer's real one, and the desktop app's connector (doc 23, layer 4) against a stand-in server. It is in neither solution: `Drover.slnx`'s Linux CI has no Secret Service, and the Android and browser jobs that license-check `Drover.Native.slnx` never restore a desktop project. The desktop workflow runs it by path on each system.
 
 `src/Shared/Transport` holds how a client reaches the server, as source files linked into the native client: `AntiforgeryHandler` into its browser build; `AppRequests`, `NativeSession`, `NativeSessionTokens`, and `ServerAddress` into its device builds. `src/Shared/Web` holds the browser build's start script, service worker, notification scripts, and icons, and `src/Shared/Android` its Android notifications, shares, and file delivery. They were shared with the retired web client and Android shell and stay where they were.
 

@@ -122,6 +122,12 @@ The `docker-gate` service in `compose.yaml` is built from `src/Drover.EngineGate
 | --- | --- | --- | --- | --- |
 | `ghcr.io/wollomatic/socket-proxy` 1.14.0 | MIT | One maintainer, active, small Go program with no dependencies beyond the standard library | Forwards the Docker calls the sandbox adapter makes and refuses all others, so the server never holds the engine's socket | By digest, as `ntfy` is |
 
+The desktop app's screen layer will run one program it does not build, as a child process over MCP stdio, not a library ([ADR 0042](../adr/0042-the-screen-runs-through-a-pinned-driver.md)). Planned, not yet fetched by any code:
+
+| Program | License | Standing | Use | Pinned |
+| --- | --- | --- | --- | --- |
+| cua-driver (trycua/cua `libs/cua-driver`), default MIT driver only; the AGPL-3.0 perception extension is never fetched | MIT | Trycua, active, frequent releases; macOS parts use private system interfaces that system updates can break | Reads windows and their accessibility trees and drives input on the person's own Windows, macOS and Linux desktop | By version and per-platform SHA-256 in `driver.json`; macOS bundle signature checked before launch; telemetry off |
+
 ## Test and build dependencies
 
 The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/tree/1.9.1) (MIT) to package the existing Linux publish output. Both the tool and the [20251108 type-2 launcher](https://github.com/AppImage/type2-runtime/tree/20251108) are checksum-pinned. The launcher is a separate executable outside the DroverHand app. Its upstream license and notices, including libfuse's LGPL 2.1 terms, ship inside the AppImage under `usr/share/licenses/appimage`. The [launcher source and build instructions](https://github.com/AppImage/type2-runtime/blob/20251108/BUILD.md) identify the code needed to build a replacement runtime. Extract the DroverHand AppDir with `--appimage-extract` and use the replacement with appimagetool's `--runtime-file`.
@@ -142,8 +148,8 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 | `Microsoft.CodeAnalysis.CSharp` | MIT | Microsoft | Build `Drover.Analyzers`. Version 5.9.0, so `Drover.Analyzers` needs a compiler with Roslyn 5.9 or newer; SDK 11.0.100 ships 5.12. The SDK 10.0.115 compiler (Roslyn 5.0) refuses to load them (CS9057), which is why this repository needs SDK 11. `Drover.Data` privately overrides CSharp and CSharp.Workspaces to 5.9.0 for EF Core 11 design tooling |
 | `Microsoft.CodeAnalysis.CSharp.Workspaces` | MIT | Microsoft | Build `Drover.Analyzers.CodeFixes`. Kept out of `Drover.Analyzers` because the compiler hosts analyzers and must not load Workspaces (RS1038) |
 | `Microsoft.CodeAnalysis.CSharp.Analyzer.Testing`, `.CSharp.CodeFix.Testing` | MIT | Microsoft (Roslyn SDK) | Run analyzers and code fixes over source samples in `Drover.Analyzers.Tests`. The xUnit verifier packages are v2 only, so the tests use the default verifier. Samples compile against the running runtime, so nothing is downloaded. They pull in `Microsoft.VisualStudio.Validation`, MIT by URL only, mapped in `licenses/url-mappings.json` |
-| `System.Security.Cryptography.Pkcs` | MIT | Microsoft | Not used directly. Pinned to 11.0.1 because the Roslyn testing packages ask for 9.0.6, which has known vulnerabilities |
-| `Microsoft.Bcl.Cryptography` | MIT | Microsoft | Not used directly. Pinned to 11.0.1 because other packages ask for 10.0.2, which has a known vulnerability (GHSA-jhxf-6qff-p2jg) |
+| `System.Security.Cryptography.Pkcs` | MIT | Microsoft | Not used directly. Pinned to 11.0.0 because the Roslyn testing packages ask for 9.0.6, which has known vulnerabilities |
+| `Microsoft.Bcl.Cryptography` | MIT | Microsoft | Not used directly. Pinned to 11.0.1 because `Microsoft.IdentityModel.Tokens` asks for 10.0.2, which has known vulnerabilities |
 
 ## Considered and rejected
 

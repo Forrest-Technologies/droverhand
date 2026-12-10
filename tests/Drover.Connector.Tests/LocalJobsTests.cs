@@ -38,6 +38,47 @@ public sealed class LocalJobsTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_never_hands_the_command_a_secret_variable()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX shell syntax.");
+        var mark = Guid.NewGuid().ToString("N");
+        var secret = $"CHECK_{mark}_API_KEY";
+        var plain = $"CHECK_{mark}_PLAIN";
+        Environment.SetEnvironmentVariable(secret, "kept-here");
+        Environment.SetEnvironmentVariable(plain, "seen");
+        var chunks = new ConcurrentQueue<(string Stream, string Text)>();
+
+        try
+        {
+            await Jobs().Do(ConnectorJobKinds.Run, Run("env"), Collect(chunks), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(secret, null);
+            Environment.SetEnvironmentVariable(plain, null);
+        }
+
+        var seen = string.Concat(chunks.Select(chunk => chunk.Text));
+        seen.Should().NotContain(secret).And.NotContain("kept-here");
+        seen.Should().Contain($"{plain}=seen", "only secret-named variables are held back");
+    }
+
+    [Theory]
+    [InlineData("GITHUB_TOKEN", true)]
+    [InlineData("aws_secret_access_key", true)]
+    [InlineData("OPENAI_API_KEY", true)]
+    [InlineData("PGPASSWORD", true)]
+    [InlineData("DB_PASSWD", true)]
+    [InlineData("GOOGLE_APPLICATION_CREDENTIALS", true)]
+    [InlineData("STRIPE_APIKEY", true)]
+    [InlineData("DROVER_CONNECTOR_HOME", true)]
+    [InlineData("PATH", false)]
+    [InlineData("HOME", false)]
+    [InlineData("KEYBOARD_LAYOUT", false)]
+    public void A_secret_name_is_known_by_its_shape(string name, bool secret) =>
+        LocalProcess.IsSecretName(name).Should().Be(secret);
+
+    [Fact]
     public async Task Run_runs_in_the_offered_folder()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX shell syntax.");

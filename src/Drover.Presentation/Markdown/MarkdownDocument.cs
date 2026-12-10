@@ -64,9 +64,173 @@ public static class MarkdownDocument
         return document.Body is { } body ? ConvertChildren(body) : [];
     }
 
+    /// <summary>
+    /// Finds a safe block boundary in streaming markdown text so completed leading blocks can be parsed once and
+    /// reused while only the trailing block changes. Returns 0 when no safe boundary exists yet.
+    /// </summary>
+    public static int StablePrefixEnd(string text)
+    {
+        var fenceChar = '\0';
+        var fenceLength = 0;
+        var sawBlankLine = false;
+        var lastSafeSplit = 0;
+        var index = 0;
+
+        while (index < text.Length)
+        {
+            var lineStart = index;
+            while (index < text.Length && text[index] is not ('\n' or '\r'))
+            {
+                index++;
+            }
+
+            var lineEnd = index;
+            if (index < text.Length)
+            {
+                if (text[index] is '\r' && index + 1 < text.Length && text[index + 1] is '\n')
+                {
+                    index += 2;
+                }
+                else
+                {
+                    index++;
+                }
+            }
+
+            var line = text.AsSpan(lineStart, lineEnd - lineStart);
+            var trimmedStart = TrimUpToThreeSpaces(line);
+
+            if (fenceChar is not '\0')
+            {
+                if (ClosesFence(trimmedStart, fenceChar, fenceLength))
+                {
+                    fenceChar = '\0';
+                    fenceLength = 0;
+                }
+
+                continue;
+            }
+
+            if (IsBlank(line))
+            {
+                sawBlankLine = true;
+                continue;
+            }
+
+            if (sawBlankLine)
+            {
+                sawBlankLine = false;
+                if (lineStart > 0 && IsSafeBlockStart(line))
+                {
+                    lastSafeSplit = lineStart;
+                }
+            }
+
+            if (TryOpenFence(trimmedStart, out var openedChar, out var openedLength))
+            {
+                fenceChar = openedChar;
+                fenceLength = openedLength;
+            }
+        }
+
+        return lastSafeSplit;
+    }
+
     #endregion
 
     #region Conversion
+
+    private static ReadOnlySpan<char> TrimUpToThreeSpaces(ReadOnlySpan<char> line)
+    {
+        var spaces = 0;
+        while (spaces < 3 && spaces < line.Length && line[spaces] is ' ')
+        {
+            spaces++;
+        }
+
+        return line[spaces..];
+    }
+
+    private static bool IsBlank(ReadOnlySpan<char> line)
+    {
+        foreach (var character in line)
+        {
+            if (character is not (' ' or '\t'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryOpenFence(ReadOnlySpan<char> line, out char marker, out int length)
+    {
+        marker = '\0';
+        length = 0;
+
+        if (line.Length < 3 || line[0] is not ('`' or '~'))
+        {
+            return false;
+        }
+
+        var candidate = line[0];
+        var count = 0;
+        while (count < line.Length && line[count] == candidate)
+        {
+            count++;
+        }
+
+        if (count < 3)
+        {
+            return false;
+        }
+
+        if (candidate is '`' && line[count..].Contains('`'))
+        {
+            return false;
+        }
+
+        marker = candidate;
+        length = count;
+        return true;
+    }
+
+    private static bool ClosesFence(ReadOnlySpan<char> line, char marker, int minLength)
+    {
+        var count = 0;
+        while (count < line.Length && line[count] == marker)
+        {
+            count++;
+        }
+
+        return count >= minLength && IsBlank(line[count..]);
+    }
+
+    private static bool IsSafeBlockStart(ReadOnlySpan<char> line)
+    {
+        var first = line[0];
+        if (first is ' ' or '\t' or '-' or '*' or '+' or '>' or '[' or '=' or '|')
+        {
+            return false;
+        }
+
+        if (char.IsAsciiDigit(first))
+        {
+            var position = 1;
+            while (position < line.Length && char.IsAsciiDigit(line[position]))
+            {
+                position++;
+            }
+
+            if (position < line.Length && line[position] is '.' or ')')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static List<MarkdownNode> ConvertChildren(INode parent) =>
         [.. parent.ChildNodes.SelectMany(Convert)];

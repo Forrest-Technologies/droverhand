@@ -15,6 +15,10 @@ public static partial class ToolCards
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    private static readonly ConditionalWeakTable<ToolCallView, CachedCard> cards = [];
+
+    private static readonly ConditionalWeakTable<PartView, CachedCall> partCalls = [];
+
     private static readonly JsonSerializerOptions cardJson = new() { AllowOutOfOrderMetadataProperties = true };
 
     private static readonly Dictionary<string, ToolWords> builtIn = Known(
@@ -63,6 +67,45 @@ public static partial class ToolCards
     /// whole result, where the call's events hold only the start of it.
     /// </summary>
     public static ToolCard ToCard(this ToolCallView call, PartView? result = null)
+    {
+        if (cards.TryGetValue(call, out var cached) && Equals(cached.Result, result))
+        {
+            return cached.Card;
+        }
+
+        var card = BuildCard(call, result);
+        cards.AddOrUpdate(call, new CachedCard(result, card));
+        return card;
+    }
+
+    /// <summary>
+    /// The call as the stored messages tell it, for a call whose events this screen does not have: it ended as its
+    /// result says, or has not started when there is no result yet.
+    /// </summary>
+    public static ToolCallView FromParts(PartView call, PartView? result)
+    {
+        if (partCalls.TryGetValue(call, out var cached) && Equals(cached.Result, result))
+        {
+            return cached.View;
+        }
+
+        var built = new ToolCallView(
+            call.ToolCallId ?? Guid.Empty,
+            call.ToolName ?? string.Empty,
+            call.ToolName ?? string.Empty,
+            call.Arguments ?? "{}",
+            "allow",
+            result is null ? "requested" : result.IsError ? "failed" : "completed",
+            result?.IsError ?? false);
+        partCalls.AddOrUpdate(call, new CachedCall(result, built));
+        return built;
+    }
+
+    #endregion
+
+    #region Cards
+
+    private static ToolCard BuildCard(ToolCallView call, PartView? result)
     {
         var phase = PhaseOf(call);
         var words = WordsFor(call);
@@ -113,24 +156,6 @@ public static partial class ToolCards
 
         return phase is ToolPhase.Done ? card.AsNote(toolName, arguments, resultText) : card;
     }
-
-    /// <summary>
-    /// The call as the stored messages tell it, for a call whose events this screen does not have: it ended as its
-    /// result says, or has not started when there is no result yet.
-    /// </summary>
-    public static ToolCallView FromParts(PartView call, PartView? result) =>
-        new(
-            call.ToolCallId ?? Guid.Empty,
-            call.ToolName ?? string.Empty,
-            call.ToolName ?? string.Empty,
-            call.Arguments ?? "{}",
-            "allow",
-            result is null ? "requested" : result.IsError ? "failed" : "completed",
-            result?.IsError ?? false);
-
-    #endregion
-
-    #region Cards
 
     private static CardSpec? CardOf(string result)
     {
@@ -519,6 +544,10 @@ public static partial class ToolCards
 
     /// <summary>A tool in words: while it works, once it has, and what it asks to do.</summary>
     private sealed record ToolWords(string Doing, string Done, string Ask);
+
+    private sealed record CachedCard(PartView? Result, ToolCard Card);
+
+    private sealed record CachedCall(PartView? Result, ToolCallView View);
 
     #endregion
 }

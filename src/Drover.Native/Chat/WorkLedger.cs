@@ -37,6 +37,10 @@ public sealed class WorkLedger : Grid
 
     private IReadOnlyList<LedgerStep> steps = [];
 
+    private ChatEntryParameters? drawnParameters;
+
+    private bool drawn;
+
     // Closed until the person opens it.
     private bool open;
 
@@ -96,6 +100,13 @@ public sealed class WorkLedger : Grid
     /// <summary>Shows the work's steps. The list stays open or closed, and an open row stays open, as the work grows.</summary>
     public void Show(IReadOnlyList<LedgerStep> shown)
     {
+        if (drawn && drawnParameters == Parameters && ChatEntry.SameLedger(shown, steps))
+        {
+            return;
+        }
+
+        drawn = true;
+        drawnParameters = Parameters;
         steps = shown;
         zone.Label = TurnLedger.ListName(shown);
         Keyed.Sync(rows, shown, step => step.Key, _ => new LedgerRow(), (row, step) =>

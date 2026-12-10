@@ -16,6 +16,13 @@ public sealed record AgentChannel(Stream ToAgent, Stream FromAgent, Action Kill)
 /// </summary>
 public static class LocalProcess
 {
+    #region Private Fields
+
+    /// <summary>Parts of a variable name that mark it as a secret a command a bot runs never gets.</summary>
+    private static readonly string[] secretNameParts = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "APIKEY"];
+
+    #endregion
+
     #region Constants
 
     private const int ChunkCharacters = 4096;
@@ -69,6 +76,11 @@ public static class LocalProcess
             start.ArgumentList.Add(argument);
         }
 
+        foreach (var name in start.Environment.Keys.Where(IsSecretName).ToList())
+        {
+            start.Environment.Remove(name);
+        }
+
         using var process = Process.Start(start) ?? throw new ConnectorRefusedException($"{program} could not be started on this computer.");
         process.StandardInput.Close();
 
@@ -99,6 +111,16 @@ public static class LocalProcess
         cancellationToken.ThrowIfCancellationRequested();
         return new LocalProcessResult(null, TimedOut: true);
     }
+
+    /// <summary>
+    /// Whether a command a bot runs is started without the variable <paramref name="name"/>: a name holding TOKEN, SECRET,
+    /// PASSWORD, PASSWD, CREDENTIAL or APIKEY, ending in _KEY, or starting with DROVER_, in any case. A key the person
+    /// keeps in the shell's variables stays on the computer. An agent program keeps its variables, since it signs in with them.
+    /// </summary>
+    public static bool IsSecretName(string name) =>
+        secretNameParts.Any(part => name.Contains(part, StringComparison.OrdinalIgnoreCase))
+        || name.EndsWith("_KEY", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("DROVER_", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// How an agent program starts: the program itself with its arguments, never through a shell, in

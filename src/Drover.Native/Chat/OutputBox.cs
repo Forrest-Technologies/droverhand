@@ -26,6 +26,12 @@ internal sealed class OutputBox : Grid
 
     private IReadOnlyList<ToolOutputPiece> pieces = [];
 
+    private bool drawn;
+
+    private bool scrollQueued;
+
+    private Microsoft.UI.Xaml.Documents.Run? lastPieceRun;
+
     #endregion
 
     #region Constructors
@@ -95,15 +101,25 @@ internal sealed class OutputBox : Grid
     /// <summary>Shows what a tool printed, piece by piece, after the command that printed it where there is one.</summary>
     public void Show(string? promptMark, string? commandLine, IReadOnlyList<ToolOutputPiece> output)
     {
+        var sameHeader = prompt == promptMark && lead == commandLine;
+        if (drawn && sameHeader && SamePieces(pieces, output))
+        {
+            return;
+        }
+
+        var previous = pieces;
         (prompt, lead, pieces) = (promptMark, commandLine, output);
         copy.Label = CopyLabel ?? OutputWords.CopyOutput;
         copy.Visibility = CopyLabel is not null && pieces.Any(piece => piece.Text.Length > 0) ? Visibility.Visible : Visibility.Collapsed;
-        Paint();
+
+        if (!drawn || !sameHeader || !TryAppendOutput(previous, output))
+        {
+            Paint();
+        }
 
         if (FollowsEnd)
         {
-            scroll.UpdateLayout();
-            scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
+            QueueScrollToEnd();
         }
     }
 
@@ -116,6 +132,8 @@ internal sealed class OutputBox : Grid
 
     private void Paint()
     {
+        drawn = true;
+        lastPieceRun = null;
         box.Background = Tokens.Brush(this, Fill);
         box.BorderBrush = Tokens.Brush(this, "DvLine");
         box.CornerRadius = new(Rounded ? Tokens.Number("DvRadiusCard") : 0);
@@ -136,18 +154,85 @@ internal sealed class OutputBox : Grid
 
         foreach (var piece in pieces)
         {
-            if (piece.Stream is OutputWords.ErrorStream)
-            {
-                var danger = Tokens.Brush(this, "DvDanger");
-                words.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"{OutputWords.ErrorStream}: ", Foreground = danger, FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"] });
-                words.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = piece.Text, Foreground = danger });
-            }
-            else
-            {
-                words.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = piece.Text });
-            }
+            AppendPiece(piece);
         }
     }
+
+    private bool TryAppendOutput(IReadOnlyList<ToolOutputPiece> previous, IReadOnlyList<ToolOutputPiece> next)
+    {
+        if (next.Count < previous.Count)
+        {
+            return false;
+        }
+
+        var shared = previous.Count;
+        for (var index = 0; index < shared - 1; index++)
+        {
+            if (previous[index] != next[index])
+            {
+                return false;
+            }
+        }
+
+        if (shared > 0)
+        {
+            var lastPrevious = previous[shared - 1];
+            var lastNext = next[shared - 1];
+            if (lastPrevious.Stream != lastNext.Stream
+                || !lastNext.Text.StartsWith(lastPrevious.Text, StringComparison.Ordinal)
+                || lastPieceRun is null)
+            {
+                return false;
+            }
+
+            if (lastNext.Text.Length != lastPrevious.Text.Length)
+            {
+                lastPieceRun.Text = lastNext.Text;
+            }
+        }
+
+        for (var index = shared; index < next.Count; index++)
+        {
+            AppendPiece(next[index]);
+        }
+
+        return true;
+    }
+
+    private void AppendPiece(ToolOutputPiece piece)
+    {
+        if (piece.Stream is OutputWords.ErrorStream)
+        {
+            var danger = Tokens.Brush(this, "DvDanger");
+            words.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"{OutputWords.ErrorStream}: ", Foreground = danger, FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"] });
+            lastPieceRun = new Microsoft.UI.Xaml.Documents.Run { Text = piece.Text, Foreground = danger };
+            words.Inlines.Add(lastPieceRun);
+            return;
+        }
+
+        lastPieceRun = new Microsoft.UI.Xaml.Documents.Run { Text = piece.Text };
+        words.Inlines.Add(lastPieceRun);
+    }
+
+    private void QueueScrollToEnd()
+    {
+        if (scrollQueued)
+        {
+            return;
+        }
+
+        scrollQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ScrollToEnd);
+    }
+
+    private void ScrollToEnd()
+    {
+        scrollQueued = false;
+        scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
+    }
+
+    private static bool SamePieces(IReadOnlyList<ToolOutputPiece> a, IReadOnlyList<ToolOutputPiece> b) =>
+        ReferenceEquals(a, b) || (a.Count == b.Count && a.SequenceEqual(b));
 
     #endregion
 }

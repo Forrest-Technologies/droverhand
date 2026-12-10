@@ -32,6 +32,18 @@ public static partial class AppServices
             provider.GetRequiredService<ServerAddress>(),
             provider.GetRequiredService<NativeSession>(),
             settings.Transport()));
+#if !__ANDROID__ && !__IOS__
+        // This computer's connector reaches the same test server, and the system's folder dialog, which no check can
+        // answer, is answered with a folder made for the run.
+        services.AddSingleton<IThisComputer>(provider => new DesktopConnector(
+            provider.GetRequiredService<DroverApi>(),
+            provider.GetRequiredService<SessionState>(),
+            provider.GetRequiredService<ISecureStorage>(),
+            () => Task.FromResult<string?>(Checks.CheckFolder.Path),
+            origin => Checks.CheckFolder.Client(settings, origin),
+            provider.GetRequiredService<ILogger<DesktopConnector>>(),
+            "0.0.0"));
+#endif
     }
 
     #endregion
