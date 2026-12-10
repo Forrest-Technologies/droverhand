@@ -2,7 +2,7 @@
 #   docker build -f src/Drover.EngineGate/Dockerfile .
 # Base images are pinned by digest; dependabot proposes new digests.
 
-FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:2794448a07118a6eaf00f29ab5d2bf44928517ce5ff86505a63a69230374f599 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS build
 WORKDIR /src
 
 ENV DOTNET_NOLOGO=1 \
@@ -24,7 +24,7 @@ RUN dotnet publish src/Drover.EngineGate/Drover.EngineGate.csproj \
     --no-restore -c Release -o /app/publish \
     -maxcpucount:1 -p:UseSharedCompilation=false -p:BuildInParallel=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ca396ece3f2a2e62c7a03f1d7d710b8bc7e8c9dea5597d091178d9f5bfca13f0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ec42ae2b180bd5ac1bb71d9aa746edacde13428a75ebc4d859917742a63edc30 AS runtime
 WORKDIR /app
 COPY --from=build /app/publish .
 
