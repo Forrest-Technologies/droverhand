@@ -121,7 +121,7 @@ internal sealed class TalkWorkspace : Grid
     // conversation does, under the same name.
     private readonly MenuItem sideScreenItem = MenuItem.Marked(IconName.Screen, "Screen");
 
-    private readonly Dialog deleteSideChatDialog;
+    private Dialog? deleteSideChatDialog;
 
     private readonly TextBlock deleteSideChatQuestion = Styles.Text(null, "DvTextParagraph");
 
@@ -163,9 +163,21 @@ internal sealed class TalkWorkspace : Grid
 
     private string? mainShown;
 
+    private ConversationPane? mainPane;
+
     private string? railShown;
 
     private string? crewShown;
+
+    private AccessibilityView? crewHeadingView;
+
+    private AutomationHeadingLevel? titleHeadingLevel;
+
+    private string? botSettingsName;
+
+    private string? railBoxName;
+
+    private (double Width, bool Rail, string At, bool WideRail, double? CrewWidth, double? RailWidth, ThemeFile Theme, bool Black, Visibility Call, Visibility VideoCall, bool HasMenu)? fitState;
 
     private bool drawQueued;
 
@@ -207,8 +219,6 @@ internal sealed class TalkWorkspace : Grid
         shell.Children.Add(railBox);
         gate.Body = shell;
         Children.Add(gate);
-        deleteSideChatDialog = BuildDeleteSideChatDialog();
-        Children.Add(deleteSideChatDialog);
 
         model.PropertyChanged += (_, _) => QueueDraw();
         call.PropertyChanged += (_, _) => QueueDraw();
@@ -531,7 +541,6 @@ internal sealed class TalkWorkspace : Grid
         KeepCallOnScreen();
         DrawSideChatDelete();
         Fit();
-        Paint();
         TitleChanged?.Invoke();
 
         if (focusClose)
@@ -572,8 +581,17 @@ internal sealed class TalkWorkspace : Grid
 
         confirmSideChatDelete.IsEnabled = !model.DeletingSideChat;
         var name = model.SideChatToDelete;
-        deleteSideChatQuestion.Text = name is null ? null : $"Everything in “{name}” will be permanently deleted.";
-        deleteSideChatDialog.Open = name is not null;
+        if (name is not null && deleteSideChatDialog is null)
+        {
+            deleteSideChatDialog = BuildDeleteSideChatDialog();
+            Children.Add(deleteSideChatDialog);
+        }
+
+        if (deleteSideChatDialog is not null)
+        {
+            deleteSideChatQuestion.Text = name is null ? null : $"Everything in “{name}” will be permanently deleted.";
+            deleteSideChatDialog.Open = name is not null;
+        }
     }
 
     private void KeepCallOnScreen()
@@ -617,18 +635,20 @@ internal sealed class TalkWorkspace : Grid
     private void DrawCrew()
     {
         var ready = model.NotReady is WorkspaceState.Ready;
-        AutomationProperties.SetAccessibilityView(crewHeading, model.At is "crew" ? AccessibilityView.Content : AccessibilityView.Raw);
+        var headingView = model.At is "crew" ? AccessibilityView.Content : AccessibilityView.Raw;
+        if (crewHeadingView != headingView)
+        {
+            crewHeadingView = headingView;
+            AutomationProperties.SetAccessibilityView(crewHeading, headingView);
+        }
+
         search.Visibility = Shown(ready);
         crew.Visibility = Shown(ready && !search.IsActive);
 
         if (ready)
         {
-            crew.Crew = model.Crew;
             crew.PictureOf = model.PictureOf;
-            crew.SelectedId = model.Shown?.Id;
-            crew.Working = model.WorkingBots;
-            crew.ForYou = model.ForYou;
-            crew.Handoffs = model.Handoffs;
+            crew.Update(model.Crew, model.Shown?.Id, model.WorkingBots, model.ForYou, model.Handoffs);
         }
 
         // A narrow window shows what stands in for the workspace in the list; a wide one shows it in the main area.
@@ -646,11 +666,25 @@ internal sealed class TalkWorkspace : Grid
         var conversation = model.NotReady is WorkspaceState.Ready && !model.FormerMissing && shown is not null && model.Address.FormerThreadId is null;
         mainHeader.Visibility = Shown(conversation);
 
-        var key = conversation ? $"pane:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(model.MainPane)}" : NoticeKey();
+        var key = conversation ? "pane" : NoticeKey();
         if (key != mainShown)
         {
             mainShown = key;
-            mainBody.Content = conversation ? new ConversationPane { Model = model.MainPane } : Centered(NotReady());
+            if (conversation)
+            {
+                mainPane ??= new ConversationPane();
+                mainPane.Model = model.MainPane;
+                mainBody.Content = mainPane;
+            }
+            else
+            {
+                mainPane?.Model = null;
+                mainBody.Content = Centered(NotReady());
+            }
+        }
+        else if (conversation && mainPane is not null)
+        {
+            mainPane.Model = model.MainPane;
         }
 
         if (!conversation || shown is null)
@@ -663,8 +697,19 @@ internal sealed class TalkWorkspace : Grid
         head.ImageUrl = model.PictureOf(shown);
         head.State = model.MainPane?.LookState ?? AvatarState.Rest;
         title.Text = shown.Name;
-        AutomationProperties.SetName(botSettings, $"Open {shown.Name} settings");
-        AutomationProperties.SetHeadingLevel(title, model.At is "main" ? AutomationHeadingLevel.Level1 : AutomationHeadingLevel.Level2);
+        var settingsName = $"Open {shown.Name} settings";
+        if (botSettingsName != settingsName)
+        {
+            botSettingsName = settingsName;
+            AutomationProperties.SetName(botSettings, settingsName);
+        }
+
+        var headingLevel = model.At is "main" ? AutomationHeadingLevel.Level1 : AutomationHeadingLevel.Level2;
+        if (titleHeadingLevel != headingLevel)
+        {
+            titleHeadingLevel = headingLevel;
+            AutomationProperties.SetHeadingLevel(title, headingLevel);
+        }
         paused.Visibility = Shown(ChatRows.IsPaused(shown));
         sideChats.Label = model.SideChatsLabel;
         callButton.Visibility = Shown(call.OffersCall && model.MainPane is { ReadOnly: false });
@@ -769,7 +814,11 @@ internal sealed class TalkWorkspace : Grid
     {
         foreach (var (isOpen, item) in menuWays)
         {
-            AutomationProperties.SetItemStatus(item, isOpen(model.Side) ? "Open" : string.Empty);
+            var status = isOpen(model.Side) ? "Open" : string.Empty;
+            if (AutomationProperties.GetItemStatus(item) != status)
+            {
+                AutomationProperties.SetItemStatus(item, status);
+            }
         }
     }
 
@@ -790,7 +839,11 @@ internal sealed class TalkWorkspace : Grid
             return;
         }
 
-        AutomationProperties.SetName(railBox, model.RailName);
+        if (railBoxName != model.RailName)
+        {
+            railBoxName = model.RailName;
+            AutomationProperties.SetName(railBox, model.RailName);
+        }
         railUp.Icon = model.RailCloses ? IconName.Close : IconName.ArrowLeft;
         railUp.Label = model.RailCloses ? model.CloseRailName : model.AllSideChatsName;
         railUp.Address = model.RailUp(shown.Id);
@@ -1011,6 +1064,25 @@ internal sealed class TalkWorkspace : Grid
         {
             return;
         }
+
+        var state = (
+            width,
+            model.CanShowRail,
+            model.At,
+            model.HasWideRail,
+            preferredCrewWidth,
+            preferredRailWidth,
+            ThemeTokens.Current,
+            ThemeTokens.Black,
+            callButton.Visibility,
+            videoCallButton.Visibility,
+            menu is not null);
+        if (fitState == state)
+        {
+            return;
+        }
+
+        fitState = state;
 
         var phone = width < (double)Styles.Dictionary["DvBreakPhone"];
         var crewBeside = width >= (double)Styles.Dictionary["DvBreakCrew"];

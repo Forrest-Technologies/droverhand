@@ -50,6 +50,7 @@ public static class ThemeTokens
         WriteNumbers(dark);
         WriteDerived(dark);
         WriteFaces(dark.Faces);
+        Tokens.Invalidate();
         Styles.Reload();
 
         (Current, Black) = (theme, black);

@@ -51,14 +51,19 @@ public sealed class SessionGate : Grid
 
     private void Show()
     {
-        Children.Clear();
-
         switch (model.State)
         {
             case GateState.SignedIn when body is not null:
+                if (Children.Count == 1 && ReferenceEquals(Children[0], body))
+                {
+                    return;
+                }
+
+                Children.Clear();
                 Children.Add(body);
                 break;
             case GateState.Unreachable:
+                Children.Clear();
                 var column = new StackPanel();
                 column.Children.Add(new EmptyState
                 {
@@ -71,6 +76,12 @@ public sealed class SessionGate : Grid
                 Children.Add(Centered(column));
                 break;
             default:
+                if (Children.Count == 1 && Children[0] is Splash)
+                {
+                    return;
+                }
+
+                Children.Clear();
                 Children.Add(new Splash());
                 break;
         }

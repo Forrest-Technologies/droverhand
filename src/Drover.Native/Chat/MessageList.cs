@@ -11,6 +11,10 @@ public sealed class MessageList : Grid
 
     private const double FramesInAFade = 4;
 
+    private const int EntriesStart = 2;
+
+    private const int EntriesTail = 5;
+
     private readonly ScrollViewer scroller = new()
     {
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -83,11 +87,33 @@ public sealed class MessageList : Grid
     // One delegate for every refresh, so a message's parameters stay equal while nothing changed in them.
     private readonly Action<Guid> focusAnswer;
 
+    private readonly Func<Guid, bool, Task<string?>> decide;
+
+    private readonly Action<Guid> showMoment;
+
     private Window? window;
 
     private MessageListViewModel? model;
 
     private ChatEntryParameters? parameters;
+
+    private MessageListViewModel? cachedCallbacksFor;
+
+    private Func<Guid, Task>? cachedShowVersion;
+
+    private Func<Guid, Task>? cachedRegenerate;
+
+    private Func<Guid, string, Task>? cachedEdit;
+
+    private Func<Guid, Task>? cachedDelete;
+
+    private Func<Guid, string, Task>? cachedChangeText;
+
+    private Func<Guid, string, Task>? cachedReact;
+
+    private string? shownName;
+
+    private string? shownDay;
 
     private ImmutableHashSet<Guid> forgotten = [];
 
@@ -125,6 +151,8 @@ public sealed class MessageList : Grid
     public MessageList()
     {
         focusAnswer = callId => FocusAnswer(callId, null, showCard: true);
+        decide = Decide;
+        showMoment = ShowMoment;
         AutomationProperties.SetAutomationId(scroller, "MessageList");
         BuildStart();
         BuildThinking();
@@ -234,6 +262,15 @@ public sealed class MessageList : Grid
             {
                 pressedApproval = null;
                 answered = [];
+                pinned?.Unpin();
+                pinned = null;
+                atFoot = true;
+                keptOffset = null;
+                replyKey = null;
+                replyRun = null;
+                shownFailure = null;
+                shownDay = null;
+                dayPill.Visibility = Visibility.Collapsed;
             }
 
             model = value;
@@ -249,7 +286,7 @@ public sealed class MessageList : Grid
     }
 
     /// <summary>How many messages are on the page now, for a bench that measures the list.</summary>
-    public int Count => column.Children.OfType<ChatEntry>().Count();
+    public int Count => Math.Max(0, column.Children.Count - EntriesStart - EntriesTail);
 
     #endregion
 
@@ -319,12 +356,12 @@ public sealed class MessageList : Grid
 
     // The bot thinking before any of its words: its head on a plate with the words beside it where a conversation is
     // set as a document, and one small pill holding the head and the words where both sides speak in bubbles.
-    private void LayThinking()
+    private bool LayThinking()
     {
         var style = ThemeTokens.Current.Surfaces.Conversation;
         if (style == thinkingStyle)
         {
-            return;
+            return false;
         }
 
         thinkingStyle = style;
@@ -348,7 +385,7 @@ public sealed class MessageList : Grid
             SetColumn(thinkingFrom, 1);
             thinkingPlate.Children.Add(thinkingFrom);
             thinking.Children.Add(thinkingPlate);
-            return;
+            return true;
         }
 
         thinkingPlate.Padding = new(Tokens.Number("DvSpace1"));
@@ -359,6 +396,7 @@ public sealed class MessageList : Grid
         SetColumn(thinkingFrom, 1);
         thinking.Children.Add(thinkingPlate);
         thinking.Children.Add(thinkingFrom);
+        return true;
     }
 
     // A press showed an older reply's actions: the ones a press showed on another reply go.
@@ -429,7 +467,12 @@ public sealed class MessageList : Grid
             replyKey = atFoot ? key : null;
         }
 
-        AutomationProperties.SetName(scroller, list.Name);
+        if (shownName != list.Name)
+        {
+            shownName = list.Name;
+            AutomationProperties.SetName(scroller, list.Name);
+        }
+
         var with = Parameters(list);
 
         start.Visibility = Shown(list.IsEmpty);
@@ -445,13 +488,13 @@ public sealed class MessageList : Grid
             message => message.Key,
             _ => NewEntry(),
             (entry, message) => entry.Show(message, with, list.IsMoment(message), list.IsNewestReply(message)),
-            start: 2,
-            tail: 5);
+            start: EntriesStart,
+            tail: EntriesTail);
 
         earlier.Visibility = Shown(list.HasEarlier);
         newest.Visibility = Shown(list.Later > 0);
 
-        LayThinking();
+        var styleChanged = LayThinking();
         thinking.Visibility = Shown(list.ShowsThinking);
         thinkingName.Text = list.BotName;
         ShowLive(list);
@@ -465,7 +508,11 @@ public sealed class MessageList : Grid
         notice.Text = list.Notice;
         notice.Visibility = Shown(ends && !string.IsNullOrWhiteSpace(list.Notice));
         spoken.Say(list.Spoken);
-        Paint();
+        if (styleChanged)
+        {
+            Paint();
+        }
+
         held?.Invoke();
         ShowDay();
         if (answering is { } callId)
@@ -554,6 +601,17 @@ public sealed class MessageList : Grid
             forgotten = [.. list.ForgottenNotes];
         }
 
+        if (!ReferenceEquals(cachedCallbacksFor, list))
+        {
+            cachedCallbacksFor = list;
+            cachedShowVersion = list.ShowVersion;
+            cachedRegenerate = list.Regenerate;
+            cachedEdit = list.Edit;
+            cachedDelete = list.Delete;
+            cachedChangeText = list.ChangeText;
+            cachedReact = list.React;
+        }
+
         var now = new ChatEntryParameters(list.BotName, list.BotHue)
         {
             BotId = list.BotId,
@@ -563,7 +621,7 @@ public sealed class MessageList : Grid
             Asker = list.Asker,
             TimeFormat = display.MessageTimes,
             RunAddress = list.RunAddress,
-            Decide = list.Decide is null ? null : Decide,
+            Decide = list.Decide is null ? null : decide,
             SendCard = list.SendCard,
             Forget = list.Forget,
             ForgottenNotes = forgotten,
@@ -571,15 +629,15 @@ public sealed class MessageList : Grid
             Takeovers = list.Takeovers,
             ReadWhole = list.ReadWhole,
             LoadUsage = list.LoadUsage,
-            ShowVersion = list.OnShowVersion is null ? null : list.ShowVersion,
-            Regenerate = list.OnRegenerate is null ? null : list.Regenerate,
-            Edit = list.OnEdit is null ? null : list.Edit,
-            Delete = list.OnDelete is null ? null : list.Delete,
-            ChangeText = list.OnChangeText is null ? null : list.ChangeText,
-            React = list.CanReact && list.OnReact is not null ? list.React : null,
+            ShowVersion = list.OnShowVersion is null ? null : cachedShowVersion,
+            Regenerate = list.OnRegenerate is null ? null : cachedRegenerate,
+            Edit = list.OnEdit is null ? null : cachedEdit,
+            Delete = list.OnDelete is null ? null : cachedDelete,
+            ChangeText = list.OnChangeText is null ? null : cachedChangeText,
+            React = list.CanReact && list.OnReact is not null ? cachedReact : null,
             Answered = answered,
             FocusAnswer = focusAnswer,
-            ShowMessage = ShowMoment,
+            ShowMessage = showMoment,
             Reply = list.Reply,
         };
 
@@ -755,8 +813,7 @@ public sealed class MessageList : Grid
         var view = scroller.VerticalOffset;
         FrameworkElement? reading = HasFocus(earlier)
             ? earlier
-            : column.Children.OfType<ChatEntry>().FirstOrDefault(entry =>
-                entry.Tag is string name && stays.Contains(name) && Top(entry) + entry.ActualHeight > view);
+            : FirstVisibleStayingEntry(stays, view);
 
         if (reading is null)
         {
@@ -782,25 +839,126 @@ public sealed class MessageList : Grid
     {
         var offset = scroller.VerticalOffset;
         var bottom = offset + scroller.ViewportHeight;
-        var first = atFoot ? null : column.Children.OfType<ChatEntry>().FirstOrDefault(entry =>
-        {
-            if (entry.ActualHeight <= 0 || entry.Timestamp is null)
-            {
-                return false;
-            }
+        var first = atFoot ? null : FirstVisibleDatedEntry(offset, bottom);
 
-            var top = Top(entry);
-            return top < bottom && top + entry.ActualHeight > offset;
-        });
-
-        dayPill.Visibility = Shown(first?.Timestamp is not null);
         if (first?.Timestamp is { } at)
         {
             var local = at.ToLocalTime();
-            day.Text = local.ToString(
+            var label = local.ToString(
                 local.Year == DateTime.Now.Year ? "ddd, MMM d" : "MMM d, yyyy",
                 System.Globalization.CultureInfo.CurrentCulture);
+            if (label != shownDay)
+            {
+                shownDay = label;
+                day.Text = label;
+            }
+
+            dayPill.Visibility = Visibility.Visible;
         }
+        else
+        {
+            shownDay = null;
+            dayPill.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private ChatEntry? FirstVisibleStayingEntry(HashSet<string> stays, double view)
+    {
+        var end = column.Children.Count - EntriesTail;
+        var start = FirstVisibleIndexAtOrAfter(view, end);
+        for (var i = start; i < end; i++)
+        {
+            if (column.Children[i] is ChatEntry entry
+                && entry.Tag is string name
+                && stays.Contains(name)
+                && Top(entry) + entry.ActualHeight > view)
+            {
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
+    private ChatEntry? FirstVisibleDatedEntry(double offset, double bottom)
+    {
+        var end = column.Children.Count - EntriesTail;
+        var start = FirstVisibleIndexAtOrAfter(offset, end);
+        for (var i = start; i < end; i++)
+        {
+            if (column.Children[i] is not ChatEntry entry || entry.ActualHeight <= 0)
+            {
+                continue;
+            }
+
+            var top = Top(entry);
+            if (top >= bottom)
+            {
+                break;
+            }
+
+            if (entry.Timestamp is not null && top + entry.ActualHeight > offset)
+            {
+                return entry;
+            }
+        }
+
+        return null;
+    }
+
+    // Entries sit in monotonic vertical order inside the column, so binary search finds the first visible entry in
+    // O(log N) TransformToVisual calls instead of walking every message on every scroll event.
+    private int FirstVisibleIndexAtOrAfter(double offset, int end)
+    {
+        var low = EntriesStart;
+        var high = end;
+        while (low < high)
+        {
+            var mid = low + ((high - low) / 2);
+            if (column.Children[mid] is ChatEntry entry && entry.ActualHeight > 0)
+            {
+                if (Top(entry) + entry.ActualHeight > offset)
+                {
+                    high = mid;
+                }
+                else
+                {
+                    low = mid + 1;
+                }
+            }
+            else
+            {
+                var probe = mid + 1;
+                while (probe < high && (column.Children[probe] is not ChatEntry next || next.ActualHeight <= 0))
+                {
+                    probe++;
+                }
+
+                if (probe < high && column.Children[probe] is ChatEntry measured && Top(measured) + measured.ActualHeight <= offset)
+                {
+                    low = probe + 1;
+                }
+                else
+                {
+                    high = mid;
+                }
+            }
+        }
+
+        return low;
+    }
+
+    private ChatEntry? FindEntryFromEnd(string key)
+    {
+        for (var i = column.Children.Count - EntriesTail - 1; i >= EntriesStart; i--)
+        {
+            if (column.Children[i] is ChatEntry entry && entry.Tag as string == key)
+            {
+                return entry;
+            }
+        }
+
+        return null;
     }
 
     private double Top(FrameworkElement entry) => entry.TransformToVisual(floor).TransformPoint(new(0, 0)).Y;
@@ -830,7 +988,7 @@ public sealed class MessageList : Grid
             return;
         }
 
-        if (replyKey is not null && column.Children.OfType<ChatEntry>().FirstOrDefault(entry => entry.Tag as string == replyKey) is { } reply)
+        if (replyKey is not null && FindEntryFromEnd(replyKey) is { } reply)
         {
             // The page never moves back by itself. A reply whose top is already above the view, because its words came
             // after work that filled the view or the page was opened in the middle of it, is followed to its end.

@@ -5,28 +5,55 @@ internal static class CardQuotes
 {
     #region Public Methods
 
-    public static Action Apply(List<ChatMessage> messages, IReadOnlyList<MessageView> stored)
+    public static Action Apply(List<ChatMessage> messages, IReadOnlyDictionary<string, MessageView> source)
     {
-        var source = stored.ToDictionary(message => message.Id.ToString());
-        var cards = messages.SelectMany(message => message.Tools)
-            .Where(tool => tool.Card is not null)
-            .GroupBy(tool => tool.Id)
-            .ToDictionary(group => group.Key, group => group.Last().Card!);
+        var hasAnswers = false;
+        foreach (var message in messages)
+        {
+            if (message.FromPerson && source.TryGetValue(message.Key, out var original) && FirstAnswer(original) is not null)
+            {
+                hasAnswers = true;
+                break;
+            }
+        }
+
+        if (!hasAnswers)
+        {
+            return static () => { };
+        }
+
+        Dictionary<Guid, CardSpec> cards = [];
+        foreach (var message in messages)
+        {
+            foreach (var tool in message.Tools)
+            {
+                if (tool.Card is { } card)
+                {
+                    cards[tool.Id] = card;
+                }
+            }
+        }
+
         return () =>
         {
-            var reachable = messages.SelectMany(message => message.Tools)
-                .Where(tool => tool.Card is not null)
-                .Select(tool => tool.Id)
-                .ToHashSet();
+            HashSet<Guid> reachable = [];
+            foreach (var message in messages)
+            {
+                foreach (var tool in message.Tools)
+                {
+                    if (tool.Card is not null)
+                    {
+                        reachable.Add(tool.Id);
+                    }
+                }
+            }
 
             for (var index = 0; index < messages.Count; index++)
             {
                 var message = messages[index];
                 if (!message.FromPerson
-                    || source.GetValueOrDefault(message.Key)?.Parts
-                        .Select(part => part.Answer)
-                        .OfType<CardAnswer>()
-                        .FirstOrDefault() is not { } answer)
+                    || !source.TryGetValue(message.Key, out var original)
+                    || FirstAnswer(original) is not { } answer)
                 {
                     continue;
                 }
@@ -45,6 +72,23 @@ internal static class CardQuotes
                 };
             }
         };
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private static CardAnswer? FirstAnswer(MessageView message)
+    {
+        foreach (var part in message.Parts)
+        {
+            if (part.Answer is { } answer)
+            {
+                return answer;
+            }
+        }
+
+        return null;
     }
 
     #endregion

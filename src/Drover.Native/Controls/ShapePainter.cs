@@ -3,6 +3,12 @@ namespace Drover.Native.Controls;
 /// <summary>Draws the shapes of a drawing kept as data: an icon's strokes, the parts of a bot's character.</summary>
 internal static class ShapePainter
 {
+    #region Private Fields
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SKPath> parsedPaths = new(StringComparer.Ordinal);
+
+    #endregion
+
     #region Public Methods
 
     public static SKColor ToSkia(this Color color) => new(color.R, color.G, color.B, color.A);
@@ -22,14 +28,14 @@ internal static class ShapePainter
 
     public static void Fill(SKCanvas canvas, SvgShape shape, SKColor color)
     {
-        using var outline = Outline(shape);
+        var outline = CachedOutline(shape);
         using var paint = new SKPaint { Style = SKPaintStyle.Fill, Color = color, IsAntialias = true };
         canvas.DrawPath(outline, paint);
     }
 
     public static void Stroke(SKCanvas canvas, SvgShape shape, SKColor color, float width, bool round)
     {
-        using var outline = Outline(shape);
+        var outline = CachedOutline(shape);
         using var paint = new SKPaint
         {
             Style = SKPaintStyle.Stroke,
@@ -41,6 +47,13 @@ internal static class ShapePainter
         };
         canvas.DrawPath(outline, paint);
     }
+
+    #endregion
+
+    #region Private Methods
+
+    private static SKPath CachedOutline(SvgShape shape) =>
+        parsedPaths.GetOrAdd(shape.PathData, SKPath.ParseSvgPathData);
 
     #endregion
 }

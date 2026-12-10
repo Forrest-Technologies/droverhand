@@ -24,6 +24,8 @@ public sealed class Menu : Grid
 
     private FrameworkElement? opener;
 
+    private bool listDirty = true;
+
     #endregion
 
     #region Constructors
@@ -51,9 +53,9 @@ public sealed class Menu : Grid
             }
         };
         list.KeyDown += (_, key) => Move(key);
-        Items.CollectionChanged += (_, _) => Describe();
+        Items.CollectionChanged += (_, _) => MarkListDirty();
         Describe();
-        this.WhenShownOrRethemed(Describe);
+        this.WhenShownOrRethemed(Rethemed);
     }
 
     #endregion
@@ -72,7 +74,7 @@ public sealed class Menu : Grid
         Dp.Register<Menu, bool>(nameof(ShowTriggerLabel), true, menu => menu.Describe());
 
     public static readonly DependencyProperty HeaderProperty =
-        Dp.Register<Menu, UIElement?>(nameof(Header), null, menu => menu.Describe());
+        Dp.Register<Menu, UIElement?>(nameof(Header), null, menu => menu.MarkListDirty());
 
     public string Label
     {
@@ -149,6 +151,7 @@ public sealed class Menu : Grid
     internal void OpenAt(Pressable anchor)
     {
         opener = anchor;
+        SyncList();
         StyleList(anchor);
         flyout.ShowAt(anchor);
     }
@@ -168,6 +171,7 @@ public sealed class Menu : Grid
         }
 
         opener = anchor;
+        SyncList();
 
         if (place is not { } point)
         {
@@ -212,7 +216,34 @@ public sealed class Menu : Grid
         (trigger.Fill, trigger.Line) = ShowTriggerLabel ? ("DvBg2", "DvLine") : (null, null);
         AutomationProperties.SetName(trigger, AccessibleLabel ?? Label);
         AutomationProperties.SetName(list, Label);
+    }
 
+    private void Rethemed()
+    {
+        Describe();
+        if (Header is not null)
+        {
+            MarkListDirty();
+        }
+    }
+
+    private void MarkListDirty()
+    {
+        listDirty = true;
+        if (flyout.IsOpen)
+        {
+            SyncList();
+        }
+    }
+
+    private void SyncList()
+    {
+        if (!listDirty)
+        {
+            return;
+        }
+
+        listDirty = false;
         list.Children.Clear();
 
         if (Header is { } header)

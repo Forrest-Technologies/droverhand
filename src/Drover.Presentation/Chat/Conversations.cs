@@ -85,6 +85,8 @@ public static class Conversations
         var host = run?.Messages.LastOrDefault(message => message.Role is BotRole)?.Id;
 
         List<ChatMessage> conversation = [];
+        Dictionary<string, MessageView> byKey = new(shown.Count, StringComparer.Ordinal);
+        var hasVersions = false;
 
         foreach (var message in shown)
         {
@@ -108,27 +110,35 @@ public static class Conversations
                 unplaced.Clear();
             }
 
-            conversation.Add(ToChatMessage(message, cards, fileAddress) with { At = at, RunId = RunOf(message, run) });
+            var key = message.Id.ToString();
+            byKey[key] = message;
+            if (message.Versions is not null)
+            {
+                hasVersions = true;
+            }
+
+            var owned = reader is null
+                || (message.Role is PersonRole ? message.AuthorUserId == reader.UserId : message.RunPrincipalUserId == reader.UserId);
+            var entry = ToChatMessage(message, key, cards, fileAddress, at, RunOf(message, run), owned);
+            if (entry is not { Text.Length: 0, Tools.Count: 0, Files.Count: 0, Reasoning: null, Sources.Count: 0 })
+            {
+                conversation.Add(entry);
+            }
         }
 
-        conversation.RemoveAll(message => message is { Text.Length: 0, Tools.Count: 0, Files.Count: 0, Reasoning: null, Sources.Count: 0 });
-        var principals = shown.Where(message => message.RunPrincipalUserId is not null)
-            .ToDictionary(message => message.Id.ToString(), message => message.RunPrincipalUserId);
-        var owners = reader is null
-            ? []
-            : shown.ToDictionary(
-                message => message.Id.ToString(),
-                message => message.Role is PersonRole ? message.AuthorUserId == reader.UserId : message.RunPrincipalUserId == reader.UserId);
-        conversation = [.. conversation.Select(message => owners.TryGetValue(message.Key, out var owned) ? message with { Owned = owned } : message)];
-        MarkReplyEnds(conversation, run, entry => reader?.MayRead(principals.GetValueOrDefault(entry.Key)) ?? false);
+        MarkReplyEnds(conversation, run, entry => reader?.MayRead(byKey.GetValueOrDefault(entry.Key)?.RunPrincipalUserId) ?? false);
 
         AddUnplaced(conversation, unplaced, run, handover);
-        var applyQuotes = CardQuotes.Apply(conversation, shown);
-        CardStates.Apply(conversation, shown, cardReader);
+        var applyQuotes = CardQuotes.Apply(conversation, byKey);
+        CardStates.Apply(conversation, byKey, cardReader);
         applyQuotes();
-        PlaceVersions(conversation, shown);
+        if (hasVersions)
+        {
+            PlaceVersions(conversation, shown);
+        }
+
         ReplyQuotes.Apply(conversation, shown, cardReader?.UserId);
-        return LeadToRuns(conversation, shown);
+        return LeadToRuns(conversation, byKey);
     }
 
     /// <summary>
@@ -179,17 +189,33 @@ public static class Conversations
             var message = conversation[index];
             var stored = Guid.TryParse(message.Key, out _);
             var endsReply = !message.FromPerson && (message.RunId is not { } runId || !endsRun.TryGetValue(runId, out var last) || last == index);
-            offered.Add(message with
-            {
-                MayEdit = free && index == lastAsked && stored,
-                MayRegenerate = free && index == lastReply && index > lastAsked && lastAsked >= 0 && stored,
-                MayResend = free && message is { FromPerson: true, Pending: false, Owned: true } && stored,
-                MayAnother = free && message is { FromPerson: false, Streaming: false, Text.Length: > 0, Owned: true } && stored && sawPerson,
-                MayChangeText = message.Owned && stored && message.Text.Length > 0
-                    && (message.FromPerson ? message.Pending : free && endsReply && !message.Streaming && !message.UnusableToolRequest),
-                MayDelete = message.Owned && stored && !message.Streaming && (message.Pending || free),
-                Versions = message.Versions is { } versions && versions.Enabled != free ? versions with { Enabled = free } : message.Versions,
-            });
+            var mayEdit = free && index == lastAsked && stored;
+            var mayRegenerate = free && index == lastReply && index > lastAsked && lastAsked >= 0 && stored;
+            var mayResend = free && message is { FromPerson: true, Pending: false, Owned: true } && stored;
+            var mayAnother = free && message is { FromPerson: false, Streaming: false, Text.Length: > 0, Owned: true } && stored && sawPerson;
+            var mayChangeText = message.Owned && stored && message.Text.Length > 0
+                && (message.FromPerson ? message.Pending : free && endsReply && !message.Streaming && !message.UnusableToolRequest);
+            var mayDelete = message.Owned && stored && !message.Streaming && (message.Pending || free);
+            var versions = message.Versions is { } existing && existing.Enabled != free ? existing with { Enabled = free } : message.Versions;
+            var unchanged = message.MayEdit == mayEdit
+                && message.MayRegenerate == mayRegenerate
+                && message.MayResend == mayResend
+                && message.MayAnother == mayAnother
+                && message.MayChangeText == mayChangeText
+                && message.MayDelete == mayDelete
+                && ReferenceEquals(message.Versions, versions);
+            offered.Add(unchanged
+                ? message
+                : message with
+                {
+                    MayEdit = mayEdit,
+                    MayRegenerate = mayRegenerate,
+                    MayResend = mayResend,
+                    MayAnother = mayAnother,
+                    MayChangeText = mayChangeText,
+                    MayDelete = mayDelete,
+                    Versions = versions,
+                });
 
             if (message.FromPerson)
             {
@@ -246,7 +272,14 @@ public static class Conversations
 
     #region Private Methods
 
-    private static ChatMessage ToChatMessage(MessageView message, List<ToolCard> cards, Func<Guid, string>? fileAddress)
+    private static ChatMessage ToChatMessage(
+        MessageView message,
+        string key,
+        List<ToolCard> cards,
+        Func<Guid, string>? fileAddress,
+        DateTimeOffset? at,
+        Guid? runId,
+        bool owned)
     {
         var fromPerson = message.Role is PersonRole;
         var words = Words(message);
@@ -266,8 +299,11 @@ public static class Conversations
             && sources.Count == 0
             && UnusableToolRequests.IsUnusableRequest(words);
 
-        var shown = new ChatMessage(message.Id.ToString(), fromPerson, words, message.IsStreaming, message.IsPending)
+        var shown = new ChatMessage(key, fromPerson, words, message.IsStreaming, message.IsPending)
         {
+            At = at,
+            RunId = runId,
+            Owned = owned,
             SentBy = SentBy(message),
             ReceivedWithCall = message.Parts.FirstOrDefault(part => part.Kind is CallBodyKind)?.Text,
             MayReply = message.Position is not null && !message.IsStreaming && !message.IsPending && !message.Withheld,
@@ -277,9 +313,21 @@ public static class Conversations
             Withheld = message.Withheld,
             UnusableToolRequest = unusableToolRequest,
         };
-        shown = message.Reactions.Count == 0 ? shown : shown with { Reactions = message.Reactions };
-        shown = files.Count == 0 ? shown : shown with { Files = files };
-        shown = sources.Count == 0 ? shown : shown with { Sources = sources };
+        if (message.Reactions.Count > 0)
+        {
+            shown = shown with { Reactions = message.Reactions };
+        }
+
+        if (files.Count > 0)
+        {
+            shown = shown with { Files = files };
+        }
+
+        if (sources.Count > 0)
+        {
+            shown = shown with { Sources = sources };
+        }
+
         return cards.Count == 0 ? shown : shown with { Tools = cards };
     }
 
@@ -324,6 +372,12 @@ public static class Conversations
     // to the same message, so the switch stands at the end of the reply shown: its last words, or its last message.
     private static void PlaceVersions(List<ChatMessage> conversation, List<MessageView> shown)
     {
+        Dictionary<string, int> indexByKey = new(conversation.Count, StringComparer.Ordinal);
+        for (var i = 0; i < conversation.Count; i++)
+        {
+            indexByKey[conversation[i].Key] = i;
+        }
+
         for (var index = 0; index < shown.Count; index++)
         {
             if (shown[index] is not { Versions: { } versions } message || VersionSwitch.For(message.Id, versions) is not { } place)
@@ -332,8 +386,8 @@ public static class Conversations
             }
 
             var at = message.Role is PersonRole
-                ? conversation.FindIndex(entry => entry.Key == message.Id.ToString())
-                : EndOfReply(conversation, [.. shown.Skip(index).TakeWhile(each => each.Role is BotRole).Select(each => each.Id.ToString())]);
+                ? indexByKey.TryGetValue(message.Id.ToString(), out var found) ? found : -1
+                : EndOfReply(conversation, indexByKey, shown, index);
 
             if (at >= 0)
             {
@@ -342,21 +396,40 @@ public static class Conversations
         }
     }
 
-    private static int EndOfReply(List<ChatMessage> conversation, HashSet<string> reply)
+    private static int EndOfReply(List<ChatMessage> conversation, Dictionary<string, int> indexByKey, List<MessageView> shown, int start)
     {
-        var lastWords = conversation.FindLastIndex(entry => reply.Contains(entry.Key) && entry.Text.Length > 0);
-        return lastWords >= 0 ? lastWords : conversation.FindLastIndex(entry => reply.Contains(entry.Key));
+        var lastWords = -1;
+        var lastAny = -1;
+        for (var i = start; i < shown.Count && shown[i].Role is BotRole; i++)
+        {
+            if (!indexByKey.TryGetValue(shown[i].Id.ToString(), out var at))
+            {
+                continue;
+            }
+
+            if (at > lastAny)
+            {
+                lastAny = at;
+            }
+
+            if (conversation[at].Text.Length > 0 && at > lastWords)
+            {
+                lastWords = at;
+            }
+        }
+
+        return lastWords >= 0 ? lastWords : lastAny;
     }
 
     // Each run is reached from its last reply that has words, so a run of many steps is offered once, at its end.
-    private static List<ChatMessage> LeadToRuns(List<ChatMessage> conversation, IEnumerable<MessageView> shown)
+    private static List<ChatMessage> LeadToRuns(List<ChatMessage> conversation, Dictionary<string, MessageView> byKey)
     {
-        var runs = shown.Where(message => message.RunId is not null).ToDictionary(message => message.Id.ToString(), message => message.RunId!.Value);
         HashSet<Guid> offered = [];
         for (var index = conversation.Count - 1; index >= 0; index--)
         {
             if (conversation[index] is { FromPerson: false, Text.Length: > 0 } reply
-                && runs.TryGetValue(reply.Key, out var runId)
+                && byKey.TryGetValue(reply.Key, out var source)
+                && source.RunId is { } runId
                 && offered.Add(runId))
             {
                 conversation[index] = reply with { ActivityRunId = runId };
@@ -463,16 +536,18 @@ public static class Conversations
     // everyone who sees it. What the reply used is offered there only to someone who may read it.
     private static void MarkReplyEnds(List<ChatMessage> conversation, RunView? run, Func<ChatMessage, bool> readable)
     {
-        var ends = conversation.Select((message, index) => (message, index))
-            .Where(entry => entry.message is { FromPerson: false, RunId: not null })
-            .Where(entry => run is not { IsActive: true } || entry.message.RunId != run.RunId)
-            .GroupBy(entry => entry.message.RunId)
-            .Select(group => group.Last().index)
-            .ToList();
+        var activeRunId = run is { IsActive: true } ? run.RunId : (Guid?)null;
+        HashSet<Guid> marked = [];
 
-        foreach (var index in ends)
+        for (var index = conversation.Count - 1; index >= 0; index--)
         {
-            conversation[index] = conversation[index] with { FinishesReply = true, EndsReply = readable(conversation[index]) };
+            var entry = conversation[index];
+            if (entry is not { FromPerson: false, RunId: { } runId } || runId == activeRunId || !marked.Add(runId))
+            {
+                continue;
+            }
+
+            conversation[index] = entry with { FinishesReply = true, EndsReply = readable(entry) };
         }
     }
 

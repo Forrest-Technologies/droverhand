@@ -6,6 +6,12 @@ namespace Drover.Native.Controls;
 /// </summary>
 public sealed class Yard : SKCanvasElement
 {
+    #region Private Fields
+
+    private static (YardTexture Texture, int Step, float Weight, SKColor Color, SKShader Shader)? tile;
+
+    #endregion
+
     #region Constructors
 
     public Yard()
@@ -29,43 +35,50 @@ public sealed class Yard : SKCanvasElement
     protected override void RenderOverride(SKCanvas canvas, Size area)
     {
         var texture = ThemeTokens.Current.Surfaces.Texture;
-        Drawn = (texture, Tokens.Number("DvGridStep"));
-        if (texture is YardTexture.None)
+        var stepValue = Tokens.Number("DvGridStep");
+        Drawn = (texture, stepValue);
+        if (texture is YardTexture.None || area.Width <= 0 || area.Height <= 0)
         {
             return;
         }
 
-        var step = (float)Tokens.Number("DvGridStep");
+        var step = Math.Max(1, (int)Math.Round(stepValue));
         var weight = (float)Tokens.Number("DvBorder");
-        using var paint = new SKPaint { Color = Tokens.Color(this, "DvYardDot").ToSkia(), IsAntialias = true };
+        var color = Tokens.Color(this, "DvYardDot").ToSkia();
+        using var paint = new SKPaint { Shader = TileShader(texture, step, weight, color) };
+        canvas.DrawRect(0, 0, (float)area.Width, (float)area.Height, paint);
+    }
+
+    private static SKShader TileShader(YardTexture texture, int step, float weight, SKColor color)
+    {
+        if (tile is { } cached && cached.Texture == texture && cached.Step == step && cached.Weight == weight && cached.Color == color)
+        {
+            return cached.Shader;
+        }
+
+        tile?.Shader.Dispose();
+        using var bitmap = new SKBitmap(step, step, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColor.Empty);
+        using var paint = new SKPaint { Color = color, IsAntialias = true };
 
         if (texture is YardTexture.Dots)
         {
-            DrawDots(canvas, area, step, weight, paint);
-            return;
+            var center = step / 2f;
+            canvas.DrawCircle(center, center, weight, paint);
         }
-
-        // A line sits on the last pixel row of each cell, and a grid adds the same down the last column.
-        for (var y = step - weight; y < area.Height; y += step)
+        else
         {
-            canvas.DrawRect(0, y, (float)area.Width, weight, paint);
-        }
-
-        for (var x = step - weight; texture is YardTexture.Grid && x < area.Width; x += step)
-        {
-            canvas.DrawRect(x, 0, weight, (float)area.Height, paint);
-        }
-    }
-
-    private static void DrawDots(SKCanvas canvas, Size area, float step, float dot, SKPaint paint)
-    {
-        for (var y = step / 2; y < area.Height; y += step)
-        {
-            for (var x = step / 2; x < area.Width; x += step)
+            canvas.DrawRect(0, step - weight, step, weight, paint);
+            if (texture is YardTexture.Grid)
             {
-                canvas.DrawCircle(x, y, dot, paint);
+                canvas.DrawRect(step - weight, 0, weight, step, paint);
             }
         }
+
+        var shader = SKShader.CreateBitmap(bitmap, SKShaderTileMode.Repeat, SKShaderTileMode.Repeat);
+        tile = (texture, step, weight, color, shader);
+        return shader;
     }
 
     #endregion

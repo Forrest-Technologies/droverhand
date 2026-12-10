@@ -256,10 +256,22 @@ public static class ChatRows
     /// </summary>
     public static ChatMessage? NewestFinished(IReadOnlyList<ChatMessage> messages)
     {
-        var newest = NewestReply(messages);
-        return messages.LastOrDefault(message =>
-            newest.Contains(message.Key)
-            && message is { Streaming: false } and ({ FinishesReply: true } or { EndsReply: true }));
+        var at = messages.Count - 1;
+        while (at >= 0 && messages[at].FromPerson)
+        {
+            at--;
+        }
+
+        for (; at >= 0 && !messages[at].FromPerson; at--)
+        {
+            var message = messages[at];
+            if (message is { Streaming: false } and ({ FinishesReply: true } or { EndsReply: true }))
+            {
+                return message;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Said under a message sent while the bot works, until the bot has read it.</summary>

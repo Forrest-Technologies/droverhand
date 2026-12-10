@@ -23,6 +23,12 @@ public sealed record ConversationParameters(BotSummary Bot)
     /// <summary>The side chat to open. Read once, when the conversation is first shown.</summary>
     public Guid? ThreadId { get; init; }
 
+    /// <summary>
+    /// The thread already known for this conversation, when the workspace has read it. Lets the conversation start
+    /// reading messages and tool history alongside opening the thread instead of waiting a round trip first.
+    /// </summary>
+    public ThreadSummary? KnownThread { get; init; }
+
     /// <summary>Every bot in the crew, so work handed to one is shown under its name.</summary>
     public IReadOnlyList<BotSummary> Crew { get; init; } = [];
 

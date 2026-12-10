@@ -55,7 +55,7 @@ public class PlainButton : Pressable
         var focus = Tokens.Number("DvFocusWidth");
         var offset = RingInside ? 0 : Tokens.Number("DvFocusOffset") + focus;
 
-        frame.Background = fill is null ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : Tokens.Brush(this, fill);
+        frame.Background = fill is null ? Tokens.Transparent : Tokens.Brush(this, fill);
         frame.BorderBrush = Line is null ? null : Tokens.Brush(this, Line);
         frame.BorderThickness = new(Line is null ? 0 : Tokens.Number("DvBorder"));
         frame.CornerRadius = new(Radius is null ? 0 : Tokens.Number(Radius));
@@ -67,8 +67,9 @@ public class PlainButton : Pressable
             frame.BorderThickness = new(0, 0, 0, Underline is null ? 0 : focus);
         }
 
-        Foreground = CurrentInk;
-        InkParts(Content);
+        var ink = CurrentInk;
+        Foreground = ink;
+        InkParts(Content, ink);
 
         // The platform draws the ring only when the keyboard moved the focus, which is the rule.
         UseSystemFocusVisuals = true;
@@ -84,20 +85,20 @@ public class PlainButton : Pressable
 
     // Words and icons put in the control as elements take its color. A line of text that brings its own style
     // keeps it.
-    private void InkParts(object? content)
+    private static void InkParts(object? content, Brush ink)
     {
         switch (content)
         {
             case TextBlock { Style: null } words:
-                words.Foreground = CurrentInk;
+                words.Foreground = ink;
                 break;
             case Icon icon:
-                icon.Foreground = CurrentInk;
+                icon.Foreground = ink;
                 break;
             case Panel panel:
                 foreach (var child in panel.Children)
                 {
-                    InkParts(child);
+                    InkParts(child, ink);
                 }
 
                 break;
