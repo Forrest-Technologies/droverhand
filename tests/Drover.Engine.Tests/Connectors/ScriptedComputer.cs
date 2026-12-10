@@ -35,6 +35,9 @@ public sealed class ScriptedComputer : IAsyncDisposable
     public Func<ConnectorJobAssignment, (JsonElement Result, bool IsError)> Answer { get; set; } =
         _ => (JsonSerializer.SerializeToElement(new LocalRunResult(0, false, "linux")), false);
 
+    /// <summary>The picture a job's result carries beside it, as a screen job's does. None by default.</summary>
+    public Func<ConnectorJobAssignment, byte[]?> Picture { get; set; } = _ => null;
+
     /// <summary>Output sent before the result, as stdout chunks.</summary>
     public IReadOnlyList<string> Output { get; set; } = [];
 
@@ -80,7 +83,7 @@ public sealed class ScriptedComputer : IAsyncDisposable
             }
 
             var (result, isError) = Answer(job);
-            await broker.SubmitResult(spaceId, userId, connector.Id, job.Id, new ConnectorJobResultRequest(job.ClaimId, result, isError), stop.Token);
+            await broker.SubmitResult(spaceId, userId, connector.Id, job.Id, new ConnectorJobResultRequest(job.ClaimId, result, isError, Picture(job)), stop.Token);
         }
     }
 

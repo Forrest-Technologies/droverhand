@@ -8,4 +8,10 @@ public enum ConnectorJobKind
     WriteFile,
     ListFiles,
     Agent,
+    ScreenWindows,
+    ScreenLook,
+    ScreenClick,
+    ScreenType,
+    ScreenKey,
+    ScreenScroll,
 }

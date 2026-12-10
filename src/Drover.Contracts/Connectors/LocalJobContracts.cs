@@ -1,7 +1,7 @@
 namespace Drover.Contracts.Connectors;
 
 /// <summary>
-/// Limits the server and the connector on a person's computer both apply to the four <c>local.*</c> jobs. The
+/// Limits the server and the connector on a person's computer both apply to the <c>local.*</c> jobs. The
 /// connector checks them again on its side, so the server cannot widen them.
 /// </summary>
 public static class ConnectorLimits
@@ -23,6 +23,21 @@ public static class ConnectorLimits
     /// <summary>The most characters of a <c>local.agent</c> prompt.</summary>
     public const int MaxPromptCharacters = 64 * 1024;
 
+    /// <summary>The most characters of a window or element id a screen job names.</summary>
+    public const int MaxScreenIdCharacters = 256;
+
+    /// <summary>The longest side of a screen picture, so the largest x or y a screen job names is one less.</summary>
+    public const int MaxPictureSide = 1280;
+
+    /// <summary>The most characters <c>local.type</c> types in one call, as <c>computer.type</c>.</summary>
+    public const int MaxTypedCharacters = FieldLimits.TypedText;
+
+    /// <summary>The most keys <c>local.key</c> presses together.</summary>
+    public const int MaxKeysAtOnce = 5;
+
+    /// <summary>The most wheel clicks of one <c>local.scroll</c>.</summary>
+    public const int MaxScrollClicks = 20;
+
     #endregion
 }
 
@@ -41,6 +56,18 @@ public static class ConnectorJobKinds
     public const string ListFiles = "list_files";
 
     public const string Agent = "agent";
+
+    public const string ScreenWindows = "screen_windows";
+
+    public const string ScreenLook = "screen_look";
+
+    public const string ScreenClick = "screen_click";
+
+    public const string ScreenType = "screen_type";
+
+    public const string ScreenKey = "screen_key";
+
+    public const string ScreenScroll = "screen_scroll";
 
     #endregion
 }
@@ -124,6 +151,102 @@ public sealed record LocalListFilesResult(
     [property: JsonPropertyName("path")] string? Path,
     [property: JsonPropertyName("entries")] IReadOnlyList<LocalFileEntry> Entries,
     [property: JsonPropertyName("truncated")] bool Truncated);
+
+
+/// <summary>
+/// The request of a <c>screen_windows</c> job, and what every screen job carries: the root run's id, which the
+/// computer gives its screen to for one session, and the conversation, which its per-app yes is kept for.
+/// </summary>
+public sealed record LocalScreenJob(
+    [property: JsonPropertyName("run")] string Run,
+    [property: JsonPropertyName("conversation")] string Conversation);
+
+
+/// <summary>The request of a <c>screen_look</c> job. No window means the whole primary display, as a picture only.</summary>
+public sealed record LocalScreenLookJob(
+    [property: JsonPropertyName("run")] string Run,
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("window")] string? Window);
+
+
+/// <summary>
+/// The request of a <c>screen_click</c> job: a window from the last list, and either an element of its tree or a
+/// point in the pixels of the last picture of that window. <see cref="Button"/> is <c>left</c>, <c>right</c> or
+/// <c>middle</c>.
+/// </summary>
+public sealed record LocalScreenClickJob(
+    [property: JsonPropertyName("run")] string Run,
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("window")] string Window,
+    [property: JsonPropertyName("element")] string? Element,
+    [property: JsonPropertyName("x")] int? X,
+    [property: JsonPropertyName("y")] int? Y,
+    [property: JsonPropertyName("button")] string Button,
+    [property: JsonPropertyName("double")] bool Twice);
+
+
+/// <summary>The request of a <c>screen_type</c> job: text for the window, or for one element of it.</summary>
+public sealed record LocalScreenTypeJob(
+    [property: JsonPropertyName("run")] string Run,
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("window")] string Window,
+    [property: JsonPropertyName("text")] string Text,
+    [property: JsonPropertyName("element")] string? Element);
+
+
+/// <summary>The request of a <c>screen_key</c> job: key names from the fixed list, in lower case, pressed together.</summary>
+public sealed record LocalScreenKeyJob(
+    [property: JsonPropertyName("run")] string Run,
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("window")] string Window,
+    [property: JsonPropertyName("keys")] IReadOnlyList<string> Keys);
+
+
+/// <summary>
+/// The request of a <c>screen_scroll</c> job: <c>up</c> or <c>down</c> by wheel clicks, at an element, at a point, or
+/// where the window last scrolled when neither is given.
+/// </summary>
+public sealed record LocalScreenScrollJob(
+    [property: JsonPropertyName("run")] string Run,
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("window")] string Window,
+    [property: JsonPropertyName("direction")] string Direction,
+    [property: JsonPropertyName("amount")] int Amount,
+    [property: JsonPropertyName("element")] string? Element,
+    [property: JsonPropertyName("x")] int? X,
+    [property: JsonPropertyName("y")] int? Y);
+
+
+/// <summary>One open window of a <c>screen_windows</c> result.</summary>
+public sealed record LocalScreenWindow(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("app")] string App,
+    [property: JsonPropertyName("title")] string? Title);
+
+
+/// <summary>The result of a <c>screen_windows</c> job.</summary>
+public sealed record LocalScreenWindowsResult(
+    [property: JsonPropertyName("windows")] IReadOnlyList<LocalScreenWindow> Windows);
+
+
+/// <summary>
+/// The result of a <c>screen_look</c> job: the picture's size in pixels and the window's accessibility tree as text,
+/// each actionable element with its id. The picture itself travels beside it, in the result request's
+/// <c>picture</c>, and is never part of this.
+/// </summary>
+public sealed record LocalScreenLookResult(
+    [property: JsonPropertyName("width")] int Width,
+    [property: JsonPropertyName("height")] int Height,
+    [property: JsonPropertyName("tree")] string? Tree = null);
+
+
+/// <summary>
+/// The result of a screen action. A refused action is not an error: <see cref="Done"/> is false and
+/// <see cref="Note"/> is one sentence the bot can act on.
+/// </summary>
+public sealed record LocalScreenActionResult(
+    [property: JsonPropertyName("done")] bool Done,
+    [property: JsonPropertyName("note")] string? Note = null);
 
 
 /// <summary>An error result of any job: the connector's own sentence for the model.</summary>

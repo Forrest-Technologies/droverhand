@@ -348,9 +348,10 @@ public sealed class ApprovalService(
 
     /// <summary>
     /// Calls only the run's own person may answer, never an admin: a secret typed on their behalf, and a bot's use of
-    /// their own computer.
+    /// their own computer or its screen.
     /// </summary>
-    public static bool IsThePersonsOwn(string toolName) => ComputerTools.IsAskSecret(toolName) || LocalTools.IsLocalTool(toolName);
+    public static bool IsThePersonsOwn(string toolName) =>
+        ComputerTools.IsAskSecret(toolName) || LocalTools.IsLocalTool(toolName) || LocalScreenTools.IsScreenTool(toolName);
 
     /// <summary>
     /// The run no longer waits for a person at the screen, unless it asked for one again in the same step, so the

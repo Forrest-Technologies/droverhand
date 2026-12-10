@@ -56,7 +56,7 @@ public static class LocalTools
         services.AddSingleton(provider => WriteFile(provider.GetRequiredService<LocalComputers>()));
         services.AddSingleton(provider => ListFiles(provider.GetRequiredService<LocalComputers>()));
         services.AddSingleton(provider => Agent(provider.GetRequiredService<LocalComputers>()));
-        return services;
+        return services.AddLocalScreenTools();
     }
 
     /// <summary>True for a local tool, by its name in the catalog or as the model calls it.</summary>
