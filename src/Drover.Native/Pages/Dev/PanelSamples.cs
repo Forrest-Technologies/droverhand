@@ -149,6 +149,49 @@ internal static class PanelSamples
         ];
     }
 
+    /// <summary>
+    /// A sandbox's screen over a sample server: driven, and only looked at. The picture is a sample surface, and
+    /// what is sent to it goes nowhere.
+    /// </summary>
+    public static IEnumerable<UIElement> SandboxScreens()
+    {
+        var server = new SampleServer();
+        var (api, session) = server.Connect();
+        BotSandboxStatus running = new(Available: true, HasSandbox: true, "running", null, Desktop: true, BotWorking: false, DesktopOffered: true);
+
+        // What the driven screen sent, newest last, so a click, a key and a turn of the wheel can be seen to arrive.
+        // It keeps six lines whatever it says, so the screen under it never moves as inputs arrive.
+        const int Lines = 6;
+        string Shown(IEnumerable<string> lines) => string.Join(Environment.NewLine, lines.Concat(Enumerable.Repeat(string.Empty, Lines)).Take(Lines));
+        var arrived = Styles.Text(Shown(["Sample server: nothing was sent yet."]), "DvTextMono");
+        arrived.TextTrimming = TextTrimming.CharacterEllipsis;
+        List<string> bodies = [];
+        server.Received += (asked, body) => arrived.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (asked.EndsWith("/input", StringComparison.Ordinal))
+            {
+                bodies.Add(string.Join(' ', body.Trim('{', '}').Split(',').Where(field => !field.EndsWith(":null", StringComparison.Ordinal))));
+                arrived.Text = Shown(bodies.TakeLast(Lines));
+            }
+        });
+
+        SandboxScreen Screen(int number, bool held)
+        {
+            var bot = Bot(number, "Sample bot");
+            server.AnswerBytes("POST", $"{space}/bots/{bot.Id}/sandbox/screen", SamplePicture(1024, 768), "image/png");
+            server.Answer("POST", $"{space}/bots/{bot.Id}/sandbox/input", new { });
+            return Wide(new SandboxScreen(new(api, session, TimeProvider.System, Log.For<SandboxScreenViewModel>()))
+            {
+                BotId = bot.Id,
+                BotName = bot.Name,
+                Status = running,
+                Held = held,
+            });
+        }
+
+        return [Wide(arrived), Screen(0x912, held: true), Screen(0x911, held: false)];
+    }
+
     public static IEnumerable<UIElement> Activities()
     {
         var server = new SampleServer();
@@ -216,13 +259,15 @@ internal static class PanelSamples
     }
 
     // A sample picture: a surface with one line across it, in token colors, so the gallery needs no picture file.
-    private static byte[] SamplePicture()
+    private static byte[] SamplePicture() => SamplePicture(PictureWidth, PictureHeight);
+
+    private static byte[] SamplePicture(int width, int height)
     {
         var scope = new Grid();
-        using var surface = SKSurface.Create(new SKImageInfo(PictureWidth, PictureHeight));
+        using var surface = SKSurface.Create(new SKImageInfo(width, height));
         using var line = new SKPaint { Color = Tokens.Color(scope, "DvIon").ToSkia(), StrokeWidth = (float)Tokens.Number("DvFocusWidth"), IsAntialias = true };
         surface.Canvas.Clear(Tokens.Color(scope, "DvBg3").ToSkia());
-        surface.Canvas.DrawLine(0, PictureHeight, PictureWidth, 0, line);
+        surface.Canvas.DrawLine(0, height, width, 0, line);
         using var image = surface.Snapshot();
         using var encoded = image.Encode(SKEncodedImageFormat.Png, quality: 100);
         return encoded.ToArray();

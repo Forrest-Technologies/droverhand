@@ -40,8 +40,6 @@ public sealed partial class SandboxScreenViewModel(
 
     private bool enterAfter;
 
-    private string clickMode = "left";
-
     private string typed = string.Empty;
 
     private int failures;
@@ -70,6 +68,12 @@ public sealed partial class SandboxScreenViewModel(
 
     private (int X, int Y)? dragFrom;
 
+    // What the keyboard sent that has not gone yet, in order. Characters typed one after another go as one text.
+    private readonly List<SandboxInputRequest> keyboard = [];
+
+    // True while the keyboard's inputs are queued or on their way for this session.
+    private bool keyboardQueued;
+
     private bool control;
 
     // Completed while no input is on its way to the sandbox. A queued touch waits on it, however long that takes.
@@ -78,12 +82,12 @@ public sealed partial class SandboxScreenViewModel(
     // The server takes 1 to 20 wheel steps in one scroll.
     private const int MaxWheelSteps = 20;
 
+    // The server takes 1 to 2000 characters in one text.
+    private const int MaxTextLength = 2000;
+
     #endregion
 
     #region Properties
-
-    public static IReadOnlyList<SegmentOption<string>> ClickModes { get; } =
-        [new("left", "Click"), new("right", "Right click"), new("double", "Double click")];
 
     public static IReadOnlyList<SandboxKey> Keys { get; } =
     [
@@ -109,11 +113,7 @@ public sealed partial class SandboxScreenViewModel(
         new("Alt+F4", "Close window", ["alt", "f4"]),
     ];
 
-    public static string ControlLabel => "Send desktop input";
-
-    public static string OpenTerminalLabel => "Open terminal window";
-
-    public static string ClickModeLabel => "Desktop click type";
+    public static string ControlLabel => "Control the desktop";
 
     public static string ZoomLabel => "Zoom";
 
@@ -123,9 +123,7 @@ public sealed partial class SandboxScreenViewModel(
 
     public static string KeysLabel => "Keys";
 
-    public static string CombinationsLabel => "Key combinations";
-
-    public static string ScrollLabel => "Scroll";
+    public static string CombinationsLabel => "Shortcuts";
 
     public Guid BotId
     {
@@ -202,12 +200,6 @@ public sealed partial class SandboxScreenViewModel(
         set => Set(ref enterAfter, value);
     }
 
-    public string ClickMode
-    {
-        get => clickMode;
-        set => Set(ref clickMode, value);
-    }
-
     public string Typed
     {
         get => typed;
@@ -267,7 +259,7 @@ public sealed partial class SandboxScreenViewModel(
 
     public string ControlWords => Control
         ? TouchWords ?? "Clicks and keys go to the sandbox."
-        : "View only. Turn on Send desktop input to click or type.";
+        : "View only. Click the screen to take control.";
 
     /// <summary>What a finger on the picture is doing, while it is worth hearing once. Null otherwise.</summary>
     public string? TouchWords { get; private set; }
@@ -304,11 +296,11 @@ public sealed partial class SandboxScreenViewModel(
 
     /// <summary>The picture's accessible name while the person drives the screen.</summary>
     public string ControlPictureName =>
-        $"{BotName}'s sandbox screen. Click or tap the desktop. With the keyboard, arrow keys move the pointer and Enter clicks.";
+        $"{BotName}'s sandbox screen. Click or tap the desktop, and type as you would there. Ctrl+Alt with the arrow keys moves the pointer, and Ctrl+Alt+Enter clicks.";
 
     /// <summary>The picture's accessible name while the person only looks.</summary>
     public string ViewPictureName =>
-        $"{BotName}'s sandbox screen, as it was a moment ago. It refreshes every two seconds while it is shown.";
+        $"{BotName}'s sandbox screen, as it was a moment ago. It refreshes on its own while it is shown.";
 
     /// <summary>The name of the enlarged picture, which takes the focus so the arrow keys can move the view.</summary>
     public static string EnlargedName => "Enlarged screen. Arrow keys move the view.";
@@ -453,7 +445,7 @@ public sealed partial class SandboxScreenViewModel(
     private async Task<bool> WaitForNextPicture(CancellationToken stop)
     {
         var sent = soon.Task;
-        var next = Task.Delay(SandboxWords.NextPictureAfter(failures), time, stop);
+        var next = Task.Delay(SandboxWords.NextPictureAfter(failures, driving: Control), time, stop);
 
         if (await Task.WhenAny(next, sent) == sent)
         {
@@ -574,8 +566,6 @@ public sealed partial class SandboxScreenViewModel(
         Changed();
     }
 
-    public Task<bool> OpenTerminal() => Send(new SandboxInputRequest("open_terminal"));
-
     /// <summary>
     /// A click or a tap on the picture: it clicks the sandbox pixel under it. <paramref name="offsetX"/> and
     /// <paramref name="offsetY"/> are from the top left corner of the picture's frame, which was
@@ -593,8 +583,68 @@ public sealed partial class SandboxScreenViewModel(
         "click",
         X: PointerAt.X,
         Y: PointerAt.Y,
-        Button: ClickMode is "right" ? "right" : "left",
-        Twice: ClickMode is "double"));
+        Button: "left",
+        Twice: false));
+
+    /// <summary>
+    /// A click of the mouse on the picture, with the button the person pressed: it clicks the sandbox pixel under it,
+    /// twice when it was the second click of a double click. It waits its turn behind what was sent before it.
+    /// </summary>
+    public void Click(double offsetX, double offsetY, double shownWidth, double shownHeight, bool right, bool twice)
+    {
+        var at = ScreenPoint.FromShown(offsetX, offsetY, shownWidth, shownHeight, PictureWidth, PictureHeight, Zoom);
+        Queue(to => ClickAt(to, at, right ? "right" : "left", twice));
+    }
+
+    /// <summary>
+    /// The mouse wheel over the picture: it turns the sandbox's wheel under the mouse, <paramref name="steps"/> up
+    /// when above zero and down when below. Steps that arrive while a scroll is on its way go together in the next.
+    /// </summary>
+    public void Wheel(int steps, double offsetX, double offsetY, double shownWidth, double shownHeight)
+    {
+        if (steps != 0 && Control)
+        {
+            Turn(steps, ScreenPoint.FromShown(offsetX, offsetY, shownWidth, shownHeight, PictureWidth, PictureHeight, Zoom));
+        }
+    }
+
+    /// <summary>
+    /// A character typed on the keyboard while the picture has the focus: it is typed in the sandbox. Characters that
+    /// arrive while something is on its way go together as one text, in the order they were typed.
+    /// </summary>
+    public void TypeCharacter(char character)
+    {
+        if (!Control || !DesktopReady)
+        {
+            return;
+        }
+
+        if (keyboard is [.., { Kind: "type", Text: { Length: < MaxTextLength } before }])
+        {
+            keyboard[^1] = new("type", Text: $"{before}{character}");
+        }
+        else
+        {
+            keyboard.Add(new("type", Text: character.ToString()));
+        }
+
+        QueueKeyboard();
+    }
+
+    /// <summary>
+    /// A key or a chord pressed on the keyboard while the picture has the focus: it is pressed in the sandbox, after
+    /// whatever was typed before it.
+    /// </summary>
+    public void PressKeys(IReadOnlyList<string> pressed)
+    {
+        if (!Control || !DesktopReady)
+        {
+            return;
+        }
+
+        keyboard.Add(new("key", Keys: pressed));
+        QueueKeyboard();
+    }
 
     /// <summary>An arrow key moves the pointer, and the view with it. True when the key was one that moves it.</summary>
     public bool MovePointer(string key, bool far)
@@ -647,16 +697,13 @@ public sealed partial class SandboxScreenViewModel(
 
     public Task<bool> Press(IReadOnlyList<string> pressed) => Send(new SandboxInputRequest("key", Keys: pressed));
 
-    public Task<bool> Scroll(bool up) =>
-        Send(new SandboxInputRequest("scroll", Direction: up ? "up" : "down", Amount: 3, X: PointerAt.X, Y: PointerAt.Y));
-
     /// <summary>
     /// Sends one input, then shows the screen it left, so the person sees what it did. A touch names the space and bot
     /// it was made for, and is refused when the screen no longer shows them.
     /// </summary>
     private async Task<bool> Send(SandboxInputRequest input, TouchTarget? to = null)
     {
-        if (!DesktopReady || Sending || (!Control && input.Kind is not "open_terminal"))
+        if (!DesktopReady || Sending || !Control)
         {
             return false;
         }
@@ -707,7 +754,7 @@ public sealed partial class SandboxScreenViewModel(
 
     /// <summary>
     /// What a gesture on the picture sends, in order. Places are on the frame, which was
-    /// <paramref name="shownWidth"/> by <paramref name="shownHeight"/>. A tap clicks as the click type says, a long
+    /// <paramref name="shownWidth"/> by <paramref name="shownHeight"/>. A tap clicks, a long
     /// press right-clicks, a drag goes as one drag request when the finger lifts (this server shows still pictures,
     /// so nothing streams), and wheel steps
     /// go together in one scroll. While a drag is held the pointer follows the finger, so the person sees where it
@@ -731,7 +778,7 @@ public sealed partial class SandboxScreenViewModel(
         switch (kind)
         {
             case ScreenTouchKind.Tap:
-                Queue(to => ClickAt(to, at, ClickMode is "right" ? "right" : "left", ClickMode is "double"));
+                Queue(to => ClickAt(to, at, "left", twice: false));
                 break;
             case ScreenTouchKind.LongPress:
                 Queue(to => ClickAt(to, at, "right", twice: false));
@@ -834,6 +881,55 @@ public sealed partial class SandboxScreenViewModel(
         }
     }
 
+    private void QueueKeyboard()
+    {
+        if (keyboardQueued)
+        {
+            return;
+        }
+
+        keyboardQueued = true;
+        if (!Queue(SendKeyboard))
+        {
+            keyboard.Clear();
+            keyboardQueued = false;
+        }
+    }
+
+    private async Task<bool> SendKeyboard(TouchTarget to)
+    {
+        var mine = touchSession;
+
+        try
+        {
+            while (keyboard.Count > 0)
+            {
+                var next = keyboard[0];
+                keyboard.RemoveAt(0);
+                var sent = await Send(next, to);
+                if (mine != touchSession)
+                {
+                    return sent;
+                }
+
+                if (!sent)
+                {
+                    keyboard.Clear();
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        finally
+        {
+            if (mine == touchSession)
+            {
+                keyboardQueued = false;
+            }
+        }
+    }
+
     private Task<bool> ClickAt(TouchTarget to, (int X, int Y) at, string button, bool twice)
     {
         PointerAt = at;
@@ -898,7 +994,8 @@ public sealed partial class SandboxScreenViewModel(
     private void NewTouchSession()
     {
         touchSession++;
-        (dragFrom, wheel, wheelQueued, TouchWords) = (null, 0, false, null);
+        (dragFrom, wheel, wheelQueued, keyboardQueued, TouchWords) = (null, 0, false, false, null);
+        keyboard.Clear();
     }
 
     /// <summary>Completes when every touch queued so far has been sent or dropped. For tests.</summary>

@@ -696,21 +696,18 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
         Answer(Status("running"));
         await OpenInControl();
 
-        SandboxScreenViewModel.ControlLabel.Should().Be("Send desktop input");
+        SandboxScreenViewModel.ControlLabel.Should().Be("Control the desktop");
         Screen.ControlWords.Should().Contain("Clicks and keys go to the sandbox");
-        Screen.ControlPictureName.Should().Contain("Click or tap the desktop").And.Contain("arrow keys move the pointer");
+        Screen.ControlPictureName.Should().Contain("Click or tap the desktop").And.Contain("Ctrl+Alt with the arrow keys moves the pointer");
         Screen.PointerWords.Should().Be("The pointer is at 512, 384 of 1024 by 768.");
         Screen.TypeLabel.Should().Be("Text to type");
         SandboxScreenViewModel.KeysLabel.Should().Be("Keys");
         SandboxScreenViewModel.Keys.Select(key => key.Name)
             .Should().Equal("Enter", "Tab", "Escape", "Backspace", "Arrow left", "Arrow up", "Arrow down", "Arrow right");
         SandboxScreenViewModel.Keys.Select(key => key.Label).Should().Equal("Enter", "Tab", "Esc", "Backspace", "Left", "Up", "Down", "Right");
-        SandboxScreenViewModel.CombinationsLabel.Should().Be("Key combinations");
+        SandboxScreenViewModel.CombinationsLabel.Should().Be("Shortcuts");
         SandboxScreenViewModel.Combinations.Select(key => key.Label)
             .Should().Equal("Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+A", "Ctrl+L", "Alt+Tab", "Alt+F4");
-        SandboxScreenViewModel.ScrollLabel.Should().Be("Scroll");
-        SandboxScreenViewModel.ClickModeLabel.Should().Be("Desktop click type");
-        SandboxScreenViewModel.ClickModes.Select(mode => mode.Label).Should().Equal("Click", "Right click", "Double click");
     }
 
     [Fact]
@@ -726,18 +723,72 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
     }
 
     [Theory]
-    [InlineData("right", "right", false)]
-    [InlineData("double", "left", true)]
-    public async Task The_click_type_chosen_is_the_click_sent(string mode, string button, bool twice)
+    [InlineData(true, false, "right", false)]
+    [InlineData(false, true, "left", true)]
+    public async Task The_mouse_clicks_with_the_button_it_pressed_and_twice_for_a_double_click(
+        bool right, bool twice, string button, bool sentTwice)
     {
         Answer(Status("running"));
         await OpenInControl();
-        Screen.ClickMode = mode;
 
-        await Screen.Tap(0, 0, 328, 246);
+        Screen.Click(0, 0, 328, 246, right, twice);
+        await Screen.TouchesSent();
 
         Sent<SandboxInputRequest>($"{sandbox}/input").Should().ContainSingle()
-            .Which.Should().Be(new SandboxInputRequest("click", X: 0, Y: 0, Button: button, Twice: twice));
+            .Which.Should().Be(new SandboxInputRequest("click", X: 0, Y: 0, Button: button, Twice: sentTwice));
+    }
+
+    [Fact]
+    public async Task The_mouse_wheel_scrolls_the_sandbox_under_the_mouse()
+    {
+        Answer(Status("running"));
+        await OpenInControl();
+
+        Screen.Wheel(-2, 164, 123, 328, 246);
+        await Screen.TouchesSent();
+
+        Sent<SandboxInputRequest>($"{sandbox}/input").Should().ContainSingle()
+            .Which.Should().Be(new SandboxInputRequest("scroll", X: 512, Y: 384, Direction: "down", Amount: 2));
+    }
+
+    [Fact]
+    public async Task What_the_keyboard_types_goes_together_and_a_key_pressed_after_it_follows_it()
+    {
+        Answer(Status("running"));
+        await OpenInControl();
+        var gate = server.Hold("POST", $"{sandbox}/input");
+
+        Screen.TypeCharacter('l');
+        Screen.TypeCharacter('s');
+        Screen.TypeCharacter(' ');
+        Screen.PressKeys(["enter"]);
+        Screen.TypeCharacter('x');
+        gate.SetResult();
+        await Screen.TouchesSent();
+
+        Sent<SandboxInputRequest>($"{sandbox}/input").Should().BeEquivalentTo(
+            [
+                new SandboxInputRequest("type", Text: "l"),
+                new SandboxInputRequest("type", Text: "s "),
+                new SandboxInputRequest("key", Keys: ["enter"]),
+                new SandboxInputRequest("type", Text: "x"),
+            ],
+            options => options.WithStrictOrdering());
+    }
+
+    [Fact]
+    public async Task While_only_looking_the_keyboard_and_the_wheel_send_nothing()
+    {
+        Answer(Status("running"));
+        await Open();
+        await Eventually(() => Screen.DesktopReady.Should().BeTrue());
+
+        Screen.TypeCharacter('a');
+        Screen.PressKeys(["enter"]);
+        Screen.Wheel(1, 10, 10, 328, 246);
+        await Screen.TouchesSent();
+
+        Requests("POST", $"{sandbox}/input").Should().BeEmpty();
     }
 
     [Fact]
@@ -874,18 +925,6 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
         (await PicturesWithin(3)).Should().Be(3);
         await Elapse(TimeSpan.FromMilliseconds(700));
         Pictures().Should().Be(3, "the inputs made while one was in flight add one picture, not one each");
-    }
-
-    [Fact]
-    public async Task A_scroll_is_sent_at_the_pointer_three_steps_at_a_time()
-    {
-        Answer(Status("running"));
-        await OpenInControl();
-
-        await Screen.Scroll(up: false);
-
-        Sent<SandboxInputRequest>($"{sandbox}/input").Should().ContainSingle()
-            .Which.Should().Be(new SandboxInputRequest("scroll", X: 512, Y: 384, Direction: "down", Amount: 3));
     }
 
     [Fact]
@@ -1720,8 +1759,14 @@ public sealed class BotSandboxViewModelTests : IAsyncDisposable
         "tap" => Screen.Tap(10, 10, 328, 246),
         "text" => TypeSample(),
         "key" => Screen.Press(["escape"]),
-        _ => Screen.Scroll(up: true),
+        _ => WheelOnce(),
     };
+
+    private Task WheelOnce()
+    {
+        Screen.Wheel(1, 10, 10, 328, 246);
+        return Screen.TouchesSent();
+    }
 
     private Task TypeSample()
     {

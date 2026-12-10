@@ -86,6 +86,9 @@ public sealed class ScreenGesture
     /// <summary>How long a finger rests without moving for its lift to be a right click instead of a click.</summary>
     public static TimeSpan LongPressTime { get; } = TimeSpan.FromMilliseconds(600);
 
+    /// <summary>Two clicks of the mouse at one place within this time are a double click.</summary>
+    public static TimeSpan DoubleClickTime { get; } = TimeSpan.FromMilliseconds(500);
+
     /// <summary>True while at least one pointer is down on the picture.</summary>
     public bool IsActive => pointers.Count > 0;
 
@@ -506,7 +509,7 @@ public readonly record struct ScreenTouch(ScreenTouchKind Kind, double X, double
 /// <summary>What a gesture in control sends to the sandbox.</summary>
 public enum ScreenTouchKind
 {
-    /// <summary>A click, of the type the screen's click choice names.</summary>
+    /// <summary>A click.</summary>
     Tap,
 
     /// <summary>A right click.</summary>

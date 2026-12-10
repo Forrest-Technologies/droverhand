@@ -10,6 +10,7 @@ namespace Drover.Native.Pages;
 /// <c>DROVER_DEV_STATE</c> says <c>thinking</c> or <c>turn</c>, at work on a tool when it says <c>working</c>, or after
 /// a turn's work when it says <c>work</c>, with code when it says <c>code</c>, in the liveness style <c>DROVER_DEV_LIVENESS</c> names.
 /// <c>DROVER_DEV_SECTION</c> shows the gallery section with that title in place of the pane's messages.
+/// <c>DROVER_DEV_HEIGHT</c> makes the window that tall, for a section longer than the window.
 /// <c>DROVER_DEV_OPEN</c> presses the pane's first buttons whose names hold its words, one for each word between
 /// commas, a moment apart, as a person opening a turn's work and then a step of it would. The word <c>splash</c> shows the real splash alone, light when that says so.
 /// The word <c>git</c> shows the git screen against samples (<see cref="GitSamples"/>).
@@ -52,6 +53,11 @@ internal static class DevGallery
         if (wanted is "pane")
         {
             window.Content = Pane();
+            if (int.TryParse(Environment.GetEnvironmentVariable("DROVER_DEV_HEIGHT"), System.Globalization.CultureInfo.InvariantCulture, out var height))
+            {
+                window.AppWindow.Resize(new(window.AppWindow.Size.Width, height));
+            }
+
             return;
         }
 

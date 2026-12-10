@@ -24,4 +24,7 @@ that arrived. Every name is a sample.
 | `terminal-command-1280-dark` | A command run from the terminal tab |
 | `rebuild-dialog-1280-dark` | The dialog that asks before rebuilding |
 
+These pictures predate the change that put the picture first and sent the mouse's buttons, its wheel and the
+keyboard straight to the sandbox; the screen as it is now is in [`../sandbox-direct-input`](../sandbox-direct-input).
+
 Each `*` is `1280-dark`, `1280-light`, `360-dark`, `360-light`.

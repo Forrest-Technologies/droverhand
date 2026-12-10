@@ -214,7 +214,7 @@ a bound and says what it saw when the bound passes. Five things print one `PROOF
    with the file it sent.
 3. **Sandbox screen.** The app opens the bot's sandbox screen and waits for its view-only mode line. The sandbox must
    have been asked for its picture.
-4. **Touch drag.** The app turns on "Send desktop input". The harness finds the picture in the device's accessibility
+4. **Touch drag.** The app turns on "Control the desktop". The harness finds the picture in the device's accessibility
    tree and runs `adb shell input draganddrop` over it (a hold, then moves, then a lift: real touch events). The
    recording sandbox must have been told a button down, one or more moves and a button up, with nothing left held.
 5. **Rotation.** Before touching Send, Android rotates the open conversation to landscape and back twice. The harness

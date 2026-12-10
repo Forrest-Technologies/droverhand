@@ -10,21 +10,11 @@ public sealed class SandboxScreen : StackPanel
 {
     #region Private Fields
 
-    private readonly SandboxScreenViewModel model =
-        ActivatorUtilities.CreateInstance<SandboxScreenViewModel>(((App)Application.Current).Services);
+    private readonly SandboxScreenViewModel model;
 
     private readonly FlowPanel controlBar = Row("DvSpace2");
 
     private readonly Switch control = new() { Label = SandboxScreenViewModel.ControlLabel, HorizontalAlignment = HorizontalAlignment.Left };
-
-    private readonly Button openTerminal = new() { Content = SandboxScreenViewModel.OpenTerminalLabel };
-
-    private readonly SegmentedControl clickMode = new()
-    {
-        Label = SandboxScreenViewModel.ClickModeLabel,
-        Options = SandboxScreenViewModel.ClickModes,
-        VerticalAlignment = VerticalAlignment.Center,
-    };
 
     private readonly TextBlock controlWords = Hint(live: true);
 
@@ -36,13 +26,14 @@ public sealed class SandboxScreen : StackPanel
 
     private readonly Button wake = new() { HorizontalAlignment = HorizontalAlignment.Left };
 
-    private readonly SandboxGroup zoom = new(SandboxScreenViewModel.ZoomLabel, "DvSpace1") { HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly SandboxGroup zoom = new(SandboxScreenViewModel.ZoomLabel, "DvSpace1");
 
-    private readonly Button zoomOut = new() { Content = "Zoom out" };
+    // The two steps are a sign each, named in full for a screen reader, so the bar under the picture stays one row.
+    private readonly Button zoomOut = Named(new() { Content = "\u2212" }, "Zoom out");
 
-    private readonly Button zoomIn = new() { Content = "Zoom in" };
+    private readonly Button zoomIn = Named(new() { Content = "+" }, "Zoom in");
 
-    private readonly Button fit = new() { Content = "Fit screen" };
+    private readonly Button fit = Named(new() { Content = "Fit" }, "Fit screen");
 
     private readonly TextBlock zoomLevel = Hint(live: true);
 
@@ -70,8 +61,6 @@ public sealed class SandboxScreen : StackPanel
 
     private readonly Menu combinations = new() { Label = SandboxScreenViewModel.CombinationsLabel, VerticalAlignment = VerticalAlignment.Center };
 
-    private readonly SandboxGroup scroll = new(SandboxScreenViewModel.ScrollLabel, "DvSpace2");
-
     private readonly List<Control> sendButtons = [];
 
     private Control? focusedWhileSending;
@@ -87,7 +76,14 @@ public sealed class SandboxScreen : StackPanel
     #region Constructors
 
     public SandboxScreen()
+        : this(ActivatorUtilities.CreateInstance<SandboxScreenViewModel>(((App)Application.Current).Services))
     {
+    }
+
+    /// <summary>The screen over a model that is given, as the gallery does with a sample server.</summary>
+    internal SandboxScreen(SandboxScreenViewModel model)
+    {
+        this.model = model;
         picture = new(model);
         typeForm = new(typed, type);
         Spacing = Tokens.Number("DvSpace3");
@@ -98,10 +94,11 @@ public sealed class SandboxScreen : StackPanel
         BuildTyping();
         BuildKeys();
 
+        // The screen comes first, and what drives it sits under it, nearest first.
         UIElement[] parts =
         [
-            controlBar, controlWords, working, screenNote, wake, zoom, picture, touchHelp, progress, problem, options,
-            typeForm, typeHint, keys, scroll,
+            working, screenNote, wake, picture, progress, problem, controlBar, controlWords, touchHelp, options,
+            typeForm, typeHint, keys,
         ];
 
         foreach (var part in parts)
@@ -187,12 +184,9 @@ public sealed class SandboxScreen : StackPanel
                 model.SetControl(control.Value);
             }
         });
-        clickMode.RegisterPropertyChangedCallback(SegmentedControl.ValueProperty, (_, _) => model.ClickMode = clickMode.Value ?? model.ClickMode);
-        openTerminal.Click += async (_, _) => await model.OpenTerminal();
-        sendButtons.Add(openTerminal);
         controlBar.Children.Add(control);
-        controlBar.Children.Add(openTerminal);
-        controlBar.Children.Add(clickMode);
+        controlBar.Children.Add(combinations);
+        controlBar.Children.Add(zoom);
     }
 
     private void BuildZoom()
@@ -256,15 +250,12 @@ public sealed class SandboxScreen : StackPanel
             combinations.Items.Add(item);
         }
 
-        keys.Add(combinations);
+    }
 
-        foreach (var up in new[] { true, false })
-        {
-            var turn = new Button { Content = up ? "Scroll up" : "Scroll down" };
-            turn.Click += async (_, _) => await model.Scroll(up);
-            sendButtons.Add(turn);
-            scroll.Add(turn);
-        }
+    private static Button Named(Button button, string name)
+    {
+        AutomationProperties.SetName(button, name);
+        return button;
     }
 
     private static FlowPanel Row(string gap) => new() { Gap = Tokens.Number(gap) };
@@ -293,9 +284,7 @@ public sealed class SandboxScreen : StackPanel
 
         Show(controlBar, ready);
         control.Value = model.Control;
-        openTerminal.IsEnabled = !model.Sending;
-        Show(clickMode, model.Control);
-        clickMode.Value = model.ClickMode;
+        Show(combinations, driving);
         Say(controlWords, ready ? model.ControlWords : null);
         touchHelp.Text = SandboxScreenViewModel.TouchHelp;
         Show(touchHelp, driving && Targets.IsCoarse);
@@ -314,16 +303,18 @@ public sealed class SandboxScreen : StackPanel
         Say(progress, model.ProgressNote);
         problem.Text = model.ScreenProblem;
 
+        // A keyboard types straight into the screen. The text field and the key buttons are for a device without
+        // one, and for a password, which is sent without being shown or kept.
+        var form = driving && (Targets.IsCoarse || model.PasswordMode);
         Show(options, driving);
         passwordMode.Value = model.PasswordMode;
         passwordMode.IsEnabled = !model.Sending;
-        Show(enterAfter, !model.PasswordMode);
+        Show(enterAfter, form && !model.PasswordMode);
         enterAfter.Value = model.EnterAfter;
-        Show(typeForm, driving);
+        Show(typeForm, form);
         ShowTyping();
-        Say(typeHint, driving ? model.TypeHint : null);
-        Show(keys, driving);
-        Show(scroll, driving);
+        Say(typeHint, form ? model.TypeHint : null);
+        Show(keys, driving && Targets.IsCoarse);
 
         foreach (var button in sendButtons)
         {

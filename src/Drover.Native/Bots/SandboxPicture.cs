@@ -3,8 +3,10 @@ namespace Drover.Native.Bots;
 /// <summary>
 /// The picture of a sandbox's screen, drawn in a frame that keeps the screen's shape. Enlarged, the picture is moved
 /// inside the frame; the frame never grows. A pinch enlarges it and a drag moves it, shown at once. While the person
-/// drives the screen it is a button: a click or a tap clicks the sandbox pixel under it, the arrow keys move a pointer
-/// over it, and Enter or Space clicks there. A finger follows the touch model of <see cref="ScreenGesture"/>: a tap
+/// drives the screen it is the sandbox's own screen: a click or a tap clicks the sandbox pixel under it, with the
+/// button the mouse pressed and twice for a double click, the wheel scrolls there, and what the keyboard types and
+/// presses goes to the sandbox. Ctrl+Alt with the arrow keys moves a pointer over it and Ctrl+Alt+Enter clicks there,
+/// for a person without a mouse. While the person only looks, a click or a tap takes control. A finger follows the touch model of <see cref="ScreenGesture"/>: a tap
 /// clicks, a long press right-clicks, a press and move drags, two fingers scroll or zoom; the picture keeps the finger
 /// so the page does not scroll under it. While the person only looks, an enlarged picture takes the focus so the
 /// arrow keys can move the view. Tab is never taken, so the keyboard enters and leaves the picture as it does any
@@ -46,6 +48,15 @@ internal sealed class SandboxPicture : UserControl
     // Whether the gesture under way began while the person drove the screen.
     private bool gestureInControl;
 
+    // When and where the mouse last clicked, so the next click at the same place soon after is a double click.
+    private (TimeSpan At, double X, double Y)? clicked;
+
+    // What the wheel has turned that is not a whole step yet.
+    private int wheelRest;
+
+    // What one step of a mouse wheel reports.
+    private const int WheelStep = 120;
+
     #endregion
 
     #region Constructors
@@ -68,7 +79,9 @@ internal sealed class SandboxPicture : UserControl
         PointerReleased += (_, pointer) => Lifted(pointer, cancelled: false);
         PointerCanceled += (_, pointer) => Lifted(pointer, cancelled: true);
         PointerCaptureLost += (_, pointer) => Lifted(pointer, cancelled: true);
+        PointerWheelChanged += Wheeled;
         KeyDown += Typed;
+        CharacterReceived += Character;
         AutomationProperties.SetAutomationId(this, "SandboxPicture");
         LostFocus += (_, _) => LetGo();
         Unloaded += (_, _) => LetGo();
@@ -91,8 +104,11 @@ internal sealed class SandboxPicture : UserControl
 
     private TimeSpan Now => clock.Elapsed;
 
-    private static bool ShiftIsDown =>
-        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+    private static bool ShiftIsDown => IsDown(VirtualKey.Shift);
+
+    private static bool CtrlIsDown => IsDown(VirtualKey.Control);
+
+    private static bool AltIsDown => IsDown(VirtualKey.Menu);
 
     #endregion
 
@@ -208,6 +224,15 @@ internal sealed class SandboxPicture : UserControl
         var isMouse = pointer.Pointer.PointerDeviceType is Microsoft.UI.Input.PointerDeviceType.Mouse;
         if (isMouse && !point.Properties.IsLeftButtonPressed)
         {
+            // The right button right-clicks at once, as it does on the sandbox's own screen.
+            if (model.Control && point.Properties.IsRightButtonPressed)
+            {
+                clicked = null;
+                model.Click(point.Position.X, point.Position.Y, box.ActualWidth, box.ActualHeight, right: true, twice: false);
+                pointer.Handled = true;
+                Focus(FocusState.Pointer);
+            }
+
             return;
         }
 
@@ -290,6 +315,12 @@ internal sealed class SandboxPicture : UserControl
             // Control came on while the finger was down, so the gesture was a look: the tap still clicks there.
             await model.Tap(pressedAt.X, pressedAt.Y, box.ActualWidth, box.ActualHeight);
         }
+        else if (end.Tapped && model.DesktopReady)
+        {
+            // A click on a screen that is only looked at takes control of it. That click goes nowhere.
+            model.SetControl(true);
+            Focus(FocusState.Pointer);
+        }
     }
 
     // What the gesture sends goes to the model at once, measured on the frame as it is now. A mouse that is held still
@@ -302,13 +333,40 @@ internal sealed class SandboxPicture : UserControl
             return;
         }
 
-        List<ScreenTouch> sent =
-        [
-            .. touches.Select(touch => pressedByMouse && touch.Kind is ScreenTouchKind.LongPress
-                ? touch with { Kind = ScreenTouchKind.Tap }
-                : touch),
-        ];
-        model.Touch(sent, box.ActualWidth, box.ActualHeight);
+        if (pressedByMouse && touches is [{ Kind: ScreenTouchKind.Tap or ScreenTouchKind.LongPress } click])
+        {
+            ClickWithMouse(click);
+            return;
+        }
+
+        model.Touch(touches, box.ActualWidth, box.ActualHeight);
+    }
+
+    // The second click at one place soon after the first is a double click, sent as one.
+    private void ClickWithMouse(ScreenTouch click)
+    {
+        var twice = clicked is { } before
+            && Now - before.At <= ScreenGesture.DoubleClickTime
+            && Math.Abs(click.X - before.X) <= ScreenGesture.TapSlop
+            && Math.Abs(click.Y - before.Y) <= ScreenGesture.TapSlop;
+        clicked = twice ? null : (Now, click.X, click.Y);
+        model.Click(click.X, click.Y, box.ActualWidth, box.ActualHeight, right: false, twice);
+    }
+
+    // The wheel over a screen the person drives scrolls the sandbox under the mouse, never the page.
+    private void Wheeled(object sender, PointerRoutedEventArgs pointer)
+    {
+        if (!model.Control)
+        {
+            return;
+        }
+
+        var point = pointer.GetCurrentPoint(box);
+        wheelRest += point.Properties.MouseWheelDelta;
+        var steps = wheelRest / WheelStep;
+        wheelRest -= steps * WheelStep;
+        model.Wheel(steps, point.Position.X, point.Position.Y, box.ActualWidth, box.ActualHeight);
+        pointer.Handled = true;
     }
 
     // The picture lost the focus, went away, or control ended: a held drag is let go of where the finger last was.
@@ -357,7 +415,7 @@ internal sealed class SandboxPicture : UserControl
 
     private async void Typed(object sender, KeyRoutedEventArgs key)
     {
-        var name = key.Key switch
+        var arrow = key.Key switch
         {
             VirtualKey.Left => "ArrowLeft",
             VirtualKey.Right => "ArrowRight",
@@ -366,18 +424,53 @@ internal sealed class SandboxPicture : UserControl
             _ => null,
         };
 
-        if (name is not null)
+        if (!model.Control)
         {
             // The arrow keys over the picture never scroll the page.
-            key.Handled = true;
-            _ = model.Control ? model.MovePointer(name, ShiftIsDown) : model.PanView(name, ShiftIsDown);
+            if (arrow is not null)
+            {
+                key.Handled = true;
+                model.PanView(arrow, ShiftIsDown);
+            }
+
+            return;
         }
-        else if (model.Control && key.Key is VirtualKey.Enter or VirtualKey.Space)
+
+        // Ctrl+Alt is this screen's own: with it the arrow keys move the pointer and Enter clicks where it is.
+        if (CtrlIsDown && AltIsDown && (arrow is not null || key.Key is VirtualKey.Enter))
         {
             key.Handled = true;
-            await model.ClickAtPointer();
+            if (arrow is not null)
+            {
+                model.MovePointer(arrow, ShiftIsDown);
+            }
+            else
+            {
+                await model.ClickAtPointer();
+            }
+
+            return;
+        }
+
+        // Every other key but Tab, which leaves the picture, is the sandbox's. A character is typed when it arrives.
+        if (SandboxKeyboard.Chord(key.Key.ToString(), CtrlIsDown, AltIsDown, ShiftIsDown) is { } chord)
+        {
+            key.Handled = true;
+            model.PressKeys(chord);
         }
     }
+
+    private void Character(UIElement sender, CharacterReceivedRoutedEventArgs character)
+    {
+        if (model.Control && !CtrlIsDown && !AltIsDown && !char.IsControl(character.Character))
+        {
+            character.Handled = true;
+            model.TypeCharacter(character.Character);
+        }
+    }
+
+    private static bool IsDown(VirtualKey key) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
     // The focus ring, outside the frame with a gap, only when the keyboard moved the focus here.
     private void ShowRing()
