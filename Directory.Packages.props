@@ -20,7 +20,7 @@
 
   <ItemGroup Label="Data">
     <PackageVersion Include="EFCore.NamingConventions" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="11.0.1" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.0" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
   </ItemGroup>
@@ -86,5 +86,7 @@
     <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.3" />
     <!-- Transitive pin: the Roslyn testing packages ask for 9.0.6, which has known vulnerabilities. -->
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
+    <!-- Transitive pin: Microsoft.IdentityModel.Tokens asks for 10.0.2, which has known vulnerabilities. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
   </ItemGroup>
 </Project>
