@@ -4,7 +4,7 @@ Decision: [ADR 0039](../adr/0039-a-connector-on-a-persons-own-computer.md). Trac
 
 A person pairs their own computer with a space so bots they talk to can work in folders they offer on that machine. The connector makes outbound HTTPS requests only: the server never opens a connection to the person's computer.
 
-## Built today (layers 1a, 1b, 1c, 1d, and 2c)
+## Built today (layers 1a, 1b, 1c, 1d, 2a, and 2c)
 
 ### Data and tenancy (layer 1a)
 
@@ -51,6 +51,19 @@ A person pairs their own computer with a space so bots they talk to can work in 
 - **Limits.** Commands default to 60 seconds and never exceed `MaxSandboxCommandSeconds` (`int.MaxValue` means no limit). Files above 1 MiB, paths above 1024 characters, commands above 16384 characters, and listings past 1000 entries are refused or truncated (`ConnectorLimits`). Wire shapes are in `Drover.Contracts.Connectors.LocalJobContracts`.
 - **Taint.** Every result marks the run tainted, as sandbox output does: what the computer returns is untrusted text and never changes a grant.
 
+### The connector program (layer 2a)
+
+`src/Drover.Connector` is the library both hosts run (the command line program now, the desktop app in layer 4); `src/Drover.Connector.Cli` is `drover-connector`. The library references `Drover.Contracts` only, holds no process-wide state, and takes its token storage (`IConnectorTokenStore`) and its logger from the host, so one process can run a `ConnectorLoop` per space.
+
+- **Use.** `drover-connector https://drover.example ABCD-EFGH-JKLM`, run in the folder to share, pairs, shows the account and space, and asks "Start the connector now? [y/N]"; declining removes the computer from the server and deletes the token. Later starts need no arguments. `--folder <path>` offers another folder, `--name` names the computer at pairing, and `--allow-routines` and `--allow-shared` are off unless given on that start. Ctrl+C stops it. It prints one line per job.
+- **Files.** Settings and the credential live in the platform's application data folder under `drover-connector`. The credential file is created `0600` on Linux and macOS (an access list for the current user only on Windows), and a file others can read is refused with the `chmod` to run.
+- **HTTP (`ConnectorHttp`).** The one place the connector builds a client: HTTPS only, or plain HTTP to a loopback address; no option skips certificate checks; redirects are not followed. The access token is renewed two minutes before it ends, a 401 renews once, and a second 401 or a refused refresh ends the program with "This computer was removed in Drover." after deleting the token.
+- **Loop (`ConnectorLoop`).** Sends its full state on every start, claims jobs, and runs at most 8 at once. Each job keeps its lease with a heartbeat every 15 seconds; a cancel from the heartbeat, a 409, or a 410 on output stops the job and its process tree and sends no result. A job marked `unattended` is refused unless `--allow-routines` was given here, and one marked `shared` unless `--allow-shared` was, whatever the server allowed. An unknown job kind gets an error result.
+- **Paths (`FolderGuard`).** Every path is resolved to the real path the file system would open (links, junctions, Windows short names, and letter case as the file system spells it) and compared with each offered folder's real path on a separator boundary, so `/site` never matches `/site-old` and a link out of the folder is refused. A write whose final part is a link is refused, so is any path inside the connector's own settings folder, and the root of a drive cannot be offered. On Windows, UNC, device and long-prefix paths, drive-relative paths, `:` streams, and reserved device names are refused. Relative paths are taken from the job's folder, or the first offered folder.
+- **Commands (`LocalProcess`).** `/bin/sh -c` on Linux and macOS, `powershell -NoProfile -NonInteractive -Command` on Windows, the command passed as one argument, stdin closed, output streamed as it comes. A timeout or a cancel kills the whole process tree. `local.run` is not confined to the offered folders: it runs as the person, which the approval card says. A program a command leaves running after the shell has exited is not tracked once the shell is gone.
+- **Exceptions to the banned symbols.** `System.Diagnostics.Process` in `LocalProcess.cs` and `System.Console` in the program's `Program.cs` (both in `.editorconfig` with the reason), and `HttpClient` construction in `ConnectorHttp.cs` (a `#pragma` with the reason).
+- **Unsigned binaries.** The program is not signed. macOS Gatekeeper refuses to open it until the person allows it in System Settings, Privacy and Security (or removes the quarantine attribute), and Windows SmartScreen shows "Windows protected your PC" until the person chooses "Run anyway". Packaging is layer 2b.
+
 ### Client: Computers screen (layer 2c)
 
 `Drover.Client` (`DroverApi.Connectors.cs`) exposes `ListConnectors`, `CreateConnectorPairing`, and `RemoveConnector`, plus `DroverApi.Origin` (resolved from `ServerAddress.Current` on devices and `http.BaseAddress` in the browser). `Drover.Presentation` (`ComputersViewModel`) and `Drover.Native` (`ComputersPage` at `/computers`, linked from `AccountMenu` for every signed-in member) let a person see their own paired computers in the current space, add one, and remove one:
@@ -66,5 +79,5 @@ A person pairs their own computer with a space so bots they talk to can work in 
 
 ## Remaining layers (planned in #661)
 
-- **Layers 2a–2b (#1536–#1537):** `Drover.Connector`, `Drover.Connector.Cli`, `FolderGuard`, and unsigned CLI release packaging.
+- **Layer 2b (#1537):** unsigned release packaging of `drover-connector` for Linux, macOS, and Windows.
 - **Layers 3–5 (#1539–#1541):** `local.agent` over ACP, desktop app hosting of `ConnectorLoop`, and bundled registry discovery with `session/load`.

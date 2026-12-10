@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\Drover.Server\Drover.Server.csproj" />
     <ProjectReference Include="..\Drover.Adapters.Conformance\Drover.Adapters.Conformance.csproj" />
     <ProjectReference Include="..\..\src\Drover.Client\Drover.Client.csproj" />
+    <ProjectReference Include="..\..\src\Drover.Connector\Drover.Connector.csproj" />
   </ItemGroup>
 
   <ItemGroup>

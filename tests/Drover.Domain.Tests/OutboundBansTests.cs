@@ -47,6 +47,12 @@ public sealed class OutboundBansTests
             // input and output (docs/adr/0040). It makes no outbound HTTP call of its own.
             "[src/Drover.ClaudeRunner/ClaudeCli.cs]",
             "[src/Drover.ClaudeRunner/StubToolServer.cs]",
+
+            // The connector on a person's own computer starts the commands its person allows, and its command line
+            // program talks to the terminal (docs/architecture/23-local-connector.md). Its one HTTP client is built in
+            // ConnectorHttp.cs behind a pragma with its reason.
+            "[src/Drover.Connector/LocalProcess.cs]",
+            "[src/Drover.Connector.Cli/Program.cs]",
         ]);
     }
 

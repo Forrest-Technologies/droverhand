@@ -41,6 +41,8 @@ Drover.slnx
     Drover.Presentation           the interface without a UI framework: words, drafts, models, view models, the router
     Drover.Server                 ASP.NET Core host: API, SSE, auth, workers, composition root
     Drover.ClaudeRunner           the Claude runner: its own service and image, runs the official Claude Code tool (ADR 0040)
+    Drover.Connector              the connector on a person's own computer: job loop, folder guard, commands (doc 23). References Contracts only
+    Drover.Connector.Cli          drover-connector, the command line program that hosts Drover.Connector
     Drover.AppHost                Aspire, local development only
   tools/
     Drover.Analyzers              Roslyn analyzers DRV0001 to DRV0008
@@ -53,6 +55,7 @@ Drover.slnx
     Drover.Adapters.Tests         each adapter run through its suite
     Drover.Server.Tests           API tests through WebApplicationFactory
     Drover.ClaudeRunner.Tests     the runner in process against a stand-in for the tool
+    Drover.Connector.Tests        the connector and its program against a stand-in server and real folders
     Drover.Client.Tests           the reducer against event logs recorded from the engine
     Drover.Presentation.Tests     the router, view models, wording, token parity and contrast, native interface rules,
                                   the shared web files in a real Chromium

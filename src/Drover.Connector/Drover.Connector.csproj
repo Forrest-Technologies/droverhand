@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The connector that runs on a person's own computer (docs/architecture/23-local-connector.md). It references
+       Drover.Contracts only, so the command line program and the desktop app run the same code and nothing else. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Drover.Connector.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Drover.Contracts\Drover.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>
