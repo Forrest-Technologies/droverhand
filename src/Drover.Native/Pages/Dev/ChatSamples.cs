@@ -289,7 +289,7 @@ internal static class ChatSamples
             "Ran a command",
             "run a command",
             command,
-            JsonSerializer.Serialize(new Dictionary<string, string> { ["command"] = command }),
+            new System.Text.Json.Nodes.JsonObject { ["command"] = command }.ToJsonString(),
             true,
             null,
             exitCode,
