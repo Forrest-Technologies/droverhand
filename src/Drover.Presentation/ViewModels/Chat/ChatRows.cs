@@ -112,12 +112,13 @@ public static class ChatRows
     };
 
     /// <summary>
-    /// A message's time stands beside its words. Without words it still stands where a message opens a turn or stands
-    /// on its own, but not on a step further on in a turn: that step's work is folded into the turn's ledger, so a time
-    /// there would be a row that says nothing else.
+    /// A message's time stands beside its words. Without words it still stands where a message stands on its own, but
+    /// not on a step further on in a turn, whose work is folded into the turn's ledger, and not under a ledger that
+    /// opens a turn: there it would be a row of its own between the work and the words that answer, which carry
+    /// their own time.
     /// </summary>
     public static bool TimeStandsAlone(ChatMessage message, ChatEntryShape? shape) =>
-        message.At is not null && shape is not ChatEntryShape.Continued;
+        message.At is not null && shape is not ChatEntryShape.Continued && message.Ledger is null;
 
     /// <summary>What a message is, read out before its words: who said it, or a bot's activity or reasoning.</summary>
     public static string EntryName(ChatMessage message, string botName, string? asker)

@@ -219,6 +219,10 @@ public static class TurnLedger
     public static string CopyText(LedgerStep step) =>
         step.Reasoning ?? string.Join($"{Environment.NewLine}{Environment.NewLine}", step.Calls.Select(CopyText));
 
+    /// <summary>What copying a turn's work puts on the clipboard: every step in order, a blank line between them.</summary>
+    public static string CopyText(IReadOnlyList<LedgerStep> steps) =>
+        string.Join($"{Environment.NewLine}{Environment.NewLine}", steps.Select(CopyText));
+
     /// <summary>What copying one call puts on the clipboard, as <see cref="CopyText(LedgerStep)"/> says.</summary>
     public static string CopyText(ToolCard tool)
     {
@@ -414,6 +418,9 @@ public static class TurnLedger
 
     /// <summary>The copy icon's name on a step of work: one call, a group of them, or a card's call.</summary>
     public const string CopyStep = "Copy step";
+
+    /// <summary>The copy icon's name on the line that sums up a turn's work: it copies every step.</summary>
+    public const string CopyWork = "Copy work";
 
     /// <summary>The copy icon's name on what a bot reasoned.</summary>
     public const string CopyReasoning = "Copy reasoning";
