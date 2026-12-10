@@ -21,7 +21,7 @@ public sealed class ConnectorLoop(
 
     private readonly TimeProvider time = clock ?? TimeProvider.System;
 
-    private readonly AcpAgents agents = new(settings.Agents, startAgent ?? LocalProcess.StartAgent, logger, clock);
+    private readonly AcpAgents agents = new(settings.Agents, startAgent ?? LocalProcess.StartAgent, logger, clock, settings.AgentSessionsFile);
 
     #endregion
 

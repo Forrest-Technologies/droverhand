@@ -40,6 +40,15 @@ public sealed class ScriptedAgent : IAsyncDisposable
     /// <summary>The protocol version <c>initialize</c> answers with.</summary>
     public int Version { get; init; } = 1;
 
+    /// <summary>Whether <c>initialize</c> advertises <c>loadSession</c>.</summary>
+    public bool LoadSession { get; init; }
+
+    /// <summary>The session ids <c>session/load</c> finds; any other id gets an error.</summary>
+    public IReadOnlyList<string> Known { get; init; } = [];
+
+    /// <summary>The id <c>session/new</c> answers with.</summary>
+    public string SessionId { get; init; } = "s1";
+
     /// <summary>When set, <c>session/new</c> answers with this JSON-RPC error code.</summary>
     public int? NewSessionError { get; init; }
 
@@ -145,13 +154,20 @@ public sealed class ScriptedAgent : IAsyncDisposable
         switch (method.GetString())
         {
             case "initialize":
-                await Send(new { jsonrpc = "2.0", id, result = new { protocolVersion = Version, agentCapabilities = new { }, authMethods = Array.Empty<object>() } });
+                await Send(new { jsonrpc = "2.0", id, result = new { protocolVersion = Version, agentCapabilities = new { loadSession = LoadSession }, authMethods = Array.Empty<object>() } });
                 break;
             case "session/new" when NewSessionError is { } code:
                 await Send(new { jsonrpc = "2.0", id, error = new { code, message = "Authentication required" } });
                 break;
             case "session/new":
-                await Send(new { jsonrpc = "2.0", id, result = new { sessionId = "s1" } });
+                await Send(new { jsonrpc = "2.0", id, result = new { sessionId = SessionId } });
+                break;
+            case "session/load" when Known.Contains(parameters.GetProperty("sessionId").GetString()):
+                await Message("replayed from the earlier conversation");
+                await Send(new { jsonrpc = "2.0", id, result = new { } });
+                break;
+            case "session/load":
+                await Send(new { jsonrpc = "2.0", id, error = new { code = -32002, message = "Session not found" } });
                 break;
             case "session/prompt":
                 Prompted.TrySetResult();
