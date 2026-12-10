@@ -35,6 +35,12 @@ public static class LocalScreenTools
     private const string Background =
         "It acts on that one window, in the background where the computer allows, while the person keeps using the computer. A refused action answers done false with a note that says why.";
 
+    /// <summary>What a bot is told of an Android phone or tablet, which has no keyboard's worth of keys.</summary>
+    public const string AndroidKeys =
+        "On Android, a phone or a tablet, the only keys are enter, backspace, escape for Back, super for Home, menu for the recent apps, page_up and page_down, one at a time; a right click is a long press.";
+
+    private const string AndroidPlatform = "android";
+
     private const string WindowProperty =
         """
         "window": { "type": "string", "description": "The window's id, from local_windows." }
@@ -75,19 +81,21 @@ public static class LocalScreenTools
 
     /// <summary>
     /// A screen tool's description for one run: the tool's own words, then the system each computer the run may use
-    /// reported, so the bot knows Command from Control. A platform is one of three fixed words the server checked
+    /// reported, so the bot knows Command from Control, and a phone's few keys. A platform is one of four fixed words the server checked
     /// when the computer reported it; nothing else from the computer is part of a description.
     /// </summary>
     public static string DescribeFor(string description, IReadOnlyList<string> platforms)
     {
         List<string> systems = [.. platforms.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(SystemName)];
 
-        return systems.Count switch
+        var described = systems.Count switch
         {
             0 => description,
             1 => $"{description} The computer runs {systems[0]}.",
             _ => $"{description} The person's computers run {string.Join(" and ", systems)}; each result names its computer and platform.",
         };
+
+        return platforms.Contains(AndroidPlatform, StringComparer.Ordinal) ? $"{described} {AndroidKeys}" : described;
     }
 
     public static BuiltinTool Windows(LocalScreens screens) =>
@@ -221,6 +229,7 @@ public static class LocalScreenTools
             "macos" => "macOS",
             "windows" => "Windows",
             "linux" => "Linux",
+            "android" => "Android",
             _ => "an unknown system",
         };
 
