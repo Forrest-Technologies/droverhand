@@ -33,7 +33,10 @@ public static class LocalProcess
 
     /// <summary>The platform name a run result reports, so the bot knows which shell it wrote for.</summary>
     public static string Platform =>
-        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
+        OperatingSystem.IsWindows() ? "windows"
+        : OperatingSystem.IsMacOS() ? "macos"
+        : OperatingSystem.IsAndroid() ? "android"
+        : "linux";
 
     /// <summary>
     /// The session of the system this program runs in. On Windows, session 0 is where services run and has no desktop

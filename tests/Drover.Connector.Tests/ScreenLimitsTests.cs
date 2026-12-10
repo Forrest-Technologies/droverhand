@@ -34,8 +34,38 @@ public sealed class ScreenLimitsTests
     [InlineData("linux", "pkexec", "", ScreenAppLimit.System)]
     [InlineData("linux", "seahorse", "", ScreenAppLimit.Secrets)]
     [InlineData("linux", "org.gnome.seahorse.Application", "Passwords and Keys", ScreenAppLimit.Secrets)]
+    [InlineData("android", "com.android.settings", "Settings", ScreenAppLimit.System)]
+    [InlineData("android", "com.samsung.android.app.settings.bixby", "", ScreenAppLimit.System)]
+    [InlineData("android", "com.android.systemui", "System UI", ScreenAppLimit.System)]
+    [InlineData("android", "android", "Android System", ScreenAppLimit.System)]
+    [InlineData("android", "com.google.android.permissioncontroller", "", ScreenAppLimit.System)]
+    [InlineData("android", "com.google.android.packageinstaller", "", ScreenAppLimit.System)]
+    [InlineData("android", "com.google.android.gms", "", ScreenAppLimit.System)]
+    [InlineData("android", "com.android.shell", "", ScreenAppLimit.Shell)]
+    [InlineData("android", "com.sample.termapp", "Sample Terminal", ScreenAppLimit.Shell)]
+    [InlineData("android", "com.forresttechnologies.drover.companion", "DroverHand Companion", ScreenAppLimit.Itself)]
+    [InlineData("android", "com.forresttechnologies.drover.client", "DroverHand", ScreenAppLimit.Itself)]
+    [InlineData("android", "com.samplebank.android", "Sample", ScreenAppLimit.Money)]
+    [InlineData("android", "com.sample.passwordkeeper", "Sample", ScreenAppLimit.Secrets)]
     public void Each_systems_own_shells_settings_and_prompts_are_refused(string platform, string appId, string name, ScreenAppLimit limit) =>
         ScreenLimits.For(platform).AppLimit(appId, name).Should().Be(limit);
+
+    [Fact]
+    public void Which_refused_apps_a_person_may_turn_off_depends_on_the_system()
+    {
+        foreach (var platform in new[] { "windows", "macos", "linux", "android" })
+        {
+            var limits = ScreenLimits.For(platform);
+            var desktop = platform is not "android";
+
+            limits.PersonMayLift(ScreenAppLimit.Secrets).Should().BeTrue(platform);
+            limits.PersonMayLift(ScreenAppLimit.Money).Should().BeTrue(platform);
+            limits.PersonMayLift(ScreenAppLimit.Shell).Should().Be(desktop, platform);
+            limits.PersonMayLift(ScreenAppLimit.System).Should().Be(desktop, platform);
+            limits.PersonMayLift(ScreenAppLimit.Itself).Should().BeFalse(platform);
+            limits.PersonMayLift(ScreenAppLimit.Unidentified).Should().BeFalse(platform);
+        }
+    }
 
     [Theory]
     [InlineData("com.sample.passwords", "Sample app", ScreenAppLimit.Secrets)]
@@ -50,7 +80,7 @@ public sealed class ScreenLimitsTests
     [InlineData("Drover.Native.exe", "", ScreenAppLimit.Itself)]
     public void An_app_that_says_what_it_is_in_its_identity_or_its_name_is_refused_on_every_system(string appId, string name, ScreenAppLimit limit)
     {
-        foreach (var platform in new[] { "windows", "macos", "linux" })
+        foreach (var platform in new[] { "windows", "macos", "linux", "android" })
         {
             ScreenLimits.For(platform).AppLimit(appId, name).Should().Be(limit, platform);
         }

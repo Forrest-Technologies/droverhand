@@ -731,6 +731,62 @@ public sealed class ScreenJobTests : IDisposable
     }
 
     [Fact]
+    public async Task On_a_phone_password_and_money_apps_stay_refused_until_their_person_lets_bots_in()
+    {
+        screen.Open.Add(new ScreenWindow("w-pass", "Passwords (sample)", "Logins (sample)", "com.sample.passwords"));
+        screen.Open.Add(new ScreenWindow("w-bank", "Sample Bank", "Accounts (sample)", "com.sample.app"));
+        var prompt = new Prompt();
+        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"));
+        var hidden = await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+
+        Note(await Click(asking, "w-pass")).Should().StartWith("Bots are never let into Passwords (sample)");
+        Note(await Click(asking, "w-bank")).Should().StartWith("Bots are never let into Sample Bank");
+        Error(await Do(asking, ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, null))).Should().StartWith("The whole screen is not pictured");
+        hidden.Result.Deserialize<LocalScreenWindowsResult>()!.Windows.Should().Contain(new LocalScreenWindow("w-pass", "Passwords (sample)", null));
+        prompt.Questions.Should().BeEmpty();
+
+        asking.Choices = ScreenChoices.Safe with { RefuseApps = false };
+
+        var shown = await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+        shown.Result.Deserialize<LocalScreenWindowsResult>()!.Windows.Should().Contain(new LocalScreenWindow("w-pass", "Passwords (sample)", "Logins (sample)"));
+        Note(await Click(asking, "w-pass")).Should().Be("A bot needs your yes to use Passwords (sample).", "the app still asks for its own yes");
+        prompt.Answer(ScreenAppAnswer.AllowOnce);
+        Done(await Click(asking, "w-pass")).Should().BeTrue();
+        (await Do(asking, ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, null))).IsError.Should().BeFalse();
+
+        screen.SecureElements.Add("e13");
+        Note(await Do(asking, ConnectorJobKinds.ScreenType, new LocalScreenTypeJob(runA, talkA, "w-pass", "sample", "e13")))
+            .Should().Be(ScreenJobs.SecureFieldSentence, "no choice lets a bot type into a password field");
+    }
+
+    [Fact]
+    public async Task On_a_phone_no_choice_lets_a_bot_into_settings_a_shell_or_the_app_itself()
+    {
+        screen.Open.Add(new ScreenWindow("w-settings", "Settings (sample)", "Accessibility", "com.android.settings"));
+        screen.Open.Add(new ScreenWindow("w-shade", "System UI (sample)", "Notification shade", "com.android.systemui"));
+        screen.Open.Add(new ScreenWindow("w-self", "Companion (sample)", "Switches", "com.forresttechnologies.drover.companion"));
+        screen.Open.Add(new ScreenWindow("w-shell", "Shell (sample)", null, "com.android.shell"));
+        screen.Open.Add(new ScreenWindow("w-unknown", "Mystery (sample)", null, null));
+        var prompt = new Prompt();
+        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"))
+        {
+            Choices = new ScreenChoices(AskForEachApp: false, RefuseApps: false, RefuseKeys: false, RefuseText: false),
+        };
+        await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+        var before = screen.Calls.Count;
+
+        foreach (var window in new[] { "w-settings", "w-shade", "w-self", "w-shell" })
+        {
+            Note(await Click(asking, window)).Should().StartWith("Bots are never let into", window);
+            (await Do(asking, ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, window))).IsError.Should().BeTrue(window);
+        }
+
+        Note(await Click(asking, "w-unknown")).Should().Be(ScreenJobs.UnidentifiedAppSentence);
+        screen.Calls.Should().HaveCount(before, "none of them reached the screen");
+        prompt.Questions.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Always_allow_is_kept_on_the_computer_until_the_person_removes_it()
     {
         var file = Path.Combine(temp.Path, "config", "screen-apps.json");
@@ -1032,6 +1088,15 @@ public sealed class ScreenJobTests : IDisposable
 
         server.States.Should().ContainSingle().Which.Screen.Should().Be(new ConnectorScreenItem(2560, 1440, LocalProcess.Platform));
         http.Dispose();
+    }
+
+    [Fact]
+    public async Task A_screen_is_reported_with_the_platform_of_its_limits()
+    {
+        using var phone = new ScreenJobs(screen, log, clock, limits: ScreenLimits.For("android"));
+
+        (await phone.Offered(Token)).Should().Be(new ConnectorScreenItem(2560, 1440, "android"));
+        (await jobs.Offered(Token)).Platform.Should().Be(LocalProcess.Platform);
     }
 
     [Fact]
