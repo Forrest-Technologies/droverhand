@@ -350,14 +350,110 @@ public sealed class ChatEntry : ContentControl
     }
 
     // A conversation is worked out anew each time it changes, so a message that did not change comes as a new
-    // object that says the same. Its calls and files are compared one by one; a call under way differs each time.
+    // object that says the same. Its calls, files, sources, and ledgers are compared one by one; a call under way
+    // differs each time.
     private static bool Same(ChatMessage message, ChatMessage? before) =>
         before is not null
         && (ReferenceEquals(message, before)
-            || (message with { Tools = before.Tools, Files = before.Files, Sources = before.Sources } == before
-                && message.Tools.SequenceEqual(before.Tools)
-                && message.Files.SequenceEqual(before.Files)
-                && message.Sources.SequenceEqual(before.Sources)));
+            || (message with
+            {
+                Tools = before.Tools,
+                Files = before.Files,
+                Sources = before.Sources,
+                Ledger = before.Ledger,
+                LedgerAfter = before.LedgerAfter,
+            } == before
+                && SameTools(message.Tools, before.Tools)
+                && SameSequence(message.Files, before.Files)
+                && SameSequence(message.Sources, before.Sources)
+                && SameLedger(message.Ledger, before.Ledger)
+                && SameLedger(message.LedgerAfter, before.LedgerAfter)));
+
+    internal static bool SameLedger(IReadOnlyList<LedgerStep>? a, IReadOnlyList<LedgerStep>? b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a is null || b is null || a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < a.Count; index++)
+        {
+            if (!SameStep(a[index], b[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    internal static bool SameStep(LedgerStep a, LedgerStep b) =>
+        ReferenceEquals(a, b)
+        || (a.Key == b.Key
+            && a.Reasoning == b.Reasoning
+            && a.Thinking == b.Thinking
+            && SameTools(a.Calls, b.Calls));
+
+    private static bool SameTools(IReadOnlyList<ToolCard> a, IReadOnlyList<ToolCard> b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < a.Count; index++)
+        {
+            if (!SameTool(a[index], b[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameTool(ToolCard a, ToolCard b) =>
+        ReferenceEquals(a, b)
+        || (a with { Output = b.Output, Facts = b.Facts, Delegation = b.Delegation } == b
+            && SameSequence(a.Output, b.Output)
+            && SameSequence(a.Facts, b.Facts)
+            && SameDelegation(a.Delegation, b.Delegation));
+
+    private static bool SameDelegation(DelegationItem? a, DelegationItem? b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a is null || b is null || a with { Work = b.Work } != b || a.Work.Count != b.Work.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < a.Work.Count; index++)
+        {
+            if (!Same(a.Work[index], b.Work[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameSequence<T>(IReadOnlyList<T> a, IReadOnlyList<T> b) =>
+        ReferenceEquals(a, b) || (a.Count == b.Count && a.SequenceEqual(b));
 
     internal DateTimeOffset? Timestamp => shown?.At;
 

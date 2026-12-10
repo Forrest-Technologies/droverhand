@@ -53,14 +53,34 @@ public static class Conversations
         UsageReader? reader = null,
         CardReader? cardReader = null)
     {
-        List<MessageView> shown = [.. messages.Where(message => message.Role is PersonRole or BotRole)];
-        var all = messages.SelectMany(message => message.Parts).ToList();
-        var results = all.Where(part => part.Kind is ToolResultKind && part.ToolCallId is not null)
-            .GroupBy(part => part.ToolCallId!.Value)
-            .ToDictionary(group => group.Key, group => group.Last());
-        var placed = all.Where(part => part.Kind is ToolCallKind && part.ToolCallId is not null)
-            .Select(part => part.ToolCallId!.Value)
-            .ToHashSet();
+        List<MessageView> shown = [];
+        Dictionary<Guid, PartView> results = [];
+        HashSet<Guid> placed = [];
+
+        foreach (var message in messages)
+        {
+            if (message.Role is PersonRole or BotRole)
+            {
+                shown.Add(message);
+            }
+
+            foreach (var part in message.Parts)
+            {
+                if (part.ToolCallId is not { } callId)
+                {
+                    continue;
+                }
+
+                if (part.Kind is ToolResultKind)
+                {
+                    results[callId] = part;
+                }
+                else if (part.Kind is ToolCallKind)
+                {
+                    placed.Add(callId);
+                }
+            }
+        }
         List<ToolCallView> unplaced = [.. (run?.ToolCalls ?? []).Where(tool => !placed.Contains(tool.ToolCallId))];
         var host = run?.Messages.LastOrDefault(message => message.Role is BotRole)?.Id;
 
@@ -118,36 +138,66 @@ public static class Conversations
     /// </summary>
     public static IReadOnlyList<ChatMessage> OfferingVersions(this IReadOnlyList<ChatMessage> conversation, bool idle)
     {
-        var lastAsked = conversation.ToList().FindLastIndex(message => message is { FromPerson: true, Pending: false });
-        var lastReply = conversation.ToList().FindLastIndex(message => message is { FromPerson: false, Streaming: false, Text.Length: > 0 });
-        var free = idle && !conversation.Any(message => message.Pending);
+        var lastAsked = -1;
+        var lastReply = -1;
+        var hasPending = false;
+        Dictionary<Guid, int> endsRun = [];
 
-        // A reply's words are rewritten at its last words, which are the run's last: the server changes that message.
-        var endsRun = conversation
-            .Select((message, index) => (message, index))
-            .Where(entry => !entry.message.FromPerson && entry.message.RunId is not null)
-            .GroupBy(entry => entry.message.RunId)
-            .ToDictionary(group => group.Key!.Value, group => group.Max(entry => entry.index));
-
-        return
-        [
-            .. conversation.Select((message, index) =>
+        for (var index = 0; index < conversation.Count; index++)
+        {
+            var message = conversation[index];
+            if (message.Pending)
             {
-                var stored = Guid.TryParse(message.Key, out _);
-                var endsReply = !message.FromPerson && (message.RunId is not { } runId || !endsRun.TryGetValue(runId, out var last) || last == index);
-                return message with
+                hasPending = true;
+            }
+
+            if (message is { FromPerson: true, Pending: false })
+            {
+                lastAsked = index;
+            }
+            else if (!message.FromPerson)
+            {
+                if (message is { Streaming: false, Text.Length: > 0 })
                 {
-                    MayEdit = free && index == lastAsked && stored,
-                    MayRegenerate = free && index == lastReply && index > lastAsked && lastAsked >= 0 && stored,
-                    MayResend = free && message is { FromPerson: true, Pending: false, Owned: true } && stored,
-                    MayAnother = free && message is { FromPerson: false, Streaming: false, Text.Length: > 0, Owned: true } && stored && conversation.Take(index).Any(before => before.FromPerson),
-                    MayChangeText = message.Owned && stored && message.Text.Length > 0
-                        && (message.FromPerson ? message.Pending : free && endsReply && !message.Streaming && !message.UnusableToolRequest),
-                    MayDelete = message.Owned && stored && !message.Streaming && (message.Pending || free),
-                    Versions = message.Versions is { } versions && versions.Enabled != free ? versions with { Enabled = free } : message.Versions,
-                };
-            }),
-        ];
+                    lastReply = index;
+                }
+
+                if (message.RunId is { } runId)
+                {
+                    endsRun[runId] = index;
+                }
+            }
+        }
+
+        var free = idle && !hasPending;
+        var sawPerson = false;
+        List<ChatMessage> offered = [];
+        offered.EnsureCapacity(conversation.Count);
+
+        for (var index = 0; index < conversation.Count; index++)
+        {
+            var message = conversation[index];
+            var stored = Guid.TryParse(message.Key, out _);
+            var endsReply = !message.FromPerson && (message.RunId is not { } runId || !endsRun.TryGetValue(runId, out var last) || last == index);
+            offered.Add(message with
+            {
+                MayEdit = free && index == lastAsked && stored,
+                MayRegenerate = free && index == lastReply && index > lastAsked && lastAsked >= 0 && stored,
+                MayResend = free && message is { FromPerson: true, Pending: false, Owned: true } && stored,
+                MayAnother = free && message is { FromPerson: false, Streaming: false, Text.Length: > 0, Owned: true } && stored && sawPerson,
+                MayChangeText = message.Owned && stored && message.Text.Length > 0
+                    && (message.FromPerson ? message.Pending : free && endsReply && !message.Streaming && !message.UnusableToolRequest),
+                MayDelete = message.Owned && stored && !message.Streaming && (message.Pending || free),
+                Versions = message.Versions is { } versions && versions.Enabled != free ? versions with { Enabled = free } : message.Versions,
+            });
+
+            if (message.FromPerson)
+            {
+                sawPerson = true;
+            }
+        }
+
+        return offered;
     }
 
     /// <summary>Every tool call the conversation shows.</summary>

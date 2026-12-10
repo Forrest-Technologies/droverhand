@@ -149,6 +149,7 @@ The Linux AppImage build uses [appimagetool 1.9.1](https://github.com/AppImage/a
 | `Microsoft.CodeAnalysis.CSharp.Workspaces` | MIT | Microsoft | Build `Drover.Analyzers.CodeFixes`. Kept out of `Drover.Analyzers` because the compiler hosts analyzers and must not load Workspaces (RS1038) |
 | `Microsoft.CodeAnalysis.CSharp.Analyzer.Testing`, `.CSharp.CodeFix.Testing` | MIT | Microsoft (Roslyn SDK) | Run analyzers and code fixes over source samples in `Drover.Analyzers.Tests`. The xUnit verifier packages are v2 only, so the tests use the default verifier. Samples compile against the running runtime, so nothing is downloaded. They pull in `Microsoft.VisualStudio.Validation`, MIT by URL only, mapped in `licenses/url-mappings.json` |
 | `System.Security.Cryptography.Pkcs` | MIT | Microsoft | Not used directly. Pinned to 11.0.0 because the Roslyn testing packages ask for 9.0.6, which has known vulnerabilities |
+| `Microsoft.Bcl.Cryptography` | MIT | Microsoft | Not used directly. Pinned to 11.0.1 because `Microsoft.IdentityModel.Tokens` asks for 10.0.2, which has known vulnerabilities |
 
 ## Considered and rejected
 

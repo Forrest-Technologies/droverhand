@@ -1813,7 +1813,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         {
             await foreach (var batch in api.WatchRun(SpaceId, rootRunId, dropped: ConnectionDropped, connected: ConnectionRestored, cancellationToken: cancellationToken).Batched(catchUpWindow, cancellationToken))
             {
-                tree = batch.Aggregate(tree, RunReducer.Apply);
+                tree = RunReducer.Apply(tree, batch);
                 (run, reconnecting) = (tree.Find(runId) ?? run, null);
                 Changed();
 
@@ -1868,7 +1868,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         {
             await foreach (var batch in api.WatchRun(SpaceId, runId, dropped: ConnectionDropped, connected: ConnectionRestored, cancellationToken: cancellationToken).Batched(catchUpWindow, cancellationToken))
             {
-                view = batch.Aggregate(view, RunReducer.Apply);
+                view = RunReducer.Apply(view, batch);
 
                 if (view.OfferedRules.Count != offered)
                 {
