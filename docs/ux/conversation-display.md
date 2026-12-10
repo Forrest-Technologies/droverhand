@@ -69,7 +69,7 @@ On 2026-11-25 the owner asked to see a bot's work where it happened, between the
 - Work of one step is its row alone, with no line above it.
 - The work never opens or closes by itself. It opens when the person opens it, or when they are taken to a call in it, and stays as they left it. (Until 2026-12-10 it opened while a call ran and closed when the call ended, on trial; the owner did not like it, so it went.) A row never opens by itself either: it opens when the person opens it, or when they just answered the call in it, so the page keeps its height when the answer's card becomes the row. The row then stays open.
 - Opening and closing ease over 220 ms (`Fold`), and what is under the work moves with it. With reduced motion it is simply open or closed.
-- An open row has a copy icon at its top right, which copies the whole step: its label, its command or what it was asked, what it printed, its exit code and its result. A tool call's card and a reply's reasoning carry the same icon in their top right corner, open or closed.
+- The line that sums up a turn's work has a copy icon at its right, which copies every step in order. An open row has a copy icon at its top right, and so does a closed row that is all of a turn's work; it copies the whole step: its label, its command or what it was asked, what it printed, its exit code and its result. A tool call's card and a reply's reasoning carry the same icon in their top right corner, open or closed.
 - The fill under the pointer follows the frame's corner and leaves its edge showing.
 - While a step runs, the work's frame takes a still edge in the theme's own color, and the step's tick on the trail at the live edge is lit.
 

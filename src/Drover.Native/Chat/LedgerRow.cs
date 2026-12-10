@@ -7,7 +7,8 @@ namespace Drover.Native.Chat;
 /// The row is a button: its name says all of it and whether it is open, and opening it shows the call in place, its
 /// command or arguments and then what it printed and returned, drawn by what they hold. A group opens to its calls;
 /// reasoning opens to its words. It eases open and closed through a <see cref="Fold"/>, and while it is open a copy
-/// icon stands at the row's top right, beside the button and never inside it, and copies all of the step.
+/// icon stands at the row's top right, beside the button and never inside it, and copies all of the step. A row that
+/// is all of a turn's work (<see cref="Alone"/>) has the icon closed too: no line above it offers a copy.
 /// </summary>
 internal sealed class LedgerRow : StackPanel
 {
@@ -62,6 +63,8 @@ internal sealed class LedgerRow : StackPanel
     private Guid? liveCallId;
 
     private bool open;
+
+    private bool alone;
 
     // What the person chose by opening or closing the row, or true once they answered the call in it. Until then it is closed.
     private bool? chosen;
@@ -139,6 +142,17 @@ internal sealed class LedgerRow : StackPanel
     /// <summary>True while the row shows its call.</summary>
     public bool IsOpen => open;
 
+    /// <summary>True for a row that is all of a turn's work: it shows its copy icon closed as well as open.</summary>
+    public bool Alone
+    {
+        get => alone;
+        set
+        {
+            alone = value;
+            copy.Visibility = open || alone ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     /// <summary>True for every row but the first, which a line sets apart from the one above.</summary>
     public bool Divided
     {
@@ -215,7 +229,7 @@ internal sealed class LedgerRow : StackPanel
     private void SetOpen(bool value)
     {
         open = value;
-        copy.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        copy.Visibility = open || alone ? Visibility.Visible : Visibility.Collapsed;
 
         if (open)
         {
