@@ -34,6 +34,10 @@ public sealed class SolutionLayoutTests
         // A service of its own beside the server, with no DroverHand reference (docs/adr/0040).
         ["Drover.ClaudeRunner"] = [],
         ["Drover.EngineGate"] = [],
+        // The program on a person's own computer: it speaks the job contracts only, never the server's code
+        // (docs/architecture/23-local-connector.md).
+        ["Drover.Connector"] = ["Drover.Contracts"],
+        ["Drover.Connector.Cli"] = ["Drover.Connector"],
         ["Drover.Client"] = ["Drover.Contracts"],
         ["Drover.Presentation"] = ["Drover.Client", "Drover.Contracts"],
         ["Drover.Native"] = ["Drover.Presentation", "Drover.Client", "Drover.Contracts"],
