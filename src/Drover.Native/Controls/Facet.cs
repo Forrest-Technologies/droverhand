@@ -122,12 +122,13 @@ public sealed class Facet : Grid
             backdrop.Margin = margin;
         }
 
+        var cut = double.IsNaN(Cut) ? FrameOutline.CutOf(Role) : Cut;
+        (DrawnCorners, DrawnSize) = (
+            corners,
+            corners is CornerLanguage.Square or CornerLanguage.Rounded ? FrameOutline.RadiusOf(Role) : cut);
+
         if (ActualWidth > 0 && ActualHeight > 0)
         {
-            var cut = double.IsNaN(Cut) ? FrameOutline.CutOf(Role) : Cut;
-            (DrawnCorners, DrawnSize) = (
-                corners,
-                corners is CornerLanguage.Square or CornerLanguage.Rounded ? FrameOutline.RadiusOf(Role) : cut);
             backdrop.Invalidate();
         }
     }
