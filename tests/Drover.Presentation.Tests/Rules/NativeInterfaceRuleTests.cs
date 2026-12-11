@@ -61,6 +61,7 @@ public sealed partial class NativeInterfaceRuleTests
         ("Pages/Tools/PhoneConnectionsPage.cs", "Phone provider sheets and dialogs"),
         ("Pages/Git/GitView.cs", "Git choose-bots sheet"),
         ("Pages/Computers/ComputersPage.cs", "Computers add-a-computer primary action, and Pause while a bot uses this computer's screen, never both at once"),
+        ("Pages/Computers/ComputerBotsSheet.cs", "Computers choose-bots sheet, its Save"),
         ("Pages/Computers/ScreenAppPrompt.cs", "the dialog that asks about an app, its one answer that goes ahead"),
         ("Pages/ImportForm.cs", "bot and extension import form"),
         ("Pages/Bots/BotEditorPage.xaml.cs", "bot editor save bar"),
@@ -96,6 +97,7 @@ public sealed partial class NativeInterfaceRuleTests
         ("Controls/ChoiceList.cs", "the current ListWindow of picker options"),
         ("Controls/Timeline.cs", "the moments of one run"),
         ("Pages/Bots/Parts/TimeZoneControl.cs", "the current ListWindow of time zones: a page of 40"),
+        ("Pages/Computers/ComputerBotsSheet.cs", "the current ListWindow of the space's bots: a page of 40"),
     ];
 
     private static readonly string[] sizeAttributes =

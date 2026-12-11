@@ -120,6 +120,8 @@ public sealed class DroverDbContext : IdentityUserContext<User, Guid, UserClaim,
 
     public DbSet<ConnectorThreadApproval> ConnectorThreadApprovals => Set<ConnectorThreadApproval>();
 
+    public DbSet<ConnectorBot> ConnectorBots => Set<ConnectorBot>();
+
     public DbSet<StoredFile> Files => Set<StoredFile>();
 
     public DbSet<FileByteReservation> FileByteReservations => Set<FileByteReservation>();

@@ -103,6 +103,83 @@ public sealed class ConnectorEndpointTests(PostgresServer postgres) : ConnectorT
         (await ListConnectors(client, owner.SpaceId)).Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task A_person_chooses_the_bots_that_may_use_their_computer_and_the_list_shows_them()
+    {
+        var owner = await SeedPerson("bots-owner");
+        var client = await SignIn(owner.Email, owner.Password);
+        var paired = await PairConnector(client, owner.SpaceId, name: "Desk Mac");
+        var writer = await SeedBot(owner.SpaceId, owner.UserId, "Writer");
+        var helper = await SeedBot(owner.SpaceId, owner.UserId, "Helper");
+
+        var before = (await ListConnectors(client, owner.SpaceId)).Single();
+        using var response = await client.Put(
+            $"/api/spaces/{owner.SpaceId}/connectors/{paired.ConnectorId}/bots",
+            new ConnectorBotsRequest(true, [writer, helper, writer]));
+        var after = (await ListConnectors(client, owner.SpaceId)).Single();
+
+        before.OnlyChosenBots.Should().BeFalse();
+        before.ChosenBots.Should().BeEmpty();
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<ConnectorSummary>(Token))!.ChosenBots.Should().BeEquivalentTo(after.ChosenBots);
+        after.OnlyChosenBots.Should().BeTrue();
+        after.ChosenBots!.Select(bot => bot.Name).Should().Equal("Helper", "Writer");
+    }
+
+    [Fact]
+    public async Task Turning_the_switch_off_keeps_the_chosen_bots_for_next_time()
+    {
+        var owner = await SeedPerson("bots-keep");
+        var client = await SignIn(owner.Email, owner.Password);
+        var paired = await PairConnector(client, owner.SpaceId, name: "Desk Mac");
+        var writer = await SeedBot(owner.SpaceId, owner.UserId, "Writer");
+
+        (await client.Put($"/api/spaces/{owner.SpaceId}/connectors/{paired.ConnectorId}/bots", new ConnectorBotsRequest(true, [writer])))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.Put($"/api/spaces/{owner.SpaceId}/connectors/{paired.ConnectorId}/bots", new ConnectorBotsRequest(false, [writer])))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var listed = (await ListConnectors(client, owner.SpaceId)).Single();
+        listed.OnlyChosenBots.Should().BeFalse();
+        listed.ChosenBots!.Should().ContainSingle().Which.Id.Should().Be(writer);
+    }
+
+    [Fact]
+    public async Task A_bot_of_another_space_is_refused_and_nothing_changes()
+    {
+        var owner = await SeedPerson("bots-refuse");
+        var outsider = await SeedPerson("bots-refuse-outsider");
+        var client = await SignIn(owner.Email, owner.Password);
+        var paired = await PairConnector(client, owner.SpaceId, name: "Desk Mac");
+        var theirs = await SeedBot(outsider.SpaceId, outsider.UserId, "Theirs");
+
+        using var response = await client.Put(
+            $"/api/spaces/{owner.SpaceId}/connectors/{paired.ConnectorId}/bots",
+            new ConnectorBotsRequest(true, [theirs]));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var listed = (await ListConnectors(client, owner.SpaceId)).Single();
+        listed.OnlyChosenBots.Should().BeFalse();
+        listed.ChosenBots.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Another_member_or_an_admin_cannot_choose_the_bots_of_a_members_computer()
+    {
+        var owner = await SeedPerson("bots-admin");
+        var admin = await SeedMember(owner.SpaceId, "bots-admin-user", MembershipRole.Admin);
+        var member = await SeedMember(owner.SpaceId, "bots-plain-member", MembershipRole.Member);
+        var adminClient = await SignIn(admin.Email, admin.Password);
+        var memberClient = await SignIn(member.Email, member.Password);
+        var paired = await PairConnector(memberClient, owner.SpaceId, name: "Member Laptop");
+        var bot = await SeedBot(owner.SpaceId, owner.UserId, "Writer");
+
+        (await adminClient.Put($"/api/spaces/{owner.SpaceId}/connectors/{paired.ConnectorId}/bots", new ConnectorBotsRequest(true, [bot])))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        (await ListConnectors(memberClient, owner.SpaceId)).Single().OnlyChosenBots.Should().BeFalse();
+    }
+
     #endregion
 
     #region Private Methods

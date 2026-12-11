@@ -117,7 +117,7 @@ There is no handover tool: the person is already at this screen, so the bot asks
 
 With more than one screen-capable computer, each tool takes `computer` (its name), as issue 661's tools do. With one, it is used; with several and no name, the call is refused with their names.
 
-**Jobs.** Each tool is one job kind, and the ten are in `connector_jobs.kind`'s check constraint (migrations `ConnectorScreenJobKinds`, `ConnectorScreenOpenJob`, `ConnectorClipboardJobs` and `ConnectorScreenNotificationsJob`). Every request carries `run` (the root run's id) and `conversation` (the root conversation's id), both as 32 hexadecimal digits, and `bot` (the root bot's name, optional, shown to the person on the computer and never read for a decision; see "In the desktop app"). The shapes are in `Drover.Contracts.Connectors.LocalJobContracts`:
+**Jobs.** Each tool is one job kind, and the ten are in `connector_jobs.kind`'s check constraint (migrations `ConnectorScreenJobKinds`, `ConnectorScreenOpenJob` and `ConnectorClipboardAndNotificationJobs`). Every request carries `run` (the root run's id) and `conversation` (the root conversation's id), both as 32 hexadecimal digits, and `bot` (the root bot's name, optional, shown to the person on the computer and never read for a decision; see "In the desktop app"). The shapes are in `Drover.Contracts.Connectors.LocalJobContracts`:
 
 | Tool | Kind | Request, beside `run` and `conversation` | Result |
 | --- | --- | --- | --- |

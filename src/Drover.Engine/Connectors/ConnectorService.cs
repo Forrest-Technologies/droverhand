@@ -8,6 +8,7 @@ namespace Drover.Engine.Connectors;
 /// </summary>
 public sealed class ConnectorService(
     ConnectorRepository connectors,
+    BotRepository bots,
     AccountRepository accounts,
     AuditLog audit,
     ConnectorHub hub,
@@ -40,6 +41,8 @@ public sealed class ConnectorService(
     public const string LimitReached =
         "You can pair at most 10 computers in a space. Remove one first.";
 
+    public const string UnknownBotSentence = "One of those bots is not in this space. Load the list again and choose.";
+
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     #endregion
@@ -61,7 +64,52 @@ public sealed class ConnectorService(
     {
         var now = time.GetUtcNow();
         var paired = await connectors.ListPaired(cancellationToken);
-        return [.. paired.Select(connector => ToSummary(connector, now))];
+        var chosen = await connectors.ListChosenBots(cancellationToken);
+        return [.. paired.Select(connector => ToSummary(connector, chosen.GetValueOrDefault(connector.Id) ?? [], now))];
+    }
+
+    /// <summary>
+    /// Sets which bots may use one of the caller's own computers, in the request's tenant scope. The chosen bots are
+    /// kept while <see cref="ConnectorBotsRequest.OnlyChosenBots"/> is off, so turning it on again restores them.
+    /// Not found when the computer is not the caller's; refused when a bot is not one of the space's.
+    /// </summary>
+    public async Task<SetConnectorBotsResult> SetBots(
+        Guid connectorId,
+        Guid actorUserId,
+        ConnectorBotsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var connector = await connectors.Get(connectorId, cancellationToken);
+
+        if (connector is not { PairedAt: not null })
+        {
+            return SetConnectorBotsResult.NotFound();
+        }
+
+        HashSet<Guid> wanted = [.. request.BotIds ?? []];
+        var known = await bots.ListBots(cancellationToken);
+
+        if (!wanted.IsSubsetOf(known.Select(bot => bot.Id)))
+        {
+            return SetConnectorBotsResult.Refused(UnknownBotSentence);
+        }
+
+        var before = (await connectors.ListChosenBots(cancellationToken)).GetValueOrDefault(connector.Id) ?? [];
+        await connectors.ReplaceChosenBots(connector, wanted, cancellationToken);
+        audit.Record(
+            actorUserId,
+            "connector.bots_changed",
+            AuditTargets.Connector,
+            connector.Id,
+            before: AuditLog.Snapshot(new { connector.OnlyChosenBots, BotIds = before.Select(bot => bot.Id).Order().ToList() }),
+            after: AuditLog.Snapshot(new { request.OnlyChosenBots, BotIds = wanted.Order().ToList() }));
+        connector.OnlyChosenBots = request.OnlyChosenBots;
+
+        var names = known
+            .Where(bot => wanted.Contains(bot.Id))
+            .Select(bot => new ConnectorBotChoice(bot.Id, bot.Name))
+            .ToList();
+        return SetConnectorBotsResult.Set(ToSummary(connector, names, time.GetUtcNow()));
     }
 
     /// <summary>
@@ -499,7 +547,7 @@ public sealed class ConnectorService(
             before: AuditLog.Snapshot(new { connector.Name, connector.Platform, connector.Version }),
             after: null);
 
-    private ConnectorSummary ToSummary(Connector connector, DateTimeOffset now) => new(
+    private ConnectorSummary ToSummary(Connector connector, IReadOnlyList<ConnectorBotChoice> chosen, DateTimeOffset now) => new(
         connector.Id,
         connector.Name,
         connector.Platform,
@@ -511,7 +559,9 @@ public sealed class ConnectorService(
         hub.HasOpenClaim(connector.Id) || (connector.LastSeenAt is { } seen && now - seen < ConnectedWindow),
         connector.LastSeenAt,
         connector.PairedAt!.Value,
-        connector.Screen is { } screen ? new ConnectorScreenItem(screen.Width, screen.Height, screen.Platform) : null);
+        connector.Screen is { } screen ? new ConnectorScreenItem(screen.Width, screen.Height, screen.Platform) : null,
+        connector.OnlyChosenBots,
+        [.. chosen.Select(bot => new ConnectorBotItem(bot.Id, bot.Name))]);
 
     private static string PickUniqueName(IEnumerable<string> existingNames, string requestedName)
     {

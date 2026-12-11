@@ -4,6 +4,10 @@ namespace Drover.Data.Repositories;
 public sealed record ConnectorPairingTarget(Guid SpaceId, Guid UserId, Guid ConnectorId);
 
 
+/// <summary>A bot chosen to use one of the person's computers, with the name it has now.</summary>
+public sealed record ConnectorBotChoice(Guid Id, string Name);
+
+
 /// <summary>
 /// Connectors and their per-conversation approvals inside the caller's tenant scope. Row-level security limits every
 /// query to the caller's own space and person. Only <see cref="FindForPairingCode"/> crosses spaces, through
@@ -71,6 +75,41 @@ public sealed class ConnectorRepository(DroverDbContext db)
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(connector => connector.LastSeenAt, seenAt),
                 cancellationToken);
+
+    #endregion
+
+    #region Chosen Bots
+
+    /// <summary>The bots chosen for each of the person's computers, removed bots left out, by computer.</summary>
+    public async Task<Dictionary<Guid, List<ConnectorBotChoice>>> ListChosenBots(CancellationToken cancellationToken) =>
+        (await db.ConnectorBots.AsNoTracking()
+            .Join(
+                db.Bots.Where(bot => bot.Status != BotStatus.Removed),
+                chosen => chosen.BotId,
+                bot => bot.Id,
+                (chosen, bot) => new { chosen.ConnectorId, bot.Id, bot.Name })
+            .OrderBy(row => row.Name)
+            .ThenBy(row => row.Id)
+            .ToListAsync(cancellationToken))
+        .GroupBy(row => row.ConnectorId)
+        .ToDictionary(group => group.Key, group => group.Select(row => new ConnectorBotChoice(row.Id, row.Name)).ToList());
+
+    /// <summary>True when <paramref name="botId"/> is one of the bots chosen for the computer.</summary>
+    public Task<bool> IsChosen(Guid connectorId, Guid botId, CancellationToken cancellationToken) =>
+        db.ConnectorBots.AnyAsync(chosen => chosen.ConnectorId == connectorId && chosen.BotId == botId, cancellationToken);
+
+    /// <summary>Replaces the bots chosen for the computer with <paramref name="botIds"/>, in the caller's transaction.</summary>
+    public async Task ReplaceChosenBots(Connector connector, IReadOnlyCollection<Guid> botIds, CancellationToken cancellationToken)
+    {
+        await db.ConnectorBots.Where(chosen => chosen.ConnectorId == connector.Id).ExecuteDeleteAsync(cancellationToken);
+        db.ConnectorBots.AddRange(botIds.Select(botId => new ConnectorBot
+        {
+            SpaceId = connector.SpaceId,
+            AudienceUserId = connector.AudienceUserId,
+            ConnectorId = connector.Id,
+            BotId = botId,
+        }));
+    }
 
     #endregion
 

@@ -15,6 +15,7 @@ public static class ConnectorEndpoints
         group.MapGet("/", List).AddEndpointFilter<TenantScopeFilter>().WithName("ListConnectors");
         group.MapPost("/pairing", CreatePairing).AddEndpointFilter<TenantScopeFilter>().WithName("CreateConnectorPairing");
         group.MapDelete("/{connectorId:guid}", Remove).WithName("RemoveConnector");
+        group.MapPut("/{connectorId:guid}/bots", SetBots).AddEndpointFilter<TenantScopeFilter>().WithName("SetConnectorBots");
         return root;
     }
 
@@ -89,6 +90,23 @@ public static class ConnectorEndpoints
         var access = context.GetSpaceAccess();
         var removed = await connectors.Remove(access.SpaceId, connectorId, access.UserId, context.RequestAborted);
         return removed ? TypedResults.NoContent() : TypedResults.NotFound();
+    }
+
+    private static async Task<Results<Ok<ConnectorSummary>, NotFound, ProblemHttpResult>> SetBots(
+        Guid connectorId,
+        ConnectorBotsRequest request,
+        HttpContext context,
+        ConnectorService connectors)
+    {
+        var access = context.GetSpaceAccess();
+        var result = await connectors.SetBots(connectorId, access.UserId, request, context.RequestAborted);
+
+        return result switch
+        {
+            { Connector: { } connector } => TypedResults.Ok(connector),
+            { Problem: { } problem } => TypedResults.Problem(title: problem, statusCode: StatusCodes.Status400BadRequest),
+            _ => TypedResults.NotFound(),
+        };
     }
 
     #endregion

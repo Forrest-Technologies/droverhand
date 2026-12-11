@@ -353,7 +353,121 @@ public sealed class LocalToolsTests(PostgresServer postgres)
 
     #endregion
 
+    #region Chosen Bots
+
+    [Fact]
+    public async Task A_computer_for_chosen_bots_only_is_not_offered_to_a_bot_not_chosen()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel([new TextOutput("Hi.")]));
+        await world.Grant(LocalTools.RunName, GrantEffect.Allow);
+        var other = await world.NewBotBeneath(null, "Other");
+        await Choose(world, await SeedConnector(world), onlyChosen: true, other);
+        world.StartHost();
+
+        var runId = await world.Post(await world.NewThread(), "Hello");
+        await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
+
+        world.Model.ToolsOffered[0].Should().NotContain("local_run");
+    }
+
+    [Fact]
+    public async Task A_computer_for_chosen_bots_only_is_offered_to_a_chosen_bot()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel([new TextOutput("Hi.")]));
+        await world.Grant(LocalTools.RunName, GrantEffect.Allow);
+        await Choose(world, await SeedConnector(world), onlyChosen: true, world.BotId);
+        world.StartHost();
+
+        var runId = await world.Post(await world.NewThread(), "Hello");
+        await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
+
+        world.Model.ToolsOffered[0].Should().Contain("local_run");
+    }
+
+    [Fact]
+    public async Task Chosen_bots_are_kept_but_ignored_while_the_switch_is_off()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel([new TextOutput("Hi.")]));
+        var other = await world.NewBotBeneath(null, "Other");
+        await Choose(world, await SeedConnector(world), onlyChosen: false, other);
+        var runId = await NewRun(world, await world.NewThread(), world.BotId);
+
+        var reach = await ReachOf(world, runId);
+
+        reach.Usable.Should().ContainSingle();
+        reach.Unchosen.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_bot_not_chosen_is_told_why_and_never_reaches_the_computer()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_run", """{"command":"hostname","computer":"Work desktop"}""")],
+            [new TextOutput("I may not.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        await world.Grant(LocalTools.RunName, GrantEffect.Allow);
+        var other = await world.NewBotBeneath(null, "Other");
+        var laptop = await SeedConnector(world);
+        var desktop = await SeedConnector(world, "Work desktop");
+        await Choose(world, desktop, onlyChosen: true, other);
+        var host = world.StartHost();
+        await using var onLaptop = new ScriptedComputer(host, world.SpaceId, world.UserId, laptop);
+        await using var onDesktop = new ScriptedComputer(host, world.SpaceId, world.UserId, desktop);
+
+        var runId = await world.Post(await world.NewThread(), "Which machine?");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var call = (await world.ReadToolCalls(runId)).Single();
+        call.IsError.Should().BeTrue();
+        call.Result!.Value.GetRawText().Should().Contain(LocalReach.UnchosenNamedSentence("Work desktop"));
+        onDesktop.Jobs.Should().BeEmpty();
+        onLaptop.Jobs.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_bot_handed_work_is_judged_by_itself_not_by_the_bot_that_asked()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel([new TextOutput("Hi.")]));
+        var child = await world.NewBotBeneath(world.BotId, "Helper");
+        await Choose(world, await SeedConnector(world), onlyChosen: true, world.BotId);
+        var threadId = await world.NewThread();
+        var rootRunId = await NewRun(world, threadId, world.BotId);
+        var childRunId = await NewRun(world, threadId, child, rootRunId);
+
+        var rootReach = await ReachOf(world, rootRunId);
+        var childReach = await ReachOf(world, childRunId);
+
+        rootReach.Usable.Should().ContainSingle();
+        childReach.Usable.Should().BeEmpty();
+        childReach.WhyNone().Should().Be(LocalReach.UnchosenSentence);
+    }
+
+    #endregion
+
     #region Private Methods
+
+    private static Task<bool> Choose(RunWorld world, Connector connector, bool onlyChosen, params Guid[] botIds) =>
+        world.Transact(async services =>
+        {
+            var connectors = services.GetRequiredService<ConnectorRepository>();
+            var tracked = await connectors.Get(connector.Id, RunWorld.Token);
+            tracked!.OnlyChosenBots = onlyChosen;
+            await connectors.ReplaceChosenBots(tracked, botIds, RunWorld.Token);
+            return true;
+        });
+
+    private static Task<Guid> NewRun(RunWorld world, Guid threadId, Guid botId, Guid? rootRunId = null) =>
+        world.Transact(services =>
+        {
+            var run = new Run { ThreadId = threadId, BotId = botId, PrincipalUserId = world.UserId, Trigger = RunTrigger.Message };
+            run.RootRunId = rootRunId ?? run.Id;
+            services.GetRequiredService<DroverDbContext>().Runs.Add(run);
+            return Task.FromResult(run.Id);
+        });
+
+    private static Task<LocalReach> ReachOf(RunWorld world, Guid runId) =>
+        world.Transact(services => LocalReach.Read(services, runId, _ => false, DateTimeOffset.UtcNow, RunWorld.Token));
 
     private static LocalComputers Computers(DeploymentPolicy rules) =>
         new(null!, null!, Options.Create(new DeploymentPolicyOptions { Rules = rules }), TimeProvider.System);

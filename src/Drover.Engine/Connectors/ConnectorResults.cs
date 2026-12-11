@@ -67,6 +67,17 @@ public sealed record UpdateConnectorStateResult(UpdateConnectorStateOutcome Outc
 }
 
 
+/// <summary>What setting the bots that may use a computer came to, and the computer as it is now when it was set.</summary>
+public sealed record SetConnectorBotsResult(ConnectorSummary? Connector, string? Problem)
+{
+    public static SetConnectorBotsResult Set(ConnectorSummary connector) => new(connector, null);
+
+    public static SetConnectorBotsResult NotFound() => new(null, null);
+
+    public static SetConnectorBotsResult Refused(string problem) => new(null, problem);
+}
+
+
 /// <summary>
 /// The completed result returned by <see cref="ConnectorBroker.RunJob"/>. <see cref="Picture"/> is the PNG a screen
 /// job's result carried, handed over in process and never stored; null for every other job.

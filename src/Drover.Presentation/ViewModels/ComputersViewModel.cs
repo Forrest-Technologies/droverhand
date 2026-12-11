@@ -3,7 +3,8 @@ namespace Drover.Presentation.ViewModels;
 /// <summary>
 /// One paired computer as the Computers screen shows it: its name, whether it is connected or when it was last seen,
 /// its offered folders in full (a phone offers at most one, and with none it says nothing about folders), any per-computer allowances
-/// reported by the connector, whether it offers its screen to bots, and the accessible name of its Remove action.
+/// reported by the connector, whether it offers its screen to bots, which bots may use it, and the accessible names of
+/// its actions.
 /// </summary>
 public sealed record ComputerRow(
     Guid Id,
@@ -18,7 +19,15 @@ public sealed record ComputerRow(
     IReadOnlyList<string> Allowances,
     string RemoveLabel,
     bool OffersFolders = true,
-    string? ScreenWords = null);
+    string? ScreenWords = null,
+    bool OnlyChosenBots = false,
+    IReadOnlyList<ConnectorBotItem>? ChosenBots = null,
+    string BotsWords = ComputersViewModel.AllBotsWords,
+    string ChooseBotsLabel = ComputersViewModel.ChooseBotsWords);
+
+
+/// <summary>One bot in the sheet that chooses which bots may use a computer, and whether it is ticked.</summary>
+public sealed record BotChoiceRow(Guid Id, string Name, bool Chosen);
 
 
 /// <summary>
@@ -57,6 +66,8 @@ public enum ScreenCardState
 /// intent back; what a bot may do on the screen is decided by the connector on this computer and by the server.
 /// What stands between the switch and a working screen is the check panel (<see cref="ScreenCheckPanel"/>): while a
 /// line of it has not passed, the system is asked again every second, so a line turns to passed without a press.
+/// Every computer, this one too, says which bots may use it; "Choose bots" opens a sheet with one switch (every bot, or
+/// only those ticked) and the space's bots to tick, and sends nothing until Save. The server enforces the choice.
 /// </summary>
 public sealed partial class ComputersViewModel(
     DroverApi api,
@@ -96,7 +107,7 @@ public sealed partial class ComputersViewModel(
     private string? loadProblem;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsEmpty), nameof(OtherComputers), nameof(ThisComputerStatus))]
+    [NotifyPropertyChangedFor(nameof(IsEmpty), nameof(OtherComputers), nameof(ThisComputerStatus), nameof(ThisComputerRow), nameof(BotsComputerName), nameof(BotsSheetTitleWords))]
     private IReadOnlyList<ComputerRow> computers = [];
 
     [ObservableProperty]
@@ -115,6 +126,35 @@ public sealed partial class ComputersViewModel(
 
     [ObservableProperty]
     private string? pairingProblem;
+
+    // The bots sheet edits a draft; nothing reaches the server until Save.
+    private readonly HashSet<Guid> chosenDraft = [];
+
+    private int botsGeneration;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BotsOpen), nameof(BotsComputerName), nameof(BotsSheetTitleWords), nameof(BotsLoading))]
+    private Guid? botsFor;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BotsSentence))]
+    private bool onlyChosenDraft;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BotsLoading), nameof(BotChoices), nameof(NoBots), nameof(CanSaveBots), nameof(BotsLoadFailed))]
+    private IReadOnlyList<BotSummary>? spaceBots;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BotChoices))]
+    private string botQuery = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BotsLoading), nameof(BotsLoadFailed))]
+    private string? botsProblem;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSaveBots))]
+    private bool botsSaving;
 
     #endregion
 
@@ -177,6 +217,36 @@ public sealed partial class ComputersViewModel(
     public const string OpenBotsWords = "Open your bots";
 
     public const string BotsAddress = Addresses.Bots;
+
+    public const string AllBotsWords = "Every bot can use it.";
+
+    public const string NoChosenBotWords = "No bot can use it until you choose one.";
+
+    public const string ChooseBotsWords = "Choose bots";
+
+    public const string OnlyChosenSwitchWords = "Only bots I choose";
+
+    public const string AllBotsSheetSentence =
+        "Every bot can use this computer once its tools under \"Your computers\" are on. Turn this on to choose which.";
+
+    public const string ChosenSheetSentence =
+        "Only the bots you tick can use this computer. A bot that hands work to another does not pass its place on: tick each one.";
+
+    public const string BotsLoadingWords = "Loading your bots.";
+
+    public const string NoBotsWords = "You have no bots yet. Make one on the Bots screen, then choose it here.";
+
+    public const string NoBotFoundWords = "No bot has that name.";
+
+    public const string FindBotLabel = "Find a bot";
+
+    public const string EarlierBotsWords = "Earlier bots";
+
+    public const string MoreBotsWords = "More bots";
+
+    public const string SaveBotsWords = "Save";
+
+    public const string CancelBotsWords = "Cancel";
 
     public const string OtherEmptySentence = "No other computers yet. Add one to let a bot work in a folder on it.";
 
@@ -386,6 +456,39 @@ public sealed partial class ComputersViewModel(
     /// </summary>
     public IReadOnlyList<AllowedScreenApp> AllowedApps => ScreenState is ScreenCardState.Hidden ? [] : Screen.Apps;
 
+    /// <summary>The server's row for this computer, once its list names it.</summary>
+    public ComputerRow? ThisComputerRow =>
+        ThisComputer.ConnectorId is { } id ? Computers.FirstOrDefault(row => row.Id == id) : null;
+
+    /// <summary>True while the sheet that chooses the bots of one computer is open.</summary>
+    public bool BotsOpen => BotsFor is not null;
+
+    public string BotsComputerName => Computers.FirstOrDefault(row => row.Id == BotsFor)?.Name ?? string.Empty;
+
+    public string BotsSheetTitleWords => BotsSheetTitle(BotsComputerName);
+
+    /// <summary>What the switch in the sheet means as it stands now.</summary>
+    public string BotsSentence => OnlyChosenDraft ? ChosenSheetSentence : AllBotsSheetSentence;
+
+    public bool BotsLoading => BotsOpen && SpaceBots is null && BotsProblem is null;
+
+    public bool NoBots => SpaceBots is { Count: 0 };
+
+    /// <summary>True when the space's bots could not be read: the sheet offers to try again, and Save waits for them.</summary>
+    public bool BotsLoadFailed => BotsOpen && SpaceBots is null && BotsProblem is not null;
+
+    public bool CanSaveBots => SpaceBots is not null && !BotsSaving;
+
+    /// <summary>The space's bots whose name holds what was typed, by name, each with its tick in the draft.</summary>
+    public IReadOnlyList<BotChoiceRow> BotChoices =>
+        SpaceBots is not { } found
+            ? []
+            : [.. found
+                .Where(bot => BotQuery.Length == 0 || bot.Name.Contains(BotQuery.Trim(), StringComparison.CurrentCultureIgnoreCase))
+                .OrderBy(bot => bot.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(bot => bot.Id)
+                .Select(bot => new BotChoiceRow(bot.Id, bot.Name, chosenDraft.Contains(bot.Id)))];
+
     /// <summary>Every listed computer but this one, which has its own card.</summary>
     public IReadOnlyList<ComputerRow> OtherComputers =>
         ThisComputer.ConnectorId is { } id ? [.. Computers.Where(row => row.Id != id)] : Computers;
@@ -417,6 +520,21 @@ public sealed partial class ComputersViewModel(
         $"drover-connector {origin.TrimEnd('/')} {code}";
 
     public static string RemoveAccessibleName(string computerName) => $"Remove {computerName}";
+
+    public static string ChooseBotsAccessibleName(string computerName) => $"Choose the bots that can use {computerName}";
+
+    public static string BotsSheetTitle(string computerName) => $"Bots that can use {computerName}";
+
+    /// <summary>Which bots may use a computer, in one line: every bot, none yet, or the first three chosen by name.</summary>
+    public static string BotsWordsOf(bool onlyChosen, IReadOnlyList<string> names) =>
+        (onlyChosen, names.Count) switch
+        {
+            (false, _) => AllBotsWords,
+            (true, 0) => NoChosenBotWords,
+            (true, 1) => $"Only {names[0]} can use it.",
+            (true, <= 3) => $"Only {string.Join(", ", names.Take(names.Count - 1))} and {names[^1]} can use it.",
+            _ => $"Only {string.Join(", ", names.Take(3))} and {names.Count - 3} more can use it.",
+        };
 
     public static string CommandAccessibleName(string command) => $"{CommandLabel}: {command}";
 
@@ -640,11 +758,131 @@ public sealed partial class ComputersViewModel(
 
     public void RemoveAllowedApp(string id) => thisComputer?.RemoveAllowedApp(id);
 
+    /// <summary>Opens the sheet that chooses which bots may use a computer, with its choice as the server has it.</summary>
+    public async Task OpenBots(Guid connectorId)
+    {
+        if (Computers.FirstOrDefault(row => row.Id == connectorId) is not { } row)
+        {
+            return;
+        }
+
+        var ticket = ++botsGeneration;
+        chosenDraft.Clear();
+        chosenDraft.UnionWith((row.ChosenBots ?? []).Select(bot => bot.Id));
+        OnlyChosenDraft = row.OnlyChosenBots;
+        BotQuery = string.Empty;
+        BotsProblem = null;
+        SpaceBots = null;
+        BotsFor = connectorId;
+
+        try
+        {
+            var found = await api.ListBots(SpaceId);
+
+            if (ticket == botsGeneration)
+            {
+                SpaceBots = found;
+            }
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            if (ticket != botsGeneration)
+            {
+                return;
+            }
+
+            logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(ComputersViewModel));
+            BotsProblem = Failures.Sentence(exception);
+        }
+    }
+
+    /// <summary>Reads the space's bots again after a failed read, keeping the draft.</summary>
+    public async Task RetryBots()
+    {
+        if (BotsFor is not { } connectorId || !BotsLoadFailed)
+        {
+            return;
+        }
+
+        var ticket = ++botsGeneration;
+        BotsProblem = null;
+
+        try
+        {
+            var found = await api.ListBots(SpaceId);
+
+            if (ticket == botsGeneration && BotsFor == connectorId)
+            {
+                SpaceBots = found;
+            }
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            if (ticket != botsGeneration)
+            {
+                return;
+            }
+
+            logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(ComputersViewModel));
+            BotsProblem = Failures.Sentence(exception);
+        }
+    }
+
+    public void SetOnlyChosenBots(bool onlyChosen) => OnlyChosenDraft = onlyChosen;
+
+    public void SetBotChosen(Guid botId, bool chosen)
+    {
+        if (chosen ? chosenDraft.Add(botId) : chosenDraft.Remove(botId))
+        {
+            OnPropertyChanged(nameof(BotChoices));
+        }
+    }
+
+    /// <summary>Sends the draft. The ticks are kept with the switch off, so turning it on again finds them.</summary>
+    public async Task SaveBots()
+    {
+        if (BotsFor is not { } connectorId || !CanSaveBots)
+        {
+            return;
+        }
+
+        BotsSaving = true;
+        BotsProblem = null;
+
+        try
+        {
+            var saved = await api.SetConnectorBots(SpaceId, connectorId, new ConnectorBotsRequest(OnlyChosenDraft, [.. chosenDraft]));
+            var row = ToRow(saved, time.GetUtcNow());
+            Computers = [.. Computers.Select(existing => existing.Id == connectorId ? row : existing)];
+            CloseBots();
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogWarning(exception, "A request to the server failed on the {Screen} screen", nameof(ComputersViewModel));
+            BotsProblem = Failures.Sentence(exception);
+        }
+        finally
+        {
+            BotsSaving = false;
+        }
+    }
+
+    public void CloseBots()
+    {
+        botsGeneration++;
+        BotsFor = null;
+        SpaceBots = null;
+        BotsProblem = null;
+        BotQuery = string.Empty;
+        chosenDraft.Clear();
+    }
+
     /// <summary>Drops in-flight loads and cancels any active code-expiry timer when leaving the screen.</summary>
     public void Leave()
     {
         loadGeneration++;
         pairingGeneration++;
+        botsGeneration++;
         CancelPairingWatch();
         screenWatch?.Cancel();
         screenWatch?.Dispose();
@@ -679,6 +917,7 @@ public sealed partial class ComputersViewModel(
         ];
 
         var phone = connector.Platform is "android";
+        var chosen = connector.ChosenBots ?? [];
 
         return new ComputerRow(
             connector.Id,
@@ -693,7 +932,11 @@ public sealed partial class ComputersViewModel(
             allowances,
             RemoveAccessibleName(connector.Name),
             OffersFolders: !phone || folders.Count > 0,
-            ScreenWords: ScreenWordsOf(connector, phone));
+            ScreenWords: ScreenWordsOf(connector, phone),
+            OnlyChosenBots: connector.OnlyChosenBots,
+            ChosenBots: chosen,
+            BotsWords: BotsWordsOf(connector.OnlyChosenBots, [.. chosen.Select(bot => bot.Name)]),
+            ChooseBotsLabel: ChooseBotsAccessibleName(connector.Name));
     }
 
     // A computer that offers its screen says so. A phone exists only to offer its screen, so one that offers none now
@@ -714,6 +957,7 @@ public sealed partial class ComputersViewModel(
         OnPropertyChanged(nameof(ThisComputer));
         OnPropertyChanged(nameof(Screen));
         OnPropertyChanged(nameof(ThisComputerStatus));
+        OnPropertyChanged(nameof(ThisComputerRow));
         OnPropertyChanged(nameof(OtherComputers));
         OnPropertyChanged(nameof(IsEmpty));
 

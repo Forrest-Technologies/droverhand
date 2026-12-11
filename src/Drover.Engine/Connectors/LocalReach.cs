@@ -32,7 +32,8 @@ public sealed record LocalReach(
     Guid RootBotId,
     bool Shared,
     IReadOnlyList<LocalComputer> Paired,
-    IReadOnlyList<LocalComputer> Usable)
+    IReadOnlyList<LocalComputer> Usable,
+    IReadOnlyList<LocalComputer> Unchosen)
 {
     #region Constants
 
@@ -47,13 +48,18 @@ public sealed record LocalReach(
 
     public const string NoComputerSentence = "You have no paired computer in this space.";
 
+    public const string UnchosenSentence =
+        "Your computers let only the bots you chose use them, and this bot is not one of them. You can choose it on the Computers screen.";
+
     #endregion
 
     #region Public Methods
 
     /// <summary>
     /// Reads the reach of <paramref name="runId"/>'s tree for the current tenant's person. Must run inside a tenant
-    /// scope. <paramref name="connectedClaims"/> says whether a connector holds an open claim now.
+    /// scope. <paramref name="connectedClaims"/> says whether a connector holds an open claim now. A computer that lets
+    /// only chosen bots use it is usable only by the run's own bot when it is one of them; a bot it hands work to is
+    /// judged by itself, never by the bot that asked it.
     /// </summary>
     public static async Task<LocalReach> Read(
         IServiceProvider services,
@@ -74,16 +80,26 @@ public sealed record LocalReach(
             .Select(connector => new LocalComputer(connector, IsConnected(connector, connectedClaims, now)))
             .ToList();
         List<LocalComputer> usable = [];
+        List<LocalComputer> unchosen = [];
 
         foreach (var computer in paired)
         {
-            if (await IsUsable(connectors, computer.Connector, kind, shared, root.BotId, cancellationToken))
+            if (!await IsUsable(connectors, computer.Connector, kind, shared, root.BotId, cancellationToken))
+            {
+                continue;
+            }
+
+            if (computer.Connector.OnlyChosenBots && !await connectors.IsChosen(computer.Connector.Id, run.BotId, cancellationToken))
+            {
+                unchosen.Add(computer);
+            }
+            else
             {
                 usable.Add(computer);
             }
         }
 
-        return new LocalReach(kind, root.Id, root.ThreadId, root.BotId, shared, paired, usable);
+        return new LocalReach(kind, root.Id, root.ThreadId, root.BotId, shared, paired, usable, unchosen);
     }
 
     public static bool IsConnected(Connector connector, Func<Guid, bool> connectedClaims, DateTimeOffset now) =>
@@ -107,8 +123,10 @@ public sealed record LocalReach(
 
         if (!string.IsNullOrWhiteSpace(name))
         {
-            var named = Usable.FirstOrDefault(computer => string.Equals(computer.Connector.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
-            return named is null ? (null, $"No computer named {name.Trim()} can be used here. Use one of: {Names()}.") : (named, null);
+            var named = Usable.FirstOrDefault(computer => IsNamed(computer, name));
+            return named is not null ? (named, null)
+                : Unchosen.Any(computer => IsNamed(computer, name)) ? (null, UnchosenNamedSentence(name.Trim()))
+                : (null, $"No computer named {name.Trim()} can be used here. Use one of: {Names()}.");
         }
 
         if (Usable.Count == 1)
@@ -122,12 +140,17 @@ public sealed record LocalReach(
             : (null, $"More than one computer can be used here. Name one in computer: {Names()}.");
     }
 
+    /// <summary>What the model is told when it names a computer that does not let this bot use it.</summary>
+    public static string UnchosenNamedSentence(string computerName) =>
+        $"{computerName} lets only the bots its person chose use it, and this bot is not one of them.";
+
     /// <summary>Why no computer may be used, in one sentence.</summary>
     public string WhyNone() =>
         Kind switch
         {
             LocalRootKind.Never => NeverSentence,
             _ when Paired.Count == 0 => NoComputerSentence,
+            _ when Unchosen.Count > 0 => UnchosenSentence,
             LocalRootKind.Routine => RoutineSentence,
             _ when Shared => SharedSentence,
             _ => NoComputerSentence,
@@ -138,6 +161,9 @@ public sealed record LocalReach(
     #region Private Methods
 
     private string Names() => string.Join(", ", Usable.Select(computer => computer.Connector.Name));
+
+    private static bool IsNamed(LocalComputer computer, string name) =>
+        string.Equals(computer.Connector.Name, name.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// A message from the person is attended. A time routine counts only when the person it runs for owns it: "Run

@@ -5,7 +5,7 @@ namespace Drover.Presentation.Tests.ViewModels;
 /// the signed-in origin and both sentences, code expiry, connected and last-seen wording, routines and shared
 /// conversation allowances, removal, and accessible names. On a desktop, this computer's screen: every state with
 /// its sentence, the two switches, Pause and Resume, the apps bots may always use, and the question for an app with
-/// its three answers. Every computer, folder, code, bot and app here is a sample.
+/// its three answers. Which bots may use each computer, and the sheet that chooses them. Every computer, folder, code, bot and app here is a sample.
 /// </summary>
 public sealed class ComputersViewModelTests : ViewModelTest
 {
@@ -20,6 +20,12 @@ public sealed class ComputersViewModelTests : ViewModelTest
     private static readonly Guid workstationId = Guid.Parse("0196f1a0-0000-7000-8000-0000000000c3");
 
     private static readonly Guid studioId = Guid.Parse("0196f1a0-0000-7000-8000-0000000000c4");
+
+    private static readonly string bots = $"/api/spaces/{SpaceId}/bots";
+
+    private static readonly Guid writerId = Guid.Parse("0196f1a0-0000-7000-8000-0000000000b1");
+
+    private static readonly Guid helperId = Guid.Parse("0196f1a0-0000-7000-8000-0000000000b2");
 
     private static readonly DateTimeOffset now = new(2026, 12, 8, 14, 0, 0, TimeSpan.Zero);
 
@@ -896,7 +902,173 @@ public sealed class ComputersViewModelTests : ViewModelTest
 
     #endregion
 
+    #region Chosen Bots
+
+    [Fact]
+    public async Task Each_computer_says_which_bots_can_use_it()
+    {
+        Server.Answer(
+            "GET",
+            connectors,
+            (ConnectorSummary[])
+            [
+                SampleComputer(laptopId, "Sam's laptop"),
+                SampleComputer(desktopId, "Office desktop") with { OnlyChosenBots = true, ChosenBots = [] },
+                SampleComputer(workstationId, "Bench computer") with { OnlyChosenBots = true, ChosenBots = [new(writerId, "Sample writer")] },
+            ]);
+        var model = Model();
+
+        await model.Open();
+
+        model.Computers.Select(row => row.BotsWords).Should().Equal(
+            "Every bot can use it.",
+            "No bot can use it until you choose one.",
+            "Only Sample writer can use it.");
+        model.Computers[0].ChooseBotsLabel.Should().Be("Choose the bots that can use Sam's laptop");
+        ComputersViewModel.ChooseBotsWords.Should().Be("Choose bots");
+        ComputersViewModel.BotsWordsOf(true, ["A", "B"]).Should().Be("Only A and B can use it.");
+        ComputersViewModel.BotsWordsOf(true, ["A", "B", "C"]).Should().Be("Only A, B and C can use it.");
+        ComputersViewModel.BotsWordsOf(true, ["A", "B", "C", "D", "E"]).Should().Be("Only A, B, C and 2 more can use it.");
+        ComputersViewModel.BotsWordsOf(false, ["A"]).Should().Be("Every bot can use it.", "ticks kept with the switch off decide nothing");
+    }
+
+    [Fact]
+    public async Task Choosing_bots_sends_the_switch_and_the_ticks_once_on_save()
+    {
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sam's laptop")]);
+        Server.Answer("GET", bots, SampleBots());
+        Server.Answer(
+            "PUT",
+            $"{connectors}/{laptopId}/bots",
+            SampleComputer(laptopId, "Sam's laptop") with { OnlyChosenBots = true, ChosenBots = [new(writerId, "Sample writer")] });
+        var model = Model();
+        await model.Open();
+
+        await model.OpenBots(laptopId);
+
+        model.BotsOpen.Should().BeTrue();
+        model.BotsSheetTitleWords.Should().Be("Bots that can use Sam's laptop");
+        model.OnlyChosenDraft.Should().BeFalse();
+        model.BotsSentence.Should().Be(ComputersViewModel.AllBotsSheetSentence);
+        model.BotChoices.Select(choice => (choice.Name, choice.Chosen)).Should().Equal(("Sample helper", false), ("Sample writer", false));
+
+        model.SetOnlyChosenBots(true);
+        model.SetBotChosen(writerId, chosen: true);
+
+        model.BotsSentence.Should().Be(ComputersViewModel.ChosenSheetSentence);
+        model.BotChoices.Single(choice => choice.Id == writerId).Chosen.Should().BeTrue();
+        Server.Sent("PUT", $"{connectors}/{laptopId}/bots").Should().BeEmpty("nothing is sent before Save");
+
+        await model.SaveBots();
+
+        var body = JsonElement.Parse(Server.Sent("PUT", $"{connectors}/{laptopId}/bots").Single());
+        body.GetProperty("onlyChosenBots").GetBoolean().Should().BeTrue();
+        body.GetProperty("botIds").EnumerateArray().Select(id => id.GetGuid()).Should().Equal(writerId);
+        model.BotsOpen.Should().BeFalse();
+        model.Computers.Single().BotsWords.Should().Be("Only Sample writer can use it.");
+    }
+
+    [Fact]
+    public async Task Closing_the_sheet_drops_the_draft_and_sends_nothing()
+    {
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sam's laptop") with { OnlyChosenBots = true, ChosenBots = [new(writerId, "Sample writer")] }]);
+        Server.Answer("GET", bots, SampleBots());
+        var model = Model();
+        await model.Open();
+        await model.OpenBots(laptopId);
+
+        model.OnlyChosenDraft.Should().BeTrue();
+        model.BotChoices.Single(choice => choice.Id == writerId).Chosen.Should().BeTrue("the sheet opens with the choice the server has");
+        model.SetBotChosen(writerId, chosen: false);
+        model.CloseBots();
+        await model.OpenBots(laptopId);
+
+        Server.Sent("PUT", $"{connectors}/{laptopId}/bots").Should().BeEmpty();
+        model.BotChoices.Single(choice => choice.Id == writerId).Chosen.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Typing_finds_bots_by_name_and_says_when_none_has_it()
+    {
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sam's laptop")]);
+        Server.Answer("GET", bots, SampleBots());
+        var model = Model();
+        await model.Open();
+        await model.OpenBots(laptopId);
+
+        model.BotQuery = "WRIT";
+        model.BotChoices.Select(choice => choice.Name).Should().Equal("Sample writer");
+
+        model.BotQuery = "nobody";
+        model.BotChoices.Should().BeEmpty();
+        model.NoBots.Should().BeFalse();
+        ComputersViewModel.NoBotFoundWords.Should().Be("No bot has that name.");
+        ComputersViewModel.FindBotLabel.Should().Be("Find a bot");
+    }
+
+    [Fact]
+    public async Task Loading_no_bots_and_failures_say_theirs_and_a_failed_save_keeps_the_sheet()
+    {
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sam's laptop")]);
+        var gate = Server.Hold("GET", bots);
+        Server.Answer("GET", bots, Array.Empty<BotSummary>());
+        var model = Model();
+        await model.Open();
+
+        var opening = model.OpenBots(laptopId);
+
+        model.BotsLoading.Should().BeTrue();
+        ComputersViewModel.BotsLoadingWords.Should().Be("Loading your bots.");
+        gate.SetResult();
+        await opening;
+        model.BotsLoading.Should().BeFalse();
+        model.NoBots.Should().BeTrue();
+        ComputersViewModel.NoBotsWords.Should().Be("You have no bots yet. Make one on the Bots screen, then choose it here.");
+
+        Server.Refuse("PUT", $"{connectors}/{laptopId}/bots", HttpStatusCode.BadRequest, "One of those bots is not in this space. Load the list again and choose.");
+        model.SetOnlyChosenBots(true);
+        await model.SaveBots();
+
+        model.BotsOpen.Should().BeTrue();
+        model.BotsProblem.Should().Be("One of those bots is not in this space. Load the list again and choose.");
+        model.BotsSaving.Should().BeFalse();
+
+        model.CloseBots();
+        Server.Refuse("GET", bots, HttpStatusCode.InternalServerError, "The database is starting.");
+        await model.OpenBots(laptopId);
+        model.BotsLoading.Should().BeFalse();
+        model.BotsLoadFailed.Should().BeTrue();
+        model.CanSaveBots.Should().BeFalse("Save waits for the list it saves against");
+
+        Server.Answer("GET", bots, SampleBots());
+        await model.RetryBots();
+        model.BotsLoadFailed.Should().BeFalse();
+        model.CanSaveBots.Should().BeTrue();
+        model.BotChoices.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task This_computer_finds_its_own_row_for_the_bots_that_can_use_it()
+    {
+        Server.Answer("GET", connectors, (ConnectorSummary[])[SampleComputer(laptopId, "Sample laptop", connected: true) with { OnlyChosenBots = true, ChosenBots = [] }]);
+        var here = new FakeThisComputer { Current = Paired(), Shown = Ready() };
+        var model = Model(here);
+
+        await model.Open();
+
+        model.ThisComputerRow!.BotsWords.Should().Be("No bot can use it until you choose one.");
+        model.OtherComputers.Should().BeEmpty();
+    }
+
+    #endregion
+
     #region Private Methods
+
+    private static BotSummary[] SampleBots() =>
+    [
+        new(writerId, "Sample writer", "sample-writer", string.Empty, Guid.Empty, "sample-model", "active"),
+        new(helperId, "Sample helper", "sample-helper", string.Empty, Guid.Empty, "sample-model", "active"),
+    ];
 
     private static ThisComputerState Paired() => new(true, laptopId, ["/home/sample/site"], false, false);
 
