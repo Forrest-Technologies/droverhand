@@ -103,3 +103,23 @@ public sealed class ConnectorThreadApprovalSeeder : PlainSeeder<ConnectorThreadA
 
     #endregion
 }
+
+
+public sealed class ConnectorBotSeeder : PlainSeeder<ConnectorBot>
+{
+    #region Properties
+
+    public override bool ForOnePersonOnly => true;
+
+    #endregion
+
+    #region Protected Methods
+
+    protected override Dictionary<string, object?> Columns(SeedRow seed) => new()
+    {
+        ["connector_id"] = seed.Parent("connectors"),
+        ["bot_id"] = seed.Parent("bots"),
+    };
+
+    #endregion
+}

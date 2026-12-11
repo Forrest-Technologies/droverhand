@@ -174,6 +174,40 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_screen_for_other_bots_only_is_named_as_that_and_gets_no_job()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_windows", """{"computer":"work desktop"}""")],
+            [new TextOutput("I may not.")]);
+        await using var world = await ScreenWorld(script);
+        await GrantAll(world);
+        var other = await world.NewBotBeneath(null, "Other");
+        var laptop = await SeedConnector(world);
+        var desktop = await SeedConnector(world, "Work desktop", platform: "windows");
+        await world.Transact(async services =>
+        {
+            var connectors = services.GetRequiredService<ConnectorRepository>();
+            var tracked = await connectors.Get(desktop.Id, RunWorld.Token);
+            tracked!.OnlyChosenBots = true;
+            await connectors.ReplaceChosenBots(tracked, [other], RunWorld.Token);
+            return true;
+        });
+        var host = world.StartHost();
+        await using var onLaptop = LookingComputer(host, world, laptop);
+        await using var onDesktop = LookingComputer(host, world, desktop);
+
+        var runId = await world.Post(await NewAllowedThread(world, desktop), "What is open?");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var call = (await world.ReadToolCalls(runId)).Single();
+        call.IsError.Should().BeTrue();
+        call.Result!.Value.GetRawText().Should().Contain(LocalReach.UnchosenNamedSentence("work desktop"));
+        onLaptop.Jobs.Should().BeEmpty();
+        onDesktop.Jobs.Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_phone_is_described_with_its_own_keys()
     {
         LocalScreenTools.DescribeFor("Presses keys.", ["android"])

@@ -31,6 +31,13 @@ public sealed class Connector : ISpaceOwned, IAudienceScoped
 
     public bool AllowShared { get; set; }
 
+    /// <summary>
+    /// False (the default): every bot its person talks to may use this computer, as its grants allow. True: only the
+    /// bots chosen in <c>connector_bots</c>, so none until one is chosen. Set by its person on the server, never by the
+    /// computer.
+    /// </summary>
+    public bool OnlyChosenBots { get; set; }
+
     public string? PairingCodeHash { get; set; }
 
     public DateTimeOffset? PairingExpiresAt { get; set; }

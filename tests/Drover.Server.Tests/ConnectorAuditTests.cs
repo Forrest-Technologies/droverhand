@@ -37,6 +37,23 @@ public sealed class ConnectorAuditTests(PostgresServer postgres) : ConnectorTest
             && entry.TargetId == second.ConnectorId);
     }
 
+    [Fact]
+    public async Task Choosing_the_bots_of_a_computer_is_audited()
+    {
+        var owner = await SeedPerson("audit-bots");
+        var client = await SignIn(owner.Email, owner.Password);
+        var paired = await PairConnector(client, owner.SpaceId, name: "Desk Mac");
+        var bot = await SeedBot(owner.SpaceId, owner.UserId, "Writer");
+
+        (await client.Put($"/api/spaces/{owner.SpaceId}/connectors/{paired.ConnectorId}/bots", new ConnectorBotsRequest(true, [bot])))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var entry = (await ReadAudit(owner.SpaceId, owner.UserId, paired.ConnectorId)).Last();
+        entry.Action.Should().Be("connector.bots_changed");
+        entry.ActorId.Should().Be(owner.UserId);
+        entry.Data.GetRawText().Should().Contain("only_chosen_bots").And.Contain(bot.ToString());
+    }
+
     #endregion
 
     #region Private Methods

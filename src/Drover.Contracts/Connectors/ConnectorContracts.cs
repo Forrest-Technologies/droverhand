@@ -6,7 +6,8 @@ public sealed record ConnectorFolderItem(string Name, string Path);
 
 /// <summary>
 /// One paired computer belonging to the signed-in person in a space. <see cref="Screen"/> is the screen it offers to
-/// bots now, or null when it offers none.
+/// bots now, or null when it offers none. <see cref="OnlyChosenBots"/> says whether only <see cref="ChosenBots"/> may
+/// use it; when it is false every bot may, as its grants allow.
 /// </summary>
 public sealed record ConnectorSummary(
     Guid Id,
@@ -20,7 +21,20 @@ public sealed record ConnectorSummary(
     bool Connected,
     DateTimeOffset? LastSeenAt,
     DateTimeOffset PairedAt,
-    ConnectorScreenItem? Screen = null);
+    ConnectorScreenItem? Screen = null,
+    bool OnlyChosenBots = false,
+    IReadOnlyList<ConnectorBotItem>? ChosenBots = null);
+
+
+/// <summary>A bot its person chose to use one of their computers.</summary>
+public sealed record ConnectorBotItem(Guid Id, string Name);
+
+
+/// <summary>
+/// Which bots may use one of the person's computers. <see cref="OnlyChosenBots"/> false lets every bot, and the list is
+/// kept for when it is turned on again; true lets only <see cref="BotIds"/>, so none when it is empty.
+/// </summary>
+public sealed record ConnectorBotsRequest(bool OnlyChosenBots, IReadOnlyList<Guid> BotIds);
 
 
 /// <summary>

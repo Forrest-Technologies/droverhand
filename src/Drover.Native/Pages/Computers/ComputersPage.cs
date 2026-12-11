@@ -8,6 +8,7 @@ namespace Drover.Native.Pages;
 /// The same card holds this computer's screen, once the computer is paired: the switch that lets bots use it and what
 /// that shares, why it cannot be used where it cannot, which bot is using which app with Pause, and the apps the
 /// person always allows. The apps are one row for each app the person chose "Always allow" for on this computer.
+/// Every computer's card says which bots may use it, with "Choose bots" for <see cref="ComputerBotsSheet"/>.
 /// </summary>
 public sealed class ComputersPage : Screen
 {
@@ -41,6 +42,8 @@ public sealed class ComputersPage : Screen
     private readonly StackPanel pairingBody = new() { Spacing = Tokens.Number("DvSpace4") };
 
     private readonly ContentPresenter thisComputer = new();
+
+    private readonly ComputerBotsSheet bots;
 
     private readonly Switch allowRoutines = new() { Label = ComputersViewModel.RoutinesSwitchWords };
 
@@ -94,6 +97,8 @@ public sealed class ComputersPage : Screen
         layout.Body.Add(notice);
         layout.Body.Add(ready);
         layout.Body.Add(pairingSheet);
+        bots = new ComputerBotsSheet(model);
+        layout.Body.Add(bots);
 
         AutomationProperties.SetName(addComputer, ComputersViewModel.AddComputerWords);
         AutomationProperties.SetAutomationId(addComputer, "AddComputerButton");
@@ -194,6 +199,7 @@ public sealed class ComputersPage : Screen
             ShowNotice();
             ShowReady();
             ShowPairing();
+            bots.Show();
         }
         finally
         {
@@ -267,7 +273,7 @@ public sealed class ComputersPage : Screen
         ShowChecks();
         ShowScreenAction();
 
-        var state = $"{here.Shared}|{here.Busy}|{here.Problem}|{model.ThisComputerStatus}|{string.Join('\n', here.Folders)}|{ScreenShown()}";
+        var state = $"{here.Shared}|{here.Busy}|{here.Problem}|{model.ThisComputerStatus}|{model.ThisComputerRow?.BotsWords}|{string.Join('\n', here.Folders)}|{ScreenShown()}";
         if (state == thisComputerShown)
         {
             return;
@@ -332,6 +338,15 @@ public sealed class ComputersPage : Screen
         }
 
         yield return QuietAction(ComputersViewModel.AddFolderWords, () => _ = model.AddFolder());
+
+        if (model.ThisComputerRow is { } row)
+        {
+            foreach (var part in BotsParts(row))
+            {
+                yield return part;
+            }
+        }
+
         yield return allowRoutines;
         yield return allowShared;
         yield return Styles.Text(ComputersViewModel.SwitchesSentence, "DvTextSecondary");
@@ -815,6 +830,8 @@ public sealed class ComputersPage : Screen
             parts.Add(badges);
         }
 
+        parts.AddRange(BotsParts(row));
+
         var remove = new Button
         {
             Content = ComputersViewModel.RemoveWords,
@@ -827,6 +844,17 @@ public sealed class ComputersPage : Screen
         parts.Add(remove);
 
         return PageParts.Card([.. parts]);
+    }
+
+    // Which bots may use the computer in one line, and the button that changes it.
+    private IEnumerable<UIElement> BotsParts(ComputerRow row)
+    {
+        var words = Styles.Text(row.BotsWords, "DvTextSecondary");
+        words.TextWrapping = TextWrapping.Wrap;
+        yield return words;
+        var choose = QuietAction(ComputersViewModel.ChooseBotsWords, () => _ = model.OpenBots(row.Id));
+        AutomationProperties.SetName(choose, row.ChooseBotsLabel);
+        yield return choose;
     }
 
     private static Button QuietAction(string label, Action act)
