@@ -2,10 +2,13 @@ import json
 import re
 import sys
 
-INSTALL = ("Install the APK and sign in with the HTTPS address of your DroverHand server. If the older DroverHand "
-           "Preview app is still installed, uninstall it: it no longer updates. See the "
+INSTALL = ("Under **Assets**, use `drover-<tag>.apk` for the main app. Sign in with the HTTPS address "
+           "of your DroverHand server. If you still have the old DroverHand Preview app, uninstall it. "
+           "It no longer updates. See the "
            "[Android guide](https://github.com/Forrest-Technologies/droverhand/blob/main/docs/android-preview.md) "
-           "for server requirements and notification setup.")
+           "for server requirements and notifications.\n\n"
+           "For the optional phone companion, use `drover-companion-<tag>.apk`. Open it and follow "
+           "its setup guide. Each APK has a matching `.sha256` file so you can verify the download.")
 PULL = re.compile(r"^\* .+ in (https://github\.com/[^/\s]+/[^/\s]+/pull/\d+)\s*$")
 LEGACY_PREVIEW = re.compile(r"v\d+\.\d+\.\d+-android-preview\.[1-9]\d*")
 

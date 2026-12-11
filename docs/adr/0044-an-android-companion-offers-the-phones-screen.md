@@ -1,6 +1,7 @@
 # 0044. An Android companion app offers the phone's screen, as a connector of its own
 
 - Status: Proposed in its pull request; supersedes, for Android only, the line of [0038](0038-bots-use-a-persons-own-screen-through-the-connector.md) that phones never offer a screen
+- Signing-key choice superseded by [0045](0045-share-the-android-release-signing-key.md)
 - Date: 2026-12-10
 - Source: [24-android-companion.md](../architecture/24-android-companion.md), issue #1604, under #1517
 
