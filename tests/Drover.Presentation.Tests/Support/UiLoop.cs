@@ -14,7 +14,7 @@ public sealed class UiLoop : SynchronizationContext, IUiThread, IDisposable
 
     private readonly BlockingCollection<Action> queue = [];
 
-    private readonly object queueLock = new();
+    private readonly Lock queueLock = new();
 
     private readonly Thread thread;
 

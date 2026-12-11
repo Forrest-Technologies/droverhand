@@ -709,6 +709,29 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task A_new_bot_shows_no_limit_options_until_its_options_arrive()
+    {
+        var editor = await OpenEditor();
+        editor.RunLimitOptions.Should().NotBeNull();
+        var arrived = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = Server.Hold("GET", $"{space}/bots/{Guid.Empty}/limits/options", arrived: arrived);
+
+        var opening = editor.OpenUnmade(null);
+        await arrived.Task.WaitAsync(TestContext.Current.CancellationToken);
+        var optionsWhileLoading = editor.RunLimitOptions;
+        held.SetResult();
+        await opening;
+
+        optionsWhileLoading.Should().BeNull();
+        LimitsSectionFields.StepsPlaceholder(optionsWhileLoading).Should().BeEmpty();
+        LimitsSectionFields.Placeholder(optionsWhileLoading?.MaxTokens).Should().BeEmpty();
+        LimitsSectionFields.StepsHint(optionsWhileLoading).Should().NotContain(LimitsSectionFields.NoLimit);
+        LimitsSectionFields.TokensHint(optionsWhileLoading).Should().NotContain("This space");
+
+        editor.RunLimitOptions.Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task IntMaxValue_ceiling_is_hidden_as_no_limit()
     {
         Server.Answer("GET", $"{bot}/limits/options", new BotRunLimitOptions(BotRunLimitOptions.NoLimit, 5_000_000, 49));
@@ -751,7 +774,7 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         Server.Sent("PUT", $"{bot}/definition").Should().BeEmpty();
 
         editor.Edit(draft => draft.MaxTokens = string.Empty);
-        editor.Edit(draft => draft.MaxSteps = "500");
+        editor.Edit(draft => draft.MaxSteps = "0");
         await editor.Save();
 
         editor.SaveProblem.Should().Contain("whole number above zero");

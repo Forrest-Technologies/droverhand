@@ -191,8 +191,6 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxUnmeteredModelCallsPerRun = 50;
 
-    public const int StepsPerRun = SelfHostedMaxStepsPerRun;
-
     /// <summary>No limit on tokens: a person pays their own model, so the server sets no ceiling of its own.</summary>
     public const int SelfHostedMaxTokensPerRun = int.MaxValue;
 
