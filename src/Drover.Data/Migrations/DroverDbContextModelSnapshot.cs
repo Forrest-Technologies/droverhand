@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211153103_ConnectorScreenOpenJob";
+    public override string LastMigrationId => "20261211171539_ConnectorScreenNotificationsJob";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1179,7 +1179,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("connector_jobs", t =>
                     {
-                        t.HasCheckConstraint("ck_connector_jobs_kind", "kind IN ('run', 'read_file', 'write_file', 'list_files', 'agent', 'screen_windows', 'screen_look', 'screen_click', 'screen_type', 'screen_key', 'screen_scroll', 'screen_open')");
+                        t.HasCheckConstraint("ck_connector_jobs_kind", "kind IN ('run', 'read_file', 'write_file', 'list_files', 'agent', 'screen_windows', 'screen_look', 'screen_click', 'screen_type', 'screen_key', 'screen_scroll', 'screen_open', 'screen_notifications')");
 
                         t.HasCheckConstraint("ck_connector_jobs_one_person", "audience_user_id <> sys.everyone()");
 

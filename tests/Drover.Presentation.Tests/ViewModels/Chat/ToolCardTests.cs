@@ -260,6 +260,7 @@ public sealed class ToolCardTests
     [InlineData("local_type", """{"computer":"Sample laptop","window":"w1","text":"milk"}""")]
     [InlineData("local_key", """{"computer":"Sample laptop","window":"w1","keys":["enter"]}""")]
     [InlineData("local_scroll", """{"computer":"Sample laptop","window":"w1","direction":"down"}""")]
+    [InlineData("local_notifications", """{"computer":"Sample laptop"}""")]
     public async Task A_bot_asking_to_use_a_persons_screen_says_what_approving_allows_on_which_computer(string tool, string arguments)
     {
         const string Consent =

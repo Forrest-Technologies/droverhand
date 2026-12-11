@@ -38,6 +38,12 @@ public sealed class FakeScreen : IScreen
         new("app-maps", "Maps (sample)", null, "com.sample.maps"),
     ];
 
+    /// <summary>The notifications showing, in no order, for a phone's screen.</summary>
+    public List<ScreenNotification> Posted { get; } = [];
+
+    /// <summary>True when its person has not allowed the screen to read notifications.</summary>
+    public bool NotificationAccessOff { get; set; }
+
     /// <summary>The elements the tree marks as secure.</summary>
     public HashSet<string> SecureElements { get; } = [];
 
@@ -123,6 +129,14 @@ public sealed class FakeScreen : IScreen
 
     public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken) =>
         Action(new Touch("open", app.AppId, link?.AbsoluteUri ?? app.App), cancellationToken);
+
+    public Task<IReadOnlyList<ScreenNotification>> Notifications(CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("notifications"));
+        return NotificationAccessOff
+            ? throw new ConnectorRefusedException(PhoneGuide.NotificationAccessSentence)
+            : Task.FromResult<IReadOnlyList<ScreenNotification>>([.. Posted]);
+    }
 
     public Task Release(CancellationToken cancellationToken)
     {

@@ -1,9 +1,9 @@
 namespace Drover.Engine.Connectors;
 
 /// <summary>
-/// The seven tools a bot uses on the screen of its person's own computer, through the connector the desktop app runs
+/// The eight tools a bot uses on the screen of its person's own computer, through the connector the desktop app runs
 /// there: list the open windows, read one window's tree and picture, click, type, press keys and scroll in a
-/// window, and open an app or a link. Structured first: an element of the tree where one exists, a point in the
+/// window, open an app or a link, and read the notifications showing on a phone. Structured first: an element of the tree where one exists, a point in the
 /// picture as the fallback.
 /// Registered on every server and granted like any built-in tool, never to a new bot. They are offered to a run only
 /// when every rule of <see cref="LocalScreens"/> holds, and each call checks those rules again. The first call in a
@@ -28,6 +28,8 @@ public static class LocalScreenTools
     public const string ScrollName = "local.scroll";
 
     public const string OpenName = "local.open";
+
+    public const string NotificationsName = "local.notifications";
 
     public const string NeverAPassword =
         "Never type a password. Ask the person in the conversation to type it on their own screen, then continue.";
@@ -58,13 +60,13 @@ public static class LocalScreenTools
 
     #region Properties
 
-    public static IReadOnlyList<string> Names { get; } = [WindowsName, LookName, ClickName, TypeName, KeyName, ScrollName, OpenName];
+    public static IReadOnlyList<string> Names { get; } = [WindowsName, LookName, ClickName, TypeName, KeyName, ScrollName, OpenName, NotificationsName];
 
     #endregion
 
     #region Public Methods
 
-    /// <summary>Registers the seven tools on every server: they need no sandbox provider, only a computer that offers its screen.</summary>
+    /// <summary>Registers the eight tools on every server: they need no sandbox provider, only a computer that offers its screen.</summary>
     public static IServiceCollection AddLocalScreenTools(this IServiceCollection services)
     {
         services.TryAddSingleton<ScreenDescriber>();
@@ -76,6 +78,7 @@ public static class LocalScreenTools
         services.AddSingleton(provider => Key(provider.GetRequiredService<LocalScreens>()));
         services.AddSingleton(provider => Scroll(provider.GetRequiredService<LocalScreens>()));
         services.AddSingleton(provider => Open(provider.GetRequiredService<LocalScreens>()));
+        services.AddSingleton(provider => Notifications(provider.GetRequiredService<LocalScreens>()));
         return services;
     }
 
@@ -205,6 +208,17 @@ public static class LocalScreenTools
             [],
             ToolSensitivity.Write,
             screens.Open);
+
+    public static BuiltinTool Notifications(LocalScreens screens) =>
+        Screen(
+            screens,
+            NotificationsName,
+            "Read the notifications on my phone",
+            $"Reads the notifications showing now on the person's own phone or tablet, as text and newest first: the app, the title, the text and when each was posted. It reads nothing else and cannot dismiss or answer one. A notification from an app bots are kept out of is never included, and the result does not say how many were left out. The person turns this on in their phone's settings; without that the result says where. Only an Android phone or tablet has these; another computer answers that it cannot. {Untrusted}",
+            string.Empty,
+            [],
+            ToolSensitivity.Read,
+            screens.Notifications);
 
     #endregion
 

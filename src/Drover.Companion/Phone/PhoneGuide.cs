@@ -55,6 +55,13 @@ public static class PhoneGuide
 
     public const string TakeOverQuestionWords = "Allow lasts for this conversation. Don't allow stops it.";
 
+    /// <summary>
+    /// What a bot is told when it asks for the notifications and the person has not allowed it: where on the phone
+    /// to turn it on, in plain words.
+    /// </summary>
+    public const string NotificationAccessSentence =
+        "This phone has not allowed DroverHand Companion to read its notifications. Its person turns that on in the phone's settings: Settings, Apps, Special app access, Notification access, then DroverHand Companion.";
+
     public const string TouchSentence = "Stop in the notification always pauses, whatever this is set to.";
 
     #endregion

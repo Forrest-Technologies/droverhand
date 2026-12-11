@@ -92,7 +92,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         tools.Select(tool => tool.Name).Should().BeEquivalentTo(LocalScreenTools.Names);
         tools.Should().OnlyContain(tool => tool.Risk == ToolRisk.Risky && tool.HoldsForAPerson && tool.RequiresApprovalForCall != null);
         tools.Where(tool => tool.Sensitivity is ToolSensitivity.Read).Select(tool => tool.Name)
-            .Should().BeEquivalentTo(LocalScreenTools.WindowsName, LocalScreenTools.LookName);
+            .Should().BeEquivalentTo(LocalScreenTools.WindowsName, LocalScreenTools.LookName, LocalScreenTools.NotificationsName);
         LocalScreenTools.Names.Should().OnlyContain(name => !LocalTools.IsLocalTool(name), "a folder approval never settles a screen call");
         LocalScreenTools.Names.Should().OnlyContain(name => ApprovalService.IsThePersonsOwn(name), "only the computer's person answers for its screen");
     }
@@ -511,6 +511,43 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         calls.Take(3).Should().OnlyContain(call => !call.IsError);
         JsonElement.DeepEquals(calls[0].Result!.Value, JsonElement.Parse("""{"done":true,"note":"Maps is open. List the windows again to use it."}""")).Should().BeTrue();
         calls.Skip(3).Should().OnlyContain(call => call.IsError, "a link that is not a web link, both at once and neither never reach the computer");
+    }
+
+    [Fact]
+    public async Task The_notifications_on_a_phone_are_read_as_text_and_taint_the_run()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_notifications", "{}")],
+            [new ToolCallOutput("c2", "local_notifications", "{}")],
+            [new TextOutput("Done.")]);
+        await using var world = await ScreenWorld(script);
+        await GrantAll(world);
+        var connector = await SeedConnector(world);
+        var host = world.StartHost();
+        await using var computer = LookingComputer(host, world, connector);
+        var posted = new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);
+        var refusal = "This phone has not allowed DroverHand Companion to read its notifications.";
+        var asked = 0;
+        computer.Answer = _ => ++asked == 1
+            ? (JsonSerializer.SerializeToElement(new LocalScreenNotificationsResult([new LocalScreenNotification("Mail", "Inbox (sample)", "One new message (sample)", posted)], false)), false)
+            : (JsonSerializer.SerializeToElement(new LocalJobError(refusal)), true);
+        var threadId = await NewAllowedThread(world, connector);
+
+        var runId = await world.Post(threadId, "What did I miss?");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        computer.Jobs.Select(job => job.Kind).Should().Equal(ConnectorJobKinds.ScreenNotifications, ConnectorJobKinds.ScreenNotifications);
+        JsonElement.DeepEquals(
+            computer.Jobs[0].Request,
+            JsonSerializer.SerializeToElement(new LocalScreenJob(runId.ToString("N"), threadId.ToString("N"), "Helper"))).Should().BeTrue();
+        var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
+        var read = calls[0].Result!.Value;
+        read.GetProperty("notifications").EnumerateArray().Select(item => item.GetProperty("title").GetString()).Should().Equal("Inbox (sample)");
+        read.GetProperty("notifications")[0].GetProperty("text").GetString().Should().Be("One new message (sample)");
+        read.GetProperty("truncated").GetBoolean().Should().BeFalse();
+        calls[1].Result!.Value.GetProperty("error").GetString().Should().Be(refusal, "the phone's own sentence, saying where to turn it on, reaches the bot");
+        run.Tainted.Should().BeTrue("what a notification says was written by someone else");
     }
 
     [Fact]

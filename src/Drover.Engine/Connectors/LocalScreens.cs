@@ -1,7 +1,7 @@
 namespace Drover.Engine.Connectors;
 
 /// <summary>
-/// What the seven screen tools do on the server: check, when the call runs, every rule the run was offered them under,
+/// What the eight screen tools do on the server: check, when the call runs, every rule the run was offered them under,
 /// find the computer the call means among those of the run's own person, decide whether the call waits for that
 /// person's approval of the screen in this conversation, and hand the job to <see cref="ConnectorBroker"/>. The
 /// approval is its own: one for the computer's folders never covers its screen, nor the reverse. No tenant scope is open while a job waits. A picture goes from the job's outcome to
@@ -279,6 +279,34 @@ public sealed class LocalScreens(
         var (computer, reach, bot) = await Choose(call, cancellationToken);
         var request = new LocalScreenOpenJob(RunOf(reach), ConversationOf(reach), app, link, bot);
         return await Act(call, computer, ConnectorJobKind.ScreenOpen, JsonSerializer.SerializeToElement(request), cancellationToken);
+    }
+
+    /// <summary>
+    /// The notifications showing on the phone, as text. The phone leaves out those of apps no bot is let into, and
+    /// they are text from anywhere.
+    /// </summary>
+    public async Task<JsonElement> Notifications(BuiltinToolCall call, CancellationToken cancellationToken)
+    {
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenJob(RunOf(reach), ConversationOf(reach), bot);
+        var outcome = await broker.RunJob(call, computer.Id, ConnectorJobKind.ScreenNotifications, JsonSerializer.SerializeToElement(request), cancellationToken);
+
+        // What the notifications say was written by apps and by whoever wrote to the person.
+        await call.Taint();
+
+        if (outcome.IsError)
+        {
+            return Failed(computer, outcome);
+        }
+
+        var result = Read<LocalScreenNotificationsResult>(outcome);
+        return LocalTools.Result(new
+        {
+            computer = computer.Name,
+            platform = computer.Screen!.Platform,
+            notifications = (result.Notifications ?? []).Select(notification => new { app = notification.App, title = notification.Title, text = notification.Text, time = notification.Time }),
+            truncated = result.Truncated,
+        });
     }
 
     #endregion

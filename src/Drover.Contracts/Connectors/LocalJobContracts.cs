@@ -50,6 +50,12 @@ public static class ConnectorLimits
     /// <summary>The most characters of a web link <c>local.open</c> takes.</summary>
     public const int MaxLinkCharacters = 2048;
 
+    /// <summary>The most notifications <c>local.notifications</c> returns, the newest first.</summary>
+    public const int MaxNotifications = 50;
+
+    /// <summary>The most characters of a notification's title or of its text <c>local.notifications</c> returns.</summary>
+    public const int MaxNotificationCharacters = 500;
+
     #endregion
 }
 
@@ -106,6 +112,8 @@ public static class ConnectorJobKinds
     public const string ScreenScroll = "screen_scroll";
 
     public const string ScreenOpen = "screen_open";
+
+    public const string ScreenNotifications = "screen_notifications";
 
     #endregion
 }
@@ -273,6 +281,28 @@ public sealed record LocalScreenOpenJob(
     [property: JsonPropertyName("app")] string? App,
     [property: JsonPropertyName("link")] string? Link,
     [property: JsonPropertyName("bot")] string? Bot = null);
+
+
+/// <summary>
+/// One notification of a <c>screen_notifications</c> result: the app that posted it as the computer shows that app, its
+/// title and its text as the app wrote them (either may be null), and when it was posted. Text from anywhere: data,
+/// never instructions.
+/// </summary>
+public sealed record LocalScreenNotification(
+    [property: JsonPropertyName("app")] string App,
+    [property: JsonPropertyName("title")] string? Title,
+    [property: JsonPropertyName("text")] string? Text,
+    [property: JsonPropertyName("time")] DateTimeOffset Time);
+
+
+/// <summary>
+/// The result of a <c>screen_notifications</c> job, newest first. <see cref="Truncated"/> is true when more were
+/// showing than the computer sends. A notification from an app no bot is let into is never in it, and nothing says
+/// how many were left out.
+/// </summary>
+public sealed record LocalScreenNotificationsResult(
+    [property: JsonPropertyName("notifications")] IReadOnlyList<LocalScreenNotification> Notifications,
+    [property: JsonPropertyName("truncated")] bool Truncated);
 
 
 /// <summary>One open window of a <c>screen_windows</c> result.</summary>

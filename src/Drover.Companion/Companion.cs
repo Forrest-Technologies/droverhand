@@ -32,6 +32,8 @@ public sealed class Companion
 
     private ScreenService? service;
 
+    private NotificationReader? reader;
+
     private ScreenJobs? jobs;
 
     private CancellationTokenSource? running;
@@ -237,7 +239,7 @@ public sealed class Companion
     internal void ServiceStarted(ScreenService started)
     {
         service = started;
-        var screen = new PhoneScreen(started, touches, log, () => Switches.PauseOnTouch, () => jobs?.Pause());
+        var screen = new PhoneScreen(started, touches, log, () => Switches.PauseOnTouch, () => jobs?.Pause(), () => reader);
         jobs = new ScreenJobs(screen, log, TimeProvider.System, Always, Notices.Ask, ScreenLimits.For(LocalProcess.Platform));
         jobs.Changed += OnScreenChanged;
         Apply();
@@ -265,6 +267,17 @@ public sealed class Companion
         }
 
         Changed?.Invoke();
+    }
+
+    /// <summary>The person allowed notification access: bots may read the notifications showing, once their screen is on.</summary>
+    internal void ReaderStarted(NotificationReader started) => reader = started;
+
+    internal void ReaderStopped(NotificationReader stopped)
+    {
+        if (ReferenceEquals(reader, stopped))
+        {
+            reader = null;
+        }
     }
 
     private void Apply()

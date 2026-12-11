@@ -232,7 +232,7 @@ public sealed class ScreenJobs(
     public static bool IsScreenJob(string kind) =>
         kind is ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenClick
             or ConnectorJobKinds.ScreenType or ConnectorJobKinds.ScreenKey or ConnectorJobKinds.ScreenScroll
-            or ConnectorJobKinds.ScreenOpen;
+            or ConnectorJobKinds.ScreenOpen or ConnectorJobKinds.ScreenNotifications;
 
     /// <summary>
     /// What a job from another conversation is told while one holds the screen: which bot holds it, when it is free
@@ -372,7 +372,7 @@ public sealed class ScreenJobs(
     /// </summary>
     public async Task<LocalJobOutcome> Do(string kind, JsonElement request, ScreenCaller caller, CancellationToken cancellationToken)
     {
-        var action = kind is not (ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook);
+        var action = kind is not (ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenNotifications);
 
         if (Read<LocalScreenJob>(request) is not { } job || !IsRootId(job.Run) || !IsRootId(job.Conversation))
         {
@@ -620,6 +620,7 @@ public sealed class ScreenJobs(
                 ConnectorJobKinds.ScreenKey => Key(Read<LocalScreenKeyJob>(request)),
                 ConnectorJobKinds.ScreenScroll => Scroll(Read<LocalScreenScrollJob>(request)),
                 ConnectorJobKinds.ScreenOpen => Open(Read<LocalScreenOpenJob>(request), asking, bot, caller),
+                ConnectorJobKinds.ScreenNotifications => new Checked(null, Notifications),
                 _ => new Checked($"This connector does not do {kind} jobs. Update the connector on this computer.", null),
             };
 
@@ -679,6 +680,21 @@ public sealed class ScreenJobs(
                 Limit(window) is ScreenAppLimit.None ? window.Title : null))]));
         }
     }
+
+    /// <summary>
+    /// The notifications showing, as text. A read like the list of windows: the person's yes for the screen was the
+    /// server's to ask, and a notification of an app no bot is let into (or that the system does not name) is left out
+    /// before anything is sent, whatever the person chose to allow.
+    /// </summary>
+    private async Task<LocalJobOutcome> Notifications(CancellationToken cancellationToken)
+    {
+        var showing = await screen.Notifications(cancellationToken);
+        return Ok(ScreenNotifications.Shape(showing, KeptOutOf));
+    }
+
+    /// <summary>True for a notification of an app no bot is let into, or of one the system does not name.</summary>
+    private bool KeptOutOf(ScreenNotification notification) =>
+        Limit(new ScreenWindow(string.Empty, notification.App, null, notification.AppId)) is not ScreenAppLimit.None;
 
     private Checked Look(LocalScreenLookJob? job)
     {

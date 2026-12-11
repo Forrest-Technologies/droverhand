@@ -7,7 +7,13 @@ namespace Drover.Companion;
 /// handed back as data and is never read, logged or kept here; only the nodes of the last look at each window are
 /// held, so an element a bot names can be found again.
 /// </summary>
-public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogger logger, Func<bool> pauseOnTouch, Action personTouched) : IScreen
+public sealed class PhoneScreen(
+    ScreenService service,
+    TouchWatch touches,
+    ILogger logger,
+    Func<bool> pauseOnTouch,
+    Action personTouched,
+    Func<NotificationReader?> reader) : IScreen
 {
     #region Private Fields
 
@@ -296,6 +302,15 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
 
         return Task.FromResult(ScreenAct.Done);
     }
+
+    /// <summary>
+    /// The notifications showing, all of them: <see cref="ScreenJobs"/> leaves out those of apps no bot is let into.
+    /// Without the person's "Notification access" there is no reader, and the refusal says where to turn it on.
+    /// </summary>
+    public Task<IReadOnlyList<ScreenNotification>> Notifications(CancellationToken cancellationToken) =>
+        reader() is { } connected
+            ? Task.FromResult(connected.Showing(AppName))
+            : throw new ConnectorRefusedException(PhoneGuide.NotificationAccessSentence);
 
     /// <summary>A phone holds no key and no button between actions, so there is nothing to let go of.</summary>
     public Task Release(CancellationToken cancellationToken) => Task.CompletedTask;

@@ -61,7 +61,7 @@ public static partial class ToolCards
     // The tools of a person's own screen. One card asks for them all, once in a conversation, so they ask in the same
     // words; a call that runs goes by the title its definition gives, like any tool with no words here.
     private static readonly string[] screenTools =
-        ["local.windows", "local.look", "local.click", "local.type", "local.key", "local.scroll", "local.open"];
+        ["local.windows", "local.look", "local.click", "local.type", "local.key", "local.scroll", "local.open", "local.notifications"];
 
     #endregion
 
@@ -438,7 +438,7 @@ public static partial class ToolCards
                 ("Computer", Detail(ToolApprovalRequested.ComputerDetail)),
                 ("What this allows", Detail(ToolApprovalRequested.ConsentDetail)),
             ],
-            "local.windows" or "local.look" or "local.click" or "local.type" or "local.key" or "local.scroll" or "local.open" =>
+            "local.windows" or "local.look" or "local.click" or "local.type" or "local.key" or "local.scroll" or "local.open" or "local.notifications" =>
             [
                 ("What this allows", Detail(ToolApprovalRequested.ConsentDetail)),
             ],
