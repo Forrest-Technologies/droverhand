@@ -114,8 +114,7 @@ jobs:
           path: artifacts/android/com.forresttechnologies.drover.client.apk
           if-no-files-found: error
           retention-days: 1
-      # The companion (docs/architecture/24-android-companion.md) is a second, separate app. It is built and checked
-      # here so a change cannot break it unseen. No workflow signs or publishes it yet: it needs a key of its own.
+      # The protected release job signs this separate app after the unsigned build passes.
       - name: Build the companion APK
         env:
           DISPLAY_VERSION: ${{ steps.version.outputs.display }}

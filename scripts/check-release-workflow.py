@@ -220,6 +220,47 @@ def check_preview_desktop(text):
             raise SystemExit(f"Pin every action by a full commit SHA: {match.group(1)}")
 
 
+def check_android_signing(text):
+    found = jobs(text)
+    sign = found["sign"]
+    publish = found["publish"]
+    if push_guard not in sign or push_guard not in publish or "environment: android-preview" not in sign:
+        raise SystemExit("Signing and publishing APKs must stay behind the protected push gate.")
+    if "needs: [build, sign]" not in publish or "name: signed-android-apk" not in publish:
+        raise SystemExit("Android releases must use the output of the protected signing job.")
+    for name, body in found.items():
+        if name != "sign" and "secrets." in body:
+            raise SystemExit(f"Only the Android signing job may use secrets, found {name}.")
+    if (sign.count("secrets.ANDROID_KEYSTORE_BASE64") != 1
+            or sign.count("secrets.ANDROID_KEYSTORE_PASSWORD") != 1):
+        raise SystemExit("Both APKs must use the existing Android signing key.")
+
+    for suffix, package, asset in (
+        ("", "client", "apk"),
+        ("-companion", "companion", "companion"),
+    ):
+        download = f"name: unsigned-android{suffix}-apk"
+        signing = f'sign_apk unsigned/com.forresttechnologies.drover.{package}.apk "drover{suffix}-$RELEASE_TAG.apk"'
+        declaration = f'{asset}="drover{suffix}-$RELEASE_TAG.apk"'
+        upload = f'"release/${asset}" "release/${asset}.sha256"'
+        if download not in sign or signing not in sign or declaration not in publish or upload not in publish:
+            raise SystemExit(f"The release must sign and attach the {package} APK and its checksum.")
+
+
+check_android_signing(preview)
+for label, broken in (
+    ("unguarded signing", preview.replace(push_guard, "always()", 1)),
+    ("a missing companion artifact", preview.replace("name: unsigned-android-companion-apk", "", 1)),
+    ("an unsigned companion", preview.replace("sign_apk unsigned/com.forresttechnologies.drover.companion.apk", "skip", 1)),
+    ("a missing companion checksum attachment", preview.replace('"release/$companion.sha256"', "", 1)),
+):
+    try:
+        check_android_signing(broken)
+    except SystemExit:
+        continue
+    raise SystemExit(f"The Android signing check must reject {label}.")
+
+
 check_preview_desktop(preview)
 
 # Each rule must fail when broken.

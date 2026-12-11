@@ -92,6 +92,11 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("First ", text)
         self.assertNotIn("No merged", text)
 
+    def test_install_notes_distinguish_the_apks(self):
+        self.assertIn("`drover-<tag>.apk` for the main app", module.fallback())
+        self.assertIn("optional phone companion, use `drover-companion-<tag>.apk`", module.fallback())
+        self.assertIn("Each APK has a matching `.sha256`", module.fallback())
+
     def test_workflow_publishes_generated_notes(self):
         workflow = (Path(__file__).parent.parent / ".github/workflows/android-preview.yml").read_text()
         self.assertIn("scripts/android-release-notes.py previous", workflow)

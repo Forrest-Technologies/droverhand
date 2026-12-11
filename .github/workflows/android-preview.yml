@@ -44,7 +44,7 @@ jobs:
       contents: read
 
   sign:
-    name: Sign and verify APK
+    name: Sign and verify APKs
     if: github.event_name == 'push' && github.ref_protected && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: build
     runs-on: ubuntu-24.04
@@ -55,6 +55,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-android-apk
+          path: unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-android-companion-apk
           path: unsigned
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -89,36 +93,34 @@ jobs:
           key="$temp/preview.p12"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
           tools="$ANDROID_HOME/build-tools/37.0.0"
-          input=unsigned/com.forresttechnologies.drover.client.apk
-          "$tools/zipalign" -P 16 -f 4 "$input" "$temp/aligned.apk"
-          echo "Aligned the unsigned APK."
-
           mkdir release
-          apk="drover-$RELEASE_TAG.apk"
-          java -jar "$tools/lib/apksigner.jar" sign \
-            --ks "$key" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
-            --v4-signing-enabled false --out "release/$apk" "$temp/aligned.apk"
-          echo "Signed the APK."
+          sign_apk() {
+            local input="$1" apk="$2" verified actual
+            "$tools/zipalign" -P 16 -f 4 "$input" "$temp/aligned.apk"
+            java -jar "$tools/lib/apksigner.jar" sign \
+              --ks "$key" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+              --v4-signing-enabled false --out "release/$apk" "$temp/aligned.apk"
 
-          if ! "$tools/zipalign" -c -P 16 -v 4 "release/$apk" > "$temp/alignment.log"; then
-            tail -n 20 "$temp/alignment.log"
-            echo "::error::The signed APK did not pass the alignment check."
-            exit 1
-          fi
-          echo "Verified APK alignment."
-          verified=$(java -jar "$tools/lib/apksigner.jar" verify --print-certs "release/$apk")
-          # Some signing schemes name the signer by version instead of number.
-          actual=$(tr -d '\r' <<< "$verified" |
-            awk '/Signer.*certificate SHA-256 digest:/ { print tolower($NF) }' | sort -u)
-          if [[ "${actual,,}" != "${expected,,}" ]]; then
-            echo "::error::The APK signer does not match the configured Android certificate."
-            exit 1
-          fi
-          echo "Verified the APK signature and certificate."
+            if ! "$tools/zipalign" -c -P 16 -v 4 "release/$apk" > "$temp/alignment.log"; then
+              tail -n 20 "$temp/alignment.log"
+              echo "::error::$apk did not pass the alignment check."
+              exit 1
+            fi
+            verified=$(java -jar "$tools/lib/apksigner.jar" verify --print-certs "release/$apk")
+            # Some signing schemes name the signer by version instead of number.
+            actual=$(tr -d '\r' <<< "$verified" |
+              awk '/Signer.*certificate SHA-256 digest:/ { print tolower($NF) }' | sort -u)
+            if [[ "${actual,,}" != "${expected,,}" ]]; then
+              echo "::error::The signer of $apk does not match the configured Android certificate."
+              exit 1
+            fi
 
-          cd release
-          sha256sum "$apk" > "$apk.sha256"
+            (cd release && sha256sum "$apk" > "$apk.sha256")
+            echo "Verified alignment and signing certificate for $apk."
+          }
+          sign_apk unsigned/com.forresttechnologies.drover.client.apk "drover-$RELEASE_TAG.apk"
+          sign_apk unsigned/com.forresttechnologies.drover.companion.apk "drover-companion-$RELEASE_TAG.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-android-apk
@@ -142,13 +144,14 @@ jobs:
         with:
           name: signed-android-apk
           path: release
-      - name: Publish Android APK
+      - name: Publish Android APKs
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.build.outputs.tag }}
           CHANNEL: ${{ needs.build.outputs.channel }}
         run: |
           apk="drover-$RELEASE_TAG.apk"
+          companion="drover-companion-$RELEASE_TAG.apk"
           flags=(--latest=false)
           if [[ "$CHANNEL" == preview ]]; then
             flags+=(--prerelease)
@@ -169,12 +172,12 @@ jobs:
           }
           build_notes() {
             if ! gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$notes/releases.json"; then
-              warn_and_fallback "Could not list releases; publishing the APK with install instructions only."
+              warn_and_fallback "Could not list releases; publishing the APKs with install instructions only."
               return 0
             fi
             local previous
             if ! previous=$(python3 scripts/android-release-notes.py previous "$notes/releases.json" "$CHANNEL" "$RELEASE_TAG"); then
-              warn_and_fallback "Could not read the release list; publishing the APK with install instructions only."
+              warn_and_fallback "Could not read the release list; publishing the APKs with install instructions only."
               return 0
             fi
             : > "$notes/generated.md"
@@ -184,7 +187,7 @@ jobs:
             fi
             if ! python3 scripts/android-release-notes.py previous-tags "$notes/releases.json" "$CHANNEL" \
                 "$RELEASE_TAG" > "$notes/candidates.txt"; then
-              warn_and_fallback "Could not list previous releases; publishing the APK with install instructions only."
+              warn_and_fallback "Could not list previous releases; publishing the APKs with install instructions only."
               return 0
             fi
             local candidate
@@ -201,13 +204,14 @@ jobs:
               fi
               echo "::warning::Could not generate notes against $candidate; trying an older release."
             done < "$notes/candidates.txt"
-            warn_and_fallback "Could not generate release notes; publishing the APK with install instructions only."
+            warn_and_fallback "Could not generate release notes; publishing the APKs with install instructions only."
           }
           build_notes
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
             --title "DroverHand Android $RELEASE_TAG" \
             --notes-file "$notes/body.md" \
-            "release/$apk" "release/$apk.sha256"
+            "release/$apk" "release/$apk.sha256" \
+            "release/$companion" "release/$companion.sha256"
 
   # Unsigned desktop builds for the same preview release. They never publish, hold no secrets, and
   # the APK publish job does not depend on them, so a desktop failure cannot block the APK.
