@@ -404,6 +404,12 @@ public sealed partial class RunExecutor(
             ? AddedInstructions.None
             : await ReadAddedInstructions(services, bot, run, events, cancellationToken);
 
+        var readsMainChat = passGate is not null && thread?.AudienceUserId == run.PrincipalUserId
+            && passGate.Sources.Contains(InitiativeSource.Conversations);
+        var excerpt = reviewsConversation || readsMainChat
+            ? await DailyReview.ReadContext(services, run, time.GetUtcNow(), cancellationToken)
+            : null;
+
         return new LoadedRun(
             run,
             thread,
@@ -433,7 +439,8 @@ public sealed partial class RunExecutor(
             children,
             recipients,
             project,
-            reviewsConversation ? await DailyReview.ReadContext(services, run, time.GetUtcNow(), cancellationToken) : null,
+            reviewsConversation ? excerpt?.Json : null,
+            readsMainChat && excerpt is { Json: not "[]" } ? excerpt : null,
             passGate,
             passFeedback,
             added,
@@ -1018,6 +1025,11 @@ public sealed partial class RunExecutor(
                 return await FinishAfterFailure(session, new OperationCanceledException(), serverStopping);
             }
 
+            if (loaded.PlanningContext is { Tainted: true })
+            {
+                await session.Taint();
+            }
+
             var serviceMemory = await RecallServiceMemory(session, loaded, arrived, cancellation.Token);
             await RecordAddedInstructions(session, loaded);
             var outcome = await DriveToAStop(session, loaded, model, governor, rules, serviceMemory, cancellation.Token);
@@ -1244,6 +1256,7 @@ public sealed partial class RunExecutor(
                 ? memory with { CanList = offered.Contains("memory.list") }
                 : null,
             Plan = loaded.Plan,
+            PlanningContext = loaded.PlanningContext?.Json,
             ServiceMemory = serviceMemory,
             Project = loaded.Project is null
                 ? null
@@ -2061,6 +2074,7 @@ public sealed partial class RunExecutor(
         IReadOnlyList<Bot> Recipients,
         Project? Project,
         string? ReviewContext,
+        ConversationExcerpt? PlanningContext,
         InitiativeGate? PassGate,
         string? PassFeedback,
         AddedInstructions Added,

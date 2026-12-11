@@ -45,6 +45,9 @@ public sealed record RunExecution
     /// <summary>The person's private game plan for this bot. Null when initiative is off or the conversation is shared.</summary>
     public RecalledPlan? Plan { get; init; }
 
+    /// <summary>Recent private main chat as quoted JSON for a planning pass only.</summary>
+    public string? PlanningContext { get; init; }
+
     /// <summary>
     /// What the configured memory service recalled about the run's person for this bot, given as reference material.
     /// Null when no memory service is active, memory is off, the conversation is not private, or recall failed.

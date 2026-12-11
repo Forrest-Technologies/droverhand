@@ -91,6 +91,17 @@ public sealed class OutreachRepository(DroverDbContext db)
                 && (item.State == OutreachState.Dismissed || item.CreatedAt >= since),
             cancellationToken);
 
+    public Task<List<LoopReference>> RecentLoopReferences(
+        Guid botId,
+        Guid userId,
+        DateTimeOffset since,
+        CancellationToken cancellationToken) =>
+        db.Outreach.AsNoTracking()
+            .Where(item => item.BotId == botId && item.AudienceUserId == userId
+                && item.Kind == OutreachKind.OpenLoop && item.Ref != null && item.SentAt >= since)
+            .Select(item => new LoopReference(item.Ref!, item.SentAt!.Value))
+            .ToListAsync(cancellationToken);
+
     /// <summary>How the person answered each kind of outreach they got from the bot.</summary>
     public async Task<IReadOnlyList<OutreachFeedbackCount>> CountFeedback(Guid botId, Guid audienceUserId, CancellationToken cancellationToken)
     {
@@ -110,3 +121,6 @@ public sealed class OutreachRepository(DroverDbContext db)
 
     #endregion
 }
+
+
+public sealed record LoopReference(string Reference, DateTimeOffset SentAt);

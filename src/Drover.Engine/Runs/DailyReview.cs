@@ -5,6 +5,11 @@ internal static class DailyReview
 {
     #region Private Fields
 
+    private static readonly JsonSerializerOptions options = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
     private const int MaxMessages = 12;
 
     private const int MaxCharactersPerMessage = 1200;
@@ -13,7 +18,7 @@ internal static class DailyReview
 
     #region Public Methods
 
-    public static async Task<string> ReadContext(
+    public static async Task<ConversationExcerpt> ReadContext(
         IServiceProvider services,
         Run run,
         DateTimeOffset now,
@@ -23,22 +28,33 @@ internal static class DailyReview
         if (await threads.FindMainThread(run.BotId, run.PrincipalUserId, cancellationToken) is not { } main
             || main.AudienceUserId != run.PrincipalUserId)
         {
-            return "[]";
+            return new("[]", false);
         }
 
         var messages = await services.GetRequiredService<MessageRepository>()
             .ListLatestReviewMessages(main.Id, run.PrincipalUserId, now.AddDays(-1), MaxMessages, cancellationToken);
 
-        var entries = messages
+        var outreachIds = messages.Where(row => row.Message.Mark == MessageMark.Initiative)
+            .Select(row => row.Message.Id).ToArray();
+        var outreach = run.Trigger == RunTrigger.Initiative && outreachIds.Length > 0
+            ? await services.GetRequiredService<OutreachRepository>().ListForMessages(outreachIds, cancellationToken)
+            : [];
+        var entries = messages.Select(row => row.Message)
             .Select(message => new
             {
                 role = message.Role is MessageRole.User ? "user" : "assistant",
+                reference = outreach.GetValueOrDefault(message.Id)?.Ref,
                 text = string.Concat(message.Parts.OfType<TextPart>().Select(part => part.Text)),
             })
             .Where(message => !string.IsNullOrWhiteSpace(message.text))
-            .Select(message => new { message.role, text = message.text[..Math.Min(message.text.Length, MaxCharactersPerMessage)] });
+            .Select(message => new
+            {
+                message.role,
+                text = message.text[..Math.Min(message.text.Length, MaxCharactersPerMessage)],
+                @ref = message.reference is { Length: <= 200 } value ? value : null,
+            });
 
-        return JsonSerializer.Serialize(entries);
+        return new(JsonSerializer.Serialize(entries, options), messages.Any(row => row.Tainted));
     }
 
     public static string Instructions(string context, bool quiet) =>
@@ -54,3 +70,6 @@ internal static class DailyReview
 
     #endregion
 }
+
+
+internal sealed record ConversationExcerpt(string Json, bool Tainted);

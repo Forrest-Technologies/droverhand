@@ -191,6 +191,64 @@ public sealed class OutreachTests(PostgresServer postgres)
     #region Saying Things Twice
 
     [Fact]
+    public async Task Planning_sees_the_handoff_and_blocks_a_reworded_loop_but_keeps_other_work()
+    {
+        const string Reminder = "Send the sample quote to Pat.";
+        const string Reply = "I will handle that later.";
+        const string Other = "Review the supply order.";
+        var script = new ScriptedModel(
+            [new TextOutput(Candidates(("open_loop", Reminder, "now", "quote:42")))],
+            [new TextOutput("Leaving that with you.")],
+            [new TextOutput(Candidates(
+                ("open_loop", "Pat still needs the quote.", "now", "QUOTE:42"),
+                ("open_loop", Other, "now", "order:43")))]);
+        await using var world = await RunWorld.Create(postgres, script);
+        await Seed(world);
+        var host = world.StartHost();
+        await RunPass(world, host);
+        var main = (await Spoken(world)).Single().ThreadId;
+        await world.WaitForStatus(await world.Post(main, Reply), RunStatus.Completed, RunStatus.Failed);
+
+        var pass = await AnotherPass(world, host, await world.NewThread());
+
+        pass.Status.Should().Be(RunStatus.Completed, pass.Error?.Message);
+        var context = world.Model.Requests[2].Messages.SelectMany(message => message.Contents)
+            .OfType<ModelText>().Single(part => part.Text.Contains(Reply, StringComparison.Ordinal)).Text;
+        context.Should().Contain(Reminder).And.Contain("Leaving that with you.").And.Contain("quote:42");
+        InstructionsOf(world, 2).Should().NotContain(Reply);
+        (await world.ReadMessages(pass.ThreadId)).SelectMany(message => message.Parts).OfType<TextPart>()
+            .Should().NotContain(part => part.Text.Contains(Reply, StringComparison.Ordinal));
+        (await Spoken(world)).Select(message => message.Parts.OfType<TextPart>().Single().Text)
+            .Should().Equal(Reminder, Other);
+    }
+
+    [Fact]
+    public async Task Turning_off_conversations_keeps_the_main_chat_out_of_the_next_brief()
+    {
+        const string Reminder = "Private sample handoff";
+        var script = new ScriptedModel(
+            [new TextOutput(Candidates(("open_loop", Reminder, "now")))],
+            [new TextOutput(NoCandidates)]);
+        await using var world = await RunWorld.Create(postgres, script);
+        await Seed(world);
+        var host = world.StartHost();
+        await RunPass(world, host);
+        await Edit(world, settings =>
+        {
+            settings.Sources = [InitiativeSource.Notes];
+            settings.LastPassAt = DateTimeOffset.UtcNow.AddHours(-2);
+            settings.NextBriefAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+        });
+
+        (await Check(world, host)).Should().Be(1);
+        await world.WaitForStatus((await Passes(world)).Last().Id, RunStatus.Completed, RunStatus.Failed);
+
+        world.Model.Requests[1].Messages.SelectMany(message => message.Contents).OfType<ModelText>()
+            .Should().NotContain(part => part.Text.Contains(Reminder, StringComparison.Ordinal));
+        InstructionsOf(world, 1).Should().NotContain(Reminder);
+    }
+
+    [Fact]
     public async Task Same_candidate_within_7_days_is_not_sent_twice()
     {
         const string Words = "The sample review is at ten.";
@@ -220,6 +278,31 @@ public sealed class OutreachTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_long_held_loop_delivered_and_dismissed_just_now_is_still_recent()
+    {
+        var script = new ScriptedModel(
+            [new TextOutput(Candidates(("open_loop", "Check the order.", "now", "order:12")))],
+            [new TextOutput(Candidates(("open_loop", "Follow up on the order.", "now", "order:12")))]);
+        await using var world = await RunWorld.Create(postgres, script);
+        await Seed(world);
+        var host = world.StartHost();
+        await RunPass(world, host);
+        var message = (await Spoken(world)).Single();
+        await world.Read(async db =>
+        {
+            (await db.Outreach.SingleAsync(RunWorld.Token)).CreatedAt = DateTimeOffset.UtcNow.AddDays(-2);
+            return true;
+        });
+        await world.Transact(services => services.GetRequiredService<OutreachService>()
+            .Dismiss(message.ThreadId, message.Id, false, RunWorld.Token));
+
+        var pass = await AnotherPass(world, host, await world.NewThread());
+
+        pass.Status.Should().Be(RunStatus.Completed, pass.Error?.Message);
+        (await Spoken(world)).Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task Dismissed_loop_is_not_raised_again_until_it_changes()
     {
         const string Loop = "You promised Sam the sample notes.";
@@ -235,7 +318,9 @@ public sealed class OutreachTests(PostgresServer postgres)
         var message = (await Spoken(world)).Should().ContainSingle().Which;
         await world.Read(async db =>
         {
-            (await db.Outreach.SingleAsync(RunWorld.Token)).CreatedAt = DateTimeOffset.UtcNow - TimeSpan.FromDays(30);
+            var item = await db.Outreach.SingleAsync(RunWorld.Token);
+            item.CreatedAt = DateTimeOffset.UtcNow.AddDays(-30);
+            item.SentAt = item.CreatedAt;
             return true;
         });
 
@@ -391,6 +476,31 @@ public sealed class OutreachTests(PostgresServer postgres)
     #endregion
 
     #region Taint
+
+    [Fact]
+    public async Task Planning_inherits_taint_from_recent_outreach_even_without_a_reference()
+    {
+        const string Reminder = "Check the sample order.";
+        var script = new ScriptedModel(
+            [new TextOutput(Candidates(("open_loop", Reminder, "now")))],
+            [new TextOutput(NoCandidates)]);
+        await using var world = await RunWorld.Create(postgres, script);
+        await Seed(world);
+        var host = world.StartHost();
+        await RunPass(world, host);
+        await world.Read(async db =>
+        {
+            (await db.Messages.SingleAsync(row => row.Mark == MessageMark.Initiative, RunWorld.Token)).Tainted = true;
+            return true;
+        });
+
+        var pass = await AnotherPass(world, host, await world.NewThread());
+
+        pass.Status.Should().Be(RunStatus.Completed, pass.Error?.Message);
+        pass.Tainted.Should().BeTrue();
+        world.Model.Requests[1].Messages.SelectMany(message => message.Contents).OfType<ModelText>()
+            .Should().Contain(part => part.Text.Contains(Reminder, StringComparison.Ordinal));
+    }
 
     [Fact]
     public async Task Tainted_outreach_taints_the_run_that_reads_it()

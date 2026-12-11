@@ -86,6 +86,11 @@ public static class GovernedAgentBuilder
             chatClient = chatClient.AsBuilder().UseAIContextProviders(new NoteRecall(memory)).Build();
         }
 
+        if (run.Execution.PlanningContext is { } excerpt)
+        {
+            chatClient = chatClient.AsBuilder().UseAIContextProviders(new PlanningRecall(excerpt)).Build();
+        }
+
         if (run.Execution.Plan is { } plan)
         {
             chatClient = chatClient.AsBuilder().UseAIContextProviders(new PlanRecall(plan)).Build();
