@@ -285,12 +285,8 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
     public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken)
     {
         var package = app.AppId ?? throw new ConnectorRefusedException(NotTakenSentence);
-        var opening = link is null ? service.PackageManager?.GetLaunchIntentForPackage(package) : Viewing(link).SetPackage(package);
-
-        if (opening is null)
-        {
-            throw new ConnectorRefusedException(NotTakenSentence);
-        }
+        var opening = (link is null ? service.PackageManager?.GetLaunchIntentForPackage(package) : Viewing(link).SetPackage(package))
+            ?? throw new ConnectorRefusedException(NotTakenSentence);
 
         using (opening)
         {
@@ -469,7 +465,7 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
             _ => AccessibilityNodeInfo.AccessibilityAction.ActionScrollRight,
         };
 
-        if (way is not null && node.ActionList.Any(offered => offered.Id == way.Id))
+        if (way is not null && node.ActionList?.Any(offered => offered.Id == way.Id) is true)
         {
             return way.Id;
         }
