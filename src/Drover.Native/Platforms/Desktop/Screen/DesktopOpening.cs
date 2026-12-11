@@ -89,8 +89,11 @@ internal sealed class DesktopOpening(string system, OpeningReads reads, ILogger 
     {
         var home = reads.Variable("HOME");
         var own = reads.Variable("XDG_DATA_HOME") is { Length: > 0 } set ? set : home is { Length: > 0 } ? System.IO.Path.Combine(home, ".local", "share") : null;
-        var shared = reads.Variable("XDG_DATA_DIRS") is { Length: > 0 } dirs ? dirs : "/usr/local/share:/usr/share";
-        List<string> folders = [.. shared.Split(':', StringSplitOptions.RemoveEmptyEntries).Concat(linuxExtraFolders)];
+        // A folder list is split on the host's own separator, which on Linux, the only place these reads run, is ':'.
+        var shared = reads.Variable("XDG_DATA_DIRS") is { Length: > 0 } dirs
+            ? dirs.Split(System.IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            : (string[])["/usr/local/share", "/usr/share"];
+        List<string> folders = [.. shared.Concat(linuxExtraFolders)];
 
         if (own is not null)
         {
@@ -127,7 +130,7 @@ internal sealed class DesktopOpening(string system, OpeningReads reads, ILogger 
         }
 
         return (reads.Variable("PATH") ?? string.Empty)
-            .Split(':', StringSplitOptions.RemoveEmptyEntries)
+            .Split(System.IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Where(folder => System.IO.Path.IsPathRooted(folder))
             .Select(folder => System.IO.Path.Combine(folder, program))
             .FirstOrDefault(reads.FileExists);
