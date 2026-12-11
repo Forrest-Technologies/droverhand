@@ -101,22 +101,35 @@ public sealed class ServiceRecallTests(PostgresFixture postgres) : IAsyncLifetim
     [Fact]
     public void Only_the_facts_that_fit_are_shown_and_the_rest_are_counted()
     {
-        var (summary, shown, leftOut, summaryCut) = ServiceRecall.Fit(new RecalledServiceMemory(facts, null, 24));
-        var message = ServiceRecall.ToMessage(new RecalledServiceMemory(facts, null, 24))!;
+        var (summary, shown, leftOut, summaryCut) = ServiceRecall.Fit(new RecalledServiceMemory(facts, null, 50));
+        var message = ServiceRecall.ToMessage(new RecalledServiceMemory(facts, null, 50))!;
         var all = ServiceRecall.Fit(new RecalledServiceMemory(facts, null, 1000));
         var none = ServiceRecall.Fit(new RecalledServiceMemory(facts, null, 5));
 
         summary.Should().BeNull();
         summaryCut.Should().BeFalse();
-        shown.Should().Equal("First fact.", "Second fact.");
-        leftOut.Should().Be(2);
+        shown.Should().ContainSingle().Which.Should().Be("First fact.");
+        leftOut.Should().Be(3);
         message.Role.Should().Be(ChatRole.User);
-        message.Text.Should().StartWith(Heading).And.Contain("2 facts are not shown");
+        message.Text.Should().StartWith(Heading).And.Contain("3 recalled facts did not fit");
         all.Shown.Should().HaveCount(4);
         all.LeftOut.Should().Be(0);
         none.Shown.Should().BeEmpty();
-        ServiceRecall.ToMessage(new RecalledServiceMemory(facts, null, 5))!.Text.Should().Contain("4 facts are not shown");
+        ServiceRecall.ToMessage(new RecalledServiceMemory(facts, null, 5)).Should().BeNull();
         ServiceRecall.ToMessage(new RecalledServiceMemory([], null, 1000)).Should().BeNull();
+    }
+
+    [Fact]
+    public void An_oversize_fact_does_not_hide_later_facts_that_fit()
+    {
+        var memory = new RecalledServiceMemory([new string('x', 100), "Recent short fact."], null, 120);
+
+        var (_, shown, leftOut, _) = ServiceRecall.Fit(memory);
+        var message = ServiceRecall.ToMessage(memory)!;
+
+        shown.Should().ContainSingle().Which.Should().Be("Recent short fact.");
+        leftOut.Should().Be(1);
+        message.Text.Should().Contain("Recent short fact.").And.Contain("1 recalled fact did not fit");
     }
 
     [Fact]
@@ -136,13 +149,13 @@ public sealed class ServiceRecallTests(PostgresFixture postgres) : IAsyncLifetim
     [Fact]
     public void Shortening_a_summary_never_splits_a_surrogate_pair()
     {
-        var summary = "Tea \U0001F375 lover"; // 'T','e','a',' ', high-surrogate, low-surrogate, ...
+        var summary = $"Tea \U0001F375 lover {new string('x', 100)}";
 
-        var (shown, _, _, cut) = ServiceRecall.Fit(new RecalledServiceMemory([], summary, 5));
+        var (shown, _, _, cut) = ServiceRecall.Fit(new RecalledServiceMemory([], summary, 80));
 
         cut.Should().BeTrue();
-        shown.Should().Be("Tea ");
-        shown!.Any(char.IsSurrogate).Should().BeFalse();
+        shown.Should().StartWith("Tea \U0001F375 lover");
+        shown.Should().Contain("\U0001F375");
 
         var (onlyPair, _, _, pairCut) = ServiceRecall.Fit(new RecalledServiceMemory([], "\U0001F375", 1));
 

@@ -50,10 +50,10 @@ public sealed class MemoryFeed(
     #region Public Methods
 
     /// <summary>
-    /// Sends the person's triggering message and the bot's final reply (unless the run was tainted) from a completed
-    /// private conversation to the configured memory provider, with any handoff note that arrived since the person's
-    /// previous message. A handoff note belongs to a normal main thread, so a later run keeps it as conversation
-    /// context; the delegated child thread itself stays excluded below. Runs after the run commits, with no tenant
+    /// Sends every person message consumed by the run and the bot's final reply (unless the run was tainted) from a
+    /// completed private conversation to the configured memory provider, with any handoff note between the previous
+    /// person message and the trigger. A handoff note belongs to a normal main thread, so a later run keeps it as
+    /// conversation context; the delegated child thread itself stays excluded below. Runs after the run commits, with no tenant
     /// transaction open and bounded by <see cref="MemoryOptions.RememberTimeoutSeconds"/>. Failures and timeouts are
     /// logged without message text or secrets and never change the run's outcome.
     /// </summary>
@@ -147,12 +147,19 @@ public sealed class MemoryFeed(
             var recalled = await provider.Recall(scope, new MemoryRecallRequest(latestMessage, maxCharacters, sources), linked.Token)
                 .WaitAsync(linked.Token);
 
-            if (recalled is null || (recalled.Facts.Count == 0 && string.IsNullOrWhiteSpace(recalled.Summary)))
+            if (recalled is null
+                || (recalled.Facts.Count == 0
+                    && string.IsNullOrWhiteSpace(recalled.Summary)
+                    && recalled.OmittedFacts == 0))
             {
                 return (null, null);
             }
 
-            return (new RecalledServiceMemory(recalled.Facts, recalled.Summary, maxCharacters), null);
+            return (new RecalledServiceMemory(
+                recalled.Facts,
+                recalled.Summary,
+                maxCharacters,
+                recalled.OmittedFacts), null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -295,27 +302,25 @@ public sealed class MemoryFeed(
         var runs = services.GetRequiredService<RunRepository>();
         var messages = services.GetRequiredService<MessageRepository>();
         List<MemoryTurn> turns = [];
+        var personMessages = await ListPersonMessages(runs, messages, run, thread, cancellationToken);
 
-        if (run.Trigger is not RunTrigger.Schedule
-            && run.TriggerMessageId is { } triggerId
-            && !await runs.HasEarlierCompletedRunForTrigger(thread.Id, triggerId, run.Id, cancellationToken)
-            && await messages.FindMessage(triggerId, cancellationToken) is { Role: MessageRole.User, ScheduleId: null, Withheld: false, ShelvedAt: null } trigger)
+        if (personMessages.FirstOrDefault(message => message.Id == run.TriggerMessageId) is { Position: { } triggerPosition })
         {
-            if (trigger.Position is { } triggerPosition)
+            foreach (var note in await messages.ListHandoffNotesBeforeTrigger(thread.Id, triggerPosition, cancellationToken))
             {
-                foreach (var note in await messages.ListHandoffNotesBeforeTrigger(thread.Id, triggerPosition, cancellationToken))
-                {
-                    turns.AddRange(note.Parts
-                        .OfType<HandoffPart>()
-                        .Select(handoff => new MemoryTurn(MemorySpeaker.Bot, HandoffReference.Text(handoff), note.CreatedAt)));
-                }
+                turns.AddRange(note.Parts
+                    .OfType<HandoffPart>()
+                    .Select(handoff => new MemoryTurn(MemorySpeaker.Bot, HandoffReference.Text(handoff), note.CreatedAt)));
             }
+        }
 
-            var text = SpokenText(trigger);
+        foreach (var message in personMessages)
+        {
+            var text = SpokenText(message);
 
             if (text.Length > 0)
             {
-                turns.Add(new MemoryTurn(MemorySpeaker.Person, text, trigger.CreatedAt));
+                turns.Add(new MemoryTurn(MemorySpeaker.Person, text, message.CreatedAt));
             }
         }
 
@@ -341,6 +346,41 @@ public sealed class MemoryFeed(
         var scope = new MemoryScope(run.SpaceId, bot.Id, run.PrincipalUserId, thread.Id);
         return new PendingRemember(scope, turns, policy);
     }
+
+    private static async Task<IReadOnlyList<Message>> ListPersonMessages(
+        RunRepository runs,
+        MessageRepository messages,
+        Run run,
+        ChatThread thread,
+        CancellationToken cancellationToken)
+    {
+        List<Message> consumed =
+        [
+            .. (await messages.ListDeliveredMessages(thread.Id, run.Id, cancellationToken))
+                .Where(IsRememberedPersonMessage),
+        ];
+
+        if (run.TriggerMessageId is not { } triggerId
+            || consumed.Any(message => message.Id == triggerId)
+            || await runs.HasEarlierCompletedRunForTrigger(thread.Id, triggerId, run.Id, cancellationToken)
+            || await messages.FindMessage(triggerId, cancellationToken) is not { } trigger
+            || !IsRememberedPersonMessage(trigger))
+        {
+            return consumed;
+        }
+
+        consumed.Add(trigger);
+        return
+        [
+            .. consumed
+                .OrderBy(message => message.Position)
+                .ThenBy(message => message.CreatedAt)
+                .ThenBy(message => message.Id),
+        ];
+    }
+
+    private static bool IsRememberedPersonMessage(Message message) =>
+        message is { Role: MessageRole.User, ScheduleId: null, Withheld: false, ShelvedAt: null };
 
     private async Task ReconcileLateRemember(
         Task rememberTask,
