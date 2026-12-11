@@ -1179,6 +1179,7 @@ public sealed partial class BotEditorViewModel : ObservableObject, IRuleHolder
     private async Task LoadNew()
     {
         (Saved, Draft, baseline, Models, Tools, Schedules, Rules, Readers) = (null, null, null, null, null, null, null, null);
+        RunLimitOptions = null;
         (LoadProblem, SaveProblem, ActionProblem, NotPermitted, Missing, JustSaved, EditingHandle) = (null, null, null, false, false, false, false);
         Notify();
 

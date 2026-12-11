@@ -632,6 +632,28 @@ public sealed class RunConversationTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task An_ask_grant_for_conversation_show_refuses_the_card_without_waiting()
+    {
+        const string Card = """{"kind":"replies","title":"Next step","replies":["Yes","No"]}""";
+        var script = new ScriptedModel(
+            [new ToolCallOutput("card", "conversation_show", Card)],
+            [new TextOutput("I cannot show that card.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        await world.Grant("conversation.show", GrantEffect.Ask);
+        world.StartHost();
+        var runId = await world.Post(await world.NewThread(), "Show the cards");
+
+        var run = await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var refused = (await world.ReadToolCalls(runId)).Should().ContainSingle().Subject;
+        refused.Status.Should().Be(ToolCallStatus.Failed);
+        refused.Result!.Value.GetProperty("error").GetString()
+            .Should().Be("This action requires permission that is unavailable in chat.");
+        (await world.ReadEvents(runId)).Should().NotContain(stored =>
+            stored.Type == RunEventTypes.ToolApprovalRequested || stored.Type == RunEventTypes.RunWaiting);
+    }
+
+    [Fact]
     public async Task Reusing_an_unknown_tools_call_id_does_not_bypass_the_card_limit()
     {
         const string Card = """{"kind":"replies","title":"Next step","replies":["Yes","No"]}""";

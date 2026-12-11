@@ -904,7 +904,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, null)) ? window.Content : null);
 
         // The bot's first use of an app: the question, closed with the keyboard, asks again; "Always allow" lists it.
-        await SampleBotClicks(jobs, mail);
+        var closedClick = SampleBotClicks(jobs, mail);
         var asked = ScreenAppPromptViewModel.QuestionFor(Checks.SampleScreenSource.Bot, mail.App);
         await Shown("ScreenAppAllowOnce");
         var refuse = await Shown("ScreenAppDontAllow");
@@ -913,16 +913,18 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         Require(Says(asked), "the question does not name the bot and the app");
         OpenDialog().CloseFromKeyboardForCheck();
         await Until("the question to close", () => Find("ScreenAppAllowOnce") is null ? window.Content : null);
+        await closedClick;
         Require(screen.State.Apps.Count == 0, "closing the question allowed the app");
-        await Again("the question to be asked again", () => SampleBotClicks(jobs, mail), () => Find("ScreenAppAlwaysAllow") is not null);
+        var alwaysAllowedClick = SampleBotClicks(jobs, mail);
+        await Shown("ScreenAppAlwaysAllow");
         await Press("ScreenAppAlwaysAllow");
+        await alwaysAllowedClick;
         await Until("the app to be listed", () =>
             WindowSays(ComputersViewModel.AlwaysAllowedTitle) && Named(ComputersViewModel.RemoveAppAccessibleName(mail.App)) ? window.Content : null);
 
-        await Again(
-            "the bot at work in the app",
-            () => SampleBotClicks(jobs, mail),
-            () => WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, mail.App)));
+        await SampleBotClicks(jobs, mail);
+        await Until("the bot at work in the app", () =>
+            WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, mail.App)) ? window.Content : null);
         Require(Named(ComputersViewModel.PauseAccessibleName), "Pause has no accessible name");
         await Press("ScreenPauseButton");
         await Until("Paused", () =>
@@ -930,37 +932,40 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         Require(screen.State.Paused, "Pause did not pause the screen");
         Require(!ScrollsSideways(await Shown("ScreenPauseButton")), "the card scrolls sideways while paused");
         await Press("ScreenPauseButton");
-        await Until("the screen resumed", () => !screen.State.Paused && Named(ComputersViewModel.PauseAccessibleName) ? window.Content : null);
+        await Until("the screen session to end", () =>
+            !screen.State.InUse && !screen.State.Paused && Find("ScreenPauseButton") is null ? window.Content : null);
+        await jobs.Do(
+            ConnectorJobKinds.ScreenWindows,
+            JsonSerializer.SerializeToElement(new LocalScreenJob(
+                Checks.SampleScreenSource.Run, Checks.SampleScreenSource.Conversation, Checks.SampleScreenSource.Bot)),
+            Checks.SampleScreenSource.Caller,
+            CancellationToken.None);
+        await Until("the relisted screen to offer Pause", () =>
+            screen.State.InUse && Named(ComputersViewModel.PauseAccessibleName) ? window.Content : null);
 
         // The other two answers, each for another app: one lets the bot in for the conversation, one keeps it out.
         var notes = Checks.SampleScreenSource.Windows[1];
-        await SampleBotClicks(jobs, notes);
+        var allowedOnceClick = SampleBotClicks(jobs, notes);
+        await Shown("ScreenAppAllowOnce");
         await Press("ScreenAppAllowOnce");
-        await Again(
-            "the bot at work after \"Allow once\"",
-            () => SampleBotClicks(jobs, notes),
-            () => WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, notes.App)));
+        await allowedOnceClick;
+        await Until("the bot at work after \"Allow once\"", () =>
+            WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, notes.App))
+                ? window.Content
+                : null);
         Require(!Named(ComputersViewModel.RemoveAppAccessibleName(notes.App)), "\"Allow once\" listed the app as always allowed");
 
         var calendar = Checks.SampleScreenSource.Windows[2];
-        await SampleBotClicks(jobs, calendar);
+        var refusedClick = SampleBotClicks(jobs, calendar);
+        await Shown("ScreenAppDontAllow");
         await Press("ScreenAppDontAllow");
+        await refusedClick;
         await Until("the question to close", () => Find("ScreenAppDontAllow") is null ? window.Content : null);
-        string? told = null;
-        var tell = async () =>
-        {
-            told = (await SampleBotClicks(jobs, calendar)).Result.TryGetProperty("note", out var note) ? note.GetString() : null;
-        };
-        await Until("the bot to be told the person refused", () =>
-        {
-            if (told == ScreenJobs.NotAllowedSentence(Checks.SampleScreenSource.Caller.Person, calendar.App))
-            {
-                return window.Content;
-            }
-
-            _ = tell();
-            return null;
-        });
+        var toldAgain = await SampleBotClicks(jobs, calendar);
+        var told = toldAgain.Result.TryGetProperty("note", out var note) ? note.GetString() : null;
+        Require(
+            told == ScreenJobs.NotAllowedSentence(Checks.SampleScreenSource.Caller.Person, calendar.App),
+            "the bot was not told the person refused");
         Require(Find("ScreenAppDontAllow") is null, "an app the person refused asked again in the same conversation");
         Require(
             !WindowSays(ComputersViewModel.UsingWords(Checks.SampleScreenSource.Bot, calendar.App)),
@@ -982,22 +987,6 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 Checks.SampleScreenSource.Run, Checks.SampleScreenSource.Conversation, window.Id, "e1", null, null, "left", false, Checks.SampleScreenSource.Bot)),
             Checks.SampleScreenSource.Caller,
             CancellationToken.None);
-
-    /// <summary>
-    /// Does it until what it leads to is on the screen: the screen jobs keep an answer on their own thread, so the
-    /// bot's next action is the one that meets it.
-    /// </summary>
-    private Task<UIElement> Again(string what, Func<Task> act, Func<bool> holds) =>
-        Until(what, () =>
-        {
-            if (holds())
-            {
-                return window.Content;
-            }
-
-            _ = act();
-            return null;
-        });
 
     /// <summary>Turns the switch with the id through its automation peer, as a press of Space on it does.</summary>
     private async Task Turn(string id, bool on)
