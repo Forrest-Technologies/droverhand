@@ -184,6 +184,18 @@ public sealed class CompatibleLiveVoiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public void The_voice_is_told_to_stay_in_the_conversation_while_the_backend_works()
+    {
+        var told = LiveText.Instructions(new RealtimeVoiceOptions("gpt-live-1.1", "marin", "Voice."));
+
+        told.Should().Contain("acknowledge it aloud in a few words of your own")
+            .And.Contain("do not use the same phrase twice in a row")
+            .And.Contain("While the backend works you stay in the conversation.")
+            .And.Contain("\"Progress, not the answer:\"", "the notes the server sends start with these words")
+            .And.Contain("never treat one as the backend's answer");
+    }
+
+    [Fact]
     public void A_report_is_cut_into_pieces_the_provider_takes_each_ending_with_a_sentence()
     {
         var sentence = "This sample sentence is fifty characters long, ok. ";

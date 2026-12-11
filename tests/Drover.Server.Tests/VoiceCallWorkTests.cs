@@ -165,6 +165,62 @@ public sealed class VoiceCallWorkTests(PostgresServer postgres) : VoiceTestBase(
         model.Requests[0].Options.Instructions.Should().Contain(ConversationCards.RunGuidance);
     }
 
+    [Fact]
+    public async Task Work_that_takes_a_while_tells_the_voice_it_goes_on_and_not_more_often_than_the_voice_can_use()
+    {
+        script = new ScriptedModel([new PauseOutput()]);
+        var (client, alice, _, thread) = await SeedCall();
+
+        using var socket = await Call(client, alice.SpaceId, thread.Id);
+        await NextFrame(socket);
+        var call = Speech.Calls.Single();
+        call.Does(
+            new RealtimePersonSaid("Go through last month's numbers."),
+            new RealtimeWorkHandedOver("work_long_1"),
+            new RealtimeBotSaid("Hmm, let me look."));
+        await script.Paused.WaitAsync(Patience, Token);
+        var early = call.Reports.TryRead(out _);
+        Time.Advance(VoiceService.ProgressAfter);
+        var first = await call.Reports.ReadAsync(Token).AsTask().WaitAsync(Patience, Token);
+
+        // Several heartbeats pass with the clock still: the next note is not due.
+        await Task.Delay(TimeSpan.FromSeconds(1), Token);
+        var soonAfter = call.Reports.TryRead(out _);
+        Time.Advance(VoiceService.ProgressEvery);
+        var second = await call.Reports.ReadAsync(Token).AsTask().WaitAsync(Patience, Token);
+        await Send(socket, new VoiceCallFrame(VoiceCallMessages.Hangup));
+        await FramesUntilEnded(socket);
+
+        early.Should().BeFalse("work that has only begun is not worth a word");
+        first.Should().Be(("work_long_1", VoiceService.StillWorking));
+        soonAfter.Should().BeFalse();
+        second.Should().Be(("work_long_1", VoiceService.StillWorking));
+    }
+
+    [Fact]
+    public async Task A_note_that_work_goes_on_names_what_the_bot_is_doing()
+    {
+        script = new ScriptedModel([new ToolCallOutput("call_time_1", "time_now")], [new PauseOutput()]);
+        var (client, alice, _, thread) = await SeedCall();
+
+        using var socket = await Call(client, alice.SpaceId, thread.Id);
+        await NextFrame(socket);
+        var call = Speech.Calls.Single();
+        call.Does(
+            new RealtimePersonSaid("What time is it in Lisbon?"),
+            new RealtimeWorkHandedOver("work_tool_1"),
+            new RealtimeBotSaid("Okay, one moment."));
+        await script.Paused.WaitAsync(Patience, Token);
+        Time.Advance(VoiceService.ProgressAfter);
+        var note = await call.Reports.ReadAsync(Token).AsTask().WaitAsync(Patience, Token);
+        await Send(socket, new VoiceCallFrame(VoiceCallMessages.Hangup));
+        await FramesUntilEnded(socket);
+
+        note.WorkId.Should().Be("work_tool_1");
+        note.Text.Should().StartWith($"{VoiceService.StillWorking} Now: ").And.EndWith(".");
+        note.Text.Should().NotContain("\n");
+    }
+
     #endregion
 
     #region Private Methods
