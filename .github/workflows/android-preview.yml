@@ -142,7 +142,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      id-token: write
+      id-token: write # exchange the GitHub identity for a short-lived Google Play access token
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
