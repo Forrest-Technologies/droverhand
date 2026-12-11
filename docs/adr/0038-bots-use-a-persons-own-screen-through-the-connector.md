@@ -1,6 +1,6 @@
 # 0038. Bots use a person's own screen through the desktop app's connector
 
-- Status: Proposed; the driver, how the person stops a bot, and app limits are superseded by [0042](0042-the-screen-runs-through-a-pinned-driver.md)
+- Status: Proposed; the driver, how the person stops a bot, and app limits are superseded by [0042](0042-the-screen-runs-through-a-pinned-driver.md); "phones never" is superseded for Android by [0044](0044-an-android-companion-offers-the-phones-screen.md)
 - Date: 2026-12-08
 - Source: design in [22-your-own-computer.md](../architecture/22-your-own-computer.md), building on the connector of issue 661
 

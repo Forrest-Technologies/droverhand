@@ -1,0 +1,158 @@
+namespace Drover.Connector.Tests.Companion;
+
+/// <summary>A phone's keys, and the arithmetic between a window and its picture.</summary>
+public sealed class PhoneKeysTests
+{
+    #region Tests
+
+    [Theory]
+    [InlineData("escape", PhoneKey.Back)]
+    [InlineData("esc", PhoneKey.Back)]
+    [InlineData("super", PhoneKey.Home)]
+    [InlineData("menu", PhoneKey.Recents)]
+    [InlineData("enter", PhoneKey.Enter)]
+    [InlineData("backspace", PhoneKey.Backspace)]
+    [InlineData("page_up", PhoneKey.PageUp)]
+    [InlineData("page_down", PhoneKey.PageDown)]
+    public void A_phone_has_these_keys(string name, PhoneKey key) =>
+        PhoneKeys.Read([name]).Should().Be(key);
+
+    [Fact]
+    public void Every_other_key_and_any_two_together_is_none()
+    {
+        PhoneKey?[] known = [.. ScreenKeys.Names.Select(name => PhoneKeys.Read([name])).Where(key => key is not null)];
+
+        known.Should().HaveCount(8, "the eight names above are the only ones of the fixed list a phone takes");
+        PhoneKeys.Read(["a"]).Should().BeNull();
+        PhoneKeys.Read(["home"]).Should().BeNull("home is the keyboard's key for the start of a line, not the Home button");
+        PhoneKeys.Read(["ctrl", "enter"]).Should().BeNull();
+        PhoneKeys.Read(["enter", "enter"]).Should().BeNull();
+        PhoneKeys.Read([]).Should().BeNull();
+        PhoneKeys.Read(["Enter"]).Should().BeNull("names are taken exactly as the fixed list writes them");
+    }
+
+    [Fact]
+    public void A_key_that_types_is_asked_about_its_field_first()
+    {
+        ScreenLimits.WouldType(["backspace"]).Should().BeTrue("so backspace is never pressed in a password field");
+        ScreenLimits.WouldType(["enter"]).Should().BeFalse();
+        ScreenLimits.For("android").RefusesKeys(["super"]).Should().BeFalse("a phone presses one key, so it has no refused combination");
+    }
+
+    #endregion
+}
+
+
+public sealed class PhonePictureTests
+{
+    #region Tests
+
+    [Theory]
+    [InlineData(1080, 2400, 576, 1280)]
+    [InlineData(2400, 1080, 1280, 576)]
+    [InlineData(800, 600, 800, 600)]
+    [InlineData(1280, 1280, 1280, 1280)]
+    [InlineData(16384, 1, 1280, 1)]
+    [InlineData(0, 100, 0, 0)]
+    public void A_picture_keeps_the_shape_and_is_never_over_the_limit_or_made_larger(int width, int height, int pictureWidth, int pictureHeight) =>
+        PhonePicture.Scaled(width, height).Should().Be(new ScreenSize(pictureWidth, pictureHeight));
+
+    [Fact]
+    public void A_point_of_the_picture_is_the_middle_of_what_it_pictures()
+    {
+        var window = new PhoneBounds(0, 100, 1080, 2300);
+        var picture = PhonePicture.Scaled(window.Width, window.Height);
+
+        picture.Should().Be(new ScreenSize(628, 1280));
+        PhonePicture.OnDisplay(window, picture, 0, 0).Should().Be((0, 100));
+        PhonePicture.OnDisplay(window, picture, 314, 640).Should().Be((540, 1200));
+        PhonePicture.OnDisplay(window, picture, 627, 1279).Should().Be((1079, 2299), "the last pixel lands inside the window");
+        PhonePicture.OnDisplay(new PhoneBounds(10, 20, 110, 220), new ScreenSize(100, 200), 5, 7).Should().Be((15, 27), "an unscaled picture maps pixel for pixel");
+    }
+
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(0, -1)]
+    [InlineData(628, 0)]
+    [InlineData(0, 1280)]
+    public void A_point_outside_the_picture_is_nowhere(int x, int y) =>
+        PhonePicture.OnDisplay(new PhoneBounds(0, 100, 1080, 2300), new ScreenSize(628, 1280), x, y).Should().BeNull();
+
+    [Fact]
+    public void A_touch_lands_only_where_nothing_is_over_the_window()
+    {
+        List<PhoneWindowBox> windows =
+        [
+            new("mail", new PhoneBounds(0, 0, 1080, 2400), 1),
+            new("keyboard", new PhoneBounds(0, 1500, 1080, 2400), 5),
+            new("heads-up", new PhoneBounds(40, 60, 1040, 300), 9),
+            new("wallpaper", new PhoneBounds(0, 0, 1080, 2400), 0),
+        ];
+
+        PhonePicture.NotTheWindows(windows, "mail", 500, 900).Should().BeNull("only a window beneath it is there");
+        PhonePicture.NotTheWindows(windows, "mail", 500, 1800).Should().Be(PhonePicture.CoveredSentence, "the keyboard is over it");
+        PhonePicture.NotTheWindows(windows, "mail", 500, 100).Should().Be(PhonePicture.CoveredSentence, "a notification dropped in");
+        PhonePicture.NotTheWindows(windows, "mail", 500, 2400).Should().Be(PhonePicture.CoveredSentence, "the point is outside the window");
+        PhonePicture.NotTheWindows(windows, "keyboard", 500, 1800).Should().BeNull("nothing is over the top window there");
+        PhonePicture.NotTheWindows(windows, "closed", 500, 900).Should().Be(PhonePicture.GoneSentence);
+    }
+
+    [Fact]
+    public void A_windows_part_on_the_display_is_what_is_pictured()
+    {
+        var display = new PhoneBounds(0, 0, 1080, 2400);
+
+        new PhoneBounds(-50, 2000, 1200, 2600).Within(display).Should().Be(new PhoneBounds(0, 2000, 1080, 2400));
+        new PhoneBounds(2000, 0, 2100, 100).Within(display).IsEmpty.Should().BeTrue();
+    }
+
+    #endregion
+}
+
+
+public sealed class TouchWatchTests
+{
+    #region Private Fields
+
+    private readonly FakeTimeProvider clock = new(new DateTimeOffset(2026, 12, 10, 9, 0, 0, TimeSpan.Zero));
+
+    #endregion
+
+    #region Tests
+
+    [Fact]
+    public void A_touch_is_the_persons_unless_a_bots_gesture_is_being_sent_or_just_ended()
+    {
+        var watch = new TouchWatch(clock);
+        watch.IsThePersons().Should().BeTrue("no bot has touched anything");
+
+        watch.GestureBegins();
+        watch.IsThePersons().Should().BeFalse("the bot's own tap arrives as a touch too");
+        clock.Advance(TimeSpan.FromSeconds(2));
+        watch.IsThePersons().Should().BeFalse("a long swipe is still the bot's");
+
+        watch.GestureEnded();
+        watch.IsThePersons().Should().BeFalse("its touch may arrive a moment late");
+        clock.Advance(TouchWatch.Grace);
+        watch.IsThePersons().Should().BeFalse();
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        watch.IsThePersons().Should().BeTrue("after that, a touch is the person's again");
+    }
+
+    [Fact]
+    public void Two_gestures_in_a_row_are_both_the_bots()
+    {
+        var watch = new TouchWatch(clock);
+
+        watch.GestureBegins();
+        watch.GestureBegins();
+        watch.GestureEnded();
+        watch.IsThePersons().Should().BeFalse("one is still being sent");
+        watch.GestureEnded();
+        watch.GestureEnded();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        watch.IsThePersons().Should().BeTrue("an end with no beginning changes nothing");
+    }
+
+    #endregion
+}

@@ -173,6 +173,16 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
             .Should().EndWith("The person's computers run macOS and Windows; each result names its computer and platform.");
     }
 
+    [Fact]
+    public void A_phone_is_described_with_its_own_keys()
+    {
+        LocalScreenTools.DescribeFor("Presses keys.", ["android"])
+            .Should().Be($"Presses keys. The computer runs Android. {LocalScreenTools.AndroidKeys}");
+        LocalScreenTools.DescribeFor("Presses keys.", ["macos", "android"])
+            .Should().Be($"Presses keys. The person's computers run Android and macOS; each result names its computer and platform. {LocalScreenTools.AndroidKeys}");
+        LocalScreenTools.DescribeFor("Presses keys.", ["macos"]).Should().NotContain("Android");
+    }
+
     #endregion
 
     #region Routines

@@ -474,9 +474,9 @@ public sealed class ConnectorService(
             return $"The screen's width and height must each be between 1 and {MaxScreenSide} pixels.";
         }
 
-        if (item.Platform is not ("windows" or "macos" or "linux"))
+        if (item.Platform is not ("windows" or "macos" or "linux" or "android"))
         {
-            return "The screen's platform must be windows, macos, or linux.";
+            return "The screen's platform must be windows, macos, linux, or android.";
         }
 
         screen = new ConnectorScreen(item.Width, item.Height, item.Platform);

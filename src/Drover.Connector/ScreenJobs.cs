@@ -161,8 +161,9 @@ public sealed class ScreenJobs(
 
     /// <summary>
     /// What the person chose on this computer about the per-app question and the device's own refusals. It is set by
-    /// the desktop app from its own card and by nothing else: no job, no server answer and no bot's words change it.
-    /// Until the person changes one, every limit holds.
+    /// the program that hosts the screen, from its own switches, and by nothing else: the desktop app from its card,
+    /// the Android companion from its screen. No job, no server answer and no bot's words change it. Until the person
+    /// changes one, every limit holds.
     /// </summary>
     public ScreenChoices Choices { get; set; } = ScreenChoices.Safe;
 
@@ -286,7 +287,7 @@ public sealed class ScreenJobs(
     public async Task<ConnectorScreenItem> Offered(CancellationToken cancellationToken)
     {
         var size = await screen.Size(cancellationToken);
-        return new ConnectorScreenItem(size.Width, size.Height, LocalProcess.Platform);
+        return new ConnectorScreenItem(size.Width, size.Height, refused.Platform);
     }
 
     /// <summary>
@@ -1129,17 +1130,14 @@ public sealed class ScreenJobs(
 
     /// <summary>
     /// The limit on a window's app that holds now. The person can turn the refused kinds of app off on this computer
-    /// (<see cref="ScreenChoices.RefuseApps"/>). Two refusals are not theirs to turn off: a window whose app the
-    /// system does not name, since no yes could be kept for it, and the desktop app's own window, since a bot let
-    /// into it could change these choices itself.
+    /// (<see cref="ScreenChoices.RefuseApps"/>), except the ones its system keeps whatever they choose
+    /// (<see cref="ScreenLimits.PersonMayLift"/>).
     /// </summary>
-    private ScreenAppLimit Limit(ScreenWindow window) =>
-        refused.AppLimit(window.AppId, window.App) switch
-        {
-            ScreenAppLimit.Unidentified => ScreenAppLimit.Unidentified,
-            ScreenAppLimit.Itself => ScreenAppLimit.Itself,
-            var limit => Choices.RefuseApps ? limit : ScreenAppLimit.None,
-        };
+    private ScreenAppLimit Limit(ScreenWindow window)
+    {
+        var limit = refused.AppLimit(window.AppId, window.App);
+        return Choices.RefuseApps || !refused.PersonMayLift(limit) ? limit : ScreenAppLimit.None;
+    }
 
     /// <summary>Refuses a text of a refused shape, read together with the end of what was typed there before it.</summary>
     private string? ShapeRefusal(string window, string text)

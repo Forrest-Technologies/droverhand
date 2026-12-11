@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the accessibility service asks Android for: the windows on the screen and what is in them, gestures, and
+     a picture of the display. It listens for no typing and no events beyond a change of windows. It does not claim to
+     be an accessibility tool (isAccessibilityTool is not set), because it is not one. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/screen_service_description"
+    android:summary="@string/screen_service_summary"
+    android:accessibilityEventTypes="typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
+    android:notificationTimeout="200"
+    android:settingsActivity="com.forresttechnologies.drover.companion.MainActivity" />

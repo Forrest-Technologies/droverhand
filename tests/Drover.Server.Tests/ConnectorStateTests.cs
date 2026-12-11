@@ -108,6 +108,21 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
     }
 
     [Fact]
+    public async Task A_phone_reports_its_screen_as_android()
+    {
+        var owner = await SeedPerson("phone-owner");
+        var client = await SignIn(owner.Email, owner.Password);
+        var paired = await PairConnector(client, owner.SpaceId, name: "Sample phone", platform: "android");
+
+        using (var stored = await SendState(paired.AccessToken, StateWith(new(1080, 2400, "android"))))
+        {
+            stored.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await ReadScreen(paired.ConnectorId)).Should().Be(new ConnectorScreenItem(1080, 2400, "android"));
+    }
+
+    [Fact]
     public async Task Screen_is_stored_and_cleared()
     {
         var owner = await SeedPerson("screen-owner");
@@ -137,7 +152,8 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
             new(-1, 1080, "windows"),
             new(16385, 1080, "windows"),
             new(1920, 16385, "windows"),
-            new(1920, 1080, "android"),
+            new(1920, 1080, "ios"),
+            new(1920, 1080, "Android"),
             new(1920, 1080, "Windows"),
             new(1920, 1080, ""),
             new(1920, 1080, null!),

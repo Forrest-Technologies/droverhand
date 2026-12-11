@@ -1,0 +1,589 @@
+namespace Drover.Companion;
+
+/// <summary>
+/// This phone's screen for <see cref="ScreenJobs"/>, through the accessibility service: the windows on the screen
+/// now, a window's node tree and its picture, node actions where a bot names an element, and gestures where it names a
+/// point. <see cref="ScreenJobs"/> has checked every job before a member here is called. What a screen shows is
+/// handed back as data and is never read, logged or kept here; only the nodes of the last look at each window are
+/// held, so an element a bot names can be found again.
+/// </summary>
+public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogger logger, Func<bool> pauseOnTouch, Action personTouched) : IScreen
+{
+    #region Private Fields
+
+    private readonly Lock gate = new();
+
+    /// <summary>The last look at each window: its nodes, where it was on the display, and its picture's size.</summary>
+    private readonly Dictionary<string, Look> looks = [];
+
+    private DateTimeOffset lastPictureAt = DateTimeOffset.MinValue;
+
+    #endregion
+
+    #region Constants
+
+    public const string GoneElementSentence = "That element is no longer on the screen. Look at the window again.";
+
+    public const string NoFieldSentence = "No field has the keyboard there. Click the field first, then type.";
+
+    public const string NotTakenSentence = "The app did not take that. Look at the window again.";
+
+    public const string NoMiddleButtonSentence = "A phone has no middle button. A left click is a tap and a right click is a long press.";
+
+    public const string InterruptedSentence = "A touch on the screen interrupted that. Try again.";
+
+    private const string WindowPrefix = "w";
+
+    private const int TapMilliseconds = 60;
+
+    private const int LongPressMilliseconds = 650;
+
+    private const int SwipeMilliseconds = 260;
+
+    /// <summary>Android gives an accessibility service one picture a second.</summary>
+    private static readonly TimeSpan pictureEvery = TimeSpan.FromMilliseconds(1100);
+
+    #endregion
+
+    #region Interface Implementations
+
+    public Task<ScreenSize> Size(CancellationToken cancellationToken)
+    {
+        var display = Display();
+        return Task.FromResult(new ScreenSize(display.Width, display.Height));
+    }
+
+    /// <summary>Locked, or with its screen off: nobody is looking, so nothing runs.</summary>
+    public Task<bool> Locked(CancellationToken cancellationToken)
+    {
+        var keyguard = service.GetSystemService(Context.KeyguardService) as KeyguardManager;
+        var power = service.GetSystemService(Context.PowerService) as PowerManager;
+        return Task.FromResult(keyguard?.IsKeyguardLocked is not false || power?.IsInteractive is not true);
+    }
+
+    public Task<IReadOnlyList<ScreenWindow>> Windows(CancellationToken cancellationToken)
+    {
+        List<ScreenWindow> windows = [];
+
+        foreach (var window in Shown())
+        {
+            var package = window.Root?.PackageName;
+            windows.Add(new ScreenWindow($"{WindowPrefix}{window.Id}", AppName(package), window.Title, package));
+        }
+
+        return Task.FromResult<IReadOnlyList<ScreenWindow>>(windows);
+    }
+
+    /// <summary>
+    /// None, always. On a phone the app in front always has focus, so focus says nothing of the person; their touch
+    /// is what takes the screen back (<see cref="ScreenService"/>).
+    /// </summary>
+    public Task<string?> Focused(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
+    public async Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken)
+    {
+        var display = Display();
+        var shown = window is null ? null : Find(window);
+        var area = shown is null ? display : BoundsOf(shown).Within(display);
+
+        if (area.IsEmpty)
+        {
+            throw new ConnectorRefusedException(PhonePicture.GoneSentence);
+        }
+
+        List<AccessibilityNodeInfo> nodes = [];
+        var tree = shown?.Root is { } root ? PhoneTree.Write(Read(root, nodes, 0)) : null;
+        var size = PhonePicture.Scaled(area.Width, area.Height);
+        var picture = await Picture(area, size, cancellationToken);
+
+        if (window is not null && tree is not null)
+        {
+            lock (gate)
+            {
+                looks[window] = new Look(tree.Elements.ToDictionary(element => element.Key, element => nodes[element.Value]), area, size);
+            }
+        }
+
+        return new ScreenCapture(picture, size.Width, size.Height, tree?.Text);
+    }
+
+    public Task<ScreenField> Field(string window, string? element, CancellationToken cancellationToken)
+    {
+        var node = element is null ? Keyboard(window) : Element(window, element);
+
+        return Task.FromResult(node switch
+        {
+            null => ScreenField.Unknown,
+            { Password: true } => ScreenField.Secure,
+            { Editable: true } => ScreenField.Open,
+            _ => ScreenField.Unknown,
+        });
+    }
+
+    public async Task<ScreenAct> Click(string window, ScreenTarget target, ScreenButton button, bool twice, bool foreground, CancellationToken cancellationToken)
+    {
+        if (button is ScreenButton.Middle)
+        {
+            throw new ConnectorRefusedException(NoMiddleButtonSentence);
+        }
+
+        if (target.Element is { } element && !twice)
+        {
+            var node = Element(window, element) ?? throw new ConnectorRefusedException(GoneElementSentence);
+            var action = button is ScreenButton.Right ? NodeAction.LongClick : NodeAction.Click;
+            Perform(Nearest(node, button is ScreenButton.Right ? candidate => candidate.LongClickable : candidate => candidate.Clickable) ?? node, action);
+            return ScreenAct.Done;
+        }
+
+        var (x, y) = Point(window, target);
+        var press = button is ScreenButton.Right ? LongPressMilliseconds : TapMilliseconds;
+        await Gesture(window, x, y, x, y, press, twice, cancellationToken);
+        return ScreenAct.Done;
+    }
+
+    /// <summary>
+    /// Adds the piece to the end of what the field holds. A piece that ends with a new line presses the field's own
+    /// enter after it, and one that ends with a tab moves to the next field.
+    /// </summary>
+    public Task<ScreenAct> Type(string window, string? element, string text, bool foreground, CancellationToken cancellationToken)
+    {
+        var field = (element is null ? Keyboard(window) : Element(window, element)) ?? throw new ConnectorRefusedException(NoFieldSentence);
+        var ending = text.Length > 0 && text[^1] is '\n' or '\t' ? text[^1] : (char?)null;
+        var added = ending is null ? text : text[..^1];
+
+        if (added.Length > 0)
+        {
+            SetText(field, $"{Held(field)}{added}");
+        }
+
+        if (ending is '\n')
+        {
+            Perform(field, AccessibilityNodeInfo.AccessibilityAction.ActionImeEnter!.Id);
+        }
+        else if (ending is '\t')
+        {
+            field.FocusSearch(FocusSearchDirection.Forward)?.PerformAction(NodeAction.Focus);
+        }
+
+        return Task.FromResult(ScreenAct.Done);
+    }
+
+    public Task<ScreenAct> Key(string window, IReadOnlyList<string> keys, bool foreground, CancellationToken cancellationToken)
+    {
+        switch (PhoneKeys.Read(keys))
+        {
+            case PhoneKey.Back:
+                Global(GlobalAction.Back);
+                break;
+            case PhoneKey.Home:
+                Global(GlobalAction.Home);
+                break;
+            case PhoneKey.Recents:
+                Global(GlobalAction.Recents);
+                break;
+            case PhoneKey.Enter:
+                Perform(Keyboard(window) ?? throw new ConnectorRefusedException(NoFieldSentence), AccessibilityNodeInfo.AccessibilityAction.ActionImeEnter!.Id);
+                break;
+            case PhoneKey.Backspace:
+                var field = Keyboard(window) ?? throw new ConnectorRefusedException(NoFieldSentence);
+                SetText(field, WithoutItsLast(Held(field)));
+                break;
+            case PhoneKey.PageUp:
+                Perform(FirstThatScrolls(window), NodeAction.ScrollBackward);
+                break;
+            case PhoneKey.PageDown:
+                Perform(FirstThatScrolls(window), NodeAction.ScrollForward);
+                break;
+            default:
+                throw new ConnectorRefusedException(PhoneKeys.NoSuchKeySentence);
+        }
+
+        return Task.FromResult(ScreenAct.Done);
+    }
+
+    public async Task<ScreenAct> Scroll(string window, ScreenTarget target, bool up, int clicks, bool foreground, CancellationToken cancellationToken)
+    {
+        if (target.Element is { } element)
+        {
+            var node = Element(window, element) ?? throw new ConnectorRefusedException(GoneElementSentence);
+            var scrolls = Nearest(node, candidate => candidate.Scrollable) ?? throw new ConnectorRefusedException(NotTakenSentence);
+            var action = up ? NodeAction.ScrollBackward : NodeAction.ScrollForward;
+
+            // The first step must be taken; a later one that is not means the end was reached.
+            Perform(scrolls, action);
+
+            for (var step = 1; step < clicks && scrolls.PerformAction(action); step++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            return ScreenAct.Done;
+        }
+
+        var area = AreaOf(window);
+        var (x, y) = target is { X: not null, Y: not null } ? Point(window, target) : ((area.Left + area.Right) / 2, (area.Top + area.Bottom) / 2);
+        var reach = Math.Min(area.Height / 3, Math.Max(1, area.Height * clicks / 24));
+
+        // Scrolling down shows what is below, which is the finger moving up.
+        var from = Math.Clamp(up ? y - (reach / 2) : y + (reach / 2), area.Top + 1, area.Bottom - 2);
+        var to = Math.Clamp(up ? y + (reach / 2) : y - (reach / 2), area.Top + 1, area.Bottom - 2);
+        await Gesture(window, x, from, x, to, SwipeMilliseconds, false, cancellationToken);
+        return ScreenAct.Done;
+    }
+
+    /// <summary>A phone holds no key and no button between actions, so there is nothing to let go of.</summary>
+    public Task Release(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    #endregion
+
+    #region Windows
+
+    private PhoneBounds Display()
+    {
+        var manager = service.GetSystemService(Context.WindowService).JavaCast<IWindowManager>()!;
+        var bounds = manager.MaximumWindowMetrics.Bounds;
+        return new PhoneBounds(0, 0, bounds.Width(), bounds.Height());
+    }
+
+    /// <summary>
+    /// The windows a bot may be told of: every one on the screen but the keyboard, a split screen's divider, and the
+    /// companion's own one-pixel window. A bot that could tap the keyboard would type where no check sees it.
+    /// </summary>
+    private List<AccessibilityWindowInfo> Shown() =>
+        [.. OnScreen().Where(window => window.Type is not (AccessibilityWindowType.InputMethod or AccessibilityWindowType.SplitScreenDivider))];
+
+    /// <summary>Every window on the screen now except the companion's own, which is a pixel that covers nothing.</summary>
+    private List<AccessibilityWindowInfo> OnScreen() =>
+        [.. (service.Windows ?? []).Where(window => window is not null
+            && !(window.Type is AccessibilityWindowType.AccessibilityOverlay && BoundsOf(window) is { Width: <= 1, Height: <= 1 }))];
+
+    private AccessibilityWindowInfo? Find(string window) =>
+        Shown().FirstOrDefault(shown => string.Equals($"{WindowPrefix}{shown.Id}", window, StringComparison.Ordinal));
+
+    private static PhoneBounds BoundsOf(AccessibilityWindowInfo window)
+    {
+        using var bounds = new Android.Graphics.Rect();
+        window.GetBoundsInScreen(bounds);
+        return new PhoneBounds(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
+    }
+
+    private PhoneBounds AreaOf(string window) =>
+        Find(window) is { } shown && BoundsOf(shown).Within(Display()) is { IsEmpty: false } area
+            ? area
+            : throw new ConnectorRefusedException(PhonePicture.GoneSentence);
+
+    private string AppName(string? package) =>
+        package is null ? "An app Android does not name" : Packages.Label(service, package, logger);
+
+    #endregion
+
+    #region The Tree
+
+    private static PhoneNode Read(AccessibilityNodeInfo node, List<AccessibilityNodeInfo> nodes, int depth)
+    {
+        var key = nodes.Count;
+        nodes.Add(node);
+        using var bounds = new Android.Graphics.Rect();
+        node.GetBoundsInScreen(bounds);
+        List<PhoneNode> children = [];
+
+        for (var index = 0; index < node.ChildCount && depth < PhoneTree.MaxDepth && nodes.Count < PhoneTree.MaxNodes; index++)
+        {
+            if (node.GetChild(index) is { } child)
+            {
+                children.Add(Read(child, nodes, depth + 1));
+            }
+        }
+
+        return new PhoneNode(
+            key,
+            node.ClassName,
+            node.Password ? null : node.Text,
+            node.ContentDescription,
+            node.VisibleToUser ? new PhoneBounds(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom) : default,
+            Traits(node),
+            children);
+    }
+
+    private static PhoneTraits Traits(AccessibilityNodeInfo node) =>
+        (node.Clickable ? PhoneTraits.Clickable : PhoneTraits.None)
+        | (node.LongClickable ? PhoneTraits.LongClickable : PhoneTraits.None)
+        | (node.Editable ? PhoneTraits.Editable : PhoneTraits.None)
+        | (node.Password ? PhoneTraits.Password : PhoneTraits.None)
+        | (node.Scrollable ? PhoneTraits.Scrollable : PhoneTraits.None)
+        | (node.Checkable ? PhoneTraits.Checkable : PhoneTraits.None)
+        | (IsChecked(node) ? PhoneTraits.Checked : PhoneTraits.None)
+        | (node.Enabled ? PhoneTraits.None : PhoneTraits.Disabled)
+        | (node.Focused ? PhoneTraits.Focused : PhoneTraits.None)
+        | (node.Selected ? PhoneTraits.Selected : PhoneTraits.None);
+
+    private static bool IsChecked(AccessibilityNodeInfo node) =>
+        OperatingSystem.IsAndroidVersionAtLeast(36) ? node.CheckedState is CheckedState.True : node.Checked;
+
+    /// <summary>The node an element id of the last look at the window stands for, read again now; null when it has gone.</summary>
+    private AccessibilityNodeInfo? Element(string window, string element)
+    {
+        AccessibilityNodeInfo? node;
+
+        lock (gate)
+        {
+            node = looks.GetValueOrDefault(window)?.Elements.GetValueOrDefault(element);
+        }
+
+        return node is not null && node.Refresh() ? node : null;
+    }
+
+    /// <summary>The node of the window that has the keyboard, or null when none has.</summary>
+    private AccessibilityNodeInfo? Keyboard(string window) =>
+        service.FindFocus(NodeFocus.Input) is { } focused && string.Equals($"{WindowPrefix}{focused.WindowId}", window, StringComparison.Ordinal)
+            ? focused
+            : null;
+
+    private static AccessibilityNodeInfo? Nearest(AccessibilityNodeInfo node, Func<AccessibilityNodeInfo, bool> wanted)
+    {
+        var candidate = node;
+
+        for (var level = 0; candidate is not null && level < PhoneTree.MaxDepth; level++)
+        {
+            if (wanted(candidate))
+            {
+                return candidate;
+            }
+
+            candidate = candidate.Parent;
+        }
+
+        return null;
+    }
+
+    private AccessibilityNodeInfo FirstThatScrolls(string window)
+    {
+        var root = Find(window)?.Root ?? throw new ConnectorRefusedException(PhonePicture.GoneSentence);
+        Queue<AccessibilityNodeInfo> waiting = new([root]);
+
+        for (var seen = 0; waiting.Count > 0 && seen < PhoneTree.MaxNodes; seen++)
+        {
+            var node = waiting.Dequeue();
+
+            if (node.Scrollable && node.VisibleToUser)
+            {
+                return node;
+            }
+
+            for (var index = 0; index < node.ChildCount; index++)
+            {
+                if (node.GetChild(index) is { } child)
+                {
+                    waiting.Enqueue(child);
+                }
+            }
+        }
+
+        throw new ConnectorRefusedException(NotTakenSentence);
+    }
+
+    #endregion
+
+    #region Acting
+
+    private static void Perform(AccessibilityNodeInfo node, NodeAction action)
+    {
+        if (!node.PerformAction(action))
+        {
+            throw new ConnectorRefusedException(NotTakenSentence);
+        }
+    }
+
+    private static void Perform(AccessibilityNodeInfo node, int action)
+    {
+        if (!node.PerformAction((NodeAction)action))
+        {
+            throw new ConnectorRefusedException(NotTakenSentence);
+        }
+    }
+
+    private void Global(GlobalAction action)
+    {
+        if (!service.PerformGlobalAction(action))
+        {
+            throw new ConnectorRefusedException(NotTakenSentence);
+        }
+    }
+
+    /// <summary>What a field holds, which is nothing while it shows its hint.</summary>
+    private static string Held(AccessibilityNodeInfo field) =>
+        field.ShowingHintText ? string.Empty : field.Text ?? string.Empty;
+
+    private static void SetText(AccessibilityNodeInfo field, string text)
+    {
+        using var arguments = new Bundle();
+        arguments.PutCharSequence(AccessibilityNodeInfo.ActionArgumentSetTextCharsequence, text);
+
+        if (!field.PerformAction(NodeAction.SetText, arguments))
+        {
+            throw new ConnectorRefusedException(NotTakenSentence);
+        }
+    }
+
+    private static string WithoutItsLast(string text) =>
+        text.Length == 0 ? text
+        : text.Length > 1 && char.IsLowSurrogate(text[^1]) && char.IsHighSurrogate(text[^2]) ? text[..^2]
+        : text[..^1];
+
+    /// <summary>
+    /// Where a point of the window's last picture lies on the display. <see cref="ScreenJobs"/> has checked it against
+    /// that picture's size already; here it is mapped onto where the window was when it was pictured.
+    /// </summary>
+    private (int X, int Y) Point(string window, ScreenTarget target)
+    {
+        Look? look;
+
+        lock (gate)
+        {
+            look = looks.GetValueOrDefault(window);
+        }
+
+        if (target is { X: { } x, Y: { } y })
+        {
+            return look is not null && PhonePicture.OnDisplay(look.Area, look.Picture, x, y) is { } point
+                ? point
+                : throw new ConnectorRefusedException(ScreenJobs.NoPictureYetSentence);
+        }
+
+        // An element to tap twice: the middle of it, as it is now.
+        var node = (target.Element is null ? null : Element(window, target.Element)) ?? throw new ConnectorRefusedException(GoneElementSentence);
+        using var bounds = new Android.Graphics.Rect();
+        node.GetBoundsInScreen(bounds);
+        return (bounds.CenterX(), bounds.CenterY());
+    }
+
+    /// <summary>
+    /// Sends one touch: a tap, a long press, two taps or a swipe. Nothing is sent when another window is over either
+    /// end of it now. A gesture Android cancels was interrupted by a real touch, which is the person's.
+    /// </summary>
+    private async Task Gesture(string window, int fromX, int fromY, int toX, int toY, int milliseconds, bool twice, CancellationToken cancellationToken)
+    {
+        List<PhoneWindowBox> boxes = [.. OnScreen().Select(shown => new PhoneWindowBox($"{WindowPrefix}{shown.Id}", BoundsOf(shown), shown.Layer))];
+
+        if ((PhonePicture.NotTheWindows(boxes, window, fromX, fromY) ?? PhonePicture.NotTheWindows(boxes, window, toX, toY)) is { } refusal)
+        {
+            throw new ConnectorRefusedException(refusal);
+        }
+
+        using var path = new Android.Graphics.Path();
+        path.MoveTo(fromX, fromY);
+        path.LineTo(toX, toY);
+        using var builder = new GestureDescription.Builder();
+        builder.AddStroke(new GestureDescription.StrokeDescription(path, 0, milliseconds));
+
+        if (twice)
+        {
+            builder.AddStroke(new GestureDescription.StrokeDescription(path, milliseconds + 120, milliseconds));
+        }
+
+        var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var callback = new GestureEnd(sent);
+        touches.GestureBegins();
+
+        try
+        {
+            if (!service.DispatchGesture(builder.Build()!, callback, null))
+            {
+                throw new ConnectorRefusedException(NotTakenSentence);
+            }
+
+            await using var stop = cancellationToken.Register(() => sent.TrySetCanceled(cancellationToken));
+
+            if (await sent.Task)
+            {
+                return;
+            }
+        }
+        finally
+        {
+            touches.GestureEnded();
+        }
+
+        if (pauseOnTouch())
+        {
+            personTouched();
+            throw new ConnectorRefusedException(ScreenJobs.TakenBackSentence);
+        }
+
+        throw new ConnectorRefusedException(InterruptedSentence);
+    }
+
+    #endregion
+
+    #region The Picture
+
+    /// <summary>
+    /// A picture of one area of the display as PNG, at the size given. Android leaves a window an app marked secure
+    /// black in it. The picture is held only until its bytes are returned.
+    /// </summary>
+    private async Task<byte[]> Picture(PhoneBounds area, ScreenSize size, CancellationToken cancellationToken)
+    {
+        var wait = lastPictureAt + pictureEvery - DateTimeOffset.UtcNow;
+
+        if (wait > TimeSpan.Zero)
+        {
+            await Task.Delay(wait, cancellationToken);
+        }
+
+        var taken = new TaskCompletionSource<AccessibilityService.ScreenshotResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var callback = new PictureTaken(taken);
+        service.TakeScreenshot(Android.Views.Display.DefaultDisplay, service.MainExecutor!, callback);
+        await using var stop = cancellationToken.Register(() => taken.TrySetCanceled(cancellationToken));
+        using var result = await taken.Task;
+        lastPictureAt = DateTimeOffset.UtcNow;
+
+        using var buffer = result.HardwareBuffer;
+        using var whole = Android.Graphics.Bitmap.WrapHardwareBuffer(buffer, result.ColorSpace) ?? throw new InvalidOperationException("Android gave no picture.");
+        buffer.Close();
+        using var plain = whole.Copy(Android.Graphics.Bitmap.Config.Argb8888!, false) ?? throw new InvalidOperationException("The picture could not be read.");
+        var inside = area.Within(new PhoneBounds(0, 0, plain.Width, plain.Height));
+        using var cut = Android.Graphics.Bitmap.CreateBitmap(plain, inside.Left, inside.Top, inside.Width, inside.Height);
+        using var scaled = Android.Graphics.Bitmap.CreateScaledBitmap(cut, size.Width, size.Height, true);
+        using var png = new MemoryStream();
+
+        if (!await scaled.CompressAsync(Android.Graphics.Bitmap.CompressFormat.Png!, 100, png))
+        {
+            throw new InvalidOperationException("The picture could not be written.");
+        }
+
+        return png.ToArray();
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    /// <summary>What the last look at a window left: the node of each element id, where the window was, and its picture's size.</summary>
+    private sealed record Look(IReadOnlyDictionary<string, AccessibilityNodeInfo> Elements, PhoneBounds Area, ScreenSize Picture);
+
+    private sealed class GestureEnd(TaskCompletionSource<bool> sent) : AccessibilityService.GestureResultCallback
+    {
+        #region Overrides
+
+        public override void OnCompleted(GestureDescription? gestureDescription) => sent.TrySetResult(true);
+
+        public override void OnCancelled(GestureDescription? gestureDescription) => sent.TrySetResult(false);
+
+        #endregion
+    }
+
+    private sealed class PictureTaken(TaskCompletionSource<AccessibilityService.ScreenshotResult> taken)
+        : Java.Lang.Object, AccessibilityService.ITakeScreenshotCallback
+    {
+        #region Interface Implementations
+
+        public void OnSuccess(AccessibilityService.ScreenshotResult screenshot) => taken.TrySetResult(screenshot);
+
+        // The code says why Android gave none; it holds nothing of the screen.
+        public void OnFailure(int errorCode) => taken.TrySetException(new InvalidOperationException($"Android gave no picture ({errorCode})."));
+
+        #endregion
+    }
+
+    #endregion
+}

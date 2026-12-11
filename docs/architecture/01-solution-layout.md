@@ -43,6 +43,7 @@ Drover.slnx
     Drover.ClaudeRunner           the Claude runner: its own service and image, runs the official Claude Code tool (ADR 0040)
     Drover.Connector              the connector on a person's own computer: job loop, folder guard, commands (doc 23). References Contracts only
     Drover.Connector.Cli          drover-connector, the command line program that hosts Drover.Connector
+    Drover.Companion              the Android companion: offers a phone's screen through Drover.Connector (doc 24). In no solution; built by its path
     Drover.AppHost                Aspire, local development only
   tools/
     Drover.Analyzers              Roslyn analyzers DRV0001 to DRV0008

@@ -124,6 +124,20 @@ public sealed class ScreenLimits
             ["gnome-tweaks"] = ScreenAppLimit.System,
             ["gnome-system-monitor"] = ScreenAppLimit.System,
         },
+
+        // What Android calls an app is its package name. The system's interface holds the notification shade, where
+        // the person stops a bot and answers what it asks, and the lock screen. Settings apps say so in their name.
+        ["android"] = new(StringComparer.Ordinal)
+        {
+            ["android"] = ScreenAppLimit.System,
+            ["com.android.systemui"] = ScreenAppLimit.System,
+            ["com.android.permissioncontroller"] = ScreenAppLimit.System,
+            ["com.google.android.permissioncontroller"] = ScreenAppLimit.System,
+            ["com.android.packageinstaller"] = ScreenAppLimit.System,
+            ["com.google.android.packageinstaller"] = ScreenAppLimit.System,
+            ["com.google.android.gms"] = ScreenAppLimit.System,
+            ["com.android.shell"] = ScreenAppLimit.Shell,
+        },
     };
 
     /// <summary>
@@ -271,15 +285,23 @@ public sealed class ScreenLimits
 
     private ScreenLimits(string platform)
     {
+        Platform = platform;
         apps = systemApps.GetValueOrDefault(platform) ?? [];
         combinations = [.. (systemCombinations.GetValueOrDefault(platform) ?? []).Select(keys => keys.ToHashSet(StringComparer.Ordinal))];
     }
 
     #endregion
 
+    #region Properties
+
+    /// <summary>The system these limits are for, as a connector reports it with its screen.</summary>
+    public string Platform { get; }
+
+    #endregion
+
     #region Public Methods
 
-    /// <summary>The limits of a system: <c>windows</c>, <c>macos</c> or <c>linux</c>, as a connector reports it.</summary>
+    /// <summary>The limits of a system: <c>windows</c>, <c>macos</c>, <c>linux</c> or <c>android</c>, as a connector reports it.</summary>
     public static ScreenLimits For(string platform) => new(platform);
 
     /// <summary>
@@ -303,6 +325,21 @@ public sealed class ScreenLimits
 
         return name.Any(char.IsLetterOrDigit) && name.Length <= ConnectorLimits.MaxScreenIdCharacters ? name : null;
     }
+
+    /// <summary>
+    /// Whether the person at the screen may turn a refusal off there (<see cref="ScreenChoices.RefuseApps"/>). Two are
+    /// never theirs to turn off: a window whose app the system does not name, since no yes could be kept for it, and
+    /// the app that hosts the screen, since a bot let into it could change the person's choices itself. On Android
+    /// the system's own apps and a shell are kept as well: the system's interface holds the notification where the
+    /// person stops a bot and answers what it asks, and its settings hold the switch that lets the companion act.
+    /// </summary>
+    public bool PersonMayLift(ScreenAppLimit limit) =>
+        limit switch
+        {
+            ScreenAppLimit.Unidentified or ScreenAppLimit.Itself => false,
+            ScreenAppLimit.System or ScreenAppLimit.Shell => !string.Equals(Platform, "android", StringComparison.Ordinal),
+            _ => true,
+        };
 
     /// <summary>
     /// Why no bot is let into an app, or <see cref="ScreenAppLimit.None"/>. Read from what the system calls the app
@@ -603,13 +640,16 @@ public sealed class ScreenLimits
 
 
 /// <summary>
-/// What a person chose on their own computer about how much a bot is held back there. Every one starts as the safe
-/// choice, and only the person changes one, in the desktop app on that computer. A password field is never typed
-/// into, a window whose app the system does not name is never used, and the desktop app's own window is never used,
-/// whatever is chosen here.
+/// What a person chose on their own computer or phone about how much a bot is held back there. Every one starts as
+/// the safe choice, and only the person changes one, in the desktop app on that computer or the companion on that
+/// phone. A password field is never typed into, a window whose app the system does not name is never used, and the
+/// window of the app that hosts the screen is never used, whatever is chosen here.
 /// </summary>
 /// <param name="AskForEachApp">The person is asked before a bot's first action in an app in a conversation.</param>
-/// <param name="RefuseApps">Apps that keep secrets or money, terminals and the system's own settings are refused.</param>
+/// <param name="RefuseApps">
+/// Apps that keep secrets or money, terminals and the system's own settings are refused. Off, the ones
+/// <see cref="ScreenLimits.PersonMayLift"/> allows on that system are treated as any other app.
+/// </param>
 /// <param name="RefuseKeys">The key combinations <see cref="ScreenLimits"/> lists are refused.</param>
 /// <param name="RefuseText">Text of the shapes <see cref="ScreenLimits"/> lists is refused.</param>
 public sealed record ScreenChoices(bool AskForEachApp = true, bool RefuseApps = true, bool RefuseKeys = true, bool RefuseText = true)

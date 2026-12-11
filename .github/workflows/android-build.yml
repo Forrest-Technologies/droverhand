@@ -114,8 +114,36 @@ jobs:
           path: artifacts/android/com.forresttechnologies.drover.client.apk
           if-no-files-found: error
           retention-days: 1
+      # The companion (docs/architecture/24-android-companion.md) is a second, separate app. It is built and checked
+      # here so a change cannot break it unseen. No workflow signs or publishes it yet: it needs a key of its own.
+      - name: Build the companion APK
+        env:
+          DISPLAY_VERSION: ${{ steps.version.outputs.display }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          dotnet publish src/Drover.Companion -f net11.0-android -c Release -warnaserror -p:AndroidPackageFormats=apk \
+            "-p:ApplicationDisplayVersion=$DISPLAY_VERSION" "-p:ApplicationVersion=$VERSION_CODE" \
+            -o artifacts/android-companion
+      - name: Check the packaged companion
+        env:
+          DISPLAY_VERSION: ${{ steps.version.outputs.display }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          apk=artifacts/android-companion/com.forresttechnologies.drover.companion.apk
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          badging=$("$aapt" dump badging "$apk")
+          grep -Fq "package: name='com.forresttechnologies.drover.companion' versionCode='$VERSION_CODE' versionName='$DISPLAY_VERSION'" <<< "$badging"
+          grep -q '^launchable-activity:' <<< "$badging"
+          manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
+          grep -q 'android.accessibilityservice.AccessibilityService' <<< "$manifest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-android-companion-apk
+          path: artifacts/android-companion/com.forresttechnologies.drover.companion.apk
+          if-no-files-found: error
+          retention-days: 1
       - name: Check formatting and dependency licenses
         run: |
-          dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared
+          dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared src/Drover.Companion
           dotnet tool restore
           dotnet tool run nuget-license -- -i Drover.Native.slnx -t -a licenses/allowed.json -mapping licenses/url-mappings.json -override licenses/allowed-exceptions.json -err

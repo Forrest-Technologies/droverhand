@@ -10,6 +10,13 @@
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
 
+  <!-- The Android companion's logic that needs no phone (docs/architecture/24-android-companion.md). Its project
+       builds only with the Android workload, so its plain files are compiled here as well, where their tests are. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\Drover.Companion\Phone\*.cs" Link="Companion\Phone\%(Filename)%(Extension)" />
+    <None Include="..\..\src\Drover.Companion\Resources\values\strings.xml" Link="Companion\strings.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\Drover.Connector\Drover.Connector.csproj" />
     <ProjectReference Include="..\..\src\Drover.Connector.Cli\Drover.Connector.Cli.csproj" />

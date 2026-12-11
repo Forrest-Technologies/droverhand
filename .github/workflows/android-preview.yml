@@ -16,6 +16,8 @@ on:
       - 'scripts/package-desktop-*.ps1'
       - 'licenses/appimage/**'
       - 'src/Drover.Native/**'
+      - 'src/Drover.Companion/**'
+      - 'src/Drover.Connector/**'
       - 'src/Drover.Presentation/**'
       - 'src/Shared/**'
       - 'src/Drover.Client/**'

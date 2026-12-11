@@ -21,6 +21,8 @@ Every one is on until the person turns it off. The choice is made and kept on th
 
 Three things stay refused whatever is chosen: DroverHand's own window, an app the system cannot name, and typing into a field the tree marks as secure. An app the person answered "Don't allow" for in a conversation stays refused in that conversation.
 
+The Android companion uses the same choices for its phone ([0044](0044-an-android-companion-offers-the-phones-screen.md)). There the system's settings and interface and a shell stay refused as well, whatever is chosen: turning the refused apps off lifts only the apps that keep secrets or money.
+
 "The device refuses, whatever the server sends" in 0042 still holds against the server. It no longer holds against the person at that computer.
 
 ## Alternatives considered
