@@ -12,4 +12,5 @@ public sealed record ConnectorSettings(
     string? Version,
     bool AllowRoutines = false,
     bool AllowShared = false,
-    string? AgentSessionsFile = null);
+    string? AgentSessionsFile = null,
+    int MaxAgents = AcpAgents.MaxProcesses);

@@ -341,6 +341,49 @@ public sealed class AcpAgentTests : IAsyncDisposable
         Error(await Prompt(Job(conversation: "c"))).Should().Be(AcpAgents.StoppingSentence);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    public async Task The_local_limit_controls_new_sessions_and_keeps_existing_ones_usable(int limit)
+    {
+        var options = CliArguments.Parse(["--max-agents", $"{limit}"]);
+        await using var pool = new AcpAgents(
+            [coder], Start, NullLogger.Instance, clock, maxProcesses: options.MaxAgents);
+        var token = TestContext.Current.CancellationToken;
+
+        for (var index = 0; index < limit; index++)
+        {
+            var job = Job(conversation: $"c{index}");
+            (await pool.Prompt(job, temp.Path, Collect, token)).IsError.Should().BeFalse();
+        }
+
+        var extra = await pool.Prompt(Job(conversation: "extra"), temp.Path, Collect, token);
+        Error(extra).Should().Contain($"limit of {limit} ");
+        (await pool.Prompt(Job(conversation: "c0"), temp.Path, Collect, token)).IsError.Should().BeFalse();
+        started.Should().HaveCount(limit);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("1.5")]
+    [InlineData("2147483648")]
+    [InlineData("--allow-shared")]
+    [InlineData(null)]
+    public void An_invalid_process_limit_is_refused(string? value)
+    {
+        var parse = () => CliArguments.Parse(value is null ? ["--max-agents"] : ["--max-agents", value]);
+        parse.Should().Throw<CliUsageException>().WithMessage("*--max-agents*");
+    }
+
+    [Fact]
+    public void The_limit_defaults_to_four_and_can_be_set_while_pairing()
+    {
+        CliArguments.Parse([]).MaxAgents.Should().Be(4);
+        var pairing = CliArguments.Parse(["https://drover.example", "ABCD-EFGH-JKLM", "--max-agents", "7"]);
+        pairing.MaxAgents.Should().Be(7);
+    }
+
     [Fact]
     public async Task A_fifth_agent_process_is_refused()
     {

@@ -13,12 +13,14 @@ public static class Program
         Pair this computer, run in the folder to share:
           drover-connector <server address> <code> [--folder <path>]... [--name <name>]
         Start again later:
-          drover-connector [--folder <path>]... [--agent <command>]... [--allow-routines] [--allow-shared]
+          drover-connector [--folder <path>]... [--agent <command>]... [--max-agents <n>]
+                           [--allow-routines] [--allow-shared]
 
           --folder <path>     Offer another folder to the bots you allow.
           --agent <command>   An ACP agent program bots may prompt here, such as --agent "my-agent --acp".
                               It answers its own confirmations with yes, once each.
                               Known agents already on your PATH are offered without it.
+          --max-agents <n>    Keep up to this many agent processes for this start. Defaults to 4.
           --name <name>       The name Drover shows for this computer (pairing only).
           --allow-routines    Let routines you set up use this computer while it runs.
           --allow-shared      Take work from conversations other people can write in.
@@ -112,7 +114,8 @@ public static class Program
             Version(),
             arguments.AllowRoutines,
             arguments.AllowShared,
-            Path.Combine(ConfigFolder(), "agent-sessions.json"));
+            Path.Combine(ConfigFolder(), "agent-sessions.json"),
+            arguments.MaxAgents);
         using var loop = new ConnectorLoop(api, settings, guard, tokens, new TerminalLogger(terminal, TimeProvider.System));
         await terminal.WriteLineAsync($"Connected to {origin.Host}. Offering: {string.Join(", ", guard.Folders.Select(item => item.Path))}.{(agents.Count == 0 ? string.Empty : $" Agents: {string.Join(", ", agents.Select(agent => agent.Name))}.")} Ctrl+C stops it.".AsMemory(), cancellationToken);
         await loop.Run(cancellationToken);
