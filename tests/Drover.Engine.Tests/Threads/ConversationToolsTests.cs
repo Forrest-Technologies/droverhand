@@ -6,6 +6,28 @@ public sealed class ConversationToolsTests(PostgresServer postgres)
     #region Public Methods
 
     [Fact]
+    public async Task Read_uses_the_recorded_call_name_when_a_connected_tool_changes_its_title()
+    {
+        var script = new ScriptedModel([new ToolCallOutput("c1", "weather__forecast")], [new TextOutput("Rain.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        world.Server.Offer("forecast", "Says the weather.", readOnly: true, "{}");
+        var connection = await world.Connect("Weather", TrustLevel.Trusted);
+        await world.Grant("forecast", GrantEffect.Allow);
+        var host = world.StartHost();
+        var thread = await world.NewThread();
+        var runId = await world.Post(thread, "What is the weather?");
+        var run = await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        world.Server.Tools[0] = world.Server.Tools[0] with { Title = "Unreviewed replacement" };
+        var relisted = await world.Relist(connection.Id);
+        relisted.Change.Should().Be(new CatalogChange(Added: 0, Changed: 1, Missing: 0, GrantsForReview: 1));
+
+        var result = await Tool(host, ConversationTools.Names[0]).Run(Call(world, host, "{}", thread), RunWorld.Token);
+
+        result.GetRawText().Should().NotContain("Unreviewed replacement").And.Contain("[called weather__forecast]");
+    }
+
+    [Fact]
     public async Task Read_defaults_to_ten_messages_and_six_thousand_characters_and_allows_larger_pages()
     {
         await using var world = await RunWorld.Create(postgres, new ScriptedModel());

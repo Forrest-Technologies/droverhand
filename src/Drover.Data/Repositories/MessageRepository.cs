@@ -49,8 +49,8 @@ public sealed class MessageRepository(DroverDbContext db)
         return new(page, hasEarlier);
     }
 
-    /// <summary>The human title of each stored call, for calls that are still readable in this tenant.</summary>
-    public async Task<IReadOnlyDictionary<Guid, string>> ListToolTitles(
+    /// <summary>Only local titles are stable. Connected tools use their recorded call names.</summary>
+    public async Task<IReadOnlyDictionary<Guid, string>> ListBuiltinToolTitles(
         IReadOnlyCollection<Guid> toolCallIds,
         CancellationToken cancellationToken)
     {
@@ -62,7 +62,7 @@ public sealed class MessageRepository(DroverDbContext db)
         return await db.ToolCalls.AsNoTracking()
             .Where(call => toolCallIds.Contains(call.Id))
             .Join(
-                db.Tools.AsNoTracking(),
+                db.Tools.AsNoTracking().Where(tool => tool.SourceKind == ToolSourceKind.Builtin),
                 call => call.ToolId,
                 tool => tool.Id,
                 (call, tool) => new { call.Id, Title = tool.Title ?? tool.Name })

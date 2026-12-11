@@ -34,8 +34,10 @@ public static class ConversationTools
         new(
             Names[0],
             "Read earlier messages",
-            "Returns earlier messages of this conversation, oldest first, from a position you choose. "
-                + "Use it when you need the exact words of something said before.",
+            """
+            Returns earlier messages of this conversation, oldest first, from a position you choose.
+            Use it when you need the exact words of something said before.
+            """,
             JsonElement.Parse(
                 """
                 {
@@ -59,8 +61,10 @@ public static class ConversationTools
         new(
             Names[1],
             "Search this conversation",
-            "Finds messages of this conversation that contain all the words you give, newest first, "
-                + "each with a short excerpt and its position. Read around a hit with conversation_read.",
+            """
+            Finds messages of this conversation that contain all the words you give, newest first,
+            each with a short excerpt and its position. Read around a hit with conversation_read.
+            """,
             JsonElement.Parse(
                 """
                 {
@@ -113,7 +117,7 @@ public static class ConversationTools
                 var toolCallIds = found.Messages.SelectMany(message => message.Parts.OfType<ToolCallPart>())
                     .Select(part => part.ToolCallId)
                     .ToList();
-                var titles = await messages.ListToolTitles(toolCallIds, cancellationToken);
+                var titles = await messages.ListBuiltinToolTitles(toolCallIds, cancellationToken);
                 return (found, titles);
             },
             cancellationToken);
