@@ -49,5 +49,11 @@ public sealed record MemoryRecallRequest(
     IReadOnlyList<Guid>? SourceThreadIds = null);
 
 
-/// <summary>What a memory service knows about the person for a bot: discrete facts and an optional summary.</summary>
-public sealed record MemoryRecall(IReadOnlyList<string> Facts, string? Summary);
+/// <summary>
+/// What a memory service knows about the person for a bot: discrete facts, an optional summary, and counts or flags
+/// for provider results that did not fit the requested allowance.
+/// </summary>
+public sealed record MemoryRecall(
+    IReadOnlyList<string> Facts,
+    string? Summary,
+    int OmittedFacts = 0);

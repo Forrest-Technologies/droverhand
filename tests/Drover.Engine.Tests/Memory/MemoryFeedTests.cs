@@ -58,6 +58,41 @@ public sealed class MemoryFeedTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_finished_private_run_sends_every_person_message_it_consumed()
+    {
+        var memory = new FakeMemoryProvider();
+        var tools = new TestTools().AddGated("lookup", ToolSensitivity.Read, """{"answer":42}""");
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "lookup")],
+            [new TextOutput("I will keep that rule.")]);
+        await using var world = await RunWorld.Create(
+            postgres,
+            script,
+            tools,
+            everyHost: services => UseMemoryProvider(services, memory));
+        await TurnMemoryOn(world);
+        await world.GrantTo(world.BotId, "lookup", GrantEffect.Allow);
+        var host = world.StartHost();
+        var thread = await world.NewThread();
+        var runId = await world.Post(thread, "Look up the project.", through: host);
+        await tools.Paused.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        var steered = await world.PostRaw(thread, "Never commit to client repositories.", through: host);
+        steered.Run!.Id.Should().Be(runId);
+        steered.Message!.Steers.Should().BeTrue();
+        tools.OpenGate();
+        var run = await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
+        await WaitFor(() => memory.Remembers.Count > 0);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var recorded = memory.Remembers.Should().ContainSingle().Subject;
+        recorded.Turns.Select(turn => (turn.Speaker, turn.Text)).Should().Equal(
+            (MemorySpeaker.Person, "Look up the project."),
+            (MemorySpeaker.Person, "Never commit to client repositories."),
+            (MemorySpeaker.Bot, "I will keep that rule."));
+    }
+
+    [Fact]
     public async Task Handoff_note_text_reaches_the_memory_provider()
     {
         var memory = new FakeMemoryProvider();

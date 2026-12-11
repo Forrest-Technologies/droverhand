@@ -33,14 +33,109 @@ public sealed class HonchoMemoryProviderTests : MemoryProviderConformance
         var recall = await provider.Recall(scope with { ThreadId = Guid.CreateVersion7() },
             new MemoryRecallRequest("When is the meeting?", 4000, [scope.ThreadId]), Token);
 
-        recall?.Summary.Should().Contain("Friday");
+        recall?.Facts.Should().ContainSingle().Which.Should().Contain("Friday");
         var query = fixture.Requests.Should().ContainSingle().Subject;
         query.Path.Should().EndWith($"/peers/{scope.BotId:N}/representation");
         query.Body.GetProperty("target").GetString().Should().Be(scope.PersonId.ToString("N"));
         query.Body.GetProperty("search_query").GetString().Should().Be("When is the meeting?");
+        query.Body.GetProperty("search_top_k").GetInt32().Should().Be(8);
+        query.Body.GetProperty("include_most_frequent").GetBoolean().Should().BeTrue();
+        query.Body.GetProperty("max_conclusions").GetInt32().Should().Be(25);
         query.Body.GetProperty("filters").GetProperty("session_id")[0].GetString()
             .Should().Be(scope.ThreadId.ToString("N"));
         query.Path.Should().NotContain("meeting");
+    }
+
+    [Fact]
+    public async Task Recall_keeps_newest_observations_and_leaves_oversize_reporting_to_the_runtime()
+    {
+        var representation = """
+            ## Explicit Observations
+
+            [2026-12-09 14:12:00] An older fact.
+            [2026-12-09 16:45:00] The newest standing rule must remain visible even when this observation exceeds the run allowance by itself.
+
+            ## Deductive Observations
+
+            [2026-12-09 15:30:00] A derived fact.
+               Premises:
+               - One premise.
+            """;
+        using var fixture = new HonchoFixture
+        {
+            Response = JsonSerializer.Serialize(new { representation }),
+        };
+        using var provider = Provider(fixture);
+        var scope = NewScope();
+
+        var recall = await provider.Recall(
+            scope,
+            new MemoryRecallRequest("standing rule", 240, [scope.ThreadId]),
+            Token);
+
+        recall.Should().NotBeNull();
+        recall!.Summary.Should().BeNull();
+        recall.Facts.Should().HaveCount(3);
+        recall.Facts[0].Should().StartWith("[2026-12-09 16:45:00]");
+        recall.Facts[1].Should().StartWith("[2026-12-09 15:30:00]");
+        recall.Facts[2].Should().StartWith("[2026-12-09 14:12:00]");
+        recall.OmittedFacts.Should().Be(0);
+
+        var memory = new RecalledServiceMemory(recall.Facts, recall.Summary, 240, recall.OmittedFacts);
+        var fitted = ServiceRecall.Fit(memory);
+        fitted.Shown.Should().ContainSingle().Which.Should().StartWith("[2026-12-09 16:45:00]");
+        fitted.LeftOut.Should().Be(2);
+        ServiceRecall.ToMessage(memory)!.Text.Should().Contain("2 recalled facts did not fit");
+    }
+
+    [Fact]
+    public async Task Quote_heavy_recall_keeps_the_rendered_memory_inside_the_allowance()
+    {
+        const int Allowance = 400;
+        var escaped = new string('"', 120);
+        var representation = string.Join('\n', Enumerable.Range(0, 25)
+            .Select(index => $"[2026-12-09 14:{index:D2}:00] Fact {index}: {escaped}"));
+        using var fixture = new HonchoFixture
+        {
+            Response = JsonSerializer.Serialize(new { representation }),
+        };
+        using var provider = Provider(fixture);
+        var scope = NewScope();
+
+        var recall = await provider.Recall(
+            scope,
+            new MemoryRecallRequest("quotes", Allowance, [scope.ThreadId]),
+            Token);
+
+        recall.Should().NotBeNull();
+        recall!.OmittedFacts.Should().BeGreaterThan(0);
+        var message = ServiceRecall.ToMessage(
+            new RecalledServiceMemory(recall.Facts, recall.Summary, Allowance, recall.OmittedFacts))!;
+        var dynamicStart = message.Text.IndexOf("\n\n", StringComparison.Ordinal) + 2;
+        var renderedMemory = message.Text[dynamicStart..];
+        renderedMemory.Length.Should().BeLessThanOrEqualTo(Allowance);
+        renderedMemory.Should().Contain("recalled facts did not fit");
+    }
+
+    [Fact]
+    public async Task A_one_conclusion_recall_reserves_the_slot_for_recency()
+    {
+        using var fixture = new HonchoFixture();
+        using var provider = Provider(fixture);
+        var scope = NewScope();
+        await provider.Remember(
+            scope,
+            [new MemoryTurn(MemorySpeaker.Person, "Newest fact.", DateTimeOffset.UnixEpoch)],
+            Token);
+        fixture.Requests.Clear();
+
+        await provider.Recall(scope, new MemoryRecallRequest("semantic query", 119, [scope.ThreadId]), Token);
+
+        var query = fixture.Requests.Should().ContainSingle().Subject.Body;
+        query.GetProperty("search_query").ValueKind.Should().Be(JsonValueKind.Null);
+        query.GetProperty("search_top_k").ValueKind.Should().Be(JsonValueKind.Null);
+        query.GetProperty("include_most_frequent").GetBoolean().Should().BeFalse();
+        query.GetProperty("max_conclusions").GetInt32().Should().Be(1);
     }
 
     [Fact]

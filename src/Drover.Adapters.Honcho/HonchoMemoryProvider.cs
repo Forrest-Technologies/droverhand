@@ -90,14 +90,18 @@ public sealed class HonchoMemoryProvider(
             ? null
             : Truncate(request.LatestMessage, MessageCharacters);
         var limit = Math.Clamp(request.MaxCharacters / 120, 1, 25);
+        var searchQuery = limit > 1 ? search : null;
+        var semanticLimit = searchQuery is null ? (int?)null : Math.Max(1, limit / 3);
+        var includeMostFrequent = limit >= (searchQuery is null ? 2 : 3);
         // Source IDs from Drover exclude deleted threads even if Honcho has not processed their deletion yet.
         using var response = await Send(client, HttpMethod.Post, $"{workspace}/peers/{bot}/representation",
             new
             {
                 target = scope.PersonId.ToString("N"),
                 filters = new { session_id = sessions.Take(RecallSourceLimit).Select(id => id.ToString("N")) },
-                search_query = search,
-                search_top_k = search is null ? (int?)null : limit,
+                search_query = searchQuery,
+                search_top_k = semanticLimit,
+                include_most_frequent = includeMostFrequent,
                 max_conclusions = limit,
             }, cancellationToken, missingIsEmpty: true);
 
@@ -108,9 +112,13 @@ public sealed class HonchoMemoryProvider(
 
         var representation = ReadString(response.RootElement, "representation");
 
-        return string.IsNullOrWhiteSpace(representation)
-            ? null
-            : new MemoryRecall([], Truncate(representation, request.MaxCharacters));
+        if (string.IsNullOrWhiteSpace(representation))
+        {
+            return null;
+        }
+
+        var bounded = BoundRepresentationFacts(RepresentationFacts(representation), request.MaxCharacters);
+        return new MemoryRecall(bounded.Facts, null, bounded.OmittedFacts);
     }
 
     public async Task ForgetConversation(MemoryScope scope, CancellationToken cancellationToken)
@@ -300,6 +308,75 @@ public sealed class HonchoMemoryProvider(
             ? text.GetString()!
             : throw MemoryProviderException.FromMalformedResponse();
 
+    private static IReadOnlyList<string> RepresentationFacts(string representation)
+    {
+        List<RepresentationFact> facts = [];
+        List<string> lines = [];
+
+        foreach (var rawLine in representation.Split('\n'))
+        {
+            var line = rawLine.TrimEnd('\r');
+
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                AddRepresentationFact(facts, lines);
+                continue;
+            }
+
+            if (line.StartsWith("## ", StringComparison.Ordinal))
+            {
+                AddRepresentationFact(facts, lines);
+                continue;
+            }
+
+            if (line.StartsWith("   ", StringComparison.Ordinal) && lines.Count > 0)
+            {
+                lines.Add(line.Trim());
+                continue;
+            }
+
+            AddRepresentationFact(facts, lines);
+            lines.Add(line.Trim());
+        }
+
+        AddRepresentationFact(facts, lines);
+        return [.. facts
+            .OrderByDescending(fact => fact.Timestamp, StringComparer.Ordinal)
+            .DistinctBy(fact => fact.Text)
+            .Select(fact => fact.Text)];
+    }
+
+    private static void AddRepresentationFact(List<RepresentationFact> facts, List<string> lines)
+    {
+        if (lines.Count == 0)
+        {
+            return;
+        }
+
+        var text = string.Join('\n', lines);
+        var timestampEnd = text.Length > 0 && text[0] == '[' ? text.IndexOf(']') : -1;
+        var timestamp = timestampEnd > 1 ? text[1..timestampEnd] : null;
+        facts.Add(new RepresentationFact(text, timestamp));
+        lines.Clear();
+    }
+
+    private static BoundedFacts BoundRepresentationFacts(IReadOnlyList<string> facts, int maxCharacters)
+    {
+        List<string> shown = [];
+        var used = 0;
+
+        foreach (var fact in facts)
+        {
+            if (used + fact.Length <= maxCharacters)
+            {
+                shown.Add(fact);
+                used += fact.Length;
+            }
+        }
+
+        return new BoundedFacts(shown, facts.Count - shown.Count);
+    }
+
     private static IEnumerable<object> Messages(MemoryScope scope, IReadOnlyList<MemoryTurn> turns)
     {
         foreach (var turn in turns)
@@ -323,6 +400,14 @@ public sealed class HonchoMemoryProvider(
         var length = Math.Min(text.Length, limit);
         return length > 0 && length < text.Length && char.IsHighSurrogate(text[length - 1]) ? length - 1 : length;
     }
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed record BoundedFacts(IReadOnlyList<string> Facts, int OmittedFacts);
+
+    private sealed record RepresentationFact(string Text, string? Timestamp);
 
     #endregion
 }
