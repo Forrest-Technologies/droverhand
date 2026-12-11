@@ -20,8 +20,12 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
 
 jobs:
-  android:
-    name: Android
+  android-variants:
+    name: Android (${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [shipping, screens, unreachable, field]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -59,6 +63,7 @@ jobs:
       - name: Install Android workload
         run: dotnet workload install android --version 11.0.100
       - name: Build Android, warnings are errors
+        if: matrix.variant == 'shipping'
         run: |
           dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -c Release -warnaserror
           dll=src/Drover.Native/bin/Release/net11.0-android/Drover.Native.dll
@@ -68,26 +73,33 @@ jobs:
             exit 1
           fi
       - name: Build the screen checks and an Android build made for them
+        if: matrix.variant == 'screens'
         run: |
           dotnet build tests/Drover.Native.UITests -c Release -warnaserror
           dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -c Release \
             -p:DroverUiChecks=true -p:ApplicationDisplayVersion=checks -warnaserror -o "$RUNNER_TEMP/ui-checks-android"
       - name: Build the Android unreachable-open check
+        if: matrix.variant == 'unreachable'
         run: |
           dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android -c Release \
             -p:DroverUnreachableCheck=true -warnaserror -o "$RUNNER_TEMP/unreachable-android"
       - name: Build Android field check
+        if: matrix.variant == 'field'
         run: >
           dotnet build src/Drover.Native -f net11.0-android -p:DroverNativeTargetFrameworks=net11.0-android
           -p:DroverFieldCheck=true -c Release -warnaserror -o "$RUNNER_TEMP/field-check-android"
 
       # No emulator is needed: prove a failing display reset is raised only when no check already failed.
       - name: Check the Android cleanup error handling
+        if: matrix.variant == 'shipping'
         run: python3 scripts/check-native-android-text-editing.py --self-test-cleanup
       # No emulator is needed: prove the safe-area check measures only a settled frame.
       - name: Check settled safe-area capture
+        if: matrix.variant == 'shipping'
         run: python3 scripts/test-check-native-android-text-editing.py
-      - name: Check Android address editing, safe-area layout, and the shared screen checks
+      - name: Run the variant on a fresh Android emulator
+        env:
+          VARIANT: ${{ matrix.variant }}
         timeout-minutes: 20
         run: |
           sudo chmod a+rw /dev/kvm
@@ -110,37 +122,48 @@ jobs:
           fi
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
-          adb install src/Drover.Native/bin/Release/net11.0-android/*-Signed.apk
-          bash scripts/check-native-android-text-editing.sh --editing
-          python3 scripts/check-native-android-back.py
-          # The checks package is a different id. Name the emulator so install and run target the same device and the
-          # harness will not clear any other device.
-          serial="$(adb devices | awk '/^emulator-/{ print $1; exit }')"
-          if [[ -z "${serial}" ]]; then
-            echo "The screen checks need the emulator this job started."
-            exit 1
-          fi
-          adb -s "${serial}" install -r "$RUNNER_TEMP"/ui-checks-android/*-Signed.apk
-          adb -s "${serial}" shell wm size 360x800
-          adb -s "${serial}" shell wm density 160
-          adb -s "${serial}" shell settings put secure show_ime_with_hard_keyboard 1
-          export DROVER_ANDROID_SCREENSHOTS="${GITHUB_WORKSPACE}/artifacts/android-layout"
-          DROVER_ANDROID_SERIAL="${serial}" dotnet run --project tests/Drover.Native.UITests -c Release --no-build -- android
-          test -s "$DROVER_ANDROID_SCREENSHOTS/model-connection-keyboard-dark.png"
-          test -s "$DROVER_ANDROID_SCREENSHOTS/model-connection-keyboard-light.png"
-          adb -s "${serial}" shell wm size reset
-          adb -s "${serial}" shell wm density reset
-          adb -s "${serial}" shell settings delete secure show_ime_with_hard_keyboard
-          adb install -r "$RUNNER_TEMP"/unreachable-android/*-Signed.apk
-          DROVER_UNREACHABLE_OPEN_ONLY=1 python3 scripts/check-native-android-text-editing.py
-          adb install -r "$RUNNER_TEMP"/field-check-android/*-Signed.apk
-          python3 scripts/check-native-android-text-editing.py --field-input
+          case "$VARIANT" in
+            shipping)
+              adb install src/Drover.Native/bin/Release/net11.0-android/*-Signed.apk
+              bash scripts/check-native-android-text-editing.sh --editing
+              python3 scripts/check-native-android-back.py
+              ;;
+            screens)
+              # The checks package is a different id. Name the emulator so install and run target the same device and the
+              # harness will not clear any other device.
+              serial="$(adb devices | awk '/^emulator-/{ print $1; exit }')"
+              if [[ -z "${serial}" ]]; then
+                echo "The screen checks need the emulator this job started."
+                exit 1
+              fi
+              adb -s "${serial}" install -r "$RUNNER_TEMP"/ui-checks-android/*-Signed.apk
+              adb -s "${serial}" shell wm size 360x800
+              adb -s "${serial}" shell wm density 160
+              adb -s "${serial}" shell settings put secure show_ime_with_hard_keyboard 1
+              export DROVER_ANDROID_SCREENSHOTS="${GITHUB_WORKSPACE}/artifacts/android-layout"
+              DROVER_ANDROID_SERIAL="${serial}" dotnet run --project tests/Drover.Native.UITests -c Release --no-build -- android
+              test -s "$DROVER_ANDROID_SCREENSHOTS/model-connection-keyboard-dark.png"
+              test -s "$DROVER_ANDROID_SCREENSHOTS/model-connection-keyboard-light.png"
+              adb -s "${serial}" shell wm size reset
+              adb -s "${serial}" shell wm density reset
+              adb -s "${serial}" shell settings delete secure show_ime_with_hard_keyboard
+              ;;
+            unreachable)
+              adb install -r "$RUNNER_TEMP"/unreachable-android/*-Signed.apk
+              DROVER_UNREACHABLE_OPEN_ONLY=1 python3 scripts/check-native-android-text-editing.py
+              ;;
+            field)
+              adb install -r "$RUNNER_TEMP"/field-check-android/*-Signed.apk
+              python3 scripts/check-native-android-text-editing.py --field-input
+              ;;
+            *) exit 1 ;;
+          esac
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: android-layout
-        if: always()
+        if: always() && (matrix.variant == 'shipping' || matrix.variant == 'screens')
         with:
-          name: native-android-layout
+          name: ${{ matrix.variant == 'shipping' && 'native-android-layout' || 'native-android-screens' }}
           path: artifacts/android-layout/
 
       - name: Link Android screenshots
@@ -150,13 +173,31 @@ jobs:
         run: printf '### Screenshots\n\n- [Android layout and diagnostics](%s)\n' "$SCREENSHOTS_URL" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.variant == 'shipping'
         with:
           name: native-android-development
           path: src/Drover.Native/bin/Release/net11.0-android/*-Signed.apk
           if-no-files-found: error
 
-  ios:
-    name: iOS
+  android:
+    name: Android
+    needs: android-variants
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every Android variant
+        env:
+          RESULT: ${{ needs.android-variants.result }}
+        run: test "$RESULT" = success
+
+  ios-variants:
+    name: iOS (${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [shipping, screens]
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     env:
@@ -176,6 +217,7 @@ jobs:
       - name: Install the iOS workload
         run: dotnet workload install ios --version 11.0.100
       - name: Build iOS, warnings are errors
+        if: matrix.variant == 'shipping'
         run: |
           dotnet build src/Drover.Native -f net11.0-ios \
             -p:DroverNativeTargetFrameworks=net11.0-ios \
@@ -191,6 +233,7 @@ jobs:
             exit 1
           fi
       - name: Build the screen checks and an iOS build made for them
+        if: matrix.variant == 'screens'
         run: |
           dotnet build tests/Drover.Native.UITests -c Release -warnaserror
           dotnet build src/Drover.Native -f net11.0-ios \
@@ -203,6 +246,7 @@ jobs:
             -warnaserror \
             -o "$RUNNER_TEMP/ui-checks-ios"
       - name: Start PostgreSQL for the screen checks
+        if: matrix.variant == 'screens'
         env:
           LC_ALL: en_US.UTF-8
         run: |
@@ -224,6 +268,7 @@ jobs:
             -w start
           echo "DROVER_TEST_POSTGRES=Host=127.0.0.1;Port=5432;Username=postgres;Password=$password" >> "$GITHUB_ENV"
       - name: Open the app and pass the shared screen checks after a restart
+        if: matrix.variant == 'screens'
         run: |
           device="$(xcrun simctl list devices available --json \
             | jq -r '[.devices["com.apple.CoreSimulator.SimRuntime.iOS-27-2"][]?
@@ -239,19 +284,8 @@ jobs:
             uptime
             top -l 2 -n 8 -o cpu -stats pid,command,cpu,mem | tail -n 9
           }
-          # A simulator's first boot leaves the machine busy for minutes after simctl reports it booted, and
-          # checks started then time out at a different step each run (#1606). Booting before the builds
-          # doubled the build time instead. So wait here, for ten minutes at most, until the load over the
-          # last minute is under one per core, then start whatever the load is.
-          cores="$(sysctl -n hw.ncpu)"
-          for ((waited = 0; waited < 600; waited += 15)); do
-            load="$(sysctl -n vm.loadavg | awk '{print $2}')"
-            if awk -v load="$load" -v cores="$cores" 'BEGIN { exit !(load < cores) }'; then
-              break
-            fi
-            sleep 15
-          done
-          echo "Waited $waited s for the machine to settle: load $load on $cores cores"
+          # Booting during compilation starves the build (#1606). Measure readiness after bootstatus.
+          bash scripts/wait-ios-simulator.sh
           busy "before"
           trap 'busy "after a failure in"' ERR
           app="$(find "$RUNNER_TEMP/ui-checks-ios" -type d -name 'Drover.Native.app' -print -quit)"
@@ -271,6 +305,19 @@ jobs:
             sleep 1
           done
           dotnet run --project tests/Drover.Native.UITests -c Release --no-build -- ios "$app" "$device"
+
+  ios:
+    name: iOS
+    needs: ios-variants
+    if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every iOS variant
+        env:
+          RESULT: ${{ needs.ios-variants.result }}
+        run: test "$RESULT" = success
 
   desktop:
     name: Desktop (${{ matrix.os }})
