@@ -203,9 +203,9 @@ public static class LocalScreenTools
             screens,
             OpenName,
             "Open an app or a link on my computer",
-            $"Opens an app on the person's own phone or tablet by the name it shows for it, such as \"Maps\", or a web link in the app that opens it there, without going through the home screen. Give app or link, not both. The app that would open is checked as any app a bot acts in is, and nothing opens when it is refused. List the windows afterwards to use it. Only an Android phone or tablet opens apps this way; another computer answers that it cannot. {Untrusted}",
+            $"Opens an app on the person's own computer by the name it shows for it, such as \"Maps\" or \"Firefox\", or a web link in the app that opens it there, without going through the icons or the home screen. Give app or link, not both. The program that would open is found first and checked as any app a bot acts in is, and nothing opens when it is refused. A Store app, or an app the computer cannot name the program of, is not found: use its window instead. List the windows afterwards to use it. {Untrusted}",
             $$"""
-            "app": { "type": "string", "maxLength": {{ConnectorLimits.MaxAppNameCharacters}}, "description": "The app's name as the phone shows it under its icon." },
+            "app": { "type": "string", "maxLength": {{ConnectorLimits.MaxAppNameCharacters}}, "description": "The app's name as the computer shows it, under its icon or in its menu." },
             "link": { "type": "string", "maxLength": {{ConnectorLimits.MaxLinkCharacters}}, "description": "A web link, starting with https:// or http://." }
             """,
             [],
