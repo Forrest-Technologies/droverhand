@@ -155,6 +155,8 @@ public static class PushEndpoints
                 ConversationTitle = null,
                 ReplyMessageId = null,
                 ReplyCreatedAt = null,
+                ApprovalId = null,
+                ApprovalTool = null,
             });
     }
 

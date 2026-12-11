@@ -15,7 +15,7 @@ internal sealed class AndroidPushMessages(
 
     public async Task Reply(Intent intent, CancellationToken cancellationToken)
     {
-        if (intent.Action is not (AndroidNotifications.ReplyAction or AndroidNotifications.ReactionAction)
+        if (intent.Action is not (AndroidNotifications.ReplyAction or AndroidNotifications.QuickAction)
             || !OperatingSystem.IsAndroidVersionAtLeast(31)
             || AndroidApplication.Context.GetSystemService(Context.KeyguardService) is not KeyguardManager keyguard
             || keyguard.IsDeviceLocked
@@ -25,18 +25,18 @@ internal sealed class AndroidPushMessages(
             return;
         }
 
-        var reacting = intent.Action == AndroidNotifications.ReactionAction;
-        var draft = reacting ? null : RemoteInput.GetResultsFromIntent(intent)?
+        var quick = intent.Action == AndroidNotifications.QuickAction;
+        var draft = quick ? null : RemoteInput.GetResultsFromIntent(intent)?
             .GetCharSequence(AndroidNotifications.ReplyText)?.ToString();
-        var key = intent.GetStringExtra("reaction");
-        var parsed = Guid.TryParse(intent.GetStringExtra("message"), out var message);
-        if (reacting ? !parsed || key is not ("good" or "love") : string.IsNullOrWhiteSpace(draft))
+        var key = intent.GetStringExtra("choice") ?? string.Empty;
+        var parsed = Guid.TryParse(intent.GetStringExtra("subject"), out var id);
+        if (quick ? !parsed || key is not ("good" or "love" or "deny") : string.IsNullOrWhiteSpace(draft))
         {
             return;
         }
 
         MessageResponse? sent = null;
-        string? confirmed = null;
+        var confirmed = false;
         try
         {
             if ((await api.GetSession(cancellationToken))?.UserId != target.User)
@@ -51,15 +51,23 @@ internal sealed class AndroidPushMessages(
                 return;
             }
 
-            if (reacting)
+            if (quick)
             {
-                if (!AndroidNotifications.IsLatest(target, message))
+                if (!AndroidNotifications.IsLatest(target, id, key))
                 {
                     return;
                 }
 
-                await api.React(space, target.Thread, message, key!, cancellationToken);
-                confirmed = key;
+                if (key == "deny")
+                {
+                    await api.DecideToolCall(space, id, approved: false, cancellationToken: cancellationToken);
+                }
+                else
+                {
+                    await api.React(space, target.Thread, id, key, cancellationToken);
+                }
+
+                confirmed = true;
             }
             else
             {
@@ -76,9 +84,9 @@ internal sealed class AndroidPushMessages(
         await registration.WhileRegistered(target.User, target.Registration,
             () =>
             {
-                if (reacting)
+                if (quick)
                 {
-                    AndroidNotifications.ReactionResult(target, message, confirmed);
+                    AndroidNotifications.ActionResult(target, id, key, confirmed);
                 }
                 else
                 {

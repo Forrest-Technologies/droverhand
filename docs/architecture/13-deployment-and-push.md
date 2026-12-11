@@ -250,6 +250,9 @@ A tap opens the conversation in its own space. On Android 12 or later, quick rep
 the current user, registration, and session. The server renders a bounded Markdown excerpt as plain text before
 cutting it on a grapheme boundary. Good and Love react to the last visible bot reply by message id, with
 the same identity and unlock checks as a reply. Older actions are ignored when the target changes.
+A registered device can also receive the title and id of a single pending tool call. Android offers Deny
+only for that exact call, with the same authentication checks. Multiple calls, secret entry and screen
+handovers require opening the app. No tool arguments are included.
 A confirmed send joins the stack. If the send cannot be confirmed,
 the stack keeps the draft with a message to check the conversation. An open conversation refreshes when its
 messages change, including after the app reconnects.

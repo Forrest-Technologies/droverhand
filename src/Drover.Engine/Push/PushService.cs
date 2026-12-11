@@ -202,10 +202,10 @@ public sealed class PushService(
     /// of the person holds a thread of that id they can see, or the kind is not one Drover sends.
     /// </summary>
     public Task<PushWakeText?> Describe(Guid userId, string kind, Guid threadId, CancellationToken cancellationToken) =>
-        Describe(userId, kind, threadId, includeReply: true, cancellationToken);
+        Describe(userId, kind, threadId, includeDetails: true, cancellationToken);
 
     public async Task<PushWakeText?> Describe(
-        Guid userId, string kind, Guid threadId, bool includeReply, CancellationToken cancellationToken)
+        Guid userId, string kind, Guid threadId, bool includeDetails, CancellationToken cancellationToken)
     {
         if (!PushWords.Knows(kind))
         {
@@ -215,11 +215,11 @@ public sealed class PushService(
         foreach (var space in await ListSpaces(userId, cancellationToken))
         {
             var found = await scopes.For(space.SpaceId, userId).Transact(
-                services => FindWake(services, userId, threadId, includeReply && kind == PushKinds.RunFinished,
+                services => FindWake(services, userId, threadId, includeDetails ? kind : null,
                     cancellationToken),
                 cancellationToken);
 
-            if (found is var (thread, bot, reply, notifies))
+            if (found is var (thread, bot, reply, notifies, approval))
             {
                 return new PushWakeText(
                     PushWords.Sentence(kind, bot.Name)!,
@@ -233,7 +233,9 @@ public sealed class PushService(
                     reply?.Id,
                     reply?.CreatedAt,
                     notifies,
-                    kind == PushKinds.ApprovalWaiting);
+                    kind == PushKinds.ApprovalWaiting,
+                    approval?.ToolCallId,
+                    approval?.Title ?? approval?.ToolName);
             }
         }
 
@@ -253,12 +255,9 @@ public sealed class PushService(
         return memberships;
     }
 
-    private static async Task<(ChatThread Thread, Bot Bot, Message? Reply, bool Notifies)?> FindWake(
-        IServiceProvider services,
-        Guid userId,
-        Guid threadId,
-        bool includeReply,
-        CancellationToken cancellationToken)
+    private static async Task<(ChatThread Thread, Bot Bot, Message? Reply, bool Notifies, WaitingCall? Approval)?>
+        FindWake(IServiceProvider services, Guid userId, Guid threadId, string? detailKind,
+            CancellationToken cancellationToken)
     {
         var thread = await services.GetRequiredService<ThreadRepository>().FindThread(threadId, cancellationToken);
         var bot = thread is null
@@ -270,10 +269,22 @@ public sealed class PushService(
         }
 
         var muted = await services.GetRequiredService<PushRepository>().IsMuted(bot.Id, userId, cancellationToken);
-        var reply = includeReply && !muted
+        var reply = detailKind == PushKinds.RunFinished && !muted
             ? await services.GetRequiredService<MessageRepository>().FindLatestReply(thread.Id, cancellationToken)
             : null;
-        return (thread, bot, reply, !muted);
+        var approval = detailKind == PushKinds.ApprovalWaiting && !muted
+            ? await SingleApproval(services, threadId, cancellationToken)
+            : null;
+        return (thread, bot, reply, !muted, approval);
+    }
+
+    private static async Task<WaitingCall?> SingleApproval(
+        IServiceProvider services, Guid threadId, CancellationToken cancellationToken)
+    {
+        var calls = await services.GetRequiredService<ToolCallRepository>()
+            .ListWaitingCalls(threadId, cancellationToken);
+        return calls is [var call] && !ComputerTools.IsAskSecret(call.ToolName)
+            && !ComputerTools.IsHandover(call.ToolName) ? call : null;
     }
 
     private static string? ReplyText(Message? reply)

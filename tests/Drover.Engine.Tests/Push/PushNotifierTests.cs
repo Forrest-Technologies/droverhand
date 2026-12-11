@@ -60,6 +60,16 @@ public sealed class PushNotifierTests(PostgresServer postgres)
         await world.WaitForStatus(await world.Post(threadId, "Make a Scout bot."), RunStatus.Waiting);
 
         (await PushesTo(push, OwnersDevice, 1)).Should().Equal(new PushWakeUp(PushKinds.ApprovalWaiting, threadId));
+
+        var registered = await world.WithService<PushService, PushWakeText?>(service =>
+            service.Describe(world.UserId, PushKinds.ApprovalWaiting, threadId, RunWorld.Token));
+        var generic = await world.WithService<PushService, PushWakeText?>(service =>
+            service.Describe(world.UserId, PushKinds.ApprovalWaiting, threadId, false, RunWorld.Token));
+
+        registered!.ApprovalId.Should().NotBeNull();
+        registered.ApprovalTool.Should().NotBeNullOrWhiteSpace();
+        generic!.ApprovalId.Should().BeNull();
+        generic.ApprovalTool.Should().BeNull();
     }
 
     [Fact]
@@ -236,7 +246,7 @@ public sealed class PushNotifierTests(PostgresServer postgres)
             threadId,
             false,
             world.SpaceId,
-            BotName: botName));
+            BotName: botName, Notifies: true, NeedsApproval: true));
         members.Should().BeNull("the thread is the owner's private conversation");
         unknown.Should().BeNull();
     }

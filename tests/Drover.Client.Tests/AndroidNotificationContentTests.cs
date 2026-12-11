@@ -52,5 +52,18 @@ public sealed class AndroidNotificationContentTests
         (content with { Review = true, CanReply = false }).PublicVersion(false)!.Body.Should().Be("Approval requested");
     }
 
+    [Fact]
+    public void Denial_requires_the_exact_pending_call_and_never_accepts_a_reply_action()
+    {
+        var id = Guid.NewGuid();
+        var request = new AndroidNotificationContent("Bot", "Conversation", [], Review: true, ApprovalId: id);
+
+        request.Accepts(id, "deny").Should().BeTrue();
+        request.Accepts(Guid.NewGuid(), "deny").Should().BeFalse();
+        request.Accepts(id, "good").Should().BeFalse();
+        request.Accepts(id, "approve").Should().BeFalse();
+        (request with { Review = false }).Accepts(id, "deny").Should().BeFalse();
+    }
+
     #endregion
 }

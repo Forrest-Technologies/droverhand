@@ -13,7 +13,8 @@ internal sealed record AndroidNotificationContent(
     string? Status = null,
     string? Draft = null,
     bool CanReply = false,
-    bool Review = false)
+    bool Review = false,
+    Guid? ApprovalId = null)
 {
     #region Private Fields
 
@@ -29,6 +30,13 @@ internal sealed record AndroidNotificationContent(
     #endregion
 
     #region Public Methods
+
+    public bool Accepts(Guid id, string action) => id != Guid.Empty && (action switch
+    {
+        "deny" => Review && !CanReply && Draft is null && ApprovalId == id,
+        "good" or "love" => ReactionTarget == id,
+        _ => false,
+    });
 
     public AndroidNoticePreview? PublicVersion(bool showOnLockScreen) =>
         showOnLockScreen ? null : new(BotName, Review ? "Approval requested" : "New reply");
