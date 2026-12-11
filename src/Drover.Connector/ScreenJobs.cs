@@ -151,6 +151,18 @@ public sealed class ScreenJobs(
 
     public const string WebLinkSentence = "The link is a web link that starts with https:// or http://.";
 
+    /// <summary>
+    /// Why a phone gives a bot no clipboard text. Android 10 and later let only the app in front, or the keyboard the
+    /// person chose, read the clipboard, and this app is neither while a bot works.
+    /// </summary>
+    public const string PhoneClipboardSentence =
+        "Android lets only the app in front, or the keyboard, read the clipboard, so this phone cannot give a bot what it holds. Ask the person to paste it into the conversation.";
+
+    public const string EmptyClipboardSentence = "The clipboard holds no text.";
+
+    /// <summary>What a clipboard written is answered with.</summary>
+    public const string ClipboardWrittenSentence = "The text is on the clipboard.";
+
     /// <summary>The most characters remembered of what was typed into one window.</summary>
     public const int TypedTailCharacters = 256;
 
@@ -232,7 +244,8 @@ public sealed class ScreenJobs(
     public static bool IsScreenJob(string kind) =>
         kind is ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenClick
             or ConnectorJobKinds.ScreenType or ConnectorJobKinds.ScreenKey or ConnectorJobKinds.ScreenScroll
-            or ConnectorJobKinds.ScreenOpen or ConnectorJobKinds.ScreenNotifications;
+            or ConnectorJobKinds.ScreenOpen or ConnectorJobKinds.ScreenClipboardRead or ConnectorJobKinds.ScreenClipboardWrite
+            or ConnectorJobKinds.ScreenNotifications;
 
     /// <summary>
     /// What a job from another conversation is told while one holds the screen: which bot holds it, when it is free
@@ -372,7 +385,8 @@ public sealed class ScreenJobs(
     /// </summary>
     public async Task<LocalJobOutcome> Do(string kind, JsonElement request, ScreenCaller caller, CancellationToken cancellationToken)
     {
-        var action = kind is not (ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenNotifications);
+        var action = kind is not (ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenClipboardRead
+            or ConnectorJobKinds.ScreenNotifications);
 
         if (Read<LocalScreenJob>(request) is not { } job || !IsRootId(job.Run) || !IsRootId(job.Conversation))
         {
@@ -621,6 +635,8 @@ public sealed class ScreenJobs(
                 ConnectorJobKinds.ScreenScroll => Scroll(Read<LocalScreenScrollJob>(request)),
                 ConnectorJobKinds.ScreenOpen => Open(Read<LocalScreenOpenJob>(request), asking, bot, caller),
                 ConnectorJobKinds.ScreenNotifications => new Checked(null, Notifications),
+                ConnectorJobKinds.ScreenClipboardRead => ClipboardRead(),
+                ConnectorJobKinds.ScreenClipboardWrite => ClipboardWrite(Read<LocalScreenClipboardWriteJob>(request)),
                 _ => new Checked($"This connector does not do {kind} jobs. Update the connector on this computer.", null),
             };
 
@@ -962,6 +978,94 @@ public sealed class ScreenJobs(
                     : NotDone(BackgroundSentence(NameOf(app)));
             });
     }
+
+
+    /// <summary>
+    /// The clipboard's text. No phone gives it (<see cref="PhoneClipboardSentence"/>), and nothing is read here before
+    /// that is said. Text that looks like a secret is never sent: the computer answers that it does, and the text goes
+    /// no further than this call.
+    /// </summary>
+    private Checked ClipboardRead() =>
+        string.Equals(refused.Platform, "android", StringComparison.Ordinal)
+            ? new(PhoneClipboardSentence, null)
+            : new(
+                null,
+                async cancellationToken =>
+                {
+                    var text = await screen.ReadClipboard(cancellationToken);
+
+                    if (string.IsNullOrEmpty(text))
+                    {
+                        return Error(EmptyClipboardSentence);
+                    }
+
+                    if (ClipboardText.LooksSecret(text))
+                    {
+                        return Error(ClipboardText.SecretSentence);
+                    }
+
+                    var cut = text.Length > ConnectorLimits.MaxClipboardCharacters;
+                    return Ok(new LocalScreenClipboardResult(cut ? CutAtCharacter(text, ConnectorLimits.MaxClipboardCharacters) : text, cut));
+                },
+                WholeScreen());
+
+    /// <summary>
+    /// Puts a text on the clipboard, replacing what it holds. The text is checked as typed text is: within the limit,
+    /// without secrets and without the shapes of a command this computer never types, since a person may paste it
+    /// where it would run.
+    /// </summary>
+    private Checked ClipboardWrite(LocalScreenClipboardWriteJob? job)
+    {
+        if (job is null)
+        {
+            return new(IncompleteSentence, null);
+        }
+
+        if (job.Text is not { Length: > 0 and <= ConnectorLimits.MaxClipboardCharacters })
+        {
+            return new($"The text for the clipboard is 1 to {ConnectorLimits.MaxClipboardCharacters} characters long.", null);
+        }
+
+        if (job.Text.Any(character => char.IsControl(character) && character is not '\n' and not '\r' and not '\t'))
+        {
+            return new("The text for the clipboard cannot hold control characters other than new lines and tabs.", null);
+        }
+
+        if (ClipboardText.LooksSecret(job.Text))
+        {
+            return new(ClipboardText.SecretSentence, null);
+        }
+
+        if (Choices.RefuseText && ScreenLimits.RefusesText(job.Text))
+        {
+            return new(RefusedTextSentence, null);
+        }
+
+        return new(
+            null,
+            async cancellationToken =>
+            {
+                if (StoppedByThePerson())
+                {
+                    return NotDone(TakenBackSentence);
+                }
+
+                await screen.WriteClipboard(job.Text, cancellationToken);
+                return Ok(new LocalScreenActionResult(true, ClipboardWrittenSentence));
+            },
+            WholeScreen());
+    }
+
+    /// <summary>
+    /// What a job that touches no window is asked for where the person chose to be asked once for the whole screen:
+    /// the screen itself, which <see cref="Unanswered"/> asks about by the computer's name. Otherwise nothing, since no
+    /// app is involved.
+    /// </summary>
+    private ScreenWindow? WholeScreen() => AsksForTheScreen ? new ScreenWindow(WholeScreenId, string.Empty, null, null) : null;
+
+    /// <summary>The text cut to at most <paramref name="length"/> characters, never between the halves of a surrogate pair.</summary>
+    private static string CutAtCharacter(string text, int length) =>
+        char.IsHighSurrogate(text[length - 1]) ? text[..(length - 1)] : text[..length];
 
     #endregion
 

@@ -6,7 +6,8 @@
      bot reads the notifications showing, and nothing else needs it. The app reads whether Advanced
      Protection is on, to say plainly why Android will not let it work there. It looks up the names of apps that can
      be started, to show "Mail" for a package name and to open an app a bot names, and which app opens a web link;
-     it asks for no list of every installed app. -->
+     it asks for no list of every installed app. It asks for no storage permission: the one folder bots may use for
+     files is picked in the system's folder picker, which gives the app that folder and nothing else. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

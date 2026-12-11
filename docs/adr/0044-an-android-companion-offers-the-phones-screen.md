@@ -3,6 +3,7 @@
 - Status: Proposed in its pull request; supersedes, for Android only, the line of [0038](0038-bots-use-a-persons-own-screen-through-the-connector.md) that phones never offer a screen
 - Signing-key choice superseded by [0045](0045-share-the-android-release-signing-key.md)
 - Per-app question on a phone superseded by [0046](0046-a-phone-asks-once-before-a-bot-takes-it-over.md)
+- "No folders" amended by [0047](0047-a-phone-offers-one-folder-chosen-in-the-system-picker.md): one folder, chosen in Android's picker, and no shell
 - Date: 2026-12-10
 - Source: [24-android-companion.md](../architecture/24-android-companion.md), issue #1604, under #1517
 

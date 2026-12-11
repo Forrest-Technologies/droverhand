@@ -9,6 +9,9 @@ namespace Drover.Connector;
 /// </summary>
 public interface IScreen
 {
+    /// <summary>What a screen with no clipboard says.</summary>
+    const string NoClipboardSentence = "This computer's screen has no clipboard a bot may use.";
+
     /// <summary>The primary display in pixels.</summary>
     Task<ScreenSize> Size(CancellationToken cancellationToken);
 
@@ -66,6 +69,23 @@ public interface IScreen
     /// checked that app first.
     /// </summary>
     Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The text on the computer's clipboard, or null or empty when it holds none. <see cref="ScreenJobs"/> never calls
+    /// it for a phone, whose system lets only the app in front read the clipboard, and drops what it returns when it
+    /// looks like a secret. Throws <see cref="ConnectorRefusedException"/> with a sentence when this screen has no
+    /// clipboard a bot may read, which is what an implementation that does not override it does.
+    /// </summary>
+    Task<string?> ReadClipboard(CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException(NoClipboardSentence);
+
+    /// <summary>
+    /// Replaces the clipboard's text with <paramref name="text"/>, which <see cref="ScreenJobs"/> has checked: within
+    /// the limit and not a secret. Throws <see cref="ConnectorRefusedException"/> with a sentence when this screen has
+    /// no clipboard a bot may write, which is what an implementation that does not override it does.
+    /// </summary>
+    Task WriteClipboard(string text, CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException(NoClipboardSentence);
 
     /// <summary>
     /// The notifications showing now, as the system lists them, for every app including those no bot is let into:

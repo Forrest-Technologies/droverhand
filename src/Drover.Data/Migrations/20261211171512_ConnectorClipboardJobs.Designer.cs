@@ -14,8 +14,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Drover.Data.Migrations;
 
 [DbContext(typeof(DroverDbContext))]
-[Migration("20261211171539_ConnectorScreenNotificationsJob")]
-partial class _20261211171539_ConnectorScreenNotificationsJob
+[Migration("20261211171512_ConnectorClipboardJobs")]
+partial class _20261211171512_ConnectorClipboardJobs
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1177,7 +1177,7 @@ partial class _20261211171539_ConnectorScreenNotificationsJob
 
                 b.ToTable("connector_jobs", t =>
                     {
-                        t.HasCheckConstraint("ck_connector_jobs_kind", "kind IN ('run', 'read_file', 'write_file', 'list_files', 'agent', 'screen_windows', 'screen_look', 'screen_click', 'screen_type', 'screen_key', 'screen_scroll', 'screen_open', 'screen_notifications')");
+                        t.HasCheckConstraint("ck_connector_jobs_kind", "kind IN ('run', 'read_file', 'write_file', 'list_files', 'agent', 'screen_windows', 'screen_look', 'screen_click', 'screen_type', 'screen_key', 'screen_scroll', 'screen_open', 'screen_clipboard_read', 'screen_clipboard_write')");
 
                         t.HasCheckConstraint("ck_connector_jobs_one_person", "audience_user_id <> sys.everyone()");
 

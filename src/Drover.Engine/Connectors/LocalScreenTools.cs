@@ -1,9 +1,10 @@
 namespace Drover.Engine.Connectors;
 
 /// <summary>
-/// The eight tools a bot uses on the screen of its person's own computer, through the connector the desktop app runs
+/// The ten tools a bot uses on the screen of its person's own computer, through the connector the desktop app runs
 /// there: list the open windows, read one window's tree and picture, click, type, press keys and scroll in a
-/// window, open an app or a link, and read the notifications showing on a phone. Structured first: an element of the tree where one exists, a point in the
+/// window, open an app or a link, read and write the clipboard, and read the notifications showing on a phone.
+/// Structured first: an element of the tree where one exists, a point in the
 /// picture as the fallback.
 /// Registered on every server and granted like any built-in tool, never to a new bot. They are offered to a run only
 /// when every rule of <see cref="LocalScreens"/> holds, and each call checks those rules again. The first call in a
@@ -29,6 +30,9 @@ public static class LocalScreenTools
 
     public const string OpenName = "local.open";
 
+    public const string ClipboardReadName = "local.clipboard_read";
+
+    public const string ClipboardWriteName = "local.clipboard_write";
     public const string NotificationsName = "local.notifications";
 
     public const string NeverAPassword =
@@ -60,13 +64,14 @@ public static class LocalScreenTools
 
     #region Properties
 
-    public static IReadOnlyList<string> Names { get; } = [WindowsName, LookName, ClickName, TypeName, KeyName, ScrollName, OpenName, NotificationsName];
+    public static IReadOnlyList<string> Names { get; } =
+        [WindowsName, LookName, ClickName, TypeName, KeyName, ScrollName, OpenName, ClipboardReadName, ClipboardWriteName, NotificationsName];
 
     #endregion
 
     #region Public Methods
 
-    /// <summary>Registers the eight tools on every server: they need no sandbox provider, only a computer that offers its screen.</summary>
+    /// <summary>Registers the ten tools on every server: they need no sandbox provider, only a computer that offers its screen.</summary>
     public static IServiceCollection AddLocalScreenTools(this IServiceCollection services)
     {
         services.TryAddSingleton<ScreenDescriber>();
@@ -78,6 +83,8 @@ public static class LocalScreenTools
         services.AddSingleton(provider => Key(provider.GetRequiredService<LocalScreens>()));
         services.AddSingleton(provider => Scroll(provider.GetRequiredService<LocalScreens>()));
         services.AddSingleton(provider => Open(provider.GetRequiredService<LocalScreens>()));
+        services.AddSingleton(provider => ClipboardRead(provider.GetRequiredService<LocalScreens>()));
+        services.AddSingleton(provider => ClipboardWrite(provider.GetRequiredService<LocalScreens>()));
         services.AddSingleton(provider => Notifications(provider.GetRequiredService<LocalScreens>()));
         return services;
     }
@@ -208,6 +215,31 @@ public static class LocalScreenTools
             [],
             ToolSensitivity.Write,
             screens.Open);
+
+
+    public static BuiltinTool ClipboardRead(LocalScreens screens) =>
+        Screen(
+            screens,
+            ClipboardReadName,
+            "Read the clipboard on my computer",
+            $"Reads the text on the clipboard of the person's own computer, up to {ConnectorLimits.MaxClipboardCharacters} characters. Only a computer with a desktop gives it: an Android phone or tablet answers that it cannot, because Android lets only the app in front read the clipboard. Text that looks like a secret, such as a password or a key, is never returned. {Untrusted}",
+            string.Empty,
+            [],
+            ToolSensitivity.Read,
+            screens.ClipboardRead);
+
+    public static BuiltinTool ClipboardWrite(LocalScreens screens) =>
+        Screen(
+            screens,
+            ClipboardWriteName,
+            "Put text on the clipboard on my computer",
+            $"Replaces the text on the clipboard of the person's own computer or phone, so the person can paste it where they choose, up to {ConnectorLimits.MaxClipboardCharacters} characters. Nothing is pasted for them. Never put a password or a key there: such text is refused. {Untrusted}",
+            $$"""
+            "text": { "type": "string", "minLength": 1, "maxLength": {{ConnectorLimits.MaxClipboardCharacters}} }
+            """,
+            ["text"],
+            ToolSensitivity.Write,
+            screens.ClipboardWrite);
 
     public static BuiltinTool Notifications(LocalScreens screens) =>
         Screen(

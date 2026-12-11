@@ -1,7 +1,7 @@
 namespace Drover.Engine.Connectors;
 
 /// <summary>
-/// What the eight screen tools do on the server: check, when the call runs, every rule the run was offered them under,
+/// What the ten screen tools do on the server: check, when the call runs, every rule the run was offered them under,
 /// find the computer the call means among those of the run's own person, decide whether the call waits for that
 /// person's approval of the screen in this conversation, and hand the job to <see cref="ConnectorBroker"/>. The
 /// approval is its own: one for the computer's folders never covers its screen, nor the reverse. No tenant scope is open while a job waits. A picture goes from the job's outcome to
@@ -51,7 +51,7 @@ public sealed class LocalScreens(
 
     /// <summary>What the card says approving lets the bots do.</summary>
     public static string ConsentSentence(string botName, string computerName) =>
-        $"{botName} and the bots it hands work to want to use the screen of {computerName} for this conversation. They can see the apps on it and use them. The computer asks you before a bot first acts there.";
+        $"{botName} and the bots it hands work to want to use the screen of {computerName} for this conversation. They can see the apps on it, use them, and read and write its clipboard. The computer asks you before a bot first acts there.";
 
     /// <summary>
     /// True when the call waits for its person: no approval of this computer's screen for the root bot in the root
@@ -279,6 +279,68 @@ public sealed class LocalScreens(
         var (computer, reach, bot) = await Choose(call, cancellationToken);
         var request = new LocalScreenOpenJob(RunOf(reach), ConversationOf(reach), app, link, bot);
         return await Act(call, computer, ConnectorJobKind.ScreenOpen, JsonSerializer.SerializeToElement(request), cancellationToken);
+    }
+
+
+    /// <summary>
+    /// The text on the computer's clipboard. A phone answers why it gives none. The computer drops text that looks like
+    /// a secret, and the server asks again before the text becomes a result, so a secret is never in a run event
+    /// whichever side is wrong. What the clipboard holds is text from anywhere.
+    /// </summary>
+    public async Task<JsonElement> ClipboardRead(BuiltinToolCall call, CancellationToken cancellationToken)
+    {
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenJob(RunOf(reach), ConversationOf(reach), bot);
+        var outcome = await broker.RunJob(call, computer.Id, ConnectorJobKind.ScreenClipboardRead, JsonSerializer.SerializeToElement(request), cancellationToken);
+
+        await call.Taint();
+
+        if (outcome.IsError)
+        {
+            return Failed(computer, outcome);
+        }
+
+        var result = Read<LocalScreenClipboardResult>(outcome);
+
+        if (ClipboardText.LooksSecret(result.Text ?? string.Empty))
+        {
+            return LocalTools.Result(new { computer = computer.Name, error = ClipboardText.SecretSentence });
+        }
+
+        return LocalTools.Result(new
+        {
+            computer = computer.Name,
+            platform = computer.Screen!.Platform,
+            text = result.Text,
+            truncated = result.Truncated ? true : (bool?)null,
+        });
+    }
+
+    /// <summary>
+    /// Puts text on the clipboard. The text is an argument, so it is in the run's events: text that looks like a
+    /// secret is refused here, before a job exists, and the same refusal is made again on the computer.
+    /// </summary>
+    public async Task<JsonElement> ClipboardWrite(BuiltinToolCall call, CancellationToken cancellationToken)
+    {
+        var text = call.Arguments.ValueKind is JsonValueKind.Object
+            && call.Arguments.TryGetProperty("text", out var value)
+            && value.ValueKind is JsonValueKind.String
+                ? value.GetString() ?? string.Empty
+                : throw new BuiltinToolException("The argument text is required and is text.");
+
+        if (text.Length is 0 or > ConnectorLimits.MaxClipboardCharacters)
+        {
+            throw new BuiltinToolException($"The text is 1 to {ConnectorLimits.MaxClipboardCharacters} characters long.");
+        }
+
+        if (ClipboardText.LooksSecret(text))
+        {
+            throw new BuiltinToolException(ClipboardText.SecretSentence);
+        }
+
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenClipboardWriteJob(RunOf(reach), ConversationOf(reach), text, bot);
+        return await Act(call, computer, ConnectorJobKind.ScreenClipboardWrite, JsonSerializer.SerializeToElement(request), cancellationToken);
     }
 
     /// <summary>

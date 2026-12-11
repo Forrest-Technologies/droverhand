@@ -7,7 +7,7 @@ namespace Drover.Data.Migrations;
 /// person's own phone as text. Only the check constraint on the column changes: no table, column, policy, grant or
 /// ownership does.
 /// </summary>
-public partial class _20261211171539_ConnectorScreenNotificationsJob : Migration
+public partial class _20261211174432_ConnectorScreenNotificationsJob : Migration
 {
     #region Public Methods
 
@@ -21,7 +21,7 @@ public partial class _20261211171539_ConnectorScreenNotificationsJob : Migration
         migrationBuilder.AddCheckConstraint(
             name: "ck_connector_jobs_kind",
             table: "connector_jobs",
-            sql: "kind IN ('run', 'read_file', 'write_file', 'list_files', 'agent', 'screen_windows', 'screen_look', 'screen_click', 'screen_type', 'screen_key', 'screen_scroll', 'screen_open', 'screen_notifications')");
+            sql: "kind IN ('run', 'read_file', 'write_file', 'list_files', 'agent', 'screen_windows', 'screen_look', 'screen_click', 'screen_type', 'screen_key', 'screen_scroll', 'screen_open', 'screen_clipboard_read', 'screen_clipboard_write', 'screen_notifications')");
     }
 
     /// <inheritdoc />
@@ -38,7 +38,7 @@ public partial class _20261211171539_ConnectorScreenNotificationsJob : Migration
         migrationBuilder.AddCheckConstraint(
             name: "ck_connector_jobs_kind",
             table: "connector_jobs",
-            sql: "kind IN ('run', 'read_file', 'write_file', 'list_files', 'agent', 'screen_windows', 'screen_look', 'screen_click', 'screen_type', 'screen_key', 'screen_scroll', 'screen_open')");
+            sql: "kind IN ('run', 'read_file', 'write_file', 'list_files', 'agent', 'screen_windows', 'screen_look', 'screen_click', 'screen_type', 'screen_key', 'screen_scroll', 'screen_open', 'screen_clipboard_read', 'screen_clipboard_write')");
     }
 
     #endregion

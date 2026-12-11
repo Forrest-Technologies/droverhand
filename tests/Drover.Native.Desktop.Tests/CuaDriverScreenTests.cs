@@ -231,6 +231,38 @@ public sealed class CuaDriverScreenTests : IDisposable
     }
 
     [Fact]
+    public async Task The_clipboard_is_read_with_its_text_asked_for_and_written_as_text()
+    {
+        fake.Answers(CuaDriverScreen.ClipboardReadTool, new JsonObject { ["text"] = "Milk and eggs (sample)" });
+        fake.Answers(CuaDriverScreen.ClipboardWriteTool, new JsonObject { ["written_type"] = "text" });
+        await using var screen = await fake.Start();
+        var cancellation = TestContext.Current.CancellationToken;
+
+        (await screen.ReadClipboard(cancellation)).Should().Be("Milk and eggs (sample)");
+        await screen.WriteClipboard("Shopping list (sample)", cancellation);
+
+        var calls = fake.Calls();
+        calls.Select(call => call.Tool).Should().Equal(CuaDriverScreen.ClipboardReadTool, CuaDriverScreen.ClipboardWriteTool);
+        Json(calls[0].Arguments).Should().Be("""{"include_text":true}""");
+        Json(calls[1].Arguments).Should().Be("""{"text":"Shopping list (sample)"}""");
+    }
+
+    [Fact]
+    public async Task A_clipboard_the_driver_cannot_use_is_told_in_this_apps_words()
+    {
+        fake.Answers(CuaDriverScreen.ClipboardReadTool, new JsonObject { ["message"] = "Sample driver words." }, isError: true);
+        fake.Answers(CuaDriverScreen.ClipboardWriteTool, new JsonObject { ["effect"] = "refused" });
+        await using var screen = await fake.Start();
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var read = async () => await screen.ReadClipboard(cancellation);
+        var write = async () => await screen.WriteClipboard("Sample", cancellation);
+
+        (await read.Should().ThrowAsync<ConnectorRefusedException>()).WithMessage(CuaDriverScreen.ClipboardUnavailableSentence);
+        (await write.Should().ThrowAsync<ConnectorRefusedException>()).WithMessage(CuaDriverScreen.ClipboardUnavailableSentence);
+    }
+
+    [Fact]
     public async Task A_password_field_is_secure_and_an_unread_tree_is_unknown()
     {
         var elements = new JsonArray(
