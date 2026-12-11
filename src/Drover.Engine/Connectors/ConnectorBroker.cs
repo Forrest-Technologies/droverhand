@@ -860,13 +860,14 @@ public sealed class ConnectorBroker(
     private static ConnectorJobAssignment ToAssignment(ConnectorJob job) => new(
         job.Id,
         job.ClaimId!.Value,
-        WireKind(job.Kind),
+        WireKind(job.Kind, job.Request),
         job.Request,
         job.Unattended,
         job.Shared,
         job.LeaseExpiresAt!.Value);
 
-    private static string WireKind(ConnectorJobKind kind) => kind switch
+    // Distinct wire names make older connectors refuse a request instead of taking a picture or pressing once.
+    private static string WireKind(ConnectorJobKind kind, JsonElement request) => kind switch
     {
         ConnectorJobKind.Run => "run",
         ConnectorJobKind.ReadFile => "read_file",
@@ -874,9 +875,14 @@ public sealed class ConnectorBroker(
         ConnectorJobKind.ListFiles => "list_files",
         ConnectorJobKind.Agent => "agent",
         ConnectorJobKind.ScreenWindows => ConnectorJobKinds.ScreenWindows,
+        ConnectorJobKind.ScreenLook when request.ValueKind is JsonValueKind.Object
+            && request.TryGetProperty("treeOnly", out var tree) && tree.ValueKind is JsonValueKind.True
+                => ConnectorJobKinds.ScreenTree,
         ConnectorJobKind.ScreenLook => ConnectorJobKinds.ScreenLook,
         ConnectorJobKind.ScreenClick => ConnectorJobKinds.ScreenClick,
         ConnectorJobKind.ScreenType => ConnectorJobKinds.ScreenType,
+        ConnectorJobKind.ScreenKey when request.ValueKind is JsonValueKind.Object
+            && request.TryGetProperty("repeat", out _) => ConnectorJobKinds.ScreenRepeat,
         ConnectorJobKind.ScreenKey => ConnectorJobKinds.ScreenKey,
         ConnectorJobKind.ScreenScroll => ConnectorJobKinds.ScreenScroll,
         ConnectorJobKind.ScreenOpen => ConnectorJobKinds.ScreenOpen,

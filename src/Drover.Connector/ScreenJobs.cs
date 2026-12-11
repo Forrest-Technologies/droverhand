@@ -85,6 +85,8 @@ public sealed class ScreenJobs(
 
     private int running;
 
+    private bool disposed;
+
     private bool paused;
 
     /// <summary>True from a pause until one action of the holding run has been told the person took the screen back.</summary>
@@ -242,7 +244,8 @@ public sealed class ScreenJobs(
     #region Public Methods
 
     public static bool IsScreenJob(string kind) =>
-        kind is ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenClick
+        kind is ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenTree
+            or ConnectorJobKinds.ScreenClick or ConnectorJobKinds.ScreenRepeat
             or ConnectorJobKinds.ScreenType or ConnectorJobKinds.ScreenKey or ConnectorJobKinds.ScreenScroll
             or ConnectorJobKinds.ScreenOpen or ConnectorJobKinds.ScreenClipboardRead or ConnectorJobKinds.ScreenClipboardWrite
             or ConnectorJobKinds.ScreenNotifications;
@@ -386,7 +389,7 @@ public sealed class ScreenJobs(
     public async Task<LocalJobOutcome> Do(string kind, JsonElement request, ScreenCaller caller, CancellationToken cancellationToken)
     {
         var action = kind is not (ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenClipboardRead
-            or ConnectorJobKinds.ScreenNotifications);
+            or ConnectorJobKinds.ScreenNotifications or ConnectorJobKinds.ScreenTree);
 
         if (Read<LocalScreenJob>(request) is not { } job || !IsRootId(job.Run) || !IsRootId(job.Conversation))
         {
@@ -403,16 +406,31 @@ public sealed class ScreenJobs(
 
         try
         {
-            await turn.WaitAsync(cancellationToken);
+            using var lifetime = JobLifetime(cancellationToken);
+
+            if (lifetime is null)
+            {
+                return Error(NoScreenSentence);
+            }
+
+            await turn.WaitAsync(lifetime.Token);
 
             try
             {
-                return await Run(kind, request, asking, bot, caller, action, cancellationToken);
+                lifetime.Token.ThrowIfCancellationRequested();
+                var result = await Run(kind, request, asking, bot, caller, action, lifetime.Token);
+                return closing.IsCancellationRequested ? Error(NoScreenSentence) : result;
             }
             finally
             {
                 turn.Release();
             }
+        }
+        catch (OperationCanceledException stopped) when (
+            closing.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogDebug("Screen closed during a job ({Reason}).", stopped.GetType().Name);
+            return Error(NoScreenSentence);
         }
         finally
         {
@@ -422,10 +440,25 @@ public sealed class ScreenJobs(
 
     public void Dispose()
     {
+        lock (gate)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+            idle?.Dispose();
+
+            // Every admitted job still owns a wait or a release. The last one disposes the semaphore.
+            if (running == 0)
+            {
+                turn.Dispose();
+            }
+        }
+
         closing.Cancel();
         closing.Dispose();
-        idle?.Dispose();
-        turn.Dispose();
     }
 
     #endregion
@@ -443,6 +476,11 @@ public sealed class ScreenJobs(
 
         lock (gate)
         {
+            if (disposed)
+            {
+                return NoScreenSentence;
+            }
+
             if (WhilePaused(asking, caller, action) is { } stopped)
             {
                 return stopped;
@@ -476,12 +514,26 @@ public sealed class ScreenJobs(
         return null;
     }
 
+    private CancellationTokenSource? JobLifetime(CancellationToken cancellationToken)
+    {
+        lock (gate)
+        {
+            return disposed ? null : CancellationTokenSource.CreateLinkedTokenSource(closing.Token, cancellationToken);
+        }
+    }
+
     private void Leave()
     {
         lock (gate)
         {
             running--;
             lastJobAt = time.GetUtcNow();
+
+            if (running == 0 && disposed)
+            {
+                turn.Dispose();
+                return;
+            }
 
             if (running == 0)
             {
@@ -496,7 +548,7 @@ public sealed class ScreenJobs(
     {
         lock (gate)
         {
-            if (holder is null || running > 0 || time.GetUtcNow() - lastJobAt < SessionIdle)
+            if (disposed || holder is null || running > 0 || time.GetUtcNow() - lastJobAt < SessionIdle)
             {
                 return;
             }
@@ -629,9 +681,11 @@ public sealed class ScreenJobs(
             {
                 ConnectorJobKinds.ScreenWindows => new Checked(null, Windows),
                 ConnectorJobKinds.ScreenLook => Look(Read<LocalScreenLookJob>(request)),
+                ConnectorJobKinds.ScreenTree => Tree(Read<LocalScreenLookJob>(request)),
                 ConnectorJobKinds.ScreenClick => Click(Read<LocalScreenClickJob>(request)),
                 ConnectorJobKinds.ScreenType => Type(Read<LocalScreenTypeJob>(request)),
-                ConnectorJobKinds.ScreenKey => Key(Read<LocalScreenKeyJob>(request)),
+                ConnectorJobKinds.ScreenKey => Key(Read<LocalScreenKeyJob>(request), false),
+                ConnectorJobKinds.ScreenRepeat => Key(Read<LocalScreenKeyJob>(request), true),
                 ConnectorJobKinds.ScreenScroll => Scroll(Read<LocalScreenScrollJob>(request)),
                 ConnectorJobKinds.ScreenOpen => Open(Read<LocalScreenOpenJob>(request), asking, bot, caller),
                 ConnectorJobKinds.ScreenNotifications => new Checked(null, Notifications),
@@ -656,6 +710,7 @@ public sealed class ScreenJobs(
                 return Refused(action, unanswered);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             return await job.Work(cancellationToken);
         }
         catch (ConnectorRefusedException refusal)
@@ -712,9 +767,71 @@ public sealed class ScreenJobs(
     private bool KeptOutOf(ScreenNotification notification) =>
         Limit(new ScreenWindow(string.Empty, notification.App, null, notification.AppId)) is not ScreenAppLimit.None;
 
+    private Checked Tree(LocalScreenLookJob? job)
+    {
+        if (job is not { TreeOnly: true, Window: { } window }
+            || job.Find is { } find && (string.IsNullOrWhiteSpace(find)
+                || find.Length > ConnectorLimits.MaxTreeSearchCharacters || find.Any(char.IsControl)))
+        {
+            return new(IncompleteSentence, null);
+        }
+
+        return WindowRefusal(window) is { } refusal
+            ? new(refusal, null)
+            : new(null, stopping => ReadTree(window, job.Find, stopping));
+    }
+
+    private async Task<LocalJobOutcome> ReadTree(string window, string? find, CancellationToken cancellationToken)
+    {
+        // A fresh snapshot can change the window's geometry even if the driver fails partway through.
+        lock (gate)
+        {
+            pictures.Remove(window);
+        }
+
+        var tree = await screen.ReadTree(window, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(tree))
+        {
+            return Error("No accessibility tree was available. Use local_look with a picture.");
+        }
+
+        var truncated = tree.Length > MaxTreeCharacters || tree.Contains(TreeCutLine, StringComparison.Ordinal);
+        var text = Cut(tree)!;
+
+        if (find is not null)
+        {
+            text = MatchingLines(text, find);
+        }
+
+        return Ok(new LocalScreenTreeResult(text, truncated));
+    }
+
+    private static string MatchingLines(string text, string find)
+    {
+        var matches = new StringBuilder();
+
+        foreach (var line in text.AsSpan().EnumerateLines())
+        {
+            if (!line.Contains(find, StringComparison.OrdinalIgnoreCase) || line.SequenceEqual(TreeCutLine))
+            {
+                continue;
+            }
+
+            if (matches.Length > 0)
+            {
+                matches.Append('\n');
+            }
+
+            matches.Append(line);
+        }
+
+        return matches.ToString();
+    }
+
     private Checked Look(LocalScreenLookJob? job)
     {
-        if (job is null)
+        if (job is not { TreeOnly: false, Find: null })
         {
             return new(IncompleteSentence, null);
         }
@@ -864,9 +981,11 @@ public sealed class ScreenJobs(
             _ => UnknownFieldSentence,
         };
 
-    private Checked Key(LocalScreenKeyJob? job)
+    private Checked Key(LocalScreenKeyJob? job, bool repeating)
     {
-        if (job is null)
+        if (job is null || repeating != job.Repeat.HasValue
+            || repeating && (job.Repeat is < 2 or > ConnectorLimits.MaxNavigationPresses
+                || !ScreenKeys.CanRepeat(job.Keys)))
         {
             return new(IncompleteSentence, null);
         }
@@ -883,15 +1002,21 @@ public sealed class ScreenJobs(
 
         List<string> keys = [.. job.Keys];
         var needsYes = leaves && !AsksForTheScreen ? null : Listed(job.Window);
+        Func<bool, CancellationToken, Task<ScreenAct>> press =
+            (foreground, stopping) => PressAndRemember(job.Window, keys, foreground, stopping);
         return new(
             null,
             cancellationToken => Act(
                 job.Window,
-                [(foreground, stopping) => PressAndRemember(job.Window, keys, foreground, stopping)],
+                Enumerable.Repeat(press, job.Repeat ?? 1),
                 cancellationToken,
-                ScreenLimits.WouldType(keys) ? stopping => FieldRefusal(job.Window, null, stopping) : null),
+                repeating ? NavigationRefusal
+                    : ScreenLimits.WouldType(keys) ? stopping => FieldRefusal(job.Window, null, stopping) : null),
             needsYes);
     }
+
+    private async Task<string?> NavigationRefusal(CancellationToken cancellationToken) =>
+        await screen.Locked(cancellationToken) ? "The screen locked. Look again before continuing." : null;
 
     private Checked Scroll(LocalScreenScrollJob? job)
     {
@@ -1372,6 +1497,11 @@ public sealed class ScreenJobs(
         lock (gate)
         {
             answering.Remove(about, out closed);
+
+            if (disposed)
+            {
+                return;
+            }
 
             if (answer is ScreenAppAnswer.AllowOnce or ScreenAppAnswer.DontAllow)
             {

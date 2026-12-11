@@ -101,6 +101,61 @@ public sealed class ScreenJobTests : IDisposable
     }
 
     [Fact]
+    public async Task Navigation_repeats_in_one_job_and_refuses_invalid_counts_and_chords()
+    {
+        await Listed();
+        var request = new LocalScreenKeyJob(runA, talkA, FakeScreen.Mail, ["page_down"], Repeat: 4);
+        ScreenJobs.IsScreenJob(ConnectorJobKinds.ScreenRepeat).Should().BeTrue();
+        Done(await Do(ConnectorJobKinds.ScreenRepeat, request)).Should().BeTrue();
+        screen.Actions.Select(call => call.Detail).Should().Equal("page_down", "page_down", "page_down", "page_down");
+        screen.Calls.Clear();
+
+        foreach (var invalid in new[]
+        {
+            request with { Repeat = null },
+            request with { Repeat = 0 },
+            request with { Repeat = ConnectorLimits.MaxNavigationPresses + 1 },
+            request with { Keys = ["ctrl", "down"] },
+            request with { Keys = ["enter"] },
+            request with { Keys = ["a"] },
+        })
+        {
+            Done(await Do(ConnectorJobKinds.ScreenRepeat, invalid)).Should().BeFalse();
+        }
+
+        Done(await Do(ConnectorJobKinds.ScreenKey, request)).Should().BeFalse();
+        screen.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Navigation_stops_between_presses_when_the_person_pauses_or_locks(bool pause)
+    {
+        await Listed();
+        screen.OnAction = _ =>
+        {
+            if (pause)
+            {
+                jobs.Pause();
+            }
+            else
+            {
+                screen.IsLocked = true;
+            }
+
+            return Task.CompletedTask;
+        };
+        var request = new LocalScreenKeyJob(runA, talkA, FakeScreen.Mail, ["down"], Repeat: 5);
+
+        var stopped = await Do(ConnectorJobKinds.ScreenRepeat, request);
+
+        Done(stopped).Should().BeFalse();
+        screen.Actions.Should().ContainSingle();
+        screen.Releases.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Too_long_text_is_refused()
     {
         await Listed();
@@ -209,6 +264,63 @@ public sealed class ScreenJobTests : IDisposable
         window.Result.GetRawText().Should().NotContain(Convert.ToBase64String(FakeScreen.Png), "the picture is never part of the result");
         display.Picture.Should().Equal(FakeScreen.Png);
         display.Result.Deserialize<LocalScreenLookResult>().Should().Be(new LocalScreenLookResult(800, 600), "the display has a picture only");
+    }
+
+    [Fact]
+    public async Task Tree_reads_keep_element_ids_without_capturing_and_retire_old_coordinates()
+    {
+        await Listed();
+        var request = new LocalScreenLookJob(runA, talkA, FakeScreen.Mail);
+        await Do(ConnectorJobKinds.ScreenLook, request);
+        screen.Calls.Clear();
+
+        var result = await Do(ConnectorJobKinds.ScreenTree, request with { TreeOnly = true, Find = "rEpLy" });
+
+        result.IsError.Should().BeFalse();
+        result.Picture.Should().BeNull();
+        result.Result.Deserialize<LocalScreenTreeResult>().Should().Be(
+            new LocalScreenTreeResult("  button \"Reply\" [e12]", false));
+        screen.Calls.Select(call => call.Name).Should().Equal("locked", "tree");
+        Note(await Click(x: 1, y: 1)).Should().Be(ScreenJobs.NoPictureYetSentence);
+        Done(await Click(element: "e12")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Tree_reads_refuse_invalid_requests_and_unavailable_windows_before_reading()
+    {
+        await Listed();
+        var request = new LocalScreenLookJob(runA, talkA, FakeScreen.Mail, TreeOnly: true);
+        screen.Calls.Clear();
+
+        foreach (var invalid in new[]
+        {
+            request with { Window = null },
+            request with { Window = "unlisted" },
+            request with { Find = "a\nb" },
+            request with { Find = new string('a', ConnectorLimits.MaxTreeSearchCharacters + 1) },
+            request with { TreeOnly = false },
+        })
+        {
+            (await Do(ConnectorJobKinds.ScreenTree, invalid)).IsError.Should().BeTrue();
+        }
+
+        (await Do(ConnectorJobKinds.ScreenLook, request)).IsError.Should().BeTrue();
+        screen.IsLocked = true;
+        (await Do(ConnectorJobKinds.ScreenTree, request)).IsError.Should().BeTrue();
+        screen.Calls.Select(call => call.Name).Should().Equal("locked");
+    }
+
+    [Fact]
+    public async Task Tree_search_distinguishes_no_matches_from_an_unavailable_tree_and_reports_truncation()
+    {
+        await Listed();
+        var request = new LocalScreenLookJob(runA, talkA, FakeScreen.Mail, TreeOnly: true, Find: "absent");
+        screen.Picture = screen.Picture with { Tree = new string('a', ScreenJobs.MaxTreeCharacters + 1) };
+        var outcome = await Do(ConnectorJobKinds.ScreenTree, request);
+        outcome.Result.Deserialize<LocalScreenTreeResult>().Should().Be(new LocalScreenTreeResult("", true));
+        screen.Picture = screen.Picture with { Tree = null };
+        (await Do(ConnectorJobKinds.ScreenTree, request)).IsError.Should().BeTrue();
+        screen.Calls.Should().NotContain(call => call.Name == "capture");
     }
 
     [Theory]
@@ -969,6 +1081,28 @@ public sealed class ScreenJobTests : IDisposable
     #endregion
 
     #region Waiting For The Answer
+
+    [Fact]
+    public async Task Closing_a_screen_cancels_the_prompt_and_queue_and_ignores_a_late_approval()
+    {
+        var prompt = new Prompt();
+        var allowed = new AllowedApps(null, log);
+        using var asking = new ScreenJobs(screen, log, clock, allowed, prompt.Ask, ScreenLimits.For("linux"));
+        await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+        var first = Click(asking, FakeScreen.Mail);
+        prompt.Questions.Should().ContainSingle();
+        var queued = Click(asking, FakeScreen.Mail);
+        queued.IsCompleted.Should().BeFalse();
+
+        asking.Dispose();
+
+        var results = await Task.WhenAll(first, queued).WaitAsync(TimeSpan.FromSeconds(5), Token);
+        results.Select(Error).Should().Equal(ScreenJobs.NoScreenSentence, ScreenJobs.NoScreenSentence);
+        prompt.Answer(ScreenAppAnswer.AlwaysAllow);
+        allowed.Allows(FakeScreen.MailApp).Should().BeFalse();
+        screen.Actions.Should().BeEmpty();
+        Note(await Click(asking, FakeScreen.Mail)).Should().Be(ScreenJobs.NoScreenSentence);
+    }
 
     [Fact]
     public async Task An_action_waits_for_the_answer_and_carries_on_at_a_yes()
