@@ -50,6 +50,77 @@ public sealed class ScreenLimitsTests
     public void Each_systems_own_shells_settings_and_prompts_are_refused(string platform, string appId, string name, ScreenAppLimit limit) =>
         ScreenLimits.For(platform).AppLimit(appId, name).Should().Be(limit);
 
+    [Theory]
+    [InlineData("linux", "kitty")]
+    [InlineData("linux", "alacritty")]
+    [InlineData("linux", "foot")]
+    [InlineData("linux", "terminator")]
+    [InlineData("linux", "wezterm")]
+    [InlineData("linux", "gnome-terminal-server")]
+    [InlineData("linux", "tilix")]
+    [InlineData("linux", "xfce4-terminal")]
+    [InlineData("windows", "alacritty.exe")]
+    [InlineData("windows", "wezterm-gui.exe")]
+    [InlineData("windows", "mintty.exe")]
+    [InlineData("windows", "kitty.exe")]
+    [InlineData("macos", "com.googlecode.iterm2")]
+    [InlineData("macos", "dev.warp.Warp-Stable")]
+    [InlineData("macos", "net.kovidgoyal.kitty")]
+    [InlineData("macos", "com.github.wez.wezterm")]
+    [InlineData("macos", "com.mitchellh.ghostty")]
+    public void The_terminal_emulators_that_do_not_say_so_in_their_names_are_refused_by_system(string platform, string appId) =>
+        ScreenLimits.For(platform).AppLimit(appId, "Sample").Should().Be(ScreenAppLimit.Shell);
+
+    [Theory]
+    [InlineData("python.exe")]
+    [InlineData("python3")]
+    [InlineData("/usr/bin/python3.12")]
+    [InlineData("pythonw.exe")]
+    [InlineData("perl")]
+    [InlineData("ruby3.2")]
+    [InlineData("node.exe")]
+    [InlineData("osascript")]
+    [InlineData("wscript.exe")]
+    [InlineData("cscript.exe")]
+    [InlineData("mshta.exe")]
+    [InlineData("rundll32.exe")]
+    [InlineData("powershell.exe")]
+    [InlineData("pwsh")]
+    [InlineData("cmd.exe")]
+    [InlineData("bash")]
+    public void A_program_that_runs_whatever_it_is_given_is_refused_on_every_system(string appId)
+    {
+        ScreenLimits.RunsCode(appId).Should().BeTrue();
+
+        foreach (var platform in new[] { "windows", "macos", "linux" })
+        {
+            ScreenLimits.For(platform).AppLimit(appId, "Sample").Should().NotBe(ScreenAppLimit.None, platform);
+        }
+    }
+
+    [Theory]
+    [InlineData("nodejs-docs")]
+    [InlineData("com.sample.python-ide")]
+    [InlineData("pythonista")]
+    [InlineData("notepad.exe")]
+    [InlineData("firefox")]
+    [InlineData(null)]
+    public void An_app_that_only_has_the_word_in_its_name_does_not_run_whatever_it_is_given(string? appId) =>
+        ScreenLimits.RunsCode(appId).Should().BeFalse();
+
+    [Fact]
+    public void A_terminal_or_an_interpreter_is_a_shell_the_person_may_lift_on_a_desktop_and_never_on_a_phone()
+    {
+        foreach (var platform in new[] { "windows", "macos", "linux" })
+        {
+            var limits = ScreenLimits.For(platform);
+
+            limits.PersonMayLift(limits.AppLimit("kitty", "Sample")).Should().BeTrue(platform);
+        }
+
+        ScreenLimits.For("android").PersonMayLift(ScreenLimits.For("android").AppLimit("com.sample.term", "Sample")).Should().BeFalse();
+    }
+
     [Fact]
     public void Which_refused_apps_a_person_may_turn_off_depends_on_the_system()
     {

@@ -99,13 +99,17 @@ internal static class DesktopEntries
     /// <summary>The most bytes of a desktop entry that are read.</summary>
     public const int MaxBytes = 64 * 1024;
 
-    /// <summary>Programs that run what they are given, so the program file's name says nothing of the app. A shell is no app.</summary>
-    private static readonly HashSet<string> shells =
-        [with(StringComparer.Ordinal), "sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "busybox"];
+    /// <summary>Programs that start another program, which is the next word that is no option and no <c>NAME=value</c>.</summary>
+    private static readonly HashSet<string> wrappers =
+        [with(StringComparer.Ordinal), "env", "setsid", "nohup", "systemd-run", "nice", "timeout"];
 
-    /// <summary>Programs that start another, named in their arguments: the entry's own name is what the app is called then.</summary>
+    /// <summary>Programs that start another app, named in their arguments: the entry's own id is what the app is called then.</summary>
     private static readonly HashSet<string> launchers =
-        [with(StringComparer.Ordinal), "env", "flatpak", "snap", "gio", "gtk-launch", "gtk4-launch", "xdg-open", "setsid", "nohup", "systemd-run"];
+        [with(StringComparer.Ordinal), "flatpak", "snap", "gio", "gtk-launch", "gtk4-launch", "xdg-open"];
+
+    /// <summary>The options of a wrapper that take the word after them, which is not the program.</summary>
+    private static readonly HashSet<string> optionsWithValue =
+        [with(StringComparer.Ordinal), "-u", "--unset", "-C", "--chdir", "-S", "--split-string"];
 
     #endregion
 
@@ -146,6 +150,9 @@ internal static class DesktopEntries
                 Listed = keys.GetValueOrDefault("NoDisplay") != "true" && keys.GetValueOrDefault("Hidden") != "true",
                 Deleted = keys.GetValueOrDefault("Hidden") == "true",
                 InTerminal = keys.GetValueOrDefault("Terminal") == "true",
+                TerminalEmulator = (keys.GetValueOrDefault("Categories") ?? string.Empty)
+                    .Split(';')
+                    .Any(category => string.Equals(category.Trim(), "TerminalEmulator", StringComparison.OrdinalIgnoreCase)),
             }
             : null;
     }
@@ -153,12 +160,13 @@ internal static class DesktopEntries
     /// <summary>
     /// What the entry starts, with the link in the place its <c>Exec</c> line gives one (<c>%u</c> or <c>%U</c>), or null
     /// when it starts nothing a bot may be told of: a program the computer does not have, an app that runs in a
-    /// terminal, a shell, or, with a link, an app whose line takes none. <paramref name="find"/> gives a program's full
+    /// terminal (or a terminal emulator), a shell or a script interpreter however it is started, or, with a link, an app
+    /// whose line takes none. <paramref name="find"/> gives a program's full
     /// path from its name, or null.
     /// </summary>
     public static DesktopProgram? Program(DesktopEntry entry, Uri? link, Func<string, string?> find)
     {
-        if (entry.Deleted || entry.InTerminal || (entry.TryExec is { Length: > 0 } tried && find(tried) is null))
+        if (entry.Deleted || entry.InTerminal || entry.TerminalEmulator || (entry.TryExec is { Length: > 0 } tried && find(tried) is null))
         {
             return null;
         }
@@ -170,9 +178,7 @@ internal static class DesktopEntries
             return null;
         }
 
-        var program = DesktopPrograms.ProgramName(file);
-
-        if (shells.Contains(program))
+        if (Run(words, find) is not { } run || RunsAnything(run, words))
         {
             return null;
         }
@@ -184,8 +190,18 @@ internal static class DesktopEntries
             return null;
         }
 
-        var appId = launchers.Contains(program) ? entry.Id.Replace(".desktop", string.Empty, StringComparison.Ordinal) : program;
+        var appId = launchers.Contains(run) ? entry.Id.Replace(".desktop", string.Empty, StringComparison.Ordinal) : run;
         return new DesktopProgram(entry.Name, appId, file, arguments, link?.AbsoluteUri);
+    }
+
+    /// <summary>
+    /// The program file an entry's line runs once wrappers such as <c>env</c> and <c>setsid</c> are taken away, or null
+    /// when it cannot be told. Two entries of one id run the same program when this is the same.
+    /// </summary>
+    public static string? RunFile(DesktopEntry entry, Func<string, string?> find)
+    {
+        var words = Words(entry.Exec);
+        return words.Count == 0 ? null : Unwrapped(words, find);
     }
 
     /// <summary>
@@ -238,6 +254,69 @@ internal static class DesktopEntries
     #endregion
 
     #region Private Methods
+
+    // The name of the program that runs: the line's first word, or, behind a wrapper, the word it starts.
+    private static string? Run(List<string> words, Func<string, string?> find) =>
+        Unwrapped(words, find) is { } file ? DesktopPrograms.ProgramName(file).ToLowerInvariant() : null;
+
+    private static string? Unwrapped(List<string> words, Func<string, string?> find)
+    {
+        var at = 0;
+
+        while (at < words.Count)
+        {
+            if (find(words[at]) is not { } file)
+            {
+                return null;
+            }
+
+            if (!wrappers.Contains(DesktopPrograms.ProgramName(file)))
+            {
+                return file;
+            }
+
+            at = AfterOptions(words, at + 1, DesktopPrograms.ProgramName(file) == "env");
+        }
+
+        return null;
+    }
+
+    // Where the wrapped program is: past the options, and past the NAME=value words of env. A word that is not the
+    // program is found to be none, which refuses the entry, so a misread never lets a program through.
+    private static int AfterOptions(List<string> words, int at, bool assignments)
+    {
+        while (at < words.Count)
+        {
+            var word = words[at];
+
+            if (word == "--")
+            {
+                return at + 1;
+            }
+
+            if (optionsWithValue.Contains(word))
+            {
+                at += 2;
+            }
+            else if (word.StartsWith('-') || (assignments && word.Contains('=', StringComparison.Ordinal) && !word.StartsWith('/')))
+            {
+                at++;
+            }
+            else
+            {
+                return at;
+            }
+        }
+
+        return at;
+    }
+
+    // A program that runs what it is given, started plain or through a launcher's own option for it.
+    private static bool RunsAnything(string run, List<string> words) =>
+        ScreenLimits.RunsCode(run)
+        || (launchers.Contains(run) && words.Any(word =>
+            word == "--shell"
+            || (word.StartsWith("--command=", StringComparison.Ordinal) && ScreenLimits.RunsCode(word["--command=".Length..]))));
 
     // The arguments after the program, each field code replaced: the link where one is taken (and an argument that
     // holds one is left out when there is none), the app's name for %c, and nothing for the codes that stand for files.
@@ -337,6 +416,9 @@ internal sealed record DesktopEntry(string Id, string Name, string Exec, string?
 
     /// <summary>True for an app that runs inside a terminal, which would start the terminal.</summary>
     public bool InTerminal { get; init; }
+
+    /// <summary>True for an entry whose categories say it is a terminal emulator, which gives a bot a shell whatever it is called.</summary>
+    public bool TerminalEmulator { get; init; }
 }
 
 
@@ -482,7 +564,8 @@ internal static class WindowsCommands
 
     /// <summary>
     /// The shortcuts a listing names, each as a line of the shortcut's file name and the program it points to, parted by a
-    /// tab. A line with no target is a shortcut to something that is not a program file, such as a Store app, and is left out.
+    /// tab. A line with no target is a shortcut to something that is not a program file, such as a Store app, and is left out,
+    /// as is one to a shell or script interpreter (<c>python.exe</c>, <c>node.exe</c>), which runs whatever it is given.
     /// </summary>
     public static List<DesktopProgram> Shortcuts(string listing)
     {
@@ -495,6 +578,7 @@ internal static class WindowsCommands
             if (parts is [var shortcut, var target]
                 && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
                 && !DesktopPrograms.ProgramName(target).StartsWith("unins", StringComparison.OrdinalIgnoreCase)
+                && !ScreenLimits.RunsCode(target)
                 && NameOfShortcut(shortcut) is { Length: > 0 } name)
             {
                 programs.Add(new DesktopProgram(name, DesktopPrograms.ProgramName(target), target, []));
@@ -513,7 +597,7 @@ internal static class WindowsCommands
     {
         var words = Split(commandLine);
 
-        if (words.Count == 0 || !words[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        if (words.Count == 0 || !words[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || ScreenLimits.RunsCode(words[0]))
         {
             return null;
         }
