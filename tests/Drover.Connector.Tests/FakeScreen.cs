@@ -50,6 +50,9 @@ public sealed class FakeScreen : IScreen
 
     public bool IsLocked { get; set; }
 
+    /// <summary>The text on the clipboard, or null for none.</summary>
+    public string? Clipboard { get; set; }
+
     public HashSet<string> NeedForeground { get; } = [];
 
     /// <summary>Runs as each action arrives, before it is remembered, with the calls so far.</summary>
@@ -123,6 +126,19 @@ public sealed class FakeScreen : IScreen
 
     public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken) =>
         Action(new Touch("open", app.AppId, link?.AbsoluteUri ?? app.App), cancellationToken);
+
+    public Task<string?> ReadClipboard(CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("clipboard_read"));
+        return Task.FromResult(Clipboard);
+    }
+
+    public Task WriteClipboard(string text, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("clipboard_write", null, text));
+        Clipboard = text;
+        return Task.CompletedTask;
+    }
 
     public Task Release(CancellationToken cancellationToken)
     {

@@ -15,4 +15,6 @@ public enum ConnectorJobKind
     ScreenKey,
     ScreenScroll,
     ScreenOpen,
+    ScreenClipboardRead,
+    ScreenClipboardWrite,
 }
