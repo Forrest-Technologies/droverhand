@@ -11,5 +11,16 @@ public static class RecallTextBudget
         return 4 + flat.Length + flat.Count(character => character is '\\' or '"');
     }
 
+    public static int FactsCharacters(IReadOnlyList<string> facts) =>
+        facts.Select(FactLineCharacters).Sum() + Math.Max(0, facts.Count - 1);
+
+    public static int FactsAllowance(int maxCharacters, IReadOnlyList<string> facts, int omittedFacts = 0) =>
+        omittedFacts == 0 && FactsCharacters(facts) <= maxCharacters
+            ? Math.Max(0, maxCharacters)
+            : Math.Max(0, maxCharacters - OmittedNotice(facts.Count + omittedFacts).Length - 2);
+
+    public static string OmittedNotice(int count) =>
+        $"{count} recalled {(count == 1 ? "fact" : "facts")} did not fit.";
+
     #endregion
 }

@@ -36,7 +36,7 @@ public sealed class ServiceRecall(RecalledServiceMemory memory) : AIContextProvi
         var fullBody = Body(flatSummary.Length > 0 ? flatSummary : null, candidates);
         var factNoticeNeeded = memory.OmittedFacts > 0 || candidates.Count > 0 && fullBody.Length > allowance;
         var maximumLeftOut = memory.OmittedFacts + candidates.Count;
-        var factNotice = factNoticeNeeded ? OmittedNotice(maximumLeftOut) : string.Empty;
+        var factNotice = factNoticeNeeded ? RecallTextBudget.OmittedNotice(maximumLeftOut) : string.Empty;
         var firstBodyAllowance = BodyAllowance(allowance, factNotice);
         var summaryCut = flatSummary.Length > 0 && $"Summary: {Quoted(flatSummary)}".Length > firstBodyAllowance;
         var notices = Notices(maximumLeftOut, summaryCut, factNoticeNeeded);
@@ -185,7 +185,7 @@ public sealed class ServiceRecall(RecalledServiceMemory memory) : AIContextProvi
 
         if (includeFactNotice && leftOut > 0)
         {
-            notices.Add(OmittedNotice(leftOut));
+            notices.Add(RecallTextBudget.OmittedNotice(leftOut));
         }
 
         if (summaryCut)
@@ -195,9 +195,6 @@ public sealed class ServiceRecall(RecalledServiceMemory memory) : AIContextProvi
 
         return string.Join("\n\n", notices);
     }
-
-    private static string OmittedNotice(int leftOut) =>
-        $"{leftOut} recalled {(leftOut == 1 ? "fact" : "facts")} did not fit.";
 
     /// <summary>A fact or summary on one line, in quotes, with any quote or backslash in it escaped.</summary>
     private static string Quoted(string text) =>

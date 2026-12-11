@@ -57,6 +57,7 @@ public sealed class HonchoMemoryProviderTests : MemoryProviderConformance
             Exception: a release manager may commit after explicit approval.
 
             This unindented qualifier remains part of the newest rule.
+            [1111111111111111111] This digit-prefixed qualifier is not a timestamp.
 
             ## Deductive Observations
 
@@ -80,7 +81,10 @@ public sealed class HonchoMemoryProviderTests : MemoryProviderConformance
         recall!.Summary.Should().BeNull();
         recall.Facts.Should().HaveCount(2);
         recall.Facts[0].Should().StartWith("[2026-12-09 16:45:00]");
-        recall.Facts[0].Should().Contain("Exception: a release manager").And.Contain("unindented qualifier");
+        recall.Facts[0].Should()
+            .Contain("Exception: a release manager")
+            .And.Contain("unindented qualifier")
+            .And.Contain("digit-prefixed qualifier");
         recall.Facts[1].Should().StartWith("[2026-12-09 14:12:00]");
         recall.OmittedFacts.Should().Be(1);
 

@@ -396,10 +396,21 @@ public sealed class HonchoMemoryProvider(
 
         for (var index = 0; index < timestamp.Length; index++)
         {
-            if (index is 4 or 7 && timestamp[index] == '-'
-                || index is 10 && timestamp[index] == ' '
-                || index is 13 or 16 && timestamp[index] == ':')
+            var separator = index switch
             {
+                4 or 7 => '-',
+                10 => ' ',
+                13 or 16 => ':',
+                _ => (char?)null,
+            };
+
+            if (separator is { } expected)
+            {
+                if (timestamp[index] != expected)
+                {
+                    return false;
+                }
+
                 continue;
             }
 
@@ -414,21 +425,23 @@ public sealed class HonchoMemoryProvider(
 
     private static BoundedFacts BoundRepresentationFacts(IReadOnlyList<string> facts, int maxCharacters)
     {
+        List<string> normalized = [.. facts.Select(NoteText.Flatten).Where(fact => fact.Length > 0)];
+        var allowance = RecallTextBudget.FactsAllowance(maxCharacters, normalized);
         List<string> shown = [];
         var used = 0;
 
-        foreach (var fact in facts)
+        foreach (var fact in normalized)
         {
             var cost = RecallTextBudget.FactLineCharacters(fact) + (shown.Count > 0 ? 1 : 0);
 
-            if (used + cost <= maxCharacters)
+            if (used + cost <= allowance)
             {
                 shown.Add(fact);
                 used += cost;
             }
         }
 
-        return new BoundedFacts(shown, facts.Count - shown.Count);
+        return new BoundedFacts(shown, normalized.Count - shown.Count);
     }
 
     private static IEnumerable<object> Messages(MemoryScope scope, IReadOnlyList<MemoryTurn> turns)
