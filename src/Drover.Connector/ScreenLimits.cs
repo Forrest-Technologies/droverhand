@@ -386,6 +386,14 @@ public sealed class ScreenLimits
     }
 
     /// <summary>
+    /// True when the keys only leave the app in front and do nothing inside it: Home on a phone, which takes the
+    /// phone to its home screen. Such a press is let through from an app no bot is let into, so a bot is never stuck
+    /// behind the app its person was chatting in. Nothing else counts, and no other system has such a key.
+    /// </summary>
+    public bool Leaves(IReadOnlyList<string> keys) =>
+        string.Equals(Platform, "android", StringComparison.Ordinal) && keys is ["super"];
+
+    /// <summary>
     /// True when the keys, pressed together, hold a refused combination, in whatever order they are given and whichever
     /// of two like keys (left or right) is named. Extra keys beside a refused combination do not make it allowed.
     /// </summary>
@@ -652,7 +660,16 @@ public sealed class ScreenLimits
 /// </param>
 /// <param name="RefuseKeys">The key combinations <see cref="ScreenLimits"/> lists are refused.</param>
 /// <param name="RefuseText">Text of the shapes <see cref="ScreenLimits"/> lists is refused.</param>
-public sealed record ScreenChoices(bool AskForEachApp = true, bool RefuseApps = true, bool RefuseKeys = true, bool RefuseText = true)
+/// <param name="AskOnceForTheScreen">
+/// With <paramref name="AskForEachApp"/> on, the person is asked once per conversation for the whole screen, before
+/// a bot's first action there, instead of once for each app. The companion on a phone asks this way.
+/// </param>
+public sealed record ScreenChoices(
+    bool AskForEachApp = true,
+    bool RefuseApps = true,
+    bool RefuseKeys = true,
+    bool RefuseText = true,
+    bool AskOnceForTheScreen = false)
 {
     #region Constants
 

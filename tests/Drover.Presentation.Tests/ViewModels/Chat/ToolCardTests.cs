@@ -263,7 +263,7 @@ public sealed class ToolCardTests
     public async Task A_bot_asking_to_use_a_persons_screen_says_what_approving_allows_on_which_computer(string tool, string arguments)
     {
         const string Consent =
-            "Sample bot and the bots it hands work to want to use the screen of Sample laptop for this conversation. They can see the apps on it and use them. Each app asks you once.";
+            "Sample bot and the bots it hands work to want to use the screen of Sample laptop for this conversation. They can see the apps on it and use them. The computer asks you before a bot first acts there.";
         const string Shared = "Everyone in this conversation sees what it does and what it tells them about your screen.";
         List<(Guid, bool)> answers = [];
         var call = Call(tool, arguments, "awaiting_approval") with

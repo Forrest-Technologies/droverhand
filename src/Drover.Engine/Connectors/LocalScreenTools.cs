@@ -37,7 +37,7 @@ public static class LocalScreenTools
 
     /// <summary>What a bot is told of an Android phone or tablet, which has no keyboard's worth of keys.</summary>
     public const string AndroidKeys =
-        "On Android, a phone or a tablet, the only keys are enter, backspace, escape for Back, super for Home, menu for the recent apps, page_up and page_down, one at a time; a right click is a long press.";
+        "On Android, a phone or a tablet, the only keys are enter, backspace, escape for Back, super for Home, menu for the recent apps, page_up and page_down, one at a time; a right click is a long press. super works from any listed window, even an app bots are kept out of such as DroverHand: press it there to reach the home screen.";
 
     private const string AndroidPlatform = "android";
 

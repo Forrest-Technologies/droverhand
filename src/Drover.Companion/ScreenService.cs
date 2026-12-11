@@ -48,6 +48,17 @@ public sealed class ScreenService : AccessibilityService
 
     #endregion
 
+    #region Public Methods
+
+    /// <summary>The package of the app in front, or null when Android gives none.</summary>
+    public string? ForegroundApp()
+    {
+        using var root = RootInActiveWindow;
+        return root?.PackageName;
+    }
+
+    #endregion
+
     #region The Person's Touch
 
     private void WatchForTouches()

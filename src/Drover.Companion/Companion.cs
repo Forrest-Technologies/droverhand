@@ -195,15 +195,22 @@ public sealed class Companion
 
     /// <summary>
     /// A touch began somewhere on the screen. While a bot holds the screen and the person's switch is on, a touch that
-    /// is not the bot's own pauses it.
+    /// is not the bot's own pauses it. A touch in an app no bot is let into, such as DroverHand where the person chats
+    /// with the bot, takes nothing from the bot and pauses nothing.
     /// </summary>
     public void PersonTouched()
     {
-        if (Switches.PauseOnTouch && jobs is { Status: { Active: true, Paused: false } } held && touches.IsThePersons())
+        if (Switches.PauseOnTouch && jobs is { Status: { Active: true, Paused: false } } held && touches.IsThePersons()
+            && !InAnAppBotsAreKeptOutOf())
         {
             held.Pause();
         }
     }
+
+    /// <summary>True when the app in front is one no bot is let into whatever the person chose.</summary>
+    private bool InAnAppBotsAreKeptOutOf() =>
+        service?.ForegroundApp() is { } front
+        && ScreenLimits.For(LocalProcess.Platform).AppLimit(front, null) is ScreenAppLimit.Itself or ScreenAppLimit.System;
 
     /// <summary>Starts or stops offering the screen, by what holds now. Called whenever a step may have changed.</summary>
     public async Task Refresh()

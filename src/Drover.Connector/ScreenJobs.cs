@@ -3,11 +3,11 @@ namespace Drover.Connector;
 /// <summary>
 /// Every screen job on this computer passes through here, whichever space's connector claimed it, so a host makes one
 /// and hands it to each <see cref="ConnectorLoop"/>. It holds what belongs to the computer: the one screen session and
-/// the root run that holds it, Pause, and "Let bots take over the screen". Before <see cref="IScreen"/> is called it
+/// the conversation that holds it, Pause, and "Let bots take over the screen". Before <see cref="IScreen"/> is called it
 /// checks the job again, whatever the server sent: the window was listed in this session, the point is inside the
 /// last picture of that window, the keys are from the fixed list and the text is within the limit, the app, the keys
 /// and the text are none that <see cref="ScreenLimits"/> refuses, and the person said yes to the app. A job for a
-/// paused screen, or from a run that does not hold the session, never reaches the screen. What the screen shows comes
+/// paused screen, or from a conversation that does not hold the session, never reaches the screen. What the screen shows comes
 /// back as data and is never read here. Neither a picture nor typed text is logged or written anywhere.
 /// </summary>
 /// <param name="screen">The computer's screen, as the desktop app supplies it.</param>
@@ -19,13 +19,18 @@ namespace Drover.Connector;
 /// app can be allowed, so every action is refused in words.
 /// </param>
 /// <param name="limits">What this computer refuses whatever is asked. With none given, its own system's limits.</param>
+/// <param name="answerWait">
+/// How long an action waits for its person's answer to the prompt it opened before it is answered that the yes is
+/// still needed. With none given, <see cref="AnswerWait"/>. Zero answers at once.
+/// </param>
 public sealed class ScreenJobs(
     IScreen screen,
     ILogger logger,
     TimeProvider? clock = null,
     AllowedApps? always = null,
     Func<ScreenAppQuestion, CancellationToken, Task<ScreenAppAnswer>>? ask = null,
-    ScreenLimits? limits = null) : IDisposable
+    ScreenLimits? limits = null,
+    TimeSpan? answerWait = null) : IDisposable
 {
     #region Private Fields
 
@@ -48,6 +53,11 @@ public sealed class ScreenJobs(
     /// still open.
     /// </summary>
     private readonly Dictionary<Asked, ScreenAppAnswer?> asked = [];
+
+    /// <summary>Completed when the prompt about an app in a conversation closes, answered or not.</summary>
+    private readonly Dictionary<Asked, TaskCompletionSource> answering = [];
+
+    private readonly TimeSpan waitForAnswer = answerWait ?? AnswerWait;
 
     /// <summary>
     /// The end of what was typed into each listed window in this session, so a refused text cannot be typed in two
@@ -144,6 +154,15 @@ public sealed class ScreenJobs(
     /// <summary>How long after its last screen job a session ends.</summary>
     public static readonly TimeSpan SessionIdle = TimeSpan.FromSeconds(120);
 
+    /// <summary>
+    /// How long an action waits for the person to answer the prompt it opened, so a yes lets the bot carry on
+    /// without being asked to try again.
+    /// </summary>
+    public static readonly TimeSpan AnswerWait = TimeSpan.FromSeconds(60);
+
+    /// <summary>What a question about the whole screen is kept under, in place of an app's identity.</summary>
+    public const string WholeScreenId = "*";
+
     /// <summary>The longest letting go of held keys and buttons may take.</summary>
     public static readonly TimeSpan ReleaseLimit = TimeSpan.FromSeconds(10);
 
@@ -208,7 +227,12 @@ public sealed class ScreenJobs(
         kind is ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenClick
             or ConnectorJobKinds.ScreenType or ConnectorJobKinds.ScreenKey or ConnectorJobKinds.ScreenScroll;
 
-    public static string InUseSentence(string computer) => $"{computer}'s screen is in use by another conversation.";
+    /// <summary>
+    /// What a job from another conversation is told while one holds the screen: which bot holds it, when it is free
+    /// again by itself, and how its person frees it at once.
+    /// </summary>
+    public static string InUseSentence(string computer, string bot) =>
+        $"{computer}'s screen is in use by {bot} in another conversation. It is free again {SessionIdle.TotalSeconds:0} seconds after that conversation's last action, or at once when its person presses Pause and then Resume on {computer}.";
 
     public static string PausedSentence(string person, string computer) => $"{person} paused the screen of {computer}.";
 
@@ -311,13 +335,21 @@ public sealed class ScreenJobs(
         Announce();
     }
 
-    /// <summary>Only the person resumes, from the app.</summary>
+    /// <summary>
+    /// Only the person resumes, from the app. Pause and then Resume also frees the screen from the conversation that
+    /// held it, when none of its jobs is running, so the next conversation to ask gets it at once.
+    /// </summary>
     public void Resume()
     {
         lock (gate)
         {
             paused = false;
             takenBackUnsaid = false;
+
+            if (holder is not null && running == 0)
+            {
+                EndSession();
+            }
         }
 
         Announce();
@@ -337,7 +369,7 @@ public sealed class ScreenJobs(
             return Refused(action, IncompleteSentence);
         }
 
-        var asking = new Holder(caller.Connector, job.Run.ToLowerInvariant(), job.Conversation.ToLowerInvariant());
+        var asking = new Holder(caller.Connector, job.Conversation.ToLowerInvariant());
         var bot = BotName(job.Bot);
 
         if (Enter(asking, bot, caller, action) is { } busy)
@@ -377,8 +409,9 @@ public sealed class ScreenJobs(
     #region Session And Pause
 
     /// <summary>
-    /// Lets the job into the session, or says at once why not. A session starts at the first job of a root run and
-    /// ends <see cref="SessionIdle"/> after its last; until then no other run, conversation or connector gets in.
+    /// Lets the job into the session, or says at once why not. A session starts at the first job of a conversation and
+    /// ends <see cref="SessionIdle"/> after its last; until then no other conversation or connector gets in. Every run
+    /// of the holding conversation is let in: each message the person sends starts a new run there.
     /// </summary>
     private string? Enter(Holder asking, string bot, ScreenCaller caller, bool action)
     {
@@ -403,7 +436,7 @@ public sealed class ScreenJobs(
 
             if (holder != asking)
             {
-                return InUseSentence(caller.Computer);
+                return InUseSentence(caller.Computer, holderBot);
             }
 
             running++;
@@ -590,7 +623,7 @@ public sealed class ScreenJobs(
                 return Refused(action, LockedSentence(caller.Computer));
             }
 
-            if (job.App is { } app && Unanswered(asking, bot, caller, app) is { } unanswered)
+            if (job.App is { } app && await Unanswered(asking, bot, caller, app, cancellationToken) is { } unanswered)
             {
                 return Refused(action, unanswered);
             }
@@ -795,12 +828,18 @@ public sealed class ScreenJobs(
             return new(IncompleteSentence, null);
         }
 
-        if ((WindowRefusal(job.Window) ?? KeysRefusal(job.Keys) ?? CombinationRefusal(job.Window, job.Keys)) is { } refusal)
+        // Home on a phone leaves the app in front and does nothing in it, so it is let through from any listed window:
+        // a bot is never stuck behind the app its person chats in. It still needs the yes for the screen.
+        var leaves = refused.Leaves(job.Keys);
+        var windowRefusal = leaves ? ListedRefusal(job.Window) : WindowRefusal(job.Window);
+
+        if ((windowRefusal ?? KeysRefusal(job.Keys) ?? CombinationRefusal(job.Window, job.Keys)) is { } refusal)
         {
             return new(refusal, null);
         }
 
         List<string> keys = [.. job.Keys];
+        var needsYes = leaves && !AsksForTheScreen ? null : Listed(job.Window);
         return new(
             null,
             cancellationToken => Act(
@@ -808,7 +847,7 @@ public sealed class ScreenJobs(
                 [(foreground, stopping) => PressAndRemember(job.Window, keys, foreground, stopping)],
                 cancellationToken,
                 ScreenLimits.WouldType(keys) ? stopping => FieldRefusal(job.Window, null, stopping) : null),
-            Listed(job.Window));
+            needsYes);
     }
 
     private Checked Scroll(LocalScreenScrollJob? job)
@@ -1007,54 +1046,106 @@ public sealed class ScreenJobs(
     #region The Person's Yes For An App
 
     /// <summary>
-    /// Null when the person allowed the app: always, or in this conversation. Otherwise the sentence the action is
-    /// answered at once, and at the first action in the app in a conversation the prompt is shown. The run never
-    /// waits for the answer: its next action in the app finds it.
+    /// Null when the person allowed the app: always, or in this conversation. Otherwise the person is asked, at the
+    /// first action in the app in a conversation, and the action waits up to <see cref="AnswerWait"/> for the answer,
+    /// so a yes lets it go on at once. With no answer by then it is answered with the sentence that says so, and its
+    /// next action finds the answer. Where the person chose to be asked once for the whole screen
+    /// (<see cref="ScreenChoices.AskOnceForTheScreen"/>), the question is about the screen and not the app.
     /// </summary>
-    private string? Unanswered(Holder asking, string bot, ScreenCaller caller, ScreenWindow window)
+    private async Task<string?> Unanswered(Holder asking, string bot, ScreenCaller caller, ScreenWindow window, CancellationToken cancellationToken)
     {
-        if (ScreenLimits.Identity(window.AppId) is not { } identity)
+        var whole = AsksForTheScreen;
+        var identity = ScreenLimits.Identity(window.AppId);
+
+        if (identity is null && !whole)
         {
             return UnidentifiedAppSentence;
         }
 
         var app = NameOf(window);
-        var about = new Asked(asking.Connector, asking.Conversation, identity);
-        var allowed = false;
+        var subject = whole ? Shown(caller.Computer, "this computer") : app;
+        var about = new Asked(asking.Connector, asking.Conversation, whole ? WholeScreenId : identity!);
+        var question = new ScreenAppQuestion(subject, about.App, asking.Conversation, caller, bot);
+        var (verdict, waiting) = Decide(about, identity, app, subject, question, caller, bot, mayAsk: true);
+
+        if (waiting is null || waitForAnswer <= TimeSpan.Zero)
+        {
+            return verdict;
+        }
+
+        try
+        {
+            await waiting.WaitAsync(waitForAnswer, time, cancellationToken);
+        }
+        catch (TimeoutException unanswered)
+        {
+            // The prompt stays open; the bot is told the yes is still needed, and its next action finds the answer.
+            logger.LogInformation(unanswered, "The person has not answered the prompt yet.");
+            return verdict;
+        }
+
+        return Decide(about, identity, app, subject, question, caller, bot, mayAsk: false).Verdict;
+    }
+
+    /// <summary>
+    /// What is known now of the person's yes: null when allowed, else the sentence, with the prompt to wait for while
+    /// one is open. The prompt is opened here at the first ask, and never while this holds its own state.
+    /// </summary>
+    private (string? Verdict, Task? Waiting) Decide(
+        Asked about,
+        string? identity,
+        string app,
+        string subject,
+        ScreenAppQuestion question,
+        ScreenCaller caller,
+        string bot,
+        bool mayAsk)
+    {
         var moved = false;
         var first = false;
+        (string? Verdict, Task? Waiting) decided;
 
         lock (gate)
         {
             var known = asked.TryGetValue(about, out var answer);
 
             // A no the person gave in this conversation holds even where they chose not to be asked.
-            if (alwaysAllowed.Allows(identity) || answer is ScreenAppAnswer.AllowOnce
+            if ((identity is not null && alwaysAllowed.Allows(identity)) || answer is ScreenAppAnswer.AllowOnce
                 || (!Choices.AskForEachApp && answer is not ScreenAppAnswer.DontAllow))
             {
-                allowed = true;
                 moved = !string.Equals(inUse, app, StringComparison.Ordinal);
                 inUse = app;
+                decided = (null, null);
             }
             else if (answer is ScreenAppAnswer.DontAllow)
             {
-                return NotAllowedSentence(caller.Person, app);
+                decided = (NotAllowedSentence(caller.Person, subject), null);
             }
             else if (!known && ask is null)
             {
-                return CannotAskSentence(app);
+                decided = (CannotAskSentence(subject), null);
+            }
+            else if (!known && !mayAsk)
+            {
+                decided = (NeedsYesSentence(bot, subject), null);
             }
             else
             {
-                first = !known;
-                asked[about] = null;
+                if (!known)
+                {
+                    first = true;
+                    asked[about] = null;
+                    answering[about] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+
+                decided = (NeedsYesSentence(bot, subject), answering.GetValueOrDefault(about)?.Task);
             }
         }
 
         if (first)
         {
             // The prompt is the host's code, so it is never called while this holds its own state.
-            _ = Ask(about, new ScreenAppQuestion(app, identity, asking.Conversation, caller, bot));
+            _ = Ask(about, question);
         }
 
         if (moved)
@@ -1062,8 +1153,11 @@ public sealed class ScreenJobs(
             Announce();
         }
 
-        return allowed ? null : NeedsYesSentence(bot, app);
+        return decided;
     }
+
+    /// <summary>True when the person is asked once per conversation for the whole screen rather than for each app.</summary>
+    private bool AsksForTheScreen => Choices is { AskForEachApp: true, AskOnceForTheScreen: true };
 
     /// <summary>
     /// Shows the prompt and keeps the answer. "Always allow" is kept on the computer; the other two are kept for the
@@ -1082,21 +1176,34 @@ public sealed class ScreenJobs(
             logger.LogWarning("Asking the person about an app failed: {Failure}", exception.GetType().Name);
         }
 
+        // "Always allow" for the whole screen is not kept past the conversation: the person turns that on in the app.
+        if (answer is ScreenAppAnswer.AlwaysAllow && about.App == WholeScreenId)
+        {
+            answer = ScreenAppAnswer.AllowOnce;
+        }
+
+        TaskCompletionSource? closed;
+
         lock (gate)
         {
+            answering.Remove(about, out closed);
+
             if (answer is ScreenAppAnswer.AllowOnce or ScreenAppAnswer.DontAllow)
             {
                 asked[about] = answer;
-                return;
             }
-
-            asked.Remove(about);
-
-            if (answer is ScreenAppAnswer.AlwaysAllow)
+            else
             {
-                alwaysAllowed.Add(question.AppId, question.App);
+                asked.Remove(about);
+
+                if (answer is ScreenAppAnswer.AlwaysAllow)
+                {
+                    alwaysAllowed.Add(question.AppId, question.App);
+                }
             }
         }
+
+        closed?.TrySetResult();
 
         // "Always allow" changed the list the desktop app shows.
         if (answer is ScreenAppAnswer.AlwaysAllow)
@@ -1109,14 +1216,18 @@ public sealed class ScreenJobs(
 
     #region Checks
 
-    private string? WindowRefusal(string? window)
+    private string? WindowRefusal(string? window) =>
+        ListedRefusal(window) ?? AppRefusal(Listed(window!)!);
+
+    /// <summary>Why a window cannot be acted on whatever its app: it is no id, or not in the last list.</summary>
+    private string? ListedRefusal(string? window)
     {
         if (!IsId(window))
         {
             return IncompleteSentence;
         }
 
-        return Listed(window) is { } known ? AppRefusal(known) : NotListedSentence;
+        return Listed(window) is null ? NotListedSentence : null;
     }
 
     /// <summary>Why no bot is let into the window's app whatever its person says, or null when they may be asked.</summary>
@@ -1287,8 +1398,8 @@ public sealed class ScreenJobs(
 
     #region Nested Types
 
-    /// <summary>The root run a session belongs to, with its conversation and the connector that claimed its jobs.</summary>
-    private sealed record Holder(Guid Connector, string Run, string Conversation);
+    /// <summary>The conversation a session belongs to, with the connector that claimed its jobs.</summary>
+    private sealed record Holder(Guid Connector, string Conversation);
 
     /// <summary>A job after its checks: the sentence it is refused with, or the work on the screen it may now do.</summary>
     /// <summary><c>App</c> is the window an action lands in, whose app needs the person's yes; a look and a list have none.</summary>

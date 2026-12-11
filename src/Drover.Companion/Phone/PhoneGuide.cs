@@ -48,7 +48,12 @@ public static class PhoneGuide
     public const string GuardedAppsSentence =
         "These stay refused unless you turn this on: apps that keep passwords, banks, wallets and trading apps. A bot's model sees what they show.";
 
-    public const string EveryAppSentence = "While this is off, a bot asks you once before it uses each app.";
+    public const string FullAutoWords = "Full auto";
+
+    public const string EveryAppSentence =
+        "While this is off, this phone asks you before a bot takes it over, once in each conversation. On, bots take over without asking.";
+
+    public const string TakeOverQuestionWords = "Allow lasts for this conversation. Don't allow stops it.";
 
     public const string TouchSentence = "Stop in the notification always pauses, whatever this is set to.";
 
@@ -77,7 +82,7 @@ public static class PhoneGuide
                 PhoneStep.Notifications,
                 phone.Notifications,
                 "Allow notifications",
-                "Stop is in a notification, and so is the question a bot asks before it uses an app. No bot can use this screen without them.",
+                "Stop is in a notification, and so is the question a bot asks before it takes over this phone. No bot can use this screen without them.",
                 "Allow notifications"),
         ];
 

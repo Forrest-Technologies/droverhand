@@ -73,15 +73,17 @@ The notification's own window belongs to the system's interface, which no bot is
 
 ## The person's yes, and the switches
 
-The first action in an app in a conversation asks, as on a desktop. The question is a notification: "Atlas needs your yes to use Mail.", with "Allow once", "Always allow" and "Don't allow". Until it is answered each action in that app gets that sentence and the run does not wait. "Always allow" is kept in a file on the phone, listed in the companion under "Apps bots may always use", each with Remove.
+Before a bot's first action on the phone in a conversation, the phone asks once for the whole phone, not for each app ([ADR 0046](../adr/0046-a-phone-asks-once-before-a-bot-takes-it-over.md); `ScreenChoices.AskOnceForTheScreen`). The question is a notification: "Atlas needs your yes to use CPH2749.", "Allow lasts for this conversation. Don't allow stops it.", with "Allow" and "Don't allow". The action waits up to 60 seconds for the answer and goes on at "Allow"; with no answer by then it gets that sentence, and its next action finds the answer. The yes is kept for the conversation only. Apps kept under "Apps bots may always use" (from an earlier version's "Always allow") need no question, each with Remove.
+
+Home (`super`) presses from any listed window, DroverHand included: it takes the phone to its home screen and does nothing inside the app, so a bot is never stuck behind the app its person chats in (`ScreenLimits.Leaves`). It still needs the yes for the phone. Every other action in a refused app stays refused.
 
 Three switches in the companion, each the person's own choice, kept on the phone only (`PhoneSettings`, a file in the app's storage). Nothing the server sends reads or sets them. The first two are the choices a desktop has under "Advanced" ([22-your-own-computer.md](22-your-own-computer.md), "What the person can turn off", [ADR 0043](../adr/0043-a-person-may-loosen-the-screens-safeguards.md)): `PhoneSwitches.Choices` turns them into the `ScreenChoices` the companion hands `ScreenJobs.Choices`, which is the one place a person's choice reaches the checks. The third is the companion's own.
 
 | Switch | Default | What it changes |
 | --- | --- | --- |
-| "Always allow every app" | Off | On: no app asks; an app the person answered "Don't allow" for in a conversation stays refused there. `ScreenChoices.AskForEachApp` false |
-| "Let bots into password and money apps" | Off | On: an app that keeps passwords or money is treated like any other. It still asks for its yes unless the switch above is on. `ScreenChoices.RefuseApps` false, which on Android lifts those apps only (`ScreenLimits.PersonMayLift`) |
-| "Pause when I touch the screen" | On | Off: a touch no longer pauses. Stop in the notification always does. Not a `ScreenChoices` flag: the companion reads it when a touch begins |
+| "Full auto" | Off | Off: the phone asks once per conversation before a bot takes it over. On: nothing asks; a "Don't allow" given in a conversation stays there. `ScreenChoices.AskForEachApp` false (kept as `allowEveryApp`) |
+| "Let bots into password and money apps" | Off | On: an app that keeps passwords or money is treated like any other. It is covered by the yes for the phone unless the switch above is on. `ScreenChoices.RefuseApps` false, which on Android lifts those apps only (`ScreenLimits.PersonMayLift`) |
+| "Pause when I touch the screen" | On | Off: a touch no longer pauses. Stop in the notification always does. A touch while DroverHand or the system's interface is in front never pauses, since no bot acts there: the person chatting with the bot does not stop it. Not a `ScreenChoices` flag: the companion reads it when a touch begins |
 
 The companion has no switch for the refused key combinations or the refused text, so `ScreenChoices.RefuseKeys` and `RefuseText` stay true on a phone.
 

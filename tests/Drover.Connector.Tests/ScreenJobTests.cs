@@ -271,9 +271,10 @@ public sealed class ScreenJobTests : IDisposable
         otherRun.IsCompleted.Should().BeTrue("another run is answered at once, while the holder's action is still running");
         otherTalk.IsCompleted.Should().BeTrue();
         otherSpace.IsCompleted.Should().BeTrue();
-        Error(await otherRun).Should().Be("Sam's laptop's screen is in use by another conversation.");
-        Note(await otherTalk).Should().Be("Sam's laptop's screen is in use by another conversation.");
-        Note(await otherSpace).Should().Be("Work laptop's screen is in use by another conversation.", "another space's connector on this computer shares the one session");
+        Error(await otherRun).Should().Be(
+            "Sam's laptop's screen is in use by A bot in another conversation. It is free again 120 seconds after that conversation's last action, or at once when its person presses Pause and then Resume on Sam's laptop.");
+        Note(await otherTalk).Should().Be(ScreenJobs.InUseSentence("Sam's laptop", ScreenJobs.UnnamedBot));
+        Note(await otherSpace).Should().Be(ScreenJobs.InUseSentence("Work laptop", ScreenJobs.UnnamedBot), "another space's connector on this computer shares the one session");
         screen.Calls.Should().HaveCount(before, "a run that does not hold the session never reaches the screen");
 
         hold.SetResult();
@@ -287,17 +288,17 @@ public sealed class ScreenJobTests : IDisposable
         await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail));
 
         clock.Advance(TimeSpan.FromSeconds(119));
-        Error(await List(runB, talkB)).Should().Be(ScreenJobs.InUseSentence("Sam's laptop"));
+        Error(await List(runB, talkB)).Should().Be(ScreenJobs.InUseSentence("Sam's laptop", ScreenJobs.UnnamedBot));
         Done(await Click(element: "e12")).Should().BeTrue("the holder's own job keeps the session");
 
         clock.Advance(TimeSpan.FromSeconds(119));
-        Error(await List(runB, talkB)).Should().Be(ScreenJobs.InUseSentence("Sam's laptop"), "a refused job does not shorten or lengthen the session");
+        Error(await List(runB, talkB)).Should().Be(ScreenJobs.InUseSentence("Sam's laptop", ScreenJobs.UnnamedBot), "a refused job does not shorten or lengthen the session");
 
         clock.Advance(TimeSpan.FromSeconds(1));
         var click = await Do(ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runB, talkB, FakeScreen.Mail, null, 10, 10, "left", false));
         Note(click).Should().Be(ScreenJobs.NotListedSentence, "the new session starts with nothing listed and no picture");
         (await List(runB, talkB)).IsError.Should().BeFalse();
-        Error(await List(runA, talkA)).Should().Be(ScreenJobs.InUseSentence("Sam's laptop"), "the first run now waits like any other");
+        Error(await List(runA, talkA)).Should().Be(ScreenJobs.InUseSentence("Sam's laptop", ScreenJobs.UnnamedBot), "the first run now waits like any other");
     }
 
     [Fact]
@@ -309,10 +310,38 @@ public sealed class ScreenJobTests : IDisposable
         var working = Click(element: "e12");
 
         clock.Advance(TimeSpan.FromSeconds(300));
-        Error(await List(runB, talkB)).Should().Be(ScreenJobs.InUseSentence("Sam's laptop"));
+        Error(await List(runB, talkB)).Should().Be(ScreenJobs.InUseSentence("Sam's laptop", ScreenJobs.UnnamedBot));
 
         hold.SetResult();
         Done(await working).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Each_new_message_in_the_holding_conversation_keeps_the_screen()
+    {
+        await Listed();
+        Done(await Click(element: "e12")).Should().BeTrue();
+
+        // The person's next message starts a new root run in the same conversation.
+        var next = await Do(ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runB, talkA, FakeScreen.Mail, "e12", null, null, "left", false));
+        var listed = await List(runB, talkA);
+
+        Done(next).Should().BeTrue("a run of the holding conversation is never another conversation");
+        listed.IsError.Should().BeFalse();
+        Error(await List(runA, talkB)).Should().StartWith("Sam's laptop's screen is in use by A bot in another conversation.");
+    }
+
+    [Fact]
+    public async Task Pause_and_then_resume_frees_the_screen_for_the_next_conversation()
+    {
+        await List(runA, talkA);
+        Error(await List(runB, talkB)).Should().StartWith("Sam's laptop's screen is in use");
+
+        jobs.Pause();
+        jobs.Resume();
+
+        (await List(runB, talkB)).IsError.Should().BeFalse("the person freed the screen without waiting for it to end");
+        Error(await List(runA, talkA)).Should().StartWith("Sam's laptop's screen is in use", "the other conversation now holds it");
     }
 
     #endregion
@@ -736,7 +765,7 @@ public sealed class ScreenJobTests : IDisposable
         screen.Open.Add(new ScreenWindow("w-pass", "Passwords (sample)", "Logins (sample)", "com.sample.passwords"));
         screen.Open.Add(new ScreenWindow("w-bank", "Sample Bank", "Accounts (sample)", "com.sample.app"));
         var prompt = new Prompt();
-        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"));
+        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero);
         var hidden = await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
 
         Note(await Click(asking, "w-pass")).Should().StartWith("Bots are never let into Passwords (sample)");
@@ -768,7 +797,7 @@ public sealed class ScreenJobTests : IDisposable
         screen.Open.Add(new ScreenWindow("w-shell", "Shell (sample)", null, "com.android.shell"));
         screen.Open.Add(new ScreenWindow("w-unknown", "Mystery (sample)", null, null));
         var prompt = new Prompt();
-        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"))
+        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero)
         {
             Choices = new ScreenChoices(AskForEachApp: false, RefuseApps: false, RefuseKeys: false, RefuseText: false),
         };
@@ -939,6 +968,116 @@ public sealed class ScreenJobTests : IDisposable
 
     #endregion
 
+    #region Waiting For The Answer
+
+    [Fact]
+    public async Task An_action_waits_for_the_answer_and_carries_on_at_a_yes()
+    {
+        var prompt = new Prompt();
+        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("linux"));
+        await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+
+        var click = Click(asking, FakeScreen.Mail);
+        await WaitUntil(() => prompt.Questions.Count == 1);
+        click.IsCompleted.Should().BeFalse("the action waits for its person instead of asking the bot to try again");
+        screen.Actions.Should().BeEmpty();
+
+        prompt.Answer(ScreenAppAnswer.AllowOnce);
+
+        Done(await click).Should().BeTrue();
+        screen.Actions.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task An_unanswered_prompt_says_the_yes_is_needed_and_the_next_action_finds_the_answer()
+    {
+        var prompt = new Prompt();
+        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("linux"));
+        await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+
+        var click = Click(asking, FakeScreen.Mail);
+        await WaitUntil(() => prompt.Questions.Count == 1);
+        clock.Advance(ScreenJobs.AnswerWait);
+
+        Note(await click).Should().Be("A bot needs your yes to use Mail.");
+        prompt.Answer(ScreenAppAnswer.AllowOnce);
+        Done(await Click(asking, FakeScreen.Mail)).Should().BeTrue();
+        prompt.Questions.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_phone_asks_once_per_conversation_before_a_bot_takes_it_over()
+    {
+        var phone = new ScreenCaller(laptop.Connector, "CPH2749", "Sam");
+        var prompt = new Prompt();
+        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero)
+        {
+            Choices = ScreenChoices.Safe with { AskOnceForTheScreen = true },
+        };
+        await asking.Do(ConnectorJobKinds.ScreenWindows, Json(new LocalScreenJob(runA, talkA, "Atlas")), phone, Token);
+
+        var first = await asking.Do(ConnectorJobKinds.ScreenClick, Json(new LocalScreenClickJob(runA, talkA, FakeScreen.Mail, "e12", null, null, "left", false, "Atlas")), phone, Token);
+
+        Note(first).Should().Be("Atlas needs your yes to use CPH2749.");
+        prompt.Questions.Should().ContainSingle().Which.AppId.Should().Be(ScreenJobs.WholeScreenId);
+        prompt.Answer(ScreenAppAnswer.AlwaysAllow);
+
+        Done(await asking.Do(ConnectorJobKinds.ScreenClick, Json(new LocalScreenClickJob(runA, talkA, FakeScreen.Mail, "e12", null, null, "left", false)), phone, Token)).Should().BeTrue();
+        Done(await asking.Do(ConnectorJobKinds.ScreenClick, Json(new LocalScreenClickJob(runB, talkA, FakeScreen.Notes, "e12", null, null, "left", false)), phone, Token))
+            .Should().BeTrue("one yes covers every app the bot may use in the conversation");
+        prompt.Questions.Should().ContainSingle();
+
+        clock.Advance(ScreenJobs.SessionIdle);
+        await asking.Do(ConnectorJobKinds.ScreenWindows, Json(new LocalScreenJob(runA, talkB)), phone, Token);
+        Note(await asking.Do(ConnectorJobKinds.ScreenClick, Json(new LocalScreenClickJob(runA, talkB, FakeScreen.Mail, "e12", null, null, "left", false)), phone, Token))
+            .Should().Be("A bot needs your yes to use CPH2749.", "a yes for the whole phone is never kept past its conversation");
+    }
+
+    [Fact]
+    public async Task On_a_phone_home_leaves_an_app_no_bot_is_let_into()
+    {
+        screen.Open.Add(new ScreenWindow("w-drover", "DroverHand", "Atlas", "com.forresttechnologies.drover"));
+        using var asking = new ScreenJobs(screen, log, clock, Allowing(FakeScreen.MailApp), new Prompt().Ask, ScreenLimits.For("android"), TimeSpan.Zero);
+        await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+
+        var home = await Do(asking, ConnectorJobKinds.ScreenKey, new LocalScreenKeyJob(runA, talkA, "w-drover", ["super"]));
+        var back = await Do(asking, ConnectorJobKinds.ScreenKey, new LocalScreenKeyJob(runA, talkA, "w-drover", ["escape"]));
+        var tap = await Click(asking, "w-drover");
+        var unlisted = await Do(asking, ConnectorJobKinds.ScreenKey, new LocalScreenKeyJob(runA, talkA, "w-gone", ["super"]));
+
+        Done(home).Should().BeTrue("home acts on nothing inside the app");
+        screen.Actions.Should().ContainSingle().Which.Detail.Should().Be("super");
+        Note(back).Should().StartWith("Bots are never let into DroverHand", "back acts inside the app");
+        Note(tap).Should().StartWith("Bots are never let into DroverHand");
+        Note(unlisted).Should().Be(ScreenJobs.NotListedSentence);
+
+        using var desktop = new ScreenJobs(screen, log, clock, null, new Prompt().Ask, ScreenLimits.For("linux"), TimeSpan.Zero);
+        clock.Advance(ScreenJobs.SessionIdle);
+        await Do(desktop, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+        Note(await Do(desktop, ConnectorJobKinds.ScreenKey, new LocalScreenKeyJob(runA, talkA, "w-drover", ["super"])))
+            .Should().StartWith("Bots are never let into DroverHand", "a computer has no key that only leaves an app");
+    }
+
+    [Fact]
+    public async Task On_a_phone_asked_once_home_still_needs_the_yes_for_the_screen()
+    {
+        screen.Open.Add(new ScreenWindow("w-drover", "DroverHand", "Atlas", "com.forresttechnologies.drover"));
+        var prompt = new Prompt();
+        using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero)
+        {
+            Choices = ScreenChoices.Safe with { AskOnceForTheScreen = true },
+        };
+        await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+
+        Note(await Do(asking, ConnectorJobKinds.ScreenKey, new LocalScreenKeyJob(runA, talkA, "w-drover", ["super"])))
+            .Should().Be("A bot needs your yes to use Sam's laptop.");
+        screen.Actions.Should().BeEmpty();
+        prompt.Answer(ScreenAppAnswer.AllowOnce);
+        Done(await Do(asking, ConnectorJobKinds.ScreenKey, new LocalScreenKeyJob(runA, talkA, "w-drover", ["super"]))).Should().BeTrue();
+    }
+
+    #endregion
+
     #region What The Person Chose On This Computer
 
     [Fact]
@@ -1064,14 +1203,21 @@ public sealed class ScreenJobTests : IDisposable
         jobs.Status.Paused.Should().BeTrue();
         jobs.Resume();
         told.Should().Be(4);
+        jobs.Status.Should().Be(new ScreenStatus(false, false, null), "pause and then resume frees the screen");
 
+        await Listed();
+        told.Should().Be(5);
         screen.HasFocus = FakeScreen.Mail;
         await Click(element: "e12");
-        told.Should().Be(5, "the person focusing the bot's window pauses it");
+        told.Should().Be(7, "the bot moved to Mail, and then the person focusing the bot's window paused it");
+        screen.HasFocus = null;
         jobs.Resume();
+        told.Should().Be(8);
 
+        await Listed();
+        told.Should().Be(9);
         clock.Advance(ScreenJobs.SessionIdle);
-        told.Should().Be(7, "the session ended with nobody asking");
+        told.Should().Be(10, "the session ended with nobody asking");
         jobs.Status.Should().Be(new ScreenStatus(false, false, null));
     }
 
@@ -1184,9 +1330,22 @@ public sealed class ScreenJobTests : IDisposable
     private static Task<LocalJobOutcome> Click(ScreenJobs on, string window, string? run = null, string? talk = null) =>
         Do(on, ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(run ?? runA, talk ?? talkA, window, "e12", null, null, "left", false));
 
-    /// <summary>Screen jobs that ask <paramref name="prompt"/> about each app, with Linux's limits whatever system the test runs on.</summary>
+    /// <summary>
+    /// Screen jobs that ask <paramref name="prompt"/> about each app, with Linux's limits whatever system the test
+    /// runs on. Each action is answered at once while its prompt is open; "Waiting For The Answer" waits.
+    /// </summary>
     private ScreenJobs Asking(Prompt prompt, AllowedApps? kept = null) =>
-        new(screen, log, clock, kept, prompt.Ask, ScreenLimits.For("linux"));
+        new(screen, log, clock, kept, prompt.Ask, ScreenLimits.For("linux"), TimeSpan.Zero);
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        while (!condition())
+        {
+            await Task.Delay(10, limit.Token);
+        }
+    }
 
     private AllowedApps Allowing(string appId)
     {
