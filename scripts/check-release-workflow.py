@@ -229,7 +229,7 @@ def check_android_signing(text):
     if "needs: [build, sign]" not in publish or "name: signed-android-apk" not in publish:
         raise SystemExit("Android releases must use the output of the protected signing job.")
     for name, body in found.items():
-        if name != "sign" and "secrets." in body:
+        if name not in ("sign", "play-internal") and "secrets." in body:
             raise SystemExit(f"Only the Android signing job may use secrets, found {name}.")
     if (sign.count("secrets.ANDROID_KEYSTORE_BASE64") != 1
             or sign.count("secrets.ANDROID_KEYSTORE_PASSWORD") != 1):
@@ -247,7 +247,27 @@ def check_android_signing(text):
             raise SystemExit(f"The release must sign and attach the {package} APK and its checksum.")
 
 
+def check_play_release(text):
+    body = jobs(text)["play-internal"]
+    guard = next(line for line in body.splitlines() if line.strip().startswith("if:"))
+    if ("github.event_name == 'push' && github.ref_protected" not in guard
+            or "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')" not in guard
+            or "vars.ANDROID_PLAY_INTERNAL_ENABLED == 'true'" not in guard
+            or "github.repository_id == '1453320200'" not in guard
+            or "environment: android-play-internal" not in body
+            or "group: android-play-internal" not in body
+            or "cancel-in-progress: false" not in body
+            or "name: unsigned-android-aab" not in body
+            or "scripts/android-play-release.py" not in body):
+        raise SystemExit("Play uploads must stay on enabled protected branches in the Play environment.")
+    if set(re.findall(r"secrets\.([A-Za-z0-9_]+)", body)) != {
+        "ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64", "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD",
+    }:
+        raise SystemExit("The Play job may use only its separate upload signing secrets.")
+
+
 check_android_signing(preview)
+check_play_release(preview)
 for label, broken in (
     ("unguarded signing", preview.replace(push_guard, "always()", 1)),
     ("a missing companion artifact", preview.replace("name: unsigned-android-companion-apk", "", 1)),
