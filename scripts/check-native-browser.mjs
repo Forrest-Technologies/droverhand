@@ -2702,7 +2702,8 @@ try {
                         await page.getByRole('button', { name: 'Try again', exact: true }).waitFor({ state: 'attached' });
                     } else if (name === 'computers') {
                         await page.getByRole('heading', { name: 'Sample laptop', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
-                        await waitForShown(page, 'Connected');
+                        // The laptop and the phone are both connected.
+                        await shown(page, 'Connected').nth(1).waitFor({ state: 'attached', timeout: 10000 });
                         await waitForShown(page, '~/projects/sample-site');
                         await waitForShown(page, 'Routines allowed');
                         await page.getByRole('heading', { name: 'Sample desktop', exact: true }).waitFor({ state: 'attached' });
@@ -2718,7 +2719,8 @@ try {
                         assert.equal(await page.getByText('No folders shared yet.', { exact: true }).count(), 0,
                             'No card here lacks folders except the phone, which says nothing about them.');
                         // Every card says which bots can use it, and how to change that.
-                        await waitForShown(page, 'Every bot can use it.');
+                        // The laptop and the phone are open to every bot; the desktop only to the one chosen.
+                        await shown(page, 'Every bot can use it.').nth(1).waitFor({ state: 'attached', timeout: 10000 });
                         await waitForShown(page, 'Only Sample bot can use it.');
                         await page.getByRole('button', { name: 'Choose the bots that can use Sample desktop', exact: true }).waitFor({ state: 'attached' });
                     } else if (name === 'computers-bots') {
@@ -2727,7 +2729,7 @@ try {
                         const choose = page.getByRole('button', { name: 'Choose the bots that can use Sample laptop', exact: true });
                         await choose.waitFor({ state: 'attached', timeout: 10000 });
                         await choose.press('Enter');
-                        await waitForShown(page, 'Bots that can use Sample laptop');
+                        await page.getByRole('heading', { name: 'Bots that can use Sample laptop', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
                         await waitForShown(page, 'Every bot can use this computer once its tools under "Your computers" are on. Turn this on to choose which.');
                         const only = page.getByLabel('Only bots I choose', { exact: true });
                         await only.waitFor({ state: 'attached', timeout: 10000 });
@@ -4525,8 +4527,10 @@ async function withDeadline(promise, milliseconds, what) {
 // Drawn words belong to a semantic element: its accessible name, or its own content when it is standalone text.
 // The polite announcer repeats words in a separate div, so it is never a match.
 function shown(page, words) {
-    const named = `[id^="uno-semantics-"][aria-label="${words}"]`;
-    const drawn = `[id^="uno-semantics-"][data-uno-standalone-text="true"]:text-is("${words}")`;
+    // Words can hold quotation marks, which would end the selector's string early.
+    const quoted = words.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+    const named = `[id^="uno-semantics-"][aria-label="${quoted}"]`;
+    const drawn = `[id^="uno-semantics-"][data-uno-standalone-text="true"]:text-is("${quoted}")`;
     return page.locator(`${named}, ${drawn}`);
 }
 
