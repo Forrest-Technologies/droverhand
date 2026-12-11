@@ -2,8 +2,8 @@ namespace Drover.Presentation.ViewModels;
 
 /// <summary>
 /// One paired computer as the Computers screen shows it: its name, whether it is connected or when it was last seen,
-/// its offered folders in full, any per-computer allowances reported by the connector, and the accessible name of its
-/// Remove action.
+/// its offered folders in full (a phone offers none, so it says nothing about folders), any per-computer allowances
+/// reported by the connector, whether it offers its screen to bots, and the accessible name of its Remove action.
 /// </summary>
 public sealed record ComputerRow(
     Guid Id,
@@ -16,7 +16,9 @@ public sealed record ComputerRow(
     bool AllowRoutines,
     bool AllowShared,
     IReadOnlyList<string> Allowances,
-    string RemoveLabel);
+    string RemoveLabel,
+    bool OffersFolders = true,
+    string? ScreenWords = null);
 
 
 /// <summary>
@@ -160,6 +162,21 @@ public sealed partial class ComputersViewModel(
     public const string SharedConversationsAllowedWords = "Shared conversations allowed";
 
     public const string RemoveWords = "Remove";
+
+    public const string OffersScreenWords = "Offers its screen to bots.";
+
+    public const string PausedOrOffWords = "Does not offer its screen right now.";
+
+    /// <summary>
+    /// What a person must still do once a computer offers its screen: no bot gets the screen tools on its own, so this
+    /// says where they are turned on.
+    /// </summary>
+    public const string ScreenToolsSentence =
+        "A bot can use it once its tools under \"Your computers\" are on. Open the bot, then Tools.";
+
+    public const string OpenBotsWords = "Open your bots";
+
+    public const string BotsAddress = Addresses.Bots;
 
     public const string OtherEmptySentence = "No other computers yet. Add one to let a bot work in a folder on it.";
 
@@ -661,6 +678,8 @@ public sealed partial class ComputersViewModel(
             .. connector.Folders.Select(folder => string.IsNullOrWhiteSpace(folder.Path) ? folder.Name : folder.Path),
         ];
 
+        var phone = connector.Platform is "android";
+
         return new ComputerRow(
             connector.Id,
             connector.Name,
@@ -672,8 +691,17 @@ public sealed partial class ComputersViewModel(
             connector.AllowRoutines,
             connector.AllowShared,
             allowances,
-            RemoveAccessibleName(connector.Name));
+            RemoveAccessibleName(connector.Name),
+            OffersFolders: !phone || folders.Count > 0,
+            ScreenWords: ScreenWordsOf(connector, phone));
     }
+
+    // A computer that offers its screen says so. A phone exists only to offer its screen, so one that offers none now
+    // says that too, rather than nothing.
+    private static string? ScreenWordsOf(ConnectorSummary connector, bool phone) =>
+        connector.Screen is not null ? OffersScreenWords
+        : phone ? PausedOrOffWords
+        : null;
 
     private ScreenFreedomRow Row(ScreenFreedom freedom, string label, string risk) =>
         new(freedom, label, risk, Screen.Freedoms?.Contains(freedom) ?? false);

@@ -784,7 +784,25 @@ public sealed class ComputersPage : Screen
             }
         }
 
-        List<UIElement> parts = [name, status, folders];
+        List<UIElement> parts = [name, status];
+        if (row.OffersFolders)
+        {
+            parts.Add(folders);
+        }
+
+        if (row.ScreenWords is { } screenWords)
+        {
+            parts.Add(Styles.Text(screenWords, "DvTextSecondary"));
+        }
+
+        // Offering the screen is not enough: no bot gets the screen tools on its own, so the card says where they are.
+        if (row.ScreenWords is ComputersViewModel.OffersScreenWords)
+        {
+            var tools = Styles.Text(ComputersViewModel.ScreenToolsSentence, "DvTextSecondary");
+            tools.TextWrapping = TextWrapping.Wrap;
+            parts.Add(tools);
+            parts.Add(new Link { Text = ComputersViewModel.OpenBotsWords, Address = ComputersViewModel.BotsAddress });
+        }
 
         if (row.Allowances.Count > 0)
         {

@@ -510,7 +510,8 @@ public sealed class ConnectorService(
         connector.AllowShared,
         hub.HasOpenClaim(connector.Id) || (connector.LastSeenAt is { } seen && now - seen < ConnectedWindow),
         connector.LastSeenAt,
-        connector.PairedAt!.Value);
+        connector.PairedAt!.Value,
+        connector.Screen is { } screen ? new ConnectorScreenItem(screen.Width, screen.Height, screen.Platform) : null);
 
     private static string PickUniqueName(IEnumerable<string> existingNames, string requestedName)
     {

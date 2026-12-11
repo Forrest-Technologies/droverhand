@@ -108,7 +108,7 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
     }
 
     [Fact]
-    public async Task A_phone_reports_its_screen_as_android()
+    public async Task A_phone_reports_its_screen_as_android_and_its_person_sees_it_listed()
     {
         var owner = await SeedPerson("phone-owner");
         var client = await SignIn(owner.Email, owner.Password);
@@ -120,6 +120,20 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
         }
 
         (await ReadScreen(paired.ConnectorId)).Should().Be(new ConnectorScreenItem(1080, 2400, "android"));
+
+        using var listed = await client.Get($"/api/spaces/{owner.SpaceId}/connectors");
+        listed.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await listed.Content.ReadFromJsonAsync<List<ConnectorSummary>>(Token))!
+            .Should().ContainSingle().Which.Screen.Should().Be(new ConnectorScreenItem(1080, 2400, "android"));
+
+        using (var off = await SendState(paired.AccessToken, StateWith(null)))
+        {
+            off.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        using var cleared = await client.Get($"/api/spaces/{owner.SpaceId}/connectors");
+        (await cleared.Content.ReadFromJsonAsync<List<ConnectorSummary>>(Token))!
+            .Should().ContainSingle().Which.Screen.Should().BeNull();
     }
 
     [Fact]
