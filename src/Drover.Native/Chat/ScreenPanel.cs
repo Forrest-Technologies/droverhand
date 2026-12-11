@@ -76,11 +76,13 @@ public sealed class ScreenPanel : Grid
         stateRow.Children.Add(terminal);
 
         var column = new StackPanel { Spacing = Tokens.Number("DvSpace2"), Padding = new(Tokens.Number("DvSpace4")) };
-        column.Children.Add(held);
+        // The request the person holds sits under the screen, so on a phone the picture and its text field are on the
+        // screen first and "I'm done" follows what the person did.
         column.Children.Add(empty);
         column.Children.Add(hint);
         column.Children.Add(stateRow);
         column.Children.Add(surface);
+        column.Children.Add(held);
         Children.Add(new ScrollViewer { Content = column, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled, IsTabStop = false });
 
         AutomationProperties.SetLiveSetting(hint, AutomationLiveSetting.Polite);
@@ -229,7 +231,7 @@ public sealed class ScreenPanel : Grid
         return screen;
     }
 
-    // The request the person holds stands above the screen with its controls. Each request gets a card of its own, so
+    // The request the person holds stands under the screen with its controls. Each request gets a card of its own, so
     // a half-written answer to one never shows on the next.
     private void DrawHeld()
     {
@@ -241,7 +243,8 @@ public sealed class ScreenPanel : Grid
 
         if (card is null || cardFor != asked.ToolCallId)
         {
-            card = new() { Phase = TakeoverPhase.Holding, TakeFocus = true };
+            // A keyboard moves to "I'm done". A finger needs no focus, and moving it would scroll the screen away.
+            card = new() { Phase = TakeoverPhase.Holding, TakeFocus = !Targets.IsCoarse };
             card.Done += async (_, _) => await model.HandBack(true, null);
             card.CouldNot += async (_, note) => await model.HandBack(false, note);
             (held.Content, cardFor) = (card, asked.ToolCallId);

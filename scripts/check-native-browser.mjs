@@ -1218,6 +1218,20 @@ try {
                                 lastSeenAt: new Date(nowMs - 2 * 60 * 60 * 1000).toISOString(),
                                 pairedAt: new Date(nowMs - 48 * 60 * 60 * 1000).toISOString(),
                             },
+                            {
+                                id: '0196f1a0-0000-7000-8000-000000000c03',
+                                name: 'Sample phone',
+                                platform: 'android',
+                                version: '1.0.0',
+                                folders: [],
+                                agents: [],
+                                allowRoutines: false,
+                                allowShared: false,
+                                connected: true,
+                                lastSeenAt: new Date(nowMs - 10 * 1000).toISOString(),
+                                pairedAt: new Date(nowMs - 2 * 60 * 60 * 1000).toISOString(),
+                                screen: { width: 1080, height: 2400, platform: 'android' },
+                            },
                         ];
                     }
                 }
@@ -2687,6 +2701,13 @@ try {
                         await waitForShown(page, 'Shared conversations allowed');
                         await page.getByRole('button', { name: 'Remove Sample laptop', exact: true }).waitFor({ state: 'attached' });
                         await page.getByRole('button', { name: 'Remove Sample desktop', exact: true }).waitFor({ state: 'attached' });
+                        // A phone offers no folders and says where its screen's tools are turned on.
+                        await page.getByRole('heading', { name: 'Sample phone', exact: true }).waitFor({ state: 'attached' });
+                        await waitForShown(page, 'Offers its screen to bots.');
+                        await waitForShown(page, 'A bot can use it once its tools under "Your computers" are on. Open the bot, then Tools.');
+                        await page.getByRole('link', { name: 'Open your bots', exact: true }).waitFor({ state: 'attached' });
+                        assert.equal(await page.getByText('No folders shared yet.', { exact: true }).count(), 0,
+                            'No card here lacks folders except the phone, which says nothing about them.');
                     } else if (name === 'computers-adding') {
                         const add = page.getByRole('button', { name: 'Add a computer', exact: true });
                         await add.waitFor({ state: 'attached', timeout: 10000 });

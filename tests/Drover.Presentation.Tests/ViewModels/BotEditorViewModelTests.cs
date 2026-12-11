@@ -477,6 +477,36 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task The_tools_for_the_persons_own_computers_are_a_group_of_their_own_that_can_be_set_together()
+    {
+        var windows = TimeTool("off", "allow", null) with
+        {
+            ToolId = Guid.Parse("0196f1a0-0000-7000-8000-0000000000d1"),
+            Name = "local.windows",
+            Title = "List the windows on my computer",
+        };
+        var click = windows with
+        {
+            ToolId = Guid.Parse("0196f1a0-0000-7000-8000-0000000000d2"),
+            Name = "local.click",
+            Title = "Click in a window on my computer",
+            Sensitivity = "write",
+        };
+        Server.Answer("GET", $"{bot}/tools", (BotToolEntry[])[TimeTool("allow", "allow", null), windows, click]);
+        var editor = await OpenEditor();
+        editor.Toggle(Tools, true);
+        var part = editor.ToolsPart;
+
+        part.Groups.Select(group => $"{group.Name} {ToolsSectionViewModel.Count(group)}").Should().Equal(
+            "Built in 1 of 1 on",
+            "Your computers 0 of 2 on");
+        var computers = part.Groups[1];
+        computers.Tools.Select(tool => tool.Name).Should().Equal("local.windows", "local.click");
+        ToolsSectionViewModel.OffersQuick(computers).Should().BeTrue();
+        part.QuickGrantLabel(computers).Should().Be("Every tool in Your computers for Marshal");
+    }
+
+    [Fact]
     public async Task A_tool_the_parent_lacks_cannot_be_turned_on_and_says_whose_it_is()
     {
         Server.Answer("GET", $"{bot}/tools", (BotToolEntry[])[TimeTool("off", "off", "Sample parent")]);

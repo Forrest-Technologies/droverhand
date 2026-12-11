@@ -4,7 +4,10 @@ namespace Drover.Contracts.Connectors;
 public sealed record ConnectorFolderItem(string Name, string Path);
 
 
-/// <summary>One paired computer belonging to the signed-in person in a space.</summary>
+/// <summary>
+/// One paired computer belonging to the signed-in person in a space. <see cref="Screen"/> is the screen it offers to
+/// bots now, or null when it offers none.
+/// </summary>
 public sealed record ConnectorSummary(
     Guid Id,
     string Name,
@@ -16,7 +19,8 @@ public sealed record ConnectorSummary(
     bool AllowShared,
     bool Connected,
     DateTimeOffset? LastSeenAt,
-    DateTimeOffset PairedAt);
+    DateTimeOffset PairedAt,
+    ConnectorScreenItem? Screen = null);
 
 
 /// <summary>

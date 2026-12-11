@@ -55,10 +55,14 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
     // Bumped when the server refuses a change, so the control is drawn again showing the grant that still holds.
     public int Version { get; private set; }
 
-    // Built-in tools first, then a group for each connection, in the order the server lists them.
+    public static string ComputersGroup => "Your computers";
+
+    // Built-in tools first, then the tools for the person's own computers and phones, so they can be found and set
+    // together, then a group for each connection, in the order the server lists them.
     public IReadOnlyList<ToolGroup> Groups =>
     [
-        new("Built in", null, null, [.. editor.Tools!.Where(tool => tool.Source is "builtin")]),
+        new("Built in", null, null, [.. editor.Tools!.Where(tool => tool.Source is "builtin" && !IsComputerTool(tool))]),
+        .. ComputerGroup(),
         .. editor.ToolConnections.Select(connection => new ToolGroup(
             connection.Name,
             connection.Id,
@@ -71,6 +75,10 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
     #endregion
 
     #region Public Methods
+
+    /// <summary>A built-in tool that works on one of the person's own computers or phones, through its connector.</summary>
+    public static bool IsComputerTool(BotToolEntry tool) =>
+        tool.Source is "builtin" && tool.Name.StartsWith("local.", StringComparison.Ordinal);
 
     public static string Count(ToolGroup group)
     {
@@ -242,6 +250,16 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
     #region Group Settings
 
     // A tool its server no longer lists cannot be used, so a group setting leaves it as it is.
+    // The computers' group is shown only where the server lists such tools.
+    private IEnumerable<ToolGroup> ComputerGroup()
+    {
+        List<BotToolEntry> tools = [.. editor.Tools!.Where(IsComputerTool)];
+        if (tools.Count > 0)
+        {
+            yield return new ToolGroup(ComputersGroup, null, null, tools);
+        }
+    }
+
     private static IEnumerable<BotToolEntry> Settable(ToolGroup group) => group.Tools.Where(tool => tool.State is not "missing");
 
     // What a group setting gives each tool: as much as it asks for, never more than the tool may have.

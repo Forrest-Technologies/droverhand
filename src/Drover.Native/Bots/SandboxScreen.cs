@@ -94,11 +94,13 @@ public sealed class SandboxScreen : StackPanel
         BuildTyping();
         BuildKeys();
 
-        // The screen comes first, and what drives it sits under it, nearest first.
+        // The screen comes first, and what drives it sits under it, nearest first. On a phone the text field is what a
+        // person reaches for (a password above all), so it sits right under the bar, with the words that explain the
+        // controls last, and the picture and the field fit on one screen.
         UIElement[] parts =
         [
-            working, screenNote, wake, picture, progress, problem, controlBar, controlWords, touchHelp, options,
-            typeForm, typeHint, keys,
+            working, screenNote, wake, picture, progress, problem, controlBar, options, typeForm, typeHint, keys,
+            controlWords, touchHelp,
         ];
 
         foreach (var part in parts)

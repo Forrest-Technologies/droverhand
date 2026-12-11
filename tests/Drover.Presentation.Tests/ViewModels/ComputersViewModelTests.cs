@@ -88,6 +88,38 @@ public sealed class ComputersViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task A_computer_that_offers_its_screen_says_so_and_where_a_bot_is_given_its_tools()
+    {
+        Server.Answer(
+            "GET",
+            connectors,
+            (ConnectorSummary[])
+            [
+                SampleComputer(laptopId, "Sample phone", connected: true, folders: [], platform: "android", screen: new(1080, 2400, "android")),
+                SampleComputer(desktopId, "Sample tablet", connected: true, folders: [], platform: "android"),
+                SampleComputer(workstationId, "Sample laptop", connected: true),
+            ]);
+        var model = Model();
+
+        await model.Open();
+
+        var phone = model.Computers.Single(row => row.Id == laptopId);
+        phone.OffersFolders.Should().BeFalse("a phone offers no folders, so it says nothing about them");
+        phone.ScreenWords.Should().Be("Offers its screen to bots.");
+        var paused = model.Computers.Single(row => row.Id == desktopId);
+        paused.OffersFolders.Should().BeFalse();
+        paused.ScreenWords.Should().Be("Does not offer its screen right now.");
+        var laptop = model.Computers.Single(row => row.Id == workstationId);
+        laptop.OffersFolders.Should().BeTrue();
+        laptop.ScreenWords.Should().BeNull();
+        ComputersViewModel.ScreenToolsSentence.Should().Be(
+            "A bot can use it once its tools under \"Your computers\" are on. Open the bot, then Tools.");
+        ComputersViewModel.ScreenToolsSentence.Should().Contain(ToolsSectionViewModel.ComputersGroup);
+        ComputersViewModel.OpenBotsWords.Should().Be("Open your bots");
+        ComputersViewModel.BotsAddress.Should().Be("/bots");
+    }
+
+    [Fact]
     public async Task Adding_shows_the_command_built_from_the_signed_in_origin_and_both_sentences()
     {
         var model = Model(signedInOrigin: () => new Uri("https://drover.example/"));
@@ -883,11 +915,13 @@ public sealed class ComputersViewModelTests : ViewModelTest
         DateTimeOffset? lastSeenAt = null,
         IReadOnlyList<ConnectorFolderItem>? folders = null,
         bool allowRoutines = false,
-        bool allowShared = false) =>
+        bool allowShared = false,
+        string platform = "macos",
+        ConnectorScreenItem? screen = null) =>
         new(
             id,
             name,
-            "macos",
+            platform,
             "1.0.0",
             folders ?? [new("site", "~/projects/site")],
             [],
@@ -895,7 +929,8 @@ public sealed class ComputersViewModelTests : ViewModelTest
             allowShared,
             connected,
             lastSeenAt,
-            now.AddDays(-1));
+            now.AddDays(-1),
+            screen);
 
     #endregion
 
