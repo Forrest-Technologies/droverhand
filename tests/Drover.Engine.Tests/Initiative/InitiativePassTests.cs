@@ -117,25 +117,13 @@ public sealed class InitiativePassTests(PostgresServer postgres)
         (await Passes(world)).Should().HaveCount(2);
     }
 
+    [Theory]
+    [InlineData(RunStatus.Queued)]
+    [InlineData(RunStatus.Running)]
+    public Task A_pass_under_way_is_never_joined_by_another(RunStatus status) => CheckPassUnderway(status);
+
     [Fact]
-    public async Task A_waiting_pass_holds_back_a_new_pass()
-    {
-        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
-        var thread = await world.NewThread();
-        await Seed(world);
-        var host = world.IdleHost();
-        await Check(world, host);
-        await world.SeedConversation(thread, (MessageRole.User, "Look at the budget."));
-        await Check(world, host);
-        await SetPassStatus(world, RunStatus.Waiting);
-        await Edit(world, settings => settings.LastPassAt = DateTimeOffset.UtcNow - TimeSpan.FromHours(2));
-
-        await world.SeedConversation(thread, (MessageRole.User, "And the plan."));
-        var joined = await Check(world, host);
-
-        joined.Should().Be(0, "the first pass is waiting for the person, so it has not finished");
-        (await Passes(world)).Should().ContainSingle();
-    }
+    public Task A_waiting_pass_holds_back_a_new_pass() => CheckPassUnderway(RunStatus.Waiting);
 
     [Fact]
     public async Task The_brief_time_starts_a_pass_with_no_change_and_plans_the_next_brief()
@@ -832,6 +820,30 @@ public sealed class InitiativePassTests(PostgresServer postgres)
             .Where(run => run.Trigger == RunTrigger.Initiative)
             .OrderBy(run => run.Id)
             .ToListAsync(RunWorld.Token));
+
+    private async Task CheckPassUnderway(RunStatus status)
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var thread = await world.NewThread();
+        await Seed(world);
+        var host = world.IdleHost();
+        await Check(world, host);
+        await world.SeedConversation(thread, (MessageRole.User, "Look at the budget."));
+        await Check(world, host);
+
+        if (status != RunStatus.Queued)
+        {
+            await SetPassStatus(world, status);
+        }
+
+        await Edit(world, settings => settings.LastPassAt = DateTimeOffset.UtcNow - TimeSpan.FromHours(2));
+
+        await world.SeedConversation(thread, (MessageRole.User, "And the plan."));
+        var joined = await Check(world, host);
+
+        joined.Should().Be(0, "the first pass has not finished");
+        (await Passes(world)).Should().ContainSingle();
+    }
 
     private static Task<bool> SetPassStatus(RunWorld world, RunStatus status) =>
         world.Read(async db =>
