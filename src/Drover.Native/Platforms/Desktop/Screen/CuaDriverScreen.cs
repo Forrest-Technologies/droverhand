@@ -45,6 +45,12 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
 
     public const string ScrollTool = "scroll";
 
+    public const string ClipboardReadTool = "clipboard_read";
+
+    public const string ClipboardWriteTool = "clipboard_write";
+
+    public const string ClipboardUnavailableSentence = "This computer's clipboard could not be used. Try again, or ask the person to copy it themselves.";
+
     public const string NotDoneSentence = "The screen did not do that. Look at the window again, then try once more.";
 
     public const string StaleElementSentence = "That element is from an earlier look. Look at the window again and name an element from its tree.";
@@ -313,6 +319,33 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
     {
         driver.Dispose();
         onEnd?.Invoke();
+    }
+
+
+    /// <summary>
+    /// The clipboard's text, asked of the driver on purpose: its read gives the kinds the clipboard holds, and its text
+    /// only when asked. Cut a character past what a bot is given, so <see cref="ScreenJobs"/> can tell a longer one.
+    /// </summary>
+    public async Task<string?> ReadClipboard(CancellationToken cancellationToken)
+    {
+        var answer = await Call(ClipboardReadTool, new JsonObject { ["include_text"] = true }, CallLimit, cancellationToken);
+
+        if (answer.IsError || answer.Data() is not { } data)
+        {
+            throw new ConnectorRefusedException(ClipboardUnavailableSentence);
+        }
+
+        return DriverAnswer.Text(data, "text") is { Length: > 0 } text ? Bounded(text, ConnectorLimits.MaxClipboardCharacters + 1) : null;
+    }
+
+    public async Task WriteClipboard(string text, CancellationToken cancellationToken)
+    {
+        var answer = await Call(ClipboardWriteTool, new JsonObject { ["text"] = text }, CallLimit, cancellationToken);
+
+        if (answer.IsError || (answer.Data() is { } data && DriverAnswer.Text(data, "effect") == "refused"))
+        {
+            throw new ConnectorRefusedException(ClipboardUnavailableSentence);
+        }
     }
 
     #endregion

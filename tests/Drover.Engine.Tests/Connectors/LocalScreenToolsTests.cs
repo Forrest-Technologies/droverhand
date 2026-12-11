@@ -92,7 +92,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         tools.Select(tool => tool.Name).Should().BeEquivalentTo(LocalScreenTools.Names);
         tools.Should().OnlyContain(tool => tool.Risk == ToolRisk.Risky && tool.HoldsForAPerson && tool.RequiresApprovalForCall != null);
         tools.Where(tool => tool.Sensitivity is ToolSensitivity.Read).Select(tool => tool.Name)
-            .Should().BeEquivalentTo(LocalScreenTools.WindowsName, LocalScreenTools.LookName);
+            .Should().BeEquivalentTo(LocalScreenTools.WindowsName, LocalScreenTools.LookName, LocalScreenTools.ClipboardReadName);
         LocalScreenTools.Names.Should().OnlyContain(name => !LocalTools.IsLocalTool(name), "a folder approval never settles a screen call");
         LocalScreenTools.Names.Should().OnlyContain(name => ApprovalService.IsThePersonsOwn(name), "only the computer's person answers for its screen");
     }
@@ -514,6 +514,73 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task The_clipboard_is_read_and_written_and_a_secret_never_reaches_a_run_event()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_clipboard_write", """{"text":" Milk and eggs (sample) "}""")],
+            [new ToolCallOutput("c2", "local_clipboard_read", "{}")],
+            [new ToolCallOutput("c3", "local_clipboard_write", """{"text":"password: sample-value-1"}""")],
+            [new ToolCallOutput("c4", "local_clipboard_write", "{}")],
+            [new TextOutput("Done.")]);
+        await using var world = await ScreenWorld(script);
+        await GrantAll(world);
+        var connector = await SeedConnector(world);
+        var host = world.StartHost();
+        await using var computer = LookingComputer(host, world, connector);
+        computer.Answer = job => job.Kind == ConnectorJobKinds.ScreenClipboardRead
+            ? (JsonSerializer.SerializeToElement(new LocalScreenClipboardResult("Milk and eggs (sample)")), false)
+            : (JsonSerializer.SerializeToElement(new LocalScreenActionResult(true, "The text is on the clipboard.")), false);
+        var threadId = await NewAllowedThread(world, connector);
+
+        var runId = await world.Post(threadId, "Put the list on my clipboard");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        run.Tainted.Should().BeTrue("the clipboard holds text from anywhere");
+        var (root, conversation) = (runId.ToString("N"), threadId.ToString("N"));
+        computer.Jobs.Select(job => job.Kind).Should().Equal(ConnectorJobKinds.ScreenClipboardWrite, ConnectorJobKinds.ScreenClipboardRead);
+        JsonElement[] requests =
+        [
+            JsonSerializer.SerializeToElement(new LocalScreenClipboardWriteJob(root, conversation, " Milk and eggs (sample) ", "Helper")),
+            JsonSerializer.SerializeToElement(new LocalScreenJob(root, conversation, "Helper")),
+        ];
+
+        foreach (var (job, request) in computer.Jobs.Zip(requests))
+        {
+            JsonElement.DeepEquals(job.Request, request).Should().BeTrue(job.Request.GetRawText());
+        }
+
+        var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
+        calls.Take(2).Should().OnlyContain(call => !call.IsError);
+        calls[1].Result!.Value.GetProperty("text").GetString().Should().Be("Milk and eggs (sample)");
+        calls.Skip(2).Should().OnlyContain(call => call.IsError, "a secret and a call with no text never reach the computer");
+        JsonSerializer.Serialize(calls.Skip(2).Select(call => call.Result)).Should().NotContain("sample-value-1");
+    }
+
+    [Fact]
+    public async Task A_secret_the_computer_let_through_is_never_returned_to_the_bot()
+    {
+        var secret = $"{"Tr0ub4dor"}&3xample";
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_clipboard_read", "{}")],
+            [new TextOutput("Done.")]);
+        await using var world = await ScreenWorld(script);
+        await GrantAll(world);
+        var connector = await SeedConnector(world);
+        var host = world.StartHost();
+        await using var computer = LookingComputer(host, world, connector);
+        computer.Answer = _ => (JsonSerializer.SerializeToElement(new LocalScreenClipboardResult(secret)), false);
+        var threadId = await NewAllowedThread(world, connector);
+
+        var runId = await world.Post(threadId, "Read my clipboard");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var calls = await world.ReadToolCalls(runId);
+        JsonSerializer.Serialize(calls.Select(call => call.Result)).Should().NotContain(secret).And.Contain(ClipboardText.SecretSentence);
+    }
+
+    [Fact]
     public async Task A_job_names_the_bot_the_person_talks_to_whichever_bot_beneath_it_made_the_call()
     {
         await using var world = await ScreenWorld(new ScriptedModel([new TextOutput("On it.")]));
@@ -656,6 +723,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
             LocalScreenTools.KeyName => """{"computer":"Sam's laptop","window":"w1","keys":["enter"]}""",
             LocalScreenTools.ScrollName => """{"computer":"Sam's laptop","window":"w1","direction":"down"}""",
             LocalScreenTools.OpenName => """{"computer":"Sam's laptop","app":"Maps"}""",
+            LocalScreenTools.ClipboardWriteName => """{"computer":"Sam's laptop","text":"hello"}""",
             _ => """{"computer":"Sam's laptop"}""",
         });
 

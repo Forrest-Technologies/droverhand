@@ -11,7 +11,7 @@ public sealed class LocalScreenApprovalTests(PostgresServer postgres)
     #region Private Fields
 
     private const string Card =
-        "Atlas and the bots it hands work to want to use the screen of Sam's laptop for this conversation. They can see the apps on it and use them. The computer asks you before a bot first acts there.";
+        "Atlas and the bots it hands work to want to use the screen of Sam's laptop for this conversation. They can see the apps on it, use them, and read and write its clipboard. The computer asks you before a bot first acts there.";
 
     private const string SharedCard =
         "Everyone in this conversation sees what it does and what it tells them about your screen.";
