@@ -17,15 +17,13 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func
 
     private SKBitmap? scaledBitmap;
 
-    private uint? lastFrame;
+    private readonly AvatarFrameCadence cadence = new((selectedLimits ?? AvatarVideoLimits.Default).FramesPerSecond);
 
     #endregion
 
     #region Constants
 
-    private const int Quality = 78;
-
-    private const int RtpTicksPerSecond = 90_000;
+    private const int Quality = 83;
 
     private const long KeyFrameRetryMs = 350;
 
@@ -100,7 +98,6 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func
 
         damaged = false;
         LiveAvatarFrame? latest = null;
-        var minFrameTicks = (uint)(RtpTicksPerSecond / limits.FramesPerSecond);
         foreach (var frame in decoder.Decode(packet.Payload, packet.Timestamp))
         {
             using (frame)
@@ -112,10 +109,9 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func
                 }
 
                 var timestamp = (uint)frame.Pts;
-                if (show && (lastFrame is not { } last || unchecked(timestamp - last) >= minFrameTicks))
+                if (show && cadence.Take(timestamp))
                 {
                     latest = new(Encode(frame), timestamp);
-                    lastFrame = timestamp;
                 }
             }
         }
@@ -147,7 +143,6 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func
         var loggedDecodeFailure = false;
         long? lastRequest = null;
         var staging = new YuvFrameBuffer();
-        var minFrameTicks = (uint)(RtpTicksPerSecond / limits.FramesPerSecond);
 
         try
         {
@@ -177,7 +172,7 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func
                             }
 
                             var timestamp = (uint)frame.Pts;
-                            if (show && (lastFrame is not { } last || unchecked(timestamp - last) >= minFrameTicks))
+                            if (show && cadence.Take(timestamp))
                             {
                                 if (frame.Format is not PixelFormat.Yuv420P)
                                 {
@@ -186,7 +181,6 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func
 
                                 // Read as the packet arrives: encoding takes time, and the face may have stopped by then.
                                 staging.CopyFrom(frame, timestamp, speaking?.Invoke());
-                                lastFrame = timestamp;
                                 captured = true;
                             }
                         }
@@ -274,7 +268,8 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func
         var scale = Math.Min(1.0, (double)limits.MaxEdge / Math.Max(full.Width, full.Height));
         if (scale >= 1.0)
         {
-            return Jpeg(full);
+            using var pixels = full.PeekPixels();
+            return Jpeg(pixels);
         }
 
         var targetWidth = Math.Max(1, (int)Math.Round(full.Width * scale));
@@ -285,12 +280,14 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func
             scaledBitmap = new(targetWidth, targetHeight, SKColorType.Bgra8888, SKAlphaType.Opaque);
         }
 
-        if (!full.PeekPixels().ScalePixels(scaledBitmap.PeekPixels(), sampling))
+        using var source = full.PeekPixels();
+        using var target = scaledBitmap.PeekPixels();
+        if (!source.ScalePixels(target, sampling))
         {
             throw new InvalidDataException("The avatar picture could not be resized.");
         }
 
-        return Jpeg(scaledBitmap);
+        return Jpeg(target);
     }
 
     private static void Convert(VideoFrame frame, SKBitmap bitmap)
@@ -468,9 +465,9 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func
         Vector128.StoreUnsafe(pixels4To7, ref Unsafe.Add(ref destination, 16));
     }
 
-    private static byte[] Jpeg(SKBitmap bitmap)
+    private static byte[] Jpeg(SKPixmap pixels)
     {
-        using var data = bitmap.PeekPixels().Encode(jpegOptions)
+        using var data = pixels.Encode(jpegOptions)
             ?? throw new InvalidDataException("The avatar picture could not be encoded.");
         return data.ToArray();
     }

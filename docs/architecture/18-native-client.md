@@ -352,7 +352,10 @@ Each provider uses a separate encrypted space credential and only the bot's spee
 call receives JPEG frames through the existing call socket in the browser, on desktop, and on mobile. It fits the
 picture to the available width and keeps the source aspect ratio. Phones and narrow browser windows receive frames
 up to 360 pixels on the long edge and 15 frames per second. The usual limits are 720 pixels and 25 frames per
-second. The sender drops aging or replaced pictures and prioritizes audio, allowing a fresh picture through
+second. Both providers select pictures on the 90 kHz source clock, carrying fractional frame intervals forward
+so a 30 fps feed can supply 25 pictures per second. Selected pictures keep their original timestamps for speech.
+A gap of two output intervals resets the selection clock so missed pictures cannot cause a catch-up burst.
+The sender drops aging or replaced pictures and prioritizes audio, allowing a fresh picture through
 during sustained backlog five times a second. The client answers each picture it has taken off the
 socket and handed to the screen with `avatar_ack` and the count of pictures so far (it asks for this with `va=1` on
 the call address). The server keeps at most three pictures on their way to such a client and holds the newest one
