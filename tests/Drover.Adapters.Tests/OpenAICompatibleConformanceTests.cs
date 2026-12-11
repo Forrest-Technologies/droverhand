@@ -5,7 +5,8 @@ public sealed class OpenAICompatibleConformanceTests : ModelProviderConformance
 {
     #region Public Methods
 
-    protected override ConformanceClaims Claims => new(StructuredOutput: false, ReasoningText: false, ProtectedReasoning: false, CachedUsage: false);
+    protected override ConformanceClaims Claims => new(
+        StructuredOutput: false, ReasoningText: false, ProtectedReasoning: false, CachedUsage: true);
 
     protected override ProviderUnderTest Start(string scenario) => CompatibleRig.Start(scenario).Subject;
 

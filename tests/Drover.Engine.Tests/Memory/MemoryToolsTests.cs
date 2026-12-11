@@ -17,6 +17,47 @@ public sealed class MemoryToolsTests(PostgresServer postgres)
     #region Recall
 
     [Fact]
+    public async Task A_note_saved_during_a_run_preserves_the_request_prefix_and_appends_on_the_next_run()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("save", "memory_save", """{"text":"Prefers green tea."}""")],
+            [new TextOutput("Noted.")],
+            [new TextOutput("Green tea.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        await TurnMemoryOn(world);
+        await world.Grant("memory.save", GrantEffect.Allow);
+        await world.Grant("memory.list", GrantEffect.Allow);
+        var thread = await world.NewThread();
+        await AddNote(world, thread, "No coffee.");
+        world.StartHost();
+
+        var first = await world.Post(thread, "Remember I prefer green tea.");
+        (await world.WaitForStatus(first, RunStatus.Completed, RunStatus.Failed)).Status
+            .Should().Be(RunStatus.Completed);
+        var next = await world.Post(thread, "Which tea?");
+        (await world.WaitForStatus(next, RunStatus.Completed, RunStatus.Failed)).Status
+            .Should().Be(RunStatus.Completed);
+
+        var requests = world.Model.Requests;
+        requests.Should().HaveCount(3);
+        var names = world.Model.ToolsOffered[0];
+        names.Should().Contain(["memory_save", "memory_list"]);
+        names.Should().Equal(names.Order(StringComparer.Ordinal));
+        Prefix(requests[1]).Should().Equal(Prefix(requests[0]));
+        var initial = Text(requests[0].Messages[0]);
+        initial.Should().StartWith(NotesHeading).And.Contain("No coffee.");
+        Text(requests[2].Messages[0]).Should().StartWith(initial).And.EndWith("Prefers green tea.\"");
+
+        static byte[] Prefix(ModelChatRequest request) =>
+            JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                request.Options.Instructions,
+                request.Options.Tools,
+                Notes = Text(request.Messages[0]),
+            });
+    }
+
+    [Fact]
     public async Task A_note_saved_in_one_conversation_is_in_context_in_a_later_run_in_another_conversation_with_the_same_person()
     {
         var script = new ScriptedModel(

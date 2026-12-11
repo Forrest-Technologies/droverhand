@@ -292,7 +292,7 @@ Live delivery inside a server is a convenience, not the record. A subscriber tha
 | `tool.completed` | Tool call id, outcome (`completed`, `failed`, `refused`, `interrupted`, `cancelled`), redacted result preview, duration. The preview keeps the first 500 characters, except for `conversation.show`: a card is already validated and bounded, and a client cannot draw it from half of its JSON, so its result is kept whole |
 | `instructions.applied` | The names of the space's blocks a run was given and whose style it carried (`person`, `space`, or none). Written when a run starts and again only when that changes. Never the text. |
 | `delegation.started`, `delegation.completed` | Tool call id, child run id, child bot id; the child's thread id (`started`; events written before it was recorded have none); outcome and result summary (`completed`) |
-| `usage.recorded` | Tokens and cost for one model call; the cost is null when the price is not known |
+| `usage.recorded` | Input, output, cached input (included in input) and cost for one model call. Cost is null when the price is unknown. |
 
 Tool activity is not a side channel. The activity rail is a projection of these events alone, read from the root run's one stream: each event goes to its own run's view, and `delegation.started` names the bot of each child run, so one stream lays out the whole tree. The whole result of a call the thread's own bot made comes from the thread's stored messages (the `tool_result` part); a call further down shows the start of its result that `tool.completed` keeps.
 

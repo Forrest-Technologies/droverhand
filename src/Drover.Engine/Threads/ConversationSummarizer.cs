@@ -239,7 +239,11 @@ public sealed class ConversationSummarizer(
     {
         if (Usage(response) is { } usage)
         {
-            var spent = new ToolModelUsage(pending.ConnectionId, pending.Model, pending.Pricing, usage.InputTokens ?? 0, usage.OutputTokens ?? 0);
+            var spent = RunGovernor.NonNegative(new ToolModelUsage(
+                pending.ConnectionId, pending.Model, pending.Pricing, usage.InputTokens ?? 0, usage.OutputTokens ?? 0)
+            {
+                CachedInputTokens = usage.CachedInputTokens ?? 0,
+            });
             services.GetRequiredService<RunRepository>().Add(new UsageRecord
             {
                 RunId = run.Id,
@@ -249,6 +253,7 @@ public sealed class ConversationSummarizer(
                 Model = spent.Model,
                 InputTokens = spent.InputTokens,
                 OutputTokens = spent.OutputTokens,
+                CachedTokens = spent.CachedInputTokens,
                 Cost = RunGovernor.Cost(spent),
                 Currency = spent.Pricing.Currency,
             });

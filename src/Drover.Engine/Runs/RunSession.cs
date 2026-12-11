@@ -104,6 +104,8 @@ public sealed class RunSession(
 
     private RunUsage usage = run.Usage;
 
+    private int warnedAboutCache;
+
     #endregion
 
     #region Properties
@@ -696,11 +698,12 @@ public sealed class RunSession(
 
     #region Usage
 
-    public void AddUsage(long inputTokens, long outputTokens, decimal cost) =>
+    public void AddUsage(long inputTokens, long outputTokens, decimal cost, long cachedTokens = 0) =>
         usage = usage with
         {
             InputTokens = usage.InputTokens + Math.Max(0, inputTokens),
             OutputTokens = usage.OutputTokens + Math.Max(0, outputTokens),
+            CachedTokens = usage.CachedTokens + cachedTokens,
             Cost = usage.Cost + cost,
         };
 
@@ -718,12 +721,20 @@ public sealed class RunSession(
     {
         var used = RunGovernor.NonNegative(reported);
         var cost = RunGovernor.Cost(used);
-        AddUsage(used.InputTokens, used.OutputTokens, cost ?? 0);
-        var recorded = new UsageRecorded(CurrentStep, used.InputTokens, used.OutputTokens, 0, cost, used.Pricing.Currency);
+        var recorded = new UsageRecorded(
+            CurrentStep, used.InputTokens, used.OutputTokens, used.CachedInputTokens, cost, used.Pricing.Currency);
         await writer.Write(
             async services =>
             {
                 var runs = services.GetRequiredService<RunRepository>();
+                if (reported.CachedInputTokens > used.InputTokens && Interlocked.Exchange(ref warnedAboutCache, 1) == 0)
+                {
+                    services.GetRequiredService<ILogger<RunSession>>().LogWarning(
+                        "Cached input exceeded total input on connection {ConnectionId} in run {RunId}",
+                        used.ModelConnectionId, RunId);
+                }
+
+                AddUsage(used.InputTokens, used.OutputTokens, cost ?? 0, used.CachedInputTokens);
                 runs.Add(new UsageRecord
                 {
                     RunId = RunId,
@@ -733,6 +744,7 @@ public sealed class RunSession(
                     Model = used.Model,
                     InputTokens = used.InputTokens,
                     OutputTokens = used.OutputTokens,
+                    CachedTokens = used.CachedInputTokens,
                     Cost = cost,
                     Currency = used.Pricing.Currency,
                 });

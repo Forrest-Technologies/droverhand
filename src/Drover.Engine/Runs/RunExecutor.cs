@@ -1224,6 +1224,7 @@ public sealed partial class RunExecutor(
             .. loaded.Granted
                 .Select(granted => session.FindTool(granted.Tool.Id))
                 .OfType<RunTool>()
+                .OrderBy(tool => tool.ModelName, StringComparer.Ordinal)
                 .Select(tool => ToDefinition(session, loaded, tool)),
         ];
         return new()
