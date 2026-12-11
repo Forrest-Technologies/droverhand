@@ -260,14 +260,14 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
         initialRoutines.Should().BeFalse("a newly paired connector starts with allow_routines false");
         initialShared.Should().BeFalse("a newly paired connector starts with allow_shared false");
 
-        // Verify the only /api/spaces/.../connectors routes are list, pairing, and delete.
+        // Verify the only /api/spaces/.../connectors routes are list, pairing, delete, and choosing bots.
         var connectorSpaceRoutes = Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
             .Where(endpoint => endpoint.RoutePattern.RawText is { } raw
                 && raw.Contains("/connectors", StringComparison.OrdinalIgnoreCase)
                 && raw.StartsWith("/api/spaces/", StringComparison.OrdinalIgnoreCase))
             .ToList();
-        connectorSpaceRoutes.Should().HaveCount(3);
+        connectorSpaceRoutes.Should().HaveCount(4);
 
         var body = new { allowRoutines = true, allowShared = true };
 
@@ -312,6 +312,15 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
                 $"/api/spaces/{owner.SpaceId}/connectors/{secondPaired.ConnectorId}?allowRoutines=true&allowShared=true",
                 body);
             deleteRequest.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        using (var botsPut = await SendSpaceRequest(
+            client,
+            HttpMethod.Put,
+            $"/api/spaces/{owner.SpaceId}/connectors/{paired.ConnectorId}/bots?allowRoutines=true&allowShared=true",
+            new { onlyChosenBots = false, botIds = Array.Empty<Guid>(), allowRoutines = true, allowShared = true }))
+        {
+            botsPut.StatusCode.Should().Be(HttpStatusCode.OK);
         }
 
         var (afterRoutines, afterShared) = await ReadSettings(paired.ConnectorId);
