@@ -257,16 +257,14 @@ public sealed class LocalJobsTests : IDisposable
         (await IsAlive(id)).Should().BeFalse("the child of the child was stopped with the command");
     }
 
+    // Asks ps rather than reading /proc, where a process can end between finding its file and reading it. A zombie
+    // has ended: only its parent has not collected it yet.
     private static async Task<bool> IsAlive(int id)
     {
-        if (OperatingSystem.IsLinux())
-        {
-            var status = $"/proc/{id}/status";
-            return File.Exists(status) && !(await File.ReadAllTextAsync(status)).Contains("State:\tZ", StringComparison.Ordinal);
-        }
-
-        var asked = await LocalProcess.Run("ps", ["-p", $"{id}"], "/", TimeSpan.FromSeconds(5), Ignore, TestContext.Current.CancellationToken);
-        return asked.ExitStatus == 0;
+        var chunks = new ConcurrentQueue<(string Stream, string Text)>();
+        var asked = await LocalProcess.Run("ps", ["-o", "stat=", "-p", $"{id}"], "/", TimeSpan.FromSeconds(5), Collect(chunks), TestContext.Current.CancellationToken);
+        var state = string.Concat(chunks.Where(chunk => chunk.Stream == "stdout").Select(chunk => chunk.Text)).Trim();
+        return asked.ExitStatus == 0 && state.Length > 0 && !state.StartsWith('Z');
     }
 
     #endregion
