@@ -596,7 +596,12 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         var refusal = "This phone has not allowed DroverHand Companion to read its notifications.";
         var asked = 0;
         computer.Answer = _ => ++asked == 1
-            ? (JsonSerializer.SerializeToElement(new LocalScreenNotificationsResult([new LocalScreenNotification("Mail", "Inbox (sample)", "One new message (sample)", posted)], false)), false)
+            ? (JsonSerializer.SerializeToElement(new LocalScreenNotificationsResult(
+                [
+                    new LocalScreenNotification("Mail", "Inbox (sample)", "One new message (sample)", posted),
+                    new LocalScreenNotification("Messages", "Sample sender", $"{"Your verification code is"} {new string('4', 6)}", posted),
+                ],
+                false)), false)
             : (JsonSerializer.SerializeToElement(new LocalJobError(refusal)), true);
         var threadId = await NewAllowedThread(world, connector);
 
@@ -610,8 +615,11 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
             JsonSerializer.SerializeToElement(new LocalScreenJob(runId.ToString("N"), threadId.ToString("N"), "Helper"))).Should().BeTrue();
         var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
         var read = calls[0].Result!.Value;
-        read.GetProperty("notifications").EnumerateArray().Select(item => item.GetProperty("title").GetString()).Should().Equal("Inbox (sample)");
+        read.GetProperty("notifications").EnumerateArray().Select(item => item.GetProperty("title").GetString()).Should().Equal("Inbox (sample)", NotificationSecrets.HiddenSentence);
         read.GetProperty("notifications")[0].GetProperty("text").GetString().Should().Be("One new message (sample)");
+        // The second is a code that got past the phone, hidden here too.
+        read.GetProperty("notifications")[1].TryGetProperty("text", out _).Should().BeFalse("the words are gone, not blanked");
+        read.GetRawText().Should().NotContain(new string('4', 6));
         read.GetProperty("truncated").GetBoolean().Should().BeFalse();
         calls[1].Result!.Value.GetProperty("error").GetString().Should().Be(refusal, "the phone's own sentence, saying where to turn it on, reaches the bot");
         run.Tainted.Should().BeTrue("what a notification says was written by someone else");

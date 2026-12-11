@@ -92,6 +92,25 @@ public sealed class ScreenNotificationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_notification_that_looks_like_a_code_or_a_secret_keeps_its_app_and_time_and_loses_its_words()
+    {
+        var code = new string('7', 6);
+        var link = $"https://{"example.test"}/reset?{"token"}={new string('a', 24)}";
+        screen.Posted.Add(new ScreenNotification("Messages", FakeScreen.MailApp, "Sample sender", $"{"G"}-{code} is your {"Sample"} verification code", noon));
+        screen.Posted.Add(new ScreenNotification("Notes", FakeScreen.NotesApp, "Reset your password", $"Open {link} to choose a new one", noon.AddMinutes(-1)));
+        screen.Posted.Add(new ScreenNotification("Mail", FakeScreen.MailApp, "Lunch (sample)", "At one (sample)", noon.AddMinutes(-2)));
+
+        var outcome = await Read();
+
+        var result = outcome.Result.Deserialize<LocalScreenNotificationsResult>()!;
+        result.Notifications.Should().Equal(
+            new LocalScreenNotification("Messages", NotificationSecrets.HiddenSentence, null, noon),
+            new LocalScreenNotification("Notes", NotificationSecrets.HiddenSentence, null, noon.AddMinutes(-1)),
+            new LocalScreenNotification("Mail", "Lunch (sample)", "At one (sample)", noon.AddMinutes(-2)));
+        outcome.Result.GetRawText().Should().NotContain(code).And.NotContain("reset").And.NotContain("Reset");
+    }
+
+    [Fact]
     public async Task A_title_and_a_text_are_cleaned_to_one_line_and_cut()
     {
         var long500 = new string('x', ConnectorLimits.MaxNotificationCharacters);
