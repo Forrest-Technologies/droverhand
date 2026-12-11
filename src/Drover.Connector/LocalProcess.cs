@@ -281,6 +281,59 @@ public static class LocalProcess
     }
 
     /// <summary>
+    /// Runs a program the desktop app asks the system a question of, such as which app opens a link, and gives what it
+    /// wrote to its output. It is started without a shell, with stdin closed, and stopped when it takes longer than
+    /// <paramref name="limit"/>. Null when it is not there, fails, or does not finish in time. Only the kind of a
+    /// failure is logged.
+    /// </summary>
+    public static async Task<string?> Output(string program, IReadOnlyList<string> arguments, TimeSpan limit, ILogger logger, CancellationToken cancellationToken)
+    {
+        var start = new ProcessStartInfo(program)
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+        };
+
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var timed = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timed.CancelAfter(limit);
+
+        try
+        {
+            using var process = Process.Start(start);
+
+            if (process is null)
+            {
+                return null;
+            }
+
+            process.StandardInput.Close();
+            _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, timed.Token);
+            var written = await process.StandardOutput.ReadToEndAsync(timed.Token);
+            await process.WaitForExitAsync(timed.Token);
+            return process.ExitCode == 0 ? written : null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogDebug("{Program} took too long to answer.", Path.GetFileName(program));
+            return null;
+        }
+        catch (Exception failed) when (failed is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            logger.LogDebug("{Program} could not be asked: {Failure}", Path.GetFileName(program), failed.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// What the system calls the program a process runs: the name of its program file, with no folder. Null when the
     /// process ended or the system will not say.
     /// </summary>
