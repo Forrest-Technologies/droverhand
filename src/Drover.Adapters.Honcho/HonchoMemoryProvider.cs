@@ -310,33 +310,40 @@ public sealed class HonchoMemoryProvider(
 
     private static IReadOnlyList<string> RepresentationFacts(string representation)
     {
+        var sourceLines = representation.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+
+        if (!sourceLines.Any(IsRepresentationHeading))
+        {
+            return [.. sourceLines.Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line.Trim()).Distinct()];
+        }
+
         List<RepresentationFact> facts = [];
         List<string> lines = [];
+        var insideSection = false;
 
-        foreach (var rawLine in representation.Split('\n'))
+        foreach (var line in sourceLines)
         {
-            var line = rawLine.TrimEnd('\r');
-
-            if (string.IsNullOrWhiteSpace(line))
+            if (IsRepresentationHeading(line))
             {
                 AddRepresentationFact(facts, lines);
+                insideSection = true;
                 continue;
             }
 
-            if (line.StartsWith("## ", StringComparison.Ordinal))
+            if (!insideSection)
             {
-                AddRepresentationFact(facts, lines);
                 continue;
             }
 
-            if (line.StartsWith("   ", StringComparison.Ordinal) && lines.Count > 0)
+            if (IsObservationStart(line))
+            {
+                AddRepresentationFact(facts, lines);
+            }
+
+            if (lines.Count > 0 || !string.IsNullOrWhiteSpace(line))
             {
                 lines.Add(line.Trim());
-                continue;
             }
-
-            AddRepresentationFact(facts, lines);
-            lines.Add(line.Trim());
         }
 
         AddRepresentationFact(facts, lines);
@@ -348,16 +355,61 @@ public sealed class HonchoMemoryProvider(
 
     private static void AddRepresentationFact(List<RepresentationFact> facts, List<string> lines)
     {
+        while (lines.Count > 0 && lines[^1].Length == 0)
+        {
+            lines.RemoveAt(lines.Count - 1);
+        }
+
         if (lines.Count == 0)
         {
             return;
         }
 
         var text = string.Join('\n', lines);
-        var timestampEnd = text.Length > 0 && text[0] == '[' ? text.IndexOf(']') : -1;
-        var timestamp = timestampEnd > 1 ? text[1..timestampEnd] : null;
+        var timestamp = IsTimestampObservation(text) ? text[1..20] : null;
         facts.Add(new RepresentationFact(text, timestamp));
         lines.Clear();
+    }
+
+    private static bool IsRepresentationHeading(string line) =>
+        line is "## Explicit Observations"
+            or "## Deductive Observations"
+            or "## Inductive Observations"
+            or "## Contradictions";
+
+    private static bool IsObservationStart(string line)
+    {
+        var trimmed = line.TrimStart();
+        return IsTimestampObservation(trimmed)
+            || trimmed.StartsWith("**Pattern** [", StringComparison.Ordinal)
+            || trimmed.StartsWith("**CONTRADICTION**:", StringComparison.Ordinal);
+    }
+
+    private static bool IsTimestampObservation(string line)
+    {
+        if (line.Length < 22 || line[0] != '[' || line[20] != ']' || line[21] != ' ')
+        {
+            return false;
+        }
+
+        var timestamp = line.AsSpan(1, 19);
+
+        for (var index = 0; index < timestamp.Length; index++)
+        {
+            if (index is 4 or 7 && timestamp[index] == '-'
+                || index is 10 && timestamp[index] == ' '
+                || index is 13 or 16 && timestamp[index] == ':')
+            {
+                continue;
+            }
+
+            if (!char.IsAsciiDigit(timestamp[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static BoundedFacts BoundRepresentationFacts(IReadOnlyList<string> facts, int maxCharacters)
@@ -367,10 +419,12 @@ public sealed class HonchoMemoryProvider(
 
         foreach (var fact in facts)
         {
-            if (used + fact.Length <= maxCharacters)
+            var cost = RecallTextBudget.FactLineCharacters(fact) + (shown.Count > 0 ? 1 : 0);
+
+            if (used + cost <= maxCharacters)
             {
                 shown.Add(fact);
-                used += fact.Length;
+                used += cost;
             }
         }
 

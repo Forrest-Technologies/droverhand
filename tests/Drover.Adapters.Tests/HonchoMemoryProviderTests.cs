@@ -54,6 +54,9 @@ public sealed class HonchoMemoryProviderTests : MemoryProviderConformance
 
             [2026-12-09 14:12:00] An older fact.
             [2026-12-09 16:45:00] The newest standing rule must remain visible even when this observation exceeds the run allowance by itself.
+            Exception: a release manager may commit after explicit approval.
+
+            This unindented qualifier remains part of the newest rule.
 
             ## Deductive Observations
 
@@ -70,33 +73,35 @@ public sealed class HonchoMemoryProviderTests : MemoryProviderConformance
 
         var recall = await provider.Recall(
             scope,
-            new MemoryRecallRequest("standing rule", 240, [scope.ThreadId]),
+            new MemoryRecallRequest("standing rule", 300, [scope.ThreadId]),
             Token);
 
         recall.Should().NotBeNull();
         recall!.Summary.Should().BeNull();
-        recall.Facts.Should().HaveCount(3);
+        recall.Facts.Should().HaveCount(2);
         recall.Facts[0].Should().StartWith("[2026-12-09 16:45:00]");
-        recall.Facts[1].Should().StartWith("[2026-12-09 15:30:00]");
-        recall.Facts[2].Should().StartWith("[2026-12-09 14:12:00]");
-        recall.OmittedFacts.Should().Be(0);
+        recall.Facts[0].Should().Contain("Exception: a release manager").And.Contain("unindented qualifier");
+        recall.Facts[1].Should().StartWith("[2026-12-09 14:12:00]");
+        recall.OmittedFacts.Should().Be(1);
 
-        var memory = new RecalledServiceMemory(recall.Facts, recall.Summary, 240, recall.OmittedFacts);
+        var memory = new RecalledServiceMemory(recall.Facts, recall.Summary, 300, recall.OmittedFacts);
         var fitted = ServiceRecall.Fit(memory);
-        fitted.Shown.Should().HaveCount(2);
+        fitted.Shown.Should().ContainSingle();
         fitted.Shown[0].Should().StartWith("[2026-12-09 16:45:00]");
-        fitted.Shown[1].Should().StartWith("[2026-12-09 15:30:00]");
-        fitted.LeftOut.Should().Be(1);
-        ServiceRecall.ToMessage(memory)!.Text.Should().Contain("1 recalled fact did not fit");
+        fitted.LeftOut.Should().Be(2);
+        ServiceRecall.ToMessage(memory)!.Text.Should().Contain("2 recalled facts did not fit");
     }
 
     [Fact]
     public async Task Quote_heavy_recall_keeps_the_rendered_memory_inside_the_allowance()
     {
         const int Allowance = 400;
-        var escaped = new string('"', 120);
-        var representation = string.Join('\n', Enumerable.Range(0, 25)
-            .Select(index => $"[2026-12-09 14:{index:D2}:00] Fact {index}: {escaped}"));
+        var representation = $"""
+            ## Explicit Observations
+
+            [2026-12-09 16:45:00] {new string('"', 350)}
+            [2026-12-09 14:12:00] This older fact is short enough to fit the rendered allowance.
+            """;
         using var fixture = new HonchoFixture
         {
             Response = JsonSerializer.Serialize(new { representation }),
@@ -110,13 +115,14 @@ public sealed class HonchoMemoryProviderTests : MemoryProviderConformance
             Token);
 
         recall.Should().NotBeNull();
-        recall!.OmittedFacts.Should().BeGreaterThan(0);
+        recall!.Facts.Should().ContainSingle().Which.Should().Contain("older fact is short enough");
+        recall.OmittedFacts.Should().Be(1);
         var message = ServiceRecall.ToMessage(
             new RecalledServiceMemory(recall.Facts, recall.Summary, Allowance, recall.OmittedFacts))!;
         var dynamicStart = message.Text.IndexOf("\n\n", StringComparison.Ordinal) + 2;
         var renderedMemory = message.Text[dynamicStart..];
         renderedMemory.Length.Should().BeLessThanOrEqualTo(Allowance);
-        renderedMemory.Should().Contain("recalled facts did not fit");
+        renderedMemory.Should().Contain("recalled fact did not fit");
     }
 
     [Fact]

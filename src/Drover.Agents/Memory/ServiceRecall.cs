@@ -47,7 +47,7 @@ public sealed class ServiceRecall(RecalledServiceMemory memory) : AIContextProvi
 
         foreach (var fact in candidates)
         {
-            var cost = $"- {Quoted(fact)}".Length + (used > 0 ? 1 : 0);
+            var cost = RecallTextBudget.FactLineCharacters(fact) + (used > 0 ? 1 : 0);
 
             if (used + cost > bodyAllowance)
             {
