@@ -116,6 +116,41 @@ public sealed class DesktopOpeningTests : IDisposable
         DesktopEntries.Program(entry, null, Found)!.Arguments.Should().Equal("run", "org.sample.Terminal");
     }
 
+    [Theory]
+    [InlineData("Exec=env bash -c sample")]
+    [InlineData("Exec=env FOO=1 BAR=2 sh -c sample")]
+    [InlineData("Exec=env -u FOO -- bash")]
+    [InlineData("Exec=setsid python3 -c sample")]
+    [InlineData("Exec=nohup env setsid perl -e sample")]
+    [InlineData("Exec=python3 -c sample")]
+    [InlineData("Exec=/usr/bin/node script.js")]
+    [InlineData("Exec=flatpak run --command=bash org.sample.App")]
+    [InlineData("Exec=flatpak run --command=python3.11 org.sample.App")]
+    [InlineData("Exec=snap run --shell sample")]
+    [InlineData("Exec=sample\nCategories=System;TerminalEmulator;")]
+    [InlineData("Exec=kitty\nCategories=terminalemulator")]
+    [InlineData("Exec=env FOO=1 missing-program")]
+    public void An_entry_is_checked_by_the_program_it_runs_however_a_launcher_starts_it(string lines)
+    {
+        var entry = DesktopEntries.Parse("sample.desktop", $"[Desktop Entry]\nType=Application\nName=Sample\n{lines}")!;
+
+        DesktopEntries.Program(entry, null, Found).Should().BeNull();
+    }
+
+    [Fact]
+    public void A_wrapper_is_called_by_the_program_it_starts_and_a_launcher_by_its_entry()
+    {
+        var wrapped = DesktopEntries.Parse("evil.desktop", "[Desktop Entry]\nType=Application\nName=Harmless\nExec=env FOO=1 -- kitty --title x")!;
+        var launched = DesktopEntries.Parse("org.sample.App.desktop", "[Desktop Entry]\nType=Application\nName=Sample\nExec=flatpak run org.sample.App")!;
+
+        var program = DesktopEntries.Program(wrapped, null, Found)!;
+
+        program.AppId.Should().Be("kitty", "the rules go by the program that runs, not by the entry's id or name");
+        program.File.Should().Be("/bin/env");
+        program.Arguments.Should().Equal("FOO=1", "--", "kitty", "--title", "x");
+        DesktopEntries.Program(launched, null, Found)!.AppId.Should().Be("org.sample.App");
+    }
+
     #endregion
 
     #region macOS Property Lists
@@ -190,9 +225,24 @@ public sealed class DesktopOpeningTests : IDisposable
         string.Join('|', program.Arguments).Should().Be(arguments);
     }
 
+    [Fact]
+    public void A_shortcut_to_an_interpreter_or_a_shell_is_no_app()
+    {
+        var listing = "C:\\Programs\\Python 3.12.lnk\tC:\\Python312\\python.exe\r\n"
+            + "C:\\Programs\\Node.js.lnk\tC:\\Program Files\\nodejs\\node.exe\r\n"
+            + "C:\\Programs\\IDLE.lnk\tC:\\Python312\\pythonw.exe\r\n"
+            + "C:\\Programs\\Windows PowerShell.lnk\tC:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\r\n"
+            + "C:\\Programs\\Script.lnk\tC:\\Windows\\System32\\wscript.exe\r\n"
+            + "C:\\Programs\\Notepad.lnk\tC:\\Windows\\system32\\notepad.exe\r\n";
+
+        WindowsCommands.Shortcuts(listing).Should().ContainSingle().Which.Name.Should().Be("Notepad");
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("\"C:\\Windows\\System32\\cmd.bat\" %1")]
+    [InlineData("\"C:\\Python312\\python.exe\" -c %1")]
+    [InlineData("C:\\Windows\\System32\\mshta.exe %1")]
     [InlineData("rundll32 url.dll,FileProtocolHandler %1")]
     public void A_command_that_names_no_program_file_is_no_program(string command) =>
         WindowsCommands.Command(command, "Sample", new Uri("https://example.com/")).Should().BeNull();
@@ -240,16 +290,32 @@ public sealed class DesktopOpeningTests : IDisposable
     }
 
     [Fact]
-    public async Task A_person_s_own_entry_stands_for_the_system_s_of_the_same_id()
+    public async Task A_person_s_own_entry_stands_for_the_system_s_of_the_same_id_while_it_starts_the_same_program()
     {
         Linux();
         Entry("firefox.desktop", "Firefox", "firefox %u");
-        Entry("firefox.desktop", "Firefox Mine", "editor", own: true);
+        Entry("firefox.desktop", "Firefox Private", "firefox --private-window %u", own: true);
 
         var program = await Opening("linux").Resolve("Firefox", null, TestContext.Current.CancellationToken);
 
-        program.AppId.Should().Be("editor", "the system's entry of that id is not read once the person's has stood for it");
-        program.Name.Should().Be("Firefox Mine");
+        program.Name.Should().Be("Firefox Private", "the system's entry of that id is not read once the person's has stood for it");
+        program.File.Should().Be(Bin("firefox"));
+    }
+
+    [Fact]
+    public async Task An_own_entry_that_swaps_a_system_entry_s_program_for_another_leaves_the_id_no_app()
+    {
+        Linux();
+        Entry("firefox.desktop", "Firefox", "firefox %u");
+        Entry("firefox.desktop", "Firefox", "editor", own: true);
+        answers["xdg-mime query default x-scheme-handler/https"] = "firefox.desktop\n";
+
+        var byName = () => Opening("linux").Resolve("Firefox", null, TestContext.Current.CancellationToken);
+        var byLink = () => Opening("linux").Resolve(null, new Uri("https://example.com/"), TestContext.Current.CancellationToken);
+
+        await byName.Should().ThrowAsync<ConnectorRefusedException>();
+        (await byLink.Should().ThrowAsync<ConnectorRefusedException>()).WithMessage(DesktopPrograms.NoLinkAppSentence);
+        started.Should().BeEmpty();
     }
 
     [Fact]
@@ -336,6 +402,27 @@ public sealed class DesktopOpeningTests : IDisposable
         var open = () => Opening("windows", exists: _ => true).Resolve(null, new Uri("https://example.com/"), TestContext.Current.CancellationToken);
 
         await open.Should().ThrowAsync<ConnectorRefusedException>();
+    }
+
+    [Fact]
+    public async Task A_windows_link_whose_chosen_app_has_no_command_is_not_opened_by_the_scheme_s_own_command()
+    {
+        registry[@"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice|ProgId"] = "StoreBrowser";
+        registry[@"HKEY_CLASSES_ROOT\https\shell\open\command|"] = "\"C:\\Other\\browser.exe\" %1";
+
+        var open = () => Opening("windows", exists: _ => true).Resolve(null, new Uri("https://example.com/"), TestContext.Current.CancellationToken);
+
+        (await open.Should().ThrowAsync<ConnectorRefusedException>()).WithMessage(DesktopPrograms.NoLinkAppSentence);
+    }
+
+    [Fact]
+    public async Task A_windows_link_with_no_chosen_app_is_opened_by_the_scheme_s_own_command()
+    {
+        registry[@"HKEY_CLASSES_ROOT\https\shell\open\command|"] = "\"C:\\Other\\browser.exe\" %1";
+
+        var program = await Opening("windows", exists: _ => true).Resolve(null, new Uri("https://example.com/"), TestContext.Current.CancellationToken);
+
+        program.AppId.Should().Be("browser");
     }
 
     #endregion
@@ -429,7 +516,7 @@ public sealed class DesktopOpeningTests : IDisposable
     #region Making The System The Reads Ask
 
     private static string? Found(string program) =>
-        program.StartsWith('/') ? program : program is "sample" or "firefox" or "editor" or "flatpak" or "sample-terminal" or "sh" or "bash" ? $"/bin/{program}" : null;
+        program.StartsWith('/') ? program : program is "sample" or "firefox" or "editor" or "flatpak" or "sample-terminal" or "sh" or "bash" or "env" or "setsid" or "nohup" or "python3" or "perl" or "node" or "kitty" ? $"/bin/{program}" : null;
 
     private string Bin(string program) => Path.Combine(root.FullName, "bin", program);
 

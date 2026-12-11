@@ -81,6 +81,18 @@ public sealed class ScreenLimits
         ["kdesu"] = ScreenAppLimit.System,
     };
 
+    /// <summary>
+    /// Programs that run whatever text or file they are given: shells, script interpreters and the system's script hosts.
+    /// Matched against a whole program name with its version ending (<c>python3.11</c>) taken off, so an app that only has
+    /// the word in its name is not caught.
+    /// </summary>
+    private static readonly HashSet<string> codeRunners =
+    [
+        "sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "ash", "busybox",
+        "python", "pythonw", "py", "pypy", "perl", "ruby", "node", "nodejs", "php", "lua",
+        "osascript", "wscript", "cscript", "mshta", "rundll32", "powershell", "powershell_ise", "pwsh", "cmd",
+    ];
+
     /// <summary>Each system's own programs that are refused and do not say what they are in their identity.</summary>
     private static readonly Dictionary<string, Dictionary<string, ScreenAppLimit>> systemApps = new(StringComparer.Ordinal)
     {
@@ -90,6 +102,16 @@ public sealed class ScreenLimits
             ["wsl"] = ScreenAppLimit.Shell,
             ["wslhost"] = ScreenAppLimit.Shell,
             ["conhost"] = ScreenAppLimit.Shell,
+            ["mintty"] = ScreenAppLimit.Shell,
+            ["putty"] = ScreenAppLimit.Shell,
+            ["kitty"] = ScreenAppLimit.Shell,
+            ["alacritty"] = ScreenAppLimit.Shell,
+            ["tabby"] = ScreenAppLimit.Shell,
+            ["hyper"] = ScreenAppLimit.Shell,
+            ["conemu"] = ScreenAppLimit.Shell,
+            ["conemu64"] = ScreenAppLimit.Shell,
+            ["cmder"] = ScreenAppLimit.Shell,
+            ["ghostty"] = ScreenAppLimit.Shell,
             ["control"] = ScreenAppLimit.System,
             ["mmc"] = ScreenAppLimit.System,
             ["regedit"] = ScreenAppLimit.System,
@@ -108,6 +130,18 @@ public sealed class ScreenLimits
         ["macos"] = new(StringComparer.Ordinal)
         {
             ["com.apple.scripteditor2"] = ScreenAppLimit.Shell,
+            ["com.apple.automator"] = ScreenAppLimit.Shell,
+            ["com.googlecode.iterm2"] = ScreenAppLimit.Shell,
+            ["dev.warp.warp-stable"] = ScreenAppLimit.Shell,
+            ["dev.warp.warp"] = ScreenAppLimit.Shell,
+            ["net.kovidgoyal.kitty"] = ScreenAppLimit.Shell,
+            ["org.alacritty"] = ScreenAppLimit.Shell,
+            ["io.alacritty"] = ScreenAppLimit.Shell,
+            ["com.github.wez.wezterm"] = ScreenAppLimit.Shell,
+            ["com.mitchellh.ghostty"] = ScreenAppLimit.Shell,
+            ["co.zeit.hyper"] = ScreenAppLimit.Shell,
+            ["org.tabby"] = ScreenAppLimit.Shell,
+            ["com.raggesilver.blackbox"] = ScreenAppLimit.Shell,
             ["com.apple.keychainaccess"] = ScreenAppLimit.Secrets,
             ["com.apple.coreservices.uiagent"] = ScreenAppLimit.System,
             ["com.apple.usernotificationcenter"] = ScreenAppLimit.System,
@@ -118,6 +152,26 @@ public sealed class ScreenLimits
         ["linux"] = new(StringComparer.Ordinal)
         {
             ["seahorse"] = ScreenAppLimit.Secrets,
+            ["kitty"] = ScreenAppLimit.Shell,
+            ["alacritty"] = ScreenAppLimit.Shell,
+            ["foot"] = ScreenAppLimit.Shell,
+            ["footclient"] = ScreenAppLimit.Shell,
+            ["terminator"] = ScreenAppLimit.Shell,
+            ["tilix"] = ScreenAppLimit.Shell,
+            ["urxvt"] = ScreenAppLimit.Shell,
+            ["rxvt"] = ScreenAppLimit.Shell,
+            ["st"] = ScreenAppLimit.Shell,
+            ["kgx"] = ScreenAppLimit.Shell,
+            ["ptyxis"] = ScreenAppLimit.Shell,
+            ["guake"] = ScreenAppLimit.Shell,
+            ["yakuake"] = ScreenAppLimit.Shell,
+            ["tilda"] = ScreenAppLimit.Shell,
+            ["sakura"] = ScreenAppLimit.Shell,
+            ["terminology"] = ScreenAppLimit.Shell,
+            ["ghostty"] = ScreenAppLimit.Shell,
+            ["rio"] = ScreenAppLimit.Shell,
+            ["hyper"] = ScreenAppLimit.Shell,
+            ["tabby"] = ScreenAppLimit.Shell,
             ["gnome-disks"] = ScreenAppLimit.System,
             ["gparted"] = ScreenAppLimit.System,
             ["dconf-editor"] = ScreenAppLimit.System,
@@ -327,6 +381,15 @@ public sealed class ScreenLimits
     }
 
     /// <summary>
+    /// True when the program, by what the system calls it, runs whatever it is given: a shell or a script interpreter
+    /// (<c>bash</c>, <c>python3.11</c>, <c>node</c>, <c>osascript</c>, <c>wscript</c>, <c>powershell</c>). An app that can only be
+    /// started as one is never opened by name, as no yes of the person's makes a bot's text a safe thing to run.
+    /// </summary>
+    public static bool RunsCode(string? appId) =>
+        Identity(appId) is { } identity
+        && (codeRunners.Contains(identity) || codeRunners.Contains(identity.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.')));
+
+    /// <summary>
     /// Whether the person at the screen may turn a refusal off there (<see cref="ScreenChoices.RefuseApps"/>). Two are
     /// never theirs to turn off: a window whose app the system does not name, since no yes could be kept for it, and
     /// the app that hosts the screen, since a bot let into it could change the person's choices itself. On Android
@@ -355,6 +418,11 @@ public sealed class ScreenLimits
         if (apps.TryGetValue(identity, out var known))
         {
             return known;
+        }
+
+        if (RunsCode(identity))
+        {
+            return ScreenAppLimit.Shell;
         }
 
         var pieces = Pieces(identity);

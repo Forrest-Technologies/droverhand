@@ -64,25 +64,34 @@ internal sealed class DesktopOpening(string system, OpeningReads reads, ILogger 
     private List<DesktopProgram> LinuxApps() =>
         [.. LinuxEntries().Where(entry => entry.Listed).Select(entry => DesktopEntries.Program(entry, null, FindOnPath)).OfType<DesktopProgram>()];
 
-    // Every entry of every data folder, the first folder's file standing for its id: a person's own folder overrides the system's.
+    // Every entry of every data folder, the first folder's file standing for its id: a person's own folder overrides the
+    // system's, but only to start the same program. A bot may be able to write that folder, so an entry of it that
+    // swaps a system entry's program for another stands for nothing, and the id is no app at all.
     private List<DesktopEntry> LinuxEntries()
     {
         Dictionary<string, DesktopEntry?> byId = [with(StringComparer.Ordinal)];
+        HashSet<string> swapped = [with(StringComparer.Ordinal)];
 
         foreach (var folder in LinuxDataFolders().Select(data => System.IO.Path.Combine(data, "applications")).Where(Directory.Exists))
         {
             foreach (var file in Directory.EnumerateFiles(folder, "*.desktop", SearchOption.AllDirectories).Take(MaxApps))
             {
                 var id = System.IO.Path.GetRelativePath(folder, file).Replace(System.IO.Path.DirectorySeparatorChar, '-');
+                var entry = ReadEntry(id, file);
 
-                if (!byId.ContainsKey(id))
+                if (!byId.TryGetValue(id, out var standing))
                 {
-                    byId[id] = ReadEntry(id, file);
+                    byId[id] = entry;
+                }
+                else if (standing is not null && entry is not null && DesktopEntries.RunFile(entry, FindOnPath) is { } shadowed
+                    && DesktopEntries.RunFile(standing, FindOnPath) != shadowed)
+                {
+                    swapped.Add(id);
                 }
             }
         }
 
-        return [.. byId.Values.OfType<DesktopEntry>()];
+        return [.. byId.Where(pair => !swapped.Contains(pair.Key)).Select(pair => pair.Value).OfType<DesktopEntry>()];
     }
 
     private List<string> LinuxDataFolders()
@@ -277,14 +286,14 @@ internal sealed class DesktopOpening(string system, OpeningReads reads, ILogger 
         return null;
     }
 
-    // The registered command of the app the person chose for the scheme, or of the scheme itself when none was chosen.
+    // The registered command of the app the person chose for the scheme, or of the scheme itself when none was chosen. An app
+    // that was chosen and has no command is no app for the link: the scheme's own command is another browser than theirs.
     private DesktopProgram? WindowsHandler(Uri link)
     {
         var chosen = reads.Registry($@"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{link.Scheme}\UserChoice", "ProgId");
-        var command = (chosen is { Length: > 0 } progId && !progId.Any(character => character is '\\' or '/')
-            ? reads.Registry($@"HKEY_CLASSES_ROOT\{progId}\shell\open\command", null)
-            : null)
-            ?? reads.Registry($@"HKEY_CLASSES_ROOT\{link.Scheme}\shell\open\command", null);
+        var command = chosen is { Length: > 0 }
+            ? (chosen.Any(character => character is '\\' or '/') ? null : reads.Registry($@"HKEY_CLASSES_ROOT\{chosen}\shell\open\command", null))
+            : reads.Registry($@"HKEY_CLASSES_ROOT\{link.Scheme}\shell\open\command", null);
         var program = command is { Length: > 0 } ? WindowsCommands.Command(command, ScreenJobs.Shown(chosen, link.Scheme), link) : null;
         return program is not null && reads.FileExists(program.File) ? program : null;
     }
