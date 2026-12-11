@@ -11,6 +11,12 @@ namespace Drover.Companion;
 /// </summary>
 public sealed class SafFolderTree(Context context, PhoneFolderFile kept) : IFolderTree
 {
+    #region Private Fields
+
+    private static readonly ILogger log = new AndroidLog();
+
+    #endregion
+
     #region Constants
 
     private const string FolderType = Android.Provider.DocumentsContract.Document.MimeTypeDir;
@@ -44,7 +50,7 @@ public sealed class SafFolderTree(Context context, PhoneFolderFile kept) : IFold
 
     #endregion
 
-    #region The Person's Choice
+    #region Public Methods
 
     /// <summary>
     /// Keeps the folder the system's picker returned, and lets go of the one offered before it: a phone offers one.
@@ -57,12 +63,15 @@ public sealed class SafFolderTree(Context context, PhoneFolderFile kept) : IFold
         try
         {
             Resolver.TakePersistableUriPermission(tree, ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission);
-            var root = Query(Android.Provider.DocumentsContract.BuildDocumentUriUsingTree(tree, Android.Provider.DocumentsContract.GetTreeDocumentId(tree)));
+            var rootUri = Android.Provider.DocumentsContract.BuildDocumentUriUsingTree(tree, Android.Provider.DocumentsContract.GetTreeDocumentId(tree))
+                ?? throw new IOException(PhoneGuide.FolderUnavailableSentence);
+            var root = Query(rootUri);
             var folder = new PhoneFolder(tree.ToString()!, FolderTreePath.RootName(root.FirstOrDefault()?.Name));
             return kept.Write(folder) ? folder : null;
         }
         catch (Exception exception) when (exception is Java.Lang.Exception or IOException)
         {
+            log.LogWarning(exception, "Android would not keep the chosen folder.");
             return null;
         }
     }
@@ -74,11 +83,12 @@ public sealed class SafFolderTree(Context context, PhoneFolderFile kept) : IFold
         {
             try
             {
-                Resolver.ReleasePersistableUriPermission(Android.Net.Uri.Parse(folder.Tree), ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission);
+                Resolver.ReleasePersistableUriPermission(Android.Net.Uri.Parse(folder.Tree)!, ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission);
             }
-            catch (Java.Lang.SecurityException)
+            catch (Java.Lang.SecurityException exception)
             {
                 // Android no longer holds it, which is what was wanted.
+                log.LogInformation(exception, "The folder's permission was already given back.");
             }
         }
 
