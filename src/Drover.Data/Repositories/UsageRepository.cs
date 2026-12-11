@@ -12,7 +12,8 @@ public sealed record UsageSum(
     int PricedCalls,
     int UnpricedCalls,
     int OtherCurrencyCalls = 0,
-    string? OtherCurrencies = null)
+    string? OtherCurrencies = null,
+    long CachedTokens = 0)
 {
     #region Properties
 
@@ -32,7 +33,8 @@ public sealed record UsageSum(
             PricedCalls + other.PricedCalls,
             UnpricedCalls + other.UnpricedCalls,
             OtherCurrencyCalls + other.OtherCurrencyCalls,
-            JoinCurrencies(OtherCurrencies, other.OtherCurrencies));
+            JoinCurrencies(OtherCurrencies, other.OtherCurrencies),
+            CachedTokens + other.CachedTokens);
 
     #endregion
 
@@ -125,6 +127,7 @@ public sealed class UsageRepository(DroverDbContext db)
                     At = calls.Min(usage => usage.CreatedAt),
                     InputTokens = calls.Sum(usage => usage.InputTokens),
                     OutputTokens = calls.Sum(usage => usage.OutputTokens),
+                    CachedTokens = calls.Sum(usage => usage.CachedTokens),
                     Cost = calls.Sum(usage => usage.Currency == currency ? usage.Cost : null) ?? 0,
                     Priced = calls.Count(usage => usage.Cost != null && usage.Currency == currency),
                     Unpriced = calls.Count(usage => usage.Cost == null),
@@ -149,7 +152,9 @@ public sealed class UsageRepository(DroverDbContext db)
                 run.IsMain,
                 run.Title,
                 run.At,
-                new UsageSum(run.InputTokens, run.OutputTokens, run.Cost, run.Priced, run.Unpriced, run.Other, NoneIfEmpty(run.OtherCurrencies)))),
+                new UsageSum(
+                    run.InputTokens, run.OutputTokens, run.Cost, run.Priced, run.Unpriced, run.Other,
+                    NoneIfEmpty(run.OtherCurrencies), run.CachedTokens))),
         ];
     }
 
@@ -209,7 +214,9 @@ public sealed class UsageRepository(DroverDbContext db)
                     calls.Count(usage => usage.Cost != null && usage.Currency == currency),
                     calls.Count(usage => usage.Cost == null),
                     calls.Count(usage => usage.Cost != null && usage.Currency != currency),
-                    string.Join(", ", calls.Where(usage => usage.Cost != null && usage.Currency != currency).Select(usage => usage.Currency).Distinct()))));
+                    string.Join(", ", calls.Where(usage => usage.Cost != null && usage.Currency != currency)
+                        .Select(usage => usage.Currency).Distinct()),
+                    calls.Sum(usage => usage.CachedTokens))));
 
     private IQueryable<UsageRecord> Calls(DateTimeOffset since, Guid? principalUserId) =>
         principalUserId is { } userId
@@ -238,7 +245,9 @@ public sealed class UsageRepository(DroverDbContext db)
                 group.Count(usage => usage.Cost != null && usage.Currency == currency),
                 group.Count(usage => usage.Cost == null),
                 group.Count(usage => usage.Cost != null && usage.Currency != currency),
-                string.Join(", ", group.Where(usage => usage.Cost != null && usage.Currency != currency).Select(usage => usage.Currency).Distinct())))
+                string.Join(", ", group.Where(usage => usage.Cost != null && usage.Currency != currency)
+                    .Select(usage => usage.Currency).Distinct()),
+                group.Sum(usage => usage.CachedTokens)))
             .SingleOrDefaultAsync(cancellationToken) is { } sum
             ? sum with { OtherCurrencies = NoneIfEmpty(sum.OtherCurrencies) }
             : UsageSum.None;

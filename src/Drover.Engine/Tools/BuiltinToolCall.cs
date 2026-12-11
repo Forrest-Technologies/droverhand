@@ -99,6 +99,8 @@ public sealed record ToolModelUsage(Guid? ModelConnectionId, string Model, Model
 {
     #region Properties
 
+    public long CachedInputTokens { get; init; }
+
     /// <summary>A price reported for this call itself. Null lets token pricing apply where tokens were reported.</summary>
     public decimal? DirectCost { get; init; }
 

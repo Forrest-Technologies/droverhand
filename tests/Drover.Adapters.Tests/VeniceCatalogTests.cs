@@ -13,7 +13,12 @@ public sealed class VeniceCatalogTests
         var kimi = models.Single(model => model.Id == "kimi-k3");
 
         kimi.DisplayName.Should().Be("Kimi K3");
-        kimi.Pricing.Should().BeEquivalentTo(new ModelPricing { InputPerMillion = 3.75m, OutputPerMillion = 18.75m });
+        kimi.Pricing.Should().BeEquivalentTo(new ModelPricing
+        {
+            InputPerMillion = 3.75m,
+            OutputPerMillion = 18.75m,
+            CachedInputPerMillion = 0.375m,
+        });
         kimi.Privacy.Should().Be(PrivacyMode.Private);
         kimi.Capabilities.Should().BeEquivalentTo(new ModelCapabilities
         {
