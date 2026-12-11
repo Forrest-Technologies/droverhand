@@ -83,9 +83,11 @@ public sealed class HonchoMemoryProviderTests : MemoryProviderConformance
 
         var memory = new RecalledServiceMemory(recall.Facts, recall.Summary, 240, recall.OmittedFacts);
         var fitted = ServiceRecall.Fit(memory);
-        fitted.Shown.Should().ContainSingle().Which.Should().StartWith("[2026-12-09 16:45:00]");
-        fitted.LeftOut.Should().Be(2);
-        ServiceRecall.ToMessage(memory)!.Text.Should().Contain("2 recalled facts did not fit");
+        fitted.Shown.Should().HaveCount(2);
+        fitted.Shown[0].Should().StartWith("[2026-12-09 16:45:00]");
+        fitted.Shown[1].Should().StartWith("[2026-12-09 15:30:00]");
+        fitted.LeftOut.Should().Be(1);
+        ServiceRecall.ToMessage(memory)!.Text.Should().Contain("1 recalled fact did not fit");
     }
 
     [Fact]
