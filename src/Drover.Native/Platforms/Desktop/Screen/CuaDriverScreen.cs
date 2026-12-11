@@ -23,6 +23,9 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
     /// <summary>How many pixels of the driver's picture one pixel of the picture sent stands for, where this app made it smaller.</summary>
     private readonly Dictionary<string, double> scales = [];
 
+    /// <summary>The programs <see cref="Opener"/> found that <see cref="Open"/> has not started yet, by the id given for each.</summary>
+    private readonly Dictionary<string, DesktopProgram> resolved = [];
+
     #endregion
 
     #region Constants
@@ -60,10 +63,13 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
     public const string TreeHeader = "Name an element by the number in its brackets: [12] is element 12.";
 
     public const string OpenRefusedSentence =
-        "This computer does not open apps or links by name for a bot yet. Open it from the windows instead: a click on its icon, or a key such as super.";
+        "This computer cannot say which program an app's name or a link would start, so a bot cannot open one. Open it from the windows instead: a click on its icon, or a key such as super.";
 
     /// <summary>The code the driver gives an action it cannot do without bringing the window forward.</summary>
     public const string BackgroundCode = "background_unavailable";
+
+    /// <summary>The most programs kept between finding one and starting it.</summary>
+    public const int MaxResolved = 16;
 
     /// <summary>The most windows read from one list.</summary>
     public const int MaxWindows = 400;
@@ -291,15 +297,54 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
     }
 
     /// <summary>
-    /// Refused on a desktop for now. The driver starts an app by a name or a link, but cannot say which program that
-    /// will be before it runs, and every refusal and every yes here goes by the program. An app the person keeps bots
-    /// out of, such as a terminal, must not open by name, so nothing opens this way.
+    /// The program the name or the link would start, found by this computer's own records and not by the driver, which
+    /// cannot say which program it would start before it runs: <see cref="DesktopOpening"/> reads it, and
+    /// <see cref="ScreenJobs"/> checks it as any app. The resolved program is kept under the id this returns, so
+    /// <see cref="Open"/> starts that program and no name or link is looked up a second time.
     /// </summary>
-    public Task<ScreenWindow> Opener(string? app, Uri? link, CancellationToken cancellationToken) =>
-        throw new ConnectorRefusedException(OpenRefusedSentence);
+    public async Task<ScreenWindow> Opener(string? app, Uri? link, CancellationToken cancellationToken)
+    {
+        var opening = system.Opening ?? throw new ConnectorRefusedException(OpenRefusedSentence);
+        var program = await opening.Resolve(app, link, cancellationToken);
+        var id = Guid.NewGuid().ToString("N");
 
-    public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken) =>
-        throw new ConnectorRefusedException(OpenRefusedSentence);
+        lock (gate)
+        {
+            if (resolved.Count >= MaxResolved)
+            {
+                resolved.Remove(resolved.Keys.First());
+            }
+
+            resolved[id] = program;
+        }
+
+        return new ScreenWindow(id, program.Name, null, program.AppId);
+    }
+
+    /// <summary>
+    /// Starts the program <see cref="Opener"/> resolved under the app's id: its file and arguments exactly, with no
+    /// shell. An id this screen did not give, one already used, or a link other than the one resolved is refused.
+    /// </summary>
+    public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken)
+    {
+        DesktopProgram? program;
+
+        lock (gate)
+        {
+            resolved.Remove(app.Id, out program);
+        }
+
+        if (system.Opening is not { } opening
+            || program is null
+            || !string.Equals(program.AppId, app.AppId, StringComparison.Ordinal)
+            || !string.Equals(program.Link, link?.AbsoluteUri, StringComparison.Ordinal))
+        {
+            throw new ConnectorRefusedException(NotDoneSentence);
+        }
+
+        opening.Start(program);
+        return Task.FromResult(ScreenAct.Done);
+    }
 
     /// <summary>
     /// Nothing is held between two calls: the driver presses and lets go inside each of its own actions, and an
@@ -584,10 +629,12 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
 /// <summary>
 /// What the screen asks of the system itself, beside the driver: the name of the program a window belongs to, whether
 /// the computer is locked, whether a program runs as administrator, and a picture made a PNG of a size that can be
-/// sent. Read from the system and not from the driver, since refusals go by them.
+/// sent, and what finds the program a name or a link would start. Read from the system and not from the driver, since
+/// refusals go by them. With no opening, nothing opens by name or link.
 /// </summary>
 internal sealed record ScreenSystem(
     Func<int, string?> AppOf,
     Func<CancellationToken, Task<bool>> Locked,
     Func<int, bool> Elevated,
-    Func<byte[], int, ScreenCapture?> AsPng);
+    Func<byte[], int, ScreenCapture?> AsPng,
+    DesktopOpening? Opening = null);
