@@ -257,6 +257,7 @@ def check_play_release(text):
             or "environment: android-play-internal" not in body
             or "group: android-play-internal" not in body
             or "cancel-in-progress: false" not in body
+            or "needs: [build, play-build]" not in body
             or "name: unsigned-android-aab" not in body
             or "scripts/android-play-release.py" not in body):
         raise SystemExit("Play uploads must stay on enabled protected branches in the Play environment.")

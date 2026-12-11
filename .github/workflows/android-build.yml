@@ -2,6 +2,11 @@ name: Build Android APK
 
 on:
   workflow_call:
+    inputs:
+      bundle:
+        description: Build the Play app bundle instead of the sideload APKs
+        type: boolean
+        default: false
     outputs:
       display:
         value: ${{ jobs.build.outputs.display }}
@@ -16,7 +21,7 @@ permissions: {}
 
 jobs:
   build:
-    name: Build APK
+    name: ${{ inputs.bundle && 'Build app bundle' || 'Build APK' }}
     outputs:
       display: ${{ steps.version.outputs.display }}
       code: ${{ steps.version.outputs.code }}
@@ -75,10 +80,11 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Install .NET for Android
         run: dotnet workload install android --version 11.0.100
-      - name: Build release APK and app bundle
+      - name: Build the Android package
         env:
           DISPLAY_VERSION: ${{ steps.version.outputs.display }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
+          PACKAGE_FORMAT: ${{ inputs.bundle && 'aab' || 'apk' }}
         # Release builds restore no download cache, so Maven Central sees every one and sometimes answers 429 to the
         # shared runner addresses. Only that download failure (XA4236) is tried again; any other failure ends the step.
         run: |
@@ -86,7 +92,7 @@ jobs:
           log="$RUNNER_TEMP/android-publish.log"
           for attempt in 1 2 3; do
             if dotnet publish src/Drover.Native -f net11.0-android -c Release -warnaserror \
-              -p:DroverNativeTargetFrameworks=net11.0-android "-p:AndroidPackageFormats=aab%3Bapk" \
+              -p:DroverNativeTargetFrameworks=net11.0-android "-p:AndroidPackageFormats=$PACKAGE_FORMAT" \
               "-p:ApplicationDisplayVersion=$DISPLAY_VERSION" "-p:ApplicationVersion=$VERSION_CODE" \
               -o artifacts/android 2>&1 | tee "$log"; then
               exit 0
@@ -98,6 +104,7 @@ jobs:
             sleep $((attempt * 60))
           done
       - name: Check the packaged Android app
+        if: "!inputs.bundle"
         env:
           DISPLAY_VERSION: ${{ steps.version.outputs.display }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
@@ -110,12 +117,14 @@ jobs:
           manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
           grep -q 'A: android:icon(' <<< "$manifest"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: "!inputs.bundle"
         with:
           name: unsigned-android-apk
           path: artifacts/android/com.forresttechnologies.drover.client.apk
           if-no-files-found: error
           retention-days: 1
       - name: Check the unsigned app bundle
+        if: inputs.bundle
         run: |
           python3 - <<'PYTHON'
           from zipfile import ZipFile
@@ -127,6 +136,7 @@ jobs:
                   raise SystemExit("The app bundle must reach the signing job unsigned.")
           PYTHON
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.bundle
         with:
           name: unsigned-android-aab
           path: artifacts/android/com.forresttechnologies.drover.client.aab
@@ -134,6 +144,7 @@ jobs:
           retention-days: 7
       # The protected release job signs this separate app after the unsigned build passes.
       - name: Build the companion APK
+        if: "!inputs.bundle"
         env:
           DISPLAY_VERSION: ${{ steps.version.outputs.display }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
@@ -142,6 +153,7 @@ jobs:
             "-p:ApplicationDisplayVersion=$DISPLAY_VERSION" "-p:ApplicationVersion=$VERSION_CODE" \
             -o artifacts/android-companion
       - name: Check the packaged companion
+        if: "!inputs.bundle"
         env:
           DISPLAY_VERSION: ${{ steps.version.outputs.display }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
@@ -154,12 +166,14 @@ jobs:
           manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
           grep -q 'android.accessibilityservice.AccessibilityService' <<< "$manifest"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: "!inputs.bundle"
         with:
           name: unsigned-android-companion-apk
           path: artifacts/android-companion/com.forresttechnologies.drover.companion.apk
           if-no-files-found: error
           retention-days: 1
       - name: Check formatting and dependency licenses
+        if: "!inputs.bundle"
         run: |
           dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared src/Drover.Companion
           dotnet tool restore
