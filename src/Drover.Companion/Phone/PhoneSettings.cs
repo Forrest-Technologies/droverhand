@@ -2,8 +2,9 @@ namespace Drover.Companion.Phone;
 
 /// <summary>
 /// The person's three switches on this phone, as its screen words them. Each is theirs alone: nothing the server
-/// sends reads or sets one. The defaults are the careful ones: every app asks, password and money apps stay refused,
-/// and a touch pauses.
+/// sends reads or sets one. The defaults are the careful ones: the phone asks before a bot takes it over in a
+/// conversation, password and money apps stay refused, and a touch pauses. <c>AllowEveryApp</c> is full auto: no
+/// question before a bot takes over.
 /// </summary>
 public sealed record PhoneSwitches(
     [property: JsonPropertyName("allowEveryApp")] bool AllowEveryApp = false,
@@ -14,12 +15,12 @@ public sealed record PhoneSwitches(
 
     /// <summary>
     /// The first two switches as the choices <see cref="ScreenJobs"/> checks by, which is the only way they reach a
-    /// check. A phone has no switch for the refused keys or the refused text, so those stay refused, and on Android
+    /// check. A phone asks once per conversation for the whole screen, not for each app. A phone has no switch for the refused keys or the refused text, so those stay refused, and on Android
     /// turning the refused apps off lifts only the ones that keep secrets or money
     /// (<see cref="ScreenLimits.PersonMayLift"/>). The third switch is the companion's own.
     /// </summary>
     [JsonIgnore]
-    public ScreenChoices Choices => ScreenChoices.Safe with { AskForEachApp = !AllowEveryApp, RefuseApps = !AllowGuardedApps };
+    public ScreenChoices Choices => ScreenChoices.Safe with { AskForEachApp = !AllowEveryApp, RefuseApps = !AllowGuardedApps, AskOnceForTheScreen = true };
 
     #endregion
 }

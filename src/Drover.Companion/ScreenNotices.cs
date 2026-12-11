@@ -96,17 +96,24 @@ public sealed class ScreenNotices(Context context)
 
         try
         {
+            // The whole phone is asked about once per conversation: Allow lasts for it, and nothing is kept.
+            var wholeScreen = question.AppId == ScreenJobs.WholeScreenId;
             Channel(manager, QuestionChannel, "Questions from bots", NotificationImportance.High);
             using var builder = new Notification.Builder(context, QuestionChannel);
             builder
                 .SetSmallIcon(Resource.Drawable.companion_notification)
                 .SetContentTitle(ScreenJobs.NeedsYesSentence(question.Bot, question.App))
-                .SetContentText("Allow once lasts for this conversation. Always allow is kept on this phone.")
+                .SetContentText(wholeScreen ? PhoneGuide.TakeOverQuestionWords : "Allow once lasts for this conversation. Always allow is kept on this phone.")
                 .SetAutoCancel(false)
                 .SetDeleteIntent(Send(QuestionGoneAction, id))
-                .AddAction(Button("Don't allow", Send(AnswerAction, id, ScreenAppAnswer.DontAllow)))
-                .AddAction(Button("Always allow", Send(AnswerAction, id, ScreenAppAnswer.AlwaysAllow)))
-                .AddAction(Button("Allow once", Send(AnswerAction, id, ScreenAppAnswer.AllowOnce)));
+                .AddAction(Button("Don't allow", Send(AnswerAction, id, ScreenAppAnswer.DontAllow)));
+
+            if (!wholeScreen)
+            {
+                builder.AddAction(Button("Always allow", Send(AnswerAction, id, ScreenAppAnswer.AlwaysAllow)));
+            }
+
+            builder.AddAction(Button(wholeScreen ? "Allow" : "Allow once", Send(AnswerAction, id, ScreenAppAnswer.AllowOnce)));
             manager.Notify(id, builder.Build());
 
             await using var stop = cancellationToken.Register(() => answered.TrySetCanceled(cancellationToken));

@@ -60,15 +60,16 @@ public sealed class PhoneSettingsTests : IDisposable
     }
 
     [Fact]
-    public void The_two_switches_reach_the_screen_jobs_as_the_choices_a_desktop_has_and_the_file_keeps_only_the_switches()
+    public void The_two_switches_reach_the_screen_jobs_as_choices_and_the_file_keeps_only_the_switches()
     {
         var file = Path.Combine(temp.Path, "switches.json");
 
-        new PhoneSwitches().Choices.Should().Be(ScreenChoices.Safe);
-        new PhoneSwitches(AllowEveryApp: true).Choices.Should().Be(ScreenChoices.Safe with { AskForEachApp = false });
-        new PhoneSwitches(AllowGuardedApps: true).Choices.Should().Be(ScreenChoices.Safe with { RefuseApps = false });
+        var phone = ScreenChoices.Safe with { AskOnceForTheScreen = true };
+        new PhoneSwitches().Choices.Should().Be(phone, "a phone asks once per conversation before a bot takes it over");
+        new PhoneSwitches(AllowEveryApp: true).Choices.Should().Be(phone with { AskForEachApp = false }, "full auto asks nothing");
+        new PhoneSwitches(AllowGuardedApps: true).Choices.Should().Be(phone with { RefuseApps = false });
         new PhoneSwitches(true, true, false).Choices.Should().Be(
-            new ScreenChoices(AskForEachApp: false, RefuseApps: false, RefuseKeys: true, RefuseText: true),
+            new ScreenChoices(AskForEachApp: false, RefuseApps: false, RefuseKeys: true, RefuseText: true, AskOnceForTheScreen: true),
             "a phone has no switch for the refused keys or text, and the touch switch is not one of the choices");
 
         new PhoneSettings(file, log).Write(new PhoneSwitches(true, true, false)).Should().BeTrue();

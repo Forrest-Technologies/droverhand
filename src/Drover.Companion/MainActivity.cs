@@ -237,7 +237,7 @@ public sealed class MainActivity : Activity
         var switches = companion.Switches;
         Heading("Your switches", 17);
         Words("Each is yours to turn, and is kept on this phone only.", Resource.Color.dv_text_2);
-        Toggle("Always allow every app", PhoneGuide.EveryAppSentence, switches.AllowEveryApp, on => companion.Set(companion.Switches with { AllowEveryApp = on }));
+        Toggle(PhoneGuide.FullAutoWords, PhoneGuide.EveryAppSentence, switches.AllowEveryApp, on => companion.Set(companion.Switches with { AllowEveryApp = on }));
         Toggle("Let bots into password and money apps", PhoneGuide.GuardedAppsSentence, switches.AllowGuardedApps, on => companion.Set(companion.Switches with { AllowGuardedApps = on }));
         Toggle("Pause when I touch the screen", PhoneGuide.TouchSentence, switches.PauseOnTouch, on => companion.Set(companion.Switches with { PauseOnTouch = on }));
     }

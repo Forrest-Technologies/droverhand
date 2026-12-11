@@ -51,7 +51,7 @@ public sealed class LocalScreens(
 
     /// <summary>What the card says approving lets the bots do.</summary>
     public static string ConsentSentence(string botName, string computerName) =>
-        $"{botName} and the bots it hands work to want to use the screen of {computerName} for this conversation. They can see the apps on it and use them. Each app asks you once.";
+        $"{botName} and the bots it hands work to want to use the screen of {computerName} for this conversation. They can see the apps on it and use them. The computer asks you before a bot first acts there.";
 
     /// <summary>
     /// True when the call waits for its person: no approval of this computer's screen for the root bot in the root

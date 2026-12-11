@@ -60,3 +60,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0043](0043-a-person-may-loosen-the-screens-safeguards.md) | A person may loosen the screen's safeguards on their own computer | Proposed in its pull request; supersedes part of 0042 |
 | [0044](0044-an-android-companion-offers-the-phones-screen.md) | An Android companion app offers the phone's screen, as a connector of its own | Proposed in its pull request; supersedes, for Android, the "phones never" line of 0038 |
 | [0045](0045-share-the-android-release-signing-key.md) | The main app and companion share the Android release signing key | Proposed in its pull request; supersedes the signing-key choice in 0044 |
+| [0046](0046-a-phone-asks-once-before-a-bot-takes-it-over.md) | A phone asks once per conversation before a bot takes it over, and a screen is held by a conversation | Accepted; supersedes the per-app question on a phone in 0044 and the root-run holder in 0038 |
