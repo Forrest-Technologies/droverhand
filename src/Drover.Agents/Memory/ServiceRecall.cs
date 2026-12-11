@@ -11,6 +11,8 @@ public sealed class ServiceRecall(RecalledServiceMemory memory) : AIContextProvi
 {
     #region Private Fields
 
+    private readonly string? text = ToMessage(memory)?.Text;
+
     public const string Heading = "[What your memory service knows about this person]";
 
     private const string SummaryCutNotice = "The summary was shortened to fit the run's allowance.";
@@ -96,25 +98,12 @@ public sealed class ServiceRecall(RecalledServiceMemory memory) : AIContextProvi
 
     #endregion
 
-    #region Protected Methods
+    #region Overrides
 
-    /// <summary>The call's own context, with the recalled memory first: before the conversation it is background to.</summary>
-    protected override ValueTask<AIContext> InvokingCoreAsync(InvokingContext context, CancellationToken cancellationToken = default)
-    {
-        var given = context.AIContext;
-
-        if (ToMessage(memory) is not { } recalled)
-        {
-            return ValueTask.FromResult(given);
-        }
-
-        return ValueTask.FromResult(new AIContext
-        {
-            Instructions = given.Instructions,
-            Tools = given.Tools,
-            Messages = [recalled.WithAgentRequestMessageSource(AgentRequestMessageSourceType.AIContextProvider, nameof(ServiceRecall)), .. given.Messages ?? []],
-        });
-    }
+    protected override ValueTask<AIContext> InvokingCoreAsync(
+        InvokingContext context,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(RecallMessages.Prepend(context.AIContext, text, nameof(ServiceRecall)));
 
     #endregion
 

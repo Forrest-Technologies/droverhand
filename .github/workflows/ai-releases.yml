@@ -1,0 +1,27 @@
+name: Microsoft AI releases
+
+on:
+  schedule:
+    - cron: "37 10 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ai-releases
+  cancel-in-progress: true
+
+jobs:
+  versions:
+    name: Check Microsoft AI packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          persist-credentials: false
+      - name: Compare develop with listed releases including previews
+        run: python3 scripts/check-ai-releases.py --latest

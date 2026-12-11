@@ -6,6 +6,12 @@ namespace Drover.Agents.Memory;
 /// </summary>
 public sealed class PlanRecall(RecalledPlan plan) : AIContextProvider
 {
+    #region Private Fields
+
+    private readonly string? text = ToMessage(plan)?.Text;
+
+    #endregion
+
     #region Public Methods
 
     public static (IReadOnlyList<RecalledPlanEntry> Shown, int LeftOut) Fit(RecalledPlan plan)
@@ -54,31 +60,12 @@ public sealed class PlanRecall(RecalledPlan plan) : AIContextProvider
 
     #endregion
 
-    #region Protected Methods
+    #region Overrides
 
     protected override ValueTask<AIContext> InvokingCoreAsync(
         InvokingContext context,
-        CancellationToken cancellationToken = default)
-    {
-        var given = context.AIContext;
-        if (ToMessage(plan) is not { } message)
-        {
-            return ValueTask.FromResult(given);
-        }
-
-        return ValueTask.FromResult(new AIContext
-        {
-            Instructions = given.Instructions,
-            Tools = given.Tools,
-            Messages =
-            [
-                message.WithAgentRequestMessageSource(
-                    AgentRequestMessageSourceType.AIContextProvider,
-                    nameof(PlanRecall)),
-                .. given.Messages ?? [],
-            ],
-        });
-    }
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(RecallMessages.Prepend(context.AIContext, text, nameof(PlanRecall)));
 
     #endregion
 

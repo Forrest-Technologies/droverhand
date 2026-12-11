@@ -59,7 +59,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
                 var toolCalls = services.GetRequiredService<ToolCallRepository>();
                 var reconciled = await ledger.PreferRows(
                     await WithoutResultsForCallsToRunAgain(
-                        WithoutSecondResults([.. context.RequestMessages], await repository.ListAnsweredCalls(run.Thread.Id, cancellationToken)),
+                        await WithoutSecondResults([.. context.RequestMessages], repository, cancellationToken),
                         toolCalls,
                         cancellationToken),
                     toolCalls,
@@ -231,7 +231,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
                 await RequireHeld(services, cancellationToken);
 
                 var repository = services.GetRequiredService<MessageRepository>();
-                request = WithoutSecondResults(request, await repository.ListAnsweredCalls(run.Thread.Id, cancellationToken));
+                request = await WithoutSecondResults(request, repository, cancellationToken);
                 var reconciled = await ledger.PreferRows(
                     [.. request, .. context.ResponseMessages ?? []],
                     services.GetRequiredService<ToolCallRepository>(),
@@ -414,8 +414,22 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
     /// call was approved, ran, and was answered, the framework answers the request once more. That second result
     /// would land after later messages, where no call precedes it.
     /// </summary>
-    private List<ChatMessage> WithoutSecondResults(List<ChatMessage> messages, HashSet<Guid> answered)
+    private async Task<List<ChatMessage>> WithoutSecondResults(
+        List<ChatMessage> messages,
+        MessageRepository repository,
+        CancellationToken cancellationToken)
     {
+        if (!messages.Exists(message => message.Contents.Any(content => content is FunctionResultContent)))
+        {
+            return messages;
+        }
+
+        var answered = await repository.ListAnsweredCalls(run.Thread.Id, cancellationToken);
+        if (answered.Count == 0)
+        {
+            return messages;
+        }
+
         List<ChatMessage> kept = [];
 
         foreach (var message in messages)

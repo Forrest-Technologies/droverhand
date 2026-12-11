@@ -11,6 +11,12 @@ namespace Drover.Agents.Memory;
 /// </summary>
 public sealed class NoteRecall(RecalledMemory memory) : AIContextProvider
 {
+    #region Private Fields
+
+    private readonly string? text = ToMessage(memory)?.Text;
+
+    #endregion
+
     #region Public Methods
 
     /// <summary>
@@ -62,25 +68,12 @@ public sealed class NoteRecall(RecalledMemory memory) : AIContextProvider
 
     #endregion
 
-    #region Protected Methods
+    #region Overrides
 
-    /// <summary>The call's own context, with the notes first: before the conversation they are background to.</summary>
-    protected override ValueTask<AIContext> InvokingCoreAsync(InvokingContext context, CancellationToken cancellationToken = default)
-    {
-        var given = context.AIContext;
-
-        if (ToMessage(memory) is not { } notes)
-        {
-            return ValueTask.FromResult(given);
-        }
-
-        return ValueTask.FromResult(new AIContext
-        {
-            Instructions = given.Instructions,
-            Tools = given.Tools,
-            Messages = [notes.WithAgentRequestMessageSource(AgentRequestMessageSourceType.AIContextProvider, nameof(NoteRecall)), .. given.Messages ?? []],
-        });
-    }
+    protected override ValueTask<AIContext> InvokingCoreAsync(
+        InvokingContext context,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(RecallMessages.Prepend(context.AIContext, text, nameof(NoteRecall)));
 
     #endregion
 

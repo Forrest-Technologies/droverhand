@@ -10,6 +10,8 @@ public sealed class ProjectInstructionSource(ProjectBrief project) : AIContextPr
 {
     #region Private Fields
 
+    private readonly string labeled = Label(project);
+
     public const string Heading = "[Project instructions]";
 
     #endregion
@@ -30,21 +32,12 @@ public sealed class ProjectInstructionSource(ProjectBrief project) : AIContextPr
 
     #endregion
 
-    #region Protected Methods
+    #region Overrides
 
-    /// <summary>The call's own context, with the project instructions after the bot's and the same tools.</summary>
-    protected override ValueTask<AIContext> InvokingCoreAsync(InvokingContext context, CancellationToken cancellationToken = default)
-    {
-        var given = context.AIContext;
-        var labeled = Label(project);
-        var instructions = string.IsNullOrEmpty(given.Instructions) ? labeled : $"{given.Instructions}\n\n{labeled}";
-        return ValueTask.FromResult(new AIContext
-        {
-            Instructions = instructions,
-            Tools = given.Tools,
-            Messages = given.Messages,
-        });
-    }
+    protected override ValueTask<AIContext> InvokingCoreAsync(
+        InvokingContext context,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(AddedInstructions.Append(context.AIContext, labeled));
 
     #endregion
 

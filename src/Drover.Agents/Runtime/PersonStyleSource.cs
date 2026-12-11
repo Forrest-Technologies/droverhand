@@ -9,6 +9,8 @@ public sealed class PersonStyleSource(string style) : AIContextProvider
 {
     #region Private Fields
 
+    private readonly string labeled = Label(style);
+
     public const string Heading = "[Output style]";
 
     #endregion
@@ -26,10 +28,12 @@ public sealed class PersonStyleSource(string style) : AIContextProvider
 
     #endregion
 
-    #region Protected Methods
+    #region Overrides
 
-    protected override ValueTask<AIContext> InvokingCoreAsync(InvokingContext context, CancellationToken cancellationToken = default) =>
-        ValueTask.FromResult(AddedInstructions.Append(context.AIContext, Label(style)));
+    protected override ValueTask<AIContext> InvokingCoreAsync(
+        InvokingContext context,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(AddedInstructions.Append(context.AIContext, labeled));
 
     #endregion
 }

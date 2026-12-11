@@ -27,7 +27,7 @@ public sealed class AgentRuntime(
         var run = await OpenRun(execution, governor, cancellationToken);
         var agent = BuildAgent(run);
         var sessions = new PostgresAgentSessionStore(run, loggerFactory.CreateLogger<PostgresAgentSessionStore>());
-        var key = PostgresAgentSessionStore.KeyFor(run);
+        var key = sessions.Key;
         var session = await sessions.GetOrCreateSessionAsync(agent, key, cancellationToken);
         var translator = new AgentEventTranslator(run);
 
@@ -77,32 +77,28 @@ public sealed class AgentRuntime(
     private async Task<RunContext> OpenRun(RunExecution execution, IRunGovernor governor, CancellationToken cancellationToken)
     {
         var database = new RunDatabase(scopes, execution.SpaceId, execution.PrincipalUserId);
-        var thread = await database.Transact(
-            services => services.GetRequiredService<MessageRepository>().GetThread(execution.ThreadId, cancellationToken),
-            cancellationToken);
-
-        var visibleThread = thread
-            ?? throw new InvalidOperationException($"Thread {execution.ThreadId} is not visible to the run's principal.");
-        var context = new RunContext(execution, governor, database, visibleThread);
-        var (messages, finishedToolCallIds) = await database.Transact(
+        var (thread, messages, finishedToolCallIds) = await database.Transact(
             async services =>
             {
-                var messages = await services.GetRequiredService<MessageRepository>()
-                    .ListMessages(visibleThread.Id, cancellationToken);
-                var requestedCallIds = messages
-                    .Where(message => message.RunId == execution.RunId && message.Role is MessageRole.Assistant)
+                var repository = services.GetRequiredService<MessageRepository>();
+                var thread = await repository.GetThread(execution.ThreadId, cancellationToken)
+                    ?? throw new InvalidOperationException(
+                        $"Thread {execution.ThreadId} is not visible to the run's principal.");
+                var messages = await repository.ListRunReply(thread.Id, execution.RunId, cancellationToken);
+                var requested = messages
+                    .Where(message => message.Role is MessageRole.Assistant)
                     .SelectMany(message => message.Parts.OfType<ToolCallPart>())
                     .Select(call => ToolCallIds.For(execution.RunId, call.CallId))
                     .ToList();
-                var finishedToolCallIds = (await services.GetRequiredService<ToolCallRepository>()
-                        .ListToolCalls(requestedCallIds, cancellationToken))
-                    .Where(call => call.FinishedAt is not null)
-                    .Select(call => call.Id)
-                    .ToHashSet();
+                var finished = requested.Count == 0
+                    ? []
+                    : await services.GetRequiredService<ToolCallRepository>()
+                        .ListFinishedIds(requested, cancellationToken);
 
-                return (messages, finishedToolCallIds);
+                return (thread, messages, finished);
             },
             cancellationToken);
+        var context = new RunContext(execution, governor, database, thread);
         context.RestoreRequestedCalls(messages, finishedToolCallIds);
         return context;
     }

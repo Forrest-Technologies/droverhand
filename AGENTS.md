@@ -62,6 +62,12 @@ Why: providers change, and the agent framework ships breaking changes weekly, so
 - Adding a package means: version in `Directory.Packages.props`, a row in `docs/architecture/05-dependencies.md` with license, maintainer, and wrapped-or-direct reason, and a passing license check.
 - Do not add a dependency for something small that the platform already does.
 
+### Microsoft Agent Framework and Extensions.AI updates
+
+- Run `python3 scripts/check-ai-releases.py --latest` before an update. Check every listed version since the last review, including previews. Review the upstream release notes and compare tagged source or package APIs when notes are missing. Check for changes to defaults, performance, breaking behavior and new capabilities.
+- For each version, add a linked review under “Staying current” in `docs/architecture/14-agent-framework.md`. State which changes apply, which were adopted or deferred and why. Implement useful changes with regression tests. Prefer measured performance and fewer model calls, database reads and allocations over adding framework features. Keep authentication, the Claude CLI sidecar, tenant isolation, grants and restart behavior intact.
+- Pin the whole resolved family in `Directory.Packages.props`, including transitive packages. Restore the solution and run `python3 scripts/check-ai-releases.py`. Include before and after measurements, conformance and recovery results in the update PR. Explain any blocked upgrade and its recheck condition.
+
 ## 6. Simplicity
 
 - Solve the problem in front of you. No speculative options, extension points, base classes, or configuration for needs nobody has stated.
