@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compare desktop notification sanitization against a git revision in the same Release process.
 set -euo pipefail
-base=${1:-HEAD^}
+base=${1:?Pass the baseline git revision, for example f61a555a}
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 file=src/Drover.Presentation/Session/NotificationText.cs

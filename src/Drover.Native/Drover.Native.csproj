@@ -365,7 +365,7 @@
   </ItemGroup>
 
   <Target Name="BuildRunWidget" BeforeTargets="PrepareForBuild" Condition="'$(RunWidgetEnabled)' == 'true'">
-    <Exec Command="bash Platforms/iOS/Activity/build.sh &quot;$(RunWidgetOutput)&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(ApplicationId)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot; &quot;$(DroverWidgetProfile)&quot;" />
+    <Exec Command="bash Platforms/iOS/Activity/build.sh &quot;$(RunWidgetOutput)&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot; &quot;$(DroverWidgetProfile)&quot;" />
   </Target>
 
 </Project>

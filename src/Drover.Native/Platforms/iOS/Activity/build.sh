@@ -2,11 +2,12 @@
 set -euo pipefail
 output=$1
 rid=$2
-bundle=$3
-version=$4
-build=$5
-profile=$6
+version=$3
+build=$4
+profile=$5
 source_dir=$(dirname "$0")
+# The iOS manifest owns the host id, even when the checks build overrides ApplicationId.
+bundle=$(plutil -extract CFBundleIdentifier raw -o - "$source_dir/../Info.plist")
 sdk=iphoneos
 suffix=
 arch=arm64
@@ -43,6 +44,7 @@ write_info() {
 }
 write_info "$framework" DroverStatus FMWK 15.0
 write_info "$widget" RunWidget 'XPC!' 16.2
+plutil -insert CFBundleDisplayName -string DroverHand "$widget/Info.plist"
 plutil -insert NSExtension -dictionary "$widget/Info.plist"
 plutil -insert NSExtension.NSExtensionPointIdentifier -string com.apple.widgetkit-extension "$widget/Info.plist"
 if [[ $sdk == iphoneos ]]; then
