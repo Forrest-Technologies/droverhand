@@ -35,6 +35,7 @@
   <!-- The device checks' guard, report, drop retry, and automation names, read by the rules that hold them in step
        with the app. -->
   <ItemGroup>
+    <Compile Include="..\..\src\Drover.Native\Platforms\iOS\IosPlayback.cs" Link="Platform\IosPlayback.cs" />
     <Compile Include="..\..\src\Drover.Native\Platforms\Desktop\UpdatePackageTrust.cs" Link="Platform\UpdatePackageTrust.cs" />
     <Compile Include="..\..\src\Drover.Native\Platforms\Desktop\UpdateInstall.cs" Link="Platform\UpdateInstall.cs" />
     <Compile Include="..\..\src\Drover.Native\Platforms\Desktop\UpdateDownloads.cs" Link="Platform\UpdateDownloads.cs" />

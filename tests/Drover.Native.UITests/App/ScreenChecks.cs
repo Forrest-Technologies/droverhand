@@ -81,6 +81,9 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("connect", Connect);
                 await Step("sign in", SignIn);
                 await Step("open a conversation", OpenConversation);
+#if __IOS__
+                await Step("render call audio offline", CheckIosAudio);
+#endif
                 await Step("sentence rule", SentenceRule);
                 await Step("composer bounds", ComposerBounds);
                 await Step("model picker", ModelPicker);

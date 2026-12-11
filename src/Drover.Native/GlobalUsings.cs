@@ -94,3 +94,8 @@ global using Windows.UI;
 global using Button = Drover.Native.Controls.Button;
 global using Path = Microsoft.UI.Xaml.Shapes.Path;
 global using Timeline = Drover.Native.Controls.Timeline;
+
+#if __IOS__ || IOS
+global using AVFoundation;
+global using AudioToolbox;
+#endif

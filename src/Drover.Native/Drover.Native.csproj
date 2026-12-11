@@ -111,6 +111,8 @@
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
     <!-- Keep cookies in the handler's own container. The secure session is restored through the device store. -->
     <UseNativeHttpHandler>false</UseNativeHttpHandler>
+    <!-- The iOS audio source writes directly into the mixer buffer for the duration of its render callback. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'desktop'">
