@@ -32,6 +32,7 @@ public sealed class ConnectorMapping : IEntityTypeConfiguration<Connector>
         builder.Property(connector => connector.Screen).HasJsonRecord(defaultSql: null);
         builder.Property(connector => connector.AllowRoutines).HasDefaultValue(false);
         builder.Property(connector => connector.AllowShared).HasDefaultValue(false);
+        builder.Property(connector => connector.OnlyChosenBots).HasDefaultValue(false);
         builder.Property(connector => connector.PairingCodeHash).HasMaxLength(64);
         builder.Property(connector => connector.CreatedAt).HasDefaultValueSql("now()");
 

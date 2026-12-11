@@ -18,13 +18,13 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211153103_ConnectorScreenOpenJob";
+    public override string LastMigrationId => "20261211172939_ConnectorChosenBots";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder
-            .HasAnnotation("ProductVersion", "11.0.0")
+            .HasAnnotation("ProductVersion", "11.0.1")
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -1035,6 +1035,12 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .HasDefaultValue("")
                     .HasColumnName("name");
 
+                b.Property<bool>("OnlyChosenBots")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("only_chosen_bots");
+
                 b.Property<DateTimeOffset?>("PairedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("paired_at");
@@ -1092,6 +1098,36 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                         t.HasCheckConstraint("ck_connectors_name", "char_length(name) <= 64 AND name !~ '[[:cntrl:]]' AND (paired_at IS NULL OR char_length(name) >= 1)");
 
                         t.HasCheckConstraint("ck_connectors_one_person", "audience_user_id <> sys.everyone()");
+                    });
+            });
+
+        modelBuilder.Entity("Drover.Domain.Connectors.ConnectorBot", b =>
+            {
+                b.Property<Guid>("SpaceId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("space_id");
+
+                b.Property<Guid>("ConnectorId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("connector_id");
+
+                b.Property<Guid>("AudienceUserId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("audience_user_id");
+
+                b.Property<Guid>("BotId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("bot_id");
+
+                b.HasKey("SpaceId", "ConnectorId", "AudienceUserId", "BotId")
+                    .HasName("pk_connector_bots");
+
+                b.HasIndex("SpaceId", "BotId")
+                    .HasDatabaseName("ix_connector_bots_space_id_bot_id");
+
+                b.ToTable("connector_bots", t =>
+                    {
+                        t.HasCheckConstraint("ck_connector_bots_one_person", "audience_user_id <> sys.everyone()");
                     });
             });
 
@@ -4888,6 +4924,25 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
                     .HasConstraintName("fk_connectors_memberships_space_id_audience_user_id");
+            });
+
+        modelBuilder.Entity("Drover.Domain.Connectors.ConnectorBot", b =>
+            {
+                b.HasOne("Drover.Domain.Bots.Bot", null)
+                    .WithMany()
+                    .HasForeignKey("SpaceId", "BotId")
+                    .HasPrincipalKey("SpaceId", "Id")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_connector_bots_bots_space_id_bot_id");
+
+                b.HasOne("Drover.Domain.Connectors.Connector", null)
+                    .WithMany()
+                    .HasForeignKey("SpaceId", "ConnectorId", "AudienceUserId")
+                    .HasPrincipalKey("SpaceId", "Id", "AudienceUserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_connector_bots_connectors");
             });
 
         modelBuilder.Entity("Drover.Domain.Connectors.ConnectorJob", b =>

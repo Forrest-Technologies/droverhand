@@ -367,25 +367,31 @@ public sealed class LocalScreens(
     {
         var offered = Offered(reach);
 
+        // A screen this bot was not chosen for is named as that, not as no screen at all.
+        var unchosen = reach.Unchosen.Where(computer => computer.Connector.Screen is not null).ToList();
+
         if (offered.Count == 0)
         {
-            return (null, reach.Usable.Count == 0 ? reach.WhyNone() : NoScreenSentence);
+            return (null, reach.Usable.Count == 0 ? reach.WhyNone() : unchosen.Count > 0 ? LocalReach.UnchosenSentence : NoScreenSentence);
         }
 
         var names = string.Join(", ", offered.Select(computer => computer.Connector.Name));
 
         if (!string.IsNullOrWhiteSpace(name))
         {
-            var named = offered.FirstOrDefault(computer => string.Equals(computer.Connector.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
-            return named is null
-                ? (null, $"No computer named {name.Trim()} offers its screen here. Use one of: {names}.")
-                : (named, null);
+            var named = offered.FirstOrDefault(computer => IsNamed(computer, name));
+            return named is not null ? (named, null)
+                : unchosen.Any(computer => IsNamed(computer, name)) ? (null, LocalReach.UnchosenNamedSentence(name.Trim()))
+                : (null, $"No computer named {name.Trim()} offers its screen here. Use one of: {names}.");
         }
 
         return offered.Count == 1
             ? (offered[0], null)
             : (null, $"More than one computer offers its screen here. Name one in computer: {names}.");
     }
+
+    private static bool IsNamed(LocalComputer computer, string name) =>
+        string.Equals(computer.Connector.Name, name.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private static string RunOf(LocalReach reach) => reach.RootRunId.ToString("N");
 

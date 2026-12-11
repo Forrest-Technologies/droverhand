@@ -836,6 +836,7 @@ const screens = [
     ['computers-failed', '/computers', 'Computers'],
     ['computers', '/computers', 'Computers'],
     ['computers-adding', '/computers', 'Computers'],
+    ['computers-bots', '/computers', 'Computers'],
     ['computers-expired', '/computers', 'Computers'],
     ['bot-new', '/bots/new', 'New bot'],
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
@@ -1068,6 +1069,7 @@ try {
             let outreachStored = new Map();
             let heldRoute;
             let botCreates = 0;
+            let computerBotsSaved = [];
             let acceptsBotRequests;
             let chosenConversationModel = null;
             let chosenConversationConnection = null;
@@ -1217,6 +1219,8 @@ try {
                                 connected: false,
                                 lastSeenAt: new Date(nowMs - 2 * 60 * 60 * 1000).toISOString(),
                                 pairedAt: new Date(nowMs - 48 * 60 * 60 * 1000).toISOString(),
+                                onlyChosenBots: true,
+                                chosenBots: [{ id: botId, name: bot.name }],
                             },
                             {
                                 id: '0196f1a0-0000-7000-8000-000000000c03',
@@ -1247,6 +1251,11 @@ try {
                             expiresAt,
                         },
                     });
+                    return;
+                }
+                else if (address.startsWith(`/api/spaces/${spaceId}/connectors/`) && address.endsWith('/bots') && method === 'PUT') {
+                    computerBotsSaved.push(route.request().postDataJSON());
+                    await route.fulfill({ status: 200, json: { id: address.split('/').at(-2), name: 'Sample laptop', platform: 'macos', folders: [], agents: [], allowRoutines: false, allowShared: false, connected: true, pairedAt: new Date().toISOString(), onlyChosenBots: true, chosenBots: [] } });
                     return;
                 }
                 else if (address.startsWith(`/api/spaces/${spaceId}/connectors/`) && method === 'DELETE') {
@@ -1379,7 +1388,7 @@ try {
                 }
                 else if (address.endsWith('/bots')) {
                     body = current === 'meet-bot-empty' ? []
-                        : ['conversation-unusable-tool-request', 'conversation-delegation'].includes(current) ? [bot, helperBot]
+                        : ['conversation-unusable-tool-request', 'conversation-delegation', 'computers-bots'].includes(current) ? [bot, helperBot]
                         : headerBot ? [headerBot] : [bot];
                 }
                 else if (address.endsWith(`/bots/${botId}`)) { body = headerBot ?? bot; }
@@ -2708,6 +2717,28 @@ try {
                         await page.getByRole('link', { name: 'Open your bots', exact: true }).waitFor({ state: 'attached' });
                         assert.equal(await page.getByText('No folders shared yet.', { exact: true }).count(), 0,
                             'No card here lacks folders except the phone, which says nothing about them.');
+                        // Every card says which bots can use it, and how to change that.
+                        await waitForShown(page, 'Every bot can use it.');
+                        await waitForShown(page, 'Only Sample bot can use it.');
+                        await page.getByRole('button', { name: 'Choose the bots that can use Sample desktop', exact: true }).waitFor({ state: 'attached' });
+                    } else if (name === 'computers-bots') {
+                        // The sheet opens with every bot allowed; the switch reveals the bots to tick, and Save sends both.
+                        computerBotsSaved = [];
+                        const choose = page.getByRole('button', { name: 'Choose the bots that can use Sample laptop', exact: true });
+                        await choose.waitFor({ state: 'attached', timeout: 10000 });
+                        await choose.press('Enter');
+                        await waitForShown(page, 'Bots that can use Sample laptop');
+                        await waitForShown(page, 'Every bot can use this computer once its tools under "Your computers" are on. Turn this on to choose which.');
+                        const only = page.getByLabel('Only bots I choose', { exact: true });
+                        await only.waitFor({ state: 'attached', timeout: 10000 });
+                        await only.press('Space');
+                        await waitForShown(page, 'Only the bots you tick can use this computer. A bot that hands work to another does not pass its place on: tick each one.');
+                        const tick = page.getByLabel('Sample helper', { exact: true });
+                        await tick.waitFor({ state: 'attached', timeout: 10000 });
+                        await tick.press('Space');
+                        await page.getByLabel('Sample bot', { exact: true }).waitFor({ state: 'attached' });
+                        await page.getByRole('button', { name: 'Save', exact: true }).waitFor({ state: 'attached' });
+                        assert.equal(computerBotsSaved.length, 0, 'Nothing is sent before Save.');
                     } else if (name === 'computers-adding') {
                         const add = page.getByRole('button', { name: 'Add a computer', exact: true });
                         await add.waitFor({ state: 'attached', timeout: 10000 });

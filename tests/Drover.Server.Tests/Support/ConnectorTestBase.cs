@@ -49,6 +49,30 @@ public abstract class ConnectorTestBase(PostgresServer postgres) : ServerTestBas
         return session with { Code = code };
     }
 
+    /// <summary>A bot of the space, made in the database, with a model connection of its own.</summary>
+    protected async Task<Guid> SeedBot(Guid spaceId, Guid userId, string name)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var provider = scope.ServiceProvider;
+        provider.GetRequiredService<TenantContext>().Set(spaceId, userId);
+        await using var work = await provider.GetRequiredService<TenantScope>().Begin(Token);
+        var db = provider.GetRequiredService<DroverDbContext>();
+        var connection = new ModelConnection { SpaceId = spaceId, Name = $"{name} model", Kind = "scripted", Status = ConnectionStatus.Ready };
+        var bot = new Bot
+        {
+            Name = name,
+            Handle = $"{name.ToLowerInvariant()}-{Guid.CreateVersion7():N}"[..24],
+            ModelConnectionId = connection.Id,
+            Model = "scripted",
+        };
+        db.ModelConnections.Add(connection);
+        db.Bots.Add(bot);
+        db.BotAncestors.Add(new BotAncestor { AncestorBotId = bot.Id, DescendantBotId = bot.Id, Distance = 0 });
+        await db.SaveChangesAsync(Token);
+        await work.Commit(Token);
+        return bot.Id;
+    }
+
     protected HttpClient NewConnectorClient(string accessToken)
     {
         var client = NewOutsideClient();
