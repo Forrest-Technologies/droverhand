@@ -37,6 +37,10 @@ public sealed class ConversationPane : Grid
 
     private EmptyNotice? shownLoadFailed;
 
+#if ANDROID || DROVER_LIVE_ACTIVITY
+    private readonly RunActivity activity = new();
+#endif
+
     private bool drawQueued;
 
     private bool dropping;
@@ -47,6 +51,10 @@ public sealed class ConversationPane : Grid
 
     public ConversationPane()
     {
+#if ANDROID || DROVER_LIVE_ACTIVITY
+        Loaded += (_, _) => UpdateStatusLabel();
+        Unloaded += (_, _) => activity.Update(null, null);
+#endif
         composer = new() { Picker = picker };
         status = new() { Picker = picker };
         statusHost.Child = status;
@@ -248,6 +256,10 @@ public sealed class ConversationPane : Grid
     private void UpdateStatusLabel()
     {
         var shown = list.Visibility is Visibility.Visible;
+#if ANDROID || DROVER_LIVE_ACTIVITY
+        activity.Update(model?.ThreadId, shown && IsLoaded && model is { ReadOnly: false, Working: true }
+            ? model.List.Live.Edge : null);
+#endif
         status.LiveStateLabel = shown ? list.RunIndicator.StateLabel : null;
         status.FinishedRun = shown && list.RunIndicator.Work.EndedAt is not null ? list.RunIndicator.Work : null;
     }

@@ -12,7 +12,8 @@ internal sealed record AndroidNotificationContent(
     AndroidNoticeMessage[] Messages,
     string? Status = null,
     string? Draft = null,
-    bool CanReply = false)
+    bool CanReply = false,
+    bool Review = false)
 {
     #region Private Fields
 
@@ -20,10 +21,17 @@ internal sealed record AndroidNotificationContent(
 
     #endregion
 
+    #region Properties
+
+    public Guid? ReactionTarget => CanReply && Status is null && Draft is null
+        && Messages.LastOrDefault() is { FromOwner: false } reply ? reply.Id : null;
+
+    #endregion
+
     #region Public Methods
 
     public AndroidNoticePreview? PublicVersion(bool showOnLockScreen) =>
-        showOnLockScreen ? null : new(BotName, "New reply");
+        showOnLockScreen ? null : new(BotName, Review ? "Approval requested" : "New reply");
 
     public AndroidNotificationContent Add(AndroidNoticeMessage message)
     {

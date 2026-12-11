@@ -12,6 +12,8 @@ internal static class AndroidNotifications
 
     private const int SummaryId = 2;
 
+    private const int ProgressId = 3;
+
     private const string LockScreenPreview = "drover.push.lock-screen-preview";
 
     private static readonly object gate = new();
@@ -21,6 +23,8 @@ internal static class AndroidNotifications
     internal const string OpenAction = "com.forresttechnologies.drover.OPEN_CONVERSATION";
 
     internal const string ReplyAction = "com.forresttechnologies.drover.REPLY";
+
+    internal const string ReactionAction = "com.forresttechnologies.drover.REACT";
 
     internal const string DismissAction = "com.forresttechnologies.drover.DISMISS_CONVERSATION";
 
@@ -62,6 +66,35 @@ internal static class AndroidNotifications
         }
     }
 
+    // A separate, silent notice. No thread name, message, tool argument or account on the status bar.
+    public static void ShowProgress(Guid thread, string? phase)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(36))
+        {
+            return;
+        }
+
+        if (phase is null)
+        {
+            Manager.Cancel(thread.ToString(), ProgressId);
+            return;
+        }
+
+        if (!Allowed)
+        {
+            return;
+        }
+
+        using var intent = new Intent(Context, typeof(MainActivity));
+        using var open = PendingIntent.GetActivity(Context, ProgressId, intent, PendingIntentFlags.Immutable);
+        using var builder = Build().SetContentTitle("DroverHand")!.SetContentText(phase)!
+            .SetContentIntent(open)!.SetOngoing(true)!.SetOnlyAlertOnce(true)!.SetTimeoutAfter(120_000)!
+            .SetCategory(Notification.CategoryProgress)!.SetShortCriticalText(phase)!
+            .SetRequestPromotedOngoing(true)!;
+        using var notification = builder.Build();
+        Manager.Notify(thread.ToString(), ProgressId, notification);
+    }
+
     public static void Show(PushWakeText wake, AndroidPushSubscription saved, bool canReply)
     {
         if (!Allowed)
@@ -73,15 +106,16 @@ internal static class AndroidNotifications
             wake.BotId, wake.ThreadId, wake.IsMain, saved.UserId, saved.Token, wake.SpaceId);
         lock (gate)
         {
-            var bot = wake.BotName ?? "DroverHand";
-            var title = wake.ConversationTitle ?? bot;
+            var bot = NotificationText.Sanitize(wake.BotName ?? "DroverHand");
+            var title = NotificationText.Sanitize(wake.ConversationTitle ?? bot);
             var before = ReadContent(FindActive(target.Key));
             var content = (before ?? new AndroidNotificationContent(bot, title, [])) with
             {
                 BotName = bot,
                 Title = title,
-                Status = wake.ReplyText is null ? wake.Body : null,
+                Status = wake.ReplyText is null ? NotificationText.Sanitize(wake.Body) : null,
                 CanReply = canReply,
+                Review = wake.NeedsApproval,
             };
             if (wake.ReplyText is { } text)
             {
@@ -90,6 +124,7 @@ internal static class AndroidNotifications
             }
 
             Manager.Cancel(target.Thread.ToString(), NoticeId);
+            Manager.Cancel(target.Thread.ToString(), ProgressId);
             PostConversation(target, content, quiet: false);
         }
     }
@@ -227,6 +262,19 @@ internal static class AndroidNotifications
         {
             using var reply = ReplyFor(target);
             builder.AddAction(reply);
+            if (content.ReactionTarget is { } message)
+            {
+                using var good = ReactionFor(target, message, "good", "Good");
+                using var love = ReactionFor(target, message, "love", "Love");
+                builder.AddAction(good)!.AddAction(love);
+            }
+        }
+        else if (content.Review)
+        {
+            using var review = new Notification.Action.Builder(
+                global::Android.Resource.Drawable.IcMenuView, "Review request", open);
+            using var action = review.Build();
+            builder.AddAction(action);
         }
 
         using var notification = builder.Build();
@@ -290,6 +338,7 @@ internal static class AndroidNotifications
         state.PutString("status", content.Status);
         state.PutString("draft", content.Draft);
         state.PutBoolean("canReply", content.CanReply);
+        state.PutBoolean("review", content.Review);
         state.PutStringArray("text", [.. content.Messages.Select(message => message.Text)]);
         state.PutLongArray("time", [.. content.Messages.Select(message => message.SentAt)]);
         state.PutBooleanArray("fromOwner", [.. content.Messages.Select(message => message.FromOwner)]);
@@ -318,7 +367,7 @@ internal static class AndroidNotifications
         }
 
         return new(botName, title, messages, state.GetString("status"), state.GetString("draft"),
-            state.GetBoolean("canReply"));
+            state.GetBoolean("canReply"), state.GetBoolean("review"));
     }
 
     private static void Fill(Notification.Builder builder, AndroidNotificationContent content)
@@ -447,6 +496,47 @@ internal static class AndroidNotifications
             .PutExtra("registration", target.Registration)!.PutExtra("main", target.Main)!;
 
     private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    internal static bool IsLatest(ConversationTarget target, Guid message)
+    {
+        lock (gate)
+        {
+            return ReadContent(FindActive(target.Key))?.ReactionTarget == message;
+        }
+    }
+
+    internal static void ReactionResult(ConversationTarget target, Guid message, string? reaction)
+    {
+        lock (gate)
+        {
+            var content = ReadContent(FindActive(target.Key));
+            if (content is null || content.ReactionTarget != message)
+            {
+                return;
+            }
+
+            var status = reaction switch
+            {
+                "good" => "You reacted with Good.",
+                "love" => "You reacted with Love.",
+                _ => "Could not confirm your reaction. Open the conversation to check.",
+            };
+            PostConversation(target, content with { Status = status }, quiet: true);
+        }
+    }
+
+    [SupportedOSPlatform("android31.0")]
+    private static Notification.Action? ReactionFor(
+        ConversationTarget conversation, Guid message, string key, string label)
+    {
+        using var intent = PutTarget(new Intent(Context, typeof(NotificationReplyReceiver)),
+            ReactionAction, $"react/{message:N}/{key}", conversation);
+        intent.PutExtra("message", message.ToString())!.PutExtra("reaction", key);
+        using var target = PendingIntent.GetBroadcast(
+            Context, 0, intent, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+        using var action = new Notification.Action.Builder(global::Android.Resource.Drawable.IcMenuSend, label, target);
+        return action.SetAuthenticationRequired(true).Build();
+    }
 
     [SupportedOSPlatform("android31.0")]
     private static Notification.Action? ReplyFor(ConversationTarget conversation)

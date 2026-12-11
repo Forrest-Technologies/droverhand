@@ -201,7 +201,11 @@ public sealed class PushService(
     /// What a device woken with <paramref name="kind"/> about <paramref name="threadId"/> shows, or null when no space
     /// of the person holds a thread of that id they can see, or the kind is not one Drover sends.
     /// </summary>
-    public async Task<PushWakeText?> Describe(Guid userId, string kind, Guid threadId, CancellationToken cancellationToken)
+    public Task<PushWakeText?> Describe(Guid userId, string kind, Guid threadId, CancellationToken cancellationToken) =>
+        Describe(userId, kind, threadId, includeReply: true, cancellationToken);
+
+    public async Task<PushWakeText?> Describe(
+        Guid userId, string kind, Guid threadId, bool includeReply, CancellationToken cancellationToken)
     {
         if (!PushWords.Knows(kind))
         {
@@ -211,10 +215,11 @@ public sealed class PushService(
         foreach (var space in await ListSpaces(userId, cancellationToken))
         {
             var found = await scopes.For(space.SpaceId, userId).Transact(
-                services => FindWake(services, kind, threadId, cancellationToken),
+                services => FindWake(services, userId, threadId, includeReply && kind == PushKinds.RunFinished,
+                    cancellationToken),
                 cancellationToken);
 
-            if (found is var (thread, bot, reply))
+            if (found is var (thread, bot, reply, notifies))
             {
                 return new PushWakeText(
                     PushWords.Sentence(kind, bot.Name)!,
@@ -226,7 +231,9 @@ public sealed class PushService(
                     ReplyText(reply),
                     thread.Title,
                     reply?.Id,
-                    reply?.CreatedAt);
+                    reply?.CreatedAt,
+                    notifies,
+                    kind == PushKinds.ApprovalWaiting);
             }
         }
 
@@ -246,20 +253,27 @@ public sealed class PushService(
         return memberships;
     }
 
-    private static async Task<(ChatThread Thread, Bot Bot, Message? Reply)?> FindWake(
+    private static async Task<(ChatThread Thread, Bot Bot, Message? Reply, bool Notifies)?> FindWake(
         IServiceProvider services,
-        string kind,
+        Guid userId,
         Guid threadId,
+        bool includeReply,
         CancellationToken cancellationToken)
     {
         var thread = await services.GetRequiredService<ThreadRepository>().FindThread(threadId, cancellationToken);
         var bot = thread is null
             ? null
             : await services.GetRequiredService<BotRepository>().FindBot(thread.BotId, cancellationToken);
-        var reply = thread is not null && kind == PushKinds.RunFinished
+        if (thread is null || bot is null)
+        {
+            return null;
+        }
+
+        var muted = await services.GetRequiredService<PushRepository>().IsMuted(bot.Id, userId, cancellationToken);
+        var reply = includeReply && !muted
             ? await services.GetRequiredService<MessageRepository>().FindLatestReply(thread.Id, cancellationToken)
             : null;
-        return thread is not null && bot is not null ? (thread, bot, reply) : null;
+        return (thread, bot, reply, !muted);
     }
 
     private static string? ReplyText(Message? reply)
@@ -277,25 +291,59 @@ public sealed class PushService(
             return null;
         }
 
-        var clean = text.Trim();
-        var bounded = clean.Length <= MaxReplyTextCodeUnits
-            ? clean
-            : WithEllipsis(clean, MaxReplyTextCodeUnits);
-        var elements = new StringInfo(bounded);
-        return elements.LengthInTextElements <= MaxReplyTextElements
-            ? bounded
-            : $"{elements.SubstringByTextElements(0, MaxReplyTextElements - 1)}…";
-    }
-
-    private static string WithEllipsis(string text, int maxCodeUnits)
-    {
-        var length = maxCodeUnits - 1;
-        if (char.IsHighSurrogate(text[length - 1]))
+        // Bound parsing even for a reply containing a very large code block.
+        const int ParseLimit = MaxReplyTextCodeUnits * 8;
+        var source = text.AsSpan().Trim();
+        var clipped = source.Length > ParseLimit;
+        var length = Math.Min(source.Length, ParseLimit);
+        if (char.IsHighSurrogate(source[length - 1]))
         {
             length--;
         }
 
-        return $"{text[..length]}…";
+        var plain = Markdown.ToPlainText(source[..length].ToString());
+        var clean = new StringBuilder(MaxReplyTextCodeUnits);
+        var space = false;
+        foreach (var character in plain)
+        {
+            if (character is >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069')
+            {
+                continue;
+            }
+
+            if (char.IsWhiteSpace(character) || char.IsControl(character))
+            {
+                space = clean.Length > 0;
+                continue;
+            }
+
+            if (space)
+            {
+                clean.Append(' ');
+                space = false;
+            }
+
+            clean.Append(character);
+        }
+
+        return clean.Length == 0 ? null : LimitPreview(clean.ToString(), clipped);
+    }
+
+    private static string LimitPreview(string text, bool clipped)
+    {
+        var starts = StringInfo.ParseCombiningCharacters(text);
+        if (!clipped && starts.Length <= MaxReplyTextElements && text.Length <= MaxReplyTextCodeUnits)
+        {
+            return text;
+        }
+
+        var count = Math.Min(starts.Length, MaxReplyTextElements - 1);
+        while (count > 0 && (count == starts.Length ? text.Length : starts[count]) >= MaxReplyTextCodeUnits)
+        {
+            count--;
+        }
+
+        return count == starts.Length ? $"{text}…" : $"{text[..starts[count]]}…";
     }
 
     /// <summary>

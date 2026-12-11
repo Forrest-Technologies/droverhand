@@ -37,5 +37,20 @@ public sealed class AndroidNotificationContentTests
         updated.Messages[1].FromOwner.Should().BeTrue();
     }
 
+    [Fact]
+    public void Only_the_latest_incoming_reply_can_take_a_reaction()
+    {
+        var id = Guid.NewGuid();
+        var content = new AndroidNotificationContent("Bot", "Conversation",
+            [new("Answer", 1, false, id)], CanReply: true);
+
+        content.ReactionTarget.Should().Be(id);
+        content.Add(new("Thanks", 2, true)).ReactionTarget.Should().BeNull();
+        (content with { Draft = "Unsent" }).ReactionTarget.Should().BeNull();
+        (content with { Status = "Waiting" }).ReactionTarget.Should().BeNull();
+        (content with { CanReply = false }).ReactionTarget.Should().BeNull();
+        (content with { Review = true, CanReply = false }).PublicVersion(false)!.Body.Should().Be("Approval requested");
+    }
+
     #endregion
 }

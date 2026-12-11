@@ -6,7 +6,9 @@
 self.addEventListener("push", event => event.waitUntil(showWakeUp(readWakeUp(event))));
 self.addEventListener("notificationclick", event => {
     event.notification.close();
-    event.waitUntil(openConversation(event.notification.data));
+    if (event.action !== "dismiss") {
+        event.waitUntil(openConversation(event.notification.data));
+    }
 });
 
 function readWakeUp(event) {
@@ -33,7 +35,7 @@ const refused = Symbol("refused");
 async function showWakeUp(wakeUp) {
     const text = wakeUp === null ? null : await fetchText(wakeUp);
 
-    if (text === refused) {
+    if (text === refused || text?.notifies === false) {
         return undefined;
     }
 
@@ -44,7 +46,11 @@ async function showWakeUp(wakeUp) {
     // One notification per conversation: a newer one replaces it, and still sounds, so a wait after a finish is heard.
     return self.registration.showNotification("DroverHand", {
         ...look,
-        body: text.body,
+        body: text.body.replace(/[\u202A-\u202E\u2066-\u2069]/gu, "").replace(/[\s\p{Cc}]+/gu, " ").trim(),
+        actions: [
+            { action: "open", title: text.needsApproval ? "Review request" : "Open conversation" },
+            { action: "dismiss", title: "Dismiss" },
+        ],
         tag: text.threadId,
         renotify: true,
         data: { url: conversationAddress(text) },
