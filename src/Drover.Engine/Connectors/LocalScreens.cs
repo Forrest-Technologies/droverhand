@@ -366,7 +366,7 @@ public sealed class LocalScreens(
         {
             computer = computer.Name,
             platform = computer.Screen!.Platform,
-            notifications = (result.Notifications ?? []).Select(notification => new { app = notification.App, title = notification.Title, text = notification.Text, time = notification.Time }),
+            notifications = (result.Notifications ?? []).Select(Notified),
             truncated = result.Truncated,
         });
     }
@@ -520,6 +520,12 @@ public sealed class LocalScreens(
             throw new BuiltinToolException(Unreadable);
         }
     }
+
+    /// <summary>One notification as the bot reads it; the phone hides a code or a secret first, and the server hides what got past.</summary>
+    private static object Notified(LocalScreenNotification notification) =>
+        NotificationSecrets.LooksSecret(notification.Title, notification.Text)
+            ? new { app = notification.App, title = (string?)NotificationSecrets.HiddenSentence, text = (string?)null, time = notification.Time }
+            : new { app = notification.App, title = notification.Title, text = notification.Text, time = notification.Time };
 
     private static JsonElement Failed(Connector computer, ConnectorJobOutcome outcome) =>
         LocalTools.Result(new

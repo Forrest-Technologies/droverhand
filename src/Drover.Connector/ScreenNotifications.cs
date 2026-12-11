@@ -2,7 +2,7 @@ namespace Drover.Connector;
 
 /// <summary>
 /// What a bot is sent of the notifications showing on a person's own phone: only those of apps no limit keeps bots
-/// out of, newest first, each field cleaned and cut, and no more than <see cref="ConnectorLimits.MaxNotifications"/>.
+/// out of, newest first, each field cleaned and cut, the words of one that looks like a code or a secret replaced, and no more than <see cref="ConnectorLimits.MaxNotifications"/>.
 /// Pure: it reads the notifications it is given and nothing else, so what is left out is decided here and nowhere
 /// downstream.
 /// </summary>
@@ -87,8 +87,14 @@ public static class ScreenNotifications
 
     #region Private Methods
 
-    private static LocalScreenNotification Sent(ScreenNotification notification) =>
-        new(ScreenJobs.Shown(notification.App, "An app"), Clean(notification.Title), Clean(notification.Text), notification.Time);
+    private static LocalScreenNotification Sent(ScreenNotification notification)
+    {
+        var app = ScreenJobs.Shown(notification.App, "An app");
+
+        return NotificationSecrets.LooksSecret(notification.Title, notification.Text)
+            ? new LocalScreenNotification(app, NotificationSecrets.HiddenSentence, null, notification.Time)
+            : new LocalScreenNotification(app, Clean(notification.Title), Clean(notification.Text), notification.Time);
+    }
 
     #endregion
 }
