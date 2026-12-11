@@ -76,20 +76,22 @@ public sealed record LocalReach(
         var shared = thread is null || thread.AudienceUserId != root.PrincipalUserId;
         var kind = await KindOf(services, root, cancellationToken);
         var connectors = services.GetRequiredService<ConnectorRepository>();
-        var paired = (await connectors.ListPaired(cancellationToken))
-            .Select(connector => new LocalComputer(connector, IsConnected(connector, connectedClaims, now)))
-            .ToList();
+        var access = await connectors.ListAccess(run.BotId, cancellationToken);
+        List<LocalComputer> paired = [];
         List<LocalComputer> usable = [];
         List<LocalComputer> unchosen = [];
 
-        foreach (var computer in paired)
+        foreach (var (connector, allowed) in access)
         {
+            var computer = new LocalComputer(connector, IsConnected(connector, connectedClaims, now));
+            paired.Add(computer);
+
             if (!await IsUsable(connectors, computer.Connector, kind, shared, root.BotId, cancellationToken))
             {
                 continue;
             }
 
-            if (computer.Connector.OnlyChosenBots && !await connectors.IsChosen(computer.Connector.Id, run.BotId, cancellationToken))
+            if (!allowed)
             {
                 unchosen.Add(computer);
             }

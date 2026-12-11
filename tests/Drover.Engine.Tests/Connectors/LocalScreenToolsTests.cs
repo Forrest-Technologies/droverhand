@@ -312,6 +312,61 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     #region The Picture
 
     [Fact]
+    public async Task Tree_only_uses_a_distinct_job_and_taints_without_calling_the_picture_reader()
+    {
+        var bot = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_look", """{"window":"w1","treeOnly":true,"find":"Save"}""")],
+            [new TextOutput("Found it.")]);
+        var reader = new ScriptedModelProvider(new ScriptedModel([new TextOutput("Unexpected")]), ReaderKind);
+        await using var world = await ScreenWorld(bot, vision: false,
+            everyHost: services => services.AddSingleton<IModelClientProvider>(reader));
+        await SetReader(world, RunWorld.NewModelKey());
+        await GrantAll(world);
+        var connector = await SeedConnector(world);
+        var host = world.StartHost();
+        await using var computer = LookingComputer(host, world, connector);
+        var thread = await NewAllowedThread(world, connector);
+        var runId = await world.Post(thread, "Find Save");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        run.Tainted.Should().BeTrue();
+        var job = computer.Jobs.Should().ContainSingle().Subject;
+        job.Kind.Should().Be(ConnectorJobKinds.ScreenTree);
+        job.Request.Deserialize<LocalScreenLookJob>().Should().Be(
+            new LocalScreenLookJob(runId.ToString("N"), thread.ToString("N"), "w1", "Helper", true, "Save"));
+        var call = (await world.ReadToolCalls(runId)).Single();
+        call.IsError.Should().BeFalse();
+        call.Result!.Value.GetProperty("tree").GetString().Should().Be(Tree);
+        call.Result.Value.TryGetProperty("picture", out _).Should().BeFalse();
+        reader.Requests.Should().BeEmpty();
+        world.Model.ImagesSeen.Should().OnlyContain(images => images.Count == 0);
+    }
+
+    [Fact]
+    public async Task Invalid_tree_options_never_fall_back_to_a_picture()
+    {
+        await using var world = await ScreenWorld(new ScriptedModel([new TextOutput("Hi.")]));
+        var host = world.StartHost();
+        var look = host.Services.GetServices<BuiltinTool>().Single(tool => tool.Name == LocalScreenTools.LookName);
+
+        foreach (var arguments in new[]
+        {
+            """{"treeOnly":true}""",
+            """{"treeOnly":"true","window":"w1"}""",
+            """{"treeOnly":true,"window":"w1","question":"where"}""",
+            """{"window":"w1","find":"save"}""",
+            """{"treeOnly":true,"window":"w1","find":""}""",
+        })
+        {
+            var call = Call(host, world, world.UserId, Guid.CreateVersion7(), arguments);
+            var refusal = await FluentActions.Awaiting(() => look.Run(call, RunWorld.Token))
+                .Should().ThrowAsync<BuiltinToolException>();
+            refusal.Which.Message.Should().MatchRegex("treeOnly|find");
+        }
+    }
+
+    [Fact]
     public async Task Look_attaches_and_taints_and_is_not_stored()
     {
         var script = new ScriptedModel(
@@ -452,6 +507,33 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     #endregion
 
     #region Actions
+
+    [Fact]
+    public async Task Repeated_navigation_uses_one_job_and_never_repeats_a_chord_or_text()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_key", """{"window":"w1","keys":["Page_Down"],"repeat":4}""")],
+            [new ToolCallOutput("c2", "local_key", """{"window":"w1","keys":["ctrl","a"],"repeat":3}""")],
+            [new ToolCallOutput("c3", "local_key", """{"window":"w1","keys":["a"],"repeat":2}""")],
+            [new ToolCallOutput("c4", "local_key", """{"window":"w1","keys":["up"],"repeat":0}""")],
+            [new TextOutput("Moved down.")]);
+        await using var world = await ScreenWorld(script);
+        await GrantAll(world);
+        var connector = await SeedConnector(world);
+        var host = world.StartHost();
+        await using var computer = LookingComputer(host, world, connector);
+
+        var runId = await world.Post(await NewAllowedThread(world, connector), "Move down four pages");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var job = computer.Jobs.Should().ContainSingle().Subject;
+        job.Kind.Should().Be(ConnectorJobKinds.ScreenRepeat);
+        var request = job.Request.Deserialize<LocalScreenKeyJob>()!;
+        request.Keys.Should().Equal("page_down");
+        request.Repeat.Should().Be(4);
+        (await world.ReadToolCalls(runId)).Count(call => call.IsError).Should().Be(3);
+    }
 
     [Fact]
     public async Task An_action_names_its_window_and_a_refusal_is_a_result_the_bot_can_act_on()
@@ -771,6 +853,8 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         {
             Answer = job => job.Kind switch
             {
+                ConnectorJobKinds.ScreenTree =>
+                    (JsonSerializer.SerializeToElement(new LocalScreenTreeResult(Tree, false)), false),
                 ConnectorJobKinds.ScreenLook => (JsonSerializer.SerializeToElement(new LocalScreenLookResult(800, 600, Tree)), false),
                 ConnectorJobKinds.ScreenWindows => (JsonSerializer.SerializeToElement(new LocalScreenWindowsResult([new LocalScreenWindow("w1", "Notes", "Shopping")])), false),
                 _ => (JsonSerializer.SerializeToElement(new LocalScreenActionResult(true)), false),

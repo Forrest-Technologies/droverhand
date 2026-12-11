@@ -103,6 +103,12 @@ public sealed class FakeScreen : IScreen
         return Task.FromResult(HasFocus);
     }
 
+    public Task<string?> ReadTree(string window, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("tree", window));
+        return Task.FromResult(Picture.Tree);
+    }
+
     public Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken)
     {
         Calls.Enqueue(new Touch("capture", window));

@@ -50,6 +50,8 @@ The refresh token is kept in a file in the companion's own storage, encrypted wi
 | Job | On the phone |
 | --- | --- |
 | `screen_windows` | The windows on the screen now (`AccessibilityService.getWindows`): each app window and each system window, with the app's name, the window's title, and the app's package name as what the system calls it. The keyboard's window and the companion's own are never listed. A phone shows one or two apps at a time, so the list is short |
+| `screen_tree` | Read the named window’s accessibility nodes and refresh element ids without points, a screenshot or the screenshot rate limit. Optional `find` filters the lines on the phone. |
+| `screen_repeat` | Press `page_up` or `page_down` several times, checking for interruption between presses. |
 | `screen_look` | The whole display through `AccessibilityService.takeScreenshot`, cut to the window, scaled so its longest side is at most 1280, as PNG; and the window's node tree as text. With no window: the display, no tree |
 | `screen_click` | An element: the node's own click action, or its nearest clickable parent's. A point: a tap gesture. `right` is a long press. `middle` is refused in words. `double` taps twice |
 | `screen_type` | The field's set-text action with what it holds now and the piece added. Into the element named, or the one that has the keyboard |

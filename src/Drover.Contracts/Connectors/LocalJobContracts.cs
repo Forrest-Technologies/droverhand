@@ -26,6 +26,8 @@ public static class ConnectorLimits
     /// <summary>The most characters of a window or element id a screen job names.</summary>
     public const int MaxScreenIdCharacters = 256;
 
+    public const int MaxTreeSearchCharacters = 128;
+
     /// <summary>The longest side of a screen picture, so the largest x or y a screen job names is one less.</summary>
     public const int MaxPictureSide = 1280;
 
@@ -34,6 +36,8 @@ public static class ConnectorLimits
 
     /// <summary>The most keys <c>local.key</c> presses together.</summary>
     public const int MaxKeysAtOnce = 5;
+
+    public const int MaxNavigationPresses = 20;
 
     /// <summary>The most wheel clicks of one <c>local.scroll</c>.</summary>
     public const int MaxScrollClicks = 20;
@@ -84,6 +88,13 @@ public static class ScreenKeys
         StringComparer.Ordinal);
 
     #endregion
+
+    #region Public Methods
+
+    public static bool CanRepeat(IReadOnlyList<string>? keys) =>
+        keys is ["up" or "down" or "left" or "right" or "page_up" or "page_down"];
+
+    #endregion
 }
 
 
@@ -106,11 +117,15 @@ public static class ConnectorJobKinds
 
     public const string ScreenLook = "screen_look";
 
+    public const string ScreenTree = "screen_tree";
+
     public const string ScreenClick = "screen_click";
 
     public const string ScreenType = "screen_type";
 
     public const string ScreenKey = "screen_key";
+
+    public const string ScreenRepeat = "screen_repeat";
 
     public const string ScreenScroll = "screen_scroll";
 
@@ -218,12 +233,22 @@ public sealed record LocalScreenJob(
     [property: JsonPropertyName("bot")] string? Bot = null);
 
 
-/// <summary>The request of a <c>screen_look</c> job. No window means the whole primary display, as a picture only.</summary>
+/// <summary>A normal look may omit the window. A tree read always names one and never requests pixels.</summary>
 public sealed record LocalScreenLookJob(
     [property: JsonPropertyName("run")] string Run,
     [property: JsonPropertyName("conversation")] string Conversation,
     [property: JsonPropertyName("window")] string? Window,
-    [property: JsonPropertyName("bot")] string? Bot = null);
+    [property: JsonPropertyName("bot")] string? Bot = null,
+    [property: JsonPropertyName("treeOnly"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool TreeOnly = false,
+    [property: JsonPropertyName("find"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Find = null);
+
+
+/// <summary>Matching lines retain their original element ids. No picture coordinates are established.</summary>
+public sealed record LocalScreenTreeResult(
+    [property: JsonPropertyName("tree")] string Tree,
+    [property: JsonPropertyName("truncated")] bool Truncated);
 
 
 /// <summary>
@@ -259,7 +284,9 @@ public sealed record LocalScreenKeyJob(
     [property: JsonPropertyName("conversation")] string Conversation,
     [property: JsonPropertyName("window")] string Window,
     [property: JsonPropertyName("keys")] IReadOnlyList<string> Keys,
-    [property: JsonPropertyName("bot")] string? Bot = null);
+    [property: JsonPropertyName("bot")] string? Bot = null,
+    [property: JsonPropertyName("repeat"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Repeat = null);
 
 
 /// <summary>

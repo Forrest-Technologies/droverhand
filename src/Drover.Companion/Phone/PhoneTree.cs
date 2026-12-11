@@ -2,10 +2,10 @@ namespace Drover.Companion.Phone;
 
 /// <summary>
 /// Writes a window's accessibility tree as the text a bot reads: one line for each node that says something or can be
-/// used, indented under the line it belongs to, each with an element id and the point at its middle in the pixels of
-/// the picture taken with it. A bot can act on any line, even text an app draws with no button of its own, and a
-/// point in the picture never has to be guessed from pixels. What a password field holds is never written. What the
-/// tree says is the screen's own text: data for the bot, and nothing here reads it.
+/// used, indented under the line it belongs to, and each with an element id. A pictured tree also has the point at
+/// each element's middle in the picture's pixels. A bot can act on any line, even text an app draws with no button of
+/// its own. What a password field holds is never written. What the tree says is the screen's own text: data for the
+/// bot, and nothing here reads it.
 /// </summary>
 public static class PhoneTree
 {
@@ -31,16 +31,22 @@ public static class PhoneTree
     /// <summary>
     /// The tree of <paramref name="root"/> as text, and the node each element id stands for. <paramref name="area"/>
     /// is the part of the display the picture shows, and <paramref name="picture"/> the picture's size: each line's
-    /// point is in that picture's pixels, as a click at x and y takes it.
+    /// point is in that picture's pixels, as a click at x and y takes it. <paramref name="includePoints"/> is false
+    /// when no picture accompanies the tree, so the tree cannot imply that point actions are valid.
     /// </summary>
-    public static PhoneTreeText Write(PhoneNode root, PhoneBounds area, ScreenSize picture)
+    public static PhoneTreeText Write(
+        PhoneNode root,
+        PhoneBounds area,
+        ScreenSize picture,
+        bool includePoints = true,
+        bool sourceTruncated = false)
     {
         var text = new StringBuilder();
         Dictionary<string, int> elements = [];
         var seen = 0;
-        var complete = Write(root, new Placing(area, picture), 0, 0, text, elements, ref seen);
+        var complete = Write(root, new Placing(area, picture), includePoints, 0, 0, text, elements, ref seen);
 
-        if (!complete)
+        if (!complete || sourceTruncated)
         {
             text.Append(ScreenJobs.TreeCutLine).Append('\n');
         }
@@ -53,7 +59,15 @@ public static class PhoneTree
     #region Private Methods
 
     /// <summary>False when the limit of nodes was reached and something was left out.</summary>
-    private static bool Write(PhoneNode node, Placing placing, int depth, int indent, StringBuilder text, Dictionary<string, int> elements, ref int seen)
+    private static bool Write(
+        PhoneNode node,
+        Placing placing,
+        bool includePoints,
+        int depth,
+        int indent,
+        StringBuilder text,
+        Dictionary<string, int> elements,
+        ref int seen)
     {
         if (seen >= MaxNodes)
         {
@@ -73,6 +87,7 @@ public static class PhoneTree
 
         if (words is not null || usable)
         {
+            var lineStart = text.Length;
             text.Append(' ', indent * 2).Append(Kind(node.Kind));
 
             if (words is not null)
@@ -86,21 +101,28 @@ public static class PhoneTree
             }
 
             var id = $"e{elements.Count + 1}";
-            elements[id] = node.Key;
             text.Append(" [").Append(id).Append(']');
 
-            if (placing.Middle(node.Bounds) is var (x, y))
+            if (includePoints && placing.Middle(node.Bounds) is var (x, y))
             {
                 text.Append(" at ").Append(x).Append(',').Append(y);
             }
 
+            // Keep the final line whole. No element id should point beyond the connector's text budget.
+            if (text.Length > ScreenJobs.MaxTreeCharacters - ScreenJobs.TreeCutLine.Length - 1)
+            {
+                text.Length = lineStart;
+                return false;
+            }
+
+            elements[id] = node.Key;
             text.Append('\n');
             indent++;
         }
 
         foreach (var child in node.Children)
         {
-            if (!Write(child, placing, depth + 1, indent, text, elements, ref seen))
+            if (!Write(child, placing, includePoints, depth + 1, indent, text, elements, ref seen))
             {
                 return false;
             }

@@ -34,6 +34,10 @@ public interface IScreen
     /// </summary>
     Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken);
 
+    /// <summary>Refreshes the window's element ids without capturing or sending pixels.</summary>
+    Task<string?> ReadTree(string window, CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException("This screen needs a picture. Use local_look without treeOnly.");
+
     /// <summary>
     /// What kind of field typing would land in, read from the system now and not from an earlier tree: the element
     /// named, or with none the element of the window that has the keyboard. Asked before each piece of text and before
