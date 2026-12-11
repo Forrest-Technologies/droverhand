@@ -38,6 +38,12 @@ public sealed class FakeScreen : IScreen
         new("app-maps", "Maps (sample)", null, "com.sample.maps"),
     ];
 
+    /// <summary>The notifications showing, in no order, for a phone's screen.</summary>
+    public List<ScreenNotification> Posted { get; } = [];
+
+    /// <summary>True when its person has not allowed the screen to read notifications.</summary>
+    public bool NotificationAccessOff { get; set; }
+
     /// <summary>The elements the tree marks as secure.</summary>
     public HashSet<string> SecureElements { get; } = [];
 
@@ -49,6 +55,9 @@ public sealed class FakeScreen : IScreen
     public string? HasFocus { get; set; }
 
     public bool IsLocked { get; set; }
+
+    /// <summary>The text on the clipboard, or null for none.</summary>
+    public string? Clipboard { get; set; }
 
     public HashSet<string> NeedForeground { get; } = [];
 
@@ -123,6 +132,27 @@ public sealed class FakeScreen : IScreen
 
     public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken) =>
         Action(new Touch("open", app.AppId, link?.AbsoluteUri ?? app.App), cancellationToken);
+
+    public Task<string?> ReadClipboard(CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("clipboard_read"));
+        return Task.FromResult(Clipboard);
+    }
+
+    public Task WriteClipboard(string text, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("clipboard_write", null, text));
+        Clipboard = text;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<ScreenNotification>> Notifications(CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("notifications"));
+        return NotificationAccessOff
+            ? throw new ConnectorRefusedException(PhoneGuide.NotificationAccessSentence)
+            : Task.FromResult<IReadOnlyList<ScreenNotification>>([.. Posted]);
+    }
 
     public Task Release(CancellationToken cancellationToken)
     {

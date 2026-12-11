@@ -7,7 +7,13 @@ namespace Drover.Companion;
 /// handed back as data and is never read, logged or kept here; only the nodes of the last look at each window are
 /// held, so an element a bot names can be found again.
 /// </summary>
-public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogger logger, Func<bool> pauseOnTouch, Action personTouched) : IScreen
+public sealed class PhoneScreen(
+    ScreenService service,
+    TouchWatch touches,
+    ILogger logger,
+    Func<bool> pauseOnTouch,
+    Action personTouched,
+    Func<NotificationReader?> reader) : IScreen
 {
     #region Private Fields
 
@@ -297,8 +303,37 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
         return Task.FromResult(ScreenAct.Done);
     }
 
+    /// <summary>
+    /// The notifications showing, all of them: <see cref="ScreenJobs"/> leaves out those of apps no bot is let into.
+    /// Without the person's "Notification access" there is no reader, and the refusal says where to turn it on.
+    /// </summary>
+    public Task<IReadOnlyList<ScreenNotification>> Notifications(CancellationToken cancellationToken) =>
+        reader() is { } connected
+            ? Task.FromResult(connected.Showing(AppName))
+            : throw new ConnectorRefusedException(PhoneGuide.NotificationAccessSentence);
+
     /// <summary>A phone holds no key and no button between actions, so there is nothing to let go of.</summary>
     public Task Release(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Never read: Android 10 and later let only the app in front, or the keyboard the person chose, read the
+    /// clipboard, and this service is neither. <see cref="ScreenJobs"/> answers a phone's read job with the same
+    /// sentence before it gets here, so this is the second place that says it.
+    /// </summary>
+    public Task<string?> ReadClipboard(CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException(ScreenJobs.PhoneClipboardSentence);
+
+    /// <summary>
+    /// Puts the text on the clipboard. Android lets any app write it, in the background too; the person pastes it where
+    /// they choose, and nothing is pasted for them. Android 13 and later show the person a preview of what was copied.
+    /// </summary>
+    public Task WriteClipboard(string text, CancellationToken cancellationToken)
+    {
+        var clipboard = service.GetSystemService(Context.ClipboardService) as ClipboardManager ?? throw new ConnectorRefusedException(NotTakenSentence);
+        using var clip = ClipData.NewPlainText(null, text);
+        clipboard.PrimaryClip = clip;
+        return Task.CompletedTask;
+    }
 
     #endregion
 

@@ -32,6 +32,8 @@ public sealed class Companion
 
     private ScreenService? service;
 
+    private NotificationReader? reader;
+
     private ScreenJobs? jobs;
 
     private CancellationTokenSource? running;
@@ -51,10 +53,11 @@ public sealed class Companion
     private Companion(Context context)
     {
         app = context.ApplicationContext ?? context;
-        var folder = app.FilesDir!.AbsolutePath;
-        tokens = new KeystoreTokenStore(Path.Combine(folder, "connector.bin"), log);
-        settings = new PhoneSettings(Path.Combine(folder, "switches.json"), log);
-        Always = new AllowedApps(Path.Combine(folder, "allowed-apps.json"), log);
+        var files = app.FilesDir!.AbsolutePath;
+        tokens = new KeystoreTokenStore(Path.Combine(files, "connector.bin"), log);
+        settings = new PhoneSettings(Path.Combine(files, "switches.json"), log);
+        Always = new AllowedApps(Path.Combine(files, "allowed-apps.json"), log);
+        Folder = new SafFolderTree(app, new PhoneFolderFile(Path.Combine(files, "folder.json"), log));
         Notices = new ScreenNotices(app);
         Switches = settings.Read();
     }
@@ -65,6 +68,9 @@ public sealed class Companion
 
     /// <summary>The apps the person chose "Always allow" for, kept on this phone only.</summary>
     public AllowedApps Always { get; }
+
+    /// <summary>The one folder the person offered for bots' files, picked in the system's folder picker.</summary>
+    public SafFolderTree Folder { get; }
 
     public ScreenNotices Notices { get; }
 
@@ -187,6 +193,24 @@ public sealed class Companion
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// The person picked a folder. It replaces the one offered, and the connector starts again so the server is told
+    /// of it. False when Android would not keep the permission, and then no folder is offered.
+    /// </summary>
+    public async Task<bool> OfferFolder(Android.Net.Uri tree)
+    {
+        var offered = Folder.Choose(tree) is not null;
+        await Restart();
+        return offered;
+    }
+
+    /// <summary>"Stop offering this folder": Android's permission is given back and the server is told.</summary>
+    public async Task StopOfferingFolder()
+    {
+        Folder.Forget();
+        await Restart();
+    }
+
     /// <summary>Stop in the notification, or Pause here.</summary>
     public void Pause() => jobs?.Pause();
 
@@ -211,6 +235,12 @@ public sealed class Companion
     private bool InAnAppBotsAreKeptOutOf() =>
         service?.ForegroundApp() is { } front
         && ScreenLimits.For(LocalProcess.Platform).AppLimit(front, null) is ScreenAppLimit.Itself or ScreenAppLimit.System;
+
+    private Task Restart()
+    {
+        Stop();
+        return Refresh();
+    }
 
     /// <summary>Starts or stops offering the screen, by what holds now. Called whenever a step may have changed.</summary>
     public async Task Refresh()
@@ -237,7 +267,7 @@ public sealed class Companion
     internal void ServiceStarted(ScreenService started)
     {
         service = started;
-        var screen = new PhoneScreen(started, touches, log, () => Switches.PauseOnTouch, () => jobs?.Pause());
+        var screen = new PhoneScreen(started, touches, log, () => Switches.PauseOnTouch, () => jobs?.Pause(), () => reader);
         jobs = new ScreenJobs(screen, log, TimeProvider.System, Always, Notices.Ask, ScreenLimits.For(LocalProcess.Platform));
         jobs.Changed += OnScreenChanged;
         Apply();
@@ -265,6 +295,17 @@ public sealed class Companion
         }
 
         Changed?.Invoke();
+    }
+
+    /// <summary>The person allowed notification access: bots may read the notifications showing, once their screen is on.</summary>
+    internal void ReaderStarted(NotificationReader started) => reader = started;
+
+    internal void ReaderStopped(NotificationReader stopped)
+    {
+        if (ReferenceEquals(reader, stopped))
+        {
+            reader = null;
+        }
     }
 
     private void Apply()
@@ -330,7 +371,8 @@ public sealed class Companion
     }
 
     /// <summary>
-    /// One connector for this phone: no folders, no agents, a screen. A server that cannot be reached is tried again;
+    /// One connector for this phone: at most one folder, through <see cref="SafFolderTree"/>, no agents and no shell,
+    /// and a screen. A server that cannot be reached is tried again;
     /// a server that no longer knows this phone ends it, and the companion says so.
     /// </summary>
     private async Task Run(ScreenJobs screen, CancellationToken stopping)
@@ -346,7 +388,7 @@ public sealed class Companion
 
                 using var http = ConnectorHttp.Create(credential.Origin);
                 using var api = new ConnectorApi(http, tokens, TimeProvider.System);
-                using var loop = new ConnectorLoop(api, new ConnectorSettings([], [], Version), new FolderGuard([], null), tokens, log, screen: screen);
+                using var loop = new ConnectorLoop(api, new ConnectorSettings([], [], Version), new FolderGuard([], null), tokens, log, screen: screen, tree: Folder);
                 await loop.Run(stopping);
                 return;
             }

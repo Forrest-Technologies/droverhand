@@ -5,7 +5,9 @@ namespace Drover.Connector;
 /// most <see cref="MaxJobs"/> at once. It holds no process-wide state, so a host may run one loop per space. It refuses,
 /// on this computer, a routine's job or a shared conversation's job unless the person allowed that here. When it stops,
 /// every agent program it started stops with it. It reports a screen and does screen jobs only when its host hands it
-/// the computer's <see cref="ScreenJobs"/>; without one it reports none and refuses each in words.
+/// the computer's <see cref="ScreenJobs"/>; without one it reports none and refuses each in words. A phone hands it
+/// the one folder its person offered as <see cref="IFolderTree"/>, which is reported beside the guard's folders and
+/// takes the file jobs.
 /// </summary>
 public sealed class ConnectorLoop(
     ConnectorApi api,
@@ -15,7 +17,8 @@ public sealed class ConnectorLoop(
     ILogger logger,
     TimeProvider? clock = null,
     Func<AgentCommand, string, AgentChannel>? startAgent = null,
-    ScreenJobs? screen = null) : IDisposable
+    ScreenJobs? screen = null,
+    IFolderTree? tree = null) : IDisposable
 {
     #region Private Fields
 
@@ -104,18 +107,30 @@ public sealed class ConnectorLoop(
     {
         if (screen is null)
         {
-            return new(guard.Folders, agents.Names, settings.Version, settings.AllowRoutines, settings.AllowShared);
+            return new(OfferedFolders(), agents.Names, settings.Version, settings.AllowRoutines, settings.AllowShared);
         }
 
         var credential = await store.Load(cancellationToken) ?? throw new ConnectorRemovedException();
         caller = new ScreenCaller(credential.ConnectorId, credential.ConnectorName, credential.AccountName);
         return new(
-            guard.Folders,
+            OfferedFolders(),
             agents.Names,
             settings.Version,
             settings.AllowRoutines,
             settings.AllowShared,
             await screen.Offered(cancellationToken));
+    }
+
+    private List<ConnectorFolderItem> OfferedFolders()
+    {
+        List<ConnectorFolderItem> folders = [.. guard.Folders];
+
+        if (tree?.Offered is { } folder)
+        {
+            folders.Add(folder);
+        }
+
+        return folders;
     }
 
     /// <summary>
@@ -161,7 +176,7 @@ public sealed class ConnectorLoop(
             }
 
             var beating = Beat(job, cancel);
-            var outcome = await new LocalJobs(guard, agents, screen, caller).Do(
+            var outcome = await new LocalJobs(guard, agents, screen, caller, tree).Do(
                 job.Kind,
                 job.Request,
                 async (stream, text) =>

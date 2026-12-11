@@ -260,10 +260,13 @@ public sealed class ToolCardTests
     [InlineData("local_type", """{"computer":"Sample laptop","window":"w1","text":"milk"}""")]
     [InlineData("local_key", """{"computer":"Sample laptop","window":"w1","keys":["enter"]}""")]
     [InlineData("local_scroll", """{"computer":"Sample laptop","window":"w1","direction":"down"}""")]
+    [InlineData("local_clipboard_read", """{"computer":"Sample laptop"}""")]
+    [InlineData("local.clipboard_write", """{"computer":"Sample laptop","text":"milk"}""")]
+    [InlineData("local_notifications", """{"computer":"Sample laptop"}""")]
     public async Task A_bot_asking_to_use_a_persons_screen_says_what_approving_allows_on_which_computer(string tool, string arguments)
     {
         const string Consent =
-            "Sample bot and the bots it hands work to want to use the screen of Sample laptop for this conversation. They can see the apps on it and use them. The computer asks you before a bot first acts there.";
+            "Sample bot and the bots it hands work to want to use the screen of Sample laptop for this conversation. They can see the apps on it, use them, and read and write its clipboard. The computer asks you before a bot first acts there.";
         const string Shared = "Everyone in this conversation sees what it does and what it tells them about your screen.";
         List<(Guid, bool)> answers = [];
         var call = Call(tool, arguments, "awaiting_approval") with

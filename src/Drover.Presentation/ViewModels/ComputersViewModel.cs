@@ -2,7 +2,7 @@ namespace Drover.Presentation.ViewModels;
 
 /// <summary>
 /// One paired computer as the Computers screen shows it: its name, whether it is connected or when it was last seen,
-/// its offered folders in full (a phone offers none, so it says nothing about folders), any per-computer allowances
+/// its offered folders in full (a phone offers at most one, and with none it says nothing about folders), any per-computer allowances
 /// reported by the connector, whether it offers its screen to bots, which bots may use it, and the accessible names of
 /// its actions.
 /// </summary>

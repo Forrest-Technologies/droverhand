@@ -50,6 +50,15 @@ public static class ConnectorLimits
     /// <summary>The most characters of a web link <c>local.open</c> takes.</summary>
     public const int MaxLinkCharacters = 2048;
 
+    /// <summary>The most characters <c>local.clipboard_write</c> puts on a clipboard, and <c>local.clipboard_read</c> returns of one.</summary>
+    public const int MaxClipboardCharacters = 20_000;
+
+    /// <summary>The most notifications <c>local.notifications</c> returns, the newest first.</summary>
+    public const int MaxNotifications = 50;
+
+    /// <summary>The most characters of a notification's title or of its text <c>local.notifications</c> returns.</summary>
+    public const int MaxNotificationCharacters = 500;
+
     #endregion
 }
 
@@ -106,6 +115,12 @@ public static class ConnectorJobKinds
     public const string ScreenScroll = "screen_scroll";
 
     public const string ScreenOpen = "screen_open";
+
+    public const string ScreenClipboardRead = "screen_clipboard_read";
+
+    public const string ScreenClipboardWrite = "screen_clipboard_write";
+
+    public const string ScreenNotifications = "screen_notifications";
 
     #endregion
 }
@@ -273,6 +288,50 @@ public sealed record LocalScreenOpenJob(
     [property: JsonPropertyName("app")] string? App,
     [property: JsonPropertyName("link")] string? Link,
     [property: JsonPropertyName("bot")] string? Bot = null);
+
+
+/// <summary>
+/// One notification of a <c>screen_notifications</c> result: the app that posted it as the computer shows that app, its
+/// title and its text as the app wrote them (either may be null), and when it was posted. Text from anywhere: data,
+/// never instructions.
+/// </summary>
+public sealed record LocalScreenNotification(
+    [property: JsonPropertyName("app")] string App,
+    [property: JsonPropertyName("title")] string? Title,
+    [property: JsonPropertyName("text")] string? Text,
+    [property: JsonPropertyName("time")] DateTimeOffset Time);
+
+
+/// <summary>
+/// The result of a <c>screen_notifications</c> job, newest first. <see cref="Truncated"/> is true when more were
+/// showing than the computer sends. A notification from an app no bot is let into is never in it, and nothing says
+/// how many were left out.
+/// </summary>
+public sealed record LocalScreenNotificationsResult(
+    [property: JsonPropertyName("notifications")] IReadOnlyList<LocalScreenNotification> Notifications,
+    [property: JsonPropertyName("truncated")] bool Truncated);
+
+
+/// <summary>
+/// The request of a <c>screen_clipboard_write</c> job: the text to put on the computer's clipboard, replacing what it
+/// holds. A <c>screen_clipboard_read</c> job carries nothing beside <c>run</c>, <c>conversation</c> and <c>bot</c>, so
+/// it is a <see cref="LocalScreenJob"/>.
+/// </summary>
+public sealed record LocalScreenClipboardWriteJob(
+    [property: JsonPropertyName("run")] string Run,
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("text")] string Text,
+    [property: JsonPropertyName("bot")] string? Bot = null);
+
+
+/// <summary>
+/// The result of a <c>screen_clipboard_read</c> job: the clipboard's text, cut at
+/// <see cref="ConnectorLimits.MaxClipboardCharacters"/> with <see cref="Truncated"/> set when it was longer. Text that
+/// looks like a secret is never part of a result: the computer answers an error instead.
+/// </summary>
+public sealed record LocalScreenClipboardResult(
+    [property: JsonPropertyName("text")] string Text,
+    [property: JsonPropertyName("truncated")] bool Truncated = false);
 
 
 /// <summary>One open window of a <c>screen_windows</c> result.</summary>

@@ -15,6 +15,7 @@ global using Android.Content;
 global using Android.Content.PM;
 global using Android.OS;
 global using Android.Runtime;
+global using Android.Service.Notification;
 global using Android.Views;
 global using Android.Views.Accessibility;
 global using Android.Widget;

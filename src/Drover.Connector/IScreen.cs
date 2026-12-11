@@ -9,6 +9,9 @@ namespace Drover.Connector;
 /// </summary>
 public interface IScreen
 {
+    /// <summary>What a screen with no clipboard says.</summary>
+    const string NoClipboardSentence = "This computer's screen has no clipboard a bot may use.";
+
     /// <summary>The primary display in pixels.</summary>
     Task<ScreenSize> Size(CancellationToken cancellationToken);
 
@@ -67,6 +70,32 @@ public interface IScreen
     /// </summary>
     Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The text on the computer's clipboard, or null or empty when it holds none. <see cref="ScreenJobs"/> never calls
+    /// it for a phone, whose system lets only the app in front read the clipboard, and drops what it returns when it
+    /// looks like a secret. Throws <see cref="ConnectorRefusedException"/> with a sentence when this screen has no
+    /// clipboard a bot may read, which is what an implementation that does not override it does.
+    /// </summary>
+    Task<string?> ReadClipboard(CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException(NoClipboardSentence);
+
+    /// <summary>
+    /// Replaces the clipboard's text with <paramref name="text"/>, which <see cref="ScreenJobs"/> has checked: within
+    /// the limit and not a secret. Throws <see cref="ConnectorRefusedException"/> with a sentence when this screen has
+    /// no clipboard a bot may write, which is what an implementation that does not override it does.
+    /// </summary>
+    Task WriteClipboard(string text, CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException(NoClipboardSentence);
+
+    /// <summary>
+    /// The notifications showing now, as the system lists them, for every app including those no bot is let into:
+    /// <see cref="ScreenJobs"/> keeps those out of what it sends. Throws <see cref="ConnectorRefusedException"/> with
+    /// a sentence when this computer cannot list them, or its person has not allowed it to. Only an Android phone or
+    /// tablet can; every other computer says so in words.
+    /// </summary>
+    Task<IReadOnlyList<ScreenNotification>> Notifications(CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException(ScreenNotifications.NotOnThisComputerSentence);
+
     /// <summary>Lets go of every modifier key and mouse button an action may still hold.</summary>
     Task Release(CancellationToken cancellationToken);
 }
@@ -119,6 +148,17 @@ public enum ScreenButton
 /// Linux. <see cref="ScreenLimits"/> and the person's yes go by it, never by <see cref="Title"/>, which the app writes.
 /// </summary>
 public sealed record ScreenWindow(string Id, string App, string? Title, string? AppId);
+
+
+/// <summary>
+/// One notification showing: the app that posted it as the system names it, what the system calls that app
+/// (<see cref="ScreenWindow.AppId"/>, which <see cref="ScreenLimits"/> goes by), its title and its text as the app
+/// wrote them, and when it was posted. Prints nothing of what it says, so no notification reaches a log.
+/// </summary>
+public sealed record ScreenNotification(string App, string? AppId, string? Title, string? Text, DateTimeOffset Time)
+{
+    public override string ToString() => nameof(ScreenNotification);
+}
 
 
 /// <summary>A size in pixels.</summary>
