@@ -3,7 +3,8 @@ namespace Drover.Companion;
 /// <summary>
 /// The companion's one screen. Its job: turn this phone's screen on for the bots its person allows, see when one is
 /// using it, and stop it. It lists the steps that are left, each with one button; then what the screen is doing with
-/// Pause or Resume, the person's three switches, and the apps they always allow. It decides nothing: it shows what
+/// Pause or Resume, the one folder bots may use for files, the person's three switches, and the apps they always
+/// allow. It decides nothing: it shows what
 /// <see cref="Companion"/> holds and hands the person's choices to it.
 /// </summary>
 [Activity(
@@ -33,11 +34,15 @@ public sealed class MainActivity : Activity
 
     private bool busy;
 
+    private string? folderProblem;
+
     #endregion
 
     #region Constants
 
     private const int NotificationsRequest = 1;
+
+    private const int FolderRequest = 2;
 
     private const string NotPairedWords = "This phone's screen is not offered to any bot.";
 
@@ -85,6 +90,16 @@ public sealed class MainActivity : Activity
         }
     }
 
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == FolderRequest && resultCode == Result.Ok && data?.Data is { } tree)
+        {
+            _ = Busy(async () => folderProblem = await companion.OfferFolder(tree) ? null : PhoneGuide.FolderUnavailableSentence);
+        }
+    }
+
     #endregion
 
     #region Drawing
@@ -125,6 +140,7 @@ public sealed class MainActivity : Activity
         }
 
         DrawSteps(phone);
+        DrawFolder();
         DrawSwitches();
         DrawAllowedApps();
 
@@ -232,6 +248,35 @@ public sealed class MainActivity : Activity
         }));
     }
 
+    /// <summary>
+    /// The one folder bots may use for files. The person picks it in the system's own picker, which is the only way
+    /// the companion is given a folder, and which Android will not let name the Downloads folder itself.
+    /// </summary>
+    private void DrawFolder()
+    {
+        Heading(PhoneGuide.FolderHeading, 17);
+        var folder = companion.Folder.Chosen;
+        Words(folder is null ? PhoneGuide.NoFolderWords : PhoneGuide.FolderWords(folder.Name), Resource.Color.dv_text);
+
+        if (folderProblem is not null)
+        {
+            Words(folderProblem, Resource.Color.dv_danger);
+        }
+
+        if (!companion.Offered)
+        {
+            Words(PhoneGuide.FolderOnlyOnceOnWords, Resource.Color.dv_text_2);
+        }
+
+        Words(PhoneGuide.DownloadsSentence, Resource.Color.dv_text_2);
+        Press(folder is null ? PhoneGuide.ChooseFolderWords : PhoneGuide.ChooseAnotherFolderWords, ChooseFolder);
+
+        if (folder is not null)
+        {
+            Press(PhoneGuide.StopFolderWords, () => _ = Busy(companion.StopOfferingFolder), danger: true);
+        }
+    }
+
     private void DrawSwitches()
     {
         var switches = companion.Switches;
@@ -291,6 +336,15 @@ public sealed class MainActivity : Activity
             default:
                 break;
         }
+    }
+
+    /// <summary>Opens the system's folder picker, at Downloads, where Android lets a folder be made or chosen.</summary>
+    private void ChooseFolder()
+    {
+        var picker = new Intent(Intent.ActionOpenDocumentTree);
+        picker.PutExtra(Android.Provider.DocumentsContract.ExtraInitialUri, Android.Provider.DocumentsContract.BuildDocumentUri("com.android.externalstorage.documents", "primary:Download"));
+        picker.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantPersistableUriPermission | ActivityFlags.GrantPrefixUriPermission);
+        StartActivityForResult(picker, FolderRequest);
     }
 
     private async Task Pair()

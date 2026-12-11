@@ -282,7 +282,7 @@ Built: `ScreenChoices` in `ScreenLimits.cs` (four flags, all true in `ScreenChoi
 | Linux, X11 | Through the driver | AT-SPI not running |
 | Linux, Wayland | Where the driver supports the desktop (it reports this); a one-time helper or portal dialog is explained first, and a portal restore token is kept so the dialog does not return | "Your desktop does not let apps control other windows yet." where it does not |
 
-**Desktop only, for now.** The screen layer compiles only into the `net11.0-desktop` target. The browser build never includes it. Android gets a separate companion app installed from GitHub, with its own design ([24-android-companion.md](24-android-companion.md), [ADR 0044](../adr/0044-an-android-companion-offers-the-phones-screen.md)); iOS has no way for one app to control others, so it gets Shortcuts and App Intents only.
+**Desktop only, for now.** The screen layer compiles only into the `net11.0-desktop` target. The browser build never includes it. Android gets a separate companion app installed from GitHub, with its own design ([24-android-companion.md](24-android-companion.md), [ADR 0044](../adr/0044-an-android-companion-offers-the-phones-screen.md)). The same companion offers one folder, chosen in Android's own picker, to the three file tools, and no shell ([ADR 0047](../adr/0047-a-phone-offers-one-folder-chosen-in-the-system-picker.md)); iOS has no way for one app to control others, so it gets Shortcuts and App Intents only.
 
 ## The person always wins
 

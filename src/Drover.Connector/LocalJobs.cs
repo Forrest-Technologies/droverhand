@@ -9,12 +9,26 @@ public sealed record LocalJobOutcome(JsonElement Result, bool IsError, byte[]? P
 /// <summary>
 /// Does one job on the person's own computer: runs a command, reads, writes or lists a file, always through
 /// <see cref="FolderGuard"/> for paths, hands a prompt to an agent program through <see cref="AcpAgents"/>, or hands
-/// a screen job to <see cref="ScreenJobs"/> when this computer offers its screen. An unknown kind gets an error
-/// result, never silence.
+/// a screen job to <see cref="ScreenJobs"/> when this computer offers its screen. A phone hands <paramref name="tree"/>
+/// in place of paths: its file jobs reach only the one folder its person offered, through
+/// <see cref="FolderTreeJobs"/>, and it has no shell. An unknown kind gets an error result, never silence.
 /// </summary>
-public sealed class LocalJobs(FolderGuard guard, AcpAgents? agents = null, ScreenJobs? screen = null, ScreenCaller? caller = null)
+public sealed class LocalJobs(
+    FolderGuard guard,
+    AcpAgents? agents = null,
+    ScreenJobs? screen = null,
+    ScreenCaller? caller = null,
+    IFolderTree? tree = null)
 {
+    #region Private Fields
+
+    private readonly FolderTreeJobs? trees = tree is null ? null : new FolderTreeJobs(tree);
+
+    #endregion
+
     #region Constants
+
+    public const string NoShellSentence = "A shell is not offered on an Android phone.";
 
     public const string TooLargeSentence = "That file is larger than one mebibyte, so it cannot be read or written this way.";
 
@@ -36,6 +50,11 @@ public sealed class LocalJobs(FolderGuard guard, AcpAgents? agents = null, Scree
         {
             return kind switch
             {
+                ConnectorJobKinds.Run when trees is not null => Error(NoShellSentence),
+                ConnectorJobKinds.Agent when trees is not null => Error(AcpAgents.NoAgentSentence),
+                ConnectorJobKinds.ReadFile when trees is not null => await trees.ReadFile(Read<LocalPathJob>(request), cancellationToken),
+                ConnectorJobKinds.WriteFile when trees is not null => await trees.WriteFile(Read<LocalWriteFileJob>(request), cancellationToken),
+                ConnectorJobKinds.ListFiles when trees is not null => await trees.ListFiles(Read<LocalPathJob>(request), cancellationToken),
                 ConnectorJobKinds.Run => await RunCommand(Read<LocalRunJob>(request), output, cancellationToken),
                 ConnectorJobKinds.ReadFile => await ReadFile(Read<LocalPathJob>(request), cancellationToken),
                 ConnectorJobKinds.WriteFile => await WriteFile(Read<LocalWriteFileJob>(request), cancellationToken),
@@ -159,12 +178,12 @@ public sealed class LocalJobs(FolderGuard guard, AcpAgents? agents = null, Scree
         : new LocalFileEntry(info.Name, "folder", null);
 
     /// <summary>The bytes as text, or null when they are not UTF-8 text.</summary>
-    private static string? TextOf(byte[] bytes) =>
+    internal static string? TextOf(byte[] bytes) =>
         Array.IndexOf(bytes, (byte)0) < 0 && Utf8.IsValid(bytes) ? Encoding.UTF8.GetString(bytes) : null;
 
-    private static LocalJobOutcome Ok<T>(T result) => new(JsonSerializer.SerializeToElement(result), false);
+    internal static LocalJobOutcome Ok<T>(T result) => new(JsonSerializer.SerializeToElement(result), false);
 
-    private static LocalJobOutcome Error(string sentence) => new(JsonSerializer.SerializeToElement(new LocalJobError(sentence)), true);
+    internal static LocalJobOutcome Error(string sentence) => new(JsonSerializer.SerializeToElement(new LocalJobError(sentence)), true);
 
     #endregion
 }

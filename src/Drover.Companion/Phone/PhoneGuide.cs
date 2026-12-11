@@ -55,6 +55,26 @@ public static class PhoneGuide
 
     public const string TakeOverQuestionWords = "Allow lasts for this conversation. Don't allow stops it.";
 
+    public const string FolderHeading = "A folder bots may use";
+
+    /// <summary>The button's words. <c>FolderTreeJobs.NoFolderSentence</c> names it, and a test holds the two together.</summary>
+    public const string ChooseFolderWords = "Choose folder";
+
+    public const string ChooseAnotherFolderWords = "Choose a different folder";
+
+    public const string StopFolderWords = "Stop offering this folder";
+
+    public const string NoFolderWords =
+        "No folder is offered. Bots can list, read and write files in one folder you choose, and nowhere else on this phone. They cannot run commands here.";
+
+    /// <summary>Android 11 and later does not let an app be given the Downloads folder itself.</summary>
+    public const string DownloadsSentence =
+        "Android does not let an app take the Downloads folder itself. Choose a folder inside it, or any other folder.";
+
+    public const string FolderUnavailableSentence = "Android would not let the companion use that folder. Choose it again on the phone.";
+
+    public const string FolderOnlyOnceOnWords = "Bots reach it once this phone is paired and the steps above are done.";
+
     public const string TouchSentence = "Stop in the notification always pauses, whatever this is set to.";
 
     #endregion
@@ -114,6 +134,10 @@ public static class PhoneGuide
             { Active: true } => $"{(string.IsNullOrWhiteSpace(status.Bot) ? ScreenJobs.UnnamedBot : status.Bot)} is using {(string.IsNullOrWhiteSpace(status.App) ? "this screen" : status.App)}.",
             _ => OfferedWords,
         };
+
+    /// <summary>What the companion says of the folder it offers: its name, and that a bot reaches nothing outside it.</summary>
+    public static string FolderWords(string name) =>
+        $"Bots can list, read and write files in {FolderTreePath.RootName(name)}, and nowhere else on this phone. They cannot run commands here.";
 
     /// <summary>The question shown before anything runs, from what the server answered at pairing.</summary>
     public static string PairQuestion(ConnectorCredential paired) =>
