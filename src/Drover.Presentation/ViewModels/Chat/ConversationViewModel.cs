@@ -205,6 +205,13 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         List.OnDelete = messageId => Rendered(Delete(messageId));
         List.OnChangeText = (messageId, text) => Rendered(ChangeText(messageId, text));
         List.OnReact = (messageId, key) => Rendered(React(messageId, key));
+        List.ComposerFocusRequested += () =>
+        {
+            if (!ReadOnly)
+            {
+                Composer.Focus();
+            }
+        };
         List.Decide = Decide;
         List.SendCard = SendCard;
         List.Reply = Reply;

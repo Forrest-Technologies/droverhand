@@ -87,6 +87,112 @@ public sealed class ChatViewModelTests : IDisposable
     }
 
     [Fact]
+    public void At_the_foot_no_jump_is_offered()
+    {
+        var list = new MessageListViewModel
+        {
+            BotName = "Sample bot",
+            Messages = [new("1", false, "Sample reply")],
+        };
+
+        list.Update();
+
+        list.AwayFromFoot.Should().BeFalse();
+        list.OffersJump.Should().BeFalse();
+        list.JumpName.Should().Be(MessageListViewModel.JumpLabel);
+    }
+
+    [Fact]
+    public void Scrolled_up_while_the_bot_writes_the_jump_says_it_is_writing_below()
+    {
+        var list = new MessageListViewModel
+        {
+            BotName = "Sample bot",
+            Messages = [new("1", false, "Sample reply", Streaming: true)],
+        };
+        list.Update();
+
+        list.SetAwayFromFoot(true);
+
+        list.OffersJump.Should().BeTrue();
+        list.WritingBelow.Should().BeTrue();
+        list.JumpName.Should().Be("Jump to latest. Sample bot is writing below.");
+    }
+
+    [Fact]
+    public void Scrolled_up_when_a_reply_finished_the_jump_says_there_is_more_below()
+    {
+        var list = new MessageListViewModel
+        {
+            BotName = "Sample bot",
+            Messages = [new("1", false, "Sample reply", Streaming: true)],
+        };
+        list.Update();
+        list.SetAwayFromFoot(true);
+
+        list.Messages = [new("1", false, "Sample reply")];
+        list.Update();
+
+        list.NewBelow.Should().BeTrue();
+        list.WritingBelow.Should().BeFalse();
+        list.JumpName.Should().Be("Jump to latest. There is more below.");
+
+        list.SetAwayFromFoot(false);
+
+        list.NewBelow.Should().BeFalse("returning to the foot acknowledges what arrived below");
+    }
+
+    [Fact]
+    public void Jumping_asks_for_the_newest_message_and_the_message_field()
+    {
+        var list = new MessageListViewModel
+        {
+            BotName = "Sample bot",
+            Messages = [new("1", false, "Sample reply")],
+        };
+        var newest = 0;
+        var focused = 0;
+        list.NewestRequested += () => newest++;
+        list.ComposerFocusRequested += () => focused++;
+        list.Update();
+        list.SetAwayFromFoot(true);
+
+        list.Jump();
+
+        newest.Should().Be(1);
+        focused.Should().Be(1);
+        list.AwayFromFoot.Should().BeFalse();
+        list.OffersJump.Should().BeFalse();
+    }
+
+    [Fact]
+    public void An_empty_or_loading_conversation_offers_no_jump()
+    {
+        var list = new MessageListViewModel { BotName = "Sample bot" };
+        list.SetAwayFromFoot(true);
+        list.OffersJump.Should().BeFalse("an empty conversation has nowhere to jump");
+
+        list.Messages = [new("1", false, "Sample reply")];
+        list.Loading = true;
+        list.Update();
+
+        list.OffersJump.Should().BeFalse("the first read has not established the newest message yet");
+    }
+
+    [Fact]
+    public void Moving_away_from_the_foot_raises_one_named_viewport_change()
+    {
+        var list = new MessageListViewModel();
+        List<string?> changes = [];
+        list.PropertyChanged += (_, change) => changes.Add(change.PropertyName);
+
+        list.SetAwayFromFoot(true);
+        list.SetAwayFromFoot(true);
+
+        changes.Should().Equal(nameof(MessageListViewModel.AwayFromFoot));
+    }
+
+    [Fact]
     public void A_streaming_reply_is_read_out_one_finished_sentence_at_a_time()
     {
         var list = new MessageListViewModel { BotName = "Sample bot", Messages = [new("2", false, "The build", Streaming: true)] };

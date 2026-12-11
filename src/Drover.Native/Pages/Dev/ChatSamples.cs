@@ -72,6 +72,10 @@ internal static class ChatSamples
         [
             Tall(new MessageList { Model = Conversation(writing: false, exchanges: 60) }),
         ]),
+        new("Jump to latest", "Scroll up in the sample conversation, then start and finish a reply below.", () =>
+        [
+            JumpSample(),
+        ]),
         new("Older replies and the newest", "The newest reply keeps its actions in view. An older reply shows its own after a press on its words or its name, or while the keyboard's focus is in it.", () =>
         [
             Tall(new MessageList { Model = Finished() }),
@@ -293,6 +297,25 @@ internal static class ChatSamples
     }
 
     // A sample conversation with the sample bot, the sample model and sample figures: the gallery reads no usage.
+    private static StackPanel JumpSample()
+    {
+        var model = Conversation(writing: false, exchanges: 12);
+        var sample = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+        sample.Children.Add(Tall(new MessageList { Model = model }));
+        var action = new Button { Content = "Start sample reply" };
+        action.Click += (_, _) =>
+        {
+            var last = model.Messages[^1];
+            var writing = !last.Streaming;
+            var text = writing ? "Sample reply in progress." : Answer;
+            model.Messages = [.. model.Messages.SkipLast(1), last with { Text = text, Streaming = writing }];
+            model.Update();
+            action.Content = writing ? "Finish sample reply" : "Start sample reply";
+        };
+        sample.Children.Add(action);
+        return sample;
+    }
+
     private static MessageListViewModel Sample(IReadOnlyList<ChatMessage> messages, bool thinking = false)
     {
         var list = new MessageListViewModel

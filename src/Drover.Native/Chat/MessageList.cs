@@ -13,7 +13,7 @@ public sealed class MessageList : Grid
 
     private const int EntriesStart = 2;
 
-    private const int EntriesTail = 5;
+    private const int EntriesTail = 4;
 
     private readonly ScrollViewer scroller = new()
     {
@@ -37,7 +37,7 @@ public sealed class MessageList : Grid
     // these are the same steps for a keyboard and a screen reader.
     private readonly Button earlier = new() { Content = MessageListViewModel.EarlierLabel, HorizontalAlignment = HorizontalAlignment.Center };
 
-    private readonly Button newest = new() { Content = MessageListViewModel.NewestLabel, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly JumpButton newest = new();
 
     private readonly Grid thinking = new() { ColumnSpacing = Tokens.Number("DvSpace3") };
 
@@ -113,7 +113,7 @@ public sealed class MessageList : Grid
 
     private string? shownName;
 
-    private string? shownDay;
+    private (DateTime Date, int Year, string Culture)? shownDay;
 
     private ImmutableHashSet<Guid> forgotten = [];
 
@@ -166,7 +166,7 @@ public sealed class MessageList : Grid
         newest.Click += (_, _) => ShowNewestFromAction();
         column.Children.Add(start);
         column.Children.Add(earlier);
-        column.Children.Add(newest);
+        PreviewKeyDown += JumpKey;
         column.Children.Add(thinking);
         column.Children.Add(failure);
         column.Children.Add(problem);
@@ -194,12 +194,14 @@ public sealed class MessageList : Grid
                 replyKey = null;
             }
 
+            TrackPosition();
             ShowDay();
             Extend();
         };
         column.SizeChanged += (_, _) =>
         {
             KeepFoot();
+            TrackPosition();
             ShowDay();
         };
 
@@ -216,6 +218,8 @@ public sealed class MessageList : Grid
         SetRow(scroller, 1);
         SetRow(liveEdge, 2);
         Children.Add(scroller);
+        SetRow(newest, 1);
+        Children.Add(newest);
         Children.Add(liveEdge);
         dayPill.Child = day;
         dayPill.Padding = Tokens.Space("DvSpace3", "DvSpace1");
@@ -274,6 +278,7 @@ public sealed class MessageList : Grid
             }
 
             model = value;
+            newest.Show(model);
 
             if (model is not null)
             {
@@ -299,6 +304,7 @@ public sealed class MessageList : Grid
     public void ShowNewest()
     {
         atFoot = true;
+        model?.SetAwayFromFoot(false);
         replyKey = null;
         QueueDraw();
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ToFoot);
@@ -413,7 +419,16 @@ public sealed class MessageList : Grid
 
     #region Drawing
 
-    private void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs change) => QueueDraw();
+    private void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
+    {
+        if (change.PropertyName == nameof(MessageListViewModel.AwayFromFoot))
+        {
+            newest.Show(model);
+            return;
+        }
+
+        QueueDraw();
+    }
 
     // A reply can arrive many words a second, and a reply picked up again arrives all at once. The list is drawn
     // once for all that arrived since it was last drawn, after what the person is doing, and never so soon after
@@ -492,7 +507,7 @@ public sealed class MessageList : Grid
             tail: EntriesTail);
 
         earlier.Visibility = Shown(list.HasEarlier);
-        newest.Visibility = Shown(list.Later > 0);
+        newest.Show(list);
 
         var styleChanged = LayThinking();
         thinking.Visibility = Shown(list.ShowsThinking);
@@ -514,6 +529,7 @@ public sealed class MessageList : Grid
         }
 
         held?.Invoke();
+        TrackPosition();
         ShowDay();
         if (answering is { } callId)
         {
@@ -709,7 +725,7 @@ public sealed class MessageList : Grid
         }
     }
 
-    private static bool HasFocus(Button action) => action.FocusState is not FocusState.Unfocused;
+    private static bool HasFocus(Pressable action) => action.FocusState is not FocusState.Unfocused;
 
     // After a draw is laid out, the page may still end too near the reader: one step did not fill a view.
     private void QueueExtend()
@@ -738,15 +754,58 @@ public sealed class MessageList : Grid
         }
     }
 
+    private void TrackPosition()
+    {
+        if (model is not { } list)
+        {
+            return;
+        }
+
+        var away = list.Later > 0 || (!atFoot &&
+            scroller.ScrollableHeight - scroller.VerticalOffset > Tokens.Number("DvTargetTouch"));
+        if (away != list.AwayFromFoot)
+        {
+            list.SetAwayFromFoot(away);
+        }
+    }
+
+    private void JumpKey(object sender, KeyRoutedEventArgs key)
+    {
+        if (key.Handled || model is not { OffersJump: true } || key.Key is not (VirtualKey.End or VirtualKey.Down))
+        {
+            return;
+        }
+
+        if (Down(VirtualKey.Shift) || Down(VirtualKey.Menu)
+            || (key.Key == VirtualKey.Down && !Down(VirtualKey.LeftWindows) && !Down(VirtualKey.RightWindows)))
+        {
+            return;
+        }
+
+        // Editors and nested keyboard controls own their own End key.
+        var current = key.OriginalSource as DependencyObject;
+        while (current is not null && current != scroller && current != this)
+        {
+            if (current is TextBox or PasswordBox or RichEditBox or Slider or ComboBox or ArrowKeyZone or ChoiceList)
+            {
+                return;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        key.Handled = true;
+        ShowNewestFromAction();
+    }
+
+    private static bool Down(VirtualKey key) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
     private void ShowNewestFromAction()
     {
-        var focused = HasFocus(newest);
-        model?.ShowNewest();
-
-        if (focused)
-        {
-            scroller.Focus(FocusState.Programmatic);
-        }
+        scroller.Focus(FocusState.Programmatic);
+        model?.Jump();
     }
 
     private async Task<string?> Decide(Guid callId, bool approved)
@@ -809,11 +868,10 @@ public sealed class MessageList : Grid
             return null;
         }
 
-        HashSet<string> stays = [.. shown.Select(message => message.Key)];
         var view = scroller.VerticalOffset;
         FrameworkElement? reading = HasFocus(earlier)
             ? earlier
-            : FirstVisibleStayingEntry(stays, view);
+            : FirstVisibleStayingEntry(shown, view);
 
         if (reading is null)
         {
@@ -844,36 +902,46 @@ public sealed class MessageList : Grid
         if (first?.Timestamp is { } at)
         {
             var local = at.ToLocalTime();
-            var label = local.ToString(
-                local.Year == DateTime.Now.Year ? "ddd, MMM d" : "MMM d, yyyy",
-                System.Globalization.CultureInfo.CurrentCulture);
-            if (label != shownDay)
+            var culture = System.Globalization.CultureInfo.CurrentCulture;
+            var year = DateTime.Now.Year;
+            var stamp = (local.Date, year, culture.Name);
+            if (stamp != shownDay)
             {
-                shownDay = label;
-                day.Text = label;
+                shownDay = stamp;
+                day.Text = local.ToString(local.Year == year ? "ddd, MMM d" : "MMM d, yyyy", culture);
+                dayPill.Visibility = Visibility.Visible;
             }
-
-            dayPill.Visibility = Visibility.Visible;
         }
-        else
+        else if (shownDay is not null)
         {
             shownDay = null;
             dayPill.Visibility = Visibility.Collapsed;
         }
     }
 
-    private ChatEntry? FirstVisibleStayingEntry(HashSet<string> stays, double view)
+    private ChatEntry? FirstVisibleStayingEntry(IReadOnlyList<ChatMessage> shown, double view)
     {
+        // A streaming reply usually leaves the reader's row in the same slot. Only index a shifted page.
+        HashSet<string>? stays = null;
         var end = column.Children.Count - EntriesTail;
         var start = FirstVisibleIndexAtOrAfter(view, end);
         for (var i = start; i < end; i++)
         {
             if (column.Children[i] is ChatEntry entry
                 && entry.Tag is string name
-                && stays.Contains(name)
                 && Top(entry) + entry.ActualHeight > view)
             {
-                return entry;
+                var slot = i - EntriesStart;
+                if (slot < shown.Count && shown[slot].Key == name)
+                {
+                    return entry;
+                }
+
+                stays ??= [.. shown.Select(message => message.Key)];
+                if (stays.Contains(name))
+                {
+                    return entry;
+                }
             }
         }
 

@@ -8,7 +8,7 @@ public sealed class SentenceAnnouncer
 {
     #region Private Fields
 
-    private static readonly char[] sentenceEnds = ['.', '?', '!', '\n'];
+    private static readonly SearchValues<char> sentenceEnds = SearchValues.Create(".?!\n");
 
     private string? messageKey;
 
@@ -49,17 +49,21 @@ public sealed class SentenceAnnouncer
     // the middle of "3.14" or of an ellipsis, so it waits for the next fragment.
     private int LastSentenceEnd(string text)
     {
-        for (var index = text.Length - 2; index >= announced; index--)
+        if (text.Length <= announced + 1)
         {
-            if (sentenceEnds.Contains(text[index]) && char.IsWhiteSpace(text[index + 1]))
+            return announced;
+        }
+
+        var pending = text.AsSpan(announced, text.Length - announced - 1);
+        while (pending.LastIndexOfAny(sentenceEnds) is >= 0 and var index)
+        {
+            var end = announced + index + 1;
+            if (pending[index] is '\n' || char.IsWhiteSpace(text[end]))
             {
-                return index + 1;
+                return end;
             }
 
-            if (text[index] is '\n')
-            {
-                return index + 1;
-            }
+            pending = pending[..index];
         }
 
         return announced;
