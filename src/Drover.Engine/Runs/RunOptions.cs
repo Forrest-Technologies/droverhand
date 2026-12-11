@@ -22,6 +22,9 @@ public sealed class RunOptions
     /// <summary>The most characters of one tool result a model is given. A longer result is cut, and says so.</summary>
     public int MaxToolResultCharacters { get; set; } = 100_000;
 
+    /// <summary>Number of placed messages to search before returning a continuation cursor.</summary>
+    public int ConversationSearchWindow { get; set; } = 5_000;
+
     /// <summary>How long one call to a tool server may take.</summary>
     public TimeSpan ToolCallTimeout { get; set; } = TimeSpan.FromMinutes(2);
 

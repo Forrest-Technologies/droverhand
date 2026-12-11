@@ -31,6 +31,9 @@ public sealed record BuiltinToolCall(
     /// <summary>Whether the run's own model reads images, so a picture handed over with <see cref="Attach"/> is seen.</summary>
     public bool ModelSeesImages { get; init; }
 
+    /// <summary>The most characters this tool may return to the model.</summary>
+    public int ResultCharacterLimit { get; init; } = 100_000;
+
     /// <summary>
     /// Counts a model call the tool is about to make for its run against the run's limit on model calls, or refuses
     /// it in words. Outside a run there is no such limit to count against, so the call is refused.
