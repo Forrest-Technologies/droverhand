@@ -1,9 +1,10 @@
 namespace Drover.Engine.Connectors;
 
 /// <summary>
-/// The six tools a bot uses on the screen of its person's own computer, through the connector the desktop app runs
-/// there: list the open windows, read one window's tree and picture, and click, type, press keys and scroll in a
-/// window. Structured first: an element of the tree where one exists, a point in the picture as the fallback.
+/// The seven tools a bot uses on the screen of its person's own computer, through the connector the desktop app runs
+/// there: list the open windows, read one window's tree and picture, click, type, press keys and scroll in a
+/// window, and open an app or a link. Structured first: an element of the tree where one exists, a point in the
+/// picture as the fallback.
 /// Registered on every server and granted like any built-in tool, never to a new bot. They are offered to a run only
 /// when every rule of <see cref="LocalScreens"/> holds, and each call checks those rules again. The first call in a
 /// conversation waits for that person's approval of the screen, whatever the grant allows; after it the grant
@@ -25,6 +26,8 @@ public static class LocalScreenTools
     public const string KeyName = "local.key";
 
     public const string ScrollName = "local.scroll";
+
+    public const string OpenName = "local.open";
 
     public const string NeverAPassword =
         "Never type a password. Ask the person in the conversation to type it on their own screen, then continue.";
@@ -55,13 +58,13 @@ public static class LocalScreenTools
 
     #region Properties
 
-    public static IReadOnlyList<string> Names { get; } = [WindowsName, LookName, ClickName, TypeName, KeyName, ScrollName];
+    public static IReadOnlyList<string> Names { get; } = [WindowsName, LookName, ClickName, TypeName, KeyName, ScrollName, OpenName];
 
     #endregion
 
     #region Public Methods
 
-    /// <summary>Registers the six tools on every server: they need no sandbox provider, only a computer that offers its screen.</summary>
+    /// <summary>Registers the seven tools on every server: they need no sandbox provider, only a computer that offers its screen.</summary>
     public static IServiceCollection AddLocalScreenTools(this IServiceCollection services)
     {
         services.TryAddSingleton<ScreenDescriber>();
@@ -72,6 +75,7 @@ public static class LocalScreenTools
         services.AddSingleton(provider => Type(provider.GetRequiredService<LocalScreens>()));
         services.AddSingleton(provider => Key(provider.GetRequiredService<LocalScreens>()));
         services.AddSingleton(provider => Scroll(provider.GetRequiredService<LocalScreens>()));
+        services.AddSingleton(provider => Open(provider.GetRequiredService<LocalScreens>()));
         return services;
     }
 
@@ -175,10 +179,10 @@ public static class LocalScreenTools
             screens,
             ScrollName,
             "Scroll a window on my computer",
-            $"Scrolls one window on the person's own computer with the wheel: at an element from local_look, or at x and y in the pixels of the last picture of that window, or in the window itself when neither is given. {Background} {Untrusted}",
+            $"Scrolls one window on the person's own computer with the wheel: at an element from local_look, or at x and y in the pixels of the last picture of that window, or in the window itself when neither is given. Down shows what is below and right what is to the right; on a phone each is a swipe the other way, so left and right also turn a home screen's pages. {Background} {Untrusted}",
             $$"""
             {{WindowProperty.Trim()}},
-            "direction": { "type": "string", "enum": ["up", "down"] },
+            "direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
             "amount": { "type": "integer", "minimum": 1, "maximum": {{ConnectorLimits.MaxScrollClicks}}, "description": "Wheel clicks. 3 when left out." },
             "element": { "type": "string", "description": "The element to scroll, from the window's tree." },
             "x": { "type": "integer", "minimum": 0, "maximum": {{ConnectorLimits.MaxPictureSide - 1}} },
@@ -187,6 +191,20 @@ public static class LocalScreenTools
             ["window", "direction"],
             ToolSensitivity.Write,
             screens.Scroll);
+
+    public static BuiltinTool Open(LocalScreens screens) =>
+        Screen(
+            screens,
+            OpenName,
+            "Open an app or a link on my computer",
+            $"Opens an app on the person's own phone or tablet by the name it shows for it, such as \"Maps\", or a web link in the app that opens it there, without going through the home screen. Give app or link, not both. The app that would open is checked as any app a bot acts in is, and nothing opens when it is refused. List the windows afterwards to use it. Only an Android phone or tablet opens apps this way; another computer answers that it cannot. {Untrusted}",
+            $$"""
+            "app": { "type": "string", "maxLength": {{ConnectorLimits.MaxAppNameCharacters}}, "description": "The app's name as the phone shows it under its icon." },
+            "link": { "type": "string", "maxLength": {{ConnectorLimits.MaxLinkCharacters}}, "description": "A web link, starting with https:// or http://." }
+            """,
+            [],
+            ToolSensitivity.Write,
+            screens.Open);
 
     #endregion
 

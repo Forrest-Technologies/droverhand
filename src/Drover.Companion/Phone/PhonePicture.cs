@@ -56,6 +56,23 @@ public static class PhonePicture
     }
 
     /// <summary>
+    /// Where a point of the display lies in the picture of <paramref name="window"/>: the pixel that pictures it. Null
+    /// when the point is outside the window. The other way from <see cref="OnDisplay"/>, so a point a tree gives a bot
+    /// lands back where it was read.
+    /// </summary>
+    public static (int X, int Y)? InPicture(PhoneBounds window, ScreenSize picture, int x, int y)
+    {
+        if (window.IsEmpty || picture.Width < 1 || picture.Height < 1 || !window.Contains(x, y))
+        {
+            return null;
+        }
+
+        return (
+            (int)Math.Min(picture.Width - 1, (long)(x - window.Left) * picture.Width / window.Width),
+            (int)Math.Min(picture.Height - 1, (long)(y - window.Top) * picture.Height / window.Height));
+    }
+
+    /// <summary>
     /// Why a touch at a point of the display would not land in <paramref name="target"/>, or null when it would: the
     /// window is gone, the point is outside it, or a window above it is over the point. Read from the windows on the
     /// screen now, so the keyboard, a notification that dropped in, or a system question is never touched through the

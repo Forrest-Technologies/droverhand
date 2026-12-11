@@ -51,7 +51,21 @@ public interface IScreen
     Task<ScreenAct> Key(string window, IReadOnlyList<string> keys, bool foreground, CancellationToken cancellationToken);
 
     /// <summary>Scrolls by wheel clicks at the target, or where the window last scrolled when it has none.</summary>
-    Task<ScreenAct> Scroll(string window, ScreenTarget target, bool up, int clicks, bool foreground, CancellationToken cancellationToken);
+    Task<ScreenAct> Scroll(string window, ScreenTarget target, ScreenDirection direction, int clicks, bool foreground, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The app that opening would show, read from the system and before anything opens: the app whose name the
+    /// computer shows as <paramref name="app"/>, or the one that opens <paramref name="link"/>, an absolute web link.
+    /// Its <see cref="ScreenWindow.Id"/> means nothing. Throws <see cref="ConnectorRefusedException"/> with a sentence
+    /// when none would, or when this computer cannot open apps for a bot.
+    /// </summary>
+    Task<ScreenWindow> Opener(string? app, Uri? link, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Opens the app <see cref="Opener"/> found, and in it the link when there is one. <see cref="ScreenJobs"/> has
+    /// checked that app first.
+    /// </summary>
+    Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken);
 
     /// <summary>Lets go of every modifier key and mouse button an action may still hold.</summary>
     Task Release(CancellationToken cancellationToken);
@@ -78,6 +92,16 @@ public enum ScreenField
     Unknown,
     Open,
     Secure,
+}
+
+
+/// <summary>Which way a scroll moves what the window shows: down shows what is below, as a wheel turned toward the person.</summary>
+public enum ScreenDirection
+{
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 

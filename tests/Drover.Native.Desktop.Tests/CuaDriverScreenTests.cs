@@ -178,7 +178,7 @@ public sealed class CuaDriverScreenTests : IDisposable
             (await screen.Type(Window, "3", "Sample words", false, cancellation)).Should().Be(ScreenAct.Done);
             (await screen.Key(Window, ["ctrl", "page_down"], false, cancellation)).Should().Be(ScreenAct.Done);
             (await screen.Key(Window, ["ctrl", "shift"], true, cancellation)).Should().Be(ScreenAct.Done);
-            (await screen.Scroll(Window, new ScreenTarget(null, null, null), false, 3, false, cancellation)).Should().Be(ScreenAct.Done);
+            (await screen.Scroll(Window, new ScreenTarget(null, null, null), ScreenDirection.Down, 3, false, cancellation)).Should().Be(ScreenAct.Done);
             await screen.Release(cancellation);
         }
 
@@ -313,7 +313,7 @@ public sealed class CuaDriverScreenTests : IDisposable
         await using var screen = await fake.Start();
         var cancellation = TestContext.Current.CancellationToken;
 
-        var scroll = async () => await screen.Scroll(Window, new ScreenTarget(null, null, null), true, 1, false, cancellation);
+        var scroll = async () => await screen.Scroll(Window, new ScreenTarget(null, null, null), ScreenDirection.Up, 1, false, cancellation);
         await scroll.Should().ThrowAsync<DriverFailedException>();
 
         var size = async () => await screen.Size(cancellation);

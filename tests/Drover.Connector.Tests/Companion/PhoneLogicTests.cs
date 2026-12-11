@@ -156,3 +156,79 @@ public sealed class TouchWatchTests
 
     #endregion
 }
+
+
+/// <summary>The swipe a scroll at a point is on a phone.</summary>
+public sealed class PhoneSwipeTests
+{
+    #region Private Fields
+
+    /// <summary>A window inside a 1080 by 2400 display, less a tenth at each edge.</summary>
+    private static readonly PhoneBounds area = new(108, 240, 972, 2160);
+
+    #endregion
+
+    #region Tests
+
+    [Theory]
+    [InlineData(ScreenDirection.Down, 540, 1679, 540, 720)]
+    [InlineData(ScreenDirection.Up, 540, 721, 540, 1680)]
+    [InlineData(ScreenDirection.Right, 755, 1200, 324, 1200)]
+    [InlineData(ScreenDirection.Left, 325, 1200, 756, 1200)]
+    public void The_finger_moves_the_other_way_from_the_direction(ScreenDirection direction, int fromX, int fromY, int toX, int toY) =>
+        PhoneSwipe.For(area, 540, 1200, direction, 3).Should().Be(((fromX, fromY), (toX, toY)), "three clicks are half the area's side");
+
+    [Fact]
+    public void A_swipe_near_an_edge_is_moved_inside_whole()
+    {
+        var (from, to) = PhoneSwipe.For(area, 120, 300, ScreenDirection.Left, 20);
+
+        from.Should().Be((108, 300));
+        to.X.Should().Be(108 + (863 * 9 / 10), "it keeps its length, nine tenths at most, and its way");
+        PhoneSwipe.For(area, 540, 2150, ScreenDirection.Up, 1).To.Y.Should().Be(2159, "it never ends past the area");
+        PhoneSwipe.For(area, 2000, 5000, ScreenDirection.Down, 1).From.X.Should().Be(971, "a point outside the area is brought into it");
+    }
+
+    #endregion
+}
+
+
+/// <summary>Which app a bot means by a name.</summary>
+public sealed class PhoneAppsTests
+{
+    #region Private Fields
+
+    private static readonly List<PhoneApp> apps =
+    [
+        new("Maps (sample)", "com.sample.maps"),
+        new("Mail (sample)", "com.sample.mail"),
+        new("Mail Pro (sample)", "com.sample.mailpro"),
+        new("Notes (sample)", "com.sample.notes"),
+    ];
+
+    #endregion
+
+    #region Tests
+
+    [Theory]
+    [InlineData("maps (SAMPLE)", "com.sample.maps")]
+    [InlineData("  Mail (sample) ", "com.sample.mail")]
+    [InlineData("Not", "com.sample.notes")]
+    [InlineData("Pro", "com.sample.mailpro")]
+    public void The_whole_name_wins_then_its_start_then_any_part(string name, string package) =>
+        PhoneApps.Named(apps, name).Package.Should().Be(package);
+
+    [Fact]
+    public void Two_apps_that_fit_as_well_are_never_picked_between()
+    {
+        var several = () => PhoneApps.Named(apps, "Ma");
+        var none = () => PhoneApps.Named(apps, "Camera");
+        var empty = () => PhoneApps.Named(apps, " ");
+
+        several.Should().Throw<ConnectorRefusedException>().WithMessage("Several apps fit Ma: Maps (sample), Mail (sample), Mail Pro (sample). Give one of those names whole.");
+        none.Should().Throw<ConnectorRefusedException>().WithMessage("No app on this phone is called Camera.*");
+        empty.Should().Throw<ConnectorRefusedException>();
+    }
+
+    #endregion
+}

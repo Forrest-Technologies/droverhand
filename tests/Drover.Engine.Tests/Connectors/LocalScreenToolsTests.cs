@@ -402,7 +402,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         asked.Options.Instructions.Should().Be(ScreenDescriber.Instruction);
         asked.Options.Tools.Should().BeNullOrEmpty();
         var message = asked.Messages.Should().ContainSingle().Subject;
-        message.Contents.OfType<ModelText>().Single().Text.Should().Contain("800 by 600 pixels").And.Contain("Is there a Save button?");
+        message.Contents.OfType<ModelText>().Single().Text.Should().Contain("800 pixels wide and 600 pixels high").And.Contain("Is there a Save button?");
         var sent = message.Contents.OfType<ModelData>().Single();
         sent.MediaType.Should().Be("image/png");
         sent.Data.ToArray().Should().Equal(png);
@@ -468,6 +468,49 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         JsonElement.DeepEquals(calls[0].Result!.Value, JsonElement.Parse("""{"done":true}""")).Should().BeTrue();
         JsonElement.DeepEquals(calls[3].Result!.Value, JsonSerializer.SerializeToElement(new { done = false, note = Refusal })).Should().BeTrue();
         calls.Skip(4).Should().OnlyContain(call => call.IsError, "a point outside any picture, an unknown key and a click with no target never reach the computer");
+    }
+
+    [Fact]
+    public async Task An_app_or_a_web_link_opens_and_a_scroll_goes_sideways()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_open", """{"app":" Maps "}""")],
+            [new ToolCallOutput("c2", "local_open", """{"link":"https://example.com/sample"}""")],
+            [new ToolCallOutput("c3", "local_scroll", """{"window":"w1","direction":"left"}""")],
+            [new ToolCallOutput("c4", "local_open", """{"link":"tel:5550100"}""")],
+            [new ToolCallOutput("c5", "local_open", """{"app":"Maps","link":"https://example.com/"}""")],
+            [new ToolCallOutput("c6", "local_open", "{}")],
+            [new TextOutput("Done.")]);
+        await using var world = await ScreenWorld(script);
+        await GrantAll(world);
+        var connector = await SeedConnector(world);
+        var host = world.StartHost();
+        await using var computer = LookingComputer(host, world, connector);
+        computer.Answer = _ => (JsonSerializer.SerializeToElement(new LocalScreenActionResult(true, "Maps is open. List the windows again to use it.")), false);
+        var threadId = await NewAllowedThread(world, connector);
+
+        var runId = await world.Post(threadId, "Open Maps");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var (root, conversation) = (runId.ToString("N"), threadId.ToString("N"));
+        JsonElement[] requests =
+        [
+            JsonSerializer.SerializeToElement(new LocalScreenOpenJob(root, conversation, "Maps", null, "Helper")),
+            JsonSerializer.SerializeToElement(new LocalScreenOpenJob(root, conversation, null, "https://example.com/sample", "Helper")),
+            JsonSerializer.SerializeToElement(new LocalScreenScrollJob(root, conversation, "w1", "left", 3, null, null, null, "Helper")),
+        ];
+        computer.Jobs.Select(job => job.Kind).Should().Equal(ConnectorJobKinds.ScreenOpen, ConnectorJobKinds.ScreenOpen, ConnectorJobKinds.ScreenScroll);
+
+        foreach (var (job, request) in computer.Jobs.Zip(requests))
+        {
+            JsonElement.DeepEquals(job.Request, request).Should().BeTrue(job.Request.GetRawText());
+        }
+
+        var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
+        calls.Take(3).Should().OnlyContain(call => !call.IsError);
+        JsonElement.DeepEquals(calls[0].Result!.Value, JsonElement.Parse("""{"done":true,"note":"Maps is open. List the windows again to use it."}""")).Should().BeTrue();
+        calls.Skip(3).Should().OnlyContain(call => call.IsError, "a link that is not a web link, both at once and neither never reach the computer");
     }
 
     [Fact]
@@ -612,6 +655,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
             LocalScreenTools.TypeName => """{"computer":"Sam's laptop","window":"w1","text":"hello"}""",
             LocalScreenTools.KeyName => """{"computer":"Sam's laptop","window":"w1","keys":["enter"]}""",
             LocalScreenTools.ScrollName => """{"computer":"Sam's laptop","window":"w1","direction":"down"}""",
+            LocalScreenTools.OpenName => """{"computer":"Sam's laptop","app":"Maps"}""",
             _ => """{"computer":"Sam's laptop"}""",
         });
 

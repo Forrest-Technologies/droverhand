@@ -113,7 +113,13 @@ internal sealed class SampleScreenSource : IScreenSource
         public Task<ScreenAct> Key(string window, IReadOnlyList<string> keys, bool foreground, CancellationToken cancellationToken) =>
             Task.FromResult(ScreenAct.Done);
 
-        public Task<ScreenAct> Scroll(string window, ScreenTarget target, bool up, int clicks, bool foreground, CancellationToken cancellationToken) =>
+        public Task<ScreenAct> Scroll(string window, ScreenTarget target, ScreenDirection direction, int clicks, bool foreground, CancellationToken cancellationToken) =>
+            Task.FromResult(ScreenAct.Done);
+
+        public Task<ScreenWindow> Opener(string? app, Uri? link, CancellationToken cancellationToken) =>
+            throw new ConnectorRefusedException("This sample screen opens nothing.");
+
+        public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken) =>
             Task.FromResult(ScreenAct.Done);
 
         public Task Release(CancellationToken cancellationToken) => Task.CompletedTask;

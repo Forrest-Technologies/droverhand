@@ -14,4 +14,5 @@ public enum ConnectorJobKind
     ScreenType,
     ScreenKey,
     ScreenScroll,
+    ScreenOpen,
 }

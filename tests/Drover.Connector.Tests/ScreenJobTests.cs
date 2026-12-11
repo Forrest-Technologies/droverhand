@@ -125,7 +125,7 @@ public sealed class ScreenJobTests : IDisposable
 
         var click = await Do(ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runA, talkA, "w-other", "e12", null, null, "left", false));
         var look = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, "w-other"));
-        screen.Open.RemoveAll(window => window.Id == FakeScreen.Mail);
+        screen.OnScreen.RemoveAll(window => window.Id == FakeScreen.Mail);
         await Listed();
         var closed = await Click(element: "e12");
 
@@ -157,7 +157,7 @@ public sealed class ScreenJobTests : IDisposable
         Note(button).Should().Be("The button is left, right or middle.");
         Note(both).Should().Be("Give element, or x and y, not both.");
         Note(neither).Should().Contain("Give element");
-        Note(direction).Should().Be("The direction is up or down.");
+        Note(direction).Should().Be(ScreenJobs.DirectionSentence);
         Note(amount).Should().Be("Scroll by 1 to 20.");
         screen.Calls.Should().HaveCount(before, "a refused job never reaches the screen");
     }
@@ -184,7 +184,7 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task Windows_are_listed_with_their_ids_and_an_unusable_id_is_left_out()
     {
-        screen.Open.Add(new ScreenWindow(new string('x', ConnectorLimits.MaxScreenIdCharacters + 1), "Sample app", "Too long an id", "com.sample.app"));
+        screen.OnScreen.Add(new ScreenWindow(new string('x', ConnectorLimits.MaxScreenIdCharacters + 1), "Sample app", "Too long an id", "com.sample.app"));
 
         var outcome = await Do(ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
 
@@ -590,8 +590,8 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task Refused_app_key_and_text_never_reach_the_screen()
     {
-        screen.Open.Add(new ScreenWindow("w-term", "Terminal (sample)", "sam@laptop: ~", "com.sample.terminal"));
-        screen.Open.Add(new ScreenWindow("w-unknown", "Mystery (sample)", "Untitled", null));
+        screen.OnScreen.Add(new ScreenWindow("w-term", "Terminal (sample)", "sam@laptop: ~", "com.sample.terminal"));
+        screen.OnScreen.Add(new ScreenWindow("w-unknown", "Mystery (sample)", "Untitled", null));
         var prompt = new Prompt();
         using var asking = Asking(prompt, Allowing(FakeScreen.MailApp));
         var list = await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
@@ -659,11 +659,11 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task The_whole_screen_is_not_pictured_while_an_app_that_shows_secrets_or_money_is_open()
     {
-        screen.Open.Add(new ScreenWindow("w-term", "Terminal (sample)", "sam@laptop: ~", "com.sample.terminal"));
+        screen.OnScreen.Add(new ScreenWindow("w-term", "Terminal (sample)", "sam@laptop: ~", "com.sample.terminal"));
         await Listed();
         (await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, null))).IsError.Should().BeFalse("a terminal does not stop the picture");
 
-        screen.Open.Add(new ScreenWindow("w-pass", "Passwords (sample)", "Logins", "com.sample.passwords"));
+        screen.OnScreen.Add(new ScreenWindow("w-pass", "Passwords (sample)", "Logins", "com.sample.passwords"));
         var captures = screen.Calls.Count(call => call.Name == "capture");
         var display = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, null));
         var window = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail));
@@ -762,8 +762,8 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task On_a_phone_password_and_money_apps_stay_refused_until_their_person_lets_bots_in()
     {
-        screen.Open.Add(new ScreenWindow("w-pass", "Passwords (sample)", "Logins (sample)", "com.sample.passwords"));
-        screen.Open.Add(new ScreenWindow("w-bank", "Sample Bank", "Accounts (sample)", "com.sample.app"));
+        screen.OnScreen.Add(new ScreenWindow("w-pass", "Passwords (sample)", "Logins (sample)", "com.sample.passwords"));
+        screen.OnScreen.Add(new ScreenWindow("w-bank", "Sample Bank", "Accounts (sample)", "com.sample.app"));
         var prompt = new Prompt();
         using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero);
         var hidden = await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
@@ -791,11 +791,11 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task On_a_phone_no_choice_lets_a_bot_into_settings_a_shell_or_the_app_itself()
     {
-        screen.Open.Add(new ScreenWindow("w-settings", "Settings (sample)", "Accessibility", "com.android.settings"));
-        screen.Open.Add(new ScreenWindow("w-shade", "System UI (sample)", "Notification shade", "com.android.systemui"));
-        screen.Open.Add(new ScreenWindow("w-self", "Companion (sample)", "Switches", "com.forresttechnologies.drover.companion"));
-        screen.Open.Add(new ScreenWindow("w-shell", "Shell (sample)", null, "com.android.shell"));
-        screen.Open.Add(new ScreenWindow("w-unknown", "Mystery (sample)", null, null));
+        screen.OnScreen.Add(new ScreenWindow("w-settings", "Settings (sample)", "Accessibility", "com.android.settings"));
+        screen.OnScreen.Add(new ScreenWindow("w-shade", "System UI (sample)", "Notification shade", "com.android.systemui"));
+        screen.OnScreen.Add(new ScreenWindow("w-self", "Companion (sample)", "Switches", "com.forresttechnologies.drover.companion"));
+        screen.OnScreen.Add(new ScreenWindow("w-shell", "Shell (sample)", null, "com.android.shell"));
+        screen.OnScreen.Add(new ScreenWindow("w-unknown", "Mystery (sample)", null, null));
         var prompt = new Prompt();
         using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero)
         {
@@ -1036,7 +1036,7 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task On_a_phone_home_leaves_an_app_no_bot_is_let_into()
     {
-        screen.Open.Add(new ScreenWindow("w-drover", "DroverHand", "Atlas", "com.forresttechnologies.drover"));
+        screen.OnScreen.Add(new ScreenWindow("w-drover", "DroverHand", "Atlas", "com.forresttechnologies.drover"));
         using var asking = new ScreenJobs(screen, log, clock, Allowing(FakeScreen.MailApp), new Prompt().Ask, ScreenLimits.For("android"), TimeSpan.Zero);
         await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
 
@@ -1061,7 +1061,7 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task On_a_phone_asked_once_home_still_needs_the_yes_for_the_screen()
     {
-        screen.Open.Add(new ScreenWindow("w-drover", "DroverHand", "Atlas", "com.forresttechnologies.drover"));
+        screen.OnScreen.Add(new ScreenWindow("w-drover", "DroverHand", "Atlas", "com.forresttechnologies.drover"));
         var prompt = new Prompt();
         using var asking = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero)
         {
@@ -1093,7 +1093,7 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task With_every_app_always_allowed_no_app_asks_and_a_no_given_earlier_still_holds()
     {
-        screen.Open.Add(new ScreenWindow("w-term", "Terminal (sample)", "sam@laptop: ~", "com.sample.terminal"));
+        screen.OnScreen.Add(new ScreenWindow("w-term", "Terminal (sample)", "sam@laptop: ~", "com.sample.terminal"));
         var prompt = new Prompt();
         using var asking = Asking(prompt);
         await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
@@ -1119,8 +1119,8 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task The_refused_apps_turned_off_lets_a_bot_into_them_once_its_person_says_yes()
     {
-        screen.Open.Add(new ScreenWindow("w-term", "Terminal (sample)", "sam@laptop: ~", "com.sample.terminal"));
-        screen.Open.Add(new ScreenWindow("w-pass", "Passwords (sample)", "Logins", "com.sample.passwords"));
+        screen.OnScreen.Add(new ScreenWindow("w-term", "Terminal (sample)", "sam@laptop: ~", "com.sample.terminal"));
+        screen.OnScreen.Add(new ScreenWindow("w-pass", "Passwords (sample)", "Logins", "com.sample.passwords"));
         var prompt = new Prompt();
         using var asking = Asking(prompt);
         asking.Choices = ScreenChoices.Safe with { RefuseApps = false };
@@ -1160,8 +1160,8 @@ public sealed class ScreenJobTests : IDisposable
     [Fact]
     public async Task No_choice_lets_a_bot_into_the_desktop_app_an_unnamed_app_or_a_password_field()
     {
-        screen.Open.Add(new ScreenWindow("w-drover", "Drover", "Computers", "com.forresttechnologies.drover"));
-        screen.Open.Add(new ScreenWindow("w-unknown", "Mystery (sample)", "Untitled", null));
+        screen.OnScreen.Add(new ScreenWindow("w-drover", "Drover", "Computers", "com.forresttechnologies.drover"));
+        screen.OnScreen.Add(new ScreenWindow("w-unknown", "Mystery (sample)", "Untitled", null));
         var prompt = new Prompt();
         using var asking = Asking(prompt);
         asking.Choices = new ScreenChoices(AskForEachApp: false, RefuseApps: false, RefuseKeys: false, RefuseText: false);
@@ -1313,6 +1313,90 @@ public sealed class ScreenJobTests : IDisposable
 
         result.Result.GetProperty("error").GetString().Should().Be("Sample person paused the screen of Test laptop.");
         http.Dispose();
+    }
+
+    #endregion
+
+    #region Scrolling Every Way And Opening
+
+    [Theory]
+    [InlineData("up")]
+    [InlineData("down")]
+    [InlineData("left")]
+    [InlineData("right")]
+    public async Task A_window_scrolls_every_way(string direction)
+    {
+        await Listed();
+
+        Done(await Do(ConnectorJobKinds.ScreenScroll, new LocalScreenScrollJob(runA, talkA, FakeScreen.Mail, direction, 3, null, null, null))).Should().BeTrue();
+
+        screen.Actions.Should().ContainSingle().Which.Detail.Should().Be($"{direction} 3");
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("Maps (sample)", "https://example.com/")]
+    [InlineData(null, "tel:5550100")]
+    [InlineData(null, "intent://sample#Intent;end")]
+    [InlineData(null, "file:///sdcard/sample.txt")]
+    [InlineData(null, "https://example.com/a b")]
+    [InlineData(null, "/relative/sample")]
+    [InlineData("Maps\n(sample)", null)]
+    public async Task An_opening_that_is_not_one_app_or_one_web_link_is_refused_before_the_screen(string? app, string? link)
+    {
+        var before = screen.Calls.Count;
+
+        Note(await Do(ConnectorJobKinds.ScreenOpen, new LocalScreenOpenJob(runA, talkA, app, link)))
+            .Should().NotBeNullOrEmpty();
+
+        screen.Calls.Should().HaveCount(before, "a refused opening never asks the screen which app it would be");
+    }
+
+    [Fact]
+    public async Task An_app_opens_by_name_once_the_person_said_yes_for_the_phone()
+    {
+        var prompt = new Prompt();
+        using var phone = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero)
+        {
+            Choices = ScreenChoices.Safe with { AskOnceForTheScreen = true },
+        };
+
+        Note(await Do(phone, ConnectorJobKinds.ScreenOpen, new LocalScreenOpenJob(runA, talkA, "maps (sample)", null)))
+            .Should().Be("A bot needs your yes to use Sam's laptop.");
+        screen.Actions.Should().BeEmpty("nothing opens before the yes");
+        prompt.Answer(ScreenAppAnswer.AllowOnce);
+
+        var opened = await Do(phone, ConnectorJobKinds.ScreenOpen, new LocalScreenOpenJob(runA, talkA, "Maps (sample)", null));
+        var linked = await Do(phone, ConnectorJobKinds.ScreenOpen, new LocalScreenOpenJob(runA, talkA, null, "https://example.com/sample?q=1"));
+
+        Done(opened).Should().BeTrue();
+        opened.Result.GetProperty("note").GetString().Should().Be(ScreenJobs.OpenedSentence("Maps (sample)"));
+        Done(linked).Should().BeTrue();
+        screen.Actions.Select(action => (action.Window, action.Detail)).Should().Equal(
+            ("com.sample.maps", "Maps (sample)"),
+            ("com.sample.browser", "https://example.com/sample?q=1"));
+    }
+
+    [Fact]
+    public async Task An_app_no_bot_is_let_into_is_never_opened_by_name()
+    {
+        screen.Installed.Add(new ScreenWindow("app-settings", "Settings", null, "com.android.settings"));
+        screen.Installed.Add(new ScreenWindow("app-shell", "Shell (sample)", null, "com.android.shell"));
+        var prompt = new Prompt();
+        using var phone = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero)
+        {
+            Choices = ScreenChoices.Safe with { AskForEachApp = false, RefuseApps = false },
+        };
+
+        Note(await Do(phone, ConnectorJobKinds.ScreenOpen, new LocalScreenOpenJob(runA, talkA, "Settings", null)))
+            .Should().Be(ScreenJobs.RefusedAppSentence("Settings"));
+        Note(await Do(phone, ConnectorJobKinds.ScreenOpen, new LocalScreenOpenJob(runA, talkA, "Shell (sample)", null)))
+            .Should().Be(ScreenJobs.RefusedAppSentence("Shell (sample)"), "no switch lets a bot into a shell on a phone");
+        Note(await Do(phone, ConnectorJobKinds.ScreenOpen, new LocalScreenOpenJob(runA, talkA, "Nothing (sample)", null)))
+            .Should().Be("No app on this sample screen is called that.");
+
+        screen.Actions.Should().BeEmpty();
+        prompt.Questions.Should().BeEmpty("a refused app is refused before anyone is asked");
     }
 
     #endregion

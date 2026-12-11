@@ -53,6 +53,9 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
 
     public const string TreeHeader = "Name an element by the number in its brackets: [12] is element 12.";
 
+    public const string OpenRefusedSentence =
+        "This computer does not open apps or links by name for a bot yet. Open it from the windows instead: a click on its icon, or a key such as super.";
+
     /// <summary>The code the driver gives an action it cannot do without bringing the window forward.</summary>
     public const string BackgroundCode = "background_unavailable";
 
@@ -271,15 +274,26 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
         return Came(await Call(tool, arguments, CallLimit, cancellationToken), foreground);
     }
 
-    public async Task<ScreenAct> Scroll(string window, ScreenTarget target, bool up, int clicks, bool foreground, CancellationToken cancellationToken)
+    public async Task<ScreenAct> Scroll(string window, ScreenTarget target, ScreenDirection direction, int clicks, bool foreground, CancellationToken cancellationToken)
     {
         var arguments = Aimed(window, target, required: false);
-        arguments["direction"] = up ? "up" : "down";
+        arguments["direction"] = direction.ToString().ToLowerInvariant();
         arguments["by"] = "line";
         arguments["amount"] = clicks;
         arguments["delivery_mode"] = Delivery(foreground);
         return Came(await Call(ScrollTool, arguments, CallLimit, cancellationToken), foreground);
     }
+
+    /// <summary>
+    /// Refused on a desktop for now. The driver starts an app by a name or a link, but cannot say which program that
+    /// will be before it runs, and every refusal and every yes here goes by the program. An app the person keeps bots
+    /// out of, such as a terminal, must not open by name, so nothing opens this way.
+    /// </summary>
+    public Task<ScreenWindow> Opener(string? app, Uri? link, CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException(OpenRefusedSentence);
+
+    public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken) =>
+        throw new ConnectorRefusedException(OpenRefusedSentence);
 
     /// <summary>
     /// Nothing is held between two calls: the driver presses and lets go inside each of its own actions, and an
