@@ -220,9 +220,14 @@ public sealed class OutreachService(
         var reply = await messages.FindFinalReplyForRun(pass.Id, run.Id, cancellationToken);
         var answer = reply is null ? null : string.Join("\n", reply.Parts.OfType<TextPart>().Select(part => part.Text));
 
-        foreach (var candidate in InitiativePass.ReadCandidates(answer))
+        var candidates = InitiativePass.ReadCandidates(answer);
+        var recent = candidates.Any(candidate => candidate.Kind == OutreachKind.OpenLoop)
+            ? await outreach.RecentLoopReferences(bot.Id, settings.AudienceUserId, now.AddHours(-1), cancellationToken)
+            : [];
+
+        foreach (var candidate in candidates)
         {
-            if (Wanted(settings, candidate))
+            if (Wanted(settings, candidate) && !RepeatsLoop(candidate, recent, open, now))
             {
                 await Queue(settings, bot, open, new(candidate.Kind, candidate.Text, candidate.Ref, candidate.When, tainted, run.Id, null), now, cancellationToken);
             }
@@ -232,6 +237,25 @@ public sealed class OutreachService(
         {
             await Brief(run, tainted, InitiativePass.ReadBrief(answer), settings, bot, open, now, cancellationToken);
         }
+    }
+
+    private static bool RepeatsLoop(
+        OutreachCandidate candidate,
+        IReadOnlyList<LoopReference> recent,
+        List<OutreachItem> open,
+        DateTimeOffset now)
+    {
+        if (candidate.Kind != OutreachKind.OpenLoop || candidate.Ref is not { Length: > 0 } reference)
+        {
+            return false;
+        }
+
+        var due = candidate.When is { } at && at > now ? at : now;
+        return recent.Any(item => item.SentAt > due.AddHours(-1)
+                && string.Equals(item.Reference, reference, StringComparison.OrdinalIgnoreCase))
+            || open.Exists(item => item is { Kind: OutreachKind.OpenLoop, State: OutreachState.Held, SendAt: { } held }
+                && (held - due).Duration() < TimeSpan.FromHours(1)
+                && string.Equals(item.Ref, reference, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

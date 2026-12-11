@@ -171,7 +171,7 @@ public sealed class MessageRepository(DroverDbContext db)
     }
 
     /// <summary>Recent private conversation text for a scheduled review, excluding routine messages and replies.</summary>
-    public async Task<IReadOnlyList<Message>> ListLatestReviewMessages(
+    public async Task<IReadOnlyList<ReviewMessage>> ListLatestReviewMessages(
         Guid threadId,
         Guid userId,
         DateTimeOffset since,
@@ -188,6 +188,9 @@ public sealed class MessageRepository(DroverDbContext db)
                 && !db.Runs.Any(run => run.Id == message.RunId && run.Trigger == RunTrigger.Schedule))
             .OrderByDescending(message => message.Position)
             .Take(count)
+            .Select(message => new ReviewMessage(
+                message,
+                message.Tainted || db.Runs.Any(run => run.Id == message.RunId && run.Tainted)))
             .ToListAsync(cancellationToken);
 
         messages.Reverse();
@@ -1115,3 +1118,6 @@ public sealed record ExportMessageRow(
     string PartsJson);
 
 internal sealed record ExportToolResultRow(Guid ToolCallId, bool IsError);
+
+
+public sealed record ReviewMessage(Message Message, bool Tainted);
