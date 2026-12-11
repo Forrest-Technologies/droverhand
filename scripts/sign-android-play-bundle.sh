@@ -16,7 +16,8 @@ key="$signing_dir/upload.p12"
 printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
 jarsigner -keystore "$key" -storetype PKCS12 -storepass:env KEYSTORE_PASSWORD \
   -signedjar "$signing_dir/signed.aab" "$input" droverhand-play-upload
-jarsigner -verify "$signing_dir/signed.aab" "$key"
+jarsigner -verify -strict -keystore "$key" -storetype PKCS12 -storepass:env KEYSTORE_PASSWORD \
+  "$signing_dir/signed.aab" droverhand-play-upload
 actual=$(keytool -printcert -jarfile "$signing_dir/signed.aab" |
   awk '/SHA256:/ { gsub(":", "", $2); print tolower($2) }' | sort -u)
 expected=$(printf '%s' "$CERT_SHA256" | tr '[:upper:]' '[:lower:]')
