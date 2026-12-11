@@ -145,6 +145,139 @@ public sealed class VoiceAvatarMediaTests
         }
     }
 
+    [Fact]
+    public async Task Pictures_of_a_face_that_says_when_it_talks_are_placed_from_when_it_starts_talking()
+    {
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ending.CancelAfter(TimeSpan.FromSeconds(10));
+        var time = new FakeTimeProvider();
+        var avatar = new ScriptedAvatar();
+        var call = new CallAvatar((show, stopped) => show(avatar, stopped), NullLogger.Instance, time);
+        var pictures = Channel.CreateUnbounded<CallAvatar.SpeechPosition?>();
+        var running = call.Run((_, timing) => pictures.Writer.TryWrite(timing), () => { }, () => { }, ending.Token);
+
+        try
+        {
+            (await avatar.Next(ending.Token)).Should().Be("speak 3200");
+
+            // One second of the first answer. The face goes on idling for 400 ms before it starts on it.
+            call.Speak(new byte[48_000], answer: 1);
+            (await avatar.Next(ending.Token)).Should().Be("speak 32000");
+            await Placed(new([1], 0, Speaking: false), null);
+            await Placed(new([2], 27_000, Speaking: false), null);
+            await Placed(new([3], 36_000, Speaking: true), new(1, 0));
+            await Placed(new([4], 45_000, Speaking: true), new(1, 100));
+            await Placed(new([5], 81_000, Speaking: true), new(1, 500));
+
+            // It cannot have said more than it was given, however late it says it stopped.
+            await Placed(new([6], 135_000, Speaking: true), new(1, 1000));
+            time.Advance(TimeSpan.FromMilliseconds(1300));
+            await Placed(new([7], 144_000, Speaking: false), new(1, 1000));
+
+            // More of the same answer after a short pause: the face starts again where that speech began.
+            call.Speak(new byte[9_600], answer: 1, answerByteOffset: 48_000);
+            (await avatar.Next(ending.Token)).Should().Be("speak 6400");
+            await Placed(new([8], 153_000, Speaking: false), null);
+            await Placed(new([9], 162_000, Speaking: true), new(1, 1000));
+            await Placed(new([10], 166_500, Speaking: true), new(1, 1050));
+        }
+        finally
+        {
+            await ending.CancelAsync();
+            await running;
+        }
+
+        async Task Placed(LiveAvatarFrame frame, CallAvatar.SpeechPosition? expected)
+        {
+            await avatar.Picture(frame, ending.Token);
+            (await pictures.Reader.ReadAsync(ending.Token)).Should().Be(expected);
+        }
+    }
+
+    [Fact]
+    public async Task A_face_that_stops_early_by_its_picture_clock_has_still_said_all_it_was_given()
+    {
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ending.CancelAfter(TimeSpan.FromSeconds(10));
+        var time = new FakeTimeProvider();
+        var avatar = new ScriptedAvatar();
+        var call = new CallAvatar((show, stopped) => show(avatar, stopped), NullLogger.Instance, time);
+        var pictures = Channel.CreateUnbounded<CallAvatar.SpeechPosition?>();
+        var running = call.Run((_, timing) => pictures.Writer.TryWrite(timing), () => { }, () => { }, ending.Token);
+
+        try
+        {
+            (await avatar.Next(ending.Token)).Should().Be("speak 3200");
+            call.Speak(new byte[4_800], answer: 1);
+            (await avatar.Next(ending.Token)).Should().Be("speak 3200");
+            await Placed(new([1], 9_000, Speaking: true), new(1, 0));
+            await Placed(new([2], 16_200, Speaking: true), new(1, 80));
+
+            // Speech sent a moment ago may not have reached it, so a quiet picture now proves nothing.
+            await Placed(new([3], 18_000, Speaking: false), null);
+
+            // The next answer follows on within the pause that would clear the face, and starts where it begins.
+            time.Advance(TimeSpan.FromMilliseconds(400));
+            call.Speak(new byte[4_800], answer: 2);
+            (await avatar.Next(ending.Token)).Should().Be("speak 3200");
+            await Placed(new([4], 54_000, Speaking: true), new(2, 0));
+            await Placed(new([5], 58_500, Speaking: true), new(2, 50));
+            time.Advance(TimeSpan.FromMilliseconds(300));
+            await Placed(new([6], 60_000, Speaking: false), new(2, 100));
+        }
+        finally
+        {
+            await ending.CancelAsync();
+            await running;
+        }
+
+        async Task Placed(LiveAvatarFrame frame, CallAvatar.SpeechPosition? expected)
+        {
+            await avatar.Picture(frame, ending.Token);
+            (await pictures.Reader.ReadAsync(ending.Token)).Should().Be(expected);
+        }
+    }
+
+    [Fact]
+    public async Task A_face_that_never_says_it_started_talking_is_placed_from_when_speech_was_sent()
+    {
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        ending.CancelAfter(TimeSpan.FromSeconds(10));
+        var time = new FakeTimeProvider();
+        var avatar = new ScriptedAvatar();
+        var call = new CallAvatar((show, stopped) => show(avatar, stopped), NullLogger.Instance, time);
+        var pictures = Channel.CreateUnbounded<CallAvatar.SpeechPosition?>();
+        var running = call.Run((_, timing) => pictures.Writer.TryWrite(timing), () => { }, () => { }, ending.Token);
+
+        try
+        {
+            (await avatar.Next(ending.Token)).Should().Be("speak 3200");
+            call.Speak(new byte[4_800], answer: 1);
+            (await avatar.Next(ending.Token)).Should().Be("speak 3200");
+            await Placed(new([1], 0, Speaking: false), null);
+
+            // Two seconds on it still has not said so. Its word is not waited for again.
+            time.Advance(TimeSpan.FromSeconds(2));
+            await Placed(new([2], 180_000, Speaking: false), null);
+            call.Speak(new byte[4_800], answer: 2);
+            (await avatar.Next(ending.Token)).Should().Be("clear");
+            (await avatar.Next(ending.Token)).Should().Be("speak 3200");
+            await Placed(new([3], 189_000, Speaking: false), new(2, 0));
+            await Placed(new([4], 193_500, Speaking: false), new(2, 50));
+        }
+        finally
+        {
+            await ending.CancelAsync();
+            await running;
+        }
+
+        async Task Placed(LiveAvatarFrame frame, CallAvatar.SpeechPosition? expected)
+        {
+            await avatar.Picture(frame, ending.Token);
+            (await pictures.Reader.ReadAsync(ending.Token)).Should().Be(expected);
+        }
+    }
+
     #endregion
 
     #region Nested Types

@@ -5,6 +5,9 @@ namespace Drover.Server.Voice.Avatars;
 /// say exactly what the person hears, when they hear it: speech the client drops after an interruption is not sent,
 /// and when the bot has been quiet for longer than everything already sent takes to say, anything the avatar still
 /// holds is stale and is cleared before the next words, so each answer starts in step with the call's voice.
+/// A face takes a moment to start saying what it is given. A provider that says when its face is talking gives each
+/// picture its place in the speech from that: the place advances with the picture clock only while the face talks.
+/// A provider that does not say is taken to start at the first picture after the speech was sent.
 /// The provider's session can be started with <see cref="Connect"/> before the call is ready to show it, so a call
 /// that starts with its face waits for the slower of the face and the voice, not for one after the other.
 /// </summary>
@@ -27,6 +30,17 @@ internal sealed class CallAvatar(
 
     /// <summary>How late an avatar may still be finishing speech before what it holds is treated as stale.</summary>
     private static readonly TimeSpan staleAfter = TimeSpan.FromMilliseconds(750);
+
+    /// <summary>How long a face that says when it talks may take to start, before it is taken not to say.</summary>
+    private static readonly TimeSpan talkingReportTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>Speech sent this recently may not have reached a face that has just gone quiet.</summary>
+    private static readonly TimeSpan speechInFlight = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>How far the measured place in the speech may be from where a run of speech began and still be that start.</summary>
+    private const int BurstToleranceMs = 250;
+
+    private const int MaxBursts = 64;
 
     private static readonly TimeSpan firstPictureTimeout = TimeSpan.FromSeconds(15);
 
@@ -56,7 +70,29 @@ internal sealed class CallAvatar(
 
     private uint? firstSpeechPicture;
 
+    // How far into the speech sent since the last clear the pictures are. For a face that says when it talks,
+    // this is how much of that speech it has said.
     private int lastPictureMs;
+
+    // The same, on the picture clock, so that many short steps do not round away.
+    private long saidTicks;
+
+    // The last picture of a talking face, or null while the face is quiet.
+    private uint? lastTalkingPicture;
+
+    // The place in the speech of the last picture of a talking face.
+    private SpeechPosition? said;
+
+    // Where each run of speech sent after a pause began. A face that was quiet starts talking at one of these.
+    private readonly Queue<int> bursts = [];
+
+    // When speech the face has not started saying was first sent to it.
+    private long? unsaidSentAt;
+
+    private long lastSpeechSentAt;
+
+    // A face that reports talking but never did after speech was sent is timed like one that does not report.
+    private bool talkingUnreported;
 
     private int pendingClears;
 
@@ -160,6 +196,12 @@ internal sealed class CallAvatar(
                 Add(ReadOnlyMemory<byte>.Empty);
             }
 
+            if (answer > 0 && now > heardUntil && bursts.Count < MaxBursts)
+            {
+                // Nothing is waiting to be said, so the face may have gone quiet and start again from here.
+                bursts.Enqueue(latestSpeech?.End ?? 0);
+            }
+
             if (answer > 0 && !RememberSpeech(answer, answerByteOffset, pcm.Length))
             {
                 sound.Writer.TryComplete();
@@ -239,7 +281,7 @@ internal sealed class CallAvatar(
                     lastPicture = time.GetTimestamp();
                     stallClock.Change(pictureStallTimeout, Timeout.InfiniteTimeSpan);
                     Volatile.Write(ref stalled, false);
-                    if (TryAudioPosition(frame.RtpTimestamp, out var position))
+                    if (TryAudioPosition(frame, out var position))
                     {
                         show(frame.Jpeg, position);
                     }
@@ -295,6 +337,7 @@ internal sealed class CallAvatar(
             latestSpeech = null;
             firstSpeechPicture = null;
             lastPictureMs = 0;
+            ForgetWhatWasSaid();
             heardUntil = time.GetTimestamp();
         }
 
@@ -364,6 +407,15 @@ internal sealed class CallAvatar(
 
             if (resample.FromCall(gathered.GetBuffer().AsSpan(0, (int)gathered.Length)) is { Length: > 0 } input)
             {
+                lock (gate)
+                {
+                    lastSpeechSentAt = time.GetTimestamp();
+                    if (latestSpeech is { } newest && lastPictureMs < newest.End)
+                    {
+                        unsaidSentAt ??= lastSpeechSentAt;
+                    }
+                }
+
                 await avatar.Speak(input, cancellationToken);
             }
         }
@@ -391,7 +443,7 @@ internal sealed class CallAvatar(
 
     private static int Milliseconds(long bytes) => (int)(bytes / CallBytesPerMs);
 
-    private bool TryAudioPosition(uint? timestamp, out SpeechPosition? timing)
+    private bool TryAudioPosition(LiveAvatarFrame frame, out SpeechPosition? timing)
     {
         lock (gate)
         {
@@ -401,7 +453,19 @@ internal sealed class CallAvatar(
                 return false;
             }
 
-            if (timestamp is not { } picture || !speechSegments.TryPeek(out var segment) || dropping)
+            if (frame.RtpTimestamp is not { } picture || dropping)
+            {
+                lastTalkingPicture = null;
+                return true;
+            }
+
+            if (frame.Speaking is { } talking && !talkingUnreported)
+            {
+                timing = talking ? Talking(picture) : Quiet();
+                return true;
+            }
+
+            if (!speechSegments.TryPeek(out var segment))
             {
                 return true;
             }
@@ -425,6 +489,113 @@ internal sealed class CallAvatar(
             timing = new(segment.Answer, segment.AnswerOffset + position);
             return true;
         }
+    }
+
+    // Called under the gate, for a picture of a face that is saying what it was given.
+    private SpeechPosition? Talking(uint picture)
+    {
+        if (latestSpeech is not { } newest)
+        {
+            // The silence that starts a session, or speech that was cleared: nothing the call's voice says.
+            lastTalkingPicture = null;
+            return said;
+        }
+
+        if (lastTalkingPicture is { } last)
+        {
+            saidTicks += Math.Max(0, unchecked((int)(picture - last)));
+        }
+        else
+        {
+            saidTicks = (long)StartOfTalking((int)(saidTicks / RtpTicksPerMillisecond)) * RtpTicksPerMillisecond;
+            if (unsaidSentAt is { } sent && logger.IsEnabled(LogLevel.Debug))
+            {
+                logger.LogDebug("The live avatar started saying speech {ElapsedMs} ms after it was sent",
+                    (long)time.GetElapsedTime(sent).TotalMilliseconds);
+            }
+        }
+
+        lastTalkingPicture = picture;
+        unsaidSentAt = null;
+
+        // A face cannot have said more than it was given, however late it says it stopped.
+        saidTicks = Math.Min(saidTicks, (long)newest.End * RtpTicksPerMillisecond);
+        return said = PlaceInSpeech();
+    }
+
+    // Called under the gate, for a picture of a face that is saying nothing.
+    private SpeechPosition? Quiet()
+    {
+        if (latestSpeech is not { } newest)
+        {
+            lastTalkingPicture = null;
+            return said;
+        }
+
+        var stoppedTalking = lastTalkingPicture is not null;
+        lastTalkingPicture = null;
+        if (stoppedTalking && time.GetElapsedTime(lastSpeechSentAt) >= speechInFlight)
+        {
+            // It stopped because it has said all it was given, whatever the picture clock made of it.
+            saidTicks = (long)newest.End * RtpTicksPerMillisecond;
+            unsaidSentAt = null;
+            return said = PlaceInSpeech();
+        }
+
+        if (lastPictureMs >= newest.End)
+        {
+            return said;
+        }
+
+        if (unsaidSentAt is { } sent && time.GetElapsedTime(sent) >= talkingReportTimeout)
+        {
+            logger.LogWarning("The live avatar did not say when it started talking, so its pictures are timed from when speech was sent");
+            talkingUnreported = true;
+            speechSegments.Clear();
+            latestSpeech = null;
+            firstSpeechPicture = null;
+            lastPictureMs = 0;
+            ForgetWhatWasSaid();
+        }
+
+        // Speech is waiting to be said. This picture belongs to none of it, and is shown as it comes.
+        return null;
+    }
+
+    // Called under the gate. The place in the speech of how much the face has said.
+    private SpeechPosition PlaceInSpeech()
+    {
+        lastPictureMs = (int)(saidTicks / RtpTicksPerMillisecond);
+        var segment = speechSegments.Peek();
+        while (speechSegments.Count > 1 && lastPictureMs >= segment.End)
+        {
+            speechSegments.Dequeue();
+            segment = speechSegments.Peek();
+        }
+
+        return new(segment.Answer, segment.AnswerOffset + Math.Clamp(lastPictureMs, segment.Start, segment.End) - segment.Start);
+    }
+
+    // Called under the gate. A face that was quiet starts with speech that was sent after a pause. When what it has
+    // said so far is close to where such speech began, that is where it is.
+    private int StartOfTalking(int saidMs)
+    {
+        while (bursts.TryPeek(out var began) && began < saidMs - BurstToleranceMs)
+        {
+            bursts.Dequeue();
+        }
+
+        return bursts.TryPeek(out var start) && start <= saidMs + BurstToleranceMs ? bursts.Dequeue() : saidMs;
+    }
+
+    // Called under the gate.
+    private void ForgetWhatWasSaid()
+    {
+        saidTicks = 0;
+        lastTalkingPicture = null;
+        said = null;
+        bursts.Clear();
+        unsaidSentAt = null;
     }
 
     private static async Task ReadVideo(

@@ -41,6 +41,9 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private static readonly TimeSpan avatarFrameTick = TimeSpan.FromMilliseconds(25);
 
+    /// <summary>How long an answer's voice waits for the live face to start saying it, before it plays without it.</summary>
+    public static readonly TimeSpan FaceWait = TimeSpan.FromSeconds(1);
+
     // About four seconds of microphone. A socket that falls further behind loses the oldest of it.
     private const int MostFramesWaiting = 200;
 
@@ -101,6 +104,19 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     private long queuedAudioBytes;
 
     private readonly List<WaitingAvatarFrame> waitingAvatarFrames = [];
+
+    // A live face starts saying an answer a moment after the voice arrives. Until its first picture of the answer,
+    // the answer's sound is kept here and not played, so the voice and the lips start together.
+    private readonly List<ReadOnlyMemory<byte>> heldVoice = [];
+
+    // The answer whose sound is being kept for the face, or null when sound goes straight to the loudspeaker.
+    private long? heldAnswer;
+
+    private ITimer? faceWaitClock;
+
+    // The face did not start on the last answer in time. Sound is not kept for it again until it shows a picture of
+    // an answer, so a face that never says where its pictures belong costs one wait and no more.
+    private bool faceMissedVoice;
 
     private readonly Dictionary<long, int> avatarAnswerStarts = [];
 
@@ -352,6 +368,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         }
 
         VideoOn = !VideoOn;
+        faceMissedVoice = false;
         ResetAvatarVideo();
         (AvatarFrame, AvatarNote) = (null, null);
         Changed();
@@ -587,11 +604,21 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
                 avatarPlayback = null;
                 avatarLeadSince = null;
             }
+
+            HoldVoiceForFace(speaker, audioFrameOrdinal);
         }
 
-        GuardIfStarting(speaker);
-        speaker.Queue(samples);
         queuedAudioBytes += samples.Length;
+        if (heldAnswer is not null)
+        {
+            heldVoice.Add(samples);
+        }
+        else
+        {
+            GuardIfStarting(speaker);
+            speaker.Queue(samples);
+        }
+
         if (state is not CallState.Speaking || clearedProblem)
         {
             Show(CallState.Speaking);
@@ -603,6 +630,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     private async Task PersonStarted(VoiceCall connected)
     {
         nextAudioStartsAnswer = true;
+        DropHeldVoice();
         ResetAvatarVideo();
         if (answering && audio is { } speaker)
         {
@@ -666,7 +694,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         {
             answerWhole = true;
 
-            if (audio is not { IsPlaying: true })
+            if (audio is not { IsPlaying: true } && heldAnswer is null)
             {
                 answering = false;
                 Show(CallState.Listening);
@@ -681,7 +709,7 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     private void Drained() => ui.Post(() =>
     {
         ShowReadyAvatarFrame();
-        if (answering && answerWhole && state is CallState.Speaking)
+        if (answering && answerWhole && heldAnswer is null && state is CallState.Speaking)
         {
             answering = false;
             Show(CallState.Listening);
@@ -769,6 +797,8 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
     private async Task Release()
     {
         live = false;
+        faceMissedVoice = false;
+        DropHeldVoice();
         ResetAvatarVideo();
         AvatarFrame = null;
         AvatarNote = null;
@@ -821,9 +851,80 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    // A live face that is showing takes a moment to start saying an answer. The answer's sound waits for the face's
+    // first picture of it, or for FaceWait. Sound that follows sound still playing goes on with no wait: the face is
+    // already in step with it.
+    private void HoldVoiceForFace(IAudioOutput speaker, long answer)
+    {
+        if (heldAnswer is not null || faceMissedVoice || !VideoOn || AvatarFrame is null || speaker.IsPlaying
+            || time.GetElapsedTime(lastAvatarFrameAt) >= avatarFrameWindow)
+        {
+            return;
+        }
+
+        heldAnswer = answer;
+        faceWaitClock = time.CreateTimer(
+            _ => ui.Post(() =>
+            {
+                if (heldAnswer == answer)
+                {
+                    faceMissedVoice = true;
+                    PlayHeldVoice();
+                }
+            }),
+            null,
+            FaceWait,
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private void PlayHeldVoice()
+    {
+        if (heldAnswer is null)
+        {
+            return;
+        }
+
+        StopHoldingVoice();
+        if (audio is { } speaker && heldVoice.Count > 0)
+        {
+            GuardIfStarting(speaker);
+            foreach (var samples in heldVoice)
+            {
+                speaker.Queue(samples);
+            }
+        }
+
+        heldVoice.Clear();
+    }
+
+    // The sound kept for the face is not played at all: the person talked over it, or the call is over.
+    private void DropHeldVoice()
+    {
+        StopHoldingVoice();
+        heldVoice.Clear();
+    }
+
+    private void StopHoldingVoice()
+    {
+        heldAnswer = null;
+        faceWaitClock?.Dispose();
+        faceWaitClock = null;
+    }
+
     private void ReceiveAvatarFrame(VoiceCallAvatarFrame frame)
     {
         var now = time.GetTimestamp();
+        if (frame.AudioMs is not null)
+        {
+            faceMissedVoice = false;
+            // A picture of an earlier answer is the face still finishing that one. Any other is the face on this one.
+            if (heldAnswer is { } held
+                && (frame.Answer is not { } saying || saying >= held || !avatarAnswerStarts.ContainsKey(saying)))
+            {
+                PlayHeldVoice();
+            }
+        }
+
         if (frame.AudioMs is not { } audioMs)
         {
             unexpectedAvatarAnswer = null;
@@ -1094,6 +1195,8 @@ public sealed class CallViewModel : ObservableObject, IAsyncDisposable
 
     private void ResetAvatarVideo()
     {
+        // With no face to wait for, sound kept for it is played.
+        PlayHeldVoice();
         ClearWaitingAvatarFrames();
         avatarPlayback = null;
         avatarLeadSince = null;

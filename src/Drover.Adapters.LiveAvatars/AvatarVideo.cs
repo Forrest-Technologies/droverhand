@@ -5,7 +5,7 @@ namespace Drover.Adapters.LiveAvatars;
 /// color conversion, resizing, and JPEG encoding so WebRTC packets never stall behind image work, and stale frames are
 /// skipped before encoding. Buffers are reused across frames.
 /// </summary>
-internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null) : IDisposable
+internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null, Func<bool?>? speaking = null) : IDisposable
 {
     #region Private Fields
 
@@ -69,7 +69,7 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null) : ID
             while (await latest.TryTake(rented, cancellationToken) is { } next)
             {
                 rented = next;
-                yield return new(Encode(rented), rented.Timestamp);
+                yield return new(Encode(rented), rented.Timestamp, rented.Speaking);
             }
         }
         finally
@@ -184,7 +184,8 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null) : ID
                                     throw new NotSupportedException("The avatar video must use 8-bit YUV 4:2:0.");
                                 }
 
-                                staging.CopyFrom(frame, timestamp);
+                                // Read as the packet arrives: encoding takes time, and the face may have stopped by then.
+                                staging.CopyFrom(frame, timestamp, speaking?.Invoke());
                                 lastFrame = timestamp;
                                 captured = true;
                             }
@@ -494,6 +495,8 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null) : ID
 
         public uint Timestamp { get; private set; }
 
+        public bool? Speaking { get; private set; }
+
         public byte[] YPlane { get; private set; } = [];
 
         public byte[] UPlane { get; private set; } = [];
@@ -504,7 +507,7 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null) : ID
 
         #region Public Methods
 
-        public void CopyFrom(VideoFrame frame, uint timestamp)
+        public void CopyFrom(VideoFrame frame, uint timestamp, bool? speaking)
         {
             var width = frame.Width;
             var height = frame.Height;
@@ -544,6 +547,7 @@ internal sealed class AvatarVideo(AvatarVideoLimits? selectedLimits = null) : ID
             ChromaWidth = chromaWidth;
             FullRange = frame.ColorRange is ColorRange.Full;
             Timestamp = timestamp;
+            Speaking = speaking;
         }
 
         #endregion
