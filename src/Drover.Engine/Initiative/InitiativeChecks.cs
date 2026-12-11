@@ -55,8 +55,9 @@ public sealed class InitiativeChecks(
         }
 
         var now = time.GetUtcNow();
-        var holdsBrief = due.BriefDue && settings.NextBriefAt == claimUntil;
-        Reschedule(settings, settings.NextCheckAt == claimUntil, holdsBrief, now);
+        var claimedBrief = due.BriefDue && settings.NextBriefAt == claimUntil;
+        var holdsBrief = claimedBrief && IsCurrentBrief(settings, now);
+        Reschedule(settings, settings.NextCheckAt == claimUntil, claimedBrief, now);
 
         if (await FindEligibleBot(settings, now, cancellationToken) is not { } bot)
         {
@@ -139,6 +140,19 @@ public sealed class InitiativeChecks(
 
     private TimeSpan Interval => TimeSpan.FromMinutes(policies.Deployment.InitiativeCheckMinutes);
 
+    /// <summary>
+    /// Whether the due brief belongs to the person's current local day. The last brief or settings change anchors the
+    /// scheduled weekday, so a brief missed through an outage is advanced instead of firing days later.
+    /// </summary>
+    private static bool IsCurrentBrief(BotInitiative settings, DateTimeOffset now)
+    {
+        var zone = ZoneOf(settings.QuietHours.TimeZone);
+        var anchor = settings.LastBriefAt is { } last && last > settings.UpdatedAt ? last : settings.UpdatedAt;
+        var scheduled = InitiativeSchedule.NextBrief(settings.BriefTime, zone, anchor);
+        return scheduled <= now
+            && TimeZoneInfo.ConvertTime(scheduled, zone).Date == TimeZoneInfo.ConvertTime(now, zone).Date;
+    }
+
     #endregion
 
     #region Change Detection
@@ -157,6 +171,7 @@ public sealed class InitiativeChecks(
                 settings.BriefTime,
                 ZoneOf(settings.QuietHours.TimeZone),
                 now);
+            settings.UpdatedAt = now;
         }
     }
 

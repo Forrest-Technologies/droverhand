@@ -259,8 +259,15 @@ public sealed class InitiativeService(
         }
 
         var zone = TryZone(NeverSaved(settings) ? timeZone : settings.QuietHours.TimeZone);
-        settings.PausedUntil = paused ? InitiativeSchedule.NextMidnight(zone, time.GetUtcNow()) : null;
-        settings.UpdatedAt = time.GetUtcNow();
+        var now = time.GetUtcNow();
+        settings.PausedUntil = paused ? InitiativeSchedule.NextMidnight(zone, now) : null;
+
+        if (!paused)
+        {
+            SkipMissedBrief(settings, zone, now);
+        }
+
+        settings.UpdatedAt = now;
         var plan = (await initiatives.FindPlan(botId, userId, cancellationToken))?.Content ?? PlanContent.Empty;
         return new(
             bot,
@@ -320,6 +327,17 @@ public sealed class InitiativeService(
     }
 
     private TimeSpan CheckInterval => TimeSpan.FromMinutes(policies.Deployment.InitiativeCheckMinutes);
+
+    /// <summary>
+    /// A brief that came due while passes were paused is skipped, and the next weekday brief is planned.
+    /// </summary>
+    private static void SkipMissedBrief(BotInitiative settings, TimeZoneInfo zone, DateTimeOffset now)
+    {
+        if (settings.NextBriefAt <= now)
+        {
+            settings.NextBriefAt = InitiativeSchedule.NextBrief(settings.BriefTime, zone, now);
+        }
+    }
 
     /// <summary>
     /// Plans the person's next brief and check. A new level or a new set of inputs starts the checks from what the
