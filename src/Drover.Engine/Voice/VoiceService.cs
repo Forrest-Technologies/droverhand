@@ -26,6 +26,19 @@ public sealed class VoiceService(
 
     public const string BotIsWorking = "The bot is still working in this conversation. Call when it has finished.";
 
+    /// <summary>What every note about work still going on starts with, so the voice can tell it from the answer.</summary>
+    public const string ProgressPrefix = "Progress, not the answer:";
+
+    public const string StillWorking = $"{ProgressPrefix} the bot is still working.";
+
+    /// <summary>Work that ends sooner than this is answered with no note about its progress.</summary>
+    public static readonly TimeSpan ProgressAfter = TimeSpan.FromSeconds(4);
+
+    /// <summary>The least time between two notes about the same work, so the voice is not told of every step.</summary>
+    public static readonly TimeSpan ProgressEvery = TimeSpan.FromSeconds(10);
+
+    private const int MaxProgressTitleCharacters = 80;
+
     public const int CallHistoryMessages = 20;
 
     /// <summary>What the voice of a call is told when it was handed work and the person had said nothing to do.</summary>
@@ -919,7 +932,9 @@ public sealed class VoiceService(
     /// Does what the voice of a call handed over: <paramref name="asked"/> becomes the person's message in the
     /// conversation, exactly as if they had sent it, and the bot answers it in a run like any other, with its own
     /// model, rules, tools and limits. Each item is something for the voice to tell the person: that the bot waits
-    /// for them, and at the end what the bot replied or why there is no reply. No transaction is open while the run
+    /// for them, and at the end what the bot replied or why there is no reply. Work that takes a while also gives
+    /// notes that it goes on (<see cref="ProgressPrefix"/>), at most one every <see cref="ProgressEvery"/>, for the
+    /// voice to mention or leave. No transaction is open while the run
     /// is waited for. Stopping the wait does not stop the run.
     /// </summary>
     public async IAsyncEnumerable<string> DoWork(CallPlan plan, string? asked, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -944,6 +959,11 @@ public sealed class VoiceService(
 
         logger.LogInformation("A live call handed work to run {RunId} in thread {ThreadId}", run.Id, plan.ThreadId);
 
+        var lastNote = time.GetTimestamp();
+        var nextNote = ProgressAfter;
+        string? doing = null;
+        var waitsForAPerson = false;
+
         // A message sent while the bot works can be answered by a run that follows the one it joined.
         for (var watched = run; watched is not null;)
         {
@@ -954,6 +974,33 @@ public sealed class VoiceService(
                 if (happened is { Type: RunEventTypes.RunWaiting } && happened.RunId == run.RootRunId && Waiting(happened) is { } why)
                 {
                     yield return why;
+                    waitsForAPerson = true;
+                    continue;
+                }
+
+                if (happened is not null)
+                {
+                    // Anything that happens after the wait was told means the work is moving again.
+                    if (waitsForAPerson)
+                    {
+                        waitsForAPerson = false;
+                        lastNote = time.GetTimestamp();
+                        nextNote = ProgressEvery;
+                    }
+
+                    if (happened.Type is RunEventTypes.ToolRequested)
+                    {
+                        doing = ProgressTitle(RunEventTypes.Read<ToolRequested>(happened));
+                    }
+                }
+
+                // A heartbeat or any step is a moment to say the work goes on, when the last word on it is old.
+                if (!waitsForAPerson && time.GetElapsedTime(lastNote) >= nextNote)
+                {
+                    yield return doing is null ? StillWorking : Progress(doing);
+                    lastNote = time.GetTimestamp();
+                    nextNote = ProgressEvery;
+                    doing = null;
                 }
             }
 
@@ -963,6 +1010,23 @@ public sealed class VoiceService(
         }
 
         yield return await tenant.Transact(services => ReadOutcome(services, plan.ThreadId, run.Id, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>A note that the work goes on and what it is doing now, for the voice to mention or leave.</summary>
+    public static string Progress(string doing) => $"{StillWorking} Now: {doing}.";
+
+    // A tool's title can come from a server outside DroverHand: one short line of it is passed on, as a fact.
+    private static string? ProgressTitle(ToolRequested requested)
+    {
+        var title = string.IsNullOrWhiteSpace(requested.Title) ? requested.ToolName : requested.Title;
+        var line = string.Join(' ', title.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).TrimEnd('.');
+
+        return line.Length switch
+        {
+            0 => null,
+            > MaxProgressTitleCharacters => line[..MaxProgressTitleCharacters],
+            _ => line,
+        };
     }
 
     private static string? Waiting(RunEventResponse waiting) =>
