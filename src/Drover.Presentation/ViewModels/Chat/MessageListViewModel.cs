@@ -41,6 +41,16 @@ public sealed class MessageListViewModel : ObservableObject
 
     private string? announcedToolsBotName;
 
+    private bool awayFromFoot;
+
+    private bool newBelow;
+
+    private string? newestBelowKey;
+
+    private int newestBelowLength;
+
+    private bool writingBelow;
+
     #endregion
 
     #region Properties
@@ -83,9 +93,6 @@ public sealed class MessageListViewModel : ObservableObject
 
     /// <summary>The action that stands above the page while messages come before it.</summary>
     public static string EarlierLabel => "Show earlier messages";
-
-    /// <summary>The action that stands below the page while it does not end with the newest message.</summary>
-    public static string NewestLabel => "Go to newest messages";
 
     public string BotName { get; set; } = string.Empty;
 
@@ -224,6 +231,30 @@ public sealed class MessageListViewModel : ObservableObject
     /// </summary>
     public bool IsEmpty => !Loading && Messages.Count == 0 && !Thinking;
 
+    /// <summary>True while the reader is far enough above the newest message that the list must not follow it.</summary>
+    public bool AwayFromFoot => awayFromFoot;
+
+    /// <summary>True when a message arrived, grew or finished while the reader stayed above the newest message.</summary>
+    public bool NewBelow => newBelow;
+
+    /// <summary>True while the bot is working below the reader's place.</summary>
+    public bool WritingBelow =>
+        AwayFromFoot && (Thinking || Messages is [.., { Streaming: true }]);
+
+    /// <summary>True when the conversation can offer a useful return to its newest message.</summary>
+    public bool OffersJump => !Loading && Messages.Count > 0 && AwayFromFoot;
+
+    public static string JumpLabel => "Jump to latest";
+
+    public static string MoreBelowLabel => "More below";
+
+    /// <summary>The jump action's accessible name, including what changed below when there is something to say.</summary>
+    public string JumpName => WritingBelow
+        ? $"{JumpLabel}. {BotName} is writing below."
+        : NewBelow
+            ? $"{JumpLabel}. There is more below."
+            : JumpLabel;
+
     public string StartHint => $"No messages yet. Write to {BotName} below.";
 
     /// <summary>What is read out, politely: the newest reply sentence by sentence, each tool call's change, a failure.</summary>
@@ -247,18 +278,51 @@ public sealed class MessageListViewModel : ObservableObject
     /// </summary>
     public event Action? NewestRequested;
 
+    /// <summary>Raised after a jump so an editable conversation can put the cursor back in its message field.</summary>
+    public event Action? ComposerFocusRequested;
+
     #endregion
 
     #region Public Methods
 
     public void ShowNewest()
     {
+        SetAwayFromFoot(false);
+
         if (Window().ShowNewest())
         {
             OnPropertyChanged(string.Empty);
         }
 
         NewestRequested?.Invoke();
+    }
+
+    /// <summary>Returns to the newest message and asks an editable conversation to restore its message field.</summary>
+    public void Jump()
+    {
+        ShowNewest();
+        ComposerFocusRequested?.Invoke();
+    }
+
+    /// <summary>
+    /// Records whether the reader is away from the newest message. Its named notification lets the native list
+    /// refresh the overlaid jump action without redrawing every message.
+    /// </summary>
+    public void SetAwayFromFoot(bool away)
+    {
+        if (awayFromFoot == away)
+        {
+            return;
+        }
+
+        awayFromFoot = away;
+        if (!away)
+        {
+            newBelow = false;
+        }
+
+        writingBelow = WritingBelow;
+        OnPropertyChanged(nameof(AwayFromFoot));
     }
 
     /// <summary>
@@ -404,6 +468,7 @@ public sealed class MessageListViewModel : ObservableObject
             Spoken = AttentionWords.Failure(failure, BotName);
         }
 
+        NoticeNewBelow();
         var facts = new ConversationStatusFacts(Messages, Working || Thinking, Thinking, Waiting, Model, ModelIsChosen);
         Status.Show(facts, LoadUsage, Logger);
         Live = Later == 0 ? LiveWork.Of(facts, Run, LastRunTiming) : LiveWork.Rest;
@@ -434,6 +499,25 @@ public sealed class MessageListViewModel : ObservableObject
     #endregion
 
     #region Private Methods
+
+    private void NoticeNewBelow()
+    {
+        var newestMessage = Messages.Count > 0 ? Messages[^1] : null;
+        var key = newestMessage?.Key;
+        var length = newestMessage?.Text.Length ?? 0;
+        var writing = WritingBelow;
+
+        if (AwayFromFoot
+            && ((newestBelowKey is not null && (key != newestBelowKey || length != newestBelowLength))
+                || (writingBelow && !writing)))
+        {
+            newBelow = true;
+        }
+
+        newestBelowKey = key;
+        newestBelowLength = length;
+        writingBelow = writing;
+    }
 
     // The page over the messages as they are now. A conversation is worked out anew each time it changes, so the
     // page is taken again whenever the list is another one.

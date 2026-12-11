@@ -23,15 +23,6 @@ internal static class Keyed
         where TChild : FrameworkElement
     {
         var end = panel.Children.Count - tail;
-        Dictionary<string, TChild> kept = [];
-        for (var index = start; index < end; index++)
-        {
-            if (panel.Children[index] is TChild { Tag: string name } child)
-            {
-                kept[name] = child;
-            }
-        }
-
         var unchanged = end - start == items.Count;
         for (var index = 0; unchanged && index < items.Count; index++)
         {
@@ -40,7 +31,7 @@ internal static class Keyed
 
         if (!unchanged)
         {
-            Place(panel, items, key, make, kept, start, tail);
+            Place(panel, items, key, make, start, tail);
         }
 
         for (var index = 0; index < items.Count; index++)
@@ -57,11 +48,19 @@ internal static class Keyed
         IReadOnlyList<TItem> items,
         Func<TItem, string> key,
         Func<TItem, TChild> make,
-        Dictionary<string, TChild> kept,
         int start,
         int tail)
         where TChild : FrameworkElement
     {
+        Dictionary<string, TChild> kept = [];
+        for (var index = start; index < panel.Children.Count - tail; index++)
+        {
+            if (panel.Children[index] is TChild { Tag: string name } child)
+            {
+                kept[name] = child;
+            }
+        }
+
         HashSet<string> listed = [.. items.Select(key)];
         for (var index = panel.Children.Count - tail - 1; index >= start; index--)
         {

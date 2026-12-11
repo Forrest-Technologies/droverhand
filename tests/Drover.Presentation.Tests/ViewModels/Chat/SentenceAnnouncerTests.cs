@@ -56,5 +56,15 @@ public sealed class SentenceAnnouncerTests
         announcer.Next("b", "Other. More", streaming: true).Should().Be("Other.");
     }
 
+    [Fact]
+    public void Long_unbroken_text_keeps_the_last_complete_sentence_and_waits_for_the_rest()
+    {
+        var tail = new string('x', 20_000);
+        announcer.Next("a", "One. Two", true).Should().Be("One.");
+        announcer.Next("a", $"One. Two! {tail} 3.14...", true).Should().Be("Two!");
+        announcer.Next("a", $"One. Two! {tail} 3.14...\u2003Next", true).Should().Be($"{tail} 3.14...");
+        announcer.Next("a", "One.", true).Should().BeNull();
+    }
+
     #endregion
 }

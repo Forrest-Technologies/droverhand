@@ -840,9 +840,10 @@ The rules for a control that draws such a page, all of them in `MessageList`:
 - Draw the page, never the list (test: `The_message_list_draws_its_page_and_never_the_whole_conversation`).
 - When items come or go above the reader, hold the item they are reading where it is on the screen, in the same
   turn of the interface, so no frame shows it moved.
-- Put an action at each end that has more: "Show earlier messages" above, "Go to newest messages" below. Scrolling
-  does the same without them; they are how a keyboard and a screen reader get there, and while the keyboard is on
-  one the page does not grow by itself there, so the action stays under it.
+- Keep "Show earlier messages" above the page. While the reader is more than a touch target above the foot or
+  on an older page, "Jump to latest" stays over the bottom of the viewport. Its light means the bot is writing.
+  "More below" means content arrived while the reader was away. Pressing it or using End restores the newest
+  page and returns focus to the composer, or the list in read-only conversations.
 - What follows the newest item (the bot thinking, how the run ended) is shown only while the page ends with it.
 - Do not recycle elements. A child is kept by its key for as long as it is on the page (`Keyed.Sync`), so an open
   card, the focus and a selection outlive every change around them. A child that left the page is made again when

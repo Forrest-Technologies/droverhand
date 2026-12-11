@@ -82,6 +82,7 @@ internal static class LongConversationCheck
 
             var update = await Stream(list, model, scroller);
             var scroll = await ScrollBack(list, model, scroller);
+            await CheckJump(list, model, scroller);
             await GoFarBack(list, model, scroller);
             await LandOnAMoment(list, model, scroller);
             await ComeBackToNewest(list, model, scroller);
@@ -184,6 +185,28 @@ internal static class LongConversationCheck
 
         frames.Sort();
         return frames[frames.Count / 2];
+    }
+
+    private static async Task CheckJump(MessageList list, MessageListViewModel model, ScrollViewer scroller)
+    {
+        Volatile.Write(ref stage, "reading while the reply grows");
+        var jump = Named(list, "MessageListNewest") as JumpButton
+            ?? throw new InvalidOperationException("Missing jump button.");
+        await Until("the writing signal", () => jump.Visibility == Visibility.Visible && model.WritingBelow);
+        Expect(AutomationProperties.GetName(jump) == "Jump to latest. Sample lead bot is writing below.",
+            "The button did not name the bot writing below.");
+        var reading = FirstInView(list, scroller) ?? throw new InvalidOperationException("Missing reading position.");
+        var top = ViewTop(reading, scroller);
+        List<ChatMessage> next = [.. model.Messages];
+        next[^1] = next[^1] with { Text = $"{next[^1].Text} Sample ending.", Streaming = false };
+        model.Messages = next;
+        model.Update();
+        await Until("more below", () => AutomationProperties.GetName(jump) == "Jump to latest. There is more below.");
+        await Drawn(list, model);
+        Expect(Math.Abs(ViewTop(reading, scroller) - top) <= 1, "The reader moved as the reply finished.");
+        Expect(jump.ActualWidth >= Targets.Minimum && jump.ActualHeight >= Targets.Minimum, "Small jump target.");
+        model.Jump();
+        await Until("jump to latest", () => AtFoot(scroller) && jump.Visibility == Visibility.Collapsed);
     }
 
     // Going back through hundreds of messages never holds more than the page keeps: the far end lets go.
