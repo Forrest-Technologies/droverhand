@@ -757,9 +757,11 @@ public sealed class RunEngineTests(PostgresServer postgres)
         world.StartHost();
 
         var runId = await world.Post(await world.NewThread(), "Show a card");
-        await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
+        var run = await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
 
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
         world.Model.ToolsOffered[0].Should().NotContain("conversation_show");
+        (await world.ReadToolCalls(runId)).Should().BeEmpty();
     }
 
     [Fact]

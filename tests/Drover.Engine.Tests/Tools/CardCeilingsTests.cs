@@ -34,6 +34,7 @@ public sealed class CardCeilingsTests
             var rule = DeploymentPolicy.Rules.SingleOrDefault(candidate => candidate.Name == ruleName);
             rule.Should().NotBeNull($"{defaultName} is enforced by {ruleName}");
             rule!.Read(policy).Should().Be(defaults[defaultName]);
+            rule.Read(DeploymentPolicy.Hosted).Should().Be(defaults[defaultName]);
         }
     }
 

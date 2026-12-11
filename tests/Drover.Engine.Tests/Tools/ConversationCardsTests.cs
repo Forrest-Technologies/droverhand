@@ -195,6 +195,39 @@ public sealed class ConversationCardsTests(PostgresServer postgres)
     }
 
     [Fact]
+    public void No_card_field_carries_a_hidden_value_address_or_action()
+    {
+        var unsafeProperties = CardTypes()
+            .SelectMany(type => ReachableProperties(type))
+            .Where(property => LooksLikeAHiddenValue(property.Name) && !IsAllowedDisplayValue(property))
+            .Select(property => $"{property.DeclaringType!.Name}.{property.Name}")
+            .Distinct()
+            .Order()
+            .ToArray();
+        unsafeProperties.Should().BeEmpty();
+
+        var schema = ConversationCards.Show(defaults).InputSchema;
+        var schemaFields = SchemaFields(schema).ToArray();
+        string[] allowedSchemaPaths =
+        [
+            "$.properties.figures.items.properties.value",
+            "$.properties.rows.anyOf[1].items.properties.value",
+            "$.properties.rows.anyOf[1].items.properties.link",
+        ];
+        foreach (var allowedPath in allowedSchemaPaths)
+        {
+            schemaFields.Select(field => field.Path).Should().Contain(allowedPath);
+        }
+
+        var unsafeSchemaFields = schemaFields
+            .Where(field => LooksLikeAHiddenValue(field.Name) && !allowedSchemaPaths.Contains(field.Path))
+            .Select(field => field.Path)
+            .Order()
+            .ToArray();
+        unsafeSchemaFields.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task A_raised_count_is_used_for_both_the_schema_and_the_call()
     {
         const string Input = """{"kind":"choices","choices":["1","2","3","4","5","6","7","8","9"]}""";
@@ -316,6 +349,103 @@ public sealed class ConversationCardsTests(PostgresServer postgres)
         };
 
         return await ConversationCards.Show(limits).Run(call, TestContext.Current.CancellationToken);
+    }
+
+    private static IEnumerable<Type> CardTypes()
+    {
+        Assembly[] assemblies = [typeof(CardSpec).Assembly, typeof(ConversationCardsTests).Assembly];
+        return assemblies.Distinct()
+            .SelectMany(assembly => assembly.GetTypes())
+            .Where(type => typeof(CardSpec).IsAssignableFrom(type));
+    }
+
+    private static IEnumerable<PropertyInfo> ReachableProperties(Type type, HashSet<Type>? seen = null)
+    {
+        seen ??= [];
+        if (!seen.Add(type))
+        {
+            yield break;
+        }
+
+        if (type.HasElementType)
+        {
+            foreach (var inner in ReachableProperties(type.GetElementType()!, seen))
+            {
+                yield return inner;
+            }
+
+            yield break;
+        }
+
+        foreach (var argument in type.GetGenericArguments())
+        {
+            foreach (var inner in ReachableProperties(argument, seen))
+            {
+                yield return inner;
+            }
+        }
+
+        if (type.Namespace?.StartsWith("System", StringComparison.Ordinal) is true)
+        {
+            yield break;
+        }
+
+        foreach (var property in type.GetProperties())
+        {
+            yield return property;
+
+            foreach (var inner in ReachableProperties(property.PropertyType, seen))
+            {
+                yield return inner;
+            }
+        }
+    }
+
+    private static bool LooksLikeAHiddenValue(string name)
+    {
+        string[] unsafeWords = ["value", "url", "link", "href", "action"];
+        return unsafeWords.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsAllowedDisplayValue(PropertyInfo property) =>
+        property is { DeclaringType: var type, Name: var name }
+        && ((type == typeof(CardFigure) && name == nameof(CardFigure.Value))
+            || (type == typeof(CardRow) && name is nameof(CardRow.Value) or nameof(CardRow.Link)));
+
+    private static IEnumerable<(string Name, string Path)> SchemaFields(JsonElement schema, string path = "$")
+    {
+        if (schema.ValueKind is JsonValueKind.Object)
+        {
+            foreach (var property in schema.EnumerateObject())
+            {
+                var propertyPath = $"{path}.{property.Name}";
+                if (property.Name == "properties" && property.Value.ValueKind is JsonValueKind.Object)
+                {
+                    foreach (var field in property.Value.EnumerateObject())
+                    {
+                        yield return (field.Name, $"{propertyPath}.{field.Name}");
+                    }
+                }
+
+                foreach (var field in SchemaFields(property.Value, propertyPath))
+                {
+                    yield return field;
+                }
+            }
+        }
+        else if (schema.ValueKind is JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var item in schema.EnumerateArray())
+            {
+                foreach (var field in SchemaFields(item, $"{path}[{index}]"))
+                {
+                    yield return field;
+                }
+
+                index++;
+            }
+        }
     }
 
     #endregion
