@@ -74,26 +74,59 @@ public sealed class HonchoMemoryProviderTests : MemoryProviderConformance
 
         var recall = await provider.Recall(
             scope,
-            new MemoryRecallRequest("standing rule", 300, [scope.ThreadId]),
+            new MemoryRecallRequest("standing rule", 400, [scope.ThreadId]),
             Token);
 
         recall.Should().NotBeNull();
         recall!.Summary.Should().BeNull();
-        recall.Facts.Should().HaveCount(2);
+        recall.Facts.Should().ContainSingle();
         recall.Facts[0].Should().StartWith("[2026-12-09 16:45:00]");
         recall.Facts[0].Should()
             .Contain("Exception: a release manager")
             .And.Contain("unindented qualifier")
             .And.Contain("digit-prefixed qualifier");
-        recall.Facts[1].Should().StartWith("[2026-12-09 14:12:00]");
-        recall.OmittedFacts.Should().Be(1);
+        recall.OmittedFacts.Should().Be(2);
 
-        var memory = new RecalledServiceMemory(recall.Facts, recall.Summary, 300, recall.OmittedFacts);
+        var memory = new RecalledServiceMemory(recall.Facts, recall.Summary, 400, recall.OmittedFacts);
         var fitted = ServiceRecall.Fit(memory);
         fitted.Shown.Should().ContainSingle();
         fitted.Shown[0].Should().StartWith("[2026-12-09 16:45:00]");
         fitted.LeftOut.Should().Be(2);
         ServiceRecall.ToMessage(memory)!.Text.Should().Contain("2 recalled facts did not fit");
+    }
+
+    [Fact]
+    public async Task Notice_reservation_keeps_a_fitting_fallback_when_the_newest_fact_no_longer_fits()
+    {
+        const int Allowance = 400;
+        var newest = new string('n', 354);
+        var fallback = new string('f', 38);
+        var representation = $"""
+            ## Explicit Observations
+
+            [2026-12-09 16:45:00] {newest}
+            [2026-12-09 14:12:00] {fallback}
+            """;
+        using var fixture = new HonchoFixture
+        {
+            Response = JsonSerializer.Serialize(new { representation }),
+        };
+        using var provider = Provider(fixture);
+        var scope = NewScope();
+
+        var recall = await provider.Recall(
+            scope,
+            new MemoryRecallRequest("fallback", Allowance, [scope.ThreadId]),
+            Token);
+
+        recall.Should().NotBeNull();
+        RecallTextBudget.FactLineCharacters($"[2026-12-09 16:45:00] {newest}").Should().Be(380);
+        RecallTextBudget.FactLineCharacters($"[2026-12-09 14:12:00] {fallback}").Should().Be(64);
+        recall!.Facts.Should().ContainSingle().Which.Should().EndWith(fallback);
+        recall.OmittedFacts.Should().Be(1);
+        ServiceRecall.ToMessage(
+                new RecalledServiceMemory(recall.Facts, recall.Summary, Allowance, recall.OmittedFacts))!.Text
+            .Should().Contain(fallback).And.Contain("1 recalled fact did not fit");
     }
 
     [Fact]
