@@ -38,6 +38,8 @@ public sealed class SolutionLayoutTests
         // (docs/architecture/23-local-connector.md).
         ["Drover.Connector"] = ["Drover.Contracts"],
         ["Drover.Connector.Cli"] = ["Drover.Connector"],
+        // The Android companion hosts the connector on a phone (doc 24).
+        ["Drover.Companion"] = ["Drover.Connector"],
         ["Drover.Client"] = ["Drover.Contracts"],
         ["Drover.Presentation"] = ["Drover.Client", "Drover.Contracts"],
         // The desktop head alone runs the connector (doc 23, layer 4); its item group says so.
