@@ -2,6 +2,55 @@ namespace Drover.Adapters.Tests.Voice;
 
 public sealed class TalkingAvatarConformanceTests : LiveAvatarConformance
 {
+    #region Public Methods
+
+    [Fact]
+    public async Task Pictures_say_whether_the_face_was_saying_a_reply()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        var subject = await Start(token);
+        await using var wire = (ProviderWire)subject.Wire;
+        await using var avatar = subject.Avatar;
+        await using var frames = avatar.Video(token).GetAsyncEnumerator(token);
+
+        // The video is only read while someone is watching it.
+        var first = frames.MoveNextAsync().AsTask();
+        await Task.WhenAll(first, subject.ProduceFrame(token));
+        (await first).Should().BeTrue();
+        frames.Current.Speaking.Should().BeFalse("a face says nothing until it is given speech");
+        var producing = wire.ProducePictures(token);
+
+        await wire.Say(new { type = "speech_started" }, token);
+        await PicturesUntil(talking: true);
+        await wire.Say(new { type = "speech_ended", playedMs = 120 }, token);
+        await PicturesUntil(talking: false);
+        await wire.Say(new { type = "speech_started" }, token);
+        await PicturesUntil(talking: true);
+        await wire.Say(new { type = "cleared", playedMs = 40 }, token);
+        await PicturesUntil(talking: false);
+        await timeout.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => producing);
+
+        async Task<LiveAvatarFrame> NextPicture()
+        {
+            (await frames.MoveNextAsync()).Should().BeTrue();
+            return frames.Current;
+        }
+
+        // The word arrives on the control socket beside the pictures, so a picture already on its way may precede it.
+        async Task PicturesUntil(bool talking)
+        {
+            while ((await NextPicture()).Speaking != talking)
+            {
+                token.ThrowIfCancellationRequested();
+            }
+        }
+    }
+
+    #endregion
+
     #region Overrides
 
     protected override async Task<LiveAvatarUnderTest> Start(CancellationToken cancellationToken)
@@ -117,6 +166,10 @@ public sealed class TalkingAvatarConformanceTests : LiveAvatarConformance
 
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        // A synthetic 32 × 32 red IDR with its parameter sets in one STAP-A packet.
+        private static byte[] Picture { get; } =
+            Convert.FromBase64String("eAAVZ0LACtkJbARAAAADAEAAAAejxImSAAVoy4PLIAAWZYiEBLxGKAAKi8cAASjY4AAvrSddeA==");
+
         #endregion
 
         #region Public Methods
@@ -164,10 +217,11 @@ public sealed class TalkingAvatarConformanceTests : LiveAvatarConformance
         public async Task Interrupted(CancellationToken cancellationToken) =>
             (await Read(cancellationToken)).GetProperty("type").GetString().Should().Be("clear");
 
+        public Task Say<T>(T message, CancellationToken cancellationToken) => Send(message, cancellationToken);
+
         public async Task ProduceFrame(CancellationToken cancellationToken)
         {
-            // A synthetic 32 × 32 red IDR with its parameter sets in one STAP-A packet.
-            var packet = Convert.FromBase64String("eAAVZ0LACtkJbARAAAADAEAAAAejxImSAAVoy4PLIAAWZYiEBLxGKAAKi8cAASjY4AAvrSddeA==");
+            var packet = Picture;
             // The first RTP marker establishes the access-unit boundary. An access-unit delimiter
             // by itself has no picture and must not stop the subsequent keyframes from arriving.
             byte[] delimiter = [0x09, 0xf0];
@@ -178,6 +232,15 @@ public sealed class TalkingAvatarConformanceTests : LiveAvatarConformance
             for (var timestamp = 6000u; timestamp <= 18_000; timestamp += 3000)
             {
                 await peer.SendVideoRtpAsync(packet, timestamp, marker: true, cancellationToken: cancellationToken);
+                await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken);
+            }
+        }
+
+        public async Task ProducePictures(CancellationToken cancellationToken)
+        {
+            for (var timestamp = 21_000u; ; timestamp += 3000)
+            {
+                await peer.SendVideoRtpAsync(Picture, timestamp, marker: true, cancellationToken: cancellationToken);
                 await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken);
             }
         }

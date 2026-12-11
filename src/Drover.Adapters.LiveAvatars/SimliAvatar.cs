@@ -14,6 +14,9 @@ internal sealed class SimliAvatar(
 
     private Task listening = Task.CompletedTask;
 
+    // Whether Simli last said the face was talking. It says so on the signaling socket, beside the pictures.
+    private volatile bool speaking;
+
     #endregion
 
     #region Public Methods
@@ -121,7 +124,7 @@ internal sealed class SimliAvatar(
     public async IAsyncEnumerable<LiveAvatarFrame> Video([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var receiving = CancellationTokenSource.CreateLinkedTokenSource(ended.Token, cancellationToken);
-        using var video = new AvatarVideo(videoLimits);
+        using var video = new AvatarVideo(videoLimits, () => speaking);
         await foreach (var frame in video.Read(peer, logger, receiving.Token))
         {
             yield return frame;
@@ -182,6 +185,10 @@ internal sealed class SimliAvatar(
                 else if (message.Type is SimliEventType.Start && peer.State is PeerConnectionState.Connected)
                 {
                     ready.TrySetResult();
+                }
+                else if (message.Type is SimliEventType.Speak or SimliEventType.Silent)
+                {
+                    speaking = message.Type is SimliEventType.Speak;
                 }
                 else if (message.IsError || message.Type is SimliEventType.Stop
                     || message.RawText?.StartsWith("STOP ", StringComparison.OrdinalIgnoreCase) is true)

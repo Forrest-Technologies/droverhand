@@ -180,15 +180,156 @@ public sealed class CallViewModelTests : VoiceTest
 
         await Until(() => model.AvatarFrame is not null && model.State is CallState.Speaking);
         model.AvatarFrame.Should().Equal(1, 2, 3);
-        Playback.Output!.Queued.Should().ContainSingle();
+        Playback.Output!.Queued.Should().BeEmpty("the voice waits for the face to start saying it");
 
         line.Say(new(VoiceCallMessages.AvatarUnavailable));
         await Until(() => model.AvatarNote is not null);
+        Playback.Output!.Queued.Should().ContainSingle("with no face to wait for, the voice plays");
         model.AvatarFrame.Should().BeNull();
         model.AvatarNote.Should().Be(VoiceWords.AvatarUnavailable);
         model.VideoOn.Should().BeFalse("the camera button can ask for the video again");
         model.InCall.Should().BeTrue();
         model.Problem.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task An_answers_voice_waits_for_the_live_face_to_start_saying_it()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        line.Play(new byte[4800]);
+        line.Play(new byte[4800]);
+        await Until(() => model.State is CallState.Speaking);
+        var speaker = Playback.Output!;
+
+        // The face is still quiet: its pictures show as they come, and the voice is not heard yet.
+        await ReceivePicture(2, null, null, model);
+        model.AvatarFrame.Should().Equal(2);
+        speaker.Queued.Should().BeEmpty();
+
+        // Its first picture of the answer starts the voice, with all that arrived meanwhile, in order.
+        await ReceivePicture(3, 0, 1, model);
+        speaker.Queued.Should().HaveCount(2);
+        model.AvatarFrame.Should().Equal(3);
+
+        // What follows sound still playing is not kept back: the face is already in step with it.
+        line.Say(new(VoiceCallMessages.BotSaid) { Text = "First answer." });
+        line.Play(new byte[4800]);
+        await Until(() => speaker.Queued.Count == 3);
+    }
+
+    [Fact]
+    public async Task A_quiet_face_still_showing_the_last_answer_does_not_start_the_next_ones_voice()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        line.Play(new byte[4800]);
+        await Until(() => model.State is CallState.Speaking);
+        var speaker = Playback.Output!;
+        await ReceivePicture(2, 0, 1, model);
+        speaker.Queued.Should().ContainSingle();
+        speaker.Play(100);
+        line.Say(new(VoiceCallMessages.BotSaid) { Text = "First answer." });
+        await Until(() => model.BotWords == "First answer.");
+        speaker.Drain();
+        await Until(() => model.State is CallState.Listening);
+
+        line.Play(new byte[4800]);
+        await Until(() => model.State is CallState.Speaking);
+        await ReceivePicture(3, 100, 1, model);
+        speaker.Queued.Should().ContainSingle("the picture is of the end of the answer before");
+        model.AvatarFrame.Should().Equal(3);
+
+        await ReceivePicture(4, 20, 2, model);
+        speaker.Queued.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_face_that_does_not_start_in_time_is_not_waited_for_again_until_it_shows_an_answer()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        line.Play(new byte[4800]);
+        await Until(() => model.State is CallState.Speaking);
+        var speaker = Playback.Output!;
+        speaker.Queued.Should().BeEmpty();
+
+        Time.Advance(CallViewModel.FaceWait);
+        await Until(() => speaker.Queued.Count == 1);
+        speaker.Play(100);
+        line.Say(new(VoiceCallMessages.BotSaid) { Text = "First answer." });
+        await Until(() => model.BotWords == "First answer.");
+        speaker.Drain();
+        await Until(() => model.State is CallState.Listening);
+
+        // The face never said where its pictures belong, so the next answer plays at once.
+        await ReceivePicture(2, null, null, model);
+        line.Play(new byte[4800]);
+        await Until(() => speaker.Queued.Count == 2);
+        speaker.Play(100);
+        line.Say(new(VoiceCallMessages.BotSaid) { Text = "Second answer." });
+        await Until(() => model.BotWords == "Second answer.");
+        speaker.Drain();
+        await Until(() => model.State is CallState.Listening);
+
+        // Once it has shown a picture of an answer, the voice waits for it again.
+        await ReceivePicture(3, 100, 2, model);
+        line.Play(new byte[4800]);
+        await Until(() => model.State is CallState.Speaking);
+        speaker.Queued.Should().HaveCount(2);
+        await ReceivePicture(4, 0, 3, model);
+        speaker.Queued.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task A_voice_kept_for_the_face_is_never_played_once_the_person_talks_over_it()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        line.Play(new byte[4800]);
+        await Until(() => model.State is CallState.Speaking);
+        var speaker = Playback.Output!;
+
+        line.Say(new(VoiceCallMessages.PersonStarted));
+        await Until(() => line.FramesSent.Any(frame => frame.Type is VoiceCallMessages.Interrupt));
+        line.FramesSent.Single(frame => frame.Type is VoiceCallMessages.Interrupt).HeardMs.Should().Be(0);
+        Time.Advance(CallViewModel.FaceWait);
+        await ReceivePicture(2, 0, 1, model);
+        speaker.Queued.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_answer_whose_voice_is_kept_for_the_face_is_not_over_until_it_has_played()
+    {
+        var model = await Connected(facedBot, video: true);
+        line.Say(new(VoiceCallMessages.Ready));
+        await ReceivePicture(1, null, null, model);
+        line.Play(new byte[4800]);
+        line.Say(new(VoiceCallMessages.BotSaid) { Text = "A short answer." });
+        await Until(() => model.BotWords == "A short answer.");
+        var speaker = Playback.Output!;
+        model.State.Should().Be(CallState.Speaking);
+        speaker.Queued.Should().BeEmpty();
+
+        await ReceivePicture(2, 0, 1, model);
+        speaker.Queued.Should().ContainSingle();
+        model.State.Should().Be(CallState.Speaking);
+        speaker.Play(100);
+        speaker.Drain();
+        await Until(() => model.State is CallState.Listening);
+    }
+
+    [Fact]
+    public async Task A_voice_call_never_waits_for_a_face()
+    {
+        var model = await Ready();
+        line.Play(new byte[4800]);
+        await Until(() => Playback.Output!.Queued.Count == 1);
+        model.State.Should().Be(CallState.Speaking);
     }
 
     [Fact]
@@ -322,9 +463,9 @@ public sealed class CallViewModelTests : VoiceTest
     {
         var model = await Connected(facedBot, video: true);
         line.Say(new(VoiceCallMessages.Ready));
-        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [1] });
         line.Play(new byte[4800]);
-        await Until(() => Playback.Output!.Queued.Count == 1);
+        line.Say(new(VoiceCallMessages.AvatarFrame) { Jpeg = [1] });
+        await Until(() => Playback.Output!.Queued.Count == 1 && model.AvatarFrame is [1]);
 
         line.Say(new(VoiceCallMessages.PersonStarted));
         await Until(() => line.FramesSent.Any(frame => frame.Type is VoiceCallMessages.Interrupt));
@@ -332,9 +473,9 @@ public sealed class CallViewModelTests : VoiceTest
         line.Say(new(VoiceCallMessages.PersonSaid) { Text = "New question" });
         line.Play(new byte[4800]);
         var speaker = Playback.Output!;
-        await Until(() => speaker.Queued.Count == 2);
 
         await ReceivePicture(2, 0, 2, model);
+        speaker.Queued.Should().HaveCount(2, "the face is on an answer, whatever the server calls it");
         model.AvatarFrame.Should().Equal(1);
         Time.Advance(TimeSpan.FromMilliseconds(600));
         speaker.Play(40);
@@ -361,9 +502,9 @@ public sealed class CallViewModelTests : VoiceTest
     {
         var model = await Connected(facedBot, video: true);
         line.Say(new(VoiceCallMessages.Ready));
-        await ReceivePicture(1, null, null, model);
         line.Play(new byte[4800]);
         await Until(() => Playback.Output!.Queued.Count == 1);
+        await ReceivePicture(1, null, null, model);
 
         for (var answer = 2; answer <= 4; answer++)
         {

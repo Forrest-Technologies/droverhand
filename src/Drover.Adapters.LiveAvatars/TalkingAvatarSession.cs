@@ -12,6 +12,9 @@ internal sealed class TalkingAvatarSession(
 
     private Task listening = Task.CompletedTask;
 
+    // Whether the provider last said a reply's audio was playing. It says so on the control socket.
+    private volatile bool speaking;
+
     #endregion
 
     #region Constants
@@ -105,7 +108,7 @@ internal sealed class TalkingAvatarSession(
     public async IAsyncEnumerable<LiveAvatarFrame> Video([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var receiving = CancellationTokenSource.CreateLinkedTokenSource(ended.Token, cancellationToken);
-        using var video = new AvatarVideo(videoLimits);
+        using var video = new AvatarVideo(videoLimits, () => speaking);
         await foreach (var frame in video.Read(peer, logger, receiving.Token))
         {
             yield return frame;
@@ -220,7 +223,13 @@ internal sealed class TalkingAvatarSession(
         {
             while (await Read(ended.Token) is { } message && Type(message) is not ("error" or "republished"))
             {
-                // Speech events describe the provider's audio. The call plays its own audio.
+                // The call plays its own audio. The speech events say when the face is saying it.
+                speaking = Type(message) switch
+                {
+                    "speech_started" => true,
+                    "speech_ended" or "cleared" => false,
+                    _ => speaking,
+                };
             }
         }
         catch (Exception failure) when (failure is WebSocketException or IOException or JsonException

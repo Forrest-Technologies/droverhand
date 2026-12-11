@@ -360,7 +360,15 @@ back until an earlier one is acknowledged, so a slow connection or a slow reader
 growing queue of old ones: the lips stay with the voice. The limit has no timeout. In the browser a picture is
 decoded before it is acknowledged; the other heads decode beside the reader and skip to the newest picture
 themselves. The avatar receives speech after the
-call socket has sent it. Frames
+call socket has sent it. A provider takes a moment to start mouthing speech it was sent, and both providers say
+when the face starts and stops talking (`LiveAvatarFrame.Speaking`). The server gives a picture a speech position
+only while the face is talking and moves that position by the picture clock, so a position is the speech the face
+is showing, not the speech most recently sent. If a face is sent speech and does not say it started talking within
+two seconds, the server places pictures from when the speech was sent for the rest of the call. On a video call
+the client keeps the first sound of each answer off the loudspeaker until the face's first picture of that answer
+arrives, for at most one second, so the voice and the lips start together; after a face misses that second the
+client does not wait for it again until it shows an answer. A person talking over the bot drops any voice that
+was being kept. Frames
 with a speech position wait briefly for the device's audio playback to reach that position. If playback stops
 advancing or video stays more than a second ahead, the newest picture shows while timing recovers. The call stays
 connecting and leaves the microphone off until the first usable picture arrives or avatar setup falls back to
