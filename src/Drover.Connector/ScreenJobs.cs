@@ -145,6 +145,12 @@ public sealed class ScreenJobs(
 
     public const string TreeCutLine = "(The rest of the tree was left out.)";
 
+    public const string DirectionSentence = "The direction is up, down, left or right.";
+
+    public const string OpenWhatSentence = "Give app, the name of an app as the computer shows it, or link, a web link. Not both.";
+
+    public const string WebLinkSentence = "The link is a web link that starts with https:// or http://.";
+
     /// <summary>The most characters remembered of what was typed into one window.</summary>
     public const int TypedTailCharacters = 256;
 
@@ -225,7 +231,8 @@ public sealed class ScreenJobs(
 
     public static bool IsScreenJob(string kind) =>
         kind is ConnectorJobKinds.ScreenWindows or ConnectorJobKinds.ScreenLook or ConnectorJobKinds.ScreenClick
-            or ConnectorJobKinds.ScreenType or ConnectorJobKinds.ScreenKey or ConnectorJobKinds.ScreenScroll;
+            or ConnectorJobKinds.ScreenType or ConnectorJobKinds.ScreenKey or ConnectorJobKinds.ScreenScroll
+            or ConnectorJobKinds.ScreenOpen;
 
     /// <summary>
     /// What a job from another conversation is told while one holds the screen: which bot holds it, when it is free
@@ -292,6 +299,9 @@ public sealed class ScreenJobs(
     }
 
     public static string BackgroundSentence(string app) => $"{app} cannot be used in the background.";
+
+    /// <summary>What an opened app is answered with: it is on the screen, and its windows are not listed yet.</summary>
+    public static string OpenedSentence(string app) => $"{app} is open. List the windows again to use it.";
 
     /// <summary>What the first action in an app in a conversation is answered, while the app shows its prompt.</summary>
     public static string NeedsYesSentence(string bot, string app) => $"{bot} needs your yes to use {app}.";
@@ -609,6 +619,7 @@ public sealed class ScreenJobs(
                 ConnectorJobKinds.ScreenType => Type(Read<LocalScreenTypeJob>(request)),
                 ConnectorJobKinds.ScreenKey => Key(Read<LocalScreenKeyJob>(request)),
                 ConnectorJobKinds.ScreenScroll => Scroll(Read<LocalScreenScrollJob>(request)),
+                ConnectorJobKinds.ScreenOpen => Open(Read<LocalScreenOpenJob>(request), asking, bot, caller),
                 _ => new Checked($"This connector does not do {kind} jobs. Update the connector on this computer.", null),
             };
 
@@ -862,9 +873,18 @@ public sealed class ScreenJobs(
             return new(refusal, null);
         }
 
-        if (job.Direction is not ("up" or "down"))
+        ScreenDirection? direction = job.Direction switch
         {
-            return new("The direction is up or down.", null);
+            "up" => ScreenDirection.Up,
+            "down" => ScreenDirection.Down,
+            "left" => ScreenDirection.Left,
+            "right" => ScreenDirection.Right,
+            _ => null,
+        };
+
+        if (direction is not { } way)
+        {
+            return new(DirectionSentence, null);
         }
 
         if (job.Amount is < 1 or > ConnectorLimits.MaxScrollClicks)
@@ -877,9 +897,54 @@ public sealed class ScreenJobs(
             null,
             cancellationToken => Act(
                 job.Window,
-                [(foreground, stopping) => screen.Scroll(job.Window, target, job.Direction == "up", job.Amount, foreground, stopping)],
+                [(foreground, stopping) => screen.Scroll(job.Window, target, way, job.Amount, foreground, stopping)],
                 cancellationToken),
             Listed(job.Window));
+    }
+
+    /// <summary>
+    /// Opens an app by its name, or a web link in the app that opens it. Nothing is opened before the app that would
+    /// open is known: it is checked as an action in it would be, refused apps and the person's yes alike, so a bot
+    /// cannot open by name what it could not use by touch. A link is a web link and nothing else, so no link starts
+    /// a call, a message or an app's own scheme.
+    /// </summary>
+    private Checked Open(LocalScreenOpenJob? job, Holder asking, string bot, ScreenCaller caller)
+    {
+        if (job is null)
+        {
+            return new(IncompleteSentence, null);
+        }
+
+        if (OpeningRefusal(job.App, job.Link, out var link) is { } refusal)
+        {
+            return new(refusal, null);
+        }
+
+        return new(
+            null,
+            async cancellationToken =>
+            {
+                if (StoppedByThePerson())
+                {
+                    return NotDone(TakenBackSentence);
+                }
+
+                var app = await screen.Opener(job.App?.Trim(), link, cancellationToken);
+
+                if ((AppRefusal(app) ?? await Unanswered(asking, bot, caller, app, cancellationToken)) is { } refused)
+                {
+                    return NotDone(refused);
+                }
+
+                if (StoppedByThePerson())
+                {
+                    return NotDone(TakenBackSentence);
+                }
+
+                return await screen.Open(app, link, cancellationToken) is ScreenAct.Done
+                    ? Ok(new LocalScreenActionResult(true, OpenedSentence(NameOf(app))))
+                    : NotDone(BackgroundSentence(NameOf(app)));
+            });
     }
 
     #endregion
@@ -1279,6 +1344,41 @@ public sealed class ScreenJobs(
         }
 
         return ScreenLimits.Typed(keys) is { } character ? ShapeRefusal(window, character.ToString()) : null;
+    }
+
+    /// <summary>
+    /// Why an opening cannot be asked for: it names neither an app nor a link, or both, a name that is not a short
+    /// line of text, or a link that is not an absolute web link. <paramref name="link"/> is the link when it is one.
+    /// </summary>
+    internal static string? OpeningRefusal(string? app, string? link, out Uri? web)
+    {
+        web = null;
+        var named = !string.IsNullOrWhiteSpace(app);
+        var linked = !string.IsNullOrWhiteSpace(link);
+
+        if (named == linked)
+        {
+            return OpenWhatSentence;
+        }
+
+        if (named)
+        {
+            return app!.Trim().Length > ConnectorLimits.MaxAppNameCharacters || app.Any(char.IsControl)
+                ? $"The app's name is at most {ConnectorLimits.MaxAppNameCharacters} characters on one line."
+                : null;
+        }
+
+        if (link!.Length > ConnectorLimits.MaxLinkCharacters
+            || link.Any(character => char.IsControl(character) || char.IsWhiteSpace(character))
+            || !Uri.TryCreate(link, UriKind.Absolute, out var parsed)
+            || parsed.Scheme is not ("https" or "http")
+            || string.IsNullOrEmpty(parsed.Host))
+        {
+            return WebLinkSentence;
+        }
+
+        web = parsed;
+        return null;
     }
 
     private static string? ElementRefusal(string? element) =>

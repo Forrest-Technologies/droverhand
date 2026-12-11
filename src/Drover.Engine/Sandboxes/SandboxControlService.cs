@@ -887,7 +887,7 @@ public sealed class SandboxControlService(
         "key" => (DesktopCommands.Key(input.Keys ?? []), "press the keys"),
         "scroll" => (
             DesktopCommands.Scroll(
-                Word<ScrollDirection>(input.Direction, null) ?? throw new BuiltinToolException("Scroll up or down."),
+                Word<ScrollDirection>(input.Direction, null) ?? throw new BuiltinToolException("Scroll up, down, left or right."),
                 input.Amount ?? 3,
                 input.X,
                 input.Y),

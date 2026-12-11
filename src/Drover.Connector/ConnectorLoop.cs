@@ -28,6 +28,9 @@ public sealed class ConnectorLoop(
     /// <summary>Whose screen jobs these are, by the names the server gave at pairing. Read once, when the loop starts.</summary>
     private ScreenCaller? caller;
 
+    /// <summary>How many claims in a row could not reach the server.</summary>
+    private int failedClaims;
+
     #endregion
 
     #region Constants
@@ -115,16 +118,28 @@ public sealed class ConnectorLoop(
             await screen.Offered(cancellationToken));
     }
 
+    /// <summary>
+    /// The next job, or null. A claim waits at the server for a job, so a phone's network or a proxy may drop it
+    /// while it waits: the first claim that fails is asked again at once, so a job queued meanwhile is not left
+    /// waiting, and only a second failure in a row waits <see cref="RetryAfter"/>.
+    /// </summary>
     private async Task<ConnectorJobAssignment?> ClaimOrWait(CancellationToken cancellationToken)
     {
         try
         {
-            return await api.Claim(cancellationToken);
+            var job = await api.Claim(cancellationToken);
+            failedClaims = 0;
+            return job;
         }
         catch (HttpRequestException exception)
         {
             logger.LogWarning(exception, "The server could not be reached. Trying again.");
-            await Task.Delay(RetryAfter, time, cancellationToken);
+
+            if (++failedClaims > 1)
+            {
+                await Task.Delay(RetryAfter, time, cancellationToken);
+            }
+
             return null;
         }
     }

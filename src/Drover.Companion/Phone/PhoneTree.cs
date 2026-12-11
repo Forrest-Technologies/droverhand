@@ -2,9 +2,10 @@ namespace Drover.Companion.Phone;
 
 /// <summary>
 /// Writes a window's accessibility tree as the text a bot reads: one line for each node that says something or can be
-/// used, indented under the line it belongs to, with an element id on what can be clicked, typed into or scrolled.
-/// What a password field holds is never written. What the tree says is the screen's own text: data for the bot, and
-/// nothing here reads it.
+/// used, indented under the line it belongs to, each with an element id and the point at its middle in the pixels of
+/// the picture taken with it. A bot can act on any line, even text an app draws with no button of its own, and a
+/// point in the picture never has to be guessed from pixels. What a password field holds is never written. What the
+/// tree says is the screen's own text: data for the bot, and nothing here reads it.
 /// </summary>
 public static class PhoneTree
 {
@@ -13,8 +14,8 @@ public static class PhoneTree
     /// <summary>The most nodes read from one window; the rest is left out and the tree says so.</summary>
     public const int MaxNodes = 4000;
 
-    /// <summary>The most characters of one node's words.</summary>
-    public const int MaxTextCharacters = 200;
+    /// <summary>The most characters of one node's words, so a paragraph of a message or a page is read whole.</summary>
+    public const int MaxTextCharacters = 1000;
 
     /// <summary>How deep the tree is followed. A tree deeper than this is one no person could use either.</summary>
     public const int MaxDepth = 80;
@@ -27,13 +28,17 @@ public static class PhoneTree
 
     #region Public Methods
 
-    /// <summary>The tree of <paramref name="root"/> as text, and the node each element id stands for.</summary>
-    public static PhoneTreeText Write(PhoneNode root)
+    /// <summary>
+    /// The tree of <paramref name="root"/> as text, and the node each element id stands for. <paramref name="area"/>
+    /// is the part of the display the picture shows, and <paramref name="picture"/> the picture's size: each line's
+    /// point is in that picture's pixels, as a click at x and y takes it.
+    /// </summary>
+    public static PhoneTreeText Write(PhoneNode root, PhoneBounds area, ScreenSize picture)
     {
         var text = new StringBuilder();
         Dictionary<string, int> elements = [];
         var seen = 0;
-        var complete = Write(root, 0, 0, text, elements, ref seen);
+        var complete = Write(root, new Placing(area, picture), 0, 0, text, elements, ref seen);
 
         if (!complete)
         {
@@ -48,7 +53,7 @@ public static class PhoneTree
     #region Private Methods
 
     /// <summary>False when the limit of nodes was reached and something was left out.</summary>
-    private static bool Write(PhoneNode node, int depth, int indent, StringBuilder text, Dictionary<string, int> elements, ref int seen)
+    private static bool Write(PhoneNode node, Placing placing, int depth, int indent, StringBuilder text, Dictionary<string, int> elements, ref int seen)
     {
         if (seen >= MaxNodes)
         {
@@ -80,11 +85,13 @@ public static class PhoneTree
                 text.Append(" (").Append(states).Append(')');
             }
 
-            if (usable)
+            var id = $"e{elements.Count + 1}";
+            elements[id] = node.Key;
+            text.Append(" [").Append(id).Append(']');
+
+            if (placing.Middle(node.Bounds) is var (x, y))
             {
-                var id = $"e{elements.Count + 1}";
-                elements[id] = node.Key;
-                text.Append(" [").Append(id).Append(']');
+                text.Append(" at ").Append(x).Append(',').Append(y);
             }
 
             text.Append('\n');
@@ -93,7 +100,7 @@ public static class PhoneTree
 
         foreach (var child in node.Children)
         {
-            if (!Write(child, depth + 1, indent, text, elements, ref seen))
+            if (!Write(child, placing, depth + 1, indent, text, elements, ref seen))
             {
                 return false;
             }
@@ -195,6 +202,20 @@ public static class PhoneTree
         }
 
         return string.Join(", ", states);
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    /// <summary>Where on the display the picture was taken, and its size.</summary>
+    private readonly record struct Placing(PhoneBounds Area, ScreenSize Picture)
+    {
+        /// <summary>The middle of the part of a node the picture shows, in its pixels; null when it shows none of it.</summary>
+        public (int X, int Y)? Middle(PhoneBounds bounds) =>
+            bounds.Within(Area) is { IsEmpty: false } shown
+                ? PhonePicture.InPicture(Area, Picture, shown.Left + (shown.Width / 2), shown.Top + (shown.Height / 2))
+                : null;
     }
 
     #endregion

@@ -14,6 +14,8 @@ public enum ScrollDirection
 {
     Up,
     Down,
+    Left,
+    Right,
 }
 
 
@@ -396,7 +398,14 @@ public static class DesktopCommands
             move = ["mousemove", Number(atX), Number(atY)];
         }
 
-        var wheel = direction is ScrollDirection.Up ? "4" : "5";
+        // X11's wheel buttons: 4 and 5 turn it up and down, 6 and 7 tilt it left and right.
+        var wheel = direction switch
+        {
+            ScrollDirection.Up => "4",
+            ScrollDirection.Down => "5",
+            ScrollDirection.Left => "6",
+            _ => "7",
+        };
         return Command(["xdotool", .. move, "click", "--repeat", Number(amount), wheel]);
     }
 

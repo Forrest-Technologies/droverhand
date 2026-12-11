@@ -166,6 +166,33 @@ public sealed class ConnectorLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_dropped_claim_is_asked_again_at_once_and_only_a_second_waits()
+    {
+        var (server, http, tokens) = await Paired();
+        await File.WriteAllTextAsync(Path.Combine(Site, "a.txt"), "hello", Token);
+        var clock = new FakeTimeProvider();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        using var loop = new ConnectorLoop(new ConnectorApi(http, tokens, TimeProvider.System), new ConnectorSettings([], [], null), Guard(), tokens, NullLogger.Instance, clock);
+        server.ClaimsToDrop = 1;
+        var running = loop.Run(stop.Token);
+
+        var once = await server.Queue(ConnectorJobKinds.ReadFile, new LocalPathJob("a.txt")).WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        once.IsError.Should().BeFalse("one dropped claim is asked again with no wait, and the clock never moved");
+        server.ClaimsToDrop = 2;
+        await Until(() => server.ClaimsToDrop <= 0);
+        var twice = server.Queue(ConnectorJobKinds.ReadFile, new LocalPathJob("a.txt"));
+        await Task.Delay(300, Token);
+        twice.IsCompleted.Should().BeFalse("a second failure in a row waits before it asks again");
+        clock.Advance(ConnectorLoop.RetryAfter);
+        (await twice.WaitAsync(TimeSpan.FromSeconds(10), Token)).IsError.Should().BeFalse();
+
+        await stop.CancelAsync();
+        await running;
+        http.Dispose();
+    }
+
+    [Fact]
     public async Task An_unattended_job_is_refused_when_the_setting_is_off_here()
     {
         var (server, http, tokens) = await Paired();

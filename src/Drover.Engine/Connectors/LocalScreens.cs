@@ -1,7 +1,7 @@
 namespace Drover.Engine.Connectors;
 
 /// <summary>
-/// What the six screen tools do on the server: check, when the call runs, every rule the run was offered them under,
+/// What the seven screen tools do on the server: check, when the call runs, every rule the run was offered them under,
 /// find the computer the call means among those of the run's own person, decide whether the call waits for that
 /// person's approval of the screen in this conversation, and hand the job to <see cref="ConnectorBroker"/>. The
 /// approval is its own: one for the computer's folders never covers its screen, nor the reverse. No tenant scope is open while a job waits. A picture goes from the job's outcome to
@@ -246,6 +246,41 @@ public sealed class LocalScreens(
         return await Act(call, computer, ConnectorJobKind.ScreenScroll, JsonSerializer.SerializeToElement(request), cancellationToken);
     }
 
+    /// <summary>
+    /// An app by its name, or a web link, never both. The computer finds the app that would open, and checks it as an
+    /// app a bot acts in before anything opens.
+    /// </summary>
+    public async Task<JsonElement> Open(BuiltinToolCall call, CancellationToken cancellationToken)
+    {
+        var arguments = call.Arguments;
+        var app = Text(arguments, "app");
+        var link = Text(arguments, "link");
+
+        if ((app is null) == (link is null))
+        {
+            throw new BuiltinToolException("Give app, the name of an app as the phone shows it, or link, a web link. Not both.");
+        }
+
+        if (app is not null && (app.Length > ConnectorLimits.MaxAppNameCharacters || app.Any(char.IsControl)))
+        {
+            throw new BuiltinToolException($"The app's name is at most {ConnectorLimits.MaxAppNameCharacters} characters on one line.");
+        }
+
+        if (link is not null
+            && (link.Length > ConnectorLimits.MaxLinkCharacters
+                || link.Any(character => char.IsControl(character) || char.IsWhiteSpace(character))
+                || !Uri.TryCreate(link, UriKind.Absolute, out var web)
+                || web.Scheme is not ("https" or "http")
+                || string.IsNullOrEmpty(web.Host)))
+        {
+            throw new BuiltinToolException("The link is a web link that starts with https:// or http://.");
+        }
+
+        var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenOpenJob(RunOf(reach), ConversationOf(reach), app, link, bot);
+        return await Act(call, computer, ConnectorJobKind.ScreenOpen, JsonSerializer.SerializeToElement(request), cancellationToken);
+    }
+
     #endregion
 
     #region Choosing A Screen
@@ -487,6 +522,19 @@ public sealed class LocalScreens(
         return id.Length > ConnectorLimits.MaxScreenIdCharacters || id.Any(char.IsControl)
             ? throw new BuiltinToolException($"The argument {name} is an id of at most {ConnectorLimits.MaxScreenIdCharacters} characters, as local_windows or local_look gave it.")
             : id;
+    }
+
+    /// <summary>A text argument trimmed, or null when it is left out or blank.</summary>
+    private static string? Text(JsonElement arguments, string name)
+    {
+        if (arguments.ValueKind is not JsonValueKind.Object || !arguments.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.ValueKind is JsonValueKind.String
+            ? string.IsNullOrWhiteSpace(value.GetString()) ? null : value.GetString()!.Trim()
+            : throw new BuiltinToolException($"The argument {name} is text.");
     }
 
     private static string? ComputerName(JsonElement arguments) =>

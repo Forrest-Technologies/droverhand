@@ -20,6 +20,8 @@ public sealed class FakeServer : HttpMessageHandler
 
     private int mostBusy;
 
+    private int claimsToDrop;
+
     #endregion
 
     #region Constants
@@ -39,6 +41,13 @@ public sealed class FakeServer : HttpMessageHandler
     public int Refreshes => refreshes;
 
     public int MostAtOnce => mostBusy;
+
+    /// <summary>How many of the next claims fail as a dropped connection does, before any job is handed out.</summary>
+    public int ClaimsToDrop
+    {
+        get => Volatile.Read(ref claimsToDrop);
+        set => Volatile.Write(ref claimsToDrop, value);
+    }
 
     public bool RemovedSelf { get; private set; }
 
@@ -125,6 +134,13 @@ public sealed class FakeServer : HttpMessageHandler
 
     private async Task<HttpResponseMessage> Claim(CancellationToken cancellationToken)
     {
+        if (Interlocked.Decrement(ref claimsToDrop) >= 0)
+        {
+            throw new HttpRequestException("The sample connection was dropped.");
+        }
+
+        Interlocked.Exchange(ref claimsToDrop, 0);
+
         for (var wait = 0; wait < 20; wait++)
         {
             if (queued.TryDequeue(out var job))

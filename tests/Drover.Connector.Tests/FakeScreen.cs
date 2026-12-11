@@ -25,10 +25,17 @@ public sealed class FakeScreen : IScreen
 
     #region Properties
 
-    public List<ScreenWindow> Open { get; } =
+    public List<ScreenWindow> OnScreen { get; } =
     [
         new(Mail, "Mail", "Inbox (sample)", MailApp),
         new(Notes, "Notes", "Shopping (sample)", NotesApp),
+    ];
+
+    /// <summary>The apps that can be opened by name or that open links, by name; a link opens the first.</summary>
+    public List<ScreenWindow> Installed { get; } =
+    [
+        new("app-browser", "Browser (sample)", null, "com.sample.browser"),
+        new("app-maps", "Maps (sample)", null, "com.sample.maps"),
     ];
 
     /// <summary>The elements the tree marks as secure.</summary>
@@ -51,7 +58,7 @@ public sealed class FakeScreen : IScreen
     /// <summary>Every call of any member but <see cref="Size"/>, in order.</summary>
     public ConcurrentQueue<Touch> Calls { get; } = new();
 
-    public IEnumerable<Touch> Actions => Calls.Where(call => call.Name is "click" or "type" or "key" or "scroll");
+    public IEnumerable<Touch> Actions => Calls.Where(call => call.Name is "click" or "type" or "key" or "scroll" or "open");
 
     public int Releases => Calls.Count(call => call.Name == "release");
 
@@ -70,7 +77,7 @@ public sealed class FakeScreen : IScreen
     public Task<IReadOnlyList<ScreenWindow>> Windows(CancellationToken cancellationToken)
     {
         Calls.Enqueue(new Touch("windows"));
-        return Task.FromResult<IReadOnlyList<ScreenWindow>>([.. Open]);
+        return Task.FromResult<IReadOnlyList<ScreenWindow>>([.. OnScreen]);
     }
 
     public Task<ScreenField> Field(string window, string? element, CancellationToken cancellationToken)
@@ -102,8 +109,20 @@ public sealed class FakeScreen : IScreen
     public Task<ScreenAct> Key(string window, IReadOnlyList<string> keys, bool foreground, CancellationToken cancellationToken) =>
         Action(new Touch("key", window, string.Join('+', keys), foreground), cancellationToken);
 
-    public Task<ScreenAct> Scroll(string window, ScreenTarget target, bool up, int clicks, bool foreground, CancellationToken cancellationToken) =>
-        Action(new Touch("scroll", window, $"{(up ? "up" : "down")} {clicks}", foreground), cancellationToken);
+    public Task<ScreenAct> Scroll(string window, ScreenTarget target, ScreenDirection direction, int clicks, bool foreground, CancellationToken cancellationToken) =>
+        Action(new Touch("scroll", window, $"{direction.ToString().ToLowerInvariant()} {clicks}", foreground), cancellationToken);
+
+    public Task<ScreenWindow> Opener(string? app, Uri? link, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(new Touch("opener", null, app ?? link?.AbsoluteUri));
+        var found = link is not null
+            ? Installed.FirstOrDefault()
+            : Installed.FirstOrDefault(installed => string.Equals(installed.App, app, StringComparison.OrdinalIgnoreCase));
+        return found is null ? throw new ConnectorRefusedException("No app on this sample screen is called that.") : Task.FromResult(found);
+    }
+
+    public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken) =>
+        Action(new Touch("open", app.AppId, link?.AbsoluteUri ?? app.App), cancellationToken);
 
     public Task Release(CancellationToken cancellationToken)
     {

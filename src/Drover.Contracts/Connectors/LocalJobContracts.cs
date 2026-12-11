@@ -44,6 +44,12 @@ public static class ConnectorLimits
     /// <summary>The most characters <c>local.type</c> sends the screen at a time, with a stop check between.</summary>
     public const int TypedChunkCharacters = 32;
 
+    /// <summary>The most characters of an app's name <c>local.open</c> takes.</summary>
+    public const int MaxAppNameCharacters = 80;
+
+    /// <summary>The most characters of a web link <c>local.open</c> takes.</summary>
+    public const int MaxLinkCharacters = 2048;
+
     #endregion
 }
 
@@ -98,6 +104,8 @@ public static class ConnectorJobKinds
     public const string ScreenKey = "screen_key";
 
     public const string ScreenScroll = "screen_scroll";
+
+    public const string ScreenOpen = "screen_open";
 
     #endregion
 }
@@ -240,8 +248,8 @@ public sealed record LocalScreenKeyJob(
 
 
 /// <summary>
-/// The request of a <c>screen_scroll</c> job: <c>up</c> or <c>down</c> by wheel clicks, at an element, at a point, or
-/// where the window last scrolled when neither is given.
+/// The request of a <c>screen_scroll</c> job: <c>up</c>, <c>down</c>, <c>left</c> or <c>right</c> by wheel clicks, at
+/// an element, at a point, or where the window last scrolled when neither is given.
 /// </summary>
 public sealed record LocalScreenScrollJob(
     [property: JsonPropertyName("run")] string Run,
@@ -252,6 +260,18 @@ public sealed record LocalScreenScrollJob(
     [property: JsonPropertyName("element")] string? Element,
     [property: JsonPropertyName("x")] int? X,
     [property: JsonPropertyName("y")] int? Y,
+    [property: JsonPropertyName("bot")] string? Bot = null);
+
+
+/// <summary>
+/// The request of a <c>screen_open</c> job: an app by the name the computer shows for it, or a web link to open in
+/// the app that opens it there, never both. The computer checks the app that would open before it opens anything.
+/// </summary>
+public sealed record LocalScreenOpenJob(
+    [property: JsonPropertyName("run")] string Run,
+    [property: JsonPropertyName("conversation")] string Conversation,
+    [property: JsonPropertyName("app")] string? App,
+    [property: JsonPropertyName("link")] string? Link,
     [property: JsonPropertyName("bot")] string? Bot = null);
 
 

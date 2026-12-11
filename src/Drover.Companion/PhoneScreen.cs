@@ -32,13 +32,24 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
 
     public const string InterruptedSentence = "A touch on the screen interrupted that. Try again.";
 
+    public const string NoLinkAppSentence = "No app on this phone opens that link.";
+
+    public const string ChooserSentence =
+        "This phone asks its person which app opens that link, and a bot never answers that. Open the browser by its name and type the link instead.";
+
     private const string WindowPrefix = "w";
+
+    /// <summary>The package of Android itself, whose chooser asks which app opens a link.</summary>
+    private const string AndroidPackage = "android";
 
     private const int TapMilliseconds = 60;
 
     private const int LongPressMilliseconds = 650;
 
-    private const int SwipeMilliseconds = 260;
+    private const int SwipeMilliseconds = 300;
+
+    /// <summary>How far in from the display's edges a swipe stays, so it is never Back, Home or the notifications.</summary>
+    private const int EdgeShare = 10;
 
     /// <summary>Android gives an accessibility service one picture a second.</summary>
     private static readonly TimeSpan pictureEvery = TimeSpan.FromMilliseconds(1100);
@@ -92,8 +103,8 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
         }
 
         List<AccessibilityNodeInfo> nodes = [];
-        var tree = shown?.Root is { } root ? PhoneTree.Write(Read(root, nodes, 0)) : null;
         var size = PhonePicture.Scaled(area.Width, area.Height);
+        var tree = shown?.Root is { } root ? PhoneTree.Write(Read(root, nodes, 0), area, size) : null;
         var picture = await Picture(area, size, cancellationToken);
 
         if (window is not null && tree is not null)
@@ -127,16 +138,26 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
             throw new ConnectorRefusedException(NoMiddleButtonSentence);
         }
 
+        var press = button is ScreenButton.Right ? LongPressMilliseconds : TapMilliseconds;
+
         if (target.Element is { } element && !twice)
         {
             var node = Element(window, element) ?? throw new ConnectorRefusedException(GoneElementSentence);
             var action = button is ScreenButton.Right ? NodeAction.LongClick : NodeAction.Click;
-            Perform(Nearest(node, button is ScreenButton.Right ? candidate => candidate.LongClickable : candidate => candidate.Clickable) ?? node, action);
+
+            if (Nearest(node, button is ScreenButton.Right ? candidate => candidate.LongClickable : candidate => candidate.Clickable) is { } takes)
+            {
+                Perform(takes, action);
+                return ScreenAct.Done;
+            }
+
+            // Nothing in the tree takes a click here: the app reads the touch itself, so its middle is touched.
+            var (middleX, middleY) = Middle(node);
+            await Gesture(window, middleX, middleY, middleX, middleY, press, false, cancellationToken);
             return ScreenAct.Done;
         }
 
         var (x, y) = Point(window, target);
-        var press = button is ScreenButton.Right ? LongPressMilliseconds : TapMilliseconds;
         await Gesture(window, x, y, x, y, press, twice, cancellationToken);
         return ScreenAct.Done;
     }
@@ -201,18 +222,23 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
         return Task.FromResult(ScreenAct.Done);
     }
 
-    public async Task<ScreenAct> Scroll(string window, ScreenTarget target, bool up, int clicks, bool foreground, CancellationToken cancellationToken)
+    /// <summary>
+    /// An element: the scroll action for that way where the app offers one, else forward or back, once per wheel
+    /// click. A point, or neither: a swipe the other way from the direction, long enough to move a page, and kept off
+    /// the display's edges, where a swipe would be Back, Home or the notifications.
+    /// </summary>
+    public async Task<ScreenAct> Scroll(string window, ScreenTarget target, ScreenDirection direction, int clicks, bool foreground, CancellationToken cancellationToken)
     {
         if (target.Element is { } element)
         {
             var node = Element(window, element) ?? throw new ConnectorRefusedException(GoneElementSentence);
             var scrolls = Nearest(node, candidate => candidate.Scrollable) ?? throw new ConnectorRefusedException(NotTakenSentence);
-            var action = up ? NodeAction.ScrollBackward : NodeAction.ScrollForward;
+            var action = ScrollAction(scrolls, direction);
 
             // The first step must be taken; a later one that is not means the end was reached.
             Perform(scrolls, action);
 
-            for (var step = 1; step < clicks && scrolls.PerformAction(action); step++)
+            for (var step = 1; step < clicks && scrolls.PerformAction((NodeAction)action); step++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
             }
@@ -220,15 +246,59 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
             return ScreenAct.Done;
         }
 
-        var area = AreaOf(window);
+        var area = AreaOf(window).Within(Inside(Display()));
         var (x, y) = target is { X: not null, Y: not null } ? Point(window, target) : ((area.Left + area.Right) / 2, (area.Top + area.Bottom) / 2);
-        var reach = Math.Min(area.Height / 3, Math.Max(1, area.Height * clicks / 24));
-
-        // Scrolling down shows what is below, which is the finger moving up.
-        var from = Math.Clamp(up ? y - (reach / 2) : y + (reach / 2), area.Top + 1, area.Bottom - 2);
-        var to = Math.Clamp(up ? y + (reach / 2) : y - (reach / 2), area.Top + 1, area.Bottom - 2);
-        await Gesture(window, x, from, x, to, SwipeMilliseconds, false, cancellationToken);
+        var ((fromX, fromY), (toX, toY)) = PhoneSwipe.For(area, x, y, direction, clicks);
+        await Gesture(window, fromX, fromY, toX, toY, SwipeMilliseconds, false, cancellationToken);
         return ScreenAct.Done;
+    }
+
+    public Task<ScreenWindow> Opener(string? app, Uri? link, CancellationToken cancellationToken)
+    {
+        var manager = service.PackageManager ?? throw new ConnectorRefusedException(NotTakenSentence);
+
+        if (link is not null)
+        {
+            using var viewing = Viewing(link);
+            var package = Resolve(manager, viewing)?.ActivityInfo?.PackageName ?? throw new ConnectorRefusedException(NoLinkAppSentence);
+
+            // Android's own chooser answers when no app is the link's default: the person picks, never a bot.
+            return package == AndroidPackage
+                ? throw new ConnectorRefusedException(ChooserSentence)
+                : Task.FromResult(new ScreenWindow(package, AppName(package), null, package));
+        }
+
+        using var launcher = new Intent(Intent.ActionMain).AddCategory(Intent.CategoryLauncher);
+        List<PhoneApp> apps = [.. Launchable(manager, launcher)
+            .Select(found => found.ActivityInfo?.PackageName)
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .Select(package => new PhoneApp(AppName(package), package))];
+        var chosen = PhoneApps.Named(apps, app ?? string.Empty);
+        return Task.FromResult(new ScreenWindow(chosen.Package, chosen.Name, null, chosen.Package));
+    }
+
+    /// <summary>
+    /// Starts the app <see cref="Opener"/> found, and in it the link: Android lets the accessibility service start an
+    /// app's screen, as it lets the person. The link goes to that app and no other, so what opens is what was checked.
+    /// </summary>
+    public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken)
+    {
+        var package = app.AppId ?? throw new ConnectorRefusedException(NotTakenSentence);
+        var opening = link is null ? service.PackageManager?.GetLaunchIntentForPackage(package) : Viewing(link).SetPackage(package);
+
+        if (opening is null)
+        {
+            throw new ConnectorRefusedException(NotTakenSentence);
+        }
+
+        using (opening)
+        {
+            opening.AddFlags(ActivityFlags.NewTask);
+            service.StartActivity(opening);
+        }
+
+        return Task.FromResult(ScreenAct.Done);
     }
 
     /// <summary>A phone holds no key and no button between actions, so there is nothing to let go of.</summary>
@@ -274,6 +344,27 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
 
     private string AppName(string? package) =>
         package is null ? "An app Android does not name" : Packages.Label(service, package, logger);
+
+    /// <summary>The display less a share of its width and height at each edge, where the system's own swipes begin.</summary>
+    private static PhoneBounds Inside(PhoneBounds display) =>
+        new(
+            display.Left + (display.Width / EdgeShare),
+            display.Top + (display.Height / EdgeShare),
+            display.Right - (display.Width / EdgeShare),
+            display.Bottom - (display.Height / EdgeShare));
+
+    private static Intent Viewing(Uri link) =>
+        new Intent(Intent.ActionView, Android.Net.Uri.Parse(link.AbsoluteUri)).AddCategory(Intent.CategoryBrowsable);
+
+    private static ResolveInfo? Resolve(PackageManager manager, Intent intent) =>
+        OperatingSystem.IsAndroidVersionAtLeast(33)
+            ? manager.ResolveActivity(intent, PackageManager.ResolveInfoFlags.Of((long)PackageInfoFlags.MatchDefaultOnly))
+            : manager.ResolveActivity(intent, PackageInfoFlags.MatchDefaultOnly);
+
+    private static IList<ResolveInfo> Launchable(PackageManager manager, Intent intent) =>
+        OperatingSystem.IsAndroidVersionAtLeast(33)
+            ? manager.QueryIntentActivities(intent, PackageManager.ResolveInfoFlags.Of(0L))
+            : manager.QueryIntentActivities(intent, 0);
 
     #endregion
 
@@ -354,6 +445,36 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
         }
 
         return null;
+    }
+
+    /// <summary>The middle of a node as it is on the display now.</summary>
+    private static (int X, int Y) Middle(AccessibilityNodeInfo node)
+    {
+        using var bounds = new Android.Graphics.Rect();
+        node.GetBoundsInScreen(bounds);
+        return (bounds.CenterX(), bounds.CenterY());
+    }
+
+    /// <summary>
+    /// The scroll action that moves a node's content that way, where the app offers it; else forward for down and
+    /// right, and back for up and left, which is all an older list knows.
+    /// </summary>
+    private static int ScrollAction(AccessibilityNodeInfo node, ScreenDirection direction)
+    {
+        var way = direction switch
+        {
+            ScreenDirection.Up => AccessibilityNodeInfo.AccessibilityAction.ActionScrollUp,
+            ScreenDirection.Down => AccessibilityNodeInfo.AccessibilityAction.ActionScrollDown,
+            ScreenDirection.Left => AccessibilityNodeInfo.AccessibilityAction.ActionScrollLeft,
+            _ => AccessibilityNodeInfo.AccessibilityAction.ActionScrollRight,
+        };
+
+        if (way is not null && node.ActionList.Any(offered => offered.Id == way.Id))
+        {
+            return way.Id;
+        }
+
+        return (int)(direction is ScreenDirection.Down or ScreenDirection.Right ? NodeAction.ScrollForward : NodeAction.ScrollBackward);
     }
 
     private AccessibilityNodeInfo FirstThatScrolls(string window)
@@ -452,9 +573,7 @@ public sealed class PhoneScreen(ScreenService service, TouchWatch touches, ILogg
 
         // An element to tap twice: the middle of it, as it is now.
         var node = (target.Element is null ? null : Element(window, target.Element)) ?? throw new ConnectorRefusedException(GoneElementSentence);
-        using var bounds = new Android.Graphics.Rect();
-        node.GetBoundsInScreen(bounds);
-        return (bounds.CenterX(), bounds.CenterY());
+        return Middle(node);
     }
 
     /// <summary>

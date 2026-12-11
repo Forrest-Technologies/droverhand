@@ -879,6 +879,7 @@ public sealed class ConnectorBroker(
         ConnectorJobKind.ScreenType => ConnectorJobKinds.ScreenType,
         ConnectorJobKind.ScreenKey => ConnectorJobKinds.ScreenKey,
         ConnectorJobKind.ScreenScroll => ConnectorJobKinds.ScreenScroll,
+        ConnectorJobKind.ScreenOpen => ConnectorJobKinds.ScreenOpen,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown connector job kind."),
     };
 

@@ -206,7 +206,7 @@ public static class ComputerTools
             $"Scrolls with the mouse wheel on this bot's sandbox screen, at a point when x and y are given and where the pointer is when not. {screen}",
             Schema(
                 $$"""
-                "direction": { "type": "string", "enum": ["up", "down"] },
+                "direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
                 "amount": { "type": "integer", "minimum": 1, "maximum": {{DesktopCommands.MaxScrollClicks}}, "description": "Wheel clicks. 3 when left out." },
                 "x": { "type": "integer", "minimum": 0, "maximum": 1023 },
                 "y": { "type": "integer", "minimum": 0, "maximum": 767 }
