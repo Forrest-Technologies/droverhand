@@ -353,9 +353,7 @@ jobs:
             -p:DroverUnreachableCheck=true -warnaserror -o "$RUNNER_TEMP/unreachable-desktop"
       - name: Install the Linux display test tools
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb x11-utils imagemagick libgl1-mesa-dri dbus gnome-keyring libsecret-1-0
+        run: bash scripts/install-ubuntu-tools.sh xvfb x11-utils imagemagick libgl1-mesa-dri dbus gnome-keyring libsecret-1-0
       - name: Open the Linux app, verify its first frame, and keep a sign-in across a restart
         if: runner.os == 'Linux'
         run: |

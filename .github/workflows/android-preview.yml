@@ -15,6 +15,7 @@ on:
       - 'scripts/check-release-workflow.py'
       - 'scripts/check-desktop-assets.py'
       - 'scripts/test-check-desktop-assets.py'
+      - 'scripts/install-ubuntu-tools.sh'
       - 'scripts/package-desktop-*.sh'
       - 'scripts/package-desktop-*.ps1'
       - 'licenses/appimage/**'
@@ -300,9 +301,7 @@ jobs:
             -p:DroverNativeTargetFrameworks=net11.0-desktop -r linux-x64 --self-contained true \
             "-p:DroverReleaseVersion=$VERSION" "-p:DroverUpdatePublicKey=$UPDATE_PUBLIC_KEY" -o artifacts/publish
       - name: Install Linux packaging tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends desktop-file-utils squashfs-tools
+        run: bash scripts/install-ubuntu-tools.sh --no-install-recommends desktop-file-utils squashfs-tools
       - name: Build AppImage and checksum
         env:
           VERSION: ${{ needs.build.outputs.display }}
