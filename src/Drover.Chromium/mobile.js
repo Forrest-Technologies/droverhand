@@ -213,8 +213,9 @@ async function webPage(origin, bot, input) {
 
     const sensitive = node => node?.matches('input[type="password"], input[type="file"], [autocomplete^="cc-"],'
         + '[autocomplete*="password"], [autocomplete="one-time-code"]')
-        || /password|passcode|credit.?card|card.?number|security.?code|\bcvv\b/iu.test([node?.id, node?.name,
-            node?.getAttribute("aria-label"), node?.placeholder, node?.labels?.[0]?.innerText].join(" "));
+        || /\bauth(?:entication|orization)?\b|credential|one.?time|otp|passcode|password|secret|token|api.?key|verification.?code|credit.?card|card.?number|security.?code|\bcvv\b/iu
+            .test([node?.id, node?.name, node?.getAttribute("aria-label"), node?.placeholder,
+                node?.labels?.[0]?.innerText].join(" "));
     const done = { done: true };
     if (input.action === "watch") return done;
     if (input.action === "read") {
@@ -229,7 +230,8 @@ async function webPage(origin, bot, input) {
             const name = (node.getAttribute("aria-label") || node.labels?.[0]?.innerText || node.innerText
                 || node.placeholder || node.title || "").trim().slice(0, 512);
             const role = node.getAttribute("role") || ({ A: "link", SELECT: "combobox", BUTTON: "button",
-                INPUT: ["checkbox", "radio"].includes(node.type) ? node.type : "textbox" })[node.tagName] || "textbox";
+                INPUT: ["checkbox", "radio"].includes(node.type) ? node.type
+                    : node.type === "number" ? "spinbutton" : "textbox" })[node.tagName] || "textbox";
             if (find && !`${role} ${name}`.toLowerCase().includes(find)) continue;
             if (count++ < offset) continue;
             if (elements.length >= 100) continue;
@@ -290,7 +292,8 @@ async function webPage(origin, bot, input) {
         if (!reduced) await new Promise(resolve => setTimeout(resolve, 165));
     };
     await move(x, y);
-    const live = () => state.host.isConnected && target.isConnected && location.origin === origin && !sensitive(target);
+    const live = () => state.host.isConnected && target.isConnected && location.origin === origin && !sensitive(target)
+        && !target.disabled && !target.readOnly;
     if (!live()) return fail("Browser access stopped or the page changed.");
     const mouse = (kind, left, top, buttons = 0) => target.dispatchEvent(new MouseEvent(kind, {
         bubbles: true, cancelable: true, clientX: left, clientY: top, buttons,
@@ -333,24 +336,29 @@ async function webPage(origin, bot, input) {
         case "type": {
             if (!node) return fail("Choose a field from read.");
             if (input.action === "select" && node instanceof HTMLSelectElement) {
-                const option = [...node.options].find(item => item.value === input.text || item.text === input.text);
+                const options = [...node.options].filter(item => !item.disabled
+                    && !(item.parentElement instanceof HTMLOptGroupElement && item.parentElement.disabled));
+                const option = options.find(item => item.text === input.text)
+                    ?? options.find(item => item.value === input.text);
                 if (!option) return fail("That option was not found.");
-                node.value = option.value;
+                node.selectedIndex = option.index;
             } else if (input.action === "type" && (node instanceof HTMLTextAreaElement
-                || node instanceof HTMLInputElement && ["text", "search", "email", "url", "tel"].includes(node.type))) {
+                || node instanceof HTMLInputElement && ["text", "search", "email", "url", "tel", "number"].includes(node.type))) {
+                if (node.type === "number") {
+                    const number = document.createElement("input");
+                    number.type = "number";
+                    number.value = input.text;
+                    if (!number.value) return fail("That is not a valid number.");
+                }
                 node.focus();
                 if (!live() || document.activeElement !== node) return fail("That field changed.");
-                const start = node.selectionStart ?? 0;
-                const end = node.selectionEnd ?? node.value.length;
-                const value = node.type === "email" ? input.text : `${node.value.slice(0, start)}${input.text}${node.value.slice(end)}`;
                 const before = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: input.text });
                 if (!node.dispatchEvent(before)) return fail("The page did not accept text in that field.");
                 if (!live() || document.activeElement !== node) return fail("That field changed.");
                 const setter = Object.getOwnPropertyDescriptor(node instanceof HTMLTextAreaElement
                     ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")?.set;
-                setter?.call(node, value);
-                const caret = node.type === "email" ? input.text.length : start + input.text.length;
-                if (node.type !== "email") node.setSelectionRange?.(caret, caret);
+                setter?.call(node, input.text);
+                if (!["email", "number"].includes(node.type)) node.setSelectionRange?.(input.text.length, input.text.length);
             } else {
                 return fail("This field needs browser debugger support.");
             }
@@ -360,18 +368,42 @@ async function webPage(origin, bot, input) {
         }
         case "key": {
             const key = input.keys.at(-1);
-            if (input.keys.length !== 1 || !["enter", "escape", "backspace", "tab"].includes(key)) {
+            const selectAll = input.keys.length === 2 && input.keys[0] === "control" && key === "a";
+            if (!selectAll && (input.keys.length !== 1
+                || !["enter", "escape", "backspace", "tab", "arrow_up", "arrow_down"].includes(key))) {
                 return fail("This key combination needs browser debugger support.");
             }
-            if (key === "enter" && target.form) target.form.requestSubmit();
-            else if (key === "backspace" && target.setRangeText && target.selectionStart > 0) {
-                target.setRangeText("", target.selectionStart - 1, target.selectionEnd, "end");
-                target.dispatchEvent(new Event("input", { bubbles: true }));
+            if (selectAll && target.select) {
+                target.select();
+            } else if (key === "enter" && target.form) target.form.requestSubmit();
+            else if (key === "backspace" && target.setRangeText) {
+                const start = target.selectionStart ?? 0;
+                const end = target.selectionEnd ?? start;
+                if (start > 0 || end > start) {
+                    const before = new InputEvent("beforeinput", { bubbles: true, cancelable: true,
+                        inputType: "deleteContentBackward", data: null });
+                    if (!target.dispatchEvent(before)) return fail("The page did not accept that edit.");
+                    if (!live() || document.activeElement !== target) return fail("That field changed.");
+                    target.setRangeText("", end > start ? start : start - 1, end, "end");
+                    target.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+            } else if (["arrow_up", "arrow_down"].includes(key) && target instanceof HTMLSelectElement) {
+                const direction = key === "arrow_up" ? -1 : 1;
+                const enabled = [...target.options].filter(option => !option.hidden && !option.disabled
+                    && !(option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled));
+                const index = enabled.indexOf(target.selectedOptions[0]);
+                const option = enabled[Math.max(0, Math.min(enabled.length - 1, index + direction))];
+                if (option && option !== target.selectedOptions[0]) {
+                    target.selectedIndex = option.index;
+                    target.dispatchEvent(new Event("input", { bubbles: true }));
+                    target.dispatchEvent(new Event("change", { bubbles: true }));
+                }
             } else if (key === "tab") {
                 const focusable = [...document.querySelectorAll("a[href], button, input, textarea, select, [tabindex]")];
                 focusable[focusable.indexOf(target) + 1]?.focus();
             } else {
-                const value = key[0].toUpperCase() + key.slice(1);
+                const value = key === "arrow_down" ? "ArrowDown" : key === "arrow_up" ? "ArrowUp"
+                    : key[0].toUpperCase() + key.slice(1);
                 target.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true }));
                 target.dispatchEvent(new KeyboardEvent("keyup", { key: value, bubbles: true }));
             }

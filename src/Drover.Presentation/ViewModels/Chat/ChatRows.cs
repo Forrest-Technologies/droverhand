@@ -400,6 +400,16 @@ public static class ChatRows
 
     public const string CopyMessageLabel = "Copy";
 
+    public const string SelectTextLabel = "Select text";
+
+    /// <summary>The visible copy button on a message names whose words it copies.</summary>
+    public static string CopyButtonLabel(ChatMessage message) =>
+        message.FromPerson ? "Copy message" : FooterCopyLabel;
+
+    /// <summary>The single text field that lets a mobile selection cross every paragraph names whose text it holds.</summary>
+    public static string SelectionFieldName(ChatMessage message, string botName) =>
+        message.FromPerson ? "Your message text" : $"{botName}'s reply text";
+
     public const string EditTextLabel = "Edit text only";
 
     public const string EditResendLabel = "Edit and resend";

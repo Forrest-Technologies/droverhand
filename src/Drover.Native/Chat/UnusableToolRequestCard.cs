@@ -45,7 +45,16 @@ public sealed class UnusableToolRequestCard : Grid
         originalBox.Child = original;
         originalBox.Padding = new(Tokens.Number("DvSpace3"));
         originalBox.CornerRadius = new(Tokens.Number("DvRadiusControl"));
-        disclosure.Body = originalBox;
+        var response = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
+        response.Children.Add(new CopyButton
+        {
+            Label = "Copy original response",
+            Ink = "DvText3",
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Text = () => OriginalResponse ?? string.Empty,
+        });
+        response.Children.Add(originalBox);
+        disclosure.Body = response;
 
         retry.Click += (_, _) =>
         {

@@ -200,6 +200,19 @@ public sealed class ReplyFooterTests
     #region Copy
 
     [Fact]
+    public void Visible_message_copy_and_selection_controls_name_the_text_they_act_on()
+    {
+        var person = new ChatMessage("a", true, "Hello");
+        var reply = new ChatMessage("b", false, "Hello back");
+
+        ChatRows.CopyButtonLabel(person).Should().Be("Copy message");
+        ChatRows.CopyButtonLabel(reply).Should().Be("Copy reply");
+        ChatRows.SelectionFieldName(person, "Sample bot").Should().Be("Your message text");
+        ChatRows.SelectionFieldName(reply, "Sample bot").Should().Be("Sample bot's reply text");
+        ChatRows.SelectTextLabel.Should().Be("Select text");
+    }
+
+    [Fact]
     public void A_finished_reply_written_for_another_member_still_offers_copy_but_not_what_it_used()
     {
         var mine = Guid.CreateVersion7();

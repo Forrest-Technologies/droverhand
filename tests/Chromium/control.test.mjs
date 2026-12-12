@@ -84,6 +84,8 @@ function fakeChrome(options = {}) {
                         { role: { value: "textbox" }, backendDOMNodeId: 21 },
                     ] };
                 }
+                if (method === "DOM.resolveNode") return { object: { objectId: "field" } };
+                if (method === "Runtime.callFunctionOn") return { result: { value: true } };
                 if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
                 if (method === "Page.captureScreenshot") return { data: options.screenshot ?? "cG5n" };
                 if (method === "DOM.getBoxModel") return { model: { content: [10, 10, 30, 10, 30, 30, 10, 30] } };
@@ -326,7 +328,12 @@ test("safe modifier chords dispatch through the controlled page", async () => {
     const result = await control.execute({ ...identity, action: "key", tab: 1, keys: ["control", "a"] });
     assert.deepEqual(result, { done: true });
     assert(chrome.calls.some(call => call[0] === "Input.dispatchKeyEvent" && call[2].code === "KeyA" && call[2].modifiers === 2));
-    await assert.rejects(control.execute({ ...identity, action: "key", tab: 1, keys: ["control", "v"] }), /Clipboard/);
+    await control.execute({ ...identity, action: "key", tab: 1, keys: ["Ctrl", "3"] });
+    assert(chrome.calls.some(([method, , event]) => method === "Input.dispatchKeyEvent"
+        && event.code === "Digit3" && event.windowsVirtualKeyCode === 51 && event.modifiers === 2));
+    for (const key of ["c", "v", "x"]) {
+        await assert.rejects(control.execute({ ...identity, action: "key", tab: 1, keys: ["ctrl", key] }), /Clipboard/);
+    }
 });
 
 test("sharing preserves an existing user tab group", async () => {
@@ -428,6 +435,54 @@ test("revocation during focus never dispatches text", async () => {
             ...identity, action: "type", element: "e21", tab: 1, text: "cancelled",
         }, revoked.signal), { name: "AbortError" });
         assert(browser.calls.some(([method]) => method === "DOM.focus"));
+        assert(!browser.calls.some(([method]) => method === "Input.insertText"));
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a field marked sensitive during selection never receives replacement text", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?sensitivity=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        let selected = false;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            if (args[1] === "Runtime.callFunctionOn") selected = true;
+            if (selected && args[1] === "DOM.describeNode") {
+                return { node: { attributes: ["autocomplete", "one-time-code"] } };
+            }
+            return result;
+        };
+        await assert.rejects(driver.execute({
+            ...identity, action: "type", element: "e21", tab: 1, text: "cancelled",
+        }), /sensitive/u);
+        assert(!browser.calls.some(([method]) => method === "Input.insertText"));
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("leaving the control group during selection prevents replacement", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?selection=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            if (args[1] === "Runtime.callFunctionOn") browser.setGroup(1, -1);
+            return result;
+        };
+        await assert.rejects(driver.execute({
+            ...identity, action: "type", element: "e21", tab: 1, text: "cancelled",
+        }), /left its Drover control group/u);
         assert(!browser.calls.some(([method]) => method === "Input.insertText"));
         await driver.release();
     } finally {
