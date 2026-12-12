@@ -59,6 +59,7 @@ jobs:
         id: version
         shell: bash
         run: |
+          bash scripts/test-android-maven-retry.sh
           python3 scripts/test-android-release-metadata.py
           python3 scripts/test-android-release-notes.py
           python3 scripts/test-android-play-release.py
@@ -85,24 +86,7 @@ jobs:
           DISPLAY_VERSION: ${{ steps.version.outputs.display }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
           PACKAGE_FORMAT: ${{ inputs.bundle && 'aab' || 'apk' }}
-        # Release builds restore no download cache, so Maven Central sees every one and sometimes answers 429 to the
-        # shared runner addresses. Only that download failure (XA4236) is tried again; any other failure ends the step.
-        run: |
-          set -o pipefail
-          log="$RUNNER_TEMP/android-publish.log"
-          for attempt in 1 2 3; do
-            if dotnet publish src/Drover.Native -f net11.0-android -c Release -warnaserror \
-              -p:DroverNativeTargetFrameworks=net11.0-android "-p:AndroidPackageFormats=$PACKAGE_FORMAT" \
-              "-p:ApplicationDisplayVersion=$DISPLAY_VERSION" "-p:ApplicationVersion=$VERSION_CODE" \
-              -o artifacts/android 2>&1 | tee "$log"; then
-              exit 0
-            fi
-            if ! grep -q 'error XA4236' "$log" || ((attempt == 3)); then
-              exit 1
-            fi
-            echo "::warning::A Maven download failed (attempt $attempt); trying again in $((attempt * 60)) s"
-            sleep $((attempt * 60))
-          done
+        run: bash scripts/publish-android-package.sh
       - name: Check the packaged Android app
         if: "!inputs.bundle"
         env:
