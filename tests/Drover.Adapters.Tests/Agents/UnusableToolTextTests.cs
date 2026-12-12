@@ -136,9 +136,26 @@ public sealed class UnusableToolTextTests
         const string Text = "~~~xml\n<|DSML|invoke name=\"sample\"></|DSML|invoke></|DSML|calls>\n~~~\nAfter";
         var updates = new[]
         {
-            Update("~~\nAfter"),
-            Update("~xml\n<|DSML|invoke name=\"sample\"></|DSML|invoke></|DSML|calls>\n~"),
             Update("~~"),
+            Update("~xml\n<|DSML|invoke name=\"sample\"></|DSML|invoke></|DSML|calls>\n~"),
+            Update("~~\nAfter"),
+        };
+        using var client = new UnusableToolText(new StreamingClient(updates));
+
+        var streamed = await client.StreamToEnd("show the format");
+
+        streamed.ToChatResponse().Text.Should().Be(Text);
+    }
+
+    [Fact]
+    public async Task A_tilde_fence_with_text_after_a_delimiter_run_does_not_close_early()
+    {
+        const string Text = "~~~\n~~~ not a closer\n<|DSML|invoke name=\"sample\"></|DSML|invoke></|DSML|calls>\n~~~";
+        var updates = new[]
+        {
+            Update("~~~\n~~"),
+            Update("~ "),
+            Update("not a closer\n<|DSML|invoke name=\"sample\"></|DSML|invoke></|DSML|calls>\n~~~"),
         };
         using var client = new UnusableToolText(new StreamingClient(updates));
 

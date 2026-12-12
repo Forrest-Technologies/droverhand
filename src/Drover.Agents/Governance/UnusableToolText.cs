@@ -168,6 +168,8 @@ public sealed class UnusableToolText(IChatClient inner) : DelegatingChatClient(i
 
         private bool pendingDelimiterCanFence;
 
+        private bool pendingFenceClose;
+
         private int lineIndent;
 
         private bool lineHasContent;
@@ -183,6 +185,18 @@ public sealed class UnusableToolText(IChatClient inner) : DelegatingChatClient(i
 
             while (index < text.Length)
             {
+                if (pendingFenceClose)
+                {
+                    if (text[index] is '\r' or '\n')
+                    {
+                        CloseCode();
+                    }
+                    else if (text[index] is not ' ' and not '\t')
+                    {
+                        pendingFenceClose = false;
+                    }
+                }
+
                 if (pendingDelimiterLength > 0 && text[index] != pendingDelimiterCharacter)
                 {
                     ApplyCodeDelimiter(text[index]);
@@ -259,6 +273,11 @@ public sealed class UnusableToolText(IChatClient inner) : DelegatingChatClient(i
             if (pendingDelimiterLength > 0)
             {
                 ApplyCodeDelimiter(null);
+            }
+
+            if (pendingFenceClose)
+            {
+                CloseCode();
             }
 
             if (closes is not null)
@@ -380,20 +399,36 @@ public sealed class UnusableToolText(IChatClient inner) : DelegatingChatClient(i
                     codeFence = false;
                 }
             }
-            else if (pendingDelimiterCharacter == codeDelimiterCharacter
-                && ((codeFence && pendingDelimiterCanFence && pendingDelimiterLength >= codeDelimiterLength
-                        && following is null or ' ' or '\t' or '\r' or '\n')
-                    || (!codeFence && pendingDelimiterLength == codeDelimiterLength)))
+            else if (codeFence && pendingDelimiterCharacter == codeDelimiterCharacter
+                && pendingDelimiterCanFence && pendingDelimiterLength >= codeDelimiterLength)
             {
-                codeDelimiterCharacter = default;
-                codeDelimiterLength = 0;
-                codeFence = false;
+                if (following is null or '\r' or '\n')
+                {
+                    CloseCode();
+                }
+                else if (following is ' ' or '\t')
+                {
+                    pendingFenceClose = true;
+                }
+            }
+            else if (!codeFence && pendingDelimiterCharacter == codeDelimiterCharacter
+                && pendingDelimiterLength == codeDelimiterLength)
+            {
+                CloseCode();
             }
 
             lineHasContent = true;
             pendingDelimiterCharacter = default;
             pendingDelimiterLength = 0;
             pendingDelimiterCanFence = false;
+        }
+
+        private void CloseCode()
+        {
+            codeDelimiterCharacter = default;
+            codeDelimiterLength = 0;
+            codeFence = false;
+            pendingFenceClose = false;
         }
 
         private void UpdateLine(char value)
