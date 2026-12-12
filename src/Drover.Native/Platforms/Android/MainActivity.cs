@@ -35,6 +35,10 @@ public sealed class MainActivity : Uno.UI.Runtime.Android.ApplicationActivity
 
     private int secretCards;
 
+#if DROVER_PLAY
+    private readonly PlayUpdates updates = new();
+#endif
+
     #endregion
 
     #region Public Methods
@@ -137,6 +141,20 @@ public sealed class MainActivity : Uno.UI.Runtime.Android.ApplicationActivity
             IncomingIntents.Take(Intent, SignInReturnScheme);
         }
     }
+
+#if DROVER_PLAY
+    protected override void OnResume()
+    {
+        base.OnResume();
+        _ = updates.Resume(this);
+    }
+
+    protected override void OnPause()
+    {
+        updates.Pause();
+        base.OnPause();
+    }
+#endif
 
     protected override void OnStart()
     {

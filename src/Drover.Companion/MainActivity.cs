@@ -19,6 +19,18 @@ public sealed class MainActivity : Activity
 
     private readonly AndroidLog log = new();
 
+    // This standalone Android app has no DI host or IHttpClientFactory. Its fixed GitHub client follows no redirects,
+    // keeps no cookies, sends no credentials, and validates every resulting download URI before opening the browser.
+#pragma warning disable RS0030
+    private readonly HttpMessageInvoker updateTransport = new(new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+    });
+#pragma warning restore RS0030
+
+    private readonly CancellationTokenSource lifetime = new();
+
     private Companion companion = null!;
 
     private LinearLayout page = null!;
@@ -35,6 +47,22 @@ public sealed class MainActivity : Activity
     private bool busy;
 
     private string? folderProblem;
+
+    private CompanionUpdates updates = null!;
+
+    private CompanionUpdate? update;
+
+    private bool checkingUpdate;
+
+    private string? dismissedUpdate;
+
+    private DateTimeOffset? lastUpdateCheck;
+
+    private LinearLayout updatePanel = null!;
+
+    private int updatePosition;
+
+    private string? updateProblem;
 
     #endregion
 
@@ -56,7 +84,9 @@ public sealed class MainActivity : Activity
     {
         base.OnCreate(savedInstanceState);
         companion = Companion.Of(this);
+        updates = new CompanionUpdates(updateTransport);
         page = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        updatePanel = new LinearLayout(this) { Orientation = Orientation.Vertical };
         page.SetPadding(Dp(16), Dp(16), Dp(16), Dp(32));
         var scroll = new ScrollView(this);
         scroll.SetFitsSystemWindows(true);
@@ -75,6 +105,15 @@ public sealed class MainActivity : Activity
     {
         companion.Changed -= OnChanged;
         base.OnPause();
+    }
+
+    protected override void OnDestroy()
+
+    {
+        lifetime.Cancel();
+        updateTransport.Dispose();
+        lifetime.Dispose();
+        base.OnDestroy();
     }
 
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
@@ -111,6 +150,15 @@ public sealed class MainActivity : Activity
     {
         await companion.Refresh();
         await Draw();
+
+        var (build, _) = Installed();
+
+        if (build > 1
+            && !checkingUpdate
+            && (lastUpdateCheck is null || DateTimeOffset.UtcNow - lastUpdateCheck >= TimeSpan.FromHours(6)))
+        {
+            _ = CheckForUpdate();
+        }
     }
 
     private async Task Draw()
@@ -139,6 +187,8 @@ public sealed class MainActivity : Activity
             Press(status.Paused ? PhoneGuide.ResumeWords : "Pause", status.Paused ? companion.Resume : companion.Pause, primary: true);
         }
 
+        updatePosition = page.ChildCount;
+
         DrawSteps(phone);
         DrawFolder();
         DrawSwitches();
@@ -150,6 +200,8 @@ public sealed class MainActivity : Activity
             Words($"Paired as {ScreenJobs.Shown(paired.ConnectorName, "this phone")} with {ScreenJobs.Shown(paired.AccountName, "your account")} in {ScreenJobs.Shown(paired.SpaceName, "your space")} on {paired.Origin.Host}.", Resource.Color.dv_text_2);
             Press("Remove this phone", () => _ = Busy(companion.Unpair), danger: true);
         }
+
+        DrawUpdate();
     }
 
     private string StatusWords(PhoneReadiness phone) =>
@@ -311,9 +363,132 @@ public sealed class MainActivity : Activity
         }
     }
 
+    private void DrawUpdate()
+    {
+        page.RemoveView(updatePanel);
+        updatePanel.RemoveAllViews();
+        if (pending is not null || lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+
+        page.AddView(updatePanel, HasProminentUpdate() ? Math.Min(updatePosition, page.ChildCount) : -1);
+        Heading("App updates", 17, updatePanel);
+
+        if (checkingUpdate)
+        {
+            Words("Checking GitHub for an update…", Resource.Color.dv_text_2, parent: updatePanel);
+            return;
+        }
+
+        if (update is { Kind: CompanionUpdateKind.Available, Version: { } version } available)
+        {
+            if (dismissedUpdate == version)
+            {
+                Words($"Update {ShownVersion(version)} is hidden for now.", Resource.Color.dv_text_2, parent: updatePanel);
+                Press("Show update", () =>
+                {
+                    dismissedUpdate = null;
+                    DrawUpdate();
+                }, parent: updatePanel);
+                return;
+            }
+
+            Words($"Update {ShownVersion(version)} is ready.", Resource.Color.dv_text, bold: true, parent: updatePanel);
+            Words(
+                "Download it from GitHub. When the download finishes, open the APK and choose Update. Android may ask you to allow installs from your browser first.",
+                Resource.Color.dv_text_2, parent: updatePanel);
+            Press("Download update", () => OpenUpdate(available), primary: true, parent: updatePanel);
+            Press("Not now", () =>
+            {
+                dismissedUpdate = version;
+                DrawUpdate();
+            }, parent: updatePanel);
+            return;
+        }
+
+        var words = update?.Kind switch
+        {
+            CompanionUpdateKind.Current => "This companion is up to date in its release channel.",
+            CompanionUpdateKind.Unavailable => updateProblem ?? CompanionUpdates.CouldNotCheckSentence,
+            _ => "The companion checks GitHub for signed updates.",
+        };
+        Words(words, update?.Kind is CompanionUpdateKind.Unavailable ? Resource.Color.dv_danger : Resource.Color.dv_text_2, parent: updatePanel);
+        Press("Check for updates", () => _ = CheckForUpdate(), parent: updatePanel);
+    }
+
+    private bool HasProminentUpdate() =>
+        update is { Kind: CompanionUpdateKind.Available, Version: { } version } && dismissedUpdate != version;
+
     #endregion
 
     #region What The Person Does
+
+    private async Task CheckForUpdate()
+    {
+        if (checkingUpdate || lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+
+        checkingUpdate = true;
+        updateProblem = null;
+        lastUpdateCheck = DateTimeOffset.UtcNow;
+        DrawUpdate();
+
+        var (build, preview) = Installed();
+        update = await updates.Find(build, preview, lifetime.Token);
+        checkingUpdate = false;
+
+        if (!lifetime.IsCancellationRequested)
+        {
+            DrawUpdate();
+        }
+    }
+
+    private void OpenUpdate(CompanionUpdate available)
+    {
+        if (!CompanionUpdates.IsSafeDownload(available.Download))
+        {
+            update = new CompanionUpdate(CompanionUpdateKind.Unavailable);
+            updateProblem = "The update link was not safe to open. Check again.";
+            DrawUpdate();
+            return;
+        }
+
+        using var browser = new Intent(Intent.ActionView, Android.Net.Uri.Parse(available.Download!.AbsoluteUri));
+        browser.AddCategory(Intent.CategoryBrowsable);
+
+        if (PackageManager is null || browser.ResolveActivity(PackageManager) is null)
+        {
+            update = new CompanionUpdate(CompanionUpdateKind.Unavailable);
+            updateProblem = "No web browser is available to download this update.";
+            DrawUpdate();
+            return;
+        }
+
+        try
+        {
+            StartActivity(browser);
+        }
+        catch (ActivityNotFoundException unavailable)
+        {
+            log.LogWarning(unavailable, "No browser accepted the companion update download.");
+            update = new CompanionUpdate(CompanionUpdateKind.Unavailable);
+            updateProblem = "No web browser is available to download this update.";
+            DrawUpdate();
+        }
+    }
+
+    private (long Build, bool Preview) Installed()
+    {
+        var installed = OperatingSystem.IsAndroidVersionAtLeast(33)
+            ? PackageManager?.GetPackageInfo(PackageName!, PackageManager.PackageInfoFlags.Of(0L))
+            : PackageManager?.GetPackageInfo(PackageName!, 0);
+        return (installed?.LongVersionCode ?? 0, installed?.VersionName?.Contains("-preview.", StringComparison.Ordinal) is true);
+    }
+
+    private static string ShownVersion(string tag) => tag["android-v".Length..];
 
     private void Do(PhoneStep step)
     {
@@ -409,15 +584,15 @@ public sealed class MainActivity : Activity
 
     private int Dp(int points) => (int)((points * (Resources?.DisplayMetrics?.Density ?? 1)) + 0.5f);
 
-    private void Heading(string words, int size)
+    private void Heading(string words, int size, LinearLayout? parent = null)
     {
-        var heading = Words(words, Resource.Color.dv_text, bold: true);
+        var heading = Words(words, Resource.Color.dv_text, bold: true, parent: parent);
         heading.SetTextSize(Android.Util.ComplexUnitType.Sp, size);
         heading.SetPadding(0, Dp(24), 0, Dp(4));
         heading.AccessibilityHeading = true;
     }
 
-    private TextView Words(string words, int color, bool bold = false)
+    private TextView Words(string words, int color, bool bold = false, LinearLayout? parent = null)
     {
         var text = new TextView(this) { Text = words };
         text.SetTextSize(Android.Util.ComplexUnitType.Sp, 15);
@@ -429,12 +604,12 @@ public sealed class MainActivity : Activity
             text.SetTypeface(text.Typeface, Android.Graphics.TypefaceStyle.Bold);
         }
 
-        page.AddView(text);
+        (parent ?? page).AddView(text);
         return text;
     }
 
     /// <summary>A button with its verb on it. The one primary button of the page is filled with the person's accent.</summary>
-    private Button Press(string words, Action pressed, bool primary = false, bool danger = false)
+    private Button Press(string words, Action pressed, bool primary = false, bool danger = false, LinearLayout? parent = null)
     {
         var button = new Button(this) { Text = words };
         button.SetAllCaps(false);
@@ -451,7 +626,7 @@ public sealed class MainActivity : Activity
             button.SetTextColor(Ink(Resource.Color.dv_danger));
         }
 
-        page.AddView(button);
+        (parent ?? page).AddView(button);
         return button;
     }
 

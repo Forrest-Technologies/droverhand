@@ -25,6 +25,7 @@
     <Compile Include="../../src/Shared/Android/AndroidPushSubscription.cs" Link="Android/AndroidPushSubscription.cs" />
     <Compile Include="../../src/Shared/Android/OwnerBoundWrite.cs" Link="Android/OwnerBoundWrite.cs" />
     <Compile Include="../../src/Shared/Android/PushWakeFlow.cs" Link="Android/PushWakeFlow.cs" />
+    <Compile Include="../../src/Shared/Android/PlayUpdatePrompt.cs" Link="Android/PlayUpdatePrompt.cs" />
     <Compile Include="../../src/Shared/Android/SingleSave.cs" Link="Android/SingleSave.cs" />
   </ItemGroup>
 

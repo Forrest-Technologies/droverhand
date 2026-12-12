@@ -23,6 +23,13 @@ public sealed class AboutDrover : StackPanel
         AutomationProperties.SetLiveSetting(notice, AutomationLiveSetting.Polite);
 
         Children.Add(Fact("Version", model.Version));
+#if DROVER_PLAY
+        Children.Add(new Link
+        {
+            Text = "Check for updates on Google Play",
+            Address = "https://play.google.com/store/apps/details?id=com.forresttechnologies.drover.client",
+        });
+#endif
         Children.Add(Fact("Platform", model.Platform));
         Children.Add(Styles.Text(AboutViewModel.Kept, "DvTextSecondary"));
         Children.Add(SaveButton());

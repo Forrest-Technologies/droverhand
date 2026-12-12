@@ -99,3 +99,9 @@ global using Timeline = Drover.Native.Controls.Timeline;
 global using AVFoundation;
 global using AudioToolbox;
 #endif
+
+#if DROVER_PLAY
+global using Android.Gms.Extensions;
+global using Xamarin.Google.Android.Play.Core.AppUpdate;
+global using Xamarin.Google.Android.Play.Core.AppUpdate.Install.Model;
+#endif

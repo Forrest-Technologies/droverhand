@@ -6,6 +6,14 @@ The app is named **DroverHand** on the home screen. An earlier app named **Drove
 
 The preview remembers the server. With native sessions available on your server, the app stays signed in when Android stops the process. Older servers require signing in again. To change servers, sign out and choose **Use another server** on the sign-in screen; the same choice is offered when the server does not answer. Signing in to a tool server opens your browser and brings you back to the connection in the app; on an older server, finish it in the browser. Share text, links, images, or documents to **DroverHand** from another app, choose the bot, then review the draft and send it. In a conversation’s file card, choose **Save** for Android’s file picker or **Share** for the Android Sharesheet.
 
+## Updating on a phone
+
+**Companion** checks GitHub when you open it. It looks for a newer Companion APK on the same channel. Choose **Download update**, open the downloaded APK in your browser or Downloads, then choose **Update** in Android. If Android asks, allow installs from that browser for the installation. You can revoke that permission afterwards. Keep the current app installed to preserve pairing. Use **Check for updates** to retry.
+
+**DroverHand from Google Play** asks Play for an update when you return to the app. When Play offers an immediate update, you can accept the Play prompt to download, install and restart. If you decline, the app waits a day before offering that version again. A newer version can appear sooner. **Account → About → Check for updates on Google Play** opens the listing at any time. This does not change Play's automatic update settings or make a build available before Play offers it to your account.
+
+To verify, install an older Companion APK and a Play build from Internal testing. With newer versions published, check that the Companion download names the companion package, that declining Play leaves the app usable and that accepting updates it without visiting the testing link. Verify the GitHub build of the main app has no Play action. Older builds without these checks need one last manual update.
+
 ## Notifications
 
 Install and configure a [UnifiedPush distributor](https://unifiedpush.org/users/distributors/). In DroverHand, open **Account → Notifications**, then turn on notifications and allow the Android permission when asked. Choose **Send a test notification** to check delivery to this device.
