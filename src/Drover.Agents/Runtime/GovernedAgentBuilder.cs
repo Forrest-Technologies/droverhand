@@ -31,7 +31,8 @@ public static class GovernedAgentBuilder
         // Rules about replies go between the tool loop and the model, so every model call's answer passes them. A
         // tool's picture and the bot's notes are added below them, after the framework has handed the call's messages
         // to history, so neither is ever stored.
-        var agent = new ReplyRules(new TransientImages(WithContext(chatClient, run), run), run.Governor)
+        var agent = new UnusableToolText(
+            new ReplyRules(new TransientImages(WithContext(chatClient, run), run), run.Governor))
             .AsAIAgent(options, loggerFactory);
 
         // Keep ChatClientAgent's own middleware ordering. In particular, its per-call history decorator must stay

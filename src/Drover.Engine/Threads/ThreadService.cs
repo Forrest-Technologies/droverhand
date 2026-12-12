@@ -454,6 +454,30 @@ public sealed class ThreadService(
         CancellationToken cancellationToken) =>
         messages.ListVersions(threadId, [.. shown.Where(message => message.Position is not null)], cancellationToken);
 
+    /// <summary>Only the principal can promote a queued message into the current run.</summary>
+    public async Task<Guid?> SteerableRun(IReadOnlyList<Message> shown, Guid userId, CancellationToken cancellationToken)
+
+    {
+        var pending = shown.FirstOrDefault(message => MayPromote(message, userId));
+        return pending is not null && await runs.FindActiveRun(pending.ThreadId, cancellationToken) is { CancelRequestedAt: null } active
+            && active.PrincipalUserId == userId ? active.Id : null;
+    }
+
+
+    public static bool MayPromote(Message message, Guid userId) =>
+        message.AuthorUserId == userId && message is
+        {
+            Role: MessageRole.User,
+            Position: null,
+            RunId: null,
+            ScheduleId: null,
+            Mark: null,
+            Withheld: false,
+            ShelvedAt: null,
+            DeletedAt: null,
+            Steers: false,
+        };
+
     /// <summary>The person each run that wrote one of the messages acts for, by run.</summary>
     public async Task<Dictionary<Guid, Guid>> ListRunPrincipals(IReadOnlyList<Message> sent, CancellationToken cancellationToken) =>
         sent.Any(message => message.RunId is not null)

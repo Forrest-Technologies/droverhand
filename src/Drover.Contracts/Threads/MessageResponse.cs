@@ -33,7 +33,8 @@ public sealed record MessageResponse(
     Guid? AuthorUserId = null,
     RuleSuggestionResponse? Suggestion = null,
     IReadOnlyList<ReactionSummary>? Reactions = null,
-    OutreachResponse? Outreach = null);
+    OutreachResponse? Outreach = null,
+    Guid? SteerableRunId = null);
 
 /// <summary>
 /// One part of a message. <see cref="Kind"/> names it (text, reasoning, source, tool_call, tool_result, handoff,

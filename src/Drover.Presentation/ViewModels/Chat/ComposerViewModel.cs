@@ -78,6 +78,8 @@ public sealed partial class ComposerViewModel : ObservableObject
     /// <summary>What the person wrote, trimmed, when they send it. True means the server took the message.</summary>
     public Func<string, Task<bool>>? OnSend { get; set; }
 
+    public Func<string, Task<bool>>? OnQueue { get; set; }
+
     /// <summary>Files the person chose, pasted, or dropped.</summary>
     public Func<IReadOnlyList<IPickedFile>, Task>? OnFiles { get; set; }
 
@@ -112,7 +114,7 @@ public sealed partial class ComposerViewModel : ObservableObject
     /// <summary>Stop takes the place of Send while a run is active.</summary>
     public bool ShowsStop => Running;
 
-    /// <summary>Send comes back beside Stop once there is something written: a message sent now reaches the bot at its next step.</summary>
+    /// <summary>Send comes back beside Stop when a draft is ready to queue or steer.</summary>
     public bool ShowsSend => !Running || HasSomething;
 
     /// <summary>The value of the option that answers with the bot's own model.</summary>
@@ -352,9 +354,13 @@ public sealed partial class ComposerViewModel : ObservableObject
     public Task Cancel() => OnCancel?.Invoke() ?? Task.CompletedTask;
 
     [RelayCommand]
-    public async Task Send()
+    public Task Send() => Submit(OnSend);
+
+    public Task Queue() => Submit(OnQueue);
+
+    private async Task Submit(Func<string, Task<bool>>? send)
     {
-        if (!CanSend)
+        if (!CanSend || send is null)
         {
             return;
         }
@@ -362,10 +368,6 @@ public sealed partial class ComposerViewModel : ObservableObject
         var message = Text.Trim();
         var sentQuote = Quote;
         Text = string.Empty;
-        if (OnSend is not { } send)
-        {
-            return;
-        }
 
         var delivered = false;
         try

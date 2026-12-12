@@ -116,6 +116,52 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_message_that_steers_during_a_sandbox_call_keeps_the_same_sandbox_and_its_files()
+    {
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continueReading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FakeSandboxProvider
+        {
+            BeforeRead = (_, cancellationToken) => WaitForSteer(cancellationToken),
+        };
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "sandbox_write_file", """{"path":"/home/user/continuity.txt","content":"kept"}""")],
+            [new ToolCallOutput("c2", "sandbox_read_file", """{"path":"/home/user/continuity.txt"}""")],
+            [new ToolCallOutput("c3", "sandbox_read_file", """{"path":"/home/user/continuity.txt"}""")],
+            [new TextOutput("Still here.")]);
+        await using var world = await SandboxWorld(provider, script);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        await world.Grant("sandbox.write_file", GrantEffect.Allow);
+        await world.Grant("sandbox.read_file", GrantEffect.Allow);
+        world.StartHost();
+        var threadId = await world.NewThread();
+        var runId = await world.Post(threadId, "Keep this file while you work");
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        var steer = await world.PostRaw(threadId, "Also confirm that it is still there");
+        continueReading.TrySetResult();
+        var run = await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        steer.Message!.Steers.Should().BeTrue();
+        provider.Created.Should().Be(1, "steering changes the active run's instructions, not its sandbox");
+        provider.Destroys.Should().BeEmpty();
+        var calls = await world.ReadToolCalls(runId);
+        calls.Should().HaveCount(3).And.OnlyContain(call => call.SandboxId == calls[0].SandboxId);
+        calls.Where(call => call.Result is { } result && result.TryGetProperty("content", out _))
+            .Should().HaveCount(2).And.OnlyContain(call => call.Result!.Value.GetProperty("content").GetString() == "kept");
+        script.Requests[^1].Select(message => message.Summary).Should().Contain("Also confirm that it is still there");
+
+        async Task WaitForSteer(CancellationToken cancellationToken)
+        {
+            if (reading.TrySetResult())
+            {
+                await continueReading.Task.WaitAsync(cancellationToken);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Nul_bytes_in_command_output_do_not_stop_the_run()
     {
         var provider = new FakeSandboxProvider { Behaviour = (_, _, _) => PrintNulBytes() };

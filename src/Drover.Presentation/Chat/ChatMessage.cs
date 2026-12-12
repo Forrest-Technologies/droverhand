@@ -70,6 +70,12 @@ public sealed record ChatMessage(string Key, bool FromPerson, string Text, bool 
     /// </summary>
     public bool Owned { get; init; } = true;
 
+    public bool Steers { get; init; }
+
+    public Guid? SteerableRunId { get; init; }
+
+    public bool CanSteer => SteerableRunId is not null && FromPerson && Owned && Pending && !Steers && !Withheld && SentBy is null;
+
     /// <summary>The person's own message may be edited and sent again: offered on every message, not only the last.</summary>
     public bool MayResend { get; init; }
 

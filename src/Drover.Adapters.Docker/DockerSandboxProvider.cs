@@ -173,14 +173,29 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
     /// </summary>
     public async Task<SandboxHandle> Resume(SandboxHandle sandbox, TimeSpan idle, CancellationToken cancellationToken)
     {
+        try
+        {
+            return await ResumeExisting(sandbox, cancellationToken);
+        }
+        catch (SandboxProviderException failure) when (failure.Failure is SandboxFailure.NotFound)
+        {
+            if (await Find(sandbox, cancellationToken) is not null || await FindVolume(sandbox, cancellationToken) is not null)
+            {
+                throw DockerFailures.Changing();
+            }
+
+            throw;
+        }
+    }
+
+    private async Task<SandboxHandle> ResumeExisting(SandboxHandle sandbox, CancellationToken cancellationToken)
+    {
         var container = await FindOrStopped(sandbox, cancellationToken) ?? await Remake(sandbox, cancellationToken);
         var wasPaused = container.State is not { Running: true };
 
         if (wasPaused)
         {
-            await Renew(container, sandbox.ProviderSandboxId, cancellationToken);
-            await engine.StartContainer(sandbox.ProviderSandboxId, cancellationToken);
-            logger.LogInformation("Started sandbox container {Container}", sandbox.ProviderSandboxId);
+            container = await StartStopped(sandbox, container, cancellationToken);
         }
 
         await KeepNetworkAttached(container, cancellationToken);
@@ -436,6 +451,47 @@ public sealed partial class DockerSandboxProvider : ISandboxProvider, ISandboxRe
         {
             creating.Release();
         }
+    }
+
+    /// <summary>
+    /// Starts a stopped sandbox. A host cleanup can remove the container after it was inspected but before its start
+    /// or renewal. When its named home volume remains, make the container around that volume and try once more rather
+    /// than reporting the whole sandbox and its files gone.
+    /// </summary>
+    private async Task<ContainerReply> StartStopped(
+        SandboxHandle sandbox,
+        ContainerReply container,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await StartStoppedOnce(sandbox, container, cancellationToken);
+            return container;
+        }
+        catch (SandboxProviderException failure) when (failure.Failure is SandboxFailure.NotFound)
+        {
+            logger.LogWarning(
+                "Sandbox container {Container} disappeared while it was resuming; its home volume is checked before it is called lost",
+                sandbox.ProviderSandboxId);
+            var recovered = await Remake(sandbox, cancellationToken);
+
+            if (recovered.State is not { Running: true })
+            {
+                await StartStoppedOnce(sandbox, recovered, cancellationToken);
+            }
+
+            return recovered;
+        }
+    }
+
+    private async Task StartStoppedOnce(
+        SandboxHandle sandbox,
+        ContainerReply container,
+        CancellationToken cancellationToken)
+    {
+        await Renew(container, sandbox.ProviderSandboxId, cancellationToken);
+        await engine.StartContainer(sandbox.ProviderSandboxId, cancellationToken);
+        logger.LogInformation("Started sandbox container {Container}", sandbox.ProviderSandboxId);
     }
 
     private void Remember(string name, string token)

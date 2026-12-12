@@ -90,9 +90,9 @@ public static class UnusableToolRequests
         return TryMatchWrapperOpen(span, ref index, bar, out var wrapper) && EndsInsideRequest(span, index, bar, wrapper);
     }
 
-    /// <summary>True for a completed reply that holds only a raw tool request, whole or cut off before its closing tags.</summary>
+    /// <summary>True for a completed reply that holds only a raw tool request, including cut off or orphaned markup.</summary>
     public static bool IsUnusableRequest(string? text) =>
-        IsProtocolEnvelope(text) || IsCutOffProtocolRequest(text);
+        IsProtocolEnvelope(text) || IsCutOffProtocolRequest(text) || IsOrphanedProtocolRequest(text);
 
     /// <summary>The heading explaining that the model returned a tool request Drover could not use.</summary>
     public static string Title(string botName) =>
@@ -157,6 +157,40 @@ public static class UnusableToolRequests
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// True when a provider lost the opening calls tag but returned one or more invocations and the closing calls tag.
+    /// The whole reply must be protocol text, so prose and quoted examples are never reclassified.
+    /// </summary>
+    private static bool IsOrphanedProtocolRequest(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var span = text.AsSpan().Trim();
+
+        if (span.Length < 2 || span[0] != '<' || span[1] is not (FullWidthBar or AsciiBar))
+        {
+            return false;
+        }
+
+        var bar = span[1];
+        var invoke = $"<{bar}DSML{bar}{InvokeTag}";
+        var callsClose = $"</{bar}DSML{bar}{CallsTag}>";
+        var functionCallsClose = $"</{bar}DSML{bar}{FunctionCallsTag}>";
+
+        if (!span.StartsWith(invoke, StringComparison.Ordinal)
+            || span.Length == invoke.Length
+            || span[invoke.Length] is not ('>' or '/' or ' ' or '\t' or '\r' or '\n'))
+        {
+            return false;
+        }
+
+        return span.EndsWith(callsClose, StringComparison.Ordinal)
+            || span.EndsWith(functionCallsClose, StringComparison.Ordinal);
     }
 
     private static bool TryMatchWrapperOpen(ReadOnlySpan<char> span, ref int index, char bar, out string wrapper)

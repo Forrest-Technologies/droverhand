@@ -1,5 +1,11 @@
 namespace Drover.Presentation.ViewModels.Chat;
 
+public enum BusySend
+{
+    Queue,
+    Steer,
+}
+
 public enum ChatLayout
 {
     Theme,
@@ -24,7 +30,10 @@ public enum ReplyScroll
 
 
 /// <summary>Device chat preferences and the current session's recent model choices.</summary>
-public sealed class ConversationDisplaySettings(IDeviceSettings device, ILogger<ConversationDisplaySettings> logger)
+public sealed class ConversationDisplaySettings(
+    IDeviceSettings device,
+    ILogger<ConversationDisplaySettings> logger,
+    SessionState? session = null)
     : ObservableObject
 {
     #region Private Fields
@@ -41,6 +50,8 @@ public sealed class ConversationDisplaySettings(IDeviceSettings device, ILogger<
 
     private const string ScrollKey = "drover.conversation.reply-scroll";
 
+    private const string BusyKey = "drover.conversation.busy-send";
+
     private const string ShortcutKey = "drover.conversation.send-shortcut";
 
     private const int RecentLimit = 5;
@@ -54,6 +65,10 @@ public sealed class ConversationDisplaySettings(IDeviceSettings device, ILogger<
     private ChatWidth? width;
 
     private ReplyScroll? scrolling;
+
+    private BusySend? busySend;
+
+    private Guid? busyUser;
 
     private SendShortcut? sendShortcut;
 
@@ -109,6 +124,23 @@ public sealed class ConversationDisplaySettings(IDeviceSettings device, ILogger<
     {
         get => scrolling ??= ReadChoice<ReplyScroll>(ScrollKey);
         set => SaveChoice(ref scrolling, Scrolling, value, ScrollKey, nameof(Scrolling));
+    }
+
+    private string BusyStorageKey => busyUser is { } user ? $"{BusyKey}.{user}" : BusyKey;
+
+    public BusySend WhileWorking
+    {
+        get
+        {
+            if (busyUser != session?.Current?.UserId)
+            {
+                busyUser = session?.Current?.UserId;
+                busySend = null;
+            }
+
+            return busySend ??= ReadChoice<BusySend>(BusyStorageKey);
+        }
+        set => SaveChoice(ref busySend, WhileWorking, value, BusyStorageKey, nameof(WhileWorking));
     }
 
     public SendShortcut SendShortcut

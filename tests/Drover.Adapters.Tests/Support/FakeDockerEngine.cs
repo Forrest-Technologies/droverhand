@@ -48,6 +48,9 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
     /// <summary>When true, looking for the server's container fails with a server error, as an engine that is not up yet.</summary>
     public bool FailServerLookup { get; set; }
 
+    /// <summary>How many upcoming container starts find that a host cleanup removed the stopped container.</summary>
+    public int RemoveBeforeStarts { get; set; }
+
     /// <summary>The id every image name stands for now. Changing it is a rebuilt image.</summary>
     public string ImageId { get; set; } = "image";
 
@@ -177,7 +180,7 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
             ("GET", ["containers", "json"]) => ListContainers(query),
             ("POST", ["containers", "create"]) => CreateContainer(query, body),
             ("GET", ["containers", var name, "json"]) => InspectContainer(name),
-            ("POST", ["containers", var name, "start"]) => Change(name, container => container.Running = true),
+            ("POST", ["containers", var name, "start"]) => StartContainer(name),
             ("POST", ["containers", var name, "stop"]) => Change(name, container => container.Running = false),
             ("POST", ["containers", var name, "rename"]) => Rename(name, query),
             ("DELETE", ["containers", var name]) => RemoveContainer(name),
@@ -311,6 +314,18 @@ internal sealed class FakeDockerEngine : HttpMessageHandler
         change(container);
 
         return Status(204);
+    }
+
+    private HttpResponseMessage StartContainer(string name)
+    {
+        if (RemoveBeforeStarts > 0)
+        {
+            RemoveBeforeStarts--;
+            _ = RemoveContainer(name);
+            return Status(404);
+        }
+
+        return Change(name, container => container.Running = true);
     }
 
     private HttpResponseMessage Rename(string name, string query)

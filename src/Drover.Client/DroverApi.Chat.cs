@@ -243,6 +243,18 @@ public sealed partial class DroverApi
             new SendMessageRequest(null, Answer: answer),
             cancellationToken);
 
+    /// <summary>Changes a queued message to steer the named active run at its next step.</summary>
+    public Task<MessageResponse> SteerMessage(
+        Guid spaceId,
+        Guid threadId,
+        Guid messageId,
+        Guid runId,
+        CancellationToken cancellationToken = default) =>
+        Post<MessageResponse>(
+            $"{Space(spaceId)}/threads/{threadId}/messages/{messageId}/steer?runId={runId}",
+            null,
+            cancellationToken);
+
     /// <summary>
     /// Answers again the person's message that <paramref name="replyId"/>, a bot's reply, answers. The reply and what
     /// followed it are kept as the earlier version. Returns that message and the new run. Throws
