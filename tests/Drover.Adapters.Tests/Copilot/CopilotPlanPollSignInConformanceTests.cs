@@ -15,7 +15,13 @@ public sealed class CopilotPlanPollSignInConformanceTests : ModelSignInPollConfo
 
     protected override SignInPollRig Rig(SignInServerAnswer answer, string? endedAnswer = null)
     {
-        var github = new CopilotAuthServer { RefreshAnswer = answer, EndedAnswer = endedAnswer };
+        // Exercise actual GitHub rotation on each conformance refresh.
+        var github = new CopilotAuthServer
+        {
+            GitHubLifetimeSeconds = 30,
+            RefreshAnswer = answer,
+            EndedAnswer = endedAnswer,
+        };
         return new SignInPollRig(
             github.SignIn(),
             github.Approve,

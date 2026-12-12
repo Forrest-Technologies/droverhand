@@ -39,6 +39,8 @@ public sealed class CopilotAuthServer
 
     public bool TopLevelProxyEndpoint { get; set; }
 
+    public int GitHubLifetimeSeconds { get; init; } = 28800;
+
     public bool UserTimeout { get; set; }
 
     public CopilotPlanOptions Settings { get; } = new();
@@ -173,7 +175,7 @@ public sealed class CopilotAuthServer
         tokensIssued++;
         return Json(
             $$"""
-            {"access_token":"gho_access-{{tokensIssued}}","token_type":"bearer","scope":"read:user","refresh_token":"ghr_refresh-{{tokensIssued}}","expires_in":28800}
+            {"access_token":"gho_access-{{tokensIssued}}","token_type":"bearer","scope":"read:user","refresh_token":"ghr_refresh-{{tokensIssued}}","expires_in":{{GitHubLifetimeSeconds}}}
             """);
     }
 

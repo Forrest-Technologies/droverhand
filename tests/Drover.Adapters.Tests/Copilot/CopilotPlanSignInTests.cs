@@ -162,6 +162,66 @@ public sealed class CopilotPlanSignInTests
     }
 
     [Fact]
+    public async Task Renewing_the_bearer_preserves_a_valid_github_grant_and_its_refresh_token()
+    {
+        var github = new CopilotAuthServer();
+        var current = new ModelTokens
+        {
+            AccessToken = "copilot-old",
+            RenewalAccessToken = "github-current",
+            RenewalExpiresAt = DateTimeOffset.UtcNow.AddHours(2),
+            RefreshToken = "unused-refresh",
+        };
+
+        var renewed = await github.SignIn().Refresh(current, Token);
+
+        renewed.AccessToken.Should().NotBe(current.AccessToken);
+        renewed.RenewalAccessToken.Should().Be(current.RenewalAccessToken);
+        renewed.RenewalExpiresAt.Should().Be(current.RenewalExpiresAt);
+        renewed.RefreshToken.Should().Be(current.RefreshToken);
+        github.Requests.Should().ContainSingle().Which.Uri.AbsolutePath.Should().Be("/copilot_internal/v2/token");
+    }
+
+    [Theory]
+    [InlineData(403, "Retry-After", "90", true, 90)]
+    [InlineData(403, "X-RateLimit-Remaining", "0", false, 60)]
+    [InlineData(403, "X-RateLimit-Reset", "120", false, 120)]
+    [InlineData(429, "Retry-After", "15", false, 15)]
+    public async Task Throttling_does_not_end_the_sign_in(
+        int status, string header, string value, bool rotate, int delay)
+    {
+        var handler = new ScriptedHandler((_, _, _) =>
+        {
+            var response = new HttpResponseMessage((HttpStatusCode)status);
+            response.Headers.Add(header, value);
+            if (header == "X-RateLimit-Reset")
+            {
+                response.Headers.Add("X-RateLimit-Remaining", "0");
+            }
+
+            return Task.FromResult(response);
+        });
+        var signIn = new CopilotPlanSignIn(
+            new FixtureHttpClientFactory(handler),
+            new SettableOptions<CopilotPlanOptions>(new()),
+            new FakeTimeProvider(DateTimeOffset.UnixEpoch));
+        var current = new ModelTokens
+        {
+            AccessToken = "copilot-old",
+            RenewalAccessToken = "github-current",
+            RefreshToken = rotate ? "rotate" : null,
+        };
+
+        var refresh = () => signIn.Refresh(current, Token);
+
+        var failure = (await refresh.Should().ThrowAsync<ModelProviderException>()).Which;
+        failure.Failure.Should().Be(ModelFailure.RetryLater);
+        failure.HttpStatus.Should().Be(status);
+        failure.RetryAfter.Should().Be(TimeSpan.FromSeconds(delay));
+        handler.Count.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Refresh_renews_an_expiring_github_token_before_exchanging_it()
     {
         var github = new CopilotAuthServer();

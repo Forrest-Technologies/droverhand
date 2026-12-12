@@ -71,6 +71,13 @@ public sealed class CopilotPlanSignIn(
             }
             : current;
 
+        // The Copilot bearer and GitHub grant have independent lifetimes. Rotating the latter
+        // invalidates the previous refresh token even if the subsequent exchange fails.
+        if (github.ExpiresAt > time.GetUtcNow().AddMinutes(1))
+        {
+            return await Exchange(github, cancellation);
+        }
+
         if (github.RefreshToken is { Length: > 0 } refreshToken)
         {
             var body = TokenBody(new Dictionary<string, string>
@@ -78,7 +85,7 @@ public sealed class CopilotPlanSignIn(
                 ["grant_type"] = "refresh_token",
                 ["refresh_token"] = refreshToken,
             });
-            github = await AskGitHub(body, github, refreshing: true, cancellation);
+            github = await RefreshGitHub(body, github, cancellation);
         }
         else if (github.ExpiresAt is { } expiresAt && expiresAt <= time.GetUtcNow())
         {
@@ -200,15 +207,9 @@ public sealed class CopilotPlanSignIn(
 
     #region Token Requests
 
-    /// <summary>
-    /// Asks the token address and reads the token set. An exchange the provider will not make is a refusal. A refresh
-    /// answered 400, 401 or 403 with <c>invalid_grant</c> or <c>bad_refresh_token</c> ends the sign-in; anything else
-    /// may pass. No message here holds a token, a code or anything the provider sent.
-    /// </summary>
-    private async Task<ModelTokens> AskGitHub(
+    private async Task<ModelTokens> RefreshGitHub(
         Dictionary<string, string> body,
-        ModelTokens? current,
-        bool refreshing,
+        ModelTokens current,
         CancellationToken cancellation)
     {
         var address = Settings().TokenAddress;
@@ -218,16 +219,13 @@ public sealed class CopilotPlanSignIn(
         try
         {
             using var response = await Auth().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
-            var status = (int)response.StatusCode;
-
             if (!response.IsSuccessStatusCode)
             {
-                throw await Failure(response, status, refreshing, cancellation);
+                throw await RenewalFailure(response, cancellation);
             }
 
             using var document = await ReadAnswer(response, cancellation);
-            var tokens = ToGitHubTokens(document.RootElement, current);
-            return refreshing ? tokens : await WithAccount(tokens, cancellation);
+            return ToGitHubTokens(document.RootElement, current);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
         {
@@ -239,22 +237,38 @@ public sealed class CopilotPlanSignIn(
         }
     }
 
-    private static async Task<Exception> Failure(HttpResponseMessage response, int status, bool refreshing, CancellationToken cancellation)
+    private async Task<Exception> RenewalFailure(HttpResponseMessage response, CancellationToken cancellation)
     {
-        if (!refreshing)
+        var status = (int)response.StatusCode;
+        var headers = response.Headers;
+        var exhausted = headers.TryGetValues("X-RateLimit-Remaining", out var remaining)
+            && remaining.Contains("0");
+        if (status is 429 || status is 403 && (exhausted || headers.RetryAfter is not null))
         {
-            return status is >= 400 and < 500 and not 408 and not 429
-                ? new ModelSignInRefusedException()
-                : ModelProviderException.FromStatus(status);
+            var now = time.GetUtcNow();
+            var delay = ProtocolFailureMapping.ParseRetryAfter(headers.RetryAfter?.ToString(), now);
+            if (exhausted && headers.TryGetValues("X-RateLimit-Reset", out var reset)
+                && long.TryParse(reset.FirstOrDefault(), out var seconds)
+                && seconds > now.ToUnixTimeSeconds() && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+            {
+                var untilReset = DateTimeOffset.FromUnixTimeSeconds(seconds) - now;
+                if (delay is null || untilReset > delay)
+                {
+                    delay = untilReset;
+                }
+            }
+
+            var limited = ModelProviderException.FromStatus(429, delay ?? TimeSpan.FromMinutes(1));
+            return new ModelProviderException(limited.Failure, limited.Message, limited.RetryAfter) { HttpStatus = status };
         }
 
-        if (status is 400 or 401 or 403 && await ErrorCode(response, cancellation) is { } code
-            && (code is "invalid_grant" or "bad_refresh_token" || code.StartsWith("refresh_token_", StringComparison.Ordinal)))
+        if (status is 401 or 403)
         {
             return new SignInEndedException();
         }
 
-        if (status is 401 or 403)
+        if (status is 400 && await ErrorCode(response, cancellation) is { } code
+            && (code is "invalid_grant" or "bad_refresh_token" || code.StartsWith("refresh_token_", StringComparison.Ordinal)))
         {
             return new SignInEndedException();
         }
@@ -319,10 +333,7 @@ public sealed class CopilotPlanSignIn(
             using var response = await Auth().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
             if (!response.IsSuccessStatusCode)
             {
-                var status = (int)response.StatusCode;
-                throw status is 401 or 403
-                    ? new SignInEndedException()
-                    : ModelProviderException.FromStatus(status);
+                throw await RenewalFailure(response, cancellation);
             }
 
             using var document = await ReadAnswer(response, cancellation);
