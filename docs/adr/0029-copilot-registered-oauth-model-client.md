@@ -38,9 +38,10 @@ existing per-user vault secret. These endpoints and identity headers are not a d
 they can change without notice. The adapter therefore has explicit wire fixtures, a Live test, no dependency on an
 internal package, and a clear support risk: an operator update may require a compatibility release.
 
-A self-hoster registers a GitHub OAuth app or GitHub App and sets its client id (and secret, for a browser return).
-Desktop uses the existing `Return` wait; a head with no listener uses GitHub's device flow of that same app (`Poll`).
-Usage still bills the signed-in person. The hosted preset still refuses personal-plan sign-in.
+A self-hoster registers a GitHub OAuth app or GitHub App and sets its client id and secret. The secret is required
+before either flow starts because GitHub's grant-revocation endpoint authenticates the registered app. Desktop uses the
+existing `Return` wait; a head with no listener uses GitHub's device flow of that same app (`Poll`). Usage still bills
+the signed-in person. The hosted preset still refuses personal-plan sign-in.
 
 ## Reopen when
 

@@ -22,8 +22,8 @@ public sealed class CopilotPlanOptions
     public string ClientId { get; set; } = string.Empty;
 
     /// <summary>
-    /// The client secret of a confidential GitHub app, used on the token exchange and refresh. Empty until the
-    /// operator sets it; a browser return then refuses.
+    /// The client secret of the confidential GitHub app, used on token exchange, refresh and grant revocation.
+    /// Empty until the operator sets it; neither browser nor device-code sign-in then starts.
     /// </summary>
     public string ClientSecret { get; set; } = string.Empty;
 

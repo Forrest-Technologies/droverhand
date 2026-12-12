@@ -220,7 +220,9 @@ the device flow for clients that cannot receive a browser return, and register
 in that person's vault entry, exchanged for a short-lived Copilot credential, and never sent as a model bearer. The
 exchange, editor identity headers, account endpoint, and model protocols are internal provider behavior rather than a
 documented public model API; they can change and require a DroverHand compatibility update. Keep this kind off if that
-maintenance risk is not acceptable: `Drover__Models__SignInOff__0=copilot_signin`.
+maintenance risk is not acceptable: `Drover__Models__SignInOff__0=copilot_signin`. The client secret is required for
+the device-code flow too: GitHub revocation authenticates the registered app, so DroverHand refuses a sign-in that it
+could not later ask GitHub to revoke.
 
 Poe needs `Drover__Models__SignIn__poe_signin__ClientId`. Register the app at https://poe.com/api/clients. A localhost callback works without being registered. Web and phone sign-in is not offered, because an https callback must match a registered redirect exactly and this server's return address changes with every attempt. The xAI plan kind is on for a self-hosted server and refused on the hosted service. Its client id and addresses have defaults. Whether a plan token is accepted at the inference address is unconfirmed. The other sign-in kinds need nothing set. To switch one off without a new release, list its kind: `Drover__Models__SignInOff__0=<kind>`.
 

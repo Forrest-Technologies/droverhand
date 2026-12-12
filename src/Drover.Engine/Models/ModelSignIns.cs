@@ -628,7 +628,12 @@ public sealed class ModelSignIns(
         }
         catch (Exception failure) when (failure is ModelProviderException or SignInEndedException or HttpRequestException or IOException)
         {
-            logger.LogInformation("The provider of connection {ConnectionId} could not be told of a sign-out: {Failure}", connectionId, failure.GetType().Name);
+            var status = failure is ModelProviderException provider ? provider.HttpStatus : null;
+            logger.LogInformation(
+                "The provider of connection {ConnectionId} could not be told of a sign-out: {Failure}, HTTP {HttpStatus}",
+                connectionId,
+                failure.GetType().Name,
+                status);
         }
     }
 

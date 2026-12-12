@@ -43,6 +43,10 @@ public sealed class CopilotAuthServer
 
     public bool TopLevelProxyEndpoint { get; set; }
 
+    public bool UserTimeout { get; set; }
+
+    public HttpStatusCode RevokeStatus { get; set; } = HttpStatusCode.NoContent;
+
     public CopilotPlanOptions Settings { get; } = new()
     {
         ClientId = TestClientId,
@@ -109,6 +113,11 @@ public sealed class CopilotAuthServer
 
         if (path == "/user")
         {
+            if (UserTimeout)
+            {
+                throw new TaskCanceledException("The optional account-label request timed out.");
+            }
+
             return Json("""{"login":"sam"}""");
         }
 
@@ -130,7 +139,7 @@ public sealed class CopilotAuthServer
 
         if (path.Contains("/grant", StringComparison.Ordinal))
         {
-            return new HttpResponseMessage(HttpStatusCode.NoContent);
+            return new HttpResponseMessage(RevokeStatus);
         }
 
         return new HttpResponseMessage(HttpStatusCode.NotFound);

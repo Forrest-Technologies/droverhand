@@ -144,6 +144,9 @@ public sealed class FakeModelSignIn(
     /// <summary>When true, the next poll cannot reach the provider.</summary>
     public bool UnreachableOnce { get; set; }
 
+    /// <summary>When true, revocation reaches the provider and fails there.</summary>
+    public bool RevokeFails { get; set; }
+
     /// <summary>When each poll reached the provider.</summary>
     public IReadOnlyList<DateTimeOffset> Polls => [.. polls];
 
@@ -272,7 +275,9 @@ public sealed class FakeModelSignIn(
     public Task Revoke(ModelTokens current, CancellationToken cancellation)
     {
         revoked.Enqueue(current.AccessToken);
-        return Task.CompletedTask;
+        return RevokeFails
+            ? Task.FromException(ModelProviderException.FromStatus((int)HttpStatusCode.BadGateway))
+            : Task.CompletedTask;
     }
 
     #endregion

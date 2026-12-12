@@ -9,10 +9,7 @@ internal static class CopilotCatalog
 {
     #region Public Methods
 
-    public static IReadOnlyList<ModelInfo> Parse(
-        JsonElement root,
-        bool allowPolicyFallback,
-        IReadOnlySet<string>? enabledByRequest = null)
+    public static IReadOnlyList<ModelInfo> Parse(JsonElement root, bool allowPolicyFallback)
     {
         if (!root.TryGetProperty("data", out var data) || data.ValueKind is not JsonValueKind.Array)
         {
@@ -30,8 +27,8 @@ internal static class CopilotCatalog
         }
 
         var picked = candidates.Where(candidate =>
-            (candidate.PickerEnabled || enabledByRequest?.Contains(candidate.Info.Id) == true)
-            && candidate.PolicyState != "disabled").ToList();
+            candidate.PickerEnabled
+            && candidate.PolicyState is not ("disabled" or "unconfigured")).ToList();
 
         if (picked.Count == 0 && allowPolicyFallback)
         {
@@ -39,25 +36,6 @@ internal static class CopilotCatalog
         }
 
         return [.. picked.Select(candidate => candidate.Info)];
-    }
-
-    /// <summary>Tool-capable models whose account policy needs an explicit enable request.</summary>
-    public static IReadOnlyList<string> Unconfigured(JsonElement root)
-    {
-        if (!root.TryGetProperty("data", out var data) || data.ValueKind is not JsonValueKind.Array)
-        {
-            throw ModelProviderException.FromMalformedResponse();
-        }
-
-        return
-        [
-            .. data.EnumerateArray()
-            .Select(Read)
-            .OfType<Candidate>()
-            .Where(candidate => candidate.PolicyState == "unconfigured")
-            .Select(candidate => candidate.Info.Id)
-            .Distinct(StringComparer.Ordinal),
-        ];
     }
 
     #endregion

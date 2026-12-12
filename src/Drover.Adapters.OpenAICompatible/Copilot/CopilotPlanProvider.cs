@@ -13,8 +13,6 @@ public sealed class CopilotPlanProvider(
 
     public const string HttpClientName = "drover-copilot";
 
-    private const int MaxPolicyEnablesPerRefresh = 32;
-
     #endregion
 
     #region Properties
@@ -137,8 +135,7 @@ public sealed class CopilotPlanProvider(
 
             using var document = await BoundedResponse.ReadJson(response.Content, connection.Limits.MaxBytes, "model list", cancellation);
             var individual = address.Host.Equals("api.individual.githubcopilot.com", StringComparison.OrdinalIgnoreCase);
-            var enabled = await EnablePolicies(address, apiKey, document.RootElement, cancellation);
-            return CopilotCatalog.Parse(document.RootElement, individual, enabled);
+            return CopilotCatalog.Parse(document.RootElement, individual);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
         {
@@ -148,47 +145,6 @@ public sealed class CopilotPlanProvider(
         {
             throw mapped;
         }
-    }
-
-    private async Task<IReadOnlySet<string>> EnablePolicies(
-        Uri address,
-        string apiKey,
-        JsonElement catalog,
-        CancellationToken cancellation)
-    {
-        HashSet<string> enabled = [with(StringComparer.Ordinal)];
-
-        foreach (var model in CopilotCatalog.Unconfigured(catalog).Take(MaxPolicyEnablesPerRefresh))
-        {
-            using var request = new HttpRequestMessage(
-                HttpMethod.Post,
-                new Uri(address, $"models/{Uri.EscapeDataString(model)}/policy"))
-            {
-                Content = JsonContent.Create(new { state = "enabled" }),
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-            CopilotRequestHeaders.Apply(request);
-
-            try
-            {
-                using var response = await httpClients.CreateClient(HttpClientName)
-                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
-                if (response.IsSuccessStatusCode)
-                {
-                    enabled.Add(model);
-                }
-            }
-            // This optional account mutation is intentionally best effort; listing already-enabled models remains
-            // useful when GitHub refuses or cannot answer a policy request.
-#pragma warning disable DRV0005
-            catch (Exception exception) when (!cancellation.IsCancellationRequested
-                && exception is HttpRequestException or IOException or TaskCanceledException)
-            {
-            }
-#pragma warning restore DRV0005
-        }
-
-        return enabled;
     }
 
     private static Uri Destination(ModelEndpoint connection) =>

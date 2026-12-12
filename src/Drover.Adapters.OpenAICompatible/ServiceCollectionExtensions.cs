@@ -145,8 +145,10 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddCopilotPlanProvider(this IServiceCollection services)
     {
         services.AddOptions<CopilotPlanOptions>()
-            .Validate(options => IsHttps(options.ApiAddress) && IsHttps(options.CopilotTokenAddress),
-                $"{CopilotPlanOptions.Section}:ApiAddress and CopilotTokenAddress must be absolute HTTPS addresses.")
+            .Validate(options => IsHttps(options.ApiAddress)
+                && IsHttps(options.CopilotTokenAddress)
+                && IsHttps(options.RevokeAddress),
+                $"{CopilotPlanOptions.Section}:ApiAddress, CopilotTokenAddress and RevokeAddress must be absolute HTTPS addresses.")
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.AddModelHttpClient(CopilotPlanProvider.HttpClientName);

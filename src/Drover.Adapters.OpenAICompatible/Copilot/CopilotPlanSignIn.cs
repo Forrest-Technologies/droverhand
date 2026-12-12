@@ -63,6 +63,7 @@ public sealed class CopilotPlanSignIn(
     public Task<ModelSignInStep> Begin(ModelSignInAttempt attempt, CancellationToken cancellation)
     {
         EnsureClientId();
+        EnsureClientSecret();
         return attempt.RedirectUri is null ? BeginDevice(cancellation) : Task.FromResult(BeginReturn(attempt));
     }
 
@@ -84,6 +85,7 @@ public sealed class CopilotPlanSignIn(
         if (github.RefreshToken is { Length: > 0 } refreshToken)
         {
             EnsureClientId();
+            EnsureClientSecret();
             var settings = options.CurrentValue;
             var body = TokenBody(settings, new Dictionary<string, string>
             {
@@ -99,33 +101,38 @@ public sealed class CopilotPlanSignIn(
     public async Task Revoke(ModelTokens current, CancellationToken cancellation)
     {
         var settings = options.CurrentValue;
-
         var token = current.RenewalAccessToken ?? current.AccessToken;
 
-        if (settings.ClientId.Length == 0 || settings.ClientSecret.Length == 0 || token.Length == 0)
+        if (token.Length == 0)
         {
             return;
         }
 
-        try
+        EnsureClientId();
+        EnsureClientSecret();
+        EnsureHttps(settings.RevokeAddress, nameof(CopilotPlanOptions.RevokeAddress));
+        var address = new UriBuilder(settings.RevokeAddress)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Delete, new Uri(settings.RevokeAddress, $"{settings.ClientId}/grant"))
-            {
-                Content = JsonContent.Create(new Dictionary<string, string> { ["access_token"] = token }),
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue(
-                "Basic",
-                Convert.ToBase64String(Encoding.ASCII.GetBytes($"{settings.ClientId}:{settings.ClientSecret}")));
-            ApplyGitHubHeaders(request);
-            using var response = await Auth().SendAsync(request, cancellation);
-        }
-        // Signing out deletes Drover's copy either way; GitHub not hearing it is not a reason to keep the tokens.
-#pragma warning disable DRV0005
-        catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException)
+            Path = $"/applications/{Uri.EscapeDataString(settings.ClientId)}/grant",
+            Query = string.Empty,
+            Fragment = string.Empty,
+            UserName = string.Empty,
+            Password = string.Empty,
+        }.Uri;
+        using var request = new HttpRequestMessage(HttpMethod.Delete, address)
         {
-            return;
+            Content = JsonContent.Create(new Dictionary<string, string> { ["access_token"] = token }),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue(
+            "Basic",
+            Convert.ToBase64String(Encoding.ASCII.GetBytes($"{settings.ClientId}:{settings.ClientSecret}")));
+        ApplyGitHubHeaders(request);
+        using var response = await Auth().SendAsync(request, cancellation);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            throw ModelProviderException.FromStatus((int)response.StatusCode);
         }
-#pragma warning restore DRV0005
     }
 
     #endregion
@@ -310,6 +317,16 @@ public sealed class CopilotPlanSignIn(
         catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException { InnerException: TimeoutException })
         {
             throw ModelProviderException.FromNetwork();
+        }
+    }
+
+    private static void EnsureHttps(Uri address, string name)
+    {
+        EnsureAbsolute(address, name);
+        if (address.Scheme != Uri.UriSchemeHttps)
+        {
+            throw ModelProviderException.FromRefusal(
+                $"The server setting {CopilotPlanOptions.Section}:{name} is not HTTPS. Ask the operator to correct it.");
         }
     }
 
@@ -517,7 +534,8 @@ public sealed class CopilotPlanSignIn(
         }
         // The account name is a label only: a missing or malformed answer still leaves a usable token set.
 #pragma warning disable DRV0005
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or IOException or ModelProviderException)
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or IOException or ModelProviderException
+            || (exception is TaskCanceledException && !cancellation.IsCancellationRequested))
         {
             return null;
         }

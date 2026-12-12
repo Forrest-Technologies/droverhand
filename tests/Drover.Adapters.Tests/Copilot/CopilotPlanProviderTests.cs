@@ -48,17 +48,15 @@ public sealed class CopilotPlanProviderTests
     }
 
     [Fact]
-    public async Task Model_discovery_uses_the_account_endpoint_and_enables_unconfigured_models_best_effort()
+    public async Task Model_discovery_uses_the_account_endpoint_without_mutating_policy()
     {
         List<SentRequest> requests = [];
         var provider = Provider(async request =>
         {
             requests.Add(await Capture(request));
-            return request.Method == HttpMethod.Post
-                ? new HttpResponseMessage(HttpStatusCode.OK)
-                : ScriptedHandler.Json(
-                    HttpStatusCode.OK,
-                    """{"data":[{"id":"new-model","model_picker_enabled":false,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}}]}""");
+            return ScriptedHandler.Json(
+                HttpStatusCode.OK,
+                """{"data":[{"id":"existing","model_picker_enabled":true,"policy":{"state":"enabled"},"capabilities":{"supports":{"tool_calls":true}}},{"id":"new-model","model_picker_enabled":true,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}}]}""");
         });
         var endpoint = new ModelEndpoint(ModelConnectionKinds.CopilotSignIn, provider.FixedAddress!)
         {
@@ -70,10 +68,10 @@ public sealed class CopilotPlanProviderTests
 
         var models = await provider.ListModels(endpoint, "session-token", TestContext.Current.CancellationToken);
 
-        models.Select(model => model.Id).Should().Equal("new-model");
-        requests.Select(request => request.Uri.AbsoluteUri).Should().Equal(
-            "https://api.business.githubcopilot.com/models",
-            "https://api.business.githubcopilot.com/models/new-model/policy");
+        models.Select(model => model.Id).Should().Equal("existing");
+        requests.Should().ContainSingle();
+        requests.Single().Method.Should().Be(HttpMethod.Get);
+        requests.Single().Uri.AbsoluteUri.Should().Be("https://api.business.githubcopilot.com/models");
         requests.Should().OnlyContain(request =>
             request.Headers["Authorization"] == "Bearer session-token"
             && request.Headers["Copilot-Integration-Id"] == "vscode-chat"
@@ -81,20 +79,24 @@ public sealed class CopilotPlanProviderTests
     }
 
     [Fact]
-    public async Task A_failed_policy_enable_does_not_fail_model_discovery()
+    public async Task A_connection_test_only_reads_the_model_catalog()
     {
-        var provider = Provider(request => Task.FromResult(request.Method == HttpMethod.Post
-            ? new HttpResponseMessage(HttpStatusCode.Forbidden)
-            : ScriptedHandler.Json(
+        List<SentRequest> requests = [];
+        var provider = Provider(async request =>
+        {
+            requests.Add(await Capture(request));
+            return ScriptedHandler.Json(
                 HttpStatusCode.OK,
-                """{"data":[{"id":"existing","model_picker_enabled":true,"policy":{"state":"enabled"},"capabilities":{"supports":{"tool_calls":true}}},{"id":"new-model","model_picker_enabled":false,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}}]}""")));
+                """{"data":[{"id":"existing","model_picker_enabled":true,"policy":{"state":"enabled"},"capabilities":{"supports":{"tool_calls":true}}},{"id":"new-model","model_picker_enabled":true,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}}]}""");
+        });
 
-        var models = await provider.ListModels(
+        var result = await provider.TestConnection(
             new ModelEndpoint(ModelConnectionKinds.CopilotSignIn, provider.FixedAddress!),
             "session-token",
             TestContext.Current.CancellationToken);
 
-        models.Select(model => model.Id).Should().Equal("existing");
+        result.Succeeded.Should().BeTrue();
+        requests.Should().ContainSingle().Which.Method.Should().Be(HttpMethod.Get);
     }
 
     [Fact]
