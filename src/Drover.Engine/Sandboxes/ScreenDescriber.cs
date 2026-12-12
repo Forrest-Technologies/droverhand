@@ -95,7 +95,11 @@ public sealed class ScreenDescriber(
 
         if (Usage(response) is { } usage)
         {
-            await call.RecordModelUsage(new ToolModelUsage(reader.ConnectionId, reader.Model, reader.Pricing, usage.InputTokens ?? 0, usage.OutputTokens ?? 0));
+            await call.RecordModelUsage(new ToolModelUsage(
+                reader.ConnectionId, reader.Model, reader.Pricing, usage.InputTokens ?? 0, usage.OutputTokens ?? 0)
+            {
+                CachedInputTokens = usage.CachedInputTokens ?? 0,
+            });
         }
 
         var text = string.Concat(response.Messages.SelectMany(message => message.Contents).OfType<ModelText>().Select(part => part.Text)).Trim();

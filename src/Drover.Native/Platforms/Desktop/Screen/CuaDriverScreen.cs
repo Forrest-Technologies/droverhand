@@ -158,29 +158,14 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
             return Pictured(null, display, null);
         }
 
-        var target = Target(window);
-        var arguments = target.Arguments();
-        arguments["include_screenshot"] = true;
-        arguments["include_accessibility_tree"] = true;
-        arguments["tree_format"] = "markdown";
-        arguments["max_image_dimension"] = ConnectorLimits.MaxPictureSide;
-        var answer = await Call(WindowStateTool, arguments, LookLimit, cancellationToken);
-        var data = answer.Data();
-        var tree = (data is { } held ? DriverAnswer.Text(held, "tree_markdown") : null) ?? string.Join('\n', answer.Texts);
+        var (answer, tree) = await WindowState(window, true, cancellationToken);
+        return Pictured(window, answer, tree);
+    }
 
-        lock (gate)
-        {
-            if (data is { } named && DriverAnswer.Text(named, "snapshot_id") is { Length: > 0 and <= 64 } snapshot)
-            {
-                snapshots[window] = snapshot;
-            }
-            else
-            {
-                snapshots.Remove(window);
-            }
-        }
-
-        return Pictured(window, answer, $"{TreeHeader}\n{Bounded(tree, ScreenJobs.MaxTreeCharacters)}");
+    public async Task<string?> ReadTree(string window, CancellationToken cancellationToken)
+    {
+        var (_, tree) = await WindowState(window, false, cancellationToken);
+        return tree;
     }
 
     /// <summary>
@@ -439,6 +424,54 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
         }
 
         return listed;
+    }
+
+    /// <summary>Refresh the element snapshot for either kind of look. Only a picture establishes a scale.</summary>
+    private async Task<(DriverAnswer Answer, string? Tree)> WindowState(
+        string window,
+        bool picture,
+        CancellationToken cancellationToken)
+    {
+        var arguments = Target(window).Arguments();
+        arguments["include_screenshot"] = picture;
+        arguments["include_accessibility_tree"] = true;
+        arguments["tree_format"] = "markdown";
+
+        if (picture)
+        {
+            arguments["max_image_dimension"] = ConnectorLimits.MaxPictureSide;
+        }
+
+        var answer = await Call(WindowStateTool, arguments, picture ? LookLimit : CallLimit, cancellationToken);
+
+        if (answer.IsError)
+        {
+            throw new DriverFailedException(picture
+                ? "The screen driver gave no picture."
+                : "The screen driver gave no accessibility tree.");
+        }
+
+        var data = answer.Data();
+        var tree = data is { } held
+            ? DriverAnswer.Text(held, "tree_markdown")
+            : string.Join('\n', answer.Texts);
+
+        lock (gate)
+        {
+            scales.Remove(window);
+
+            if (data is { } named && DriverAnswer.Text(named, "snapshot_id") is { Length: > 0 and <= 64 } snapshot)
+            {
+                snapshots[window] = snapshot;
+            }
+            else
+            {
+                snapshots.Remove(window);
+            }
+        }
+
+        var text = Bounded(tree, ScreenJobs.MaxTreeCharacters);
+        return (answer, string.IsNullOrWhiteSpace(text) ? null : $"{TreeHeader}\n{text}");
     }
 
     /// <summary>

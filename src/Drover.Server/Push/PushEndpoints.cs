@@ -142,7 +142,7 @@ public static class PushEndpoints
             return TypedResults.StatusCode(StatusCodes.Status409Conflict);
         }
 
-        if (await push.Describe(userId, kind, thread, context.RequestAborted) is not { } text)
+        if (await push.Describe(userId, kind, thread, fromRegisteredDevice, context.RequestAborted) is not { } text)
         {
             return TypedResults.NotFound();
         }
@@ -155,6 +155,8 @@ public static class PushEndpoints
                 ConversationTitle = null,
                 ReplyMessageId = null,
                 ReplyCreatedAt = null,
+                ApprovalId = null,
+                ApprovalTool = null,
             });
     }
 

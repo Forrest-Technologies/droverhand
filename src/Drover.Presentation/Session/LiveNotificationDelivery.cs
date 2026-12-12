@@ -28,14 +28,16 @@ public static class LiveNotificationDelivery
         try
         {
             var wake = await api.ReadPushWake(kind, threadId, cancellationToken);
-            if (!isCurrent() || wake is null || wake.SpaceId is { } wakeSpaceId && wakeSpaceId != spaceId)
+            if (!isCurrent() || wake is null || wake.ThreadId != threadId
+                || wake.SpaceId is { } wakeSpaceId && wakeSpaceId != spaceId)
             {
                 return;
             }
 
-            var choice = await api.GetBotNotify(spaceId, wake.BotId, cancellationToken);
+            var notifies = wake.Notifies
+                ?? (await api.GetBotNotify(spaceId, wake.BotId, cancellationToken)).Notifies;
             if (isCurrent()
-                && LiveNotificationDecision.ShouldShow(wake, choice.Notifies, navigator.Current, appActive()))
+                && LiveNotificationDecision.ShouldShow(wake, notifies, navigator.Current, appActive()))
             {
                 show(NotificationText.Sanitize(wake.Body), LiveNotificationDecision.Address(wake), version);
             }

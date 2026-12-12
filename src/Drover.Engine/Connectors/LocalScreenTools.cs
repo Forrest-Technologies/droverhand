@@ -128,9 +128,22 @@ public static class LocalScreenTools
             screens,
             LookName,
             "Look at a window on my computer",
-            $"Reads one window on the person's own computer: its accessibility tree as text, each thing you can act on with an element id, and its picture. Act on an element where the tree has one; use a point in the picture only when it does not. Leave window out for a picture of the whole primary display, with no tree. You see the picture with your next answer, once; look again to see it again. When another model reads the screen for this bot, you get its description in words instead of the picture, and question tells it what to look for. {Untrusted}",
+            $"""
+            Reads a window on the person's computer. Prefer treeOnly true for fast element ids. Use find to narrow
+            the tree. If controls are missing, omit both options for a tree and picture. Use coordinates only from a
+            fresh picture. Omit window for a picture of the primary display without a tree. Pictures appear once in
+            your next answer. If another model reads the screen, question tells it what to describe. {Untrusted}
+            """,
             $$"""
-            "window": { "type": "string", "description": "The window's id, from local_windows. Leave it out for the whole primary display." },
+            "window": { "type": "string", "description": "The window id from local_windows. Omit for the display." },
+            "treeOnly": {
+                "type": "boolean",
+                "description": "Read element ids without pixels. Requires window. Omit question. Defaults to false."
+            },
+            "find": {
+                "type": "string", "minLength": 1, "maxLength": {{ConnectorLimits.MaxTreeSearchCharacters}},
+                "description": "With treeOnly true, match literal text in lines, ignoring case. Check truncated."
+            },
             "question": { "type": "string", "maxLength": {{ScreenDescriber.MaxQuestionCharacters}}, "description": "What to look for, when another model reads the screen for this bot. Ignored when you see the picture yourself." }
             """,
             [],
@@ -178,7 +191,14 @@ public static class LocalScreenTools
             $"Presses keys together in one window on the person's own computer and lets them go, such as [\"ctrl\", \"l\"] or [\"enter\"]. Keys are letters, digits, and: {string.Join(", ", DesktopCommands.KeyNames.Where(name => name.Length > 1))}. {Background} {Untrusted}",
             $$"""
             {{WindowProperty.Trim()}},
-            "keys": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": {{ConnectorLimits.MaxKeysAtOnce}} }
+            "keys": {
+                "type": "array", "items": { "type": "string" },
+                "minItems": 1, "maxItems": {{ConnectorLimits.MaxKeysAtOnce}}
+            },
+            "repeat": {
+                "type": "integer", "minimum": 1, "maximum": {{ConnectorLimits.MaxNavigationPresses}},
+                "description": "Total presses of one arrow or page key. Android takes page_up or page_down only."
+            }
             """,
             ["window", "keys"],
             ToolSensitivity.Write,

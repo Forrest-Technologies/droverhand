@@ -151,7 +151,8 @@ public sealed class UsageService(
             sum.InputTokens,
             sum.OutputTokens,
             sum.UnpricedCalls > 0,
-            sum.OtherCurrencyCalls > 0 ? sum.OtherCurrencies : null);
+            sum.OtherCurrencyCalls > 0 ? sum.OtherCurrencies : null,
+            sum.CachedTokens);
 
     #endregion
 

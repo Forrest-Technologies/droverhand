@@ -98,6 +98,7 @@ jobs:
       - name: Release workflow safety checks
         run: |
           python3 scripts/check-release-workflow.py
+          bash scripts/test-wait-ios-simulator.sh
           python3 scripts/test-android-release-metadata.py
           python3 scripts/test-android-release-notes.py
           python3 scripts/test-check-desktop-assets.py

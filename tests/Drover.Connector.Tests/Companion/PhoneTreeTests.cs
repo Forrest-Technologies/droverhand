@@ -152,6 +152,45 @@ public sealed class PhoneTreeTests
         PhonePicture.OnDisplay(window, picture, 494, 87).Should().Be((850, 250), "the point leads back to the middle it was read from");
     }
 
+    [Fact]
+    public void A_tree_read_without_a_picture_has_element_ids_and_no_points()
+    {
+        var tree = PhoneTree.Write(
+            Node("android.widget.Button", "Open", traits: PhoneTraits.Clickable),
+            box,
+            new ScreenSize(box.Width, box.Height),
+            includePoints: false);
+
+        tree.Text.Should().Be("Button \"Open\" [e1]");
+        tree.Elements.Should().ContainKey("e1");
+    }
+
+    [Fact]
+    public void A_large_tree_only_keeps_ids_for_complete_lines_that_fit()
+    {
+        var label = new string('a', PhoneTree.MaxTextCharacters);
+        var root = Node("List", children: [.. Enumerable.Range(0, 500).Select(_ => Node("TextView", label))]);
+        var tree = Write(root);
+        var lines = tree.Text.Split('\n');
+
+        tree.Text.Length.Should().BeLessThanOrEqualTo(ScreenJobs.MaxTreeCharacters);
+        lines[^1].Should().Be(ScreenJobs.TreeCutLine);
+        lines[^2].Should().EndWith($"[e{tree.Elements.Count}] at 50,20");
+        tree.Elements.Count.Should().Be(lines.Length - 1);
+    }
+
+    [Fact]
+    public void A_source_cut_at_the_node_read_limit_says_the_tree_was_cut()
+    {
+        var tree = PhoneTree.Write(
+            Node("android.widget.Button", "Open", traits: PhoneTraits.Clickable),
+            box,
+            new ScreenSize(box.Width, box.Height),
+            sourceTruncated: true);
+
+        tree.Text.Should().Be($"Button \"Open\" [e1] at 50,20\n{ScreenJobs.TreeCutLine}");
+    }
+
     #endregion
 
     #region Private Methods

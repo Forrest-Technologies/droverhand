@@ -131,7 +131,7 @@ Notes:
 | Repository is public, job runs pull request code | GitHub-hosted | Free, and a stranger's code never touches the owner's machines |
 | Repository is public, trusted job (release from a protected tag) | GitHub-hosted | Never executes pull request code. Trusted because of the tag ruleset and the `release` environment's required reviewer, not because of where it runs |
 
-The workflows use GitHub-hosted Ubuntu runners. The repository has no self-hosted runner. The release job needs Docker and the `gh` CLI, both present on the hosted runner. See [maintainers](../maintainers.md#what-the-release-job-needs).
+The workflows use GitHub-hosted Linux, Windows and macOS runners. The repository has no self-hosted runner. The release job needs Docker and the `gh` CLI, both present on the hosted runner. See [maintainers](../maintainers.md#what-the-release-job-needs).
 
 The repository is public, so this repository setting must be in place **before the workflows go live in Phase 0 step 1**, because it is a control outside the workflow files:
 
@@ -150,8 +150,8 @@ Two more settings the checks themselves depend on, found on the first pull reque
 
 | Workflow | Triggers | Jobs |
 | --- | --- | --- |
-| `ci.yml` | Pull request, push to `main` and `develop` | Restore, a Debug build of the Web SDK test projects (local builds run Debug), build with warnings as errors, format check, all tests including the isolation suite (`Drover.Server.Tests` in four parallel shards by class name, joined by the required `Build, format, test` job), vulnerable package check, license check. Compose: validate the file, build the image under a 2 GB memory limit, start it, wait for health, and check that the browser client is served at the root and `/native/` sends the browser there. |
-| `native.yml` | Pull request, push to `main` and `develop` | The native client: Android build and emulator checks, desktop builds on Linux, macOS, and Windows, and the browser publish with its voice check under the server's content security policy. The browser smoke check (`scripts/check-native-browser.mjs`) is switched off in CI for now and runs locally only (#1464). |
+| `ci.yml` | Pull request, push to `main` and `develop` | Restore, a Debug build of the Web SDK test projects (local builds run Debug), build with warnings as errors, format check, all tests including the isolation suite (six server shards, the engine suite and all remaining projects run in parallel under the required `Build, format, test` check), vulnerable package check, license check. Compose: validate the file, build the image under a 2 GB memory limit, start it, wait for health, and check that the browser client is served at the root and `/native/` sends the browser there. |
+| `native.yml` | Pull request, push to `main` and `develop` | The native client: Android builds and emulator checks, iOS simulator checks on pushes and same-repository PRs, desktop builds on Linux, macOS, and Windows, and the browser publish with its voice check under the server's content security policy. The browser smoke check (`scripts/check-native-browser.mjs`) is switched off in CI for now and runs locally only (#1464). |
 | `security.yml` | Pull request, push to `main` and `develop`, weekly | CodeQL, dependency review, secret scan, workflow lint, Dockerfile lint |
 | `android-preview.yml` | Pull request affecting Android, push to protected `develop` or `main`, legacy Android preview tag | Build APK; protected pushes sign in the Android environment and publish a prerelease from `develop` or stable APK from `main`. Android releases do not change the desktop latest-release pointer. |
 | `release.yml` | Version tag | Verify the tag is on `main`, build, test, SBOM, source archive, provenance and SBOM attestations, GitHub release. No images. |
@@ -160,6 +160,23 @@ Two more settings the checks themselves depend on, found on the first pull reque
 Every third-party action is pinned to a full commit SHA with its version in a comment. The SHAs in the drafts were read from each action's repository on 2026-11-11. Every workflow starts from `permissions: {}` and grants per job. Checkouts set `persist-credentials: false`. No workflow uses `pull_request_target`.
 
 The secret scanner and the workflow linter are downloaded as release binaries and verified against checksums written in the workflow file.
+
+### Measuring pull request latency
+
+Measure from the first job start on a PR revision to the last required check finishing. Track the last native
+check separately, including the time queued between jobs. Compare the median and slowest run across at least
+five comparable successful revisions per group. Keep fork and same-repository results separate because forks
+do not run iOS. Record failures, reruns and total runner minutes alongside elapsed time.
+
+On same-repository PRs [#1658](https://github.com/Forrest-Technologies/droverhand/pull/1658),
+[#1662](https://github.com/Forrest-Technologies/droverhand/pull/1662),
+[#1663](https://github.com/Forrest-Technologies/droverhand/pull/1663),
+[#1664](https://github.com/Forrest-Technologies/droverhand/pull/1664) and
+[#1665](https://github.com/Forrest-Technologies/droverhand/pull/1665), the median individual job durations
+before splitting the mobile builds were 42m 27s for iOS and 29m 30s for Android. Each iOS run spent ten
+minutes waiting after simulator boot. The median from the start of the CI test jobs to `Build, format, test`
+was about 12m 20s. These are baselines for those checks alone. A 70% drop in iOS time would bring it below
+12m 45s, where Compose and other jobs can still determine the overall wait.
 
 ## Scanners
 

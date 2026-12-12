@@ -371,7 +371,13 @@ public sealed class DesktopConnectorTests : IDisposable
         }
 
         jobs.Choices.Should().Be(ScreenChoices.Safe);
-        Note(await Click(jobs)).Should().Be("Sample bot needs your yes to use Sample mail.", "turned back, the app asks: nothing was kept as always allowed");
+        var waiting = Click(jobs);
+        var question = await Question(screen);
+        waiting.IsCompleted.Should().BeFalse("the action waits for the person's answer");
+        screen.Answer(question.Id, ScreenAppChoice.DontAllow);
+        Note(await waiting).Should().Be(
+            "Sample person did not allow Sample mail in this conversation.",
+            "turned back, the app asks and keeps nothing as always allowed");
     }
 
     [Fact]
@@ -410,32 +416,41 @@ public sealed class DesktopConnectorTests : IDisposable
         await jobs.Do(ConnectorJobKinds.ScreenWindows, Job(new LocalScreenJob(run, conversation, "Sample bot")), caller, TestContext.Current.CancellationToken);
         screen.State.Should().Match<ThisScreenState>(state => state.InUse && state.Bot == "Sample bot" && state.App == null);
 
-        Note(await Click(jobs)).Should().Be("Sample bot needs your yes to use Sample mail.");
-        Note(await Click(jobs)).Should().Be("Sample bot needs your yes to use Sample mail.", "the bot is answered at once and never waits");
-        var request = screen.State.Asking.Should().ContainSingle("the question is shown once, however often the bot tries").Subject;
+        var first = Click(jobs);
+        var request = await Question(screen);
+        var second = Click(jobs);
+        first.IsCompleted.Should().BeFalse("the first action waits for the person's answer");
+        second.IsCompleted.Should().BeFalse("another action waits its turn behind the first");
+        screen.State.Asking.Should().ContainSingle("only the action holding the turn opens a question");
         request.Should().BeEquivalentTo(new { Bot = "Sample bot", App = SampleScreen.App });
         source.Started[0].Clicks.Should().Be(0);
 
         // Closed without an answer: nothing is allowed, and the app asks again.
         screen.Answer(request.Id, null);
-        screen.State.Asking.Should().BeEmpty();
-        await Until(async () => Note(await Click(jobs)) is not null && screen.State.Asking!.Count == 1);
+        Note(await first).Should().Be("Sample bot needs your yes to use Sample mail.");
+        var askedAgain = await Question(screen);
+        second.IsCompleted.Should().BeFalse("the queued action waits for its new question");
         source.Started[0].Clicks.Should().Be(0);
 
-        screen.Answer(screen.State.Asking![0].Id, ScreenAppChoice.AlwaysAllow);
-        await Until(() => screen.State.Apps.Count == 1);
+        screen.Answer(askedAgain.Id, ScreenAppChoice.AlwaysAllow);
+        (await second).Result.GetProperty("done").GetBoolean().Should().BeTrue(
+            "the waiting action carries on as soon as the person allows it");
         screen.State.Apps.Should().Equal(new AllowedScreenApp(SampleScreen.AppId, SampleScreen.App));
         (await File.ReadAllTextAsync(AppsFile, TestContext.Current.CancellationToken)).Should().Contain(SampleScreen.AppId, "always allow is kept on this computer");
 
-        (await Click(jobs)).Result.GetProperty("done").GetBoolean().Should().BeTrue();
         screen.State.Should().Match<ThisScreenState>(state => state.InUse && state.Bot == "Sample bot" && state.App == SampleScreen.App && state.Asking!.Count == 0);
         told.Should().BePositive();
 
         screen.RemoveApp(SampleScreen.AppId);
         screen.State.Apps.Should().BeEmpty();
-        Note(await Click(jobs)).Should().Be("Sample bot needs your yes to use Sample mail.", "a removed app asks again");
-        screen.Answer(screen.State.Asking![0].Id, ScreenAppChoice.DontAllow);
-        await Until(async () => Note(await Click(jobs)) == "Sample person did not allow Sample mail in this conversation.");
+        var afterRemoval = Click(jobs);
+        var afterRemovalQuestion = await Question(screen);
+        afterRemoval.IsCompleted.Should().BeFalse("a removed app asks again");
+        screen.Answer(afterRemovalQuestion.Id, ScreenAppChoice.DontAllow);
+        Note(await afterRemoval).Should().Be("Sample person did not allow Sample mail in this conversation.");
+        Note(await Click(jobs)).Should().Be(
+            "Sample person did not allow Sample mail in this conversation.",
+            "a refusal holds for the rest of the conversation");
         screen.State.Asking.Should().BeEmpty("a refused app does not ask again in its conversation");
     }
 
@@ -476,8 +491,9 @@ public sealed class DesktopConnectorTests : IDisposable
         storage.Values[DesktopScreen.SettingsKey].Should().Contain("\"takeOver\":false");
 
         await jobs.Do(ConnectorJobKinds.ScreenWindows, Job(new LocalScreenJob(run, conversation, "Sample bot")), caller, TestContext.Current.CancellationToken);
-        await Click(jobs);
-        screen.State.Asking.Should().ContainSingle();
+        var waiting = Click(jobs);
+        await Question(screen);
+        waiting.IsCompleted.Should().BeFalse("the action waits while its question is visible");
         var reconnected = 0;
         screen.Reconnect = () =>
         {
@@ -489,6 +505,7 @@ public sealed class DesktopConnectorTests : IDisposable
 
         await screen.SetAllowed(false);
 
+        (await waiting).IsError.Should().BeTrue("turning the screen off cancels the waiting action");
         reconnected.Should().Be(1);
         screen.Jobs.Should().BeNull();
         source.Started[0].Disposed.Should().BeTrue();
@@ -559,6 +576,32 @@ public sealed class DesktopConnectorTests : IDisposable
             Job(new LocalScreenClickJob(run, conversation, SampleScreen.Window, "e1", null, null, "left", false, "Sample bot")),
             caller,
             TestContext.Current.CancellationToken);
+
+    /// <summary>Waits for the screen's next app question without polling.</summary>
+    private static async Task<ScreenAppRequest> Question(DesktopScreen screen)
+    {
+        var shown = new TaskCompletionSource<ScreenAppRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void CaptureQuestion()
+        {
+            if (screen.State.Asking is [var question, ..])
+            {
+                shown.TrySetResult(question);
+            }
+        }
+
+        screen.Changed += CaptureQuestion;
+
+        try
+        {
+            CaptureQuestion();
+            return await shown.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            screen.Changed -= CaptureQuestion;
+        }
+    }
 
     private static string? Note(LocalJobOutcome outcome) =>
         outcome.Result.TryGetProperty("note", out var note) ? note.GetString() : null;

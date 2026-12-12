@@ -99,29 +99,30 @@ public sealed class PhoneScreen(
 
     public async Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken)
     {
+        if (window is not null)
+        {
+            var read = ReadWindow(window, true, cancellationToken);
+            var windowPicture = await Picture(read.Area, read.Picture, cancellationToken);
+            Remember(window, read, true);
+            return new ScreenCapture(windowPicture, read.Picture.Width, read.Picture.Height, read.Tree?.Text);
+        }
+
         var display = Display();
-        var shown = window is null ? null : Find(window);
-        var area = shown is null ? display : BoundsOf(shown).Within(display);
+        var size = PhonePicture.Scaled(display.Width, display.Height);
+        var displayPicture = await Picture(display, size, cancellationToken);
 
-        if (area.IsEmpty)
-        {
-            throw new ConnectorRefusedException(PhonePicture.GoneSentence);
-        }
+        return new ScreenCapture(displayPicture, size.Width, size.Height, null);
+    }
 
-        List<AccessibilityNodeInfo> nodes = [];
-        var size = PhonePicture.Scaled(area.Width, area.Height);
-        var tree = shown?.Root is { } root ? PhoneTree.Write(Read(root, nodes, 0), area, size) : null;
-        var picture = await Picture(area, size, cancellationToken);
-
-        if (window is not null && tree is not null)
-        {
-            lock (gate)
-            {
-                looks[window] = new Look(tree.Elements.ToDictionary(element => element.Key, element => nodes[element.Value]), area, size);
-            }
-        }
-
-        return new ScreenCapture(picture, size.Width, size.Height, tree?.Text);
+    /// <summary>
+    /// Reads one window's current accessibility tree without taking or encoding a picture. Element ids from this
+    /// tree remain usable. Point actions require a fresh picture.
+    /// </summary>
+    public Task<string?> ReadTree(string window, CancellationToken cancellationToken)
+    {
+        var read = ReadWindow(window, false, cancellationToken);
+        Remember(window, read, false);
+        return Task.FromResult(read.Tree?.Text);
     }
 
     public Task<ScreenField> Field(string window, string? element, CancellationToken cancellationToken)
@@ -401,19 +402,78 @@ public sealed class PhoneScreen(
 
     #region The Tree
 
-    private static PhoneNode Read(AccessibilityNodeInfo node, List<AccessibilityNodeInfo> nodes, int depth)
+    private WindowRead ReadWindow(string window, bool includePoints, CancellationToken cancellationToken)
     {
+        var shown = Find(window) ?? throw new ConnectorRefusedException(PhonePicture.GoneSentence);
+        var area = BoundsOf(shown).Within(Display());
+        var root = shown.Root;
+
+        if (area.IsEmpty)
+        {
+            throw new ConnectorRefusedException(PhonePicture.GoneSentence);
+        }
+
+        List<AccessibilityNodeInfo> nodes = [];
+        var picture = PhonePicture.Scaled(area.Width, area.Height);
+        var truncated = false;
+        var tree = root is null
+            ? null
+            : PhoneTree.Write(
+                Read(root, nodes, 0, cancellationToken, ref truncated),
+                area,
+                picture,
+                includePoints,
+                truncated);
+        return new WindowRead(tree, nodes, area, picture);
+    }
+
+    private void Remember(string window, WindowRead read, bool pictured)
+    {
+        var elements = read.Tree?.Elements.ToDictionary(element => element.Key, element => read.Nodes[element.Value])
+            ?? [];
+
+        lock (gate)
+        {
+            looks[window] = pictured
+                ? new Look(elements, read.Area, read.Picture)
+                : new Look(elements, null, null);
+        }
+    }
+
+    private static PhoneNode Read(
+        AccessibilityNodeInfo node,
+        List<AccessibilityNodeInfo> nodes,
+        int depth,
+        CancellationToken cancellationToken,
+        ref bool truncated)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var key = nodes.Count;
         nodes.Add(node);
         using var bounds = new Android.Graphics.Rect();
         node.GetBoundsInScreen(bounds);
-        List<PhoneNode> children = [];
+        var area = new PhoneBounds(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
 
-        for (var index = 0; index < node.ChildCount && depth < PhoneTree.MaxDepth && nodes.Count < PhoneTree.MaxNodes; index++)
+        // PhoneTree omits the entire subtree in either case. Avoid reading its children across Android IPC.
+        if (area.IsEmpty || !node.VisibleToUser)
         {
+            return new PhoneNode(key, null, null, null, default, PhoneTraits.None, []);
+        }
+
+        List<PhoneNode> children = [];
+        var childCount = node.ChildCount;
+
+        for (var index = 0; index < childCount; index++)
+        {
+            if (depth >= PhoneTree.MaxDepth || nodes.Count >= PhoneTree.MaxNodes)
+            {
+                truncated = true;
+                break;
+            }
+
             if (node.GetChild(index) is { } child)
             {
-                children.Add(Read(child, nodes, depth + 1));
+                children.Add(Read(child, nodes, depth + 1, cancellationToken, ref truncated));
             }
         }
 
@@ -422,7 +482,7 @@ public sealed class PhoneScreen(
             node.ClassName,
             node.Password ? null : node.Text,
             node.ContentDescription,
-            node.VisibleToUser ? new PhoneBounds(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom) : default,
+            area,
             Traits(node),
             children);
     }
@@ -597,7 +657,8 @@ public sealed class PhoneScreen(
 
         if (target is { X: { } x, Y: { } y })
         {
-            return look is not null && PhonePicture.OnDisplay(look.Area, look.Picture, x, y) is { } point
+            return look is { Area: { } area, Picture: { } picture }
+                && PhonePicture.OnDisplay(area, picture, x, y) is { } point
                 ? point
                 : throw new ConnectorRefusedException(ScreenJobs.NoPictureYetSentence);
         }
@@ -708,8 +769,19 @@ public sealed class PhoneScreen(
 
     #region Nested Types
 
-    /// <summary>What the last look at a window left: the node of each element id, where the window was, and its picture's size.</summary>
-    private sealed record Look(IReadOnlyDictionary<string, AccessibilityNodeInfo> Elements, PhoneBounds Area, ScreenSize Picture);
+    /// <summary>
+    /// What the last tree read left: the node of each element id, plus picture geometry only when it took a picture.
+    /// </summary>
+    private sealed record Look(
+        IReadOnlyDictionary<string, AccessibilityNodeInfo> Elements,
+        PhoneBounds? Area,
+        ScreenSize? Picture);
+
+    private sealed record WindowRead(
+        PhoneTreeText? Tree,
+        IReadOnlyList<AccessibilityNodeInfo> Nodes,
+        PhoneBounds Area,
+        ScreenSize Picture);
 
     private sealed class GestureEnd(TaskCompletionSource<bool> sent) : AccessibilityService.GestureResultCallback
     {

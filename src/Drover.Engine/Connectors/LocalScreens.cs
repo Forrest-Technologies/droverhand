@@ -60,8 +60,8 @@ public sealed class LocalScreens(
     /// </summary>
     public async Task<bool> RequiresApproval(BuiltinToolCall call, CancellationToken cancellationToken)
     {
-        var found = await Find(call, cancellationToken);
-        return found.Computer is not { } computer || !await Approved(call, computer, found.Reach!, cancellationToken);
+        var found = await Find(call, cancellationToken, checkApproval: true);
+        return !found.Approved;
     }
 
     /// <summary>
@@ -132,7 +132,28 @@ public sealed class LocalScreens(
     {
         var window = Id(call.Arguments, "window");
         var question = ScreenDescriber.ReadQuestion(call.Arguments);
+        var treeOnly = TreeOnly(call.Arguments);
+        var find = SearchText(call.Arguments);
+
+        if (treeOnly && (window is null || question is not null))
+        {
+            throw new BuiltinToolException("For treeOnly, name a window and omit question.");
+        }
+
+        if (!treeOnly && find is not null)
+        {
+            throw new BuiltinToolException("Use find with treeOnly true and a window.");
+        }
+
         var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var request = new LocalScreenLookJob(RunOf(reach), ConversationOf(reach), window, bot, treeOnly, find);
+        var payload = JsonSerializer.SerializeToElement(request);
+
+        if (treeOnly)
+        {
+            return await ReadTree(call, computer, payload, cancellationToken);
+        }
+
         var reader = await describer.FindReader(call, cancellationToken);
 
         if (reader is null && !call.ModelSeesImages)
@@ -140,8 +161,8 @@ public sealed class LocalScreens(
             throw new BuiltinToolException(CannotSeeSentence);
         }
 
-        var request = new LocalScreenLookJob(RunOf(reach), ConversationOf(reach), window, bot);
-        var outcome = await broker.RunScreenJob(call, computer.Id, ConnectorJobKind.ScreenLook, JsonSerializer.SerializeToElement(request), cancellationToken);
+        var outcome = await broker.RunScreenJob(
+            call, computer.Id, ConnectorJobKind.ScreenLook, payload, cancellationToken);
 
         // What the screen shows is text and pixels from anywhere.
         await call.Taint();
@@ -223,8 +244,17 @@ public sealed class LocalScreens(
         var arguments = call.Arguments;
         var window = RequiredId(arguments, "window");
         var keys = Keys(arguments);
+        var repeat = ComputerTools.Integer(arguments, "repeat") ?? 1;
+
+        if (repeat is < 1 or > ConnectorLimits.MaxNavigationPresses || repeat > 1 && !ScreenKeys.CanRepeat(keys))
+        {
+            throw new BuiltinToolException(
+                $"Use repeat from 1 to {ConnectorLimits.MaxNavigationPresses} with one arrow, page_up or page_down.");
+        }
+
         var (computer, reach, bot) = await Choose(call, cancellationToken);
-        var request = new LocalScreenKeyJob(RunOf(reach), ConversationOf(reach), window, keys, bot);
+        var request = new LocalScreenKeyJob(
+            RunOf(reach), ConversationOf(reach), window, keys, bot, repeat == 1 ? null : repeat);
         return await Act(call, computer, ConnectorJobKind.ScreenKey, JsonSerializer.SerializeToElement(request), cancellationToken);
     }
 
@@ -385,14 +415,14 @@ public sealed class LocalScreens(
     /// </summary>
     private async Task<(Connector Computer, LocalReach Reach, string? Bot)> Choose(BuiltinToolCall call, CancellationToken cancellationToken)
     {
-        var found = await Find(call, cancellationToken);
+        var found = await Find(call, cancellationToken, checkApproval: true);
 
         if (found.Computer is not { } computer || found.Reach is not { } reach)
         {
             throw new BuiltinToolException(found.Refusal!);
         }
 
-        return await Approved(call, computer, reach, cancellationToken)
+        return found.Approved
             ? (computer, reach, found.RootBot)
             : throw new BuiltinToolException(
                 $"The screen of {computer.Name} was not allowed in this conversation. Name the computer its person allowed, or ask again.");
@@ -402,54 +432,62 @@ public sealed class LocalScreens(
     /// The computer a call means, the run's reach and the root bot's name, or the sentence that says why it may use
     /// none.
     /// </summary>
-    private async Task<(Connector? Computer, LocalReach? Reach, string? Refusal, string? RootBot)> Find(BuiltinToolCall call, CancellationToken cancellationToken)
+    private Task<ScreenAccess> Find(
+        BuiltinToolCall call,
+        CancellationToken cancellationToken,
+        bool checkApproval = false)
     {
         if (!deployment.Value.Rules.AllowLocalConnectors)
         {
-            return (null, null, ConnectorService.TurnedOff, null);
+            return Task.FromResult(new ScreenAccess(Refusal: ConnectorService.TurnedOff));
         }
 
         if (!deployment.Value.Rules.AllowLocalScreen)
         {
-            return (null, null, TurnedOff, null);
+            return Task.FromResult(new ScreenAccess(Refusal: TurnedOff));
         }
 
-        var (reach, hasReader, rootBot) = await call.Tenant.Transact(
-            async services =>
-            {
-                var read = await LocalReach.Read(services, call.RunId, hub.HasOpenClaim, time.GetUtcNow(), cancellationToken);
-                var bots = services.GetRequiredService<BotRepository>();
-                var bot = await bots.FindBot(call.BotId, cancellationToken);
-                var root = read.RootBotId == call.BotId ? bot : await bots.FindBot(read.RootBotId, cancellationToken);
-                return (read, bot?.SandboxSettings.ScreenReader is not null, root?.Name);
-            },
+        return call.Tenant.Transact(
+            services => ReadAccess(services, call, checkApproval, cancellationToken),
             cancellationToken);
+    }
+
+    private async Task<ScreenAccess> ReadAccess(
+        IServiceProvider services,
+        BuiltinToolCall call,
+        bool checkApproval,
+        CancellationToken cancellationToken)
+    {
+        var reach = await LocalReach.Read(services, call.RunId, hub.HasOpenClaim, time.GetUtcNow(), cancellationToken);
 
         if (reach.Kind is not LocalRootKind.Attended)
         {
-            return (null, reach, AttendedOnlySentence, rootBot);
+            return new ScreenAccess(Refusal: AttendedOnlySentence);
         }
 
-        if (!call.ModelSeesImages && !hasReader)
+        var bots = services.GetRequiredService<BotRepository>();
+        var bot = await bots.FindBot(call.BotId, cancellationToken);
+
+        if (!call.ModelSeesImages && bot?.SandboxSettings.ScreenReader is null)
         {
-            return (null, reach, CannotSeeSentence, rootBot);
+            return new ScreenAccess(Refusal: CannotSeeSentence);
         }
 
-        var (computer, refusal) = Pick(reach, ComputerName(call.Arguments));
-        return (computer?.Connector, reach, refusal, rootBot);
-    }
+        var (picked, refusal) = Pick(reach, ComputerName(call.Arguments));
 
-    /// <summary>
-    /// True when the run's person allowed this computer's screen for the root bot in the root conversation, and, in
-    /// a shared conversation, allowed it while it was shared. An approval of the computer's folders is never read.
-    /// </summary>
-    private static async Task<bool> Approved(BuiltinToolCall call, Connector computer, LocalReach reach, CancellationToken cancellationToken)
-    {
-        var approval = await call.Tenant.Transact(
-            services => services.GetRequiredService<ConnectorRepository>()
-                .FindApproval(computer.Id, reach.RootThreadId, reach.RootBotId, ConnectorApprovalScope.Screen, cancellationToken),
-            cancellationToken);
-        return approval is not null && (!reach.Shared || approval.ApprovedShared);
+        if (picked is null)
+        {
+            return new ScreenAccess(Refusal: refusal);
+        }
+
+        var root = reach.RootBotId == call.BotId ? bot : await bots.FindBot(reach.RootBotId, cancellationToken);
+        var computer = picked.Connector;
+        var approval = checkApproval
+            ? await services.GetRequiredService<ConnectorRepository>().FindApproval(
+                computer.Id, reach.RootThreadId, reach.RootBotId, ConnectorApprovalScope.Screen, cancellationToken)
+            : null;
+        var approved = approval is not null && (!reach.Shared || approval.ApprovedShared);
+        return new ScreenAccess(computer, reach, root?.Name, Approved: approved);
     }
 
     /// <summary>The computer a call means: the one it names, or the only one that offers its screen. Else why none.</summary>
@@ -490,6 +528,64 @@ public sealed class LocalScreens(
     #endregion
 
     #region Jobs And Results
+
+    private static bool TreeOnly(JsonElement arguments)
+    {
+        if (arguments.ValueKind is not JsonValueKind.Object || !arguments.TryGetProperty("treeOnly", out var value))
+        {
+            return false;
+        }
+
+        return value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : throw new BuiltinToolException("The argument treeOnly must be true or false.");
+    }
+
+    private static string? SearchText(JsonElement arguments)
+    {
+        if (arguments.ValueKind is not JsonValueKind.Object || !arguments.TryGetProperty("find", out var value))
+        {
+            return null;
+        }
+
+        var text = value.ValueKind is JsonValueKind.String ? value.GetString() : null;
+
+        return string.IsNullOrWhiteSpace(text) || text.Length > ConnectorLimits.MaxTreeSearchCharacters
+            || text.Any(char.IsControl)
+                ? throw new BuiltinToolException(
+                    $"Use 1 to {ConnectorLimits.MaxTreeSearchCharacters} plain characters in find.")
+                : text;
+    }
+
+    private async Task<JsonElement> ReadTree(
+        BuiltinToolCall call,
+        Connector computer,
+        JsonElement payload,
+        CancellationToken cancellationToken)
+    {
+        var outcome = await broker.RunJob(call, computer.Id, ConnectorJobKind.ScreenLook, payload, cancellationToken);
+        await call.Taint();
+
+        if (outcome.IsError)
+        {
+            return Failed(computer, outcome);
+        }
+
+        var result = Read<LocalScreenTreeResult>(outcome);
+
+        if (result.Tree is null)
+        {
+            throw new BuiltinToolException("The computer did not return a tree. Try local_look with a picture.");
+        }
+
+        return LocalTools.Result(new
+        {
+            computer = computer.Name,
+            platform = computer.Screen!.Platform,
+            tree = result.Tree,
+            truncated = result.Truncated,
+        });
+    }
 
     /// <summary>One action. A refusal from the computer is a result the bot can act on, not an error.</summary>
     private async Task<JsonElement> Act(
@@ -646,6 +742,17 @@ public sealed class LocalScreens(
         && !string.IsNullOrWhiteSpace(value.GetString())
             ? value.GetString()
             : null;
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed record ScreenAccess(
+        Connector? Computer = null,
+        LocalReach? Reach = null,
+        string? RootBot = null,
+        string? Refusal = null,
+        bool Approved = false);
 
     #endregion
 }

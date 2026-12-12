@@ -285,6 +285,79 @@ public sealed class CuaDriverScreenTests : IDisposable
     }
 
     [Fact]
+
+    public async Task A_tree_can_be_read_without_a_picture_and_replaces_the_last_element_snapshot()
+
+    {
+        fake.Answers(
+            CuaDriverScreen.WindowStateTool,
+            new JsonObject { ["snapshot_id"] = "pictured", ["tree_markdown"] = "- [1] button Old" },
+            FakeDriver.Png(4000, 2000));
+        fake.Answers(CuaDriverScreen.ClickTool, new JsonObject { ["effect"] = "confirmed" });
+        var converted = 0;
+        var made = new ScreenCapture([1, 2, 3], 1000, 500, null);
+        await using var screen = await fake.Start(FakeDriver.Plain with
+        {
+            AsPng = (_, _) =>
+            {
+                converted++;
+                return made;
+            },
+        });
+        var cancellation = TestContext.Current.CancellationToken;
+
+        await screen.Capture(Window, cancellation);
+        converted.Should().Be(1);
+
+        fake.Answers(
+            CuaDriverScreen.WindowStateTool,
+            new JsonObject { ["snapshot_id"] = "tree-only", ["tree_markdown"] = "- [2] button New" });
+
+        (await screen.ReadTree(Window, cancellation)).Should().Be($"{CuaDriverScreen.TreeHeader}\n- [2] button New");
+        converted.Should().Be(1, "reading a tree does not process an image");
+
+        await screen.Click(Window, new ScreenTarget("2", null, null), ScreenButton.Left, false, false, cancellation);
+        await screen.Click(Window, new ScreenTarget(null, 10, 20), ScreenButton.Left, false, false, cancellation);
+
+        var calls = fake.Calls();
+        calls[1].Arguments.Should().HaveCount(5);
+        ((int)calls[1].Arguments["pid"]!).Should().Be(4242);
+        ((int)calls[1].Arguments["window_id"]!).Should().Be(77);
+        ((bool)calls[1].Arguments["include_screenshot"]!).Should().BeFalse();
+        ((bool)calls[1].Arguments["include_accessibility_tree"]!).Should().BeTrue();
+        ((string?)calls[1].Arguments["tree_format"]).Should().Be("markdown");
+        ((string?)calls[2].Arguments["element_token"]).Should().Be("tree-only:2");
+        ((double)calls[3].Arguments["x"]!, (double)calls[3].Arguments["y"]!).Should().Be((10, 20),
+            "coordinates from a picture before the tree-only read no longer use its scale");
+    }
+
+    [Fact]
+
+    public async Task A_failed_tree_read_does_not_return_the_drivers_metadata()
+
+    {
+        fake.Answers(
+            CuaDriverScreen.WindowStateTool,
+            new JsonObject { ["message"] = "Sample private driver metadata." },
+            isError: true);
+        await using var screen = await fake.Start();
+
+        var read = async () => await screen.ReadTree(Window, TestContext.Current.CancellationToken);
+
+        (await read.Should().ThrowAsync<DriverFailedException>())
+            .WithMessage("The screen driver gave no accessibility tree.");
+    }
+
+    [Fact]
+    public async Task A_missing_tree_does_not_turn_snapshot_metadata_into_screen_text()
+    {
+        fake.Answers(CuaDriverScreen.WindowStateTool, new JsonObject { ["snapshot_id"] = "sample" });
+        await using var screen = await fake.Start();
+
+        (await screen.ReadTree(Window, TestContext.Current.CancellationToken)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task A_window_that_runs_as_administrator_is_refused_in_words()
     {
         await using var screen = await fake.Start(FakeDriver.Plain with { Elevated = pid => pid == 4242 });

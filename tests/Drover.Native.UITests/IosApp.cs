@@ -233,6 +233,11 @@ internal sealed class IosApp(string path, string device) : IAppUnderCheck
         var error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
         await Task.WhenAll(output, error);
+        if (process.ExitCode != 0 && arguments[0] == "install")
+        {
+            throw new InvalidOperationException($"simctl install failed with exit code {process.ExitCode}: {await error}");
+        }
+
         return process.ExitCode;
     }
 

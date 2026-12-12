@@ -238,7 +238,7 @@ public abstract class ModelProviderConformance
     }
 
     [Fact]
-    public async Task Reports_cached_input_tokens_where_claimed()
+    public async Task Reports_cached_input_as_part_of_input_where_claimed()
     {
         if (!Claims.CachedUsage)
         {
