@@ -98,6 +98,25 @@ public sealed class PhonePictureTests
     }
 
     [Fact]
+    public void An_app_recovered_during_launch_takes_taps_only_where_it_is_uncovered()
+    {
+        List<PhoneWindowBox> windows =
+        [
+            new("keyboard", new PhoneBounds(0, 1500, 1080, 2400), 5),
+            new("notification", new PhoneBounds(0, 0, 1080, 300), 8),
+        ];
+        var active = new PhoneWindowBox("app", new PhoneBounds(0, 0, 1080, 2400), 1);
+        PhonePicture.NotTheWindows(windows, "app", 500, 900).Should().Be(PhonePicture.GoneSentence);
+        PhonePicture.IncludeActive(windows, active, window => window.Id);
+        PhonePicture.IncludeActive(windows, active with { Layer = 10 }, window => window.Id);
+
+        windows.Should().HaveCount(3);
+        PhonePicture.NotTheWindows(windows, "app", 500, 900).Should().BeNull();
+        PhonePicture.NotTheWindows(windows, "app", 500, 100).Should().Be(PhonePicture.CoveredSentence);
+        PhonePicture.NotTheWindows(windows, "app", 500, 1800).Should().Be(PhonePicture.CoveredSentence);
+    }
+
+    [Fact]
     public void A_windows_part_on_the_display_is_what_is_pictured()
     {
         var display = new PhoneBounds(0, 0, 1080, 2400);
@@ -217,6 +236,36 @@ public sealed class PhoneAppsTests
     [InlineData("Pro", "com.sample.mailpro")]
     public void The_whole_name_wins_then_its_start_then_any_part(string name, string package) =>
         PhoneApps.Named(apps, name).Package.Should().Be(package);
+
+    [Fact]
+    public void A_launcher_label_selects_its_activity_even_when_the_package_name_is_different()
+    {
+        PhoneApp[] entries =
+        [
+            new("Inbox", "com.sample.chat", "com.sample.chat.Inbox"),
+            new("Messaging Suite", "com.sample.chat"),
+            new("Messages", "com.sample.chat", "com.sample.chat.Threads"),
+        ];
+        PhoneApps.Named(entries, "Messages").Activity.Should().Be("com.sample.chat.Threads");
+        PhoneApps.Named(entries, "Messaging Suite").Package.Should().Be("com.sample.chat");
+    }
+
+    [Fact]
+    public void Duplicate_icon_labels_can_be_resolved_by_package_without_guessing()
+    {
+        PhoneApp[] messages =
+        [
+            new("Messages", "com.sample.messages"),
+            new("Messages", "com.other.messages"),
+            new("com.other.messages", "com.sample.unrelated"),
+        ];
+        var ambiguous = () => PhoneApps.Named(messages, "Messages");
+        ambiguous.Should().Throw<ConnectorRefusedException>()
+            .WithMessage("*com.sample.messages*com.other.messages*");
+        PhoneApps.Named(messages, "com.other.messages").Package.Should().Be("com.other.messages");
+        var missing = () => PhoneApps.Named(messages, "com.unknown.messages");
+        missing.Should().Throw<ConnectorRefusedException>();
+    }
 
     [Fact]
     public void Two_apps_that_fit_as_well_are_never_picked_between()

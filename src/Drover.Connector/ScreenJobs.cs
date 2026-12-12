@@ -744,12 +744,19 @@ public sealed class ScreenJobs(
                 typed.Remove(gone);
             }
 
-            // A window no bot is let into is listed by its app alone: its title may say what it holds.
-            return Ok(new LocalScreenWindowsResult([.. listed.Values.Select(window => new LocalScreenWindow(
-                window.Id,
-                window.App,
-                Limit(window) is ScreenAppLimit.None ? window.Title : null))]));
+            var windowsToShow = listed.Values.Select(DescribeWindow);
+            return Ok(new LocalScreenWindowsResult([.. windowsToShow.OrderBy(window => window.Usable is false)]));
         }
+    }
+
+    private LocalScreenWindow DescribeWindow(ScreenWindow window)
+    {
+        var usable = Limit(window) is ScreenAppLimit.None;
+        return new LocalScreenWindow(
+            window.Id,
+            window.App,
+            usable ? window.Title : null,
+            refused.Platform == "android" ? usable : null);
     }
 
     /// <summary>
@@ -1531,8 +1538,25 @@ public sealed class ScreenJobs(
 
     #region Checks
 
-    private string? WindowRefusal(string? window) =>
-        ListedRefusal(window) ?? AppRefusal(Listed(window!)!);
+    private string? WindowRefusal(string? window)
+    {
+        if (ListedRefusal(window) is { } refusal)
+        {
+            return refusal;
+        }
+
+        var target = Listed(window!)!;
+
+        if (refused.Platform == "android" && Limit(target) is ScreenAppLimit.System or ScreenAppLimit.Itself)
+        {
+            return $"""
+                Bots are never let into {NameOf(target)} on this phone. This restriction applies to this window.
+                To launch another app, use local_open with its name if available, then local_windows.
+                """;
+        }
+
+        return AppRefusal(target);
+    }
 
     /// <summary>Why a window cannot be acted on whatever its app: it is no id, or not in the last list.</summary>
     private string? ListedRefusal(string? window)

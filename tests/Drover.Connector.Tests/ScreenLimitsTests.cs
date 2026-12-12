@@ -9,6 +9,14 @@ public sealed class ScreenLimitsTests
     #region Apps
 
     [Theory]
+    [InlineData("com.sample.pretty", "Pretty Pictures")]
+    [InlineData("com.sample.chatty", "Chatty")]
+    [InlineData("com.sample.seashells", "Seashells")]
+    [InlineData("com.sample.investigation", "Investigation")]
+    public void An_ordinary_phone_app_does_not_become_a_shell_or_bank_by_accident(string package, string name) =>
+        ScreenLimits.For("android").AppLimit(package, name).Should().Be(ScreenAppLimit.None);
+
+    [Theory]
     [InlineData("windows", "cmd.exe", "Command Prompt", ScreenAppLimit.Shell)]
     [InlineData("windows", @"C:\Windows\System32\cmd.exe", "", ScreenAppLimit.Shell)]
     [InlineData("windows", "PowerShell.exe", "", ScreenAppLimit.Shell)]
@@ -41,6 +49,10 @@ public sealed class ScreenLimitsTests
     [InlineData("android", "com.google.android.permissioncontroller", "", ScreenAppLimit.System)]
     [InlineData("android", "com.google.android.packageinstaller", "", ScreenAppLimit.System)]
     [InlineData("android", "com.google.android.gms", "", ScreenAppLimit.System)]
+    [InlineData("android", "com.sample.ttyclient", "Remote", ScreenAppLimit.Shell)]
+    [InlineData("android", "com.sample.shell", "Remote", ScreenAppLimit.Shell)]
+    [InlineData("android", "com.sample.powershellapp", "Remote", ScreenAppLimit.Shell)]
+    [InlineData("android", "com.sample.investments", "Investments", ScreenAppLimit.Money)]
     [InlineData("android", "com.android.shell", "", ScreenAppLimit.Shell)]
     [InlineData("android", "com.sample.termapp", "Sample Terminal", ScreenAppLimit.Shell)]
     [InlineData("android", "com.forresttechnologies.drover.companion", "DroverHand Companion", ScreenAppLimit.Itself)]

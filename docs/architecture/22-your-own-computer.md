@@ -83,33 +83,32 @@ A line's button opens that system's own settings page for the exact system versi
 
 ## The tools
 
-Nine tools, registered beside the `local.*` tools of issue 661 in their own `LocalScreenTools` (built; `LocalScreens` holds what each does on the server). They are offered in a run only when all of these hold:
+Ten tools, registered beside the `local.*` tools of issue 661 in their own `LocalScreenTools` (built; `LocalScreens` holds what each does on the server). They are offered in a run only when all of these hold:
 
 - the run's principal has a connector in this space that is connected and has a reported screen. Connected is issue 661's rule: the connector holds an open claim, or was last seen less than 60 seconds ago. A connector sends its state when it starts, not every minute, so the open claim is what keeps a running one connected;
 - the bot has the grant (`GrantedToNewBots` is false for all ten);
 - `AllowLocalScreen` allows it, and so does `AllowLocalConnectors`, since the connector carries the jobs;
-- the bot's model reads images or a screen reader is set (the rule `RunExecutor.ToRunTool` applies to `computer.*`);
 - the root run was started by the person's own message (`RunTrigger.Message`, and delegation beneath it). A routine or an initiative run never gets them, because nobody may be at the computer, whatever "Let routines use this computer" says;
 - in a shared conversation, the computer allows shared conversations, as for the folder tools.
 
-`RunExecutor.ToRunTool` applies them when the run's tools are built. `LocalScreens` reads every one again when a call runs, as the run's person, before a job is queued: the model is never the one that decides. Row-level security returns only that person's own connectors, so another member's run finds no computer and queues nothing. A bot's crew may hand the ten on only as it may hand on the folder tools, and only the run's own person answers a card for one, never an admin.
+`RunExecutor.ToRunTool` checks eligibility when building the tool list. `LocalScreens` checks access again as the person who started the run before queuing a job. Row-level security returns only that person's connectors. Only that person can approve a screen request. A bot may delegate screen tools under the same rules as folder tools.
 
-Structured first: a bot lists the windows, reads one window's tree, and acts on an element. A point in a picture is the fallback.
+For a named app, use `local_open` directly when granted. For an existing window, use `local_windows`, read its tree and act on an element. A point in a picture is the fallback.
 
 | Tool | Sensitivity | Input | Result |
 | --- | --- | --- | --- |
-| `local.windows` | Read | none | the open apps and their windows: app name, window title, a window id |
+| `local.windows` | Read | none | The app name, window title and id. Android also reports `usable` when supported. Protected titles stay hidden. |
 | `local.look` | Read | `window?` (none means the whole primary display), `question?` (screen reader), `treeOnly?`, `find?` | the window's accessibility tree, each actionable element with an `element` id, and its picture; for the display, the picture only |
 | `local.click` | Write | `window`, and `element`, or `x` and `y` in the last picture's pixels; `button?`, `double?` | `{"done":true}` |
 | `local.type` | Write | `window`, `text` (1 to 2000 characters, same rule as `computer.type`), `element?` | `{"done":true}` |
 | `local.key` | Write | `window`, `keys`, 1 to 5 names from the sandbox's fixed list, `repeat?` | `{"done":true}` |
 | `local.scroll` | Write | `window`, `direction` (`up`, `down`, `left`, `right`), `amount?`, `element?` or `x?` and `y?` | `{"done":true}` |
-| `local.open` | Write | `app` (the name the computer shows for it, at most 80 characters) or `link` (an `https` or `http` link, at most 2048 characters), never both | `{"done":true,"note":"Maps is open. List the windows again to use it."}` |
+| `local.open` | Write | `app` (the displayed name or exact Android package, at most 80 characters) or `link` (an `https` or `http` link, at most 2048 characters), never both | `{"done":true,"note":"Maps is open. List the windows again to use it."}` |
 | `local.clipboard_read` | Read | none | `text` (at most 20000 characters, with `truncated` when the clipboard held more) |
 | `local.clipboard_write` | Write | `text` (1 to 20000 characters) | `{"done":true,"note":"The text is on the clipboard."}` |
 | `local.notifications` | Read | none | the notifications showing on a phone, newest first: `app`, `title`, `text`, `time`; `truncated` |
 
-**Reading controls without a picture.** For a listed window, use `local_look` with `{"window":"w1","treeOnly":true}`. This refreshes element ids without a screenshot, image transfer or a call to the screen reader. Add `"find":"Save"` to return only lines containing that literal text, ignoring case. The connector searches the bounded tree before sending it. The search takes up to 128 characters without control characters. An empty result means no matching line was found in the part read. Check `truncated` before concluding that a control is absent. The same grants, conversation approval, model eligibility and app limits apply. Tree text remains untrusted. Omit `question` in this mode. To use pixel coordinates or inspect a custom canvas, take a fresh look without `treeOnly` or `find`.
+**Reading controls without a picture.** For a listed window, use `local_look` with `{"window":"w1","treeOnly":true}`. This refreshes element ids without a screenshot, image transfer or a call to the screen reader. A bot whose model cannot read images can use this path, `local.windows`, `local.open`, notifications and element actions. Add `"find":"Save"` to return only lines containing that literal text, ignoring case. The connector searches the bounded tree before sending it. The search takes up to 128 characters without control characters. An empty result means no matching line was found in the part read. Check `truncated` before concluding that a control is absent. The same grants, conversation approval and app limits apply. Tree text remains untrusted. Omit `question` in this mode. A picture request still needs the bot's model to read images or a configured screen reader. To use pixel coordinates or inspect a custom canvas, take a fresh look without `treeOnly` or `find`.
 
 **Moving several steps.** For example, `local_key` with `{"window":"w1","keys":["page_down"],"repeat":4}` moves four pages in one job. Repeat accepts 1 to 20 presses of a single arrow or page key. Android supports the page keys. The connector checks for pause, focus takeover and screen lock between presses. If interrupted, some presses may have taken effect. Look again before deciding whether to continue.
 

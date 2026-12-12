@@ -802,12 +802,12 @@ public sealed partial class RunExecutor(
                 return null;
             }
 
-            // A screen tool needs every rule at once: a server that allows the screen, a root run its person started
-            // with their own message (a routine or an initiative never, because nobody may be at the computer), a
-            // computer of that person that is connected and reported a screen, and something that can read a picture.
+            // A screen tool needs a server that allows the screen, a root run its person started with their own
+            // message (a routine or an initiative never, because nobody may be at the computer), and a computer of
+            // that person that is connected and reported a screen. A picture call checks image support when it runs;
+            // listing windows, reading a tree and acting on its elements do not need it.
             if (LocalScreenTools.IsScreenTool(granted.Tool.Name)
-                && !(loaded.LocalScreenPlatforms.Count > 0
-                    && (modelSeesImages || bot?.SandboxSettings.ScreenReader is not null)))
+                && loaded.LocalScreenPlatforms.Count == 0)
             {
                 return null;
             }

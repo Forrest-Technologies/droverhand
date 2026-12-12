@@ -436,11 +436,12 @@ public sealed class ScreenLimits
         }
 
         var written = string.Concat(pieces);
-        var called = string.Concat(Pieces(Plain(appName ?? string.Empty)));
+        var label = Pieces(Plain(appName ?? string.Empty));
+        var called = string.Concat(label);
 
         foreach (var (part, limit) in parts)
         {
-            if (written.Contains(part, StringComparison.Ordinal) || called.Contains(part, StringComparison.Ordinal))
+            if (Matches(written, pieces, part) || Matches(called, label, part))
             {
                 return limit;
             }
@@ -535,6 +536,32 @@ public sealed class ScreenLimits
                 };
             }
         });
+
+    private bool Matches(string joined, List<string> pieces, string part)
+    {
+        if (!joined.Contains(part, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (Platform != "android")
+        {
+            return true;
+        }
+
+        // Short fragments in ordinary words such as "chatty" do not identify a terminal.
+        return part switch
+        {
+            "tty" => pieces.Any(piece => piece.StartsWith("tty", StringComparison.Ordinal)
+                || piece is "putty" or "mintty" or "kitty" or "alacritty" or "ghostty"),
+            "shell" => pieces.Any(piece => piece.StartsWith("shell", StringComparison.Ordinal)
+                || piece.EndsWith("shell", StringComparison.Ordinal)
+                || piece.Contains("powershell", StringComparison.Ordinal)),
+            "invest" => joined.Replace("investigat", string.Empty, StringComparison.Ordinal)
+                .Contains(part, StringComparison.Ordinal),
+            _ => true,
+        };
+    }
 
     /// <summary>An identity or a name as its runs of letters and digits.</summary>
     private static List<string> Pieces(string text)

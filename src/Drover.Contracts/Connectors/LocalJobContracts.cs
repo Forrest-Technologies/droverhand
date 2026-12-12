@@ -365,7 +365,9 @@ public sealed record LocalScreenClipboardResult(
 public sealed record LocalScreenWindow(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("app")] string App,
-    [property: JsonPropertyName("title")] string? Title);
+    [property: JsonPropertyName("title")] string? Title,
+    [property: JsonPropertyName("usable"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? Usable = null);
 
 
 /// <summary>The result of a <c>screen_windows</c> job.</summary>
