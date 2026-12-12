@@ -1200,6 +1200,102 @@ public sealed class ScreenJobTests : IDisposable
     }
 
     [Fact]
+    public async Task A_launcher_tap_and_its_late_synthetic_touch_leave_the_next_window_read_available()
+    {
+        var switches = new PhoneSwitches();
+        var prompt = new Prompt();
+        using var phone = new ScreenJobs(
+            screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero)
+        {
+            Choices = switches.Choices,
+        };
+        var list = new LocalScreenJob(runA, talkA);
+        var home = new LocalScreenKeyJob(runA, talkA, string.Empty, ["super"]);
+        Note(await Do(phone, ConnectorJobKinds.ScreenKey, home)).Should().Contain("needs your yes");
+        prompt.Answer(ScreenAppAnswer.AllowOnce);
+        Done(await Do(phone, ConnectorJobKinds.ScreenKey, home)).Should().BeTrue();
+        screen.OnScreen.Clear();
+        screen.OnScreen.Add(new("home", "Home", null, "com.android.launcher3") { IsHome = true });
+        await Do(phone, ConnectorJobKinds.ScreenWindows, list);
+        screen.Picture = screen.Picture with { Tree = "button \"Messages\" [e12]" };
+        var tree = new LocalScreenLookJob(runA, talkA, "home", TreeOnly: true);
+        var launcher = await Do(phone, ConnectorJobKinds.ScreenTree, tree);
+        launcher.Result.GetRawText().Should().Contain("Messages");
+        Done(await Click(phone, "home")).Should().BeTrue();
+
+        screen.OnScreen.Clear();
+        screen.OnScreen.Add(new("messages", "Messages", null, "com.sample.messages"));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var injected = new PhoneTouch(-1, true, true);
+        injected.PauseIfNeeded(phone, switches.PauseOnTouch, () => "com.sample.messages");
+        var result = await Do(phone, ConnectorJobKinds.ScreenWindows, list);
+        result.Result.GetProperty("windows")[0].GetProperty("id").GetString().Should().Be("messages");
+
+        prompt.Questions.Should().ContainSingle();
+        var finger = new PhoneTouch(7, false, true);
+        finger.PauseIfNeeded(phone, switches.PauseOnTouch, () => "com.sample.messages");
+        Error(await Do(phone, ConnectorJobKinds.ScreenWindows, list))
+            .Should().Be(ScreenJobs.PausedSentence(laptop.Person, laptop.Computer));
+    }
+
+    [Fact]
+    public async Task A_real_touch_during_a_bot_action_still_pauses_even_between_injected_touches()
+    {
+        await Listed();
+        var injected = new PhoneTouch(-1, true, true);
+        var finger = new PhoneTouch(7, false, true);
+        screen.OnAction = _ =>
+        {
+            injected.PauseIfNeeded(jobs, true, () => FakeScreen.MailApp);
+            injected.PauseIfNeeded(jobs, true, () => FakeScreen.MailApp);
+            return PhoneGesture.WaitForCompletion(Task.FromResult(true), Token);
+        };
+        Done(await Click(element: "e12")).Should().BeTrue();
+        jobs.Paused.Should().BeFalse();
+
+        screen.OnAction = _ =>
+        {
+            injected.PauseIfNeeded(jobs, true, () => FakeScreen.MailApp);
+            finger.PauseIfNeeded(jobs, true, () => FakeScreen.MailApp);
+            injected.PauseIfNeeded(jobs, true, () => FakeScreen.MailApp);
+            return Task.CompletedTask;
+        };
+        await Click(element: "e12");
+        jobs.Paused.Should().BeTrue();
+        Error(await List(runA, talkA)).Should().Be(ScreenJobs.PausedSentence(laptop.Person, laptop.Computer));
+    }
+
+    [Fact]
+    public async Task Android_cancelling_a_gesture_fails_only_that_action()
+    {
+        await Listed();
+        screen.OnAction = _ => PhoneGesture.WaitForCompletion(Task.FromResult(false), Token);
+
+        Note(await Click(element: "e12")).Should().Be(PhoneGesture.InterruptedSentence);
+        jobs.Paused.Should().BeFalse();
+        (await List(runA, talkA)).Result.GetProperty("windows").GetArrayLength().Should().BePositive();
+    }
+
+    [Fact]
+    public async Task Touch_respects_the_switch_active_session_and_exempt_apps_but_stop_always_pauses()
+    {
+        var finger = new PhoneTouch(7, false, true);
+        finger.PauseIfNeeded(jobs, true, () => FakeScreen.MailApp);
+        jobs.Paused.Should().BeFalse();
+        await Listed();
+        finger.PauseIfNeeded(jobs, false, () => FakeScreen.MailApp);
+        finger.PauseIfNeeded(jobs, true, () => "com.android.systemui");
+        finger.PauseIfNeeded(jobs, true, () => "com.forresttechnologies.drover");
+        finger.PauseIfNeeded(jobs, true, () => "com.forresttechnologies.drover.companion");
+        jobs.Paused.Should().BeFalse();
+
+        jobs.Pause();
+        jobs.Paused.Should().BeTrue();
+        jobs.Resume();
+        jobs.Paused.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Only_android_home_can_run_without_a_window_and_it_still_needs_screen_consent()
     {
         var prompt = new Prompt();

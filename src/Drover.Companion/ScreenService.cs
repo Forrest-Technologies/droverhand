@@ -77,7 +77,7 @@ public sealed class ScreenService : AccessibilityService
         {
             Gravity = GravityFlags.Top | GravityFlags.Start,
         };
-        touchWatch = new TouchBegan(this, Companion.Of(this).PersonTouched);
+        touchWatch = new TouchBegan(this, Companion.Of(this).TouchBegan);
         windows.AddView(touchWatch, layout);
     }
 
@@ -95,16 +95,19 @@ public sealed class ScreenService : AccessibilityService
 
     #region Nested Types
 
-    /// <summary>A view that is told a touch began outside it, which is anywhere on the screen, and nothing else.</summary>
-    private sealed class TouchBegan(Context context, Action began) : View(context)
+    /// <summary>Reports only the input source and device type when contact begins.</summary>
+    private sealed class TouchBegan(Context context, Action<PhoneTouch> began) : View(context)
     {
         #region Overrides
 
         public override bool OnTouchEvent(MotionEvent? e)
         {
-            if (e?.ActionMasked is MotionEventActions.Outside)
+            if (e?.ActionMasked is MotionEventActions.Outside or MotionEventActions.Down)
             {
-                began();
+                var fromScreen = e.IsFromSource(InputSourceType.Touchscreen)
+                    || e.IsFromSource(InputSourceType.Stylus)
+                    || e.IsFromSource(InputSourceType.BluetoothStylus);
+                began(new PhoneTouch(e.DeviceId, e.Device?.IsVirtual, fromScreen));
             }
 
             return false;

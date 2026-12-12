@@ -228,48 +228,33 @@ public sealed class PhoneWindowsTests
 }
 
 
-public sealed class TouchWatchTests
+public sealed class PhoneTouchTests
 {
-    #region Private Fields
-
-    private readonly FakeTimeProvider clock = new(new DateTimeOffset(2026, 12, 10, 9, 0, 0, TimeSpan.Zero));
-
-    #endregion
-
     #region Tests
 
-    [Fact]
-    public void A_touch_is_the_persons_unless_a_bots_gesture_is_being_sent_or_just_ended()
+    [Theory]
+    [InlineData(0, false, true, false)]
+    [InlineData(-1, true, true, false)]
+    [InlineData(-1, null, true, false)]
+    [InlineData(7, true, true, false)]
+    [InlineData(7, null, true, false)]
+    [InlineData(7, false, false, false)]
+    [InlineData(7, false, true, true)]
+    public void Only_a_physical_screen_source_counts_as_touch(
+        int deviceId, bool? isVirtual, bool fromScreen, bool expected)
     {
-        var watch = new TouchWatch(clock);
-        watch.IsThePersons().Should().BeTrue("no bot has touched anything");
-
-        watch.GestureBegins();
-        watch.IsThePersons().Should().BeFalse("the bot's own tap arrives as a touch too");
-        clock.Advance(TimeSpan.FromSeconds(2));
-        watch.IsThePersons().Should().BeFalse("a long swipe is still the bot's");
-
-        watch.GestureEnded();
-        watch.IsThePersons().Should().BeFalse("its touch may arrive a moment late");
-        clock.Advance(TouchWatch.Grace);
-        watch.IsThePersons().Should().BeFalse();
-        clock.Advance(TimeSpan.FromMilliseconds(1));
-        watch.IsThePersons().Should().BeTrue("after that, a touch is the person's again");
+        new PhoneTouch(deviceId, isVirtual, fromScreen).IsPhysical.Should().Be(expected);
     }
 
-    [Fact]
-    public void Two_gestures_in_a_row_are_both_the_bots()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_explicit_stop_wins_even_if_the_android_callback_has_already_arrived(bool completed)
     {
-        var watch = new TouchWatch(clock);
-
-        watch.GestureBegins();
-        watch.GestureBegins();
-        watch.GestureEnded();
-        watch.IsThePersons().Should().BeFalse("one is still being sent");
-        watch.GestureEnded();
-        watch.GestureEnded();
-        clock.Advance(TimeSpan.FromSeconds(1));
-        watch.IsThePersons().Should().BeTrue("an end with no beginning changes nothing");
+        using var stop = new CancellationTokenSource();
+        await stop.CancelAsync();
+        var wait = () => PhoneGesture.WaitForCompletion(Task.FromResult(completed), stop.Token);
+        await wait.Should().ThrowAsync<OperationCanceledException>();
     }
 
     #endregion
