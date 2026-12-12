@@ -837,6 +837,7 @@ const screens = [
     ['computers', '/computers', 'Computers'],
     ['computers-adding', '/computers', 'Computers'],
     ['computers-bots', '/computers', 'Computers'],
+    ['computers-browser-bots', '/computers', 'Computers'],
     ['computers-expired', '/computers', 'Computers'],
     ['bot-new', '/bots/new', 'New bot'],
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
@@ -1241,6 +1242,19 @@ try {
                                 pairedAt: new Date(nowMs - 2 * 60 * 60 * 1000).toISOString(),
                                 screen: { width: 1080, height: 2400, platform: 'android' },
                             },
+                            {
+                                id: '0196f1a0-0000-7000-8000-000000000c04',
+                                name: 'Sample browser',
+                                platform: 'chromium',
+                                version: '1.0.0',
+                                folders: [],
+                                agents: [],
+                                allowRoutines: false,
+                                allowShared: false,
+                                connected: true,
+                                lastSeenAt: new Date(nowMs - 5 * 1000).toISOString(),
+                                pairedAt: new Date(nowMs - 60 * 60 * 1000).toISOString(),
+                            },
                         ];
                     }
                 }
@@ -1393,7 +1407,7 @@ try {
                 }
                 else if (address.endsWith('/bots')) {
                     body = current === 'meet-bot-empty' ? []
-                        : ['conversation-unusable-tool-request', 'conversation-delegation', 'computers-bots'].includes(current) ? [bot, helperBot]
+                        : ['conversation-unusable-tool-request', 'conversation-delegation', 'computers-bots', 'computers-browser-bots'].includes(current) ? [bot, helperBot]
                         : headerBot ? [headerBot] : [bot];
                 }
                 else if (address.endsWith(`/bots/${botId}`)) { body = headerBot ?? bot; }
@@ -2734,14 +2748,25 @@ try {
                         await page.getByRole('heading', { name: 'Sample phone', exact: true }).waitFor({ state: 'attached' });
                         await waitForShown(page, 'Offers its screen to bots.');
                         await waitForShown(page, 'A bot can use it once its tools under "Your computers" are on. Open the bot, then Tools.');
-                        await page.getByRole('link', { name: 'Open your bots', exact: true }).waitFor({ state: 'attached' });
+                        const openBots = page.getByRole('link', { name: 'Open your bots', exact: true });
+                        await openBots.first().waitFor({ state: 'attached' });
+                        const browserHeading = page.getByRole('heading', { name: 'Sample browser', exact: true });
+                        await browserHeading.waitFor({ state: 'attached' });
+                        await showOnCanvas(page, browserHeading, 80);
+                        await waitForShown(page, 'Every bot is eligible for this browser.');
+                        await waitForShown(page, 'A bot also needs "Use my browser" set to Ask or Allow under Tools > Your computers. Start in a private chat with the bot.');
+                        assert.equal(await openBots.count(), 2, 'The phone and browser each have one Open your bots link.');
                         assert.equal(await page.getByText('No folders shared yet.', { exact: true }).count(), 0,
-                            'No card here lacks folders except the phone, which says nothing about them.');
+                            'The phone and browser offer no folders, so neither says anything about them.');
                         // Every card says which bots can use it, and how to change that.
-                        // The laptop and the phone are open to every bot; the desktop only to the one chosen.
+                        // The laptop and phone are open to every bot; the browser states eligibility separately.
                         await shown(page, 'Every bot can use it.').nth(1).waitFor({ state: 'attached', timeout: 10000 });
                         await waitForShown(page, 'Only Sample bot can use it.');
                         await page.getByRole('button', { name: 'Choose the bots that can use Sample desktop', exact: true }).waitFor({ state: 'attached' });
+                        await showOnCanvas(
+                            page,
+                            page.getByRole('button', { name: 'Remove Sample browser', exact: true }),
+                            80);
                     } else if (name === 'computers-bots') {
                         // The sheet opens with every bot allowed; the switch reveals the bots to tick, and Save sends both.
                         computerBotsSaved = [];
@@ -2760,6 +2785,18 @@ try {
                         await page.getByLabel('Sample bot', { exact: true }).waitFor({ state: 'attached' });
                         await page.getByRole('button', { name: 'Save', exact: true }).waitFor({ state: 'attached' });
                         assert.equal(computerBotsSaved.length, 0, 'Nothing is sent before Save.');
+                    } else if (name === 'computers-browser-bots') {
+                        const choose = page.getByRole('button', { name: 'Choose the bots that can use Sample browser', exact: true });
+                        await choose.waitFor({ state: 'attached', timeout: 10000 });
+                        await choose.press('Enter');
+                        await page.getByRole('heading', { name: 'Bots that can use Sample browser', exact: true }).waitFor({ state: 'attached', timeout: 10000 });
+                        await waitForShown(page, 'Every bot is eligible. Each also needs "Use my browser" set to Ask or Allow under Tools > Your computers. Start in a private chat with the bot.');
+                        const only = page.getByLabel('Only bots I choose', { exact: true });
+                        await only.waitFor({ state: 'attached', timeout: 10000 });
+                        await only.press('Space');
+                        await waitForShown(page, 'Only the bots you tick are eligible. Each also needs "Use my browser" set to Ask or Allow under Tools > Your computers. Start in a private chat with the bot.');
+                        await page.getByLabel('Sample bot', { exact: true }).waitFor({ state: 'attached' });
+                        await page.getByRole('button', { name: 'Save', exact: true }).waitFor({ state: 'attached' });
                     } else if (name === 'computers-adding') {
                         const add = page.getByRole('button', { name: 'Add a computer', exact: true });
                         await add.waitFor({ state: 'attached', timeout: 10000 });

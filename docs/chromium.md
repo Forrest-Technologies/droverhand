@@ -19,6 +19,15 @@ Download `droverhand-chromium.zip` and `droverhand-chromium.zip.sha256` from the
 
 A bot sees the tabs it opens for this conversation and tabs you explicitly offer with **Share this tab**. A shared tab becomes available to the next approved bot that uses it. Only share a tab if you trust the eligible bots. Bot-created tabs are grouped where the browser supports groups. A tab already in your own group keeps that group. Before typing or moving the pointer, the extension brings the controlled tab to the front in its window so you can see the action. Reading a page leaves the active tab alone.
 
+## If a bot cannot find the browser
+
+**Connected** means the extension is talking to the server. **Choose bots** controls which bots may request this browser. It does not turn on a bot’s browser tool.
+
+1. Open **Bots**, choose the bot that will do the work, then open **Tools → Your computers**. Set **Use my browser** to **Ask** or **Allow**. If the setting is unavailable, check the parent bot’s grant.
+2. Check that **Computers → Choose bots** includes that bot or allows all bots. Keep the extension connected and resume access if paused.
+3. Send a new message in a private chat in the same space. Ask the bot to list the connected browsers it can use. The bot can see eligible browser names before opening a tab. The bot’s sandbox has its own browser and cannot show which extensions are connected.
+4. To use an existing page, select **Share this tab** in the extension and approve the request when prompted. An empty list of shared tabs does not mean the browser is disconnected.
+
 ## What the bot can do
 
 The bot can open, activate, navigate, reload and close tabs, read text with element references, search within a page, move the visible pointer, click, drag, type, select options, send supported keys and scroll. It can read recent console output. With the debugger API it can also inspect accessibility information, follow history and send a screenshot to a model that sees images. The extension accepts named actions only. It has no arbitrary script or debugger command tool.

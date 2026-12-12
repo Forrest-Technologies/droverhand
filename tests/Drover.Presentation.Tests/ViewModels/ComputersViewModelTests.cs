@@ -126,6 +126,30 @@ public sealed class ComputersViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task A_browser_says_which_tool_and_conversation_make_it_available()
+    {
+        Server.Answer(
+            "GET",
+            connectors,
+            (ConnectorSummary[])
+            [
+                SampleComputer(laptopId, "Sample browser", connected: true, folders: [], platform: "chromium"),
+            ]);
+        var model = Model();
+
+        await model.Open();
+
+        var browser = model.Computers.Single();
+        browser.BotsWords.Should().Be("Every bot is eligible for this browser.");
+        ComputersViewModel.BrowserToolsSentence.Should().Be(
+            "A bot also needs \"Use my browser\" set to Ask or Allow under Tools > Your computers. Start in a private chat with the bot.");
+        var page = Repository.NativeFiles(".cs").Single(file => file.Path == "Pages/Computers/ComputersPage.cs").Text;
+        page.Should().Contain("row.Platform is \"chromium\"")
+            .And.Contain("ComputersViewModel.BrowserToolsSentence")
+            .And.Contain("Text = ComputersViewModel.OpenBotsWords");
+    }
+
+    [Fact]
     public async Task Adding_shows_the_command_built_from_the_signed_in_origin_and_both_sentences()
     {
         var model = Model(signedInOrigin: () => new Uri("https://drover.example/"));
@@ -966,6 +990,49 @@ public sealed class ComputersViewModelTests : ViewModelTest
         body.GetProperty("botIds").EnumerateArray().Select(id => id.GetGuid()).Should().Equal(writerId);
         model.BotsOpen.Should().BeFalse();
         model.Computers.Single().BotsWords.Should().Be("Only Sample writer can use it.");
+    }
+
+    [Fact]
+    public async Task Choosing_bots_for_a_browser_explains_the_separate_tool_grant()
+    {
+        var unfiltered = (ConnectorSummary[])
+        [
+            SampleComputer(laptopId, "Sample browser", connected: true, folders: [], platform: "chromium"),
+        ];
+        var chosen = (ConnectorSummary[])
+        [
+            unfiltered.Single() with { OnlyChosenBots = true, ChosenBots = [new(writerId, "Sample writer")] },
+        ];
+        Server.AnswerInTurn(
+            "GET",
+            connectors,
+            unfiltered,
+            chosen);
+        Server.Answer("GET", bots, SampleBots());
+        Server.Answer("PUT", $"{connectors}/{laptopId}/bots", chosen.Single());
+        var model = Model();
+        await model.Open();
+
+        await model.OpenBots(laptopId);
+
+        model.BotsSentence.Should().Be(ComputersViewModel.AllBrowserBotsSheetSentence);
+        model.BotsSentence.Should().Contain("Use my browser").And.Contain("Ask or Allow").And.Contain("private chat");
+
+        model.SetOnlyChosenBots(true);
+        model.SetBotChosen(writerId, chosen: true);
+
+        model.BotsSentence.Should().Be(ComputersViewModel.ChosenBrowserBotsSheetSentence);
+        model.BotsSentence.Should().Contain("Only the bots you tick are eligible");
+        ComputersViewModel.BrowserBotsWordsOf(true, ["A", "B"]).Should().Be(
+            "Only A and B are eligible for this browser.");
+
+        await model.SaveBots();
+
+        model.Computers.Single().BotsWords.Should().Be("Only Sample writer is eligible for this browser.");
+
+        await model.Load();
+
+        model.Computers.Single().BotsWords.Should().Be("Only Sample writer is eligible for this browser.");
     }
 
     [Fact]

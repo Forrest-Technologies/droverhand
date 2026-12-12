@@ -41,6 +41,8 @@ try {
     assert.equal((await state(popup)).paired, true);
 
     progress("checking the popup at phone and desktop widths");
+    await popup.getByText("Connected", { exact: true }).waitFor();
+    await popup.getByText(/Use my browser.*Ask or Allow/u).waitFor();
     await inspectPopup(popup);
 
     progress("denying the default browser-access request");
@@ -54,10 +56,21 @@ try {
     await popup.getByRole("button", { name: "Don’t allow" }).click();
     await denied;
 
-    progress("allowing the default browser-access request");
+    progress("approving while the browser notification is still being created");
+    await worker.evaluate(() => {
+        const create = chrome.notifications.create;
+        chrome.notifications.create = () => new Promise(resolve => {
+            globalThis.finishNotification = () => {
+                chrome.notifications.create = create;
+                resolve("sample");
+            };
+        });
+    });
     const allowed = fixture.run(browserJob("tabs"));
     await expectState(popup, value => value.pending?.bot === "Sample bot");
     await popup.getByRole("button", { name: "Allow this conversation" }).click();
+    await expectState(popup, value => !value.pending);
+    await worker.evaluate(() => globalThis.finishNotification());
     assert.deepEqual((await allowed).result.tabs, []);
 
     progress("enabling automatic access");
@@ -178,19 +191,43 @@ try {
     }, tabId);
     assert.equal(attachedAfterStop, false, "the visible Stop control left the debugger attached");
 
-    progress("stopping control with Escape");
+    progress("keeping the access mode stable while resume is being saved");
+    await delayResumeSave(worker);
     await popup.getByRole("button", { name: "Resume access" }).click();
-    await expectState(popup, value => !value.paused && !value.blocked);
+    await worker.evaluate(() => globalThis.savingResume);
+    const modeChange = await popup.evaluate(() => chrome.runtime.sendMessage({ type: "mode", mode: "ask" }));
+    await worker.evaluate(() => globalThis.finishResume());
+    assert.equal(modeChange.ok, false, "a concurrent mode change was acknowledged while resuming");
+    await expectState(popup, value => !value.paused && !value.blocked && value.mode === "auto");
+
+    progress("stopping control with Escape");
     await fixture.run(browserJob("move", { tab: tabId, x: 100, y: 150 }));
     await controlledPage.bringToFront();
     await controlledPage.keyboard.press("Escape");
     await expectState(popup, value => value.paused && value.status === "Paused");
+
+    progress("persisting a block even when an earlier resume is still being saved");
+    await delayResumeSave(worker);
+    const resuming = popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }));
+    await worker.evaluate(() => globalThis.savingResume);
+    const blocking = popup.evaluate(() => chrome.runtime.sendMessage({ type: "block" }));
+    await expectState(popup, value => value.blocked);
+    await worker.evaluate(() => globalThis.finishResume());
+    assert.equal((await resuming).ok, false);
+    assert.equal((await blocking).ok, true);
+    const saved = await worker.evaluate(async () => (await chrome.storage.local.get("browserSettings")).browserSettings);
+    assert.equal(saved.blocked, true, "a delayed resume overrode a later block in storage");
 
     progress("blocking access from the popup");
     await popup.getByRole("button", { name: "Resume access" }).click();
     await expectState(popup, value => !value.paused && !value.blocked);
     await popup.getByRole("button", { name: "Block access" }).click();
     await expectState(popup, value => value.blocked && value.status === "Blocked");
+    fixture.failNextResume = true;
+    const failedResume = await popup.evaluate(() => chrome.runtime.sendMessage({ type: "resume" }));
+    assert.equal(failedResume.ok, false);
+    assert.equal((await state(popup)).blocked, true);
+    assert.equal(fixture.enabled, false, "a failed resume left browser access advertised");
     const claimsBeforeBlock = fixture.claims;
     await new Promise(resolve => setTimeout(resolve, 750));
     assert.equal(fixture.claims, claimsBeforeBlock, "a blocked browser kept claiming work");
@@ -227,6 +264,25 @@ try {
 function progress(step) {
     lastStep = step;
     process.stdout.write(`${step}\n`);
+}
+
+async function delayResumeSave(worker) {
+    await worker.evaluate(() => {
+        const local = chrome.storage.local;
+        const save = local.set.bind(local);
+        globalThis.savingResume = new Promise(started => {
+            local.set = async value => {
+                if (value.browserSettings?.paused === false) {
+                    await new Promise(resolve => {
+                        globalThis.finishResume = resolve;
+                        started();
+                    });
+                    local.set = save;
+                }
+                return save(value);
+            };
+        });
+    });
 }
 
 async function launch() {
@@ -445,6 +501,12 @@ function connectorFixture() {
             return;
         }
         if (url.pathname === "/api/connector/state" && request.method === "PUT") {
+            fixture.enabled = body.browserEnabled;
+            if (fixture.enabled && fixture.failNextResume) {
+                fixture.failNextResume = false;
+                response.writeHead(503).end();
+                return;
+            }
             response.writeHead(204).end();
             return;
         }

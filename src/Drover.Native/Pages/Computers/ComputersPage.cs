@@ -810,10 +810,13 @@ public sealed class ComputersPage : Screen
             parts.Add(Styles.Text(screenWords, "DvTextSecondary"));
         }
 
-        // Offering the screen is not enough: no bot gets the screen tools on its own, so the card says where they are.
-        if (row.ScreenWords is ComputersViewModel.OffersScreenWords)
+        // Offering the screen or allowing the browser is not enough: no bot gets those tools on its own.
+        if (row.ScreenWords is ComputersViewModel.OffersScreenWords || row.Platform is "chromium")
         {
-            var tools = Styles.Text(ComputersViewModel.ScreenToolsSentence, "DvTextSecondary");
+            var sentence = row.Platform is "chromium"
+                ? ComputersViewModel.BrowserToolsSentence
+                : ComputersViewModel.ScreenToolsSentence;
+            var tools = Styles.Text(sentence, "DvTextSecondary");
             tools.TextWrapping = TextWrapping.Wrap;
             parts.Add(tools);
             parts.Add(new Link { Text = ComputersViewModel.OpenBotsWords, Address = ComputersViewModel.BotsAddress });

@@ -138,6 +138,11 @@ globalThis.chrome = chrome;
 const control = await import(`../../src/Drover.Chromium/control.js?test=${Date.now()}`);
 const identity = { bot: "Atlas", botId: "bot-1", conversation: "thread-1", run: "run-1", origin: "https://drover.test/" };
 
+test("bot names up to the server limit do not prevent browser discovery", async () => {
+    const result = await control.execute({ ...identity, bot: "B".repeat(200), action: "tabs" });
+    assert.deepEqual(result.tabs, []);
+});
+
 test("an existing tab requires an explicit share and joins a visible group", async () => {
     await assert.rejects(control.execute({ ...identity, action: "read", tab: 1 }), /Share it/);
     await control.share(1, identity.origin);

@@ -288,7 +288,8 @@ function ownerOf(request) {
     const botId = requiredText(request.botId, "botId", 128);
     const conversation = requiredText(request.conversation, "conversation", 128);
     const run = requiredText(request.run, "run", 128);
-    const bot = displayText(request.bot, "bot", 80);
+    // Bot names can be 200 characters. Only the visible label needs to fit the control overlay.
+    const bot = [...displayText(request.bot, "bot", 200)].slice(0, 80).join("");
     const origin = requiredOrigin(request.origin);
     return { key: `${origin}:${botId}:${conversation}`, botId, conversation, run, bot, origin };
 }

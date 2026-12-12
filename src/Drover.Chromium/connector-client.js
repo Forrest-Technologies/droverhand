@@ -178,9 +178,7 @@ export class ConnectorClient {
             body: JSON.stringify({ refreshToken: credential.refreshToken }),
         });
 
-        if (generation !== this.#generation || credential !== this.#credential) {
-            throw new ConnectorError("The browser connection changed while renewing access.", "changed");
-        }
+        this.#checkGeneration(generation, credential);
 
         if (response.status === 401) {
             await this.forget();
@@ -191,6 +189,7 @@ export class ConnectorClient {
         }
 
         const refreshed = await readJson(response, "The server's refresh answer was invalid.");
+        this.#checkGeneration(generation, credential);
         requireTokenResponse(refreshed);
         this.#accessToken = refreshed.accessToken;
         this.#accessExpiresAt = this.now() + refreshed.expiresIn * 1000;
@@ -198,7 +197,14 @@ export class ConnectorClient {
         await this.#writeCredential(generation, this.#credential);
     }
 
+    #checkGeneration(generation, credential = this.#credential) {
+        if (generation !== this.#generation || credential !== this.#credential) {
+            throw new ConnectorError("The browser connection changed during the request.", "changed");
+        }
+    }
+
     async #send(path, options) {
+        const generation = this.#generation;
         if (!this.#credential) {
             throw new ConnectorError("This browser is not paired.", "removed");
         }
@@ -207,7 +213,9 @@ export class ConnectorClient {
         }
 
         for (let attempt = 0; attempt < 2; attempt++) {
+            this.#checkGeneration(generation);
             const response = await this.fetcher(`${this.#credential.origin}${path}`, requestOptions(options, this.#accessToken));
+            this.#checkGeneration(generation);
             if (response.status !== 401) {
                 return response;
             }

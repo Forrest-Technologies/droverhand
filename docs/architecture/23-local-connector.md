@@ -150,6 +150,8 @@ The desktop head of `Drover.Native` references `Drover.Connector` in its desktop
 
 Both local deployment rules, the person's bot selection and the separate `local.browser` grant apply. The broker checks the live caller and grant at claim and heartbeat. The extension checks again with a heartbeat after any prompt. Private, message-started runs only. A browser cannot run the computer tools, and a computer cannot claim browser actions. Text and console data taint the run. A screenshot uses the transient picture channel.
 
+For each run that offers `local.browser`, the server lists the eligible browser names in the tool schema as the choices for `computer`. Names stay out of system instructions and the shared catalog. The model is instructed to use the requested browser and report missing access without switching to its sandbox. The server resolves the target again at call time and binds approvals to the connector ID.
+
 The worker keeps the refresh credential in local extension storage restricted to trusted contexts and the short-lived access token in memory. It omits cookies, rejects redirects and requires HTTPS except on loopback. A 25-second claim, bounded network requests, a retry timer and an alarm let it resume after worker suspension or server deployment. A deployment must preserve the server's Data Protection keys. Existing leases cannot authorize a replay on a new server process.
 
 ## What never leaves the computer, and what does

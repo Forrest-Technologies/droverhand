@@ -34,6 +34,8 @@ public sealed class GovernedToolFunction(ToolDefinition definition, RunContext r
             ToolName = definition.Name,
             ToolId = definition.ToolId,
             Arguments = MessageParts.ToJson(arguments),
+            Approved = arguments.Context?.TryGetValue(typeof(ToolGate), out var approved) is true
+                && approved is string approvedId && approvedId == callId,
             EarlierCallsOfSameTool = run.EarlierCallsOfSameTool(definition.Name, callId),
         };
 

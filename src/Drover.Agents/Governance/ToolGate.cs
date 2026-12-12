@@ -98,6 +98,13 @@ public sealed class ToolGate(RunContext run, ILogger logger)
 
         try
         {
+            if (request.Approved)
+            {
+                // Only the gate can supply this flag. It is never a model argument.
+                context.Arguments.Context ??= (Dictionary<object, object?>)[];
+                context.Arguments.Context[typeof(ToolGate)] = request.CallId;
+            }
+
             var result = await next(context, cancellationToken);
             var outcome = result as ToolOutcome ?? new ToolOutcome(MessageParts.ToJson(result));
 
@@ -131,8 +138,8 @@ public sealed class ToolGate(RunContext run, ILogger logger)
         CancellationToken cancellationToken)
     {
         var current = MessageParts.ToJson(context.Arguments);
-        var approved = wrapped
-            ? await ledger.ArgumentsApprovedByAPerson(context.CallContent.CallId, cancellationToken)
+        var approved = wrapped && definition is not null
+            ? await ledger.ArgumentsApprovedByAPerson(context.CallContent.CallId, definition.ToolId, cancellationToken)
             : null;
 
         if (approved is { ValueKind: JsonValueKind.Object } stored)
