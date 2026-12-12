@@ -1125,7 +1125,7 @@ The workflow also checks the entry page, a deep link, the manifest, the service 
 `.github/workflows/native.yml` builds Android on hosted Linux, iOS on hosted macOS, and desktop on hosted Linux,
 Windows and macOS. It also publishes the browser head. Android runs shipping, screen, unreachable-open and
 field builds on separate emulators. The shipping job uploads `native-android-layout` and the screen job uploads
-`native-android-screens`. On pushes and same-repository PRs, iOS builds the shipping and screen variants in
+`native-android-screens`. On pushes and [applicable PRs](10-tooling.md#required-client-checks-and-runner-capacity) from the same repository, iOS builds the shipping and screen variants in
 parallel with warnings as errors. The screen job boots the simulator after compiling, waits for load to drop
 below one per core or three consecutive ten-second intervals with at least 50% idle CPU, then runs the shared
 checks and relaunches the app to verify its saved sign-in. After ten minutes the checks run even under load.

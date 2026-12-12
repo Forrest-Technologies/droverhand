@@ -9,6 +9,8 @@ from pathlib import Path
 
 import yaml
 
+import native_coverage as coverage
+
 
 def jobs(name):
     return yaml.safe_load(Path(f".github/workflows/{name}.yml").read_text())["jobs"]
@@ -22,7 +24,7 @@ security = jobs("security")
 def passes(job, **env):
     command = job["steps"][-1]["run"]
     return subprocess.run(
-        ["bash", "-ec", command], env={**os.environ, **env}, stdout=subprocess.DEVNULL
+        ["bash", "-ec", command], env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     ).returncode == 0
 
 
@@ -32,7 +34,7 @@ class Gates(unittest.TestCase):
         self.assertEqual(gate["name"], "Build, format, test")
         for event, scope, expected in (
             ("pull_request", "clients", "success"),
-            ("pull_request", "docs", "skipped"),
+            ("pull_request", "none", "skipped"),
             ("push", "push", "skipped"),
         ):
             results = {name: {"result": "success"} for name in gate["needs"]}
@@ -52,15 +54,53 @@ class Gates(unittest.TestCase):
             results["native-plan"]["outputs"] = {}
             self.assertFalse(accepted())
 
-    def test_forks_only_skip_ios(self):
+    def test_selected_jobs_must_pass_and_the_rest_must_skip(self):
         gate = native["verify"]
-        for fork in ("true", "false"):
-            env = dict(FORK=fork, IOS="skipped" if fork == "true" else "success",
-                       DESKTOP="success", ANDROID="success", BROWSER="success")
-            self.assertTrue(passes(gate, **env))
-            for platform in ("IOS", "DESKTOP", "ANDROID", "BROWSER"):
-                for result in ("cancelled", "failure", "skipped", "success"):
-                    self.assertEqual(passes(gate, **{**env, platform: result}), result == env[platform])
+        for targets, fork, required in (
+            (coverage.ALL, "false", coverage.ALL),
+            (coverage.ALL, "true", {"android", "desktop", "browser"}),
+            ({"linux"}, "false", {"desktop"}),
+            ({"ios"}, "false", {"ios"}),
+            ({"android", "linux"}, "false", {"android", "desktop"}),
+            ({"browser"}, "false", {"browser"}),
+        ):
+            results = {name: {"result": "success" if name in required else "skipped"} for name in gate["needs"]}
+
+            def accepted():
+                return passes(gate, TARGETS=json.dumps(sorted(targets)), RESULTS=json.dumps(results), FORK=fork)
+
+            self.assertTrue(accepted())
+            for job in results.values():
+                original = job["result"]
+                for status in ("cancelled", "failure", "skipped", "success"):
+                    if status != original:
+                        job["result"] = status
+                        self.assertFalse(accepted())
+                job["result"] = original
+
+    def test_platform_boundaries(self):
+        for path, expected in (
+            ("src/Drover.Native/Platforms/iOS/IosAudio.cs", {"ios"}),
+            ("src/Drover.Native/Platforms/WebAssembly/Fields.js", {"browser"}),
+            ("src/Drover.Native/Platforms/Android/RunActivity.cs", {"android"}),
+            ("src/Shared/Android/Shared.cs", {"android"}),
+            ("src/Drover.Connector/ConnectorLoop.cs", {"desktop"}),
+            ("src/Drover.Connector.Cli/Program.cs", set()),
+            ("tests/Drover.Native.Desktop.Tests/Test.cs", {"desktop"}),
+            ("src/Drover.Engine/Runs/Run.cs", {"linux"}),
+            ("src/Drover.Server/Threads/Thread.cs", {"linux"}),
+            ("tests/Drover.Server.Tests/RunTests.cs", set()),
+            ("tests/Drover.Server.Tests/Support/MemorySandboxProvider.cs", coverage.ALL),
+            ("src/Drover.Server/Security/SecurityHeaders.cs", coverage.ALL),
+            ("src/Drover.Data/Repositories/SessionRepository.cs", coverage.ALL),
+            ("src/Drover.Server/Program.cs", coverage.ALL),
+            ("src/Drover.Contracts/Contract.cs", coverage.ALL),
+            ("src/Drover.Native/Platforms/iOS/Directory.Build.targets", coverage.ALL),
+            ("tests/Drover.Native.UITests/App/ScreenChecks.cs", coverage.ALL),
+            ("src/Drover.Server/Drover.Server.csproj", coverage.ALL),
+            ("unknown", coverage.ALL),
+        ):
+            self.assertEqual(coverage.affected(path), expected, path)
 
     def test_codeql_keeps_the_base_configuration(self):
         analysis = security["codeql"]
@@ -82,18 +122,24 @@ class Gates(unittest.TestCase):
             git("init", "-q")
             git("config", "user.name", "Test")
             git("config", "user.email", "test@example.invalid")
-            Path(root, "source.cs").write_text("source")
+            Path(root, "scripts").mkdir()
+            selector = Path(root, "scripts/native_coverage.py")
+            selector.write_bytes(Path(coverage.__file__).read_bytes())
+            server = Path(root, "src/Drover.Engine/Run.cs")
+            server.parent.mkdir(parents=True)
+            server.write_text("source")
             git("add", ".")
             git("commit", "-qm", "base")
             base = git("rev-parse", "HEAD")
             output = Path(root, "output")
 
-            def plan(parent):
+            def plan(parent, fork="false"):
                 output.write_text("")
                 return subprocess.run(
                     ["bash", "-ec", ci["native-plan"]["steps"][-1]["run"]], cwd=root,
                     env={**os.environ, "BASE": parent, "GITHUB_OUTPUT": str(output),
-                         "GITHUB_EVENT_NAME": "pull_request"},
+                         "GITHUB_STEP_SUMMARY": str(Path(root, "summary")), "FORK": fork,
+                         "GITHUB_EVENT_NAME": "pull_request"}, stdout=subprocess.DEVNULL,
                 ).returncode
 
             Path(root, "docs").mkdir()
@@ -102,13 +148,35 @@ class Gates(unittest.TestCase):
             git("add", ".")
             git("commit", "-qm", "docs")
             self.assertEqual(plan(base), 0)
-            self.assertEqual(output.read_text().strip(), "scope=docs")
+            self.assertEqual(output.read_text(), "targets=[]\nscope=none\n")
             self.assertNotEqual(plan("wrong"), 0)
             base = git("rev-parse", "HEAD")
-            git("mv", "source.cs", "docs/source.md")
+            git("mv", "src/Drover.Engine/Run.cs", "docs/source.md")
             git("commit", "-qm", "move code to docs")
             self.assertEqual(plan(base), 0)
-            self.assertEqual(output.read_text().strip(), "scope=clients")
+            self.assertEqual(output.read_text(), 'targets=["linux"]\nscope=clients\n')
+
+            def commit_and_check(expected, fork="false"):
+                parent = git("rev-parse", "HEAD")
+                git("add", "src", "scripts")
+                git("commit", "-qm", "candidate")
+                self.assertEqual(plan(parent, fork), 0)
+                self.assertEqual(output.read_text(), f"targets={json.dumps(sorted(expected))}\nscope=clients\n")
+
+            ios = Path(root, "src/Drover.Native/Platforms/iOS/Test.cs")
+            ios.parent.mkdir(parents=True)
+            ios.touch()
+            commit_and_check({"ios"})
+            ios.write_text("change")
+            commit_and_check(coverage.ALL, "true")
+            ios.unlink()
+            server.write_text("mixed")
+            commit_and_check({"ios", "linux"})
+            server.unlink()
+            server.symlink_to("other.cs")
+            commit_and_check(coverage.ALL)
+            selector.write_text('raise RuntimeError("changed selector must never execute")')
+            commit_and_check(coverage.ALL)
 
 
 if __name__ == "__main__":
