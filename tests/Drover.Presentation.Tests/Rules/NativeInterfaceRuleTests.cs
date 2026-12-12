@@ -141,7 +141,7 @@ public sealed partial class NativeInterfaceRuleTests
         card.Should().Contain("Text = () => OriginalResponse ?? string.Empty");
         entry.Should().Contain("ShowMessageCopy(message);");
         entry.Should().Contain("messageCopy.Text = () => shown?.Text ?? string.Empty;");
-        entry.Should().Contain("ChatRows.SelectTextLabel");
+        entry.Should().Contain("ChatRows.SelectTextLabel, opensFlyout: true");
         selection.Should().Contain("IsReadOnly = true");
         selection.Should().Contain("text.SelectAll();", "one native field selects across every Markdown paragraph");
     }

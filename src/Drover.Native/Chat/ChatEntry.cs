@@ -1168,7 +1168,7 @@ public sealed class ChatEntry : ContentControl
 
                 if (action is MessageAction.Copy)
                 {
-                    var select = MenuItem.Marked(IconName.Emphasis, ChatRows.SelectTextLabel);
+                    var select = MenuItem.Marked(IconName.Emphasis, ChatRows.SelectTextLabel, opensFlyout: true);
                     select.Selected += (_, _) => SelectText();
                     menu.Items.Add(select);
                 }
