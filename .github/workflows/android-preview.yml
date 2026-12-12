@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/android-preview.yml'
       - '.github/workflows/android-build.yml'
+      - 'scripts/package-chromium.py'
+      - 'src/Drover.Chromium/**'
+      - 'tests/Chromium/**'
       - 'scripts/publish-android-package.sh'
       - 'scripts/test-android-maven-retry.sh'
       - 'scripts/android-play-release.py'
@@ -418,10 +421,31 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  chromium:
+    name: Build Chromium extension
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test and package the Chromium extension
+        run: |
+          node --test tests/Chromium/*.test.mjs
+          python3 scripts/package-chromium.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: droverhand-chromium
+          path: artifacts/browser/*
+          if-no-files-found: error
+
   publish-desktop:
     name: Attach desktop builds to the release
     if: always() && needs.publish.result == 'success' && github.ref_type != 'tag' && github.event_name == 'push' && github.ref_protected && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    needs: [build, publish, desktop-linux, desktop-windows, desktop-macos]
+    needs: [build, publish, desktop-linux, desktop-windows, desktop-macos, chromium]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -436,6 +460,19 @@ jobs:
           pattern: desktop-*-preview
           path: desktop
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.chromium.result == 'success'
+        with:
+          name: droverhand-chromium
+          path: browser
+      - name: Attach the browser extension
+        if: needs.chromium.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          (cd browser && sha256sum -c droverhand-chromium.zip.sha256)
+          gh release upload "$RELEASE_TAG" browser/* --clobber --repo "$GITHUB_REPOSITORY"
       - name: Check and upload desktop assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -444,6 +481,9 @@ jobs:
         run: |
           python3 scripts/check-desktop-assets.py --partial desktop "$VERSION"
           gh release upload "$RELEASE_TAG" desktop/* --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Fail when the browser build failed
+        if: needs.chromium.result != 'success'
+        run: exit 1
       - name: Fail when a desktop build failed
         if: needs.desktop-linux.result != 'success' || needs.desktop-windows.result != 'success' || needs.desktop-macos.result != 'success'
         run: |

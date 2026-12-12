@@ -6,6 +6,12 @@ namespace Drover.Domain.Connectors;
 /// </summary>
 public sealed class Connector : ISpaceOwned, IAudienceScoped
 {
+    #region Constants
+
+    public const string BrowserPlatform = "chromium";
+
+    #endregion
+
     #region Properties
 
     public Guid Id { get; set; } = Guid.CreateVersion7();

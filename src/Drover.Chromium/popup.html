@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>DroverHand Browser</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+    <main>
+        <header><div><h1>DroverHand Browser</h1><p id="status" role="status">Starting</p></div><span id="state-badge" class="badge">Starting</span></header>
+        <p id="compatibility" class="warning" role="alert" hidden>This browser does not expose tab control to add-ons. Pairing and browser control are unavailable here.</p>
+        <p id="fallback-warning" class="warning" hidden>This browser controls web tabs through page access. Connecting asks for access to HTTP and HTTPS pages so shared tabs can be read and controlled.</p>
+        <section id="pair-panel" hidden>
+            <h2>Connect this browser</h2>
+            <p>Sign in to your DroverHand server, open Computers &gt; Add a computer, then paste the pairing command or its one-time code.</p>
+            <form id="pair-form">
+                <label for="origin">Server address</label><input id="origin" name="origin" type="url" autocomplete="url" required placeholder="https://drover.example">
+                <label for="browser-name">Browser name</label><input id="browser-name" name="name" autocomplete="off" required maxlength="64" placeholder="Work browser">
+                <label for="pair-code">One-time code</label><input id="pair-code" name="code" autocomplete="one-time-code" required maxlength="2048" spellcheck="false">
+                <button class="primary" type="submit">Connect browser</button>
+            </form>
+        </section>
+        <section id="connected-panel" hidden>
+            <div id="request-card" class="request" hidden>
+                <h2>Browser access requested</h2><p><strong id="request-bot"></strong> asks to <span id="request-action"></span>.</p>
+                <p class="help">Allowing gives this bot control of its tabs for this conversation, including page text, pictures and console messages.</p>
+                <div class="actions"><button id="deny-request" type="button">Don’t allow</button><button id="allow-request" class="primary" type="button">Allow this conversation</button></div>
+            </div>
+            <div class="summary"><h2 id="browser-title">Connected browser</h2><p id="server-line"></p><p id="server-origin"></p></div>
+            <label for="access-mode">When a bot requests access</label>
+            <select id="access-mode"><option value="ask">Ask for each conversation</option><option value="auto">Allow automatically</option></select>
+            <p class="help">DroverHand still checks the bot’s tool grant and your bot choices for this browser.</p>
+            <div class="actions full"><button id="pause-access" type="button">Pause access</button><button id="resume-access" class="primary" type="button" hidden>Resume access</button><button id="share-tab" type="button">Share this tab</button></div>
+            <p id="shared" role="status" hidden>This tab is shared with the next approved bot.</p>
+            <nav aria-label="Browser access settings">
+                <button id="open-computers" class="link" type="button">Choose bots in DroverHand</button>
+                <button id="block-access" class="danger" type="button">Block access</button>
+                <button id="disconnect" class="danger" type="button">Disconnect browser</button>
+            </nav>
+        </section>
+        <p id="error" class="error" role="alert" hidden></p>
+        <footer><span id="version"></span><a href="https://github.com/Forrest-Technologies/droverhand/releases" target="_blank" rel="noreferrer">Check for ZIP updates</a></footer>
+    </main>
+    <script type="module" src="popup.js"></script>
+</body>
+</html>

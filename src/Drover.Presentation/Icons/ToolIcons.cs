@@ -12,6 +12,7 @@ public static class ToolIcons
         "web.search" or "web_search" => new(IconName.Search, "DvHue8"),
         "web.fetch" or "web_fetch" => new(IconName.ExternalLink, "DvHue6"),
         "sandbox.run" or "local.run" => new(IconName.Command),
+        "local.browser" or "local_browser" => new(IconName.ExternalLink, "DvHue6"),
         "local.agent" => new(IconName.Conversation),
         "sandbox.read_file" or "sandbox.list_files" or "local.read_file" or "local.list_files" => new(IconName.File),
         "sandbox.write_file" or "sandbox.share_file" or "local.write_file" => new(IconName.Edit),

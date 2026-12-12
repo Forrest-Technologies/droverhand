@@ -183,7 +183,7 @@ def check_preview_desktop(text):
     for name in (*desktop_jobs, "publish-desktop", "publish"):
         if name not in found:
             raise SystemExit(f"android-preview.yml must define the {name} job.")
-    for name in desktop_jobs:
+    for name in (*desktop_jobs, "chromium"):
         body = found[name]
         if "secrets." in body or "environment:" in body:
             raise SystemExit(f"{name} must not read secrets or enter an environment.")
@@ -203,7 +203,7 @@ def check_preview_desktop(text):
             raise SystemExit(f"The Android publish job must not depend on {name}.")
     desktop_needs = re.search(r"(?m)^    needs: (.*)$", found["publish-desktop"])
     desktop_list = desktop_needs.group(1) if desktop_needs else ""
-    for name in ("publish", *desktop_jobs):
+    for name in ("publish", "chromium", *desktop_jobs):
         if not re.search(rf"(?<![\w-]){name}(?![\w-])", desktop_list):
             raise SystemExit(f"publish-desktop must wait for {name}.")
     for name in desktop_jobs:
@@ -291,7 +291,7 @@ for label, broken in (
     ("write permission on a desktop build", preview.replace("  desktop-linux:\n", "  desktop-linux:\n    permissions:\n      contents: write\n", 1)),
     ("a missing publish-desktop guard", preview.replace(push_guard, "always()")),
     ("an APK publish that needs a desktop job", preview.replace("needs: [build, sign]", "needs: [build, sign, desktop-linux]", 1)),
-    ("a publish-desktop that skips waiting for a desktop job", preview.replace("needs: [build, publish, desktop-linux, desktop-windows, desktop-macos]", "needs: [build, publish, desktop-linux, desktop-macos]", 1)),
+    ("a publish-desktop that skips waiting for a desktop job", preview.replace("needs: [build, publish, desktop-linux, desktop-windows, desktop-macos, chromium]", "needs: [build, publish, desktop-linux, desktop-macos, chromium]", 1)),
     ("a desktop build that waits for the APK publish", preview.replace("  desktop-macos:\n    name: Build unsigned macOS arm64 DMG\n    needs: build", "  desktop-macos:\n    name: Build unsigned macOS arm64 DMG\n    needs: [build, publish]", 1)),
     ("a desktop build that runs on version tags", preview.replace("    if: github.ref_type != 'tag'\n", "", 1)),
     ("an unpinned action", preview.replace("actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73", "actions/setup-dotnet@v6", 1)),

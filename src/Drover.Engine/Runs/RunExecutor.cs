@@ -449,7 +449,8 @@ public sealed partial class RunExecutor(
             sandboxHasScreen,
             localReach is { Usable.Count: > 0 },
             localReach?.Usable.Any(computer => computer.Connector.Agents.Count > 0) ?? false,
-            LocalScreenPlatformsOf(localReach));
+            LocalScreenPlatformsOf(localReach),
+            deployment.Value.Rules.AllowLocalScreen && localReach is { Browsers.Count: > 0 });
     }
 
     /// <summary>
@@ -480,7 +481,8 @@ public sealed partial class RunExecutor(
         IServiceProvider services, Run run, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken) =>
         deployment.Value.Rules.AllowLocalConnectors
         && granted.Any(tool => tool.Tool.SourceKind is ToolSourceKind.Builtin
-            && (LocalTools.IsLocalTool(tool.Tool.Name) || LocalScreenTools.IsScreenTool(tool.Tool.Name)))
+            && (LocalTools.IsLocalTool(tool.Tool.Name) || LocalScreenTools.IsScreenTool(tool.Tool.Name)
+                || LocalBrowser.IsBrowserTool(tool.Tool.Name)))
             ? await LocalReach.Read(services, run.Id, connectorHub.HasOpenClaim, time.GetUtcNow(), cancellationToken)
             : null;
 
@@ -786,6 +788,11 @@ public sealed partial class RunExecutor(
                     && deployment.Value.Rules.AllowDesktopSandboxes
                     && sandboxAvailability.OffersDesktop
                     && (modelSeesImages || bot!.SandboxSettings.ScreenReader is not null)))
+            {
+                return null;
+            }
+
+            if (LocalBrowser.IsBrowserTool(granted.Tool.Name) && !loaded.BrowserUsable)
             {
                 return null;
             }
@@ -2086,7 +2093,8 @@ public sealed partial class RunExecutor(
         bool SandboxHasScreen,
         bool LocalUsable,
         bool LocalAgentUsable,
-        IReadOnlyList<string> LocalScreenPlatforms);
+        IReadOnlyList<string> LocalScreenPlatforms,
+        bool BrowserUsable);
 
     /// <summary>
     /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the

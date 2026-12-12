@@ -33,6 +33,15 @@ public sealed class ConnectorHub
         }
     }
 
+    /// <summary>Browser input is never resumed for an orphaned job left behind by a restart.</summary>
+    public bool HasLiveJob(Guid jobId, Guid connectorId)
+    {
+        lock (gate)
+        {
+            return liveJobs.TryGetValue(jobId, out var job) && job.ConnectorId == connectorId;
+        }
+    }
+
     /// <summary>Registers an open long-poll claim for <paramref name="connectorId"/> until disposed.</summary>
     public ClaimWaiter EnterClaim(Guid spaceId, Guid userId, Guid connectorId)
     {

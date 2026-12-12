@@ -8,6 +8,7 @@ namespace Drover.Engine.Connectors;
 /// </summary>
 public sealed class ConnectorService(
     ConnectorRepository connectors,
+    ConnectorJobRepository jobs,
     BotRepository bots,
     AccountRepository accounts,
     AuditLog audit,
@@ -287,6 +288,13 @@ public sealed class ConnectorService(
             return UpdateConnectorStateResult.Unauthorized();
         }
 
+        var browser = connector.Platform == Connector.BrowserPlatform;
+        if (browser && (folders.Count > 0 || agents.Count > 0 || screen is not null
+            || request.AllowRoutines || request.AllowShared) || !browser && request.BrowserEnabled)
+        {
+            return UpdateConnectorStateResult.Invalid("A paired browser can only offer its browser tabs.");
+        }
+
         // A computer that stops offering its screen takes back every approval of it, so turning it on again asks
         // again in each conversation. Its folder approvals stay.
         if (connector.Screen is not null && screen is null)
@@ -303,7 +311,14 @@ public sealed class ConnectorService(
 
         var now = time.GetUtcNow();
 
-        if (connector.LastSeenAt is null || now - connector.LastSeenAt >= LastSeenWriteInterval)
+        // Withdrawing a browser clears its presence immediately, even while a cancelled claim winds down.
+        if (browser && !request.BrowserEnabled)
+        {
+            await jobs.LockForConnector(connectorId, cancellationToken);
+            await jobs.CancelOutstanding(connectorId, cancellationToken);
+            connector.LastSeenAt = null;
+        }
+        else if (connector.LastSeenAt is null || now - connector.LastSeenAt >= LastSeenWriteInterval)
         {
             connector.LastSeenAt = now;
         }
@@ -556,7 +571,7 @@ public sealed class ConnectorService(
         [.. connector.Agents],
         connector.AllowRoutines,
         connector.AllowShared,
-        hub.HasOpenClaim(connector.Id) || (connector.LastSeenAt is { } seen && now - seen < ConnectedWindow),
+        LocalReach.IsConnected(connector, hub.HasOpenClaim, now),
         connector.LastSeenAt,
         connector.PairedAt!.Value,
         connector.Screen is { } screen ? new ConnectorScreenItem(screen.Width, screen.Height, screen.Platform) : null,

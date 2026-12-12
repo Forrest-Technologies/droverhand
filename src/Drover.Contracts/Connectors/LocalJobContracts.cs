@@ -113,6 +113,8 @@ public static class ConnectorJobKinds
 
     public const string Agent = "agent";
 
+    public const string Browser = "browser";
+
     public const string ScreenWindows = "screen_windows";
 
     public const string ScreenLook = "screen_look";

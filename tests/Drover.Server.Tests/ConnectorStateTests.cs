@@ -5,6 +5,37 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
     #region Public Methods
 
     [Fact]
+    public async Task A_browser_offers_only_tabs_and_can_withdraw_them_immediately()
+    {
+        var owner = await SeedPerson("browser-owner");
+        var client = await SignIn(owner.Email, owner.Password);
+        var browser = await PairConnector(client, owner.SpaceId, name: "Sample browser", platform: "chromium");
+        var desktop = await PairConnector(client, owner.SpaceId, name: "Sample computer");
+        var state = new ConnectorStateRequest([], [], "1.0", false, false, BrowserEnabled: true);
+
+        (await ReadLastSeen(browser.ConnectorId)).Should().BeNull();
+        using var enabled = await SendState(browser.AccessToken, state);
+        enabled.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await ReadLastSeen(browser.ConnectorId)).Should().NotBeNull();
+
+        using var wrongPlatform = await SendState(desktop.AccessToken, state);
+        wrongPlatform.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var screen = await SendState(browser.AccessToken, state with { Screen = new(800, 600, "linux") });
+        screen.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var shared = await SendState(browser.AccessToken, state with { AllowShared = true });
+        shared.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var folders = await SendState(browser.AccessToken, state with { Folders = [new("Sample", "/tmp")] });
+        folders.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        using var paused = await SendState(browser.AccessToken, state with { BrowserEnabled = false });
+        paused.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await ReadLastSeen(browser.ConnectorId)).Should().BeNull();
+        using var resumed = await SendState(browser.AccessToken, state);
+        resumed.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await ReadLastSeen(browser.ConnectorId)).Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task Folders_agents_and_the_two_settings_are_stored()
     {
         var owner = await SeedPerson("state-owner");

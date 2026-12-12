@@ -926,12 +926,14 @@ public sealed partial class ComputersViewModel(
             connector.Version,
             folders,
             connector.Connected,
-            FormatStatus(connector.Connected, connector.LastSeenAt, now),
+            connector is { Platform: "chromium", LastSeenAt: null }
+                ? "Browser access is off"
+                : FormatStatus(connector.Connected, connector.LastSeenAt, now),
             connector.AllowRoutines,
             connector.AllowShared,
             allowances,
             RemoveAccessibleName(connector.Name),
-            OffersFolders: !phone || folders.Count > 0,
+            OffersFolders: connector.Platform != "chromium" && (!phone || folders.Count > 0),
             ScreenWords: ScreenWordsOf(connector, phone),
             OnlyChosenBots: connector.OnlyChosenBots,
             ChosenBots: chosen,

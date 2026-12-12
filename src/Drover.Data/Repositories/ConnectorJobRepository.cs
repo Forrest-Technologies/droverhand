@@ -123,6 +123,11 @@ public sealed class ConnectorJobRepository(DroverDbContext db)
                 && job.LeaseExpiresAt > now)
             .ExecuteDeleteAsync(cancellationToken) == 1;
 
+    public Task<int> CancelOutstanding(Guid connectorId, CancellationToken cancellationToken) =>
+        db.ConnectorJobs
+            .Where(job => job.ConnectorId == connectorId && job.Status != ConnectorJobStatus.Done)
+            .ExecuteDeleteAsync(cancellationToken);
+
     public Task<int> Delete(Guid id, CancellationToken cancellationToken) =>
         db.ConnectorJobs.Where(job => job.Id == id).ExecuteDeleteAsync(cancellationToken);
 

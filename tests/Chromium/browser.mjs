@@ -1,0 +1,555 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const extensionSource = path.resolve(process.env.DROVER_EXTENSION ?? path.join(repository, "src/Drover.Chromium"));
+const pictures = path.resolve(process.env.DROVER_CHROMIUM_PICTURES ?? path.join(repository, "artifacts/chromium"));
+const playwright = process.env.DROVER_PLAYWRIGHT
+    ?? path.join(repository, "tests/Drover.Presentation.Tests/bin/Release/net11.0/.playwright/package/index.mjs");
+const { chromium } = await import(playwright);
+const macChromium = path.join(os.homedir(), "Library/Caches/ms-playwright/chromium-1194/chrome-mac/Chromium.app/Contents/MacOS/Chromium");
+const executable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+    ?? (await exists(macChromium) ? macChromium : chromium.executablePath());
+const profile = await fs.mkdtemp(path.join(os.tmpdir(), "drover-chromium-"));
+const extension = path.join(profile, "extension");
+const fixture = connectorFixture();
+const site = testSite();
+let context;
+let lastStep = "starting";
+const watchdog = setTimeout(() => {
+    process.stderr.write(`The Chromium add-on check stopped making progress after: ${lastStep}\n`);
+    process.exit(1);
+}, 3 * 60 * 1000);
+watchdog.unref();
+
+try {
+    await Promise.all([fixture.listen(), site.listen()]);
+    await prepareExtension(fixture.origin);
+    await fs.mkdir(pictures, { recursive: true });
+    context = await launch();
+    let worker = await extensionWorker(context);
+    let popup = await openPopup(context, worker);
+
+    progress("pairing from the popup");
+    await pair(popup, fixture.origin);
+    await fixture.waitFor(request => request.path === "/api/connector/state" && request.body?.browserEnabled === true);
+    assert.equal((await state(popup)).paired, true);
+
+    progress("checking the popup at phone and desktop widths");
+    await inspectPopup(popup);
+
+    progress("denying the default browser-access request");
+    const denied = assert.rejects(
+        fixture.run(browserJob("tabs")),
+        /did not allow this browser request/u,
+    );
+    await expectState(popup, value => value.pending?.bot === "Sample bot");
+    await popup.getByRole("button", { name: "Don’t allow" }).waitFor();
+    assert.equal(await popup.getByRole("button", { name: "Don’t allow" }).evaluate(element => element === document.activeElement), true);
+    await popup.getByRole("button", { name: "Don’t allow" }).click();
+    await denied;
+
+    progress("allowing the default browser-access request");
+    const allowed = fixture.run(browserJob("tabs"));
+    await expectState(popup, value => value.pending?.bot === "Sample bot");
+    await popup.getByRole("button", { name: "Allow this conversation" }).click();
+    assert.deepEqual((await allowed).result.tabs, []);
+
+    progress("enabling automatic access");
+    await popup.getByLabel("When a bot requests access").selectOption("auto");
+    await expectState(popup, value => value.mode === "auto");
+
+    progress("recovering after a dropped claim");
+    fixture.failNextClaim = true;
+    const recovered = await fixture.run(browserJob("tabs"), 40_000);
+    assert.deepEqual(recovered.result.tabs, []);
+    assert(fixture.failedClaims >= 1, "the fixture did not drop a claim");
+
+    progress("opening and grouping a controlled tab");
+    const opened = await fixture.run(browserJob("open", { url: site.origin }));
+    const tabId = opened.result.tab;
+    assert(Number.isInteger(tabId) && tabId > 0);
+    const group = await worker.evaluate(async id => {
+        const tab = await chrome.tabs.get(id);
+        return tab.groupId >= 0 ? chrome.tabGroups.get(tab.groupId) : null;
+    }, tabId);
+    assert.equal(group?.title, "Drover: Sample bot");
+    assert.equal(group?.color, "purple");
+
+    progress("sharing a person's existing grouped tab without changing its group");
+    const personPage = await context.newPage();
+    await personPage.goto(`${site.origin}/?person=1`);
+    const personGroup = await worker.evaluate(async url => {
+        const tab = (await chrome.tabs.query({ url }))[0];
+        const groupId = await chrome.tabs.group({ tabIds: tab.id });
+        await chrome.tabGroups.update(groupId, { title: "Person group", color: "blue" });
+        await chrome.tabs.update(tab.id, { active: true });
+        return { tabId: tab.id, groupId };
+    }, personPage.url());
+    await popup.getByRole("button", { name: "Share this tab" }).click();
+    await fixture.run(browserJob("read", { tab: personGroup.tabId }));
+    const preserved = await worker.evaluate(async id => chrome.tabGroups.get(id), personGroup.groupId);
+    assert.equal(preserved.title, "Person group");
+    assert.equal(preserved.color, "blue");
+
+    progress("reading an agent-friendly accessibility tree");
+    const read = await fixture.run(browserJob("read", { tab: tabId }));
+    assert.match(read.result.text, /heading Browser control sample/u);
+    assert.doesNotMatch(read.result.text, /sample secret/u);
+    assert.equal(read.result.elements.some(element => element.name === "Password"), false);
+    const field = read.result.elements.find(element => element.role === "textbox" && element.name === "Message");
+    const submit = read.result.elements.find(element => element.role === "button" && element.name === "Send message");
+    assert(field?.ref, "the page text field had no stable accessibility ref");
+    assert(submit?.ref, "the page button had no stable accessibility ref");
+
+    progress("typing and clicking through the browser protocol");
+    await fixture.run(browserJob("type", { tab: tabId, element: field.ref, text: "Sample browser work" }));
+    await fixture.run(browserJob("click", { tab: tabId, element: submit.ref }));
+    const controlledPage = context.pages().find(page => page.url() === `${site.origin}/`);
+    assert(controlledPage, "the add-on-opened test tab was not visible to Playwright");
+    await controlledPage.getByText("Received Sample browser work").waitFor();
+
+    progress("reading console output and a screenshot");
+    const consoleResult = await fixture.run(browserJob("console", { tab: tabId }));
+    assert(consoleResult.result.entries.some(entry => entry.text.includes("submitted Sample browser work")));
+    const screenshot = await fixture.run(browserJob("screenshot", { tab: tabId }));
+    assert.equal(typeof screenshot.picture, "string");
+    assert(screenshot.picture.length > 100);
+    assert.equal("picture" in screenshot.result, false, "the screenshot bytes reached the stored result");
+
+    progress("showing live bot control in the page");
+    await fixture.run(browserJob("move", { tab: tabId, x: 60, y: 110 }));
+    const overlay = controlledPage.locator("#drover-browser-control");
+    await overlay.waitFor({ state: "attached" });
+    const overlayBox = await overlay.boundingBox();
+    assert(overlayBox && overlayBox.width >= 300 && overlayBox.height >= 200);
+    await controlledPage.screenshot({ path: path.join(pictures, "controlled-page.png") });
+
+    progress("stopping control from the visible page control");
+    await controlledPage.bringToFront();
+    const viewport = controlledPage.viewportSize();
+    await controlledPage.mouse.click(viewport.width - 50, 40);
+    await expectState(popup, value => value.paused && value.status === "Paused");
+    await fixture.waitFor(request => request.path === "/api/connector/state" && request.body?.browserEnabled === false);
+    const attachedAfterStop = await worker.evaluate(async id => {
+        try {
+            await chrome.debugger.sendCommand({ tabId: id }, "Runtime.evaluate", { expression: "1" });
+            return true;
+        } catch {
+            return false;
+        }
+    }, tabId);
+    assert.equal(attachedAfterStop, false, "the visible Stop control left the debugger attached");
+
+    progress("stopping control with Escape");
+    await popup.getByRole("button", { name: "Resume access" }).click();
+    await expectState(popup, value => !value.paused && !value.blocked);
+    await fixture.run(browserJob("move", { tab: tabId, x: 100, y: 150 }));
+    await controlledPage.bringToFront();
+    await controlledPage.keyboard.press("Escape");
+    await expectState(popup, value => value.paused && value.status === "Paused");
+
+    progress("blocking access from the popup");
+    await popup.getByRole("button", { name: "Resume access" }).click();
+    await expectState(popup, value => !value.paused && !value.blocked);
+    await popup.getByRole("button", { name: "Block access" }).click();
+    await expectState(popup, value => value.blocked && value.status === "Blocked");
+    const claimsBeforeBlock = fixture.claims;
+    await new Promise(resolve => setTimeout(resolve, 750));
+    assert.equal(fixture.claims, claimsBeforeBlock, "a blocked browser kept claiming work");
+    await popup.getByRole("button", { name: "Resume access" }).click();
+    await expectState(popup, value => !value.paused && !value.blocked && value.mode === "ask");
+    await popup.getByLabel("When a bot requests access").selectOption("auto");
+    await expectState(popup, value => value.mode === "auto");
+
+    progress("recovering the persistent connection after a browser restart");
+    await popup.close();
+    await context.close();
+    context = await launch();
+    worker = await extensionWorker(context);
+    popup = await openPopup(context, worker);
+    const afterRestart = await fixture.run(browserJob("tabs"), 12_000);
+    assert(Array.isArray(afterRestart.result.tabs));
+    assert(fixture.refreshes >= 1, "the restarted service worker did not renew its persisted credential");
+    assert.equal((await state(popup)).paired, true);
+
+    process.stdout.write("Chromium add-on browser checks passed.\n");
+} finally {
+    clearTimeout(watchdog);
+    await context?.close().catch(() => undefined);
+    await Promise.all([fixture.close(), site.close()]);
+    await fs.rm(profile, { recursive: true, force: true });
+}
+
+function progress(step) {
+    lastStep = step;
+    process.stdout.write(`${step}\n`);
+}
+
+async function launch() {
+    return await chromium.launchPersistentContext(profile, {
+        headless: true,
+        executablePath: executable,
+        viewport: { width: 1280, height: 800 },
+        colorScheme: "dark",
+        args: [
+            `--disable-extensions-except=${extension}`,
+            `--load-extension=${extension}`,
+            "--no-first-run",
+            "--no-default-browser-check",
+        ],
+    });
+}
+
+async function prepareExtension(origin) {
+    await fs.cp(extensionSource, extension, { recursive: true });
+    const manifestFile = path.join(extension, "manifest.json");
+    const manifest = JSON.parse(await fs.readFile(manifestFile, "utf8"));
+    assert.equal(manifest.host_permissions, undefined, "the shipped add-on must ask for its server origin");
+    // Headless Chromium cannot show its optional-host permission bubble and may expose the scripting fallback in an
+    // extension tab. Pregrant its two declared access shapes in this temporary copy, leaving the artifact unchanged.
+    manifest.host_permissions = [`${origin}/*`, "http://*/*", "https://*/*"];
+    await fs.writeFile(manifestFile, `${JSON.stringify(manifest)}\n`);
+}
+
+async function extensionWorker(browserContext) {
+    let worker = browserContext.serviceWorkers().find(candidate => candidate.url().startsWith("chrome-extension://"));
+    worker ??= await browserContext.waitForEvent("serviceworker", {
+        predicate: candidate => candidate.url().startsWith("chrome-extension://"),
+        timeout: 15_000,
+    });
+    return worker;
+}
+
+async function openPopup(browserContext, worker) {
+    const extensionId = new URL(worker.url()).host;
+    const popupUrl = `chrome-extension://${extensionId}/popup.html`;
+    const popup = await browserContext.newPage();
+    popup.on("pageerror", error => process.stderr.write(`Popup error: ${error.message}\n`));
+    popup.on("console", message => {
+        if (message.type() === "error") {
+            process.stderr.write(`Popup console: ${message.text()}\n`);
+        }
+    });
+    await popup.goto(popupUrl);
+    await popup.getByRole("heading", { name: "DroverHand Browser" }).waitFor();
+    return popup;
+}
+
+async function pair(popup, origin) {
+    await expectState(popup, value => !value.paired);
+    await popup.locator("#pair-panel:not([hidden])").waitFor();
+    await popup.getByLabel("Server address").fill(origin);
+    await popup.getByLabel("One-time code").fill("SAMP-LECO-DE12");
+    await popup.getByLabel("Browser name").fill("Sample Chromium");
+    assert.equal(await popup.evaluate(value => chrome.permissions.contains({ origins: [`${value}/*`] }), origin), true);
+    await popup.getByRole("button", { name: "Connect browser" }).click();
+    await Promise.race([
+        expectState(popup, value => value.paired && value.status === "Connected"),
+        popup.locator("#error:not([hidden])").waitFor().then(async () => {
+            throw new Error(await popup.locator("#error").innerText());
+        }),
+    ]);
+}
+
+async function inspectPopup(popup) {
+    for (const scheme of ["dark", "light"]) {
+        await popup.emulateMedia({ colorScheme: scheme });
+        for (const width of [360, 720]) {
+            await popup.setViewportSize({ width, height: 720 });
+            assert.equal(await popup.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+            await popup.screenshot({ path: path.join(pictures, `popup-${width}-${scheme}.png`), fullPage: true });
+        }
+    }
+    await popup.emulateMedia({ colorScheme: "dark" });
+}
+
+async function state(popup) {
+    const response = await sendPopup(popup, { type: "state" });
+    return response.state;
+}
+
+async function expectState(popup, predicate, timeout = 5_000) {
+    const until = Date.now() + timeout;
+    do {
+        const value = await state(popup);
+        if (predicate(value)) {
+            return value;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+    } while (Date.now() < until);
+    assert.fail(`The popup did not reach the expected state. Last state: ${JSON.stringify(await state(popup))}`);
+}
+
+async function sendPopup(popup, message) {
+    const response = await popup.evaluate(value => chrome.runtime.sendMessage(value), message);
+    assert.equal(response?.ok, true, response?.error ?? "the popup message failed");
+    return response;
+}
+
+function browserJob(action, values = {}) {
+    return {
+        bot: "Sample bot",
+        botId: "sample-bot",
+        conversation: "sample-conversation",
+        run: "sample-run",
+        action,
+        ...values,
+    };
+}
+
+function connectorFixture() {
+    const accessToken = () => `sample-access-${randomUUID()}`;
+    let currentAccess = accessToken();
+    let server;
+    let origin;
+    let stopped = false;
+    const requests = [];
+    const jobs = [];
+    const completed = new Map();
+    const waiters = new Set();
+    const fixture = {
+        claims: 0,
+        failedClaims: 0,
+        refreshes: 0,
+        failNextClaim: false,
+        get origin() { return origin; },
+        async listen() {
+            server = http.createServer((request, response) => void handle(request, response));
+            await listen(server);
+            origin = `http://127.0.0.1:${server.address().port}`;
+        },
+        async close() {
+            stopped = true;
+            for (const response of waiters) {
+                response.writeHead(204).end();
+            }
+            waiters.clear();
+            await close(server);
+        },
+        async run(request, timeout = 5_000) {
+            const id = randomUUID();
+            const job = {
+                id,
+                claimId: randomUUID(),
+                kind: "browser",
+                request,
+                unattended: false,
+                shared: false,
+                leaseExpiresAt: new Date(Date.now() + 45_000).toISOString(),
+            };
+            const result = new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error(`Browser job ${request.action} did not finish.`)), timeout);
+                completed.set(id, value => {
+                    clearTimeout(timer);
+                    if (value.isError) {
+                        reject(new Error(value.result?.error ?? `Browser job ${request.action} failed.`));
+                    } else {
+                        resolve(value);
+                    }
+                });
+            });
+            jobs.push(job);
+            wakeClaim();
+            return await result;
+        },
+        async waitFor(predicate, timeout = 5_000) {
+            const found = requests.find(predicate);
+            if (found) {
+                return found;
+            }
+            return await new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error("The connector request did not arrive.")), timeout);
+                const check = request => {
+                    if (!predicate(request)) {
+                        return;
+                    }
+                    clearTimeout(timer);
+                    fixture.onRequest.delete(check);
+                    resolve(request);
+                };
+                fixture.onRequest.add(check);
+            });
+        },
+        onRequest: new Set(),
+    };
+
+    async function handle(request, response) {
+        const url = new URL(request.url, origin);
+        const body = await readBody(request);
+        const seen = { method: request.method, path: url.pathname, body };
+        requests.push(seen);
+        for (const observer of fixture.onRequest) {
+            observer(seen);
+        }
+
+        if (url.pathname === "/api/connector/pair" && request.method === "POST") {
+            assert.equal(body.code, "SAMP-LECO-DE12");
+            json(response, 200, tokenResponse());
+            return;
+        }
+        if (url.pathname === "/api/connector/refresh" && request.method === "POST") {
+            fixture.refreshes += 1;
+            json(response, 200, tokenResponse());
+            return;
+        }
+        if (request.headers.authorization !== `Bearer ${currentAccess}`) {
+            response.writeHead(401).end();
+            return;
+        }
+        if (url.pathname === "/api/connector/state" && request.method === "PUT") {
+            response.writeHead(204).end();
+            return;
+        }
+        if (url.pathname === "/api/connector/jobs/claim" && request.method === "POST") {
+            fixture.claims += 1;
+            if (fixture.failNextClaim) {
+                fixture.failNextClaim = false;
+                fixture.failedClaims += 1;
+                response.writeHead(503).end();
+                return;
+            }
+            if (jobs.length > 0) {
+                json(response, 200, jobs.shift());
+                return;
+            }
+            waiters.add(response);
+            const timer = setTimeout(() => {
+                if (waiters.delete(response) && !response.writableEnded) {
+                    response.writeHead(204).end();
+                }
+            }, 250);
+            response.on("close", () => {
+                clearTimeout(timer);
+                waiters.delete(response);
+            });
+            return;
+        }
+        const heartbeat = url.pathname.match(/^\/api\/connector\/jobs\/([^/]+)\/heartbeat$/u);
+        if (heartbeat && request.method === "POST") {
+            json(response, 200, { cancel: false });
+            return;
+        }
+        const result = url.pathname.match(/^\/api\/connector\/jobs\/([^/]+)\/result$/u);
+        if (result && request.method === "POST") {
+            const settle = completed.get(result[1]);
+            completed.delete(result[1]);
+            response.writeHead(204).end();
+            settle?.({ result: body.result, isError: body.isError, picture: body.picture });
+            return;
+        }
+        if (url.pathname === "/api/connector" && request.method === "DELETE") {
+            response.writeHead(204).end();
+            return;
+        }
+        response.writeHead(404).end();
+    }
+
+    function tokenResponse() {
+        currentAccess = accessToken();
+        return {
+            accessToken: currentAccess,
+            refreshToken: `sample-refresh-${randomUUID()}`,
+            expiresIn: 3600,
+            connectorId: randomUUID(),
+            connectorName: "Sample Chromium",
+            accountName: "Sample person",
+            spaceName: "Sample space",
+        };
+    }
+
+    function wakeClaim() {
+        const response = waiters.values().next().value;
+        if (!response || response.writableEnded) {
+            return;
+        }
+        waiters.delete(response);
+        if (fixture.failNextClaim) {
+            fixture.failNextClaim = false;
+            fixture.failedClaims += 1;
+            response.writeHead(503).end();
+            return;
+        }
+        json(response, 200, jobs.shift());
+    }
+
+    return fixture;
+}
+
+function testSite() {
+    let server;
+    let origin;
+    return {
+        get origin() { return origin; },
+        async listen() {
+            server = http.createServer((request, response) => {
+                if (new URL(request.url, origin).pathname !== "/") {
+                    response.writeHead(404).end();
+                    return;
+                }
+                response.writeHead(200, {
+                    "content-type": "text/html; charset=utf-8",
+                    "cache-control": "no-store",
+                }).end(`<!doctype html>
+                    <html lang="en"><meta charset="utf-8"><title>Browser control sample</title>
+                    <body><main><h1>Browser control sample</h1>
+                    <form><label>Message <input name="message" autocomplete="off"></label>
+                    <label>Password <input name="password" type="password" value="sample secret"></label>
+                    <button type="submit">Send message</button></form><p id="result"></p></main>
+                    <script>document.querySelector("form").addEventListener("submit", event => {
+                        event.preventDefault();
+                        const value = new FormData(event.currentTarget).get("message");
+                        document.querySelector("#result").textContent = "Received " + value;
+                        console.log("submitted " + value);
+                    });</script></body></html>`);
+            });
+            await listen(server);
+            origin = `http://127.0.0.1:${server.address().port}`;
+        },
+        async close() { await close(server); },
+    };
+}
+
+async function readBody(request) {
+    const chunks = [];
+    for await (const chunk of request) {
+        chunks.push(chunk);
+    }
+    if (chunks.length === 0) {
+        return null;
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+function json(response, status, value) {
+    const body = JSON.stringify(value);
+    response.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }).end(body);
+}
+
+async function listen(server) {
+    await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+    });
+}
+
+async function close(server) {
+    if (!server?.listening) {
+        return;
+    }
+    await new Promise(resolve => server.close(resolve));
+}
+
+async function exists(file) {
+    try {
+        await fs.access(file);
+        return true;
+    } catch {
+        return false;
+    }
+}

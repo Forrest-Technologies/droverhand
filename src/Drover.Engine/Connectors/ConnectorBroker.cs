@@ -233,7 +233,9 @@ public sealed class ConnectorBroker(
 
                 var toolCallStatus = await toolCallRepo.FindStatus(job.ToolCallId, cancellationToken);
 
-                if (toolCallStatus != ToolCallStatus.Running)
+                if (toolCallStatus != ToolCallStatus.Running
+                    || BrowserCommand.IsBrowserRequest(job.Request)
+                        && !await BrowserStillAllowed(services, job, cancellationToken))
                 {
                     if (await jobRepo.TryDeleteClaimed(jobId, connectorId, claimId, now, cancellationToken))
                     {
@@ -604,9 +606,13 @@ public sealed class ConnectorBroker(
                     throw new BuiltinToolException("That computer is no longer paired.");
                 }
 
+                if ((connector.Platform == Connector.BrowserPlatform) != BrowserCommand.IsBrowserRequest(request))
+                {
+                    throw new BuiltinToolException("This connector cannot accept that kind of job.");
+                }
+
                 var now = time.GetUtcNow();
-                var connected = hub.HasOpenClaim(connectorId)
-                    || (connector.LastSeenAt is { } seen && now - seen < ConnectorService.ConnectedWindow);
+                var connected = LocalReach.IsConnected(connector, hub.HasOpenClaim, now);
 
                 if (!connected)
                 {
@@ -692,9 +698,64 @@ public sealed class ConnectorBroker(
                     now + LeaseDuration,
                     cancellationToken);
 
+                if (claimed is not null && connector.Platform == Connector.BrowserPlatform
+                    && !await BrowserStillAllowed(services, claimed, cancellationToken))
+                {
+                    await jobRepo.Delete(claimed.Id, cancellationToken);
+                    return (true, null);
+                }
+
                 return (true, claimed);
             },
             cancellationToken);
+
+    // A prompt can outlive a deployment, a bot selection or a tool grant. Recheck before the extension gets
+    // any arguments and again on the heartbeat it sends after consent, immediately before acting.
+    private async Task<bool> BrowserStillAllowed(
+        IServiceProvider services,
+        ConnectorJob job,
+        CancellationToken token)
+    {
+        var rules = services.GetRequiredService<IOptions<DeploymentPolicyOptions>>().Value.Rules;
+        if (!rules.AllowLocalConnectors || !rules.AllowLocalScreen || job.Unattended || job.Shared
+            || !hub.HasLiveJob(job.Id, job.ConnectorId) || !BrowserCommand.IsBrowserRequest(job.Request))
+        {
+            return false;
+        }
+
+        var call = await services.GetRequiredService<ToolCallRepository>().GetToolCall(job.ToolCallId, token);
+        if (call is not { Status: ToolCallStatus.Running } || !LocalBrowser.IsBrowserTool(call.ToolName))
+        {
+            return false;
+        }
+
+        var run = await services.GetRequiredService<RunRepository>().FindRun(call.RunId, token);
+        if (run is null || run.PrincipalUserId != job.AudienceUserId
+            || run.BotId != job.Request.GetProperty("botId").GetGuid())
+        {
+            return false;
+        }
+
+        var bot = await services.GetRequiredService<BotRepository>().FindBot(run.BotId, token);
+        var grant = await services.GetRequiredService<ToolRepository>().FindEffectiveGrant(run.BotId, call.ToolId, token);
+        if (bot is not { Status: BotStatus.Active } || grant is not (GrantEffect.Allow or GrantEffect.Ask))
+        {
+            return false;
+        }
+
+        if (grant == GrantEffect.Ask && call.DecidedByUserId != job.AudienceUserId)
+        {
+            var level = await services.GetRequiredService<PolicyService>().GetApprovalLevel(bot, token);
+            if (ApprovalLevels.NeedsPerson(level, ToolRisk.Risky))
+            {
+                return false;
+            }
+        }
+
+        var reach = await LocalReach.Read(services, run.Id, hub.HasOpenClaim, time.GetUtcNow(), token);
+        return reach.Browsers.Any(browser => browser.Id == job.ConnectorId)
+            && reach.RootThreadId == job.Request.GetProperty("conversation").GetGuid();
+    }
 
     private static Task<ConnectorJob?> TakeCompletedRow(RunTenant tenant, Guid jobId) =>
         tenant.Transact(
@@ -860,7 +921,7 @@ public sealed class ConnectorBroker(
     private static ConnectorJobAssignment ToAssignment(ConnectorJob job) => new(
         job.Id,
         job.ClaimId!.Value,
-        WireKind(job.Kind, job.Request),
+        BrowserCommand.IsBrowserRequest(job.Request) ? ConnectorJobKinds.Browser : WireKind(job.Kind, job.Request),
         job.Request,
         job.Unattended,
         job.Shared,

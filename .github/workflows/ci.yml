@@ -46,6 +46,20 @@ jobs:
           dotnet build tests/Drover.Native.UITests --no-restore -c Debug -warnaserror
       - name: Build, warnings are errors
         run: dotnet build Drover.slnx --no-restore -c Release -warnaserror
+      - name: Test the unpacked Chromium distribution
+        run: |
+          node --test tests/Chromium/*.test.mjs
+          python3 scripts/package-chromium.py
+          (cd artifacts/browser && sha256sum -c droverhand-chromium.zip.sha256)
+          unzip -q artifacts/browser/droverhand-chromium.zip -d "$RUNNER_TEMP/extension"
+          node tests/Drover.Presentation.Tests/bin/Release/net11.0/.playwright/package/cli.js install --with-deps --no-shell chromium
+          DROVER_EXTENSION="$RUNNER_TEMP/extension" node tests/Chromium/browser.mjs
+          DROVER_EXTENSION="$RUNNER_TEMP/extension" node tests/Chromium/mobile.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: droverhand-chromium
+          path: artifacts/browser/*
+          if-no-files-found: error
       - name: Check the desktop template build
         run: python3 scripts/test-e2b-build-desktop-template.py
       - name: Vulnerable packages
