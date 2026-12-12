@@ -59,6 +59,8 @@ A message is never refused for arriving while a run is active (queued, running, 
 | `steer` (the default) | The run under way takes the message at its next step. It is handed to the model after that step's own input, so after any tool results and never between a tool call and its result, and it gets its position in the same transaction that stores the step's reply. |
 | `queue` | The message waits until the run has ended, then starts the next run. |
 
+A queued message may be changed to steer with `POST .../threads/{threadId}/messages/{messageId}/steer?runId={runId}`. The caller must have written the pending message and be the principal of that exact active, non-cancelling run. Routine messages and messages already taken, withheld, deleted, or shelved cannot be promoted. The thread lock orders the change with a worker taking the message or ending the run, so a late request gets 409 instead of changing a later run. Repeating a successful request while the same run remains active is harmless. The response is the updated message.
+
 Rules that hold for both:
 
 - **A run takes instructions only from the person it acts for.** A run uses its principal's authority, so in a shared thread another member's message never steers it: it is stored as `queue` whatever was asked, and is answered by a run that acts for its own author.

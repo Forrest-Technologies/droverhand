@@ -157,6 +157,8 @@ public sealed class MessageListViewModel : ObservableObject
     /// <summary>Deletes a message, by its id, and with it the rest of its reply.</summary>
     public Func<Guid, Task>? OnDelete { get; set; }
 
+    public Func<Guid, Guid, Task>? OnSteer { get; set; }
+
     /// <summary>Rewrites the words of a message in place, by its id.</summary>
     public Func<Guid, string, Task>? OnChangeText { get; set; }
 

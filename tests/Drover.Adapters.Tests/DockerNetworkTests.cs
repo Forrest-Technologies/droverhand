@@ -389,6 +389,52 @@ public sealed class DockerNetworkTests
         engine.Calls.Should().NotContain(call => call.Contains("/rename", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_container_removed_as_it_starts_is_made_again_around_its_home_instead_of_being_called_lost()
+    {
+        var (provider, engine) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Off), cancel);
+        await provider.Pause(handle, cancel);
+        var volume = engine.Volumes[handle.ProviderSandboxId];
+        var startsBeforeResume = engine.Calls.Count(call => call == $"POST /containers/{handle.ProviderSandboxId}/start");
+        engine.RemoveBeforeStarts = 1;
+
+        var resumed = await provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+
+        resumed.Should().Be(handle with { WasPaused = true });
+        engine.Volumes.Should().ContainKey(handle.ProviderSandboxId).WhoseValue.Should().BeSameAs(volume);
+        engine.Containers.Should().ContainSingle().Which.Value.Running.Should().BeTrue();
+        engine.Calls.Count(call => call == $"POST /containers/{handle.ProviderSandboxId}/start").Should().Be(startsBeforeResume + 2);
+        engine.Calls.Should().NotContain(call => call.StartsWith("DELETE /volumes", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Repeated_start_races_leave_a_surviving_home_for_retry_instead_of_calling_the_sandbox_lost()
+    {
+        var (provider, engine) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Off), cancel);
+        await provider.Pause(handle, cancel);
+        engine.RemoveBeforeStarts = 2;
+
+        var resume = () => provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+
+        (await resume.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.Conflict);
+        engine.Volumes.Should().ContainKey(handle.ProviderSandboxId);
+        (await provider.Describe(handle, cancel)).State.Should().Be(ProviderSandboxState.Paused);
+    }
+
+    [Fact]
+    public async Task Resume_reports_not_found_when_the_container_and_its_home_are_both_gone()
+    {
+        var (provider, _) = await Settled();
+        var handle = await provider.Create(Spec(NetworkAccess.Off), cancel);
+        await provider.Destroy(handle, cancel);
+
+        var resume = () => provider.Resume(handle, TimeSpan.FromMinutes(2), cancel);
+
+        (await resume.Should().ThrowAsync<SandboxProviderException>()).Which.Failure.Should().Be(SandboxFailure.NotFound);
+    }
+
     #endregion
 
     #region A container removed while stopped

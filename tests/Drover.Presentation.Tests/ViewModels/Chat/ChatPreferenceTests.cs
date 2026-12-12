@@ -9,6 +9,7 @@ public sealed class ChatPreferenceTests
     {
         var device = new MemorySettings();
         AssertDefaults(Open(device));
+        device.Write("drover.conversation.busy-send", "1");
         device.Write("drover.conversation.layout", "1");
         device.Write("drover.conversation.width", "Wide, Full");
         device.Write("drover.conversation.reply-scroll", "Unknown");
@@ -30,7 +31,7 @@ public sealed class ChatPreferenceTests
         Choose(settings);
 
         changes.Should().Equal(nameof(settings.Layout), nameof(settings.Width), nameof(settings.Scrolling),
-            nameof(settings.SendShortcut), nameof(settings.MessageTimes));
+            nameof(settings.SendShortcut), nameof(settings.WhileWorking), nameof(settings.MessageTimes));
         AssertChoices(settings);
         if (refuses)
         {
@@ -73,6 +74,7 @@ public sealed class ChatPreferenceTests
         settings.Width = ChatWidth.Full;
         settings.Scrolling = ReplyScroll.FollowLatest;
         settings.SendShortcut = SendShortcut.ModifiedEnter;
+        settings.WhileWorking = BusySend.Steer;
         settings.MessageTimes = MessageTimeFormat.Relative;
     }
 
@@ -82,6 +84,7 @@ public sealed class ChatPreferenceTests
         settings.Width.Should().Be(ChatWidth.Full);
         settings.Scrolling.Should().Be(ReplyScroll.FollowLatest);
         settings.SendShortcut.Should().Be(SendShortcut.ModifiedEnter);
+        settings.WhileWorking.Should().Be(BusySend.Steer);
         settings.MessageTimes.Should().Be(MessageTimeFormat.Relative);
         settings.ShowStatusBar.Should().BeTrue();
     }
@@ -92,6 +95,7 @@ public sealed class ChatPreferenceTests
         settings.Width.Should().Be(ChatWidth.Standard);
         settings.Scrolling.Should().Be(ReplyScroll.PauseAtStart);
         settings.SendShortcut.Should().Be(SendShortcut.Enter);
+        settings.WhileWorking.Should().Be(BusySend.Queue);
         settings.MessageTimes.Should().Be(MessageTimeFormat.TwelveHour);
         settings.ShowStatusBar.Should().BeTrue();
     }

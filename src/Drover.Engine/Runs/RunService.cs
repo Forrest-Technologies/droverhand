@@ -13,6 +13,17 @@ public enum PostProblem
 /// <summary>What posting a message came to: the stored message and its run, or why nothing was stored.</summary>
 public sealed record MessagePost(Message? Message, Run? Run, PostProblem Problem = PostProblem.None, string? Detail = null);
 
+public enum MessageSteerOutcome
+{
+    Done,
+    NotFound,
+    Forbidden,
+    Conflict,
+}
+
+/// <summary>What promoting a queued message to steer an active run came to.</summary>
+public sealed record MessageSteer(MessageSteerOutcome Outcome, Message? Message = null, string? Detail = null);
+
 public enum CancelOutcome
 {
     Requested,
@@ -246,6 +257,88 @@ public sealed partial class RunService(
         }
         logger.LogInformation("Message {MessageId} stored for thread {ThreadId}; run {RunId} answers it", message.Id, threadId, run.Id);
         return new MessagePost(message, run);
+    }
+
+    /// <summary>
+    /// Promotes one of the caller's queued messages to steer the named run at its next step. The thread lock keeps
+    /// this transition ordered with a worker taking pending messages or ending the run. Repeating the same promotion
+    /// while that run remains active is harmless.
+    /// </summary>
+    public async Task<MessageSteer> SteerMessage(
+        Guid threadId,
+        Guid messageId,
+        Guid runId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        Message message;
+        Run run;
+
+        await using (var work = await scope.Begin(cancellationToken))
+        {
+            var active = await runs.GetRunForUpdate(runId, cancellationToken);
+            var thread = await threads.GetThreadForUpdate(threadId, cancellationToken);
+            var found = thread is null ? null : await messages.GetMessageForUpdate(messageId, cancellationToken);
+
+            if (thread is null || found is null || found.ThreadId != thread.Id || found.Role is not MessageRole.User)
+            {
+                return new MessageSteer(MessageSteerOutcome.NotFound);
+            }
+
+            if (found.AuthorUserId != userId)
+            {
+                return new MessageSteer(MessageSteerOutcome.Forbidden);
+            }
+
+            if (IsHandoff(thread))
+            {
+                return new MessageSteer(MessageSteerOutcome.Conflict, Detail: HandoffIsReadOnly);
+            }
+
+            if (found is not
+                {
+                    Position: null,
+                    RunId: null,
+                    ScheduleId: null,
+                    Mark: null,
+                    Withheld: false,
+                    ShelvedAt: null,
+                    DeletedAt: null,
+                })
+            {
+                return new MessageSteer(
+                    MessageSteerOutcome.Conflict,
+                    Detail: "This message is no longer waiting to be sent.");
+            }
+
+            if (active is null || active.ThreadId != thread.Id)
+            {
+                return new MessageSteer(MessageSteerOutcome.NotFound);
+            }
+
+            if (active.ParentRunId is not null
+                || active.Status is not (RunStatus.Queued or RunStatus.Running or RunStatus.Waiting)
+                || active.CancelRequestedAt is not null)
+            {
+                return new MessageSteer(
+                    MessageSteerOutcome.Conflict,
+                    Detail: "That run is no longer available to steer.");
+            }
+
+            if (active.PrincipalUserId != userId)
+            {
+                return new MessageSteer(MessageSteerOutcome.Forbidden);
+            }
+
+            found.Steers = true;
+            message = found;
+            run = active;
+            await work.Commit(cancellationToken);
+        }
+
+        Tell(run, UserSignalKinds.ThreadChanged);
+        logger.LogInformation("Message {MessageId} now steers run {RunId}", message.Id, run.Id);
+        return new MessageSteer(MessageSteerOutcome.Done, message);
     }
 
     /// <summary>

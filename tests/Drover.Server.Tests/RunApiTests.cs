@@ -120,6 +120,62 @@ public sealed class RunApiTests(PostgresServer postgres) : ServerTestBase(postgr
     }
 
     [Fact]
+    public async Task A_queued_message_can_be_promoted_to_steer_only_by_the_run_principal()
+    {
+        script = new ScriptedModel([new TextOutput("Thinking"), new PauseOutput()], [new TextOutput("Second answer.")]);
+        var alice = await SeedPerson("alice");
+        var bob = await SeedMember(alice.SpaceId, "bob", MembershipRole.Member);
+        var client = await SignIn(alice);
+        var asBob = NewClient();
+        await asBob.SignIn(bob.Email, bob.Password);
+        var bot = await CreateBot(client, alice.SpaceId);
+        var thread = await PostFor<ThreadSummary>(
+            client,
+            $"{Space(alice.SpaceId)}/bots/{bot.Id}/threads",
+            new CreateThreadRequest("Plans"),
+            HttpStatusCode.Created);
+        var first = await PostFor<SendMessageResponse>(
+            client,
+            $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages",
+            new SendMessageRequest("First"),
+            HttpStatusCode.Accepted);
+        await script.Paused.WaitAsync(patience, Token);
+        var second = await PostFor<SendMessageResponse>(
+            client,
+            $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages",
+            new SendMessageRequest("Second", BusyModes.Queue),
+            HttpStatusCode.Accepted);
+        await ShareThread(alice.SpaceId, alice.UserId, thread.Id);
+
+        var steerPath = $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages/{second.Message.Id}/steer";
+        var byAnotherMember = await asBob.Post($"{steerPath}?runId={first.Run.Id}");
+        var wrongRun = await client.Post($"{steerPath}?runId={Guid.CreateVersion7()}");
+        var alreadySent = await client.Post(
+            $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages/{first.Message.Id}/steer?runId={first.Run.Id}");
+        var unsigned = await client.PostWithoutToken($"{steerPath}?runId={first.Run.Id}");
+        var api = new DroverApi(NewRelay(client)) { AntiforgeryToken = client.Cookie("XSRF-TOKEN") };
+        var promoted = await api.SteerMessage(alice.SpaceId, thread.Id, second.Message.Id, first.Run.Id, Token);
+        var promotedAgain = await api.SteerMessage(alice.SpaceId, thread.Id, second.Message.Id, first.Run.Id, Token);
+        var pending = await GetFor<List<MessageResponse>>(client, $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages");
+
+        second.Message.Should().Match<MessageResponse>(message => message.Position == null && !message.Steers);
+        byAnotherMember.StatusCode.Should().Be(HttpStatusCode.Forbidden, "only the message author and run principal may steer");
+        wrongRun.StatusCode.Should().Be(HttpStatusCode.NotFound, "an unrelated run id reveals nothing");
+        alreadySent.StatusCode.Should().Be(HttpStatusCode.Conflict, "only a message still pending can be promoted");
+        unsigned.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a state-changing request needs the antiforgery token");
+        promoted.Should().Match<MessageResponse>(message => message.Id == second.Message.Id && message.Position == null && message.Steers);
+        promotedAgain.Should().BeEquivalentTo(promoted, "repeating the promotion changes no message or run");
+        pending.Where(message => message.Id == second.Message.Id).Should().BeEquivalentTo([promoted]);
+
+        (await client.Post($"{Space(alice.SpaceId)}/runs/{first.Run.Id}/cancel")).StatusCode.Should().Be(HttpStatusCode.OK);
+        await WaitForRun(client, alice.SpaceId, first.Run.Id, "cancelled", "completed", "failed");
+        var next = await WaitForNextRun(client, alice.SpaceId, thread.Id, first.Run.Id);
+        await WaitForRun(client, alice.SpaceId, next, "completed", "failed");
+        var messages = await GetFor<List<MessageResponse>>(client, $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages");
+        messages.Should().ContainSingle(message => message.Id == second.Message.Id);
+    }
+
+    [Fact]
     public async Task A_person_answers_an_approval_through_the_api_and_the_run_goes_on()
     {
         script = new ScriptedModel(
@@ -430,6 +486,18 @@ public sealed class RunApiTests(PostgresServer postgres) : ServerTestBase(postgr
             GrantedByUserId = userId,
         });
         await db.SaveChangesAsync(Token);
+        await work.Commit(Token);
+    }
+
+    private async Task ShareThread(Guid spaceId, Guid ownerUserId, Guid threadId)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().Set(spaceId, ownerUserId);
+        await using var work = await scope.ServiceProvider.GetRequiredService<TenantScope>().Begin(Token);
+        var db = scope.ServiceProvider.GetRequiredService<DroverDbContext>();
+        await db.Threads
+            .Where(thread => thread.Id == threadId)
+            .ExecuteUpdateAsync(set => set.SetProperty(thread => thread.AudienceUserId, Audience.Everyone), Token);
         await work.Commit(Token);
     }
 

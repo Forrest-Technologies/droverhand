@@ -682,6 +682,8 @@ public sealed class MessageList : Grid
             ShowVersion = list.OnShowVersion is null ? null : cachedShowVersion,
             Regenerate = list.OnRegenerate is null ? null : cachedRegenerate,
             Edit = list.OnEdit is null ? null : cachedEdit,
+            Steer = list.Asker is null && list.Run is { IsActive: true } ? list.OnSteer : null,
+            ActiveRunId = list.Run?.RunId,
             Delete = list.OnDelete is null ? null : cachedDelete,
             ChangeText = list.OnChangeText is null ? null : cachedChangeText,
             React = list.CanReact && list.OnReact is not null ? cachedReact : null,

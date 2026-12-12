@@ -304,6 +304,7 @@ public static class Conversations
             At = at,
             RunId = runId,
             Owned = owned,
+            Steers = message.Steers,
             SentBy = SentBy(message),
             ReceivedWithCall = message.Parts.FirstOrDefault(part => part.Kind is CallBodyKind)?.Text,
             MayReply = message.Position is not null && !message.IsStreaming && !message.IsPending && !message.Withheld,

@@ -402,6 +402,10 @@ const heldRun = {
     status: 'running', statusReason: null, error: null, attempt: 1, lastEventSeq: 0,
     usage: { input: 0, output: 0, cached: 0, cost: 0 }, startedAt: '2026-11-18T00:00:01Z', finishedAt: null,
 };
+const queuedFollowUp = {
+    id: '0196f1a0-0000-7000-8000-000000000919', threadId: thread.id, position: null, role: 'user',
+    authorUserId: person.userId, parts: [{ kind: 'text', text: 'Sample follow-up' }], createdAt: thread.lastActivityAt,
+};
 const sampleFile = {
     id: '0196f1a0-0000-7000-8000-000000000007', name: 'sample-preview.md',
     contentType: 'text/markdown', kind: 'text', size: 120,
@@ -1720,6 +1724,10 @@ try {
                 }
                 else if (address.endsWith(`/threads/${thread.id}/messages`) && route.request().method() === 'POST') {
                     const sent = JSON.parse(route.request().postData() ?? '{}');
+                    if (current === 'conversation-preferences' && sent.text === 'Sample follow-up') {
+                        await route.fulfill({ json: { message: queuedFollowUp, run: heldRun } });
+                        return;
+                    }
                     if (current === 'conversation-reply') {
                         const source = replyMessages.find(message => message.id === sent.quote?.messageId);
                         assert(source && sent.quote.threadId === thread.id, 'A reply names its source in this conversation.');
@@ -1766,6 +1774,10 @@ try {
                         },
                         run: heldRun,
                     };
+                }
+                else if (address.endsWith(`/messages/${queuedFollowUp.id}/steer`) && method === 'POST') {
+                    assert.equal(new URL(route.request().url()).searchParams.get('runId'), heldRun.id);
+                    body = { ...queuedFollowUp, steers: true };
                 }
                 else if (address.endsWith(`/runs/${heldRun.id}`)) { body = heldRun; }
                 else if (address.endsWith(`/runs/${heldRun.id}/events`)) {
@@ -5538,7 +5550,7 @@ async function checkChatPreferences(page, width, theme) {
     await page.mouse.wheel(0, 4200);
     await focusSettled(page);
     const select = label => page.getByRole('combobox', { name: label, exact: true });
-    for (const label of ['Message layout', 'Chat width', 'Long replies', 'Send shortcut', 'Message timestamps']) {
+    for (const label of ['Message layout', 'Chat width', 'Long replies', 'Send shortcut', 'While the bot works', 'Message timestamps']) {
         const box = await select(label).boundingBox();
         assert(box && box.width > 0 && box.x >= 0 && box.x + box.width <= width + 1, label);
     }
@@ -5558,6 +5570,7 @@ async function checkChatPreferences(page, width, theme) {
     await choose('Message layout', 'Document', 'layout', 'Document');
     await choose('Chat width', 'Full width', 'width', 'Full');
     await choose('Long replies', 'Follow the latest words', 'reply-scroll', 'FollowLatest');
+    await choose('While the bot works', 'Steer now (hold Send to queue)', `busy-send.${person.userId}`, 'Steer');
     await choose('Send shortcut', 'Ctrl+Enter or Cmd+Enter', 'send-shortcut', 'ModifiedEnter');
     await page.keyboard.press('Escape');
     await heading.waitFor({ state: 'detached', timeout: 5000 });
@@ -5577,12 +5590,29 @@ async function checkChatPreferences(page, width, theme) {
     const sent = page.waitForRequest(request => request.method() === 'POST'
         && new URL(request.url()).pathname.endsWith('/messages'), { timeout: 8000 });
     await page.keyboard.press(theme === 'light' ? 'Meta+Enter' : 'Control+Enter');
+    assert.equal((await sent).postDataJSON().whenBusy, 'steer');
     assert.equal((await sent).postDataJSON().text.replace(/\r\n?/g, '\n'), 'Sample draft\nSecond line');
-    await page.evaluate(() => {
-        for (const key of ['layout', 'width', 'reply-scroll', 'send-shortcut']) {
+    await page.getByRole('button', { name: 'Stop', exact: true }).waitFor({ state: 'attached' });
+    await fillInto(page, field, 'Sample follow-up');
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    await focusSettled(page);
+    const queued = page.waitForRequest(request => request.method() === 'POST'
+        && new URL(request.url()).pathname.endsWith('/messages'), { timeout: 8000 });
+    const box = await send.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { delay: 750 });
+    assert.equal((await queued).postDataJSON().whenBusy, 'queue');
+    const steer = page.getByRole('button', { name: 'Steer now', exact: true });
+    await steer.waitFor({ state: 'attached', timeout: 8000 });
+    await focusWhenSettled(page, steer, 'Steer now');
+    await page.screenshot({ path: path.join(pictures, `queued-message-${width}-${theme}.png`) });
+    await page.keyboard.press('Enter');
+    await steer.waitFor({ state: 'detached', timeout: 8000 });
+    await waitForShown(page, 'Sent. Sample bot reads it at its next step.');
+    await page.evaluate(user => {
+        for (const key of ['layout', 'width', 'reply-scroll', 'send-shortcut', `busy-send.${user}`]) {
             localStorage.removeItem(`drover.conversation.${key}`);
         }
-    });
+    }, person.userId);
 }
 
 async function checkJumpToLatest(page, width, theme) {
