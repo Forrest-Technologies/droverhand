@@ -14,8 +14,6 @@ public sealed class Yard : SKCanvasElement
 
     private byte opacity = byte.MaxValue;
 
-    private readonly ThemeModel theme = ((App)Application.Current).Services.GetRequiredService<ThemeModel>();
-
     #endregion
 
     #region Constructors
@@ -26,12 +24,12 @@ public sealed class Yard : SKCanvasElement
         AutomationProperties.SetAccessibilityView(this, AccessibilityView.Raw);
         Loaded += (_, _) =>
         {
-            theme.PropertyChanged += ThemeChanged;
+            ThemeTokens.YardChanged += Refresh;
             Refresh();
         };
         Unloaded += (_, _) =>
         {
-            theme.PropertyChanged -= ThemeChanged;
+            ThemeTokens.YardChanged -= Refresh;
             stopMotion?.Invoke();
             stopMotion = null;
         };
@@ -49,19 +47,11 @@ public sealed class Yard : SKCanvasElement
 
     #region Private Methods
 
-    private void ThemeChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
-    {
-        if (change.PropertyName is nameof(ThemeModel.Background) or nameof(ThemeModel.Choice) or nameof(ThemeModel.Theme))
-        {
-            Refresh();
-        }
-    }
-
     private void Refresh()
     {
         stopMotion?.Invoke();
         opacity = byte.MaxValue;
-        stopMotion = Motion.AnimateBackground(theme.Background, alpha =>
+        stopMotion = Motion.AnimateBackground(ThemeTokens.Background, alpha =>
         {
             opacity = alpha;
             Invalidate();
@@ -71,7 +61,7 @@ public sealed class Yard : SKCanvasElement
 
     protected override void RenderOverride(SKCanvas canvas, Size area)
     {
-        var texture = theme.Background.Texture(ThemeTokens.Current.Surfaces.Texture);
+        var texture = ThemeTokens.Background.Texture(ThemeTokens.Current.Surfaces.Texture);
         var stepValue = Tokens.Number("DvGridStep");
         Drawn = (texture, stepValue);
         if (texture is YardTexture.None || area.Width <= 0 || area.Height <= 0)
@@ -81,7 +71,7 @@ public sealed class Yard : SKCanvasElement
 
         var step = Math.Max(1, (int)Math.Round(stepValue));
         var weight = (float)Tokens.Number("DvBorder");
-        var color = theme.Background is WorkspaceBackground.Theme
+        var color = ThemeTokens.Background is WorkspaceBackground.Theme
             ? Tokens.Color(this, "DvYardDot").ToSkia()
             : Tokens.Color(this, "DvLine").ToSkia().WithAlpha((byte)(byte.MaxValue *
                 (texture is YardTexture.Dots ? 0.65 : 0.35)));

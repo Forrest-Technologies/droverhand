@@ -30,6 +30,11 @@ public static class ThemeTokens
     /// <summary>True when the dark mode of the theme in use is drawn as its black mode.</summary>
     public static bool Black { get; private set; }
 
+    /// <summary>Without a shell, a standalone screen follows the theme.</summary>
+    internal static WorkspaceBackground Background { get; private set; }
+
+    internal static event Action? YardChanged;
+
     #endregion
 
     #region Public Methods
@@ -39,7 +44,7 @@ public static class ThemeTokens
     /// requested theme of the window. A window has no third mode, so the black mode takes the place of the dark
     /// one when <paramref name="black"/> is set.
     /// </summary>
-    public static void Apply(ThemeFile theme, bool black = false)
+    public static void Apply(ThemeFile theme, bool black = false, WorkspaceBackground background = WorkspaceBackground.Theme)
     {
         var dark = theme.Resolve(black ? ColorMode.Black : ColorMode.Dark);
         var light = theme.Resolve(ColorMode.Light);
@@ -53,7 +58,17 @@ public static class ThemeTokens
         Tokens.Invalidate();
         Styles.Reload();
 
-        (Current, Black) = (theme, black);
+        (Current, Black, Background) = (theme, black, background);
+        YardChanged?.Invoke();
+    }
+
+    internal static void ApplyBackground(WorkspaceBackground background)
+    {
+        if (Background != background)
+        {
+            Background = background;
+            YardChanged?.Invoke();
+        }
     }
 
     #endregion

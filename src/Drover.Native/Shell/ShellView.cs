@@ -164,10 +164,11 @@ public sealed class ShellView : Grid
 
         if (ReferenceEquals(theme.Theme, ThemeTokens.Current) && theme.IsBlack == ThemeTokens.Black)
         {
+            ThemeTokens.ApplyBackground(theme.Background);
             return false;
         }
 
-        ThemeTokens.Apply(theme.Theme, theme.IsBlack);
+        ThemeTokens.Apply(theme.Theme, theme.IsBlack, theme.Background);
         Paint();
 
         // A screen that holds what a person typed keeps the shapes it was made with until it is left, because
