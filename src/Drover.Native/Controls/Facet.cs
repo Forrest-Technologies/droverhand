@@ -323,9 +323,31 @@ public sealed class Facet : Grid
 
     #region Nested Types
 
-    private sealed class Surface(Facet owner) : SKCanvasElement
+    private sealed class Surface : SKCanvasElement
     {
+        #region Private Fields
+
+        private readonly Facet owner;
+
+        #endregion
+
+        #region Constructors
+
+        public Surface(Facet owner)
+        {
+            this.owner = owner;
+            // The surface only paints the frame. Hits belong to the controls put in the facet, including those that
+            // sit in the padding the surface bleeds into with its negative margin.
+            IsHitTestVisible = false;
+        }
+
+        #endregion
+
+        #region Overrides
+
         protected override void RenderOverride(SKCanvas canvas, Size area) => owner.Render(canvas);
+
+        #endregion
     }
 
     #endregion
