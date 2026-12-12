@@ -73,19 +73,21 @@ internal static class ModelChatMapping
             : options.ResponseFormat == "json" ? ChatResponseFormat.Json : null,
     };
 
-    public static ChatMessage ToChatMessage(ModelChatMessage message) => new(new ChatRole(message.Role), [.. message.Contents.Select(ToAIContent)])
-    {
-        MessageId = message.Id,
-        AuthorName = message.AuthorName,
-        CreatedAt = message.CreatedAt,
-    };
+    public static ChatMessage ToChatMessage(ModelChatMessage message) =>
+        new(new ChatRole(message.Role), ToAIContents(message.Contents))
+        {
+            MessageId = message.Id,
+            AuthorName = message.AuthorName,
+            CreatedAt = message.CreatedAt,
+        };
 
-    public static ModelChatMessage ToModelMessage(ChatMessage message) => new(message.Role.Value, [.. message.Contents.Select(ToModelContent)])
-    {
-        Id = message.MessageId,
-        AuthorName = message.AuthorName,
-        CreatedAt = message.CreatedAt,
-    };
+    public static ModelChatMessage ToModelMessage(ChatMessage message) =>
+        new(message.Role.Value, ToModelContents(message.Contents))
+        {
+            Id = message.MessageId,
+            AuthorName = message.AuthorName,
+            CreatedAt = message.CreatedAt,
+        };
 
     private static ModelTool ToModelTool(AITool tool) => tool is AIFunctionDeclaration function
         ? new(function.Name, function.Description, function.JsonSchema.Clone())
@@ -114,7 +116,7 @@ internal static class ModelChatMapping
         AdditionalProperties = response.Balances.Count > 0 ? new() { [ModelResponseKeys.Balances] = response.Balances } : null,
     };
 
-    public static ModelChatUpdate ToModelUpdate(ChatResponseUpdate update) => new([.. update.Contents.Select(ToModelContent)])
+    public static ModelChatUpdate ToModelUpdate(ChatResponseUpdate update) => new(ToModelContents(update.Contents))
     {
         ResponseId = update.ResponseId,
         MessageId = update.MessageId,
@@ -127,7 +129,7 @@ internal static class ModelChatMapping
 
     public static ChatResponseUpdate ToChatUpdate(ModelChatUpdate update) => new()
     {
-        Contents = [.. update.Contents.Select(ToAIContent)],
+        Contents = ToAIContents(update.Contents),
         ResponseId = update.ResponseId,
         MessageId = update.MessageId,
         ModelId = update.ModelId,
@@ -161,12 +163,10 @@ internal static class ModelChatMapping
             _ => throw new NotSupportedException($"The model transport does not support {content.GetType().Name}."),
         };
 
-        return result with
-        {
-            Citations = [.. (content.Annotations ?? []).Select(annotation => annotation is CitationAnnotation citation
-                ? new ModelCitation(citation.Title, citation.Url)
-                : throw new NotSupportedException("The model transport supports citation annotations only."))],
-        };
+        var annotations = content.Annotations;
+        return annotations is { Count: > 0 }
+            ? result with { Citations = ToModelCitations(annotations) }
+            : result;
     }
 
     private static AIContent ToAIContent(ModelContent content)
@@ -187,10 +187,67 @@ internal static class ModelChatMapping
             _ => throw new NotSupportedException("This model content cannot be sent to the agent framework."),
         };
 
-        result.Annotations = content.Citations.Count > 0
-            ? [.. content.Citations.Select(citation => new CitationAnnotation { Title = citation.Title, Url = citation.Url })]
-            : null;
+        result.Annotations = ToAIAnnotations(content.Citations);
         return result;
+    }
+
+    private static List<AIContent> ToAIContents(IReadOnlyList<ModelContent> contents)
+    {
+        List<AIContent> mapped = [];
+        mapped.EnsureCapacity(contents.Count);
+        for (var index = 0; index < contents.Count; index++)
+        {
+            mapped.Add(ToAIContent(contents[index]));
+        }
+
+        return mapped;
+    }
+
+    private static List<AIAnnotation>? ToAIAnnotations(IReadOnlyList<ModelCitation> citations)
+    {
+        if (citations.Count == 0)
+        {
+            return null;
+        }
+
+        List<AIAnnotation> mapped = [];
+        mapped.EnsureCapacity(citations.Count);
+        for (var index = 0; index < citations.Count; index++)
+        {
+            var citation = citations[index];
+            mapped.Add(new CitationAnnotation { Title = citation.Title, Url = citation.Url });
+        }
+
+        return mapped;
+    }
+
+    private static ModelContent[] ToModelContents(IList<AIContent> contents)
+    {
+        if (contents.Count == 0)
+        {
+            return [];
+        }
+
+        var mapped = new ModelContent[contents.Count];
+        for (var index = 0; index < contents.Count; index++)
+        {
+            mapped[index] = ToModelContent(contents[index]);
+        }
+
+        return mapped;
+    }
+
+    private static ModelCitation[] ToModelCitations(IList<AIAnnotation> annotations)
+    {
+        var mapped = new ModelCitation[annotations.Count];
+        for (var index = 0; index < annotations.Count; index++)
+        {
+            mapped[index] = annotations[index] is CitationAnnotation citation
+                ? new ModelCitation(citation.Title, citation.Url)
+                : throw new NotSupportedException("The model transport supports citation annotations only.");
+        }
+
+        return mapped;
     }
 
     private static ModelTokenUsage ToModelTokenUsage(UsageDetails usage) => new(usage.InputTokenCount, usage.OutputTokenCount, usage.TotalTokenCount)

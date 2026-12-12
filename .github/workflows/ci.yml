@@ -35,6 +35,10 @@ jobs:
           global-json-file: global.json
       - name: Restore
         run: dotnet restore Drover.slnx
+      - name: Check restored AI packages against reviewed releases
+        run: |
+          python3 scripts/test-ai-releases.py
+          python3 scripts/check-ai-releases.py
       # Local builds run Debug, which adds hot reload outputs that a Release build never makes (#916).
       - name: Debug build of the Web SDK test projects
         run: |

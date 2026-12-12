@@ -69,6 +69,140 @@ public sealed class ProviderBoundaryTests
     }
 
     [Fact]
+    public async Task Bridge_preserves_empty_single_and_multi_content_with_citations_reasoning_and_usage()
+    {
+        var citation = new CitationAnnotation
+        {
+            Title = "Source",
+            Url = new Uri("https://source.example.test/item"),
+        };
+        var text = new TextContent("one") { Annotations = [citation] };
+        var reasoning = new TextReasoningContent("thought")
+        {
+            ProtectedData = "protected",
+            AdditionalProperties = new() { [ModelResponseKeys.ReasoningNotAvailable] = true },
+        };
+        var usage = new UsageContent(new UsageDetails
+        {
+            InputTokenCount = 7,
+            OutputTokenCount = 3,
+            TotalTokenCount = 10,
+            CachedInputTokenCount = 2,
+            ReasoningTokenCount = 1,
+            AdditionalCounts = new() { ["audio"] = 4 },
+        });
+        var client = new MappingClient(
+        [
+            new ModelChatUpdate([]),
+            new ModelChatUpdate([new ModelText("two")
+            {
+                Citations = [new ModelCitation("Returned", new Uri("https://source.example.test/returned"))],
+            }]),
+            new ModelChatUpdate(
+            [
+                new ModelReasoning("private", true, "opaque"),
+                new ModelTokenUsage(11, 5, 16)
+                {
+                    CachedInputTokens = 6,
+                    ReasoningTokens = 2,
+                    AdditionalCounts = new Dictionary<string, long> { ["audio"] = 8 },
+                },
+            ]),
+        ]);
+        using var bridge = new ModelChatClientBridge(client);
+        List<ChatResponseUpdate> updates = [];
+
+        await foreach (var update in bridge.GetStreamingResponseAsync(
+                           [
+                               new ChatMessage(ChatRole.User, []),
+                               new ChatMessage(ChatRole.User, [text]),
+                               new ChatMessage(ChatRole.Assistant, [reasoning, usage]),
+                           ],
+                           cancellationToken: TestContext.Current.CancellationToken))
+        {
+            updates.Add(update);
+        }
+
+        client.Request!.Messages.Select(message => message.Contents.Count).Should().Equal(0, 1, 2);
+        var sentText = client.Request.Messages[1].Contents.Should().ContainSingle()
+            .Which.Should().BeOfType<ModelText>().Which;
+        sentText.Citations.Should().ContainSingle().Which.Should().Be(new ModelCitation("Source", citation.Url));
+        var sentReasoning = client.Request.Messages[2].Contents[0].Should().BeOfType<ModelReasoning>().Which;
+        sentReasoning.Should().Be(new ModelReasoning("thought", true, "protected"));
+        var sentUsage = client.Request.Messages[2].Contents[1].Should().BeOfType<ModelTokenUsage>().Which;
+        sentUsage.Should().BeEquivalentTo(new ModelTokenUsage(7, 3, 10)
+        {
+            CachedInputTokens = 2,
+            ReasoningTokens = 1,
+            AdditionalCounts = new Dictionary<string, long> { ["audio"] = 4 },
+        });
+
+        updates.Select(update => update.Contents.Count).Should().Equal(0, 1, 2);
+        var returnedText = updates[1].Contents.Should().ContainSingle().Which.Should().BeOfType<TextContent>().Which;
+        returnedText.Text.Should().Be("two");
+        returnedText.Annotations.Should().ContainSingle().Which.Should().BeOfType<CitationAnnotation>()
+            .Which.Should().BeEquivalentTo(new CitationAnnotation
+            {
+                Title = "Returned",
+                Url = new Uri("https://source.example.test/returned"),
+            });
+        returnedText.Annotations!.Add(new CitationAnnotation());
+        returnedText.Annotations.Should().HaveCount(2);
+        updates[0].Contents.Add(new TextContent("added"));
+        updates[0].Contents.Should().ContainSingle();
+        var returnedReasoning = updates[2].Contents[0].Should().BeOfType<TextReasoningContent>().Which;
+        returnedReasoning.Text.Should().Be("private");
+        returnedReasoning.ProtectedData.Should().Be("opaque");
+        returnedReasoning.AdditionalProperties.Should().ContainKey(ModelResponseKeys.ReasoningNotAvailable)
+            .WhoseValue.Should().Be(true);
+        var returnedUsage = updates[2].Contents[1].Should().BeOfType<UsageContent>().Which.Details;
+        returnedUsage.Should().BeEquivalentTo(new UsageDetails
+        {
+            InputTokenCount = 11,
+            OutputTokenCount = 5,
+            TotalTokenCount = 16,
+            CachedInputTokenCount = 6,
+            ReasoningTokenCount = 2,
+            AdditionalCounts = new() { ["audio"] = 8 },
+        });
+    }
+
+    [Fact]
+    public async Task Unsupported_annotations_fail_before_the_model_client_is_called()
+    {
+        var client = new MappingClient([]);
+        using var bridge = new ModelChatClientBridge(client);
+        var content = new TextContent("text") { Annotations = [new AIAnnotation()] };
+        var act = async () =>
+        {
+            await foreach (var update in bridge.GetStreamingResponseAsync(
+                               [new ChatMessage(ChatRole.User, [content])],
+                               cancellationToken: TestContext.Current.CancellationToken))
+            {
+                update.Should().NotBeNull();
+            }
+        };
+
+        await act.Should().ThrowAsync<NotSupportedException>()
+            .WithMessage("The model transport supports citation annotations only.");
+        client.Request.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Streaming_finish_reason_is_null_until_the_terminal_update()
+    {
+        var handler = new ScriptedHandler((_, _, _) => Task.FromResult(TextReply("hello", ["he", "ll", "o"], true)));
+        using var client = VeniceClient(handler);
+
+        var updates = await client.StreamToEnd("hello");
+
+        updates.Should().HaveCount(3);
+        updates[0].FinishReason.Should().BeNull();
+        updates[1].FinishReason.Should().BeNull();
+        updates[^1].FinishReason.Should().Be(ChatFinishReason.Stop);
+    }
+
+    [Fact]
     public async Task Sdk_pipeline_does_not_apply_a_second_network_timeout()
     {
         var handler = new ScriptedHandler((_, _, _) => Task.FromResult(Reply(null)));
@@ -319,6 +453,43 @@ public sealed class ProviderBoundaryTests
     #endregion
 
     #region Adapter Fixtures
+
+    private sealed class MappingClient(IReadOnlyList<ModelChatUpdate> updates) : IModelChatClient
+    {
+        #region Properties
+
+        public ModelChatRequest? Request { get; private set; }
+
+        #endregion
+
+        #region Interface Implementations
+
+        public void Dispose()
+        {
+        }
+
+        public Task<ModelChatResponse> GetResponse(
+            ModelChatRequest request,
+            CancellationToken cancellation = default) =>
+            throw new NotSupportedException();
+
+        public async IAsyncEnumerable<ModelChatUpdate> GetStreamingResponse(
+            ModelChatRequest request,
+            [EnumeratorCancellation] CancellationToken cancellation = default)
+        {
+            Request = request;
+
+            foreach (var update in updates)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                yield return update;
+            }
+
+            await Task.CompletedTask;
+        }
+
+        #endregion
+    }
 
     private sealed class TimeoutCapture : PipelinePolicy
     {

@@ -71,42 +71,30 @@ public static class GovernedAgentBuilder
     /// </summary>
     private static IChatClient WithContext(IChatClient chatClient, RunContext run)
     {
-        if (AddedInstructionSources(run.Execution) is { Length: > 0 } sources)
-        {
-            chatClient = chatClient.AsBuilder().UseAIContextProviders(sources).Build();
-        }
-
-        if (run.Execution.ServiceMemory is { } serviceMemory)
-        {
-            chatClient = chatClient.AsBuilder().UseAIContextProviders(new ServiceRecall(serviceMemory)).Build();
-        }
-
-        if (run.Execution.Memory is { } memory)
-        {
-            chatClient = chatClient.AsBuilder().UseAIContextProviders(new NoteRecall(memory)).Build();
-        }
-
-        if (run.Execution.PlanningContext is { } excerpt)
-        {
-            chatClient = chatClient.AsBuilder().UseAIContextProviders(new PlanningRecall(excerpt)).Build();
-        }
-
-        if (run.Execution.Plan is { } plan)
-        {
-            chatClient = chatClient.AsBuilder().UseAIContextProviders(new PlanRecall(plan)).Build();
-        }
-
-        return chatClient;
-    }
-
-    /// <summary>
-    /// The sources added after the bot's own instructions, in the order the model reads them: the project's, then the
-    /// space's, then the person's style. The framework calls the providers of one pipeline in sequence, each appending
-    /// to what the one before it returned, so the order here is the order of the text.
-    /// </summary>
-    private static AIContextProvider[] AddedInstructionSources(RunExecution execution)
-    {
+        var execution = run.Execution;
         List<AIContextProvider> sources = [];
+
+        // Each recall provider prepends a user message. Keep the order of the former outer-to-inner
+        // decorators so the model sees service facts, notes, the planning excerpt, then the plan.
+        if (execution.Plan is { } plan)
+        {
+            sources.Add(new PlanRecall(plan));
+        }
+
+        if (execution.PlanningContext is { } excerpt)
+        {
+            sources.Add(new PlanningRecall(excerpt));
+        }
+
+        if (execution.Memory is { } memory)
+        {
+            sources.Add(new NoteRecall(memory));
+        }
+
+        if (execution.ServiceMemory is { } serviceMemory)
+        {
+            sources.Add(new ServiceRecall(serviceMemory));
+        }
 
         if (execution.Project is { Instructions.Length: > 0 } project)
         {
@@ -123,7 +111,9 @@ public static class GovernedAgentBuilder
             sources.Add(new PersonStyleSource(style));
         }
 
-        return [.. sources];
+        return sources.Count == 0
+            ? chatClient
+            : chatClient.AsBuilder().UseAIContextProviders([.. sources]).Build();
     }
 
     private static AITool ToTool(ToolDefinition definition, RunContext run)

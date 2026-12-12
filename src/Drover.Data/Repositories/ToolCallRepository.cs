@@ -42,6 +42,13 @@ public sealed class ToolCallRepository(DroverDbContext db)
             """)
             .SingleAsync(cancellationToken);
 
+    /// <summary>Restart needs completion ids only. Leave arguments and results in the database.</summary>
+    public Task<HashSet<Guid>> ListFinishedIds(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
+        db.ToolCalls
+            .Where(call => call.FinishedAt != null && ids.Contains(call.Id))
+            .Select(call => call.Id)
+            .ToHashSetAsync(cancellationToken);
+
     public async Task<IReadOnlyList<ToolCall>> ListToolCalls(
         IReadOnlyCollection<Guid> ids,
         CancellationToken cancellationToken) =>

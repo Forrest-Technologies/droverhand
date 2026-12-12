@@ -92,7 +92,7 @@ public sealed class RunContext(RunExecution execution, IRunGovernor governor, Ru
     /// <summary>Restores requested calls from this run's persisted assistant messages after a pause or restart.</summary>
     public void RestoreRequestedCalls(IEnumerable<Message> messages, IReadOnlySet<Guid> finishedToolCallIds)
     {
-        List<RequestedCall> requested = [];
+        var requested = new Dictionary<string, List<RequestedCall>>(StringComparer.Ordinal);
 
         foreach (var message in messages.Where(message => message.RunId == execution.RunId))
         {
@@ -103,31 +103,39 @@ public sealed class RunContext(RunExecution execution, IRunGovernor governor, Ru
 
                 foreach (var call in calls)
                 {
-                    var restored = new RequestedCall(call.Name, call.CallId);
-                    if (!requested.Contains(restored))
+                    if (!requested.TryGetValue(call.CallId, out var matches))
                     {
-                        requested.Add(restored);
+                        matches = [];
+                        requested.Add(call.CallId, matches);
+                    }
+
+                    var restored = new RequestedCall(call.Name, call.CallId);
+                    if (!matches.Contains(restored))
+                    {
+                        matches.Add(restored);
                     }
                 }
             }
 
             foreach (var result in message.Parts.OfType<ToolResultPart>())
             {
-                var index = requested.FindIndex(call => call.CallId == result.CallId && !HasFinished(call));
-                if (index >= 0)
+                if (requested.TryGetValue(result.CallId, out var matches))
                 {
-                    MarkFinished(requested[index]);
+                    FinishRestored(matches, fromEnd: false);
                 }
             }
         }
 
-        foreach (var toolCallId in finishedToolCallIds)
+        if (finishedToolCallIds.Count == 0)
         {
-            var index = requested.FindLastIndex(call =>
-                ToolCallIds.For(execution.RunId, call.CallId) == toolCallId && !HasFinished(call));
-            if (index >= 0)
+            return;
+        }
+
+        foreach (var (callId, matches) in requested)
+        {
+            if (finishedToolCallIds.Contains(ToolCallIds.For(execution.RunId, callId)))
             {
-                MarkFinished(requested[index]);
+                FinishRestored(matches, fromEnd: true);
             }
         }
     }
@@ -201,6 +209,18 @@ public sealed class RunContext(RunExecution execution, IRunGovernor governor, Ru
     #endregion
 
     #region Private Methods
+
+    // History answers the earliest outstanding request. A finished row settles the latest remaining match.
+    private void FinishRestored(List<RequestedCall> matches, bool fromEnd)
+    {
+        var index = fromEnd
+            ? matches.FindLastIndex(call => !HasFinished(call))
+            : matches.FindIndex(call => !HasFinished(call));
+        if (index >= 0)
+        {
+            MarkFinished(matches[index]);
+        }
+    }
 
     private TaskCompletionSource Completion(RequestedCall call) =>
         finished.GetOrAdd(call, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));

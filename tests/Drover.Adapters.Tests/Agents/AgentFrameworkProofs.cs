@@ -325,6 +325,92 @@ public sealed class AgentFrameworkProofs(PostgresFixture postgres) : IAsyncLifet
     #region Sessions
 
     [Fact]
+    public async Task Restoring_calls_matches_history_first_and_the_finished_row_last_within_this_run()
+    {
+        var run = await TeamRun(new ScriptedGovernor(new ScriptedTools()));
+        var id = ToolCallIds.For(run.Execution.RunId, "shared");
+        var arguments = JsonElement.Parse("{}");
+        var requests = new Message
+        {
+            Role = MessageRole.Assistant,
+            RunId = run.Execution.RunId,
+            Parts =
+            [
+                new ToolCallPart(id, "shared", "first", arguments),
+                new ToolCallPart(id, "shared", "middle", arguments),
+                new ToolCallPart(id, "shared", "last", arguments),
+            ],
+        };
+        var result = new Message
+        {
+            Role = MessageRole.Tool,
+            RunId = run.Execution.RunId,
+            Parts = [new ToolResultPart(id, "shared", false, arguments)],
+        };
+
+        HashSet<Guid> finished = [id];
+        run.RestoreRequestedCalls([requests, result], finished);
+
+        run.Finished("first", "shared").IsCompleted.Should().BeTrue();
+        run.Finished("middle", "shared").IsCompleted.Should().BeFalse();
+        run.Finished("last", "shared").IsCompleted.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task The_session_key_partitions_each_thread_by_agent_space_and_audience()
+    {
+        var run = await TeamRun(new ScriptedGovernor(new ScriptedTools()));
+        var key = Drover.Agents.Sessions.PostgresAgentSessionStore.KeyFor(run);
+
+        key.SessionId.Should().Be(run.Thread.Id.ToString("N"));
+        key.Partitions.Should()
+            .Contain(AgentSessionStoreKey.AgentIdPartitionName, run.Execution.Bot.BotId.ToString("N"))
+            .And.Contain("space", run.Thread.SpaceId.ToString("N"))
+            .And.Contain("audience", run.Thread.AudienceUserId.ToString("N"));
+    }
+
+    [Fact]
+    public async Task Combined_context_keeps_its_order_on_every_turn_and_stays_out_of_history()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var entry = new RecalledPlanEntry(Guid.NewGuid(), PlanList.Goals, "Plan marker", null, "chat", null, now);
+        var note = new RecalledNote(Guid.NewGuid(), "Note marker", now);
+        var run = await world.NewRun("Question", [new ToolSpec("lookup")]) with
+        {
+            Plan = new RecalledPlan([entry], 1000),
+            PlanningContext = "Excerpt marker",
+            Memory = new RecalledMemory([note], 1000),
+            ServiceMemory = new RecalledServiceMemory(["Fact marker"], null, 1000),
+            SpaceInstructions = [new InstructionBlock("Space", "House style")],
+            OutputStyle = "Use paragraphs",
+        };
+        var model = new ScriptedModel([new ToolCallOutput("c1", "lookup")], [new TextOutput("Answer")]);
+
+        await RunOnce(run, model, new ScriptedTools().Add("lookup"));
+
+        model.Requests.Should().HaveCount(2);
+        foreach (var (messages, instructions) in model.Requests.Zip(model.Instructions))
+        {
+            messages.Take(4).Select(message => message.Role).Should().Equal("user", "user", "user", "user");
+            messages[0].Summary.Should().Contain("Fact marker");
+            messages[1].Summary.Should().Contain("Note marker");
+            messages[2].Summary.Should().Contain("Excerpt marker");
+            messages[3].Summary.Should().Contain("Plan marker");
+            messages[4].Summary.Should().Be("Question");
+            messages.Count(message => message.Summary.Contains("marker", StringComparison.Ordinal)).Should().Be(4);
+            var space = SpaceInstructionSource.Label(run.SpaceInstructions);
+            var style = PersonStyleSource.Label(run.OutputStyle);
+            instructions.Should().Be($"Answer briefly.\n\n{space}\n\n{style}");
+        }
+
+        var stored = await world.Read(db => db.Messages
+            .Where(message => message.ThreadId == run.ThreadId).ToListAsync());
+        stored.Should().HaveCount(4);
+        stored.SelectMany(message => message.Parts).OfType<TextPart>()
+            .Should().NotContain(part => part.Text.Contains("marker", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_session_written_by_another_framework_version_is_discarded_and_the_run_continues_from_messages()
     {
         var run = await world.NewRun("First question", []);

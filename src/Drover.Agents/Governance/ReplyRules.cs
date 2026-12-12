@@ -52,10 +52,13 @@ public sealed class ReplyRules(IChatClient inner, IRunGovernor governor) : Deleg
         // Held back: the whole answer is collected first, so a rule sees complete text and decides before any of
         // it leaves this server.
         List<ChatResponseUpdate> held = [];
+        StringBuilder? text = null;
+        StringBuilder? reasoning = null;
 
         await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken))
         {
             await RuleOnCalls(update.Contents, cancellationToken);
+            AccumulateSaid(update.Contents, ref text, ref reasoning);
             held.Add(update);
         }
 
@@ -64,9 +67,9 @@ public sealed class ReplyRules(IChatClient inner, IRunGovernor governor) : Deleg
             yield break;
         }
 
-        // One update carries everything that is said; the others keep what is not text (tool calls, usage) and
-        // their place.
-        var said = await Rule([.. held.SelectMany(update => update.Contents).Where(IsSaid)], cancellationToken);
+        // One update carries everything that is said. The originals keep their identity and metadata, while
+        // non-text content such as tool calls and usage stays in its original order.
+        var said = await RuleSaid(text?.ToString(), reasoning?.ToString(), cancellationToken);
         var first = held[0];
         yield return new ChatResponseUpdate(first.Role, said)
         {
@@ -79,7 +82,7 @@ public sealed class ReplyRules(IChatClient inner, IRunGovernor governor) : Deleg
 
         foreach (var update in held)
         {
-            update.Contents = [.. update.Contents.Where(content => !IsSaid(content))];
+            update.Contents = WithoutSaid(update.Contents, null);
             yield return update;
         }
     }
@@ -92,8 +95,13 @@ public sealed class ReplyRules(IChatClient inner, IRunGovernor governor) : Deleg
     // never in an event, a stored message, an approval, or what the model is shown again.
     private async Task RuleOnCalls(IList<AIContent> contents, CancellationToken cancellationToken)
     {
-        foreach (var call in contents.OfType<FunctionCallContent>())
+        for (var index = 0; index < contents.Count; index++)
         {
+            if (contents[index] is not FunctionCallContent call)
+            {
+                continue;
+            }
+
             var written = MessageParts.ToJson(call.Arguments);
             var left = await governor.RuleOnCallArguments(call.CallId, call.Name, written, cancellationToken);
 
@@ -110,21 +118,92 @@ public sealed class ReplyRules(IChatClient inner, IRunGovernor governor) : Deleg
     // not said, such as a tool call, is left for the tool gate.
     private async Task<IList<AIContent>> Rule(IList<AIContent> contents, CancellationToken cancellationToken)
     {
-        var text = string.Concat(contents.OfType<TextContent>().Select(content => content.Text));
-        var reasoning = string.Concat(contents.OfType<TextReasoningContent>().Select(content => content.Text));
+        StringBuilder? text = null;
+        StringBuilder? reasoning = null;
+        AccumulateSaid(contents, ref text, ref reasoning);
+
+        return WithoutSaid(
+            contents,
+            await RuleSaid(text?.ToString(), reasoning?.ToString(), cancellationToken));
+    }
+
+    private static void AccumulateSaid(
+        IList<AIContent> contents,
+        ref StringBuilder? text,
+        ref StringBuilder? reasoning)
+    {
+        for (var index = 0; index < contents.Count; index++)
+        {
+            switch (contents[index])
+            {
+                case TextContent said:
+                    (text ??= new StringBuilder()).Append(said.Text);
+                    break;
+                case TextReasoningContent thought:
+                    (reasoning ??= new StringBuilder()).Append(thought.Text);
+                    break;
+            }
+        }
+    }
+
+    private async Task<IList<AIContent>> RuleSaid(
+        string? text,
+        string? reasoning,
+        CancellationToken cancellationToken)
+    {
         List<AIContent> ruled = [];
 
-        if (reasoning.Length > 0)
+        if (reasoning is { Length: > 0 })
         {
             ruled.Add(new TextReasoningContent(await governor.RuleOnReply(reasoning, cancellationToken)));
         }
 
-        if (text.Length > 0)
+        if (text is { Length: > 0 })
         {
             ruled.Add(new TextContent(await governor.RuleOnReply(text, cancellationToken)));
         }
 
-        return [.. ruled, .. contents.Where(content => !IsSaid(content))];
+        return ruled;
+    }
+
+    private static IList<AIContent> WithoutSaid(IList<AIContent> contents, IList<AIContent>? prefix)
+    {
+        var saidCount = 0;
+
+        for (var index = 0; index < contents.Count; index++)
+        {
+            if (IsSaid(contents[index]))
+            {
+                saidCount++;
+            }
+        }
+
+        if (saidCount == 0 && prefix is null)
+        {
+            return contents;
+        }
+
+        var prefixCount = prefix?.Count ?? 0;
+        List<AIContent> left = [];
+        left.EnsureCapacity(prefixCount + contents.Count - saidCount);
+
+        if (prefix is not null)
+        {
+            for (var index = 0; index < prefix.Count; index++)
+            {
+                left.Add(prefix[index]);
+            }
+        }
+
+        for (var index = 0; index < contents.Count; index++)
+        {
+            if (!IsSaid(contents[index]))
+            {
+                left.Add(contents[index]);
+            }
+        }
+
+        return left;
     }
 
     #endregion

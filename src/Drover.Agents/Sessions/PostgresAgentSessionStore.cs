@@ -13,6 +13,8 @@ public sealed class PostgresAgentSessionStore(RunContext run, ILogger logger) : 
 {
     #region Properties
 
+    public AgentSessionStoreKey Key { get; } = KeyFor(run);
+
     public static string FrameworkVersion { get; } =
         typeof(AIAgent).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? typeof(AIAgent).Assembly.GetName().Version?.ToString()
@@ -23,9 +25,12 @@ public sealed class PostgresAgentSessionStore(RunContext run, ILogger logger) : 
     #region Public Methods
 
     public static AgentSessionStoreKey KeyFor(RunContext run) =>
-        new AgentSessionStoreKey($"{run.Thread.Id:N}/{run.Execution.Bot.BotId:N}", null)
-            .WithPartition(SpacePartition, run.Thread.SpaceId.ToString("N"))
-            .WithPartition(AudiencePartition, run.Thread.AudienceUserId.ToString("N"));
+        new(run.Thread.Id.ToString("N"), new Dictionary<string, string>
+        {
+            [AgentSessionStoreKey.AgentIdPartitionName] = run.Execution.Bot.BotId.ToString("N"),
+            [SpacePartition] = run.Thread.SpaceId.ToString("N"),
+            [AudiencePartition] = run.Thread.AudienceUserId.ToString("N"),
+        });
 
     public override async ValueTask SaveSessionAsync(
         AIAgent agent,
@@ -134,7 +139,7 @@ public sealed class PostgresAgentSessionStore(RunContext run, ILogger logger) : 
     /// <summary>The store serves one run; a key for another thread or tenant is a bug, never a lookup.</summary>
     private void RequireThisRun(AgentSessionStoreKey key)
     {
-        if (!key.Equals(KeyFor(run)))
+        if (!key.Equals(Key))
         {
             throw new InvalidOperationException("This session store serves one run's thread and bot only.");
         }

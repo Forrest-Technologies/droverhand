@@ -2,7 +2,7 @@
 
 Owner direction, recorded 2026-11-11: use Microsoft Agent Framework as fully as possible, adopt its preview packages, and stay on its latest release. This section is the map of what DroverHand uses, how, and where DroverHand still has to add something of its own.
 
-Everything named here was verified in the framework's source at version 1.28.0 and its main branch on 2026-11-10. Status words: **stable** (released package), **experimental** (marked experimental inside a stable package), **preview**, **alpha**.
+The original adoption map used version 1.28.0 and upstream source on 2026-11-10. See [Staying current](#staying-current) for subsequent release reviews. Status words: **stable** (released package), **experimental** (marked experimental inside a stable package), **preview**, **alpha**.
 
 ## Principle
 
@@ -35,7 +35,7 @@ The engine talks to the built-in framework through `IAgentRuntime`, which also l
 | `ChatClientAgent`, `AIAgent`, streaming runs | stable | Every bot is built into an agent from its definition at run start. Streaming updates become DroverHand run events. |
 | `ChatHistoryProvider` | stable | `PostgresChatHistoryProvider` reads and writes the thread's `messages` inside a tenant scope, translating to DroverHand's part schema. No built-in PostgreSQL provider exists, so DroverHand supplies one. |
 | Per-service-call history persistence (`RequirePerServiceCallChatHistoryPersistence`) | stable | On. Each model call is saved as it completes. A tool result is saved with the model call that follows it, not when the tool returns, so the tool gate writes every result to its `tool_calls` row and `PostgresChatHistoryProvider` repairs a missing result from that row when it reads the history. Together they are the crash-recovery hook: after a restart, nothing that finished is repeated. |
-| `AgentSession`, session serialization, `AgentSessionStore` with `AgentSessionStoreKey` partitions | stable; store is experimental | `PostgresAgentSessionStore` keeps the serialized session per thread and bot in an `agent_sessions` table. Space and audience are key partitions and also row-level security columns, so the database enforces what the partition only names. The column is `json`, not `jsonb`, because the session's polymorphic JSON must keep its `"$type"` property first. |
+| `AgentSession`, session serialization, `AgentSessionStore` with `AgentSessionStoreKey` partitions | stable; store is experimental | `PostgresAgentSessionStore` keeps the serialized session per thread and bot in an `agent_sessions` table. The framework key partitions the thread by bot, space and audience. The repository selects by thread and bot. PostgreSQL row-level security enforces space and audience. The column is `json`, not `jsonb`, because the session's polymorphic JSON must keep its `"$type"` property first. |
 | Function-invocation middleware | stable | The tool gate. Every tool call passes DroverHand's grant check, redaction, and `tool_calls` bookkeeping here, including calls to tools a context provider adds. With per-service-call persistence the middleware's context carries no conversation, so the order of a response's calls comes from the history provider, which sees every response before its tools run. |
 | `ApprovalRequiredAIFunction`, `ToolApprovalRequestContent`, `ToolApprovalResponseContent` | stable in `Microsoft.Extensions.AI` 10.11 | Tools whose effective grant is `ask` are wrapped. The run ends with an approval request; the framework records the pending request in the session, and on resume binds the response to it by request id, so a response cannot approve a call that was never surfaced. A pending request left unanswered on the next run is rejected by the framework. The run resumes with the response after any number of restarts. |
 | Run and chat-client middleware | stable | Usage and cost recording, cancellation, secret redaction on the way to the provider's log. `ReplyRules`, a delegating chat client, holds each model call's answer until the bot's `before_reply` rules have seen all of it. `TransientImages`, a delegating chat client below it, shows the model a tool's picture on the next call only (below). |
@@ -156,14 +156,34 @@ Added for instructions written once for every bot ([03-run-lifecycle.md](03-run-
 
 ## Staying current
 
-| Practice | Detail |
-| --- | --- |
-| Track the latest release, including previews | Dependabot proposes framework updates weekly as one grouped pull request. |
-| The conformance suite is the gate | It runs the runtime through: plain reply, allowed tool, asked tool with restart before the answer, refused tool, parallel tools, cancel mid-stream, kill mid-step and recover, delegation, team run resumed from a checkpoint. An update merges when it is green. |
-| Canary | A weekly scheduled job builds and tests against the newest prerelease versions and opens an issue when it fails, so a break is known before the release lands. |
-| Read the release notes | Breaking changes are marked in each release. The update pull request links them. |
-| Blob versioning | Sessions and checkpoints carry the framework version. Unreadable blobs are discarded, never migrated by hand. |
-| Experimental APIs | Allowed. Each use is listed in `docs/architecture/05-dependencies.md` so an API that changes is easy to find. |
+Dependabot groups weekly updates. The read-only [release check](../../.github/workflows/ai-releases.yml) also checks `develop` against NuGet daily, including prereleases. GitHub starts the schedule once this workflow reaches the default branch, `main`. Run `python3 scripts/check-ai-releases.py --latest` locally at any time. An available update fails the check and lists the packages and upstream release links to review. The job never changes pins. The broader build canary is tracked in [#861](https://github.com/Forrest-Technologies/droverhand/issues/861).
+
+Follow the [update rules](../../AGENTS.md#microsoft-agent-framework-and-extensionsai-updates). Record each intervening release below with a linked heading using its family name and exact NuGet version. If a preview has no matching tag, link the upstream commit or package API diff. In ordinary CI, `python3 scripts/check-ai-releases.py` compares restored versions with central pins and checks for the corresponding review headings offline. Reviewers check the decisions, measurements, conformance tests, approval and checkpoint recovery, and experimental API inventory.
+
+### [Microsoft.Agents.AI 1.29.0](https://github.com/microsoft/agent-framework/releases/tag/dotnet-1.29.0)
+
+- Use the new .NET 11 assets and the framework's `AgentIdPartitionName`. The session id is the thread id. The store builds the key once per run and checks it on every operation. Database keys and row-level security are unchanged. A version mismatch discards opaque state and expires its pending approvals. Conversation rows survive.
+- The framework's [context decorator](https://github.com/microsoft/agent-framework/blob/dotnet-1.29.0/dotnet/src/Microsoft.Agents.AI/AIContextProviderDecorators/AIContextProviderChatClient.cs) collects streamed updates to notify providers. One pipeline now does that work once per call. Recall providers prepend in reverse order, so service facts, personal notes, the planning excerpt and the plan precede history. The run reuses immutable text and gives each call fresh messages. Project, space and style instructions still follow bot instructions. The pipeline stays below history persistence.
+- Run startup reads only that run's shown assistant and tool messages in the thread transaction. It fetches finished ids only when there are calls. Recovery groups by provider call id within the run and checks each group against the finished rows once. History skips the duplicate-result lookup on requests without tool results.
+- Leave partial persistence on cancellation off. The message schema has no partial marker and a cancelled reply must not become a completed answer. The continuation-history fix comes with the package, but the model boundary rejects continuation tokens. Workflow executor reset rules favor fresh executors per run. The checkpoint proof exercises recreation. Executor ids are diagnostic metadata and do not establish bot identity. Hosted agents, remote protocols and local execution packages are outside the registered runtime.
+
+### [Microsoft.Extensions.AI 10.11.1](https://github.com/dotnet/extensions/releases/tag/v10.11.1)
+
+The old framework requested 10.11.0 for the runtime and evaluation libraries. This servicing update changed target compatibility notices only. No runtime change is needed on .NET 11.
+
+### [Microsoft.Extensions.AI 11.0.0](https://github.com/dotnet/extensions/releases/tag/v11.0.0)
+
+The neutral tool rejection message is compatible with the gate. DroverHand still uses the ledger for the outcome of a previously completed call. The template and reporting changes do not run in the server.
+
+### [Microsoft.Extensions.AI 11.0.1](https://github.com/dotnet/extensions/releases/tag/v11.0.1)
+
+The OpenAI bridge already used this release and its SDK 2.15.0 dependency. Take the modality reporting fix with the runtime upgrade. Keep sensitive telemetry disabled.
+
+### [Microsoft.Extensions.AI 11.1.0](https://github.com/dotnet/extensions/releases/tag/v11.1.0)
+
+- Take the OpenAI streaming fix that preserves a missing finish reason until the terminal update. Keep the telemetry array fix and evaluation changes with the aligned runtime. The OpenAI speech adapter change has no effect on the chat bridge.
+- The new experimental Decisions client would introduce another provider path. The existing System One adapter batches bounded questions, returns probabilities and enforces the deployment deadline. Keep it until a replacement proves equivalent behavior and fewer requests or lower cost. The test project disambiguates the overlapping names explicitly.
+- Map content in one indexed pass and avoid cloning an uncited record. Collect held text and reasoning separately, still judging each as a whole before delivery. Calls keep their argument checks, and usage stays in order.
 
 ## What has to be proven first
 

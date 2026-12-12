@@ -10,6 +10,8 @@ public sealed class SpaceInstructionSource(IReadOnlyList<InstructionBlock> block
 {
     #region Private Fields
 
+    private readonly string labeled = Label(blocks);
+
     public const string Heading = "[Space instructions]";
 
     #endregion
@@ -30,10 +32,12 @@ public sealed class SpaceInstructionSource(IReadOnlyList<InstructionBlock> block
 
     #endregion
 
-    #region Protected Methods
+    #region Overrides
 
-    protected override ValueTask<AIContext> InvokingCoreAsync(InvokingContext context, CancellationToken cancellationToken = default) =>
-        ValueTask.FromResult(AddedInstructions.Append(context.AIContext, Label(blocks)));
+    protected override ValueTask<AIContext> InvokingCoreAsync(
+        InvokingContext context,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(AddedInstructions.Append(context.AIContext, labeled));
 
     #endregion
 
