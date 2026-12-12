@@ -5535,7 +5535,7 @@ async function checkAppearance(page, width, theme) {
 
 async function checkChatPreferences(page, width, theme) {
     const field = page.getByRole('textbox', { name: 'Message to Sample bot', exact: true });
-    await field.waitFor({ state: 'attached' });
+    await field.waitFor({ state: 'visible' });
     const before = await field.boundingBox();
     if (width === 360) {
         await page.getByRole('link', { name: 'Back to conversations', exact: true }).dispatchEvent('click');
@@ -5576,10 +5576,11 @@ async function checkChatPreferences(page, width, theme) {
     await heading.waitFor({ state: 'detached', timeout: 5000 });
     if (width === 360) {
         await page.goto(`${origin}/talk/${botId}`);
-        await field.waitFor({ state: 'attached' });
+        await field.waitFor({ state: 'visible' });
         await fillInto(page, field, 'Sample draft');
     } else {
         assert.equal(await field.inputValue(), 'Sample draft');
+        await field.waitFor({ state: 'visible' });
         assert((await field.boundingBox()).width > before.width, 'Full width expands the open composer.');
     }
     await focusWhenSettled(page, field, 'Message');

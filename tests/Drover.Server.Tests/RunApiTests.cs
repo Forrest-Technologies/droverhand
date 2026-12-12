@@ -137,6 +137,7 @@ public sealed class RunApiTests(PostgresServer postgres) : ServerTestBase(postgr
             $"{Space(alice.SpaceId)}/bots/{bot.Id}/threads",
             new CreateThreadRequest("Plans"),
             HttpStatusCode.Created);
+        await ShareThread(alice.SpaceId, alice.UserId, thread.Id);
         var first = await PostFor<SendMessageResponse>(
             client,
             $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages",
@@ -148,7 +149,6 @@ public sealed class RunApiTests(PostgresServer postgres) : ServerTestBase(postgr
             $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages",
             new SendMessageRequest("Second", BusyModes.Queue),
             HttpStatusCode.Accepted);
-        await ShareThread(alice.SpaceId, alice.UserId, thread.Id);
 
         var steerPath = $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages/{second.Message.Id}/steer";
         second.Message.SteerableRunId.Should().Be(first.Run.Id);
