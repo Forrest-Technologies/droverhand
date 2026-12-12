@@ -57,13 +57,17 @@ public sealed class InitiativeRepository(DroverDbContext db)
                 (message, _) => (DateTimeOffset?)message.CreatedAt)
             .MaxAsync(cancellationToken);
 
-    /// <summary>Whether a planning pass for the person with the bot is queued or running, so a second does not pile onto it.</summary>
+    /// <summary>
+    /// Whether a planning pass for the person with the bot is queued, running or waiting, so a second does not pile on.
+    /// </summary>
     public Task<bool> HasPassUnderway(Guid botId, Guid audienceUserId, CancellationToken cancellationToken) =>
         db.Runs.AsNoTracking().AnyAsync(
             run => run.BotId == botId
                 && run.PrincipalUserId == audienceUserId
                 && run.Trigger == RunTrigger.Initiative
-                && (run.Status == RunStatus.Queued || run.Status == RunStatus.Running),
+                && (run.Status == RunStatus.Queued
+                    || run.Status == RunStatus.Running
+                    || run.Status == RunStatus.Waiting),
             cancellationToken);
 
     /// <summary>

@@ -94,7 +94,9 @@ public sealed class FileRepository(DroverDbContext db)
             .AsNoTracking()
             .Where(file => file.MessageId != null && (file.CreatedByBotId == botId || file.CreatedByUserId == userId))
             .Join(
-                db.Threads.Where(thread => thread.BotId == botId && thread.OwnerUserId == userId),
+                db.Threads.Where(thread => thread.BotId == botId
+                    && thread.OwnerUserId == userId
+                    && thread.Origin != ThreadOrigin.Initiative),
                 file => file.ThreadId,
                 thread => (Guid?)thread.Id,
                 (file, thread) => new { File = file, thread.IsMain })

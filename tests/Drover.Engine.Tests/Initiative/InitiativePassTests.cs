@@ -117,41 +117,37 @@ public sealed class InitiativePassTests(PostgresServer postgres)
         (await Passes(world)).Should().HaveCount(2);
     }
 
+    [Theory]
+    [InlineData(RunStatus.Queued)]
+    [InlineData(RunStatus.Running)]
+    public Task A_pass_under_way_is_never_joined_by_another(RunStatus status) => CheckPassUnderway(status);
+
     [Fact]
-    public async Task A_pass_under_way_is_never_joined_by_another()
-    {
-        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
-        var thread = await world.NewThread();
-        await Seed(world);
-        var host = world.IdleHost();
-        await Check(world, host);
-        await world.SeedConversation(thread, (MessageRole.User, "Look at the budget."));
-        await Check(world, host);
-        await Edit(world, settings => settings.LastPassAt = DateTimeOffset.UtcNow - TimeSpan.FromHours(2));
-
-        await world.SeedConversation(thread, (MessageRole.User, "And the plan."));
-        var joined = await Check(world, host);
-
-        joined.Should().Be(0, "the first pass has not finished");
-        (await Passes(world)).Should().ContainSingle();
-    }
+    public Task A_waiting_pass_holds_back_a_new_pass() => CheckPassUnderway(RunStatus.Waiting);
 
     [Fact]
     public async Task The_brief_time_starts_a_pass_with_no_change_and_plans_the_next_brief()
     {
-        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
-        await Seed(world);
-        var host = world.IdleHost();
-        await Check(world, host);
-        await Edit(world, settings => settings.NextBriefAt = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(1));
+        var mondayAfterBrief = new DateTimeOffset(2026, 12, 7, 8, 1, 0, TimeSpan.Zero);
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(mondayAfterBrief);
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel(),
+            everyHost: services => services.AddSingleton<TimeProvider>(clock));
+        await Seed(world, settings =>
+        {
+            settings.BriefTime = new(8, 0);
+            settings.UpdatedAt = mondayAfterBrief - TimeSpan.FromHours(2);
+            settings.NextBriefAt = mondayAfterBrief - TimeSpan.FromMinutes(1);
+        });
 
-        var started = await Check(world, host);
+        var started = await CheckClaimedBrief(world, mondayAfterBrief);
 
-        started.Should().Be(1);
+        started.Should().NotBeNull();
         var settings = await ReadSettings(world);
-        settings.NextBriefAt.Should().BeAfter(DateTimeOffset.UtcNow, "the next brief is on the next weekday");
+        settings.NextBriefAt.Should().BeAfter(mondayAfterBrief, "the next brief is on the next weekday");
         settings.NextBriefAt!.Value.DayOfWeek.Should().NotBe(DayOfWeek.Saturday).And.NotBe(DayOfWeek.Sunday);
-        var message = (await world.ReadMessages((await Passes(world)).Single().ThreadId)).Single();
+        var message = (await world.ReadMessages(started!.Run.ThreadId)).Single();
         message.Parts.OfType<TextPart>().Single().Text.Should().Contain("brief");
     }
 
@@ -208,6 +204,48 @@ public sealed class InitiativePassTests(PostgresServer postgres)
         world.Model.ToolsOffered[0].Should().Contain("test_read")
             .And.NotContain(name => name.Contains("delete_everything"), "a listed tool nobody granted is not offered")
             .And.NotContain("test_write", "a denied tool is not offered");
+    }
+
+    [Fact]
+    public async Task A_pass_fingerprints_only_its_persons_conversation_and_plan()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        world.Server.Offer("list_events", "Lists events.", readOnly: true, "[]");
+        world.Server.Tools[0] = world.Server.Tools[0] with
+        {
+            Annotations = JsonElement.Parse("""{"readOnlyHint":true}"""),
+        };
+        var ownerSecret = RunWorld.NewModelKey();
+        var connection = await world.Connect(
+            "Personal calendar",
+            TrustLevel.Trusted,
+            "Authorization",
+            ownerSecret);
+        await world.Grant("list_events", GrantEffect.Allow);
+        var other = await world.AddMember(MembershipRole.Member);
+        var feed = await MakeConnectionPersonal(world, connection, ownerSecret);
+        var ownThread = await world.NewThread();
+        var otherThread = await NewThread(world, other);
+        await Seed(world, settings => settings.ChangeFeeds = [feed]);
+        await Seed(world, other);
+        var host = world.IdleHost();
+        await Check(world, host);
+
+        await SeedConversation(world, otherThread, other, "Only the other person said this.");
+        await ChangePlan(world, other, "Only the other person's plan changed.");
+        var afterOtherPersonChanged = await Check(world, host);
+        await world.SeedConversation(ownThread, (MessageRole.User, "This person changed their conversation."));
+        var afterOwnChange = await Check(world, host);
+
+        world.Server.Count("list_events").Should().Be(3, "each of this person's checks reads their signed-in feed");
+        var otherCredentials = await world.TransactAs(
+            world.SpaceId,
+            other,
+            services => services.GetRequiredService<DroverDbContext>()
+                .ToolConnectionCredentials.CountAsync(RunWorld.Token));
+        otherCredentials.Should().Be(0, "the other person cannot see this sign-in");
+        afterOtherPersonChanged.Should().Be(0, "another person's conversation and plan are outside this person's pass");
+        afterOwnChange.Should().Be(1, "this person's own conversation is part of the fingerprint");
     }
 
     [Fact]
@@ -430,6 +468,39 @@ public sealed class InitiativePassTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task Files_a_pass_makes_are_not_listed_as_exchanged()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        await Seed(world);
+        var pass = await QueueOnePass(world);
+        var message = (await world.ReadMessages(pass.ThreadId)).Single();
+        var fileId = Guid.CreateVersion7();
+        await world.Read(db =>
+        {
+            db.Files.Add(new StoredFile
+            {
+                Id = fileId,
+                AudienceUserId = world.UserId,
+                StorageKey = FileStorageKeys.For(world.SpaceId, fileId),
+                ThreadId = pass.ThreadId,
+                MessageId = message.Id,
+                Name = "planning-draft.txt",
+                ContentType = "text/plain",
+                Size = 14,
+                Sha256 = new string('a', 64),
+                CreatedByBotId = world.BotId,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            return Task.FromResult(true);
+        });
+
+        var exchanged = await world.Transact(services => services.GetRequiredService<FileRepository>()
+            .ListExchangedFiles(world.BotId, world.UserId, 20, RunWorld.Token));
+
+        exchanged.Should().BeEmpty("a planning pass is hidden working state, including files it drafts");
+    }
+
+    [Fact]
     public async Task Pause_for_today_stops_passes_until_midnight_in_the_persons_time_zone()
     {
         const string ZoneName = "Pacific/Auckland";
@@ -464,6 +535,115 @@ public sealed class InitiativePassTests(PostgresServer postgres)
         var resumed = await world.Transact(services => services.GetRequiredService<InitiativeService>()
             .Pause(world.BotId, world.UserId, false, "UTC", RunWorld.Token));
         resumed!.Settings.PausedUntil.Should().BeNull("the person can go on again whenever they like");
+    }
+
+    [Fact]
+    public async Task A_brief_missed_during_a_pause_does_not_fire_on_unpause()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        await Seed(world);
+        var host = world.IdleHost();
+        await Check(world, host);
+        await world.Transact(services => services.GetRequiredService<InitiativeService>()
+            .Pause(world.BotId, world.UserId, true, "UTC", RunWorld.Token));
+        await Edit(world, settings => settings.NextBriefAt = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(1));
+
+        (await Check(world, host)).Should().Be(0, "a paused person starts no brief");
+        await world.Transact(services => services.GetRequiredService<InitiativeService>()
+            .Pause(world.BotId, world.UserId, false, "UTC", RunWorld.Token));
+        var afterUnpause = await Check(world, host);
+        var settings = await ReadSettings(world);
+
+        afterUnpause.Should().Be(0, "a brief missed while paused is stale");
+        settings.NextBriefAt.Should().BeAfter(
+            DateTimeOffset.UtcNow,
+            "the next brief is planned at its next weekday time");
+        (await Passes(world)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_early_unpause_keeps_todays_upcoming_brief()
+    {
+        var monday = new DateTimeOffset(2026, 12, 7, 7, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(monday);
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel(),
+            everyHost: services => services.AddSingleton<TimeProvider>(clock));
+        var upcoming = monday.AddHours(1);
+        await Seed(world, settings =>
+        {
+            settings.UpdatedAt = monday;
+            settings.BriefTime = new(8, 0);
+            settings.NextBriefAt = upcoming;
+        });
+        await world.Transact(services => services.GetRequiredService<InitiativeService>()
+            .Pause(world.BotId, world.UserId, true, "UTC", RunWorld.Token));
+
+        var resumed = await world.Transact(services => services.GetRequiredService<InitiativeService>()
+            .Pause(world.BotId, world.UserId, false, "UTC", RunWorld.Token));
+
+        resumed!.Settings.NextBriefAt.Should().Be(
+            upcoming,
+            "resuming before the brief keeps the brief that is still ahead");
+    }
+
+    [Fact]
+    public async Task Pausing_after_an_overdue_brief_never_runs_tomorrows_brief_at_midnight()
+    {
+        var monday = new DateTimeOffset(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(monday);
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel(),
+            everyHost: services => services.AddSingleton<TimeProvider>(clock));
+        await Seed(world, settings =>
+        {
+            settings.BriefTime = new(8, 0);
+            settings.UpdatedAt = monday - TimeSpan.FromHours(2);
+            settings.NextBriefAt = monday - TimeSpan.FromHours(1);
+        });
+        await world.Transact(services => services.GetRequiredService<InitiativeService>()
+            .Pause(world.BotId, world.UserId, true, "UTC", RunWorld.Token));
+        clock.Advance(TimeSpan.FromHours(15));
+
+        var midnight = await CheckClaimedBrief(world, clock.GetUtcNow());
+
+        midnight.Should().BeNull();
+        (await ReadSettings(world)).NextBriefAt.Should().Be(clock.GetUtcNow() + TimeSpan.FromHours(8));
+    }
+
+    [Fact]
+    public async Task A_brief_missed_during_a_pause_and_outage_is_skipped_and_the_following_brief_runs()
+    {
+        var mondayBeforeBrief = new DateTimeOffset(2026, 12, 7, 7, 0, 0, TimeSpan.Zero);
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(mondayBeforeBrief);
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel(),
+            everyHost: services => services.AddSingleton<TimeProvider>(clock));
+        await Seed(world, settings =>
+        {
+            settings.BriefTime = new(8, 0);
+            settings.UpdatedAt = mondayBeforeBrief;
+            settings.NextBriefAt = mondayBeforeBrief + TimeSpan.FromHours(1);
+        });
+        await world.Transact(services => services.GetRequiredService<InitiativeService>()
+            .Pause(world.BotId, world.UserId, true, "UTC", RunWorld.Token));
+        clock.Advance(TimeSpan.FromDays(8) + TimeSpan.FromHours(17) + TimeSpan.FromMinutes(1));
+
+        var afterRestart = await CheckClaimedBrief(world, clock.GetUtcNow());
+        var rescheduled = await ReadSettings(world);
+        clock.Advance(rescheduled.NextBriefAt!.Value - clock.GetUtcNow() + TimeSpan.FromMinutes(1));
+        var followingBrief = await CheckClaimedBrief(world, clock.GetUtcNow());
+
+        afterRestart.Should().BeNull("the pause and outage made the old brief stale");
+        rescheduled.NextBriefAt.Should().BeAfter(
+            clock.GetUtcNow() - TimeSpan.FromDays(1),
+            "the next weekday brief was planned");
+        followingBrief.Should().NotBeNull("the planned brief on the following weekday still runs");
+        var message = (await world.ReadMessages(followingBrief!.Run.ThreadId)).Single();
+        message.Parts.OfType<TextPart>().Single().Text.Should().Contain("brief");
     }
 
     [Fact]
@@ -515,23 +695,97 @@ public sealed class InitiativePassTests(PostgresServer postgres)
         """{"operation":"add","routine":{"cron":"0 6 * * *","time_zone":"UTC","prompt":"Do it.","thread_mode":"same_thread","enabled":true}}""";
 
     /// <summary>One person's settings for the world's bot, as a person has them once the bot has met them.</summary>
-    private static async Task Seed(RunWorld world, Action<BotInitiative>? edit = null)
+    private static Task Seed(RunWorld world, Action<BotInitiative>? edit = null) => Seed(world, world.UserId, edit);
+
+    private static async Task Seed(RunWorld world, Guid userId, Action<BotInitiative>? edit = null)
     {
         var settings = new BotInitiative
         {
             BotId = world.BotId,
-            AudienceUserId = world.UserId,
+            AudienceUserId = userId,
             Level = InitiativeLevel.Draft,
             NextCheckAt = DateTimeOffset.UtcNow + TimeSpan.FromHours(1),
             UpdatedAt = DateTimeOffset.UtcNow,
         };
         edit?.Invoke(settings);
-        await world.Read(db =>
+        await world.TransactAs(world.SpaceId, userId, services =>
         {
+            var db = services.GetRequiredService<DroverDbContext>();
             db.BotInitiative.Add(settings);
             return Task.FromResult(true);
         });
     }
+
+    private static async Task<Guid> NewThread(RunWorld world, Guid userId) =>
+        (await world.TransactAs(world.SpaceId, userId, services => services.GetRequiredService<ThreadService>()
+            .Create(world.BotId, null, userId, RunWorld.Token)))!.Id;
+
+    private static Task<IReadOnlyList<Guid>> SeedConversation(
+        RunWorld world,
+        Guid threadId,
+        Guid userId,
+        string text) =>
+        world.TransactAs(world.SpaceId, userId, async services =>
+        {
+            var repository = services.GetRequiredService<ThreadRepository>();
+            var thread = await repository.GetThreadForUpdate(threadId, RunWorld.Token)
+                ?? throw new InvalidOperationException($"Thread {threadId} was not found.");
+            var message = new Message
+            {
+                Role = MessageRole.User,
+                Parts = [new TextPart(text)],
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            await services.GetRequiredService<MessageRepository>().AppendMessages(thread, [message], RunWorld.Token);
+            return (IReadOnlyList<Guid>)[message.Id];
+        });
+
+    private static Task<bool> ChangePlan(RunWorld world, Guid userId, string text) =>
+        world.TransactAs(world.SpaceId, userId, services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            db.BotPlans.Add(new BotPlan
+            {
+                BotId = world.BotId,
+                AudienceUserId = userId,
+                Content = new(
+                    [new(Guid.CreateVersion7(), text, null, "person", null, false, DateTimeOffset.UtcNow)],
+                    [],
+                    [],
+                    []),
+                UpdatedAt = DateTimeOffset.UtcNow,
+            });
+            return Task.FromResult(true);
+        });
+
+    private static Task<Guid> MakeConnectionPersonal(
+        RunWorld world,
+        ToolConnection connection,
+        string ownerSecret) =>
+        world.Transact(async services =>
+        {
+            var db = services.GetRequiredService<DroverDbContext>();
+            var credential = await db.ToolConnectionCredentials
+                .SingleAsync(found => found.ToolConnectionId == connection.Id, RunWorld.Token);
+            var secretId = await services.GetRequiredService<ISecretVault>().Store(
+                SecretKind.ToolHeader,
+                HeaderSecret.Write("Authorization", ownerSecret),
+                world.UserId,
+                RunWorld.Token);
+            db.ToolConnectionCredentials.Remove(credential);
+            db.ToolConnectionCredentials.Add(new ToolConnectionCredential
+            {
+                ToolConnectionId = connection.Id,
+                SecretId = secretId,
+                AudienceUserId = world.UserId,
+            });
+            var storedConnection = await db.ToolConnections
+                .SingleAsync(found => found.Id == connection.Id, RunWorld.Token);
+            storedConnection.CredentialScope = CredentialScope.PerUser;
+            return await db.Tools.Where(tool => tool.Name == "list_events")
+                .Select(tool => tool.Id)
+                .SingleAsync(RunWorld.Token);
+        });
 
     private static Task<bool> Edit(RunWorld world, Action<BotInitiative> edit) =>
         world.Read(async db =>
@@ -542,6 +796,22 @@ public sealed class InitiativePassTests(PostgresServer postgres)
 
     private static Task<BotInitiative> ReadSettings(RunWorld world) =>
         world.Read(db => db.BotInitiative.AsNoTracking().SingleAsync(RunWorld.Token));
+
+    private static async Task<QueuedRun?> CheckClaimedBrief(RunWorld world, DateTimeOffset now)
+    {
+        var claimUntil = now + InitiativeRunner.ClaimFor;
+        await Edit(world, settings =>
+        {
+            settings.NextBriefAt = claimUntil;
+            settings.NextCheckAt = now + TimeSpan.FromHours(1);
+        });
+        var due = new DueInitiative(world.SpaceId, world.BotId, world.UserId, true);
+        var pending = await world.Transact(services => services.GetRequiredService<InitiativeChecks>()
+            .Begin(due, claimUntil, RunWorld.Token));
+        pending.Should().NotBeNull();
+        return await world.Transact(services => services.GetRequiredService<InitiativeChecks>()
+            .Finish(pending!, new Dictionary<Guid, string>(), RunWorld.Token));
+    }
 
     private static Task<bool> SetBotAllowed(RunWorld world, bool allowed) =>
         world.Read(async db =>
@@ -562,6 +832,47 @@ public sealed class InitiativePassTests(PostgresServer postgres)
             .Where(run => run.Trigger == RunTrigger.Initiative)
             .OrderBy(run => run.Id)
             .ToListAsync(RunWorld.Token));
+
+    private async Task CheckPassUnderway(RunStatus status)
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var thread = await world.NewThread();
+        await Seed(world);
+        var host = world.IdleHost();
+        await Check(world, host);
+        await world.SeedConversation(thread, (MessageRole.User, "Look at the budget."));
+        await Check(world, host);
+
+        if (status != RunStatus.Queued)
+        {
+            await SetPassStatus(world, status);
+        }
+
+        await Edit(world, settings => settings.LastPassAt = DateTimeOffset.UtcNow - TimeSpan.FromHours(2));
+
+        await world.SeedConversation(thread, (MessageRole.User, "And the plan."));
+        var joined = await Check(world, host);
+
+        joined.Should().Be(0, "the first pass has not finished");
+        (await Passes(world)).Should().ContainSingle();
+    }
+
+    private static Task<bool> SetPassStatus(RunWorld world, RunStatus status) =>
+        world.Read(async db =>
+        {
+            (await db.Runs.SingleAsync(run => run.Trigger == RunTrigger.Initiative, RunWorld.Token)).Status = status;
+            return true;
+        });
+
+    private static async Task<Run> QueueOnePass(RunWorld world)
+    {
+        var thread = await world.NewThread();
+        var host = world.IdleHost();
+        await Check(world, host);
+        await world.SeedConversation(thread, (MessageRole.User, "Look at the plan."));
+        (await Check(world, host)).Should().Be(1);
+        return (await Passes(world)).Should().ContainSingle().Which;
+    }
 
     /// <summary>Lets every pass that is queued count as finished, so a later change can start another.</summary>
     private static Task<bool> FinishPasses(RunWorld world) =>
