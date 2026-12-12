@@ -2220,7 +2220,7 @@ try {
                     || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
                     || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
                     || name.startsWith('model-sign-in-') || name === 'bot-editor-model-picker'
-                    || name === 'conversation-load-failed' || name === 'conversation-jump' || name === 'conversation-preferences'
+                    || (onlyScenes && name === 'conversation') || name === 'conversation-load-failed' || name === 'conversation-jump' || name === 'conversation-preferences'
                     || Object.hasOwn(headerNames, name)
                     || name === 'conversation-picker' || name === 'conversation-quick-replies'
                     || name === 'conversation-reactions' || name === 'conversation-outreach' || name === 'conversation-card-answer-quote' || name === 'conversation-reply'
