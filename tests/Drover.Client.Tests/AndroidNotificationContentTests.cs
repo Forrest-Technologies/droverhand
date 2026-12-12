@@ -37,5 +37,33 @@ public sealed class AndroidNotificationContentTests
         updated.Messages[1].FromOwner.Should().BeTrue();
     }
 
+    [Fact]
+    public void Only_the_latest_incoming_reply_can_take_a_reaction()
+    {
+        var id = Guid.NewGuid();
+        var content = new AndroidNotificationContent("Bot", "Conversation",
+            [new("Answer", 1, false, id)], CanReply: true);
+
+        content.ReactionTarget.Should().Be(id);
+        content.Add(new("Thanks", 2, true)).ReactionTarget.Should().BeNull();
+        (content with { Draft = "Unsent" }).ReactionTarget.Should().BeNull();
+        (content with { Status = "Waiting" }).ReactionTarget.Should().BeNull();
+        (content with { CanReply = false }).ReactionTarget.Should().BeNull();
+        (content with { Review = true, CanReply = false }).PublicVersion(false)!.Body.Should().Be("Approval requested");
+    }
+
+    [Fact]
+    public void Denial_requires_the_exact_pending_call_and_never_accepts_a_reply_action()
+    {
+        var id = Guid.NewGuid();
+        var request = new AndroidNotificationContent("Bot", "Conversation", [], Review: true, ApprovalId: id);
+
+        request.Accepts(id, "deny").Should().BeTrue();
+        request.Accepts(Guid.NewGuid(), "deny").Should().BeFalse();
+        request.Accepts(id, "good").Should().BeFalse();
+        request.Accepts(id, "approve").Should().BeFalse();
+        (request with { Review = false }).Accepts(id, "deny").Should().BeFalse();
+    }
+
     #endregion
 }

@@ -3,7 +3,7 @@ namespace Drover.Connector;
 /// <summary>
 /// The ACP client of the connector: starts the agent programs the person named on this computer and hands them a
 /// job's prompt. It keeps one agent process and session per agent, conversation and folder while it runs, at most
-/// <see cref="MaxProcesses"/> at once, one prompt at a time in each. It advertises no file system or terminal and
+/// <paramref name="maxProcesses"/> at once, one prompt at a time in each. It advertises no file system or terminal and
 /// gives no MCP servers, so the agent works with its own tools. A permission request is answered with the
 /// <c>allow_once</c> option, never <c>allow_always</c>. Thoughts never leave the computer. It remembers each
 /// session's id, and after a restart or an idle close asks an agent that advertises <c>loadSession</c> to load it.
@@ -13,7 +13,8 @@ public sealed class AcpAgents(
     Func<AgentCommand, string, AgentChannel> start,
     ILogger logger,
     TimeProvider? clock = null,
-    string? sessionsFile = null) : IAsyncDisposable
+    string? sessionsFile = null,
+    int maxProcesses = AcpAgents.MaxProcesses) : IAsyncDisposable
 {
     #region Private Fields
 
@@ -24,6 +25,10 @@ public sealed class AcpAgents(
     private readonly TimeProvider time = clock ?? TimeProvider.System;
 
     private readonly AgentSessionBook remembered = new(sessionsFile, logger);
+
+    private readonly int capacity = maxProcesses > 0
+        ? maxProcesses
+        : throw new ArgumentOutOfRangeException(nameof(maxProcesses));
 
     private bool stopped;
 
@@ -131,9 +136,11 @@ public sealed class AcpAgents(
             }
             else
             {
-                if (sessions.Count >= MaxProcesses)
+                if (sessions.Count >= capacity)
                 {
-                    return Error(TooManySentence);
+                    return Error(capacity == MaxProcesses
+                        ? TooManySentence
+                        : $"This computer has reached its agent limit of {capacity} for this start. Try again later.");
                 }
 
                 session = new AgentSession();

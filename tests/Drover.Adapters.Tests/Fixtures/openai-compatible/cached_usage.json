@@ -1,0 +1,35 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: shaped from the OpenAI chat completions response and prompt caching references (https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create and https://developers.openai.com/api/docs/guides/prompt-caching, read 2026-12-11). The host, model id and every value are made up. No real server produced this.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/chat/completions",
+      "status": 200,
+      "body": {
+        "id": "chatcmpl-cache-fixture-1",
+        "object": "chat.completion",
+        "created": 1794400000,
+        "model": "local-model",
+        "choices": [
+          {
+            "index": 0,
+            "finish_reason": "stop",
+            "message": {
+              "role": "assistant",
+              "content": "Hello again!"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 2048,
+          "completion_tokens": 4,
+          "total_tokens": 2052,
+          "prompt_tokens_details": {
+            "cached_tokens": 1920
+          }
+        }
+      }
+    }
+  ]
+}

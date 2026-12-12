@@ -8,7 +8,8 @@ public sealed record CliArguments(
     IReadOnlyList<string> Folders,
     bool AllowRoutines,
     bool AllowShared,
-    IReadOnlyList<string> Agents)
+    IReadOnlyList<string> Agents,
+    int MaxAgents = AcpAgents.MaxProcesses)
 {
     #region Public Methods
 
@@ -20,6 +21,7 @@ public sealed record CliArguments(
         string? name = null;
         var allowRoutines = false;
         var allowShared = false;
+        var maxAgents = AcpAgents.MaxProcesses;
 
         for (var index = 0; index < args.Count; index++)
         {
@@ -30,6 +32,16 @@ public sealed record CliArguments(
                     break;
                 case "--agent":
                     agents.Add(ValueAfter(args, ref index));
+                    break;
+                case "--max-agents":
+                    var value = ValueAfter(args, ref index);
+
+                    if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out maxAgents)
+                        || maxAgents < 1)
+                    {
+                        throw new CliUsageException("--max-agents needs a positive whole number.");
+                    }
+
                     break;
                 case "--name":
                     name = ValueAfter(args, ref index);
@@ -50,8 +62,8 @@ public sealed record CliArguments(
 
         return positional switch
         {
-            [] => new(null, null, name, folders, allowRoutines, allowShared, agents),
-            [var origin, var code] => new(origin, code, name, folders, allowRoutines, allowShared, agents),
+            [] => new(null, null, name, folders, allowRoutines, allowShared, agents, maxAgents),
+            [var origin, var code] => new(origin, code, name, folders, allowRoutines, allowShared, agents, maxAgents),
             _ => throw new CliUsageException("Give the server address and the code together, or neither."),
         };
     }

@@ -149,7 +149,10 @@ public sealed class RunGovernor(
     }
 
     public Task RecordUsage(ModelUsage usage, CancellationToken cancellationToken) =>
-        Record(new ToolModelUsage(bot.ModelConnectionId, bot.Model, pricing, usage.InputTokens, usage.OutputTokens));
+        Record(new ToolModelUsage(bot.ModelConnectionId, bot.Model, pricing, usage.InputTokens, usage.OutputTokens)
+        {
+            CachedInputTokens = usage.CachedInputTokens,
+        });
 
     public Task Taint() => session.Taint();
 
@@ -830,6 +833,7 @@ public sealed class RunGovernor(
     {
         InputTokens = Math.Max(0, usage.InputTokens),
         OutputTokens = Math.Max(0, usage.OutputTokens),
+        CachedInputTokens = Math.Clamp(usage.CachedInputTokens, 0, Math.Max(0, usage.InputTokens)),
         DirectCost = usage.DirectCost is { } direct ? Math.Max(0, direct) : null,
     };
 
@@ -845,8 +849,18 @@ public sealed class RunGovernor(
         { DirectCost: { } direct } => direct,
         { HasTokenUsage: false } => null,
         { InputTokens: > 0, Pricing.InputPerMillion: null } or { OutputTokens: > 0, Pricing.OutputPerMillion: null } => null,
-        _ => ((usage.InputTokens * (usage.Pricing.InputPerMillion ?? 0)) + (usage.OutputTokens * (usage.Pricing.OutputPerMillion ?? 0))) / 1_000_000m,
+        _ => TokenCost(usage),
     };
+
+    private static decimal TokenCost(ToolModelUsage usage)
+    {
+        var input = usage.Pricing.InputPerMillion ?? 0;
+        var cached = usage.Pricing.CachedInputPerMillion ?? input;
+        var output = usage.Pricing.OutputPerMillion ?? 0;
+        var reads = Math.Clamp(usage.CachedInputTokens, 0, Math.Max(0, usage.InputTokens));
+        var ordinary = usage.InputTokens - reads;
+        return ((ordinary * input) + (reads * cached) + (usage.OutputTokens * output)) / 1_000_000m;
+    }
 
     /// <summary>The tool's own name, as a plan entry records the origin of what a run read.</summary>
     private string SourceName(ToolCallRequest toolCall) =>

@@ -26,7 +26,9 @@ public sealed class ConnectorLoop(
 
     private readonly TimeProvider time = clock ?? TimeProvider.System;
 
-    private readonly AcpAgents agents = new(settings.Agents, startAgent ?? LocalProcess.StartAgent, logger, clock, settings.AgentSessionsFile);
+    private readonly AcpAgents agents = new(
+        settings.Agents, startAgent ?? LocalProcess.StartAgent, logger, clock,
+        settings.AgentSessionsFile, settings.MaxAgents);
 
     /// <summary>Whose screen jobs these are, by the names the server gave at pairing. Read once, when the loop starts.</summary>
     private ScreenCaller? caller;

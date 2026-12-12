@@ -17,6 +17,10 @@ public sealed record ModelData(ReadOnlyMemory<byte> Data, string MediaType) : Mo
 
 public sealed record ModelUri(Uri Uri, string MediaType) : ModelContent;
 
+/// <summary>
+/// Input includes every token read, including cache reads and writes. Cached input is the subset read from
+/// the provider's cache. Writes are priced as ordinary input.
+/// </summary>
 public sealed record ModelTokenUsage(long? InputTokens, long? OutputTokens, long? TotalTokens) : ModelContent
 {
     #region Properties

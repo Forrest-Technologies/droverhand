@@ -214,6 +214,27 @@ without a recipient is bound to that local account. A network failure or timeout
 still shows "Something changed. Open DroverHand to see it." while the registration is current. A refused session,
 subscription, or recipient shows nothing. The log names only the exception type (`PushWakeFlow`).
 
+### Notification actions and live status
+
+The wake response includes the bot's current notification setting. Desktop uses this to avoid a second request
+and falls back to reading the setting separately with an older server. Headerless desktop reads skip the reply
+query. Android and the browser suppress an already queued wake when the bot has since been muted. The browser
+offers open or review and dismiss where notification buttons are available.
+
+On macOS a finished run can take a reply through the system notification. The app checks the session generation
+and signed-in account before queuing it. Linux can quiet a conversation's completions for one hour in this
+desktop session. Approval requests still appear. Windows identifies the type of update in the tray title.
+Review always opens the conversation. The wake identifies a thread and cannot authorize a specific tool call.
+
+A mounted conversation reports its live phase without sending message content to the status bar.
+Android 16 and later request promotion of an ongoing notification. The system decides whether to promote it.
+The notice expires after two minutes without a phase change, or ends when the conversation closes, work stops
+or the thread receives a push. The iOS 16.2+ widget displays a local Live Activity on the Lock Screen and
+Dynamic Island where available. It marks the state stale after two minutes without updates. A suspended
+client has no remote ActivityKit update channel. Simulator builds include the widget. Signed device builds
+require a separate profile for the app identifier with the suffix `.RunWidget`. Pass its absolute path in
+the MSBuild property `DroverWidgetProfile`. Without it, device builds omit the extension.
+
 ### Android client
 
 The Android client receives encrypted wake-ups through a UnifiedPush distributor: one the person installed, or the one embedded in the app over the phone's platform push service (path 2 below). It never relies on a connection of its own surviving in the background: the live streams close when the app leaves the screen (`StreamPresence` in `Drover.Client`), because the server sends no push while the person has a live stream open (`PushNotifier`), and open again, from where they were, when it comes back. Every wake-up is sent with high urgency, because a phone in deep idle holds a normal one until its next maintenance window. It uses the signed-in account for wake text and inline replies, and only offers replies to finished runs. The test action sends a wake-up to the current account’s registered endpoint through the same outbound policy as a run notification. The app opens Android settings for troubleshooting and leaves the battery setting to the user.
@@ -226,12 +247,18 @@ carries only the event kind and identifiers. A wake request without a subscripti
 Android uses an expandable conversation notification. While it is in the shade, updates replace it in place and
 keep the last five messages, oldest first. When several conversations have updates, they share a group summary.
 A tap opens the conversation in its own space. On Android 12 or later, quick reply requires an unlocked device and
-the current user, registration, and session. A confirmed send joins the stack. If the send cannot be confirmed,
+the current user, registration, and session. The server renders a bounded Markdown excerpt as plain text before
+cutting it on a grapheme boundary. Good and Love react to the last visible bot reply by message id, with
+the same identity and unlock checks as a reply. Older actions are ignored when the target changes.
+A registered device can also receive the title and id of a single pending tool call. Android offers Deny
+only for that exact call, with the same authentication checks. Multiple calls, secret entry and screen
+handovers require opening the app. No tool arguments are included.
+A confirmed send joins the stack. If the send cannot be confirmed,
 the stack keeps the draft with a message to check the conversation. An open conversation refreshes when its
 messages change, including after the app reconnects.
 
 **Show message text on the lock screen** is under **Notifications** and defaults to off. With it off, Android receives
-a private notification and a public version with only the bot name and "New reply". With it on, Android can show the
+a private notification and a public version with only the bot name and "New reply" or "Approval requested". With it on, Android can show the
 conversation text on the lock screen according to the device's settings.
 
 Registration and its upkeep, on the device (`AndroidPushRegistration`):

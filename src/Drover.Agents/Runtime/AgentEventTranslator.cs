@@ -130,7 +130,11 @@ public sealed class AgentEventTranslator(RunContext run)
                 return null;
             case UsageContent usage:
                 await run.Governor.RecordUsage(
-                    new ModelUsage(usage.Details.InputTokenCount ?? 0, usage.Details.OutputTokenCount ?? 0),
+                    new ModelUsage(usage.Details.InputTokenCount ?? 0, usage.Details.OutputTokenCount ?? 0)
+                    {
+                        CachedInputTokens = usage.Details.CachedInputTokenCount ?? 0,
+                        ReasoningTokens = usage.Details.ReasoningTokenCount ?? 0,
+                    },
                     cancellationToken);
                 return null;
             default:

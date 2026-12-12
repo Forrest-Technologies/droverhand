@@ -76,7 +76,10 @@ internal sealed class DesktopNotifications(
         LiveNotificationDelivery.Deliver(
             api,
             navigator,
-            sink.Show,
+            (body, address, generation) => sink.Show(body, address, generation,
+                signal is { Kind: UserSignalKinds.RunFinished, ThreadId: { } thread }
+                    ? draft => _ = Reply(spaceId, thread, address, generation, draft, cancellationToken)
+                    : null),
             logger,
             spaceId,
             version,
@@ -84,6 +87,28 @@ internal sealed class DesktopNotifications(
             () => IsCurrent(spaceId, version),
             () => ((App)Application.Current).IsActive,
             cancellationToken);
+
+    private async Task Reply(
+        Guid spaceId, Guid thread, string address, long version, string draft, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (IsCurrent(spaceId, version) && session.Current is { } owner
+                && (await api.GetSession(cancellationToken))?.UserId == owner.UserId && IsCurrent(spaceId, version))
+            {
+                await api.SendMessage(spaceId, thread, draft, BusyModes.Queue, cancellationToken: cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            logger.LogDebug("The notification session ended");
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogWarning("Could not confirm a notification reply");
+            Open(address, version);
+        }
+    }
 
     private void SessionChanged()
     {

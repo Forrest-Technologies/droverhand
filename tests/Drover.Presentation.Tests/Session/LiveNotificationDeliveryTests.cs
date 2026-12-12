@@ -37,6 +37,26 @@ public sealed class LiveNotificationDeliveryTests
         navigator.Current.Should().Be(Addresses.Home, "the conversation that finished was not the one on screen");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Current_servers_need_one_request_even_when_muted(bool notifies)
+    {
+        var space = Guid.NewGuid();
+        var thread = Guid.NewGuid();
+        var wake = new PushWakeText("Waiting", Guid.NewGuid(), thread, true, space, Notifies: notifies);
+        using var server = new FakeServer().Answer("GET", "/api/push/wake", wake);
+        var shown = new List<string>();
+
+        await LiveNotificationDelivery.Deliver(
+            server.CreateApi(), new Navigator(), (text, _, _) => shown.Add(text), NullLogger.Instance,
+            space, 1, new UserSignal(UserSignalKinds.ApprovalWaiting, thread, null),
+            () => true, () => false, CancellationToken.None);
+
+        server.Requests.Should().ContainSingle();
+        shown.Should().HaveCount(notifies ? 1 : 0);
+    }
+
     [Fact]
     public void The_desktop_app_shows_that_notification_through_the_same_call()
     {

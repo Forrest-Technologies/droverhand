@@ -297,6 +297,7 @@ public sealed class ScreenReaderTests(PostgresServer postgres)
     {
         var bot = new ScriptedModel([new ToolCallOutput("c1", "computer_screenshot")], [new TextOutput("Read.")]);
         await using var setup = await ReaderWorld(bot, new ScriptedModel([new TextOutput("A desktop.")]), vision: false);
+        setup.Reader.UsagePerCall = new ModelTokenUsage(10, 5, 15) { CachedInputTokens = 6 };
         setup.World.StartHost();
 
         var runId = await setup.World.Post(await setup.World.NewThread(), "Look");
@@ -311,6 +312,8 @@ public sealed class ScreenReaderTests(PostgresServer postgres)
         ]);
         var read = usage.Single(record => record.Model == ReaderModel);
         (read.InputTokens, read.OutputTokens).Should().Be((10, 5));
+        read.CachedTokens.Should().Be(6);
+        run.Usage.CachedTokens.Should().Be(6);
         read.Cost.Should().Be(((10 * 1_000_000m) + (5 * 3_000_000m)) / 1_000_000m);
         read.BotId.Should().Be(setup.World.BotId);
         run.Usage.InputTokens.Should().Be(30, "the reader's tokens are part of the run's total");

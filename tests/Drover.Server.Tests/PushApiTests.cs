@@ -269,7 +269,7 @@ public sealed class PushApiTests(PostgresServer postgres) : ServerTestBase(postg
             thread.Id,
             true,
             alice.SpaceId,
-            BotName: "Atlas"));
+            BotName: "Atlas", Notifies: true));
         members.StatusCode.Should().Be(HttpStatusCode.NotFound, "alice's main thread is hers alone");
         unknownKind.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }

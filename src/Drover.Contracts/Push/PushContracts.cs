@@ -59,4 +59,8 @@ public sealed record PushWakeText(
     string? ReplyText = null,
     string? ConversationTitle = null,
     Guid? ReplyMessageId = null,
-    DateTimeOffset? ReplyCreatedAt = null);
+    DateTimeOffset? ReplyCreatedAt = null,
+    bool? Notifies = null,
+    bool NeedsApproval = false,
+    Guid? ApprovalId = null,
+    string? ApprovalTool = null);

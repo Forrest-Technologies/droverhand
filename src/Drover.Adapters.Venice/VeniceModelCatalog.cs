@@ -41,6 +41,7 @@ internal static class VeniceModelCatalog
             {
                 InputPerMillion = ReadPrice(spec, "input"),
                 OutputPerMillion = ReadPrice(spec, "output"),
+                CachedInputPerMillion = ReadPrice(spec, "cache_input"),
                 ImagePerGeneration = VeniceImageCatalog.ReadFlatUsd(model),
             },
             Privacy = ReadPrivacy(ReadString(spec, "privacy"), Flag(capabilities, "supportsTeeAttestation")),

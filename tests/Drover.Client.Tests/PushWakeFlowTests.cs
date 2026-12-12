@@ -72,6 +72,24 @@ public sealed class PushWakeFlowTests
         shown.Log.Should().ContainSingle().Which.Should().Contain("HttpRequestException");
     }
 
+    [Theory]
+    [InlineData("outreach.message", "words, reply")]
+    [InlineData("secret_input.waiting", "words")]
+    [InlineData("approval.waiting", "words")]
+    public async Task Only_conversational_wakes_offer_inline_text(string kind, string expected)
+    {
+        (await Run(new Server(), kind)).Notices.Should().Equal(expected);
+    }
+
+    [Fact]
+    public async Task Muting_after_dispatch_suppresses_a_queued_wake()
+    {
+        var wake = new PushWakeText("Finished.", Guid.NewGuid(), thread, true, Notifies: false);
+        var server = new Server { OnWake = _ => Task.FromResult<PushWakeText?>(wake) };
+
+        (await Run(server, "run.finished")).Notices.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Show_FinishedRun_PassesReplyTextToNotices()
     {

@@ -11,7 +11,8 @@ public sealed record UsageFigure(
     long InputTokens,
     long OutputTokens,
     bool LeavesOutUnpriced = false,
-    string? UncountedCurrencies = null);
+    string? UncountedCurrencies = null,
+    long CachedTokens = 0);
 
 /// <summary>
 /// One bot's usage and the bots beneath it. <see cref="WithBeneath"/> is null for a bot with none beneath it that

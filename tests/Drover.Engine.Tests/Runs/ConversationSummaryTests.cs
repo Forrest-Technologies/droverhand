@@ -160,6 +160,7 @@ public sealed class ConversationSummaryTests(PostgresServer postgres)
     {
         var script = new ScriptedModel([new TextOutput("Answer one.")], [new TextOutput("Answer two.")], [new TextOutput("Summary A.")]);
         await using var world = await RunWorld.Create(postgres, script);
+        world.Model.UsagePerCall = new ModelTokenUsage(10, 5, 15) { CachedInputTokens = 7 };
         world.StartHost(Summarizing());
         var threadId = await world.NewMainThread();
         await Exchange(world, threadId, "one");
@@ -172,6 +173,7 @@ public sealed class ConversationSummaryTests(PostgresServer postgres)
         usage.Should().OnlyContain(record => record.BotId == world.BotId && record.ModelConnectionId == world.ConnectionId && record.Model == "scripted");
         usage.Should().OnlyContain(record => record.InputTokens == 10 && record.OutputTokens == 5 && record.Cost == 40m);
         usage.Should().OnlyContain(record => record.RootRunId == second);
+        usage.Should().OnlyContain(record => record.CachedTokens == 7);
     }
 
     [Fact]
