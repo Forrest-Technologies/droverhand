@@ -85,6 +85,8 @@ public sealed record MessageView(Guid Id, string Role, ImmutableList<PartView> P
 
     public bool Steers { get; init; }
 
+    public Guid? SteerableRunId { get; init; }
+
     public Guid? ScheduleId { get; init; }
 
     public string? ScheduleCron { get; init; }
@@ -146,6 +148,7 @@ public sealed record MessageView(Guid Id, string Role, ImmutableList<PartView> P
             Position = stored.Position,
             Withheld = stored.Withheld,
             Steers = stored.Steers,
+            SteerableRunId = stored.SteerableRunId,
             ScheduleId = stored.ScheduleId,
             ScheduleCron = stored.ScheduleCron,
             RunId = stored.RunId,

@@ -114,6 +114,40 @@ public sealed class UnusableToolTextTests
     }
 
     [Fact]
+    public async Task A_double_backtick_example_with_a_single_backtick_stays_unchanged_across_updates()
+    {
+        const string Text = "Before ``a ` literal <|DSML|invoke name=\"sample\"></|DSML|invoke></|DSML|calls>`` after";
+        var updates = new[]
+        {
+            Update("Before `"),
+            Update("`a ` literal <|DSML|invoke name=\"sample\"></|DSML|invoke></|DSML|calls>`"),
+            Update("` after"),
+        };
+        using var client = new UnusableToolText(new StreamingClient(updates));
+
+        var streamed = await client.StreamToEnd("show the format");
+
+        streamed.ToChatResponse().Text.Should().Be(Text);
+    }
+
+    [Fact]
+    public async Task A_tilde_fenced_example_stays_unchanged_across_updates()
+    {
+        const string Text = "~~~xml\n<|DSML|invoke name=\"sample\"></|DSML|invoke></|DSML|calls>\n~~~\nAfter";
+        var updates = new[]
+        {
+            Update("~~\nAfter"),
+            Update("~xml\n<|DSML|invoke name=\"sample\"></|DSML|invoke></|DSML|calls>\n~"),
+            Update("~~"),
+        };
+        using var client = new UnusableToolText(new StreamingClient(updates));
+
+        var streamed = await client.StreamToEnd("show the format");
+
+        streamed.ToChatResponse().Text.Should().Be(Text);
+    }
+
+    [Fact]
     public async Task Ordinary_text_ending_in_a_less_than_sign_keeps_its_order()
     {
         var updates = new[]

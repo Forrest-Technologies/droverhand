@@ -148,7 +148,7 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         provider.Destroys.Should().BeEmpty();
         var calls = await world.ReadToolCalls(runId);
         calls.Should().HaveCount(3).And.OnlyContain(call => call.SandboxId == calls[0].SandboxId);
-        calls.Where(call => call.ModelCallId is "c2" or "c3")
+        calls.Where(call => call.Result is { } result && result.TryGetProperty("content", out _))
             .Should().HaveCount(2).And.OnlyContain(call => call.Result!.Value.GetProperty("content").GetString() == "kept");
         script.Requests[^1].Select(message => message.Summary).Should().Contain("Also confirm that it is still there");
 

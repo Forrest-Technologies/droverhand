@@ -122,7 +122,10 @@ public sealed class RunApiTests(PostgresServer postgres) : ServerTestBase(postgr
     [Fact]
     public async Task A_queued_message_can_be_promoted_to_steer_only_by_the_run_principal()
     {
-        script = new ScriptedModel([new TextOutput("Thinking"), new PauseOutput()], [new TextOutput("Second answer.")]);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        script = new ScriptedModel(
+            [new WaitForInput(resume.Task), new ToolCallOutput("c1", "time_now")],
+            [new TextOutput("Second answer.")]);
         var alice = await SeedPerson("alice");
         var bob = await SeedMember(alice.SpaceId, "bob", MembershipRole.Member);
         var client = await SignIn(alice);
@@ -148,6 +151,12 @@ public sealed class RunApiTests(PostgresServer postgres) : ServerTestBase(postgr
         await ShareThread(alice.SpaceId, alice.UserId, thread.Id);
 
         var steerPath = $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages/{second.Message.Id}/steer";
+        second.Message.SteerableRunId.Should().Be(first.Run.Id);
+        var path = $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages";
+        var forAlice = await GetFor<List<MessageResponse>>(client, path);
+        var forBob = await GetFor<List<MessageResponse>>(asBob, path);
+        forAlice.Single(message => message.Id == second.Message.Id).SteerableRunId.Should().Be(first.Run.Id);
+        forBob.Single(message => message.Id == second.Message.Id).SteerableRunId.Should().BeNull();
         var byAnotherMember = await asBob.Post($"{steerPath}?runId={first.Run.Id}");
         var wrongRun = await client.Post($"{steerPath}?runId={Guid.CreateVersion7()}");
         var alreadySent = await client.Post(
@@ -165,12 +174,15 @@ public sealed class RunApiTests(PostgresServer postgres) : ServerTestBase(postgr
         unsigned.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a state-changing request needs the antiforgery token");
         promoted.Should().Match<MessageResponse>(message => message.Id == second.Message.Id && message.Position == null && message.Steers);
         promotedAgain.Should().BeEquivalentTo(promoted, "repeating the promotion changes no message or run");
-        pending.Where(message => message.Id == second.Message.Id).Should().BeEquivalentTo([promoted]);
+        pending.Where(message => message.Id == second.Message.Id).Should().BeEquivalentTo(
+            [promoted],
+            options => options.Excluding(message => message.Reactions));
 
-        (await client.Post($"{Space(alice.SpaceId)}/runs/{first.Run.Id}/cancel")).StatusCode.Should().Be(HttpStatusCode.OK);
-        await WaitForRun(client, alice.SpaceId, first.Run.Id, "cancelled", "completed", "failed");
-        var next = await WaitForNextRun(client, alice.SpaceId, thread.Id, first.Run.Id);
-        await WaitForRun(client, alice.SpaceId, next, "completed", "failed");
+        resume.SetResult();
+        var finished = await WaitForRun(client, alice.SpaceId, first.Run.Id, "completed", "failed");
+        finished.Status.Should().Be("completed");
+        script.Requests.Should().HaveCount(2);
+        script.Requests[^1].Should().ContainSingle(message => message.Summary == "Second");
         var messages = await GetFor<List<MessageResponse>>(client, $"{Space(alice.SpaceId)}/threads/{thread.Id}/messages");
         messages.Should().ContainSingle(message => message.Id == second.Message.Id);
     }

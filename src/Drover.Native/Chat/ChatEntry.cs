@@ -926,7 +926,7 @@ public sealed class ChatEntry : ContentControl
                 pending?.Visibility = Visibility.Collapsed;
             }
 
-            if (message.CanSteer && parameters.Steer is not null && parameters.ActiveRunId is not null)
+            if (message.CanSteer && parameters.Steer is not null && parameters.ActiveRunId == message.SteerableRunId)
             {
                 EnsureSteer().Visibility = Visibility.Visible;
             }

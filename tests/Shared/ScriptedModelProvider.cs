@@ -1,5 +1,8 @@
 namespace Drover.Tests.Common;
 
+/// <summary>Hold the current model turn while the test queues or steers a message.</summary>
+public sealed record WaitForInput(Task Resume) : ModelOutput;
+
 /// <summary>
 /// A model provider that plays a <see cref="ScriptedModel"/> through Drover's own model seam, so a test runs the real
 /// engine and the real agent runtime with no network. It stands for the provider, outside any Drover process: one
@@ -137,6 +140,13 @@ public sealed class ScriptedModelProvider(ScriptedModel model, string kind = Scr
 
             foreach (var output in turn)
             {
+                if (output is WaitForInput input)
+                {
+                    provider.Model.SignalPaused();
+                    await input.Resume.WaitAsync(cancellation);
+                    continue;
+                }
+
                 if (output is PauseOutput)
                 {
                     provider.Model.SignalPaused();

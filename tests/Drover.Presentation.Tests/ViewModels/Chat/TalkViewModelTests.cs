@@ -1782,6 +1782,24 @@ public sealed class TalkViewModelTests : WorkspaceTest
     }
 
     [Fact]
+
+    public async Task A_shared_run_for_someone_else_does_not_offer_to_steer_my_queued_message()
+
+    {
+        Main(Thread(runId) with { IsShared = true });
+        var events = Server.Stream($"{Space}/runs/{runId}/events");
+        var path = $"{Space}/threads/{threadId}/messages";
+        var queued = Said("user", "Wait for my turn") with { Position = null, AuthorUserId = Person.UserId };
+        Server.Answer("GET", path, new[] { queued });
+        await Go($"/talk/{botId}");
+        await events.Send(Event(1, RunEventTypes.RunStarted, new RunStatusChanged("running", null, null, 1, null)));
+        await Until(() => MainPane.Messages.Should().ContainSingle(message => message.Pending && message.Owned));
+        MainPane.Messages.Single(message => message.Pending).CanSteer.Should().BeFalse();
+        await Do(() => MainPane.List.OnSteer!(queued.Id, runId));
+        Server.Sent("POST", $"{path}/{queued.Id}/steer").Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Queuing_then_steering_changes_the_same_message_without_stopping_or_resending()
     {
         var events = RunStarts();
@@ -1792,7 +1810,7 @@ public sealed class TalkViewModelTests : WorkspaceTest
         await Until(() => MainPane.Composer.ShowsStop.Should().BeTrue());
 
         var path = $"{Space}/threads/{threadId}/messages";
-        var queued = Said("user", "Keep it short") with { Position = null, AuthorUserId = Person.UserId };
+        var queued = Said("user", "Keep it short") with { Position = null, AuthorUserId = Person.UserId, SteerableRunId = runId };
         Server.Answer("POST", path, new SendMessageResponse(queued, Run("running")), HttpStatusCode.Accepted);
         await Send(() => MainPane, "Keep it short");
         Server.Sent("POST", path).Last().Should().Contain("\"whenBusy\":\"queue\"");

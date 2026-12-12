@@ -156,9 +156,21 @@ public sealed class UnusableToolText(IChatClient inner) : DelegatingChatClient(i
 
         private int envelopeCloseProgress;
 
-        private int codeDelimiter;
+        private char codeDelimiterCharacter;
 
-        private int pendingBackticks;
+        private int codeDelimiterLength;
+
+        private bool codeFence;
+
+        private char pendingDelimiterCharacter;
+
+        private int pendingDelimiterLength;
+
+        private bool pendingDelimiterCanFence;
+
+        private int lineIndent;
+
+        private bool lineHasContent;
 
         #endregion
 
@@ -171,9 +183,9 @@ public sealed class UnusableToolText(IChatClient inner) : DelegatingChatClient(i
 
             while (index < text.Length)
             {
-                if (text[index] != '`' && pendingBackticks > 0)
+                if (pendingDelimiterLength > 0 && text[index] != pendingDelimiterCharacter)
                 {
-                    ApplyBackticks();
+                    ApplyCodeDelimiter(text[index]);
                 }
 
                 if (envelopeClose is not null)
@@ -230,7 +242,7 @@ public sealed class UnusableToolText(IChatClient inner) : DelegatingChatClient(i
                     continue;
                 }
 
-                if (codeDelimiter == 0 && text[index] == '<')
+                if (codeDelimiterLength == 0 && text[index] == '<')
                 {
                     candidate.Append(text[index++]);
                     continue;
@@ -244,6 +256,11 @@ public sealed class UnusableToolText(IChatClient inner) : DelegatingChatClient(i
 
         public string Complete()
         {
+            if (pendingDelimiterLength > 0)
+            {
+                ApplyCodeDelimiter(null);
+            }
+
             if (closes is not null)
             {
                 return TakeUnclosedRequest();
@@ -331,27 +348,70 @@ public sealed class UnusableToolText(IChatClient inner) : DelegatingChatClient(i
         {
             safe.Append(value);
 
-            if (value == '`')
+            if (value is '`' or '~')
             {
-                pendingBackticks++;
+                if (pendingDelimiterLength == 0)
+                {
+                    pendingDelimiterCharacter = value;
+                    pendingDelimiterCanFence = !lineHasContent && lineIndent <= 3;
+                }
+
+                pendingDelimiterLength++;
                 return;
             }
 
-            pendingBackticks = 0;
+            UpdateLine(value);
         }
 
-        private void ApplyBackticks()
+        private void ApplyCodeDelimiter(char? following)
         {
-            if (codeDelimiter == 0)
+            if (codeDelimiterLength == 0)
             {
-                codeDelimiter = pendingBackticks >= 3 ? pendingBackticks : 1;
+                if (pendingDelimiterCanFence && pendingDelimiterLength >= 3)
+                {
+                    codeDelimiterCharacter = pendingDelimiterCharacter;
+                    codeDelimiterLength = pendingDelimiterLength;
+                    codeFence = true;
+                }
+                else if (pendingDelimiterCharacter == '`')
+                {
+                    codeDelimiterCharacter = pendingDelimiterCharacter;
+                    codeDelimiterLength = pendingDelimiterLength;
+                    codeFence = false;
+                }
             }
-            else if (pendingBackticks >= codeDelimiter)
+            else if (pendingDelimiterCharacter == codeDelimiterCharacter
+                && ((codeFence && pendingDelimiterCanFence && pendingDelimiterLength >= codeDelimiterLength
+                        && following is null or ' ' or '\t' or '\r' or '\n')
+                    || (!codeFence && pendingDelimiterLength == codeDelimiterLength)))
             {
-                codeDelimiter = 0;
+                codeDelimiterCharacter = default;
+                codeDelimiterLength = 0;
+                codeFence = false;
             }
 
-            pendingBackticks = 0;
+            lineHasContent = true;
+            pendingDelimiterCharacter = default;
+            pendingDelimiterLength = 0;
+            pendingDelimiterCanFence = false;
+        }
+
+        private void UpdateLine(char value)
+        {
+            if (value is '\r' or '\n')
+            {
+                lineIndent = 0;
+                lineHasContent = false;
+                return;
+            }
+
+            if (!lineHasContent && value == ' ')
+            {
+                lineIndent++;
+                return;
+            }
+
+            lineHasContent = true;
         }
 
         #endregion

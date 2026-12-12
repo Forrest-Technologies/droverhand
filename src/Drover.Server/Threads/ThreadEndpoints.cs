@@ -547,7 +547,12 @@ public static class ThreadEndpoints
 
         var message = post.Message!.ToResponse();
         var briefs = await suggestions.Briefs(access.SpaceId, [post.Message!.Id], access.UserId, context.RequestAborted);
-        message = message with { Suggestion = briefs.GetValueOrDefault(post.Message.Id) };
+        message = message with
+        {
+            Suggestion = briefs.GetValueOrDefault(post.Message.Id),
+            SteerableRunId = ThreadService.MayPromote(post.Message, access.UserId)
+                && post.Run is { CancelRequestedAt: null } active && active.PrincipalUserId == access.UserId ? active.Id : null,
+        };
         return TypedResults.Accepted(
             $"/api/spaces/{access.SpaceId}/runs/{post.Run!.Id}",
             new SendMessageResponse(message, post.Run.ToSummary()));
@@ -601,6 +606,7 @@ public static class ThreadEndpoints
         var briefs = await threads.SuggestionBriefs(messages, access.UserId, context.RequestAborted);
         var crons = await threads.ListScheduleCrons(messages, context.RequestAborted);
         var principals = await threads.ListRunPrincipals(messages, context.RequestAborted);
+        var steerable = await threads.SteerableRun(messages, access.UserId, context.RequestAborted);
         var reactions = await threads.ListReactions(messages, access.UserId, context.RequestAborted);
         var outreached = await outreach.ListForMessages(
             [.. messages.Where(message => message.Mark is not null).Select(message => message.Id)],
@@ -620,6 +626,7 @@ public static class ThreadEndpoints
                     Suggestion = briefs.GetValueOrDefault(message.Id),
                     Reactions = reactions.GetValueOrDefault(message.Id) ?? [],
                     Outreach = said,
+                    SteerableRunId = ThreadService.MayPromote(message, access.UserId) ? steerable : null,
                 };
             }),
         ];

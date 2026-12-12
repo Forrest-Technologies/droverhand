@@ -404,7 +404,7 @@ const heldRun = {
 };
 const queuedFollowUp = {
     id: '0196f1a0-0000-7000-8000-000000000919', threadId: thread.id, position: null, role: 'user',
-    authorUserId: person.userId, parts: [{ kind: 'text', text: 'Sample follow-up' }], createdAt: thread.lastActivityAt,
+    authorUserId: person.userId, steerableRunId: heldRun.id, parts: [{ kind: 'text', text: 'Sample follow-up' }], createdAt: thread.lastActivityAt,
 };
 const sampleFile = {
     id: '0196f1a0-0000-7000-8000-000000000007', name: 'sample-preview.md',

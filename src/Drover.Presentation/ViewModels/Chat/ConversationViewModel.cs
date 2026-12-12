@@ -1087,7 +1087,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
     private async Task Steer(Guid messageId, Guid runId)
     {
         if (ReadOnly || run is not { IsActive: true } || run.RunId != runId
-            || !Messages.Any(message => message.CanSteer && ChatRows.StoredId(message) == messageId))
+            || !Messages.Any(message => message.CanSteer && message.SteerableRunId == runId && ChatRows.StoredId(message) == messageId))
         {
             return;
         }
