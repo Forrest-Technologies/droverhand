@@ -883,13 +883,15 @@ public sealed class ScreenJobTests : IDisposable
         Note(await Click(asking, "w-pass")).Should().StartWith("Bots are never let into Passwords (sample)");
         Note(await Click(asking, "w-bank")).Should().StartWith("Bots are never let into Sample Bank");
         Error(await Do(asking, ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, null))).Should().StartWith("The whole screen is not pictured");
-        hidden.Result.Deserialize<LocalScreenWindowsResult>()!.Windows.Should().Contain(new LocalScreenWindow("w-pass", "Passwords (sample)", null));
+        hidden.Result.Deserialize<LocalScreenWindowsResult>()!.Windows.Should().Contain(
+            new LocalScreenWindow("w-pass", "Passwords (sample)", null, false));
         prompt.Questions.Should().BeEmpty();
 
         asking.Choices = ScreenChoices.Safe with { RefuseApps = false };
 
         var shown = await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
-        shown.Result.Deserialize<LocalScreenWindowsResult>()!.Windows.Should().Contain(new LocalScreenWindow("w-pass", "Passwords (sample)", "Logins (sample)"));
+        shown.Result.Deserialize<LocalScreenWindowsResult>()!.Windows.Should().Contain(
+            new LocalScreenWindow("w-pass", "Passwords (sample)", "Logins (sample)", true));
         Note(await Click(asking, "w-pass")).Should().Be("A bot needs your yes to use Passwords (sample).", "the app still asks for its own yes");
         prompt.Answer(ScreenAppAnswer.AllowOnce);
         Done(await Click(asking, "w-pass")).Should().BeTrue();
@@ -1165,6 +1167,34 @@ public sealed class ScreenJobTests : IDisposable
         await asking.Do(ConnectorJobKinds.ScreenWindows, Json(new LocalScreenJob(runA, talkB)), phone, Token);
         Note(await asking.Do(ConnectorJobKinds.ScreenClick, Json(new LocalScreenClickJob(runA, talkB, FakeScreen.Mail, "e12", null, null, "left", false)), phone, Token))
             .Should().Be("A bot needs your yes to use CPH2749.", "a yes for the whole phone is never kept past its conversation");
+    }
+
+    [Fact]
+    public async Task Android_distinguishes_system_overlays_from_home_and_opens_an_app_directly()
+    {
+        screen.OnScreen.Clear();
+        screen.OnScreen.Add(new("shade", "System UI", "Private notification", "com.android.systemui"));
+        screen.OnScreen.Add(new("home", "Home", null, "com.android.launcher3"));
+        screen.Installed.Add(new("messages", "Messages", null, "com.sample.messages"));
+        using var phone = new ScreenJobs(screen, log, clock, limits: ScreenLimits.For("android"))
+        {
+            Choices = ScreenChoices.Safe with { AskForEachApp = false },
+        };
+        var result = await Do(phone, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+        var windows = result.Result.GetProperty("windows");
+        windows[0].GetProperty("id").GetString().Should().Be("home");
+        windows[0].GetProperty("usable").GetBoolean().Should().BeTrue();
+        windows[1].GetProperty("usable").GetBoolean().Should().BeFalse();
+        result.Result.GetRawText().Should().NotContain("Private notification");
+
+        var blocked = await Click(phone, "shade");
+        Note(blocked).Should().Contain("local_open").And.NotContain("Ask the person");
+        var tree = new LocalScreenLookJob(runA, talkA, "shade", TreeOnly: true);
+        Error(await Do(phone, ConnectorJobKinds.ScreenTree, tree)).Should().Contain("local_open");
+        var open = new LocalScreenOpenJob(runA, talkA, "Messages", null);
+        Done(await Do(phone, ConnectorJobKinds.ScreenOpen, open)).Should().BeTrue();
+        screen.Actions.Should().ContainSingle().Which.Window.Should().Be("com.sample.messages");
+        Done(await Click(phone, "home")).Should().BeTrue();
     }
 
     [Fact]

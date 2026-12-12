@@ -16,6 +16,17 @@ public static class PhonePicture
 
     #region Public Methods
 
+    /// <summary>Keep every occluding window when an app appears before the window list catches up.</summary>
+    public static void IncludeActive<T, TId>(List<T> windows, T active, Func<T, TId> id)
+    {
+        var activeId = id(active);
+
+        if (!windows.Any(window => EqualityComparer<TId>.Default.Equals(id(window), activeId)))
+        {
+            windows.Insert(0, active);
+        }
+    }
+
     /// <summary>
     /// The size of the picture of an area: the area's own shape, its longest side at most
     /// <see cref="ConnectorLimits.MaxPictureSide"/>, never made larger than it is.

@@ -27,7 +27,7 @@ public sealed class LocalScreens(
         "None of this person's computers offers its screen right now. They turn on \"Let bots use this screen\" in the desktop app on that computer and keep the app open.";
 
     public const string CannotSeeSentence =
-        "This bot's model cannot read images and no model is set to read the screen for it, so it cannot use a screen. A person can set one in the bot's Model settings.";
+        "No image support. Use local_look with a window and treeOnly true, or configure a screen reader.";
 
     public const string NoPictureSentence = "The picture did not arrive. Try again.";
 
@@ -119,7 +119,13 @@ public sealed class LocalScreens(
         {
             computer = computer.Name,
             platform = computer.Screen!.Platform,
-            windows = (result.Windows ?? []).Select(window => new { window = window.Id, app = window.App, title = window.Title }),
+            windows = (result.Windows ?? []).Select(window => new
+            {
+                window = window.Id,
+                app = window.App,
+                title = window.Title,
+                usable = window.Usable,
+            }),
         });
     }
 
@@ -407,8 +413,8 @@ public sealed class LocalScreens(
 
     /// <summary>
     /// The computer the call runs on, with every rule read again when it runs: the server may have turned the screen
-    /// off, the computer may have stopped offering it, or the bot may have lost its reader, since the call was
-    /// offered. Read as the run's person, so row-level security leaves out every other member's computer. The
+    /// off or the computer may have stopped offering it since the call was offered. Read as the run's person, so
+    /// row-level security leaves out every other member's computer. The
     /// computer picked now must be one whose screen its person allowed in this conversation. With it comes the name
     /// of the bot the person talks to there, the root run's bot, which every job carries so the computer can tell
     /// its person who asks: the approval and each app's yes are for that bot and the bots it hands work to.
@@ -467,11 +473,6 @@ public sealed class LocalScreens(
 
         var bots = services.GetRequiredService<BotRepository>();
         var bot = await bots.FindBot(call.BotId, cancellationToken);
-
-        if (!call.ModelSeesImages && bot?.SandboxSettings.ScreenReader is null)
-        {
-            return new ScreenAccess(Refusal: CannotSeeSentence);
-        }
 
         var (picked, refusal) = Pick(reach, ComputerName(call.Arguments));
 

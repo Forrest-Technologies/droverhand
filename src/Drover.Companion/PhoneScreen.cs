@@ -84,7 +84,7 @@ public sealed class PhoneScreen(
 
         foreach (var window in Shown())
         {
-            var package = window.Root?.PackageName;
+            var package = RootOf(window)?.PackageName;
             windows.Add(new ScreenWindow($"{WindowPrefix}{window.Id}", AppName(package), window.Title, package));
         }
 
@@ -276,13 +276,32 @@ public sealed class PhoneScreen(
         }
 
         using var launcher = new Intent(Intent.ActionMain).AddCategory(Intent.CategoryLauncher);
-        List<PhoneApp> apps = [.. Launchable(manager, launcher)
-            .Select(found => found.ActivityInfo?.PackageName)
-            .OfType<string>()
-            .Distinct(StringComparer.Ordinal)
-            .Select(package => new PhoneApp(AppName(package), package))];
+        List<PhoneApp> apps = [];
+
+        foreach (var entry in Launchable(manager, launcher))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (entry.ActivityInfo is not { PackageName: { } package, Name: { } activity })
+            {
+                continue;
+            }
+
+            var name = AppName(package);
+            var icon = entry.LoadLabel(manager)?.Trim();
+
+            if (!string.IsNullOrEmpty(icon))
+            {
+                apps.Add(new PhoneApp(icon, package, activity));
+            }
+
+            apps.Add(new PhoneApp(name, package));
+        }
+
         var chosen = PhoneApps.Named(apps, app ?? string.Empty);
-        return Task.FromResult(new ScreenWindow(chosen.Package, chosen.Name, null, chosen.Package));
+        var target = new ScreenWindow(
+            chosen.Activity ?? chosen.Package, AppName(chosen.Package), null, chosen.Package);
+        return Task.FromResult(target);
     }
 
     /// <summary>
@@ -292,7 +311,11 @@ public sealed class PhoneScreen(
     public Task<ScreenAct> Open(ScreenWindow app, Uri? link, CancellationToken cancellationToken)
     {
         var package = app.AppId ?? throw new ConnectorRefusedException(NotTakenSentence);
-        var opening = (link is null ? service.PackageManager?.GetLaunchIntentForPackage(package) : Viewing(link).SetPackage(package))
+        var opening = (link is not null
+            ? Viewing(link).SetPackage(package)
+            : app.Id == package
+                ? service.PackageManager?.GetLaunchIntentForPackage(package)
+                : new Intent(Intent.ActionMain).AddCategory(Intent.CategoryLauncher).SetClassName(package, app.Id))
             ?? throw new ConnectorRefusedException(NotTakenSentence);
 
         using (opening)
@@ -351,13 +374,42 @@ public sealed class PhoneScreen(
     /// The windows a bot may be told of: every one on the screen but the keyboard, a split screen's divider, and the
     /// companion's own one-pixel window. A bot that could tap the keyboard would type where no check sees it.
     /// </summary>
-    private List<AccessibilityWindowInfo> Shown() =>
-        [.. OnScreen().Where(window => window.Type is not (AccessibilityWindowType.InputMethod or AccessibilityWindowType.SplitScreenDivider))];
+    private List<AccessibilityWindowInfo> Shown()
+    {
+        var windows = OnScreen();
+
+        return [.. windows.Where(window => window.Type is not
+            (AccessibilityWindowType.InputMethod or AccessibilityWindowType.SplitScreenDivider))
+            .OrderByDescending(window => window.IsActive)];
+    }
+
+    private AccessibilityNodeInfo? RootOf(AccessibilityWindowInfo window)
+    {
+        if (window.Root is { } root)
+        {
+            return root;
+        }
+
+        var active = service.RootInActiveWindow;
+        return active?.WindowId == window.Id ? active : null;
+    }
 
     /// <summary>Every window on the screen now except the companion's own, which is a pixel that covers nothing.</summary>
-    private List<AccessibilityWindowInfo> OnScreen() =>
-        [.. (service.Windows ?? []).Where(window => window is not null
-            && !(window.Type is AccessibilityWindowType.AccessibilityOverlay && BoundsOf(window) is { Width: <= 1, Height: <= 1 }))];
+    private List<AccessibilityWindowInfo> OnScreen()
+    {
+        var windows = (service.Windows ?? []).Where(window => window is not null
+            && !(window.Type is AccessibilityWindowType.AccessibilityOverlay
+                && BoundsOf(window) is { Width: <= 1, Height: <= 1 })).ToList();
+
+        // During an app switch Android can expose the active root before the window list catches up.
+        if (!windows.Any(window => window.IsActive && window.Type == AccessibilityWindowType.Application)
+            && service.RootInActiveWindow?.Window is { Type: AccessibilityWindowType.Application } active)
+        {
+            PhonePicture.IncludeActive(windows, active, window => window.Id);
+        }
+
+        return windows;
+    }
 
     private AccessibilityWindowInfo? Find(string window) =>
         Shown().FirstOrDefault(shown => string.Equals($"{WindowPrefix}{shown.Id}", window, StringComparison.Ordinal));
@@ -406,7 +458,7 @@ public sealed class PhoneScreen(
     {
         var shown = Find(window) ?? throw new ConnectorRefusedException(PhonePicture.GoneSentence);
         var area = BoundsOf(shown).Within(Display());
-        var root = shown.Root;
+        var root = RootOf(shown);
 
         if (area.IsEmpty)
         {
@@ -570,7 +622,8 @@ public sealed class PhoneScreen(
 
     private AccessibilityNodeInfo FirstThatScrolls(string window)
     {
-        var root = Find(window)?.Root ?? throw new ConnectorRefusedException(PhonePicture.GoneSentence);
+        var shown = Find(window) ?? throw new ConnectorRefusedException(PhonePicture.GoneSentence);
+        var root = RootOf(shown) ?? throw new ConnectorRefusedException(PhonePicture.GoneSentence);
         Queue<AccessibilityNodeInfo> waiting = new([root]);
 
         for (var seen = 0; waiting.Count > 0 && seen < PhoneTree.MaxNodes; seen++)

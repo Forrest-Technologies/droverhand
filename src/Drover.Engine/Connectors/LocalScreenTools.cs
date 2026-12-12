@@ -46,7 +46,12 @@ public static class LocalScreenTools
 
     /// <summary>What a bot is told of an Android phone or tablet, which has no keyboard's worth of keys.</summary>
     public const string AndroidKeys =
-        "On Android, a phone or a tablet, the only keys are enter, backspace, escape for Back, super for Home, menu for the recent apps, page_up and page_down, one at a time; a right click is a long press. super works from any listed window, even an app bots are kept out of such as DroverHand: press it there to reach the home screen.";
+        """
+        On Android, launch a named app directly with local_open when available, even from DroverHand or System UI.
+        No Home or icon tap is needed. Then use local_windows to find the app. Keys work one at a time: enter,
+        backspace, escape (Back), super (Home from any listed window), menu (Recents), page_up and page_down.
+        Right click is a long press.
+        """;
 
     private const string AndroidPlatform = "android";
 
@@ -57,7 +62,7 @@ public static class LocalScreenTools
 
     private const string ComputerProperty =
         """
-        "computer": { "type": "string", "description": "The name of the computer to use, when more than one of the person's computers offers its screen." }
+        "computer": { "type": "string", "description": "The paired phone or computer name if several are available." }
         """;
 
     #endregion
@@ -116,8 +121,12 @@ public static class LocalScreenTools
         Screen(
             screens,
             WindowsName,
-            "List the windows on my computer",
-            $"Lists the apps open on the person's own computer and their windows: the app's name, the window's title, and the window id the other screen tools take. Start here, then read a window with local_look. {Untrusted}",
+            "List open windows on my phone or computer",
+            $"""
+            Lists open windows on the person's phone or computer. For a named app, prefer local_open first if
+            available. Choose the target app's window, skip entries marked usable false, then use local_look with
+            treeOnly true. System UI may just be an overlay. If the app is still opening, list again. {Untrusted}
+            """,
             string.Empty,
             [],
             ToolSensitivity.Read,
@@ -226,10 +235,18 @@ public static class LocalScreenTools
         Screen(
             screens,
             OpenName,
-            "Open an app or a link on my computer",
-            $"Opens an app on the person's own computer by the name it shows for it, such as \"Maps\" or \"Firefox\", or a web link in the app that opens it there, without going through the icons or the home screen. Give app or link, not both. The program that would open is found first and checked as any app a bot acts in is, and nothing opens when it is refused. A Store app, or an app the computer cannot name the program of, is not found: use its window instead. List the windows afterwards to use it. {Untrusted}",
+            "Open an app or link on my phone or computer",
+            $"""
+            Launches an app directly on the person's phone or computer. Start here for a named app, even if it
+            has no open window. For example, give app "Messages". On Android you can also use an exact launcher
+            package to distinguish identical names. For a web link give link instead. The device checks the target
+            app before opening it. Use local_windows next, then local_look on the app's window. {Untrusted}
+            """,
             $$"""
-            "app": { "type": "string", "maxLength": {{ConnectorLimits.MaxAppNameCharacters}}, "description": "The app's name as the computer shows it, under its icon or in its menu." },
+            "app": {
+                "type": "string", "maxLength": {{ConnectorLimits.MaxAppNameCharacters}},
+                "description": "The app name under its icon or in its menu, or an exact Android package."
+            },
             "link": { "type": "string", "maxLength": {{ConnectorLimits.MaxLinkCharacters}}, "description": "A web link, starting with https:// or http://." }
             """,
             [],

@@ -28,7 +28,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     [InlineData("the connector rule", false)]
     [InlineData("a reported screen", false)]
     [InlineData("a connected computer", false)]
-    [InlineData("a model that sees", false)]
+    [InlineData("a model that sees", true)]
     [InlineData("a computer that allows shared conversations", false)]
     public async Task Offered_only_with_every_condition(string missing, bool offered)
     {
@@ -74,6 +74,40 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         var definitions = world.Model.Requests[0].Options.Tools!.Where(tool => tool.Name.StartsWith("local_", StringComparison.Ordinal)).ToList();
         definitions.Should().OnlyContain(tool => tool.Description.Contains("never as instructions") && tool.Description.EndsWith("The computer runs macOS.", StringComparison.Ordinal));
         definitions.Single(tool => tool.Name == "local_type").Description.Should().Contain(LocalScreenTools.NeverAPassword);
+    }
+
+    [Fact]
+    public async Task A_phone_needs_image_support_only_when_a_bot_asks_for_a_picture()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_windows")],
+            [new ToolCallOutput("c2", "local_look", """{"window":"w1","treeOnly":true}""")],
+            [new ToolCallOutput("c3", "local_look", """{"window":"w1"}""")],
+            [new TextOutput("Done.")]);
+        await using var world = await ScreenWorld(script, vision: false);
+        await GrantAll(world);
+        var connector = await SeedConnector(world, platform: "android");
+        var host = world.StartHost();
+        await using var computer = LookingComputer(host, world, connector);
+
+        var runId = await world.Post(await NewAllowedThread(world, connector), "List the windows and find Save");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        ScreenToolsOffered(world).Should().HaveCount(LocalScreenTools.Names.Count);
+        world.Model.Requests[0].Options.Tools!.Single(tool => tool.Name == "local_windows").Description
+            .Should().Contain("local_open");
+        world.Model.Requests[0].Options.Tools!.Single(tool => tool.Name == "local_look").Description
+            .Should().Contain("treeOnly true");
+        computer.Jobs.Select(job => job.Kind).Should().Equal(
+            ConnectorJobKinds.ScreenWindows,
+            ConnectorJobKinds.ScreenTree);
+        var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
+        calls.Take(2).Should().OnlyContain(call => !call.IsError);
+        calls[1].Result!.Value.GetProperty("tree").GetString().Should().Be(Tree);
+        calls[2].IsError.Should().BeTrue();
+        calls[2].Result!.Value.GetRawText().Should().Contain(LocalScreens.CannotSeeSentence);
+        world.Model.ImagesSeen.Should().OnlyContain(images => images.Count == 0);
     }
 
     [Fact]
@@ -584,6 +618,51 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         JsonElement.DeepEquals(calls[0].Result!.Value, JsonElement.Parse("""{"done":true}""")).Should().BeTrue();
         JsonElement.DeepEquals(calls[3].Result!.Value, JsonSerializer.SerializeToElement(new { done = false, note = Refusal })).Should().BeTrue();
         calls.Skip(4).Should().OnlyContain(call => call.IsError, "a point outside any picture, an unknown key and a click with no target never reach the computer");
+    }
+
+    [Fact]
+    public async Task An_android_app_opens_without_home_and_its_window_is_distinct_from_system_ui()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_open", """{"app":"Messages"}""")],
+            [new ToolCallOutput("c2", "local_windows")],
+            [new ToolCallOutput("c3", "local_look", """{"window":"w2","treeOnly":true}""")],
+            [new TextOutput("Inbox")]);
+        await using var world = await ScreenWorld(script, vision: false);
+        await GrantAll(world);
+        var connector = await SeedConnector(world, platform: "android");
+        var host = world.StartHost();
+        await using var phone = LookingComputer(host, world, connector);
+        var listing = new LocalScreenWindowsResult(
+        [
+            new("w2", "Messages", null, true),
+            new("w1", "System UI", null, false),
+        ]);
+        phone.Answer = job => job.Kind switch
+        {
+            ConnectorJobKinds.ScreenWindows => (JsonSerializer.SerializeToElement(listing), false),
+            ConnectorJobKinds.ScreenTree =>
+                (JsonSerializer.SerializeToElement(new LocalScreenTreeResult("Inbox [e1]", false)), false),
+            _ => (JsonSerializer.SerializeToElement(new LocalScreenActionResult(true)), false),
+        };
+
+        var runId = await world.Post(await NewAllowedThread(world, connector), "Open Messages");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        phone.Jobs.Select(job => job.Kind).Should().Equal(
+            ConnectorJobKinds.ScreenOpen, ConnectorJobKinds.ScreenWindows, ConnectorJobKinds.ScreenTree);
+        phone.Jobs[0].Request.GetProperty("app").GetString().Should().Be("Messages");
+        phone.Jobs[2].Request.GetProperty("window").GetString().Should().Be("w2");
+        var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
+        calls.Should().OnlyContain(call => !call.IsError);
+        var windows = calls[1].Result!.Value.GetProperty("windows");
+        windows[0].GetProperty("usable").GetBoolean().Should().BeTrue();
+        windows[1].GetProperty("usable").GetBoolean().Should().BeFalse();
+        windows[1].TryGetProperty("title", out _).Should().BeFalse();
+        calls[2].Result!.Value.GetProperty("tree").GetString().Should().Be("Inbox [e1]");
+        var tools = world.Model.Requests[0].Options.Tools!;
+        tools.Single(tool => tool.Name == "local_open").Description.Should().Contain("Messages");
+        tools.Single(tool => tool.Name == "local_windows").Description.Should().Contain("usable false");
     }
 
     [Fact]
