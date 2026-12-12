@@ -1,7 +1,7 @@
 # Builds Drover from source. Nothing here is published as an image (docs/adr/0009).
 # Base images are pinned by digest; dependabot proposes new digests.
 
-FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS dependencies
 WORKDIR /src
 
 # Keep peak memory low on a small machine, at the cost of some build time (docs/architecture/13-deployment-and-push.md).
@@ -53,6 +53,8 @@ RUN apt-get update \
     && dotnet restore src/Drover.Native/Drover.Native.csproj \
         -p:Configuration=Release -p:DroverNativeTargetFrameworks=net11.0-browserwasm
 
+# CI exports only the dependency stage. Source compilation always runs under the memory limit.
+FROM dependencies AS build
 # Only the server's project graph is built: no tests, no app host.
 COPY BannedSymbols.txt .editorconfig ./
 COPY tools tools
