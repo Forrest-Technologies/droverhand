@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <!-- Adding a package: add it here, add a row to docs/architecture/05-dependencies.md, and let the license check pass. -->
+  <ItemGroup Label="Google Play bundle only">
+    <PackageVersion Include="Xamarin.Google.Android.Play.App.Update" Version="2.1.0.21" />
+  </ItemGroup>
+
   <ItemGroup Label="Build">
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />

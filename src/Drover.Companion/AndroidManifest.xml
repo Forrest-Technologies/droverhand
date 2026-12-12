@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The companion talks to one HTTPS server and nothing else: clear text traffic is off and no backup takes its data.
+<!-- The companion talks to the person's HTTPS server and to GitHub's public release API for its own signed updates:
+     clear text traffic is off, the update check sends no credentials, and no backup takes its data.
      Stop, and the question a bot asks before it uses an app, are notifications. The accessibility service is declared
      by ScreenService and is off until its person turns it on in Android's settings. The notification listener is
      declared by NotificationReader and is off until its person turns on "Notification access" there; it is how a

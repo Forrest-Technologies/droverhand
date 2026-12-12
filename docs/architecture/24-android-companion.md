@@ -16,6 +16,10 @@ The companion is one more program that hosts `Drover.Connector`, as `drover-conn
 
 The companion offers no agents, and no shell: `local.run` and `local.agent` answer "A shell is not offered on an Android phone." and "This computer has no agent. ..." It reports a screen, and at most one folder the person chose (the next section). The folder tools find nothing on it until the person chooses one.
 
+## Companion updates
+
+The foreground activity checks the public GitHub release list independently of the connector. No pairing details, cookies or server address go with the request. The check ignores drafts and other channels, requires the exact APK name and builds the download address from the repository and version number. It never follows a URL from the response. The browser handles the download and Android checks the signing certificate when the person opens the APK. The companion has no permission to install packages.
+
 ## One folder for files
 
 A person offers one folder of the phone to `local.list_files`, `local.read_file` and `local.write_file` ([ADR 0047](../adr/0047-a-phone-offers-one-folder-chosen-in-the-system-picker.md)). Nothing else on the phone's storage is reachable.

@@ -172,8 +172,21 @@ jobs:
           path: artifacts/android-companion/com.forresttechnologies.drover.companion.apk
           if-no-files-found: error
           retention-days: 1
+      - name: Check that only the Play bundle includes Play updates
+        env:
+          BUNDLE: ${{ inputs.bundle }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          packages = json.loads(Path("src/Drover.Native/obj/project.assets.json").read_text())["libraries"]
+          includes_play = any(name.startswith("Xamarin.Google.Android.Play.App.Update/") for name in packages)
+          if includes_play != (os.environ["BUNDLE"] == "true"):
+              raise SystemExit("The Play update SDK belongs in the Play bundle only.")
+          PYTHON
       - name: Check formatting and dependency licenses
-        if: "!inputs.bundle"
         run: |
           dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared src/Drover.Companion
           dotnet tool restore

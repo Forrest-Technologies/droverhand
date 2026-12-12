@@ -257,6 +257,15 @@
                          Bind="false" VerifyDependencies="false" />
   </ItemGroup>
 
+  <!-- Only the Play job supplies aab alone. The default Android build also produces a sideload APK. -->
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' And '$(AndroidPackageFormats)' == 'aab' And '$(DroverUiChecks)' != 'true'">
+    <DefineConstants>$(DefineConstants);DROVER_PLAY</DefineConstants>
+    <DroverPlayUpdates>true</DroverPlayUpdates>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DroverPlayUpdates)' == 'true'">
+    <PackageReference Include="Xamarin.Google.Android.Play.App.Update" />
+  </ItemGroup>
+
   <!-- Notifications over UnifiedPush, shares in, files out, and what Android hands the activity, kept in
        src/Shared/Android from the retired Android shell. The few things it asks of its host by that shell's
        framework's names are in Platforms/Android/AndroidShims.cs. -->

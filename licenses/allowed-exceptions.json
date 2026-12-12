@@ -1,5 +1,12 @@
 [
   {
+    "Id": "Xamarin.Build.Download",
+    "Version": "0.11.4",
+    "License": "MIT",
+    "LicenseUrl": "https://github.com/dotnet/android-libraries/blob/fd9ce2a7ea63f07b2df568a25643a4cb742d18de/util/Xamarin.Build.Download/LICENSE",
+    "Description": "The NuGet license link points to the retired XamarinComponents path. Verified the build tool's MIT license at the package source commit in android-libraries."
+  },
+  {
     "Id": "Uno.Diagnostics.Eventing",
     "Version": "2.0.1",
     "License": "Apache-2.0",
