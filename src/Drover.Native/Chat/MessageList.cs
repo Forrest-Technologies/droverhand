@@ -164,7 +164,7 @@ public sealed class MessageList : Grid
         BuildThinking();
         failure.Retry += async (_, _) => await (model?.Retry() ?? Task.CompletedTask);
 
-        column.MaxWidth = Tokens.Number("DvMeasure");
+        ApplyWidth();
         column.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace5"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace4"));
         AutomationProperties.SetAutomationId(earlier, "MessageListEarlier");
         AutomationProperties.SetAutomationId(newest, "MessageListNewest");
@@ -211,7 +211,6 @@ public sealed class MessageList : Grid
             ShowDay();
         };
 
-        liveEdge.MaxWidth = column.MaxWidth;
         liveEdge.Padding = new(Tokens.Number("DvSpace4"), 0, Tokens.Number("DvSpace4"), 0);
         live.HorizontalAlignment = HorizontalAlignment.Left;
         live.VerticalAlignment = VerticalAlignment.Bottom;
@@ -226,13 +225,13 @@ public sealed class MessageList : Grid
         SetRow(newestRow, 2);
         SetRow(liveEdge, 3);
         Children.Add(scroller);
-        newestRow.MaxWidth = column.MaxWidth;
         newestRow.Padding = new(
             Tokens.Number("DvSpace4"),
             Tokens.Number("DvSpace2"),
             Tokens.Number("DvSpace4"),
             Tokens.Number("DvSpace2"));
         newestRow.Children.Add(newest);
+        newestRow.SizeChanged += (_, _) => RefreshJumpBounds();
         Children.Add(newestRow);
         Children.Add(liveEdge);
         dayPill.Child = day;
@@ -247,6 +246,8 @@ public sealed class MessageList : Grid
             window = ((App)Application.Current).MainWindow;
             window?.Activated += WindowActivated;
             display.PropertyChanged += DisplayChanged;
+            ApplyWidth();
+            QueueDraw();
             ScheduleTimestampRefresh();
         };
         Unloaded += (_, _) =>
@@ -263,6 +264,8 @@ public sealed class MessageList : Grid
     #region Properties
 
     internal LiveStrip RunIndicator => live;
+
+    internal ConversationDisplaySettings Display => display;
 
     /// <summary>What the list shows: set by the conversation it belongs to.</summary>
     public MessageListViewModel? Model
@@ -378,7 +381,7 @@ public sealed class MessageList : Grid
     // set as a document, and one small pill holding the head and the words where both sides speak in bubbles.
     private bool LayThinking()
     {
-        var style = ThemeTokens.Current.Surfaces.Conversation;
+        var style = display.StyleFor(ThemeTokens.Current.Surfaces.Conversation);
         if (style == thinkingStyle)
         {
             return false;
@@ -484,6 +487,7 @@ public sealed class MessageList : Grid
         }
 
         var held = moment is null ? Hold(shown, answering is not null) : null;
+        ApplyWidth();
         if (answering is not null)
         {
             // The old answer button is about to leave the focus tree, before the ledger row is laid out.
@@ -561,9 +565,23 @@ public sealed class MessageList : Grid
         QueueExtend();
     }
 
+    private void ApplyWidth()
+    {
+        var width = ConversationMeasure.For(display.Width);
+        if (column.MaxWidth != width)
+        {
+            column.MaxWidth = liveEdge.MaxWidth = newestRow.MaxWidth = width;
+        }
+    }
+
     private void DisplayChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is nameof(ConversationDisplaySettings.MessageTimes))
+        if (args.PropertyName is nameof(ConversationDisplaySettings.Width)
+            or nameof(ConversationDisplaySettings.Layout))
+        {
+            QueueDraw();
+        }
+        else if (args.PropertyName is nameof(ConversationDisplaySettings.MessageTimes))
         {
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -650,6 +668,7 @@ public sealed class MessageList : Grid
             BotSheet = list.BotSheet,
             Asker = list.Asker,
             TimeFormat = display.MessageTimes,
+            Style = display.StyleFor(ThemeTokens.Current.Surfaces.Conversation),
             RunAddress = list.RunAddress,
             Decide = list.Decide is null ? null : decide,
             SendCard = list.SendCard,
@@ -824,8 +843,23 @@ public sealed class MessageList : Grid
 
     private void ShowNewestAction()
     {
+        var before = newestRow.Visibility;
         newest.Show(model);
         newestRow.Visibility = newest.Visibility;
+        if (newestRow.Visibility != before)
+        {
+            RefreshJumpBounds();
+        }
+    }
+
+    // The browser can place the button before its row moves below the messages. Refresh only that row after layout.
+    private void RefreshJumpBounds()
+    {
+        if (OperatingSystem.IsBrowser() && newestRow.Visibility is Visibility.Visible)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () => SemanticTree.PutBack(newestRow));
+        }
     }
 
     private async Task<string?> Decide(Guid callId, bool approved)
@@ -1080,7 +1114,8 @@ public sealed class MessageList : Grid
         {
             // The page never moves back by itself. A reply whose top is already above the view, because its words came
             // after work that filled the view or the page was opened in the middle of it, is followed to its end.
-            var rest = ReplyViewport.RestAt(scroller.VerticalOffset, Top(reply), scroller.ScrollableHeight, Tokens.Number("DvFocusWidth"), out var forget);
+            var rest = ReplyViewport.RestAt(scroller.VerticalOffset, Top(reply), scroller.ScrollableHeight,
+                Tokens.Number("DvFocusWidth"), out var forget, display.Scrolling);
             if (forget)
             {
                 replyKey = null;

@@ -83,9 +83,13 @@ The line's accessible name is `{bot}'s activity, {n} steps. Opens the Activity p
 
 ## Settings and defaults
 
-**Appearance → Show conversation status bar** is on by default and applies immediately. The device keeps the
+**Appearance → Chat on this device → Show conversation status bar** is on by default and applies immediately. The device keeps the
 preference. With the bar hidden, the same model picker opens from the plus menu, and the bar stops fetching
 reply usage. A missing or unrecognized stored value uses the default.
+
+The same group controls message layout, chat width, scrolling through long replies, the send shortcut on
+desktop, and message timestamps. See [chat preferences](../architecture/18-native-client.md#chat-preferences-on-this-device)
+for the defaults and how they work.
 
 The planned **Conversation** group on the Settings screen (#600) will also hold the individual display switches.
 

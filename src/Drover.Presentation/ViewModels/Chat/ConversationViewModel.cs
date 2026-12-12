@@ -2451,8 +2451,11 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
 
     private void DisplayChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
     {
-        ShowList();
-        OnPropertyChanged(string.Empty);
+        if (change.PropertyName is nameof(ConversationDisplaySettings.ShowStatusBar))
+        {
+            ShowList();
+            OnPropertyChanged(string.Empty);
+        }
     }
 
     private void ShowList()

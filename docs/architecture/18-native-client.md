@@ -104,6 +104,23 @@ The appearance choices (theme, mode, accent, and how a working bot shows it work
 
 The pictures taken for this work are in `docs/screenshots/native-foundation/`, native beside web, at 1280 and 360 pixels, dark and light.
 
+### Chat preferences on this device
+
+Account > Appearance groups the device's chat choices under **Chat on this device**.
+These use `ConversationDisplaySettings` and the device settings store. The account appearance API
+does not send or overwrite them. If storage is unavailable, changes last for the app session.
+
+- **Message layout** follows the theme unless the reader chooses Bubbles or Document. The conversation
+  updates existing messages and the thinking indicator without replacing the composer.
+- **Chat width** sets a maximum for messages, live activity, the jump control and the composer.
+  Standard uses the reading measure, Wide uses the work area measure and Full width uses the available space.
+- **Long replies** normally pause when the first line reaches the top. Follow the latest words keeps the end
+  in view until the reader scrolls up. Jump to latest returns to the end in either mode.
+- **Send shortcut** on a keyboard defaults to Enter. Choose Ctrl+Enter or Cmd+Enter to use Enter for a new line,
+  or Send button only to disable the shortcut. Shift+Enter always breaks the line. On touch devices the
+  shortcut choice is hidden and Enter still breaks the line.
+- **Message timestamps** and **Show conversation status bar** remain device choices.
+
 ## Screen checks
 
 Every pull request starts the app on Android, iOS, Linux, Windows and macOS and runs one shared set of screen checks:

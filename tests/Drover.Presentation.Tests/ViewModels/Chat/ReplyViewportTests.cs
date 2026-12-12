@@ -33,5 +33,14 @@ public sealed class ReplyViewportTests
         forget.Should().BeTrue();
     }
 
+    [Fact]
+    public void Following_the_latest_words_continues_past_the_same_first_line()
+    {
+        var rest = ReplyViewport.RestAt(4000, 4300, 4500, 2, out var forget, ReplyScroll.FollowLatest);
+
+        rest.Should().BeNull();
+        forget.Should().BeFalse();
+    }
+
     #endregion
 }

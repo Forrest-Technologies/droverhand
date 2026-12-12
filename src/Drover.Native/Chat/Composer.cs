@@ -1,8 +1,8 @@
 namespace Drover.Native.Chat;
 
 /// <summary>
-/// The console a person writes to a bot in: the field and its actions on one line in one frame, at every width. Enter
-/// sends and Shift+Enter breaks the line; on a touch keyboard Enter breaks the line and Send sends. The field grows
+/// The console a person writes to a bot in: the field and its actions on one line in one frame, at every width. The
+/// chosen desktop shortcut sends; on a touch keyboard Enter breaks the line and Send sends. The field grows
 /// with its text up to a set number of lines, and the buttons stay at its foot. Files chosen with Attach, pasted into the field, or dropped on the conversation all go the
 /// same way. The plus button opens message actions above the field. While the bot works, Stop stands where Send was;
 /// what the bot is doing is shown at the live edge of the conversation, not on the composer.
@@ -10,6 +10,8 @@ namespace Drover.Native.Chat;
 public sealed class Composer : Grid
 {
     #region Private Fields
+
+    private readonly ConversationDisplaySettings? display;
 
     private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace2") };
 
@@ -94,9 +96,10 @@ public sealed class Composer : Grid
 
     #region Constructors
 
-    public Composer()
+    public Composer(ConversationDisplaySettings? display = null)
     {
-        MaxWidth = Tokens.Number("DvMeasure") + Tokens.Number("DvSpace6");
+        this.display = display;
+        ApplyWidth();
 
         voice = Pieces.Make<VoiceComposerViewModel>(this);
         Labelled(attach, IconName.Attach, "Attach file");
@@ -161,11 +164,18 @@ public sealed class Composer : Grid
 
         Loaded += async (_, _) =>
         {
+            if (display is not null)
+            {
+                display.PropertyChanged += DisplayChanged;
+                ApplyWidth();
+            }
+
             PlatformPaste.Join(this);
             await voice.Open();
         };
         Unloaded += async (_, _) =>
         {
+            display?.PropertyChanged -= DisplayChanged;
             PlatformPaste.Leave(this);
             await voice.Leave();
         };
@@ -359,6 +369,17 @@ public sealed class Composer : Grid
 
     #region Showing
 
+    private void DisplayChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
+    {
+        if (change.PropertyName is nameof(ConversationDisplaySettings.Width))
+        {
+            ApplyWidth();
+        }
+    }
+
+    private void ApplyWidth() =>
+        MaxWidth = ConversationMeasure.For(display?.Width ?? ChatWidth.Standard) + Tokens.Number("DvSpace6");
+
     private void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs change) => Show();
 
     private void Show()
@@ -503,8 +524,7 @@ public sealed class Composer : Grid
         }
     }
 
-    // Enter sends and Shift+Enter breaks the line, as on a desktop. On a touch keyboard Enter breaks the line and the
-    // Send button sends.
+    // The person's chosen desktop gesture sends. On a touch keyboard Enter always breaks the line and Send sends.
     private async void Pressed(object sender, KeyRoutedEventArgs key)
     {
         if (key.Key is VirtualKey.Escape && model?.Escape() is true)
@@ -513,10 +533,13 @@ public sealed class Composer : Grid
             return;
         }
 
-        var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-
-        if (key.Key is not VirtualKey.Enter || shift || Targets.IsCoarse)
+        if (key.Key is not VirtualKey.Enter || !SendShortcuts.Sends(
+            display?.SendShortcut ?? SendShortcut.Enter,
+            Targets.IsCoarse,
+            Down(VirtualKey.Shift),
+            Down(VirtualKey.Control),
+            Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows),
+            Down(VirtualKey.Menu)))
         {
             return;
         }
@@ -524,6 +547,10 @@ public sealed class Composer : Grid
         key.Handled = true;
         await Send();
     }
+
+    private static bool Down(VirtualKey key) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
     private async Task Send()
     {
