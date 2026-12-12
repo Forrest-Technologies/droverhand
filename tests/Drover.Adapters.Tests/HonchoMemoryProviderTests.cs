@@ -11,6 +11,30 @@ public sealed class HonchoMemoryProviderTests : MemoryProviderConformance
     #region Public Methods
 
     [Fact]
+    public async Task Only_distinct_rendered_facts_spend_the_allowance()
+    {
+        const string First = "Use the private \"release\" channel.";
+        const string Second = "Except for public announcements.";
+        var representation = $"{First}\nUse  the private\t\"release\" channel.\n{Second}";
+        using var fixture = new HonchoFixture
+        {
+            Response = JsonSerializer.Serialize(new { representation }),
+        };
+        using var provider = Provider(fixture);
+        var scope = NewScope();
+        var allowance = RecallTextBudget.FactsCharacters([First, Second]);
+
+        var recall = await provider.Recall(scope, new MemoryRecallRequest(null, allowance, [scope.ThreadId]), Token);
+
+        recall!.Facts.Should().Equal(First, Second);
+        recall.OmittedFacts.Should().Be(0);
+        var memory = new RecalledServiceMemory([First, $"  {First}", Second, Second.ToLowerInvariant()], null, 1000);
+        var fit = ServiceRecall.Fit(memory);
+        fit.Shown.Should().Equal(First, Second, Second.ToLowerInvariant());
+        fit.LeftOut.Should().Be(0);
+    }
+
+    [Fact]
     public async Task A_warm_write_and_a_recall_with_drovers_source_ids_each_make_one_request()
     {
         using var fixture = new HonchoFixture();

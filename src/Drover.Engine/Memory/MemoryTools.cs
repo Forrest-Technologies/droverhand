@@ -13,12 +13,12 @@ public static class MemoryTools
 
     private const string NoteIdProperty =
         """
-        "note_id": { "type": "string", "format": "uuid", "description": "The id of one of your notes, as memory_list gives it." }
+        "note_id": { "type": "string", "format": "uuid", "description": "ID from recalled notes or memory_list." }
         """;
 
     private const string TextProperty =
         """
-        "text": { "type": "string", "description": "The note, in your own words: one fact or preference about the person, in a sentence or two." }
+        "text": { "type": "string", "description": "One fact or preference in your own words. Never include secrets." }
         """;
 
     #endregion
@@ -46,7 +46,7 @@ public static class MemoryTools
         new(
             "memory.save",
             "Save a note",
-            "Saves a short note about the person you work for, so you have it in every later conversation with them. One fact or preference to a note, in your own words. When a note you already have changes, change it with memory_change instead of saving another. Never save a password, key, or other secret.",
+            "Save a fact for future chats. Never save passwords, keys or secrets. Use memory_change for edits.",
             Schema(TextProperty, "text"),
             ToolSensitivity.Write,
             async (call, cancellationToken) =>
@@ -65,7 +65,7 @@ public static class MemoryTools
         new(
             "memory.change",
             "Change a note",
-            "Rewrites one of your notes about the person you work for, when what it says has changed or to merge two notes into one. The note is replaced by the new text.",
+            "Replace a note by ID to correct or consolidate facts about this person.",
             Schema($"{NoteIdProperty.Trim()},\n{TextProperty.Trim()}", "note_id", "text"),
             ToolSensitivity.Write,
             async (call, cancellationToken) =>
@@ -85,7 +85,7 @@ public static class MemoryTools
         new(
             "memory.forget",
             "Remove a note",
-            "Removes one of your notes about the person you work for, when it no longer holds or the person asks you to forget it.",
+            "Remove a stale note by ID or forget it at the person's request.",
             Schema(NoteIdProperty, "note_id"),
             ToolSensitivity.Write,
             async (call, cancellationToken) =>
@@ -104,7 +104,7 @@ public static class MemoryTools
         new(
             "memory.list",
             "List notes",
-            "Lists every note you keep about the person you work for, oldest first, with each one's id, and how many characters they use of what they may hold.",
+            "List all notes for this person, oldest first, with IDs and storage limits.",
             JsonElement.Parse("""{ "type": "object", "properties": {} }"""),
             ToolSensitivity.Read,
             async (call, cancellationToken) =>

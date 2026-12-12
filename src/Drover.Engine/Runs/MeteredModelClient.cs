@@ -11,17 +11,20 @@ public sealed class MeteredModelClient(IModelChatClient inner, RunSession sessio
 
     private double calibration = 1;
 
+    private bool? cacheObserved;
+
     #endregion
 
     #region Interface Implementations
 
     public async Task<ModelChatResponse> GetResponse(ModelChatRequest request, CancellationToken cancellation = default)
     {
-        var rawEstimate = TokenEstimate.Request(request);
+        var folded = cacheObserved is false ? RepeatedToolResults.Fold(request, keepRecent) : request;
+        var rawEstimate = TokenEstimate.Request(folded);
         var refusedEstimate = (long?)null;
         while (true)
         {
-            var (given, estimate, givenRawEstimate, limit) = Prepare(request, rawEstimate, refusedEstimate);
+            var (given, estimate, givenRawEstimate, limit) = Prepare(folded, rawEstimate, refusedEstimate);
             var messageId = await BeginStep(estimate, given != request);
             try
             {
@@ -51,11 +54,12 @@ public sealed class MeteredModelClient(IModelChatClient inner, RunSession sessio
         ModelChatRequest request,
         [EnumeratorCancellation] CancellationToken cancellation = default)
     {
-        var rawEstimate = TokenEstimate.Request(request);
+        var folded = cacheObserved is false ? RepeatedToolResults.Fold(request, keepRecent) : request;
+        var rawEstimate = TokenEstimate.Request(folded);
         var refusedEstimate = (long?)null;
         while (true)
         {
-            var (given, estimate, givenRawEstimate, limit) = Prepare(request, rawEstimate, refusedEstimate);
+            var (given, estimate, givenRawEstimate, limit) = Prepare(folded, rawEstimate, refusedEstimate);
             var messageId = await BeginStep(estimate, given != request);
             await using var stream = inner.GetStreamingResponse(given, cancellation).GetAsyncEnumerator(cancellation);
             IReadOnlyList<ModelBalance> balances = [];
@@ -137,8 +141,15 @@ public sealed class MeteredModelClient(IModelChatClient inner, RunSession sessio
 
     private void Calibrate(ModelTokenUsage? usage, long rawEstimate)
     {
+        // Moving the recent window would invalidate a previously cached prefix on every poll.
+        if (usage?.CachedInputTokens is > 0)
+        {
+            cacheObserved = true;
+        }
+
         if (usage?.InputTokens is > 0)
         {
+            cacheObserved ??= false;
             calibration = TokenEstimate.Calibration(usage.InputTokens.Value, rawEstimate);
         }
     }
