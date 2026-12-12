@@ -33,6 +33,9 @@ internal sealed class CopilotRequestHeaders : PipelinePolicy
             (name, value) => request.Headers.TryAddWithoutValidation(name, value));
     }
 
+    public static void Apply(HttpRequestMessage request, string body) =>
+        Apply(request, InitiatedByAgent(body), HasVision(body));
+
     #endregion
 
     #region Interface Implementations

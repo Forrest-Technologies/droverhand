@@ -47,15 +47,35 @@ public sealed class CopilotPlanProvider(
             throw ModelProviderException.FromStatus((int)HttpStatusCode.Unauthorized);
         }
 
-        return new CopilotChatClient(
-            new ProtocolChatClient(
+        var transport = CopilotProtocol.Select(modelId) switch
+        {
+            CopilotProtocolKind.AnthropicMessages => AnthropicModelClient.Create(
+                httpClients,
+                HttpClientName,
+                Destination(connection),
+                apiKey,
+                modelId,
+                settings,
+                CopilotProtocol.AnthropicCapabilities(),
+                static () => new CopilotHttpHeadersHandler()),
+            CopilotProtocolKind.Responses => new ResponsesChatClient(
+                httpClients.CreateClient(HttpClientName),
+                new ResponsesDestination(Destination(connection), apiKey, new Dictionary<string, string>()),
+                modelId,
+                settings,
+                ResponsesRules.Key,
+                CopilotRequestHeaders.Instance),
+            _ => new ProtocolChatClient(
                 httpClients.CreateClient(HttpClientName),
                 new ModelEndpoint(Kind, Destination(connection)),
                 apiKey,
                 modelId,
                 settings,
                 false,
-                CopilotRequestHeaders.Instance));
+                CopilotRequestHeaders.Instance),
+        };
+
+        return new CopilotChatClient(transport);
     }
 
     public Task<IReadOnlyList<ModelInfo>> ListModels(

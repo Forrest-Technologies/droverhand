@@ -112,8 +112,10 @@ internal static class CopilotCatalog
                     Streaming = true,
                     Vision = vision,
                     Reasoning = reasoning,
+                    StructuredOutput = Flag(supports, "structured_outputs") || Flag(supports, "structured_output"),
+                    PdfInput = Flag(supports, "pdf_input"),
                 },
-                []));
+                [CopilotProtocol.Trait(id)]));
     }
 
     private static bool Flag(JsonElement supports, string name) =>

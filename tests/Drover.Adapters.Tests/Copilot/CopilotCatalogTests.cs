@@ -21,6 +21,7 @@ public sealed class CopilotCatalogTests
         models.Should().ContainSingle().Which.Id.Should().Be("kept");
         models[0].Capabilities.Vision.Should().BeTrue();
         models[0].Capabilities.ToolCalling.Should().BeTrue();
+        models[0].Traits.Should().Contain("copilot-protocol:chatcompletions");
     }
 
     [Fact]
