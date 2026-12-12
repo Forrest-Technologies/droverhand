@@ -31,13 +31,13 @@ internal sealed class DesktopNotificationSink(
 
     #region Public Methods
 
-    public void Show(string body, string address, long version)
+    public void Show(string body, string address, long version, Action<string>? reply)
     {
         lock (gate)
         {
             if (!disposed && version == currentVersion)
             {
-                notifications.Show(body, address, version);
+                notifications.Show(body, address, version, reply);
             }
         }
     }
@@ -108,7 +108,7 @@ internal sealed class DesktopNotificationSelections
 
 internal interface ISystemNotification : IDisposable
 {
-    void Show(string body, string address, long version);
+    void Show(string body, string address, long version, Action<string>? reply);
 
     void Clear();
 }
@@ -118,7 +118,7 @@ internal sealed class UnavailableSystemNotification : ISystemNotification
 {
     #region Interface Implementations
 
-    public void Show(string body, string address, long version)
+    public void Show(string body, string address, long version, Action<string>? reply)
     {
     }
 
@@ -230,14 +230,14 @@ internal sealed class WindowsSystemNotification : ISystemNotification
 
     #region Interface Implementations
 
-    public void Show(string body, string address, long version)
+    public void Show(string body, string address, long version, Action<string>? reply)
     {
         var id = NextIconId();
         destinations[id] = new(id, address, version, Interlocked.Increment(ref sequence));
         var shown = Data(id, MessageFlag | IconFlag | TipFlag | InfoFlag);
         shown.Icon = LoadIcon(nint.Zero, new(32512));
         shown.Tip = "DroverHand";
-        shown.InfoTitle = "DroverHand";
+        shown.InfoTitle = reply is null ? "DroverHand · Review request" : "DroverHand · Reply ready";
         shown.Info = NotificationText.Cut(body, NotificationText.MaxCodeUnits);
         if (!ShellNotifyIcon(Add, ref shown))
         {
@@ -478,11 +478,21 @@ internal sealed class MacSystemNotification(Action<string, long> open) : ISystem
 
     #region Interface Implementations
 
-    public void Show(string body, string address, long version)
+    public void Show(string body, string address, long version, Action<string>? reply)
     {
         var id = Guid.NewGuid().ToString("N");
         var notification = Send(Send(Class("NSUserNotification"), Selector("alloc")), Selector("init"));
         Send(notification, Selector("setTitle:"), NativeString("DroverHand"));
+        if (reply is not null)
+        {
+            Send(notification, Selector("setHasReplyButton:"), 1);
+            Send(notification, Selector("setResponsePlaceholder:"), NativeString("Reply to bot"));
+        }
+        else
+        {
+            Send(notification, Selector("setHasActionButton:"), 1);
+            Send(notification, Selector("setActionButtonTitle:"), NativeString("Review request"));
+        }
         Send(notification, Selector("setInformativeText:"), NativeString(body));
         var userInfo = Send(
             Class("NSDictionary"),
@@ -490,7 +500,7 @@ internal sealed class MacSystemNotification(Action<string, long> open) : ISystem
             NativeString(id),
             identifierKey);
         Send(notification, Selector("setUserInfo:"), userInfo);
-        destinations[id] = new(id, notification, open, address, version, Interlocked.Increment(ref sequence));
+        destinations[id] = new(id, notification, open, reply, address, version, Interlocked.Increment(ref sequence));
         Send(availableCenter, Selector("deliverNotification:"), notification);
         Trim();
     }
@@ -542,7 +552,10 @@ internal sealed class MacSystemNotification(Action<string, long> open) : ISystem
     {
         if (Identifier(notification) is { } id)
         {
-            Remove(id, invoke: true);
+            var response = Send(notification, Selector("response"));
+            var value = Send(response, Selector("string"));
+            var bytes = Send(value, Selector("UTF8String"));
+            Remove(id, invoke: true, bytes == 0 ? null : Marshal.PtrToStringUTF8(bytes));
         }
     }
 
@@ -577,7 +590,7 @@ internal sealed class MacSystemNotification(Action<string, long> open) : ISystem
         return bytes == nint.Zero ? null : Marshal.PtrToStringUTF8(bytes);
     }
 
-    private static void Remove(string id, bool invoke)
+    private static void Remove(string id, bool invoke, string? draft = null)
     {
         if (!destinations.TryRemove(id, out var destination))
         {
@@ -586,7 +599,11 @@ internal sealed class MacSystemNotification(Action<string, long> open) : ISystem
 
         Send(center, Selector("removeDeliveredNotification:"), destination.Notification);
         Send(destination.Notification, Selector("release"));
-        if (invoke)
+        if (invoke && destination.Reply is { } reply && !string.IsNullOrWhiteSpace(draft))
+        {
+            reply(draft.Trim());
+        }
+        else if (invoke)
         {
             destination.Open(destination.Address, destination.Version);
         }
@@ -615,6 +632,7 @@ internal sealed class MacSystemNotification(Action<string, long> open) : ISystem
         string Id,
         nint Notification,
         Action<string, long> Open,
+        Action<string>? Reply,
         string Address,
         long Version,
         long Sequence);
@@ -665,7 +683,12 @@ internal sealed class LinuxSystemNotification : ISystemNotification
 
     private const string DefaultAction = "default";
 
-    private static readonly string[] actions = [DefaultAction, "Open conversation"];
+    private static readonly string[] actions =
+        [DefaultAction, "Open conversation", "open", "Open conversation", "quiet", "Quiet for 1 hour"];
+
+    private static readonly string[] review = [DefaultAction, "Review request", "open", "Review request"];
+
+    private readonly Dictionary<string, long> quietUntil = [];
 
     private static readonly KeyValuePair<string, VariantValue>[] hints = [];
 
@@ -714,15 +737,20 @@ internal sealed class LinuxSystemNotification : ISystemNotification
 
     #region Interface Implementations
 
-    public void Show(string body, string address, long version)
+    public void Show(string body, string address, long version, Action<string>? reply)
     {
         long current;
         lock (gate)
         {
+            if (reply is not null && quietUntil.GetValueOrDefault(address) > Environment.TickCount64)
+            {
+                return;
+            }
+
             current = epoch;
         }
 
-        Track(() => Send(body, address, version, current));
+        Track(() => Send(body, address, version, current, reply is null));
     }
 
     public void Clear()
@@ -731,6 +759,7 @@ internal sealed class LinuxSystemNotification : ISystemNotification
         lock (gate)
         {
             epoch++;
+            quietUntil.Clear();
             ids = [.. destinations.Keys];
             destinations.Clear();
         }
@@ -807,7 +836,7 @@ internal sealed class LinuxSystemNotification : ISystemNotification
         }
     }
 
-    private async Task Send(string body, string address, long version, long shownEpoch)
+    private async Task Send(string body, string address, long version, long shownEpoch, bool approval)
     {
         try
         {
@@ -817,7 +846,7 @@ internal sealed class LinuxSystemNotification : ISystemNotification
                 return;
             }
 
-            var id = await Notify(NotificationText.EscapeIfMarkup(body, await BodyMarkup()));
+            var id = await Notify(NotificationText.EscapeIfMarkup(body, await BodyMarkup()), approval);
             var old = Remember(id, address, version, shownEpoch);
             await Task.WhenAll(old.Select(CloseQuietly));
         }
@@ -924,7 +953,7 @@ internal sealed class LinuxSystemNotification : ISystemNotification
         return writer.CreateMessage();
     }
 
-    private Task<uint> Notify(string body)
+    private Task<uint> Notify(string body, bool approval)
     {
         using var writer = connection.GetMessageWriter();
         writer.WriteMethodCallHeader(Destination, Path, Interface, "Notify", "susssasa{sv}i");
@@ -933,7 +962,7 @@ internal sealed class LinuxSystemNotification : ISystemNotification
         writer.WriteString(string.Empty);
         writer.WriteString("DroverHand");
         writer.WriteString(body);
-        writer.WriteArray(actions);
+        writer.WriteArray(approval ? review : actions);
         writer.WriteDictionary(hints);
         writer.WriteInt32(-1);
         return connection.CallMethodAsync(
@@ -1005,7 +1034,26 @@ internal sealed class LinuxSystemNotification : ISystemNotification
             return;
         }
 
-        if (signal.Action == DefaultAction && Forget(signal.Id) is { } destination)
+        if (signal.Action == "quiet")
+        {
+            lock (gate)
+            {
+                if (destinations.Remove(signal.Id, out var muted))
+                {
+                    if (quietUntil.Count >= 128)
+                    {
+                        quietUntil.Remove(quietUntil.MinBy(entry => entry.Value).Key);
+                    }
+
+                    quietUntil[muted.Address] = Environment.TickCount64 + 3_600_000;
+                    Track(() => CloseQuietly(signal.Id));
+                }
+            }
+
+            return;
+        }
+
+        if (signal.Action is DefaultAction or "open" && Forget(signal.Id) is { } destination)
         {
             Track(() => CloseQuietly(signal.Id));
             Open(destination);

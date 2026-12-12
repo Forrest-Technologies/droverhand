@@ -21,6 +21,13 @@ public static class NotificationText
     /// </summary>
     public static string Sanitize(string value)
     {
+        // The usual single-line status can go straight to the system without a copy.
+        if (value.AsSpan().IndexOfAnyExceptInRange(' ', '~') < 0
+            && !value.StartsWith(' ') && !value.EndsWith(' ') && !value.Contains("  ", StringComparison.Ordinal))
+        {
+            return Cut(value, MaxCodeUnits);
+        }
+
         var buffer = new StringBuilder(value.Length);
         var pendingSpace = false;
 
@@ -106,24 +113,19 @@ public static class NotificationText
             return value;
         }
 
-        var info = new StringInfo(value);
-        var count = info.LengthInTextElements;
-        var taken = 0;
         var units = 0;
-
-        for (var index = 0; index < count; index++)
+        while (units < mostUnits)
         {
-            var element = info.SubstringByTextElements(index, 1);
-            if (units + element.Length > mostUnits)
+            var size = StringInfo.GetNextTextElementLength(value.AsSpan(units));
+            if (units + size > mostUnits)
             {
                 break;
             }
 
-            units += element.Length;
-            taken++;
+            units += size;
         }
 
-        return taken == 0 ? string.Empty : info.SubstringByTextElements(0, taken);
+        return value[..units];
     }
 
     #endregion

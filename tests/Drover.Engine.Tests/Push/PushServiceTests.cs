@@ -25,7 +25,8 @@ public sealed class PushServiceTests(PostgresServer postgres)
         var storedReply = (await world.ReadMessages(threadId)).Last(message => message.Role == MessageRole.Assistant);
 
         wake.Should().NotBeNull();
-        wake!.BotName.Should().Be(botName);
+        wake!.Notifies.Should().BeTrue();
+        wake.BotName.Should().Be(botName);
         wake.ReplyText.Should().Be($"{prefix}😀…");
         new StringInfo(wake.ReplyText!).LengthInTextElements.Should().Be(PushService.MaxReplyTextElements);
         wake.ConversationTitle.Should().Be(thread.Title);
@@ -58,6 +59,13 @@ public sealed class PushServiceTests(PostgresServer postgres)
         preview!.Length.Should().BeLessThanOrEqualTo(PushService.MaxReplyTextCodeUnits);
         preview.Should().EndWith("…");
     }
+
+    [Theory]
+    [InlineData("## **Done**\n\nSee [details](https://example.org) and `file_name`.", "Done See details and file_name.")]
+    [InlineData("a\t b\u202E  c", "a b c")]
+    [InlineData("  ", null)]
+    public void Preview_renders_plain_words(string source, string? words) =>
+        PushService.PreviewReplyText(source).Should().Be(words);
 
     #endregion
 }

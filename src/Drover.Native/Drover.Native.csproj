@@ -111,6 +111,10 @@
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
     <!-- Keep cookies in the handler's own container. The secure session is restored through the device store. -->
     <UseNativeHttpHandler>false</UseNativeHttpHandler>
+    <!-- Device extensions require their own Apple provisioning profile. -->
+    <RunWidgetEnabled Condition="$(RuntimeIdentifier.StartsWith('iossimulator-')) Or '$(DroverWidgetProfile)' != ''">true</RunWidgetEnabled>
+    <DefineConstants Condition="'$(RunWidgetEnabled)' == 'true'">$(DefineConstants);DROVER_LIVE_ACTIVITY</DefineConstants>
+    <RunWidgetOutput>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(RuntimeIdentifier)/Activity</RunWidgetOutput>
   </PropertyGroup>
 
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'desktop'">
@@ -353,6 +357,15 @@
       <PackageReference Remove="Uno.Sdk.Extras" />
       <PackageReference Remove="Uno.Settings.DevServer" />
     </ItemGroup>
+  </Target>
+
+  <ItemGroup Condition="'$(RunWidgetEnabled)' == 'true'">
+    <NativeReference Include="$(RunWidgetOutput)/DroverStatus.framework" Kind="Framework" />
+    <AdditionalAppExtensions Include="$(RunWidgetOutput)" Name="RunWidget" BuildOutput="." CodesignWarnIfNoEntitlements="false" />
+  </ItemGroup>
+
+  <Target Name="BuildRunWidget" BeforeTargets="PrepareForBuild" Condition="'$(RunWidgetEnabled)' == 'true'">
+    <Exec Command="bash Platforms/iOS/Activity/build.sh &quot;$(RunWidgetOutput)&quot; &quot;$(RuntimeIdentifier)&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot; &quot;$(DroverWidgetProfile)&quot;" />
   </Target>
 
 </Project>

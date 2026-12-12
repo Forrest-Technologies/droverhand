@@ -43,5 +43,14 @@ public sealed class NotificationTextTests
         cut.Should().NotContain(emoji);
     }
 
+    [Fact]
+    public void Clean_sentences_are_reused_and_cuts_keep_combining_sequences_whole()
+    {
+        const string Body = "Sample bot finished.";
+        NotificationText.Sanitize(Body).Should().BeSameAs(Body);
+        NotificationText.Sanitize("  Two   words  ").Should().Be("Two words");
+        NotificationText.Cut("aX\u0301b", 2).Should().Be("a");
+    }
+
     #endregion
 }

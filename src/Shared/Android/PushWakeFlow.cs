@@ -64,7 +64,10 @@ internal sealed class PushWakeFlow(DroverApi api, ILogger logger)
             {
                 if (wake is { } text && text.ThreadId == wakeUp.Thread)
                 {
-                    await notices.Show(text, canReply: wakeUp.Kind == "run.finished");
+                    if (text.Notifies is not false)
+                    {
+                        await notices.Show(text, canReply: wakeUp.Kind is "run.finished" or "outreach.message");
+                    }
                 }
                 else
                 {
@@ -109,7 +112,8 @@ internal sealed class PushWakeFlow(DroverApi api, ILogger logger)
         var root = document.RootElement;
         if (root.ValueKind == JsonValueKind.Object
             && root.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String
-            && kind.GetString() is ("device.test" or "run.finished" or "run.failed" or "approval.waiting" or "outreach.message") and var name
+            && kind.GetString() is ("device.test" or "run.finished" or "run.failed" or "approval.waiting"
+                or "secret_input.waiting" or "outreach.message") and var name
             && root.TryGetProperty("thread", out var thread) && thread.ValueKind == JsonValueKind.String
             && thread.TryGetGuid(out var id) && (id != Guid.Empty || name == "device.test")
             && (!root.TryGetProperty("user", out var intended)
