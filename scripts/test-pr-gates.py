@@ -62,8 +62,15 @@ class Gates(unittest.TestCase):
                 for result in ("cancelled", "failure", "skipped", "success"):
                     self.assertEqual(passes(gate, **{**env, platform: result}), result == env[platform])
 
-    def test_analysis_and_mobile_variants(self):
-        for group in (security["codeql"], native["android"], native["ios"]):
+    def test_codeql_keeps_the_base_configuration(self):
+        analysis = security["codeql"]
+        self.assertEqual(analysis["name"], "Static analysis (CodeQL)")
+        init = next(step for step in analysis["steps"] if "codeql-action/init@" in step["uses"])
+        self.assertEqual(init["with"]["languages"], "csharp, actions, javascript-typescript, python")
+        self.assertEqual(init["with"]["queries"], "security-extended")
+
+    def test_mobile_variants(self):
+        for group in (native["android"], native["ios"]):
             for result in ("success", "failure", "cancelled", "skipped"):
                 self.assertEqual(passes(group, RESULT=result), result == "success")
 

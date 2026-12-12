@@ -171,8 +171,9 @@ unexpected skip or cancelled suite cannot satisfy the required check.
 
 On pushes to `develop` and `main`, the repeat native run starts after the core jobs finish. New pushes cancel
 superseded runs before they take scarce Mac slots. The Android release workflow only cancels superseded PR
-runs. CodeQL runs C# separately from Actions, JavaScript/TypeScript and Python. Both groups use the extended
-security queries and must pass for `Static analysis (CodeQL)` to succeed.
+runs. CodeQL keeps C#, Actions, JavaScript/TypeScript and Python in the same job with extended
+queries so GitHub can compare the scan with the base branch. PRs can restore CodeQL dependencies.
+Only protected pushes can save them.
 
 Only protected pushes populate the CI Android download cache and the Docker dependency cache. PR builds use
 read-only restore actions. The Compose check imports a matching dependency stage if available. It always

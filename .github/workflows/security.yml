@@ -15,16 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  analyze:
-    name: CodeQL analysis (${{ matrix.group }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - group: CSharp
-            languages: csharp
-          - group: Scripts
-            languages: actions, javascript-typescript, python
+  codeql:
+    name: Static analysis (CodeQL)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -36,23 +28,12 @@ jobs:
           persist-credentials: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          languages: ${{ matrix.languages }}
+          languages: csharp, actions, javascript-typescript, python
           build-mode: none
           queries: security-extended
+          # Keep the job and language configuration stable for base-branch alert comparisons.
+          dependency-caching: ${{ github.event_name == 'push' && github.ref_protected && 'full' || 'restore' }}
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-
-  codeql:
-    name: Static analysis (CodeQL)
-    needs: analyze
-    if: always()
-    runs-on: ubuntu-latest
-    permissions: {}
-    timeout-minutes: 5
-    steps:
-      - name: Require both analysis groups
-        env:
-          RESULT: ${{ needs.analyze.result }}
-        run: test "$RESULT" = success
 
   dependency-review:
     name: New dependencies (vulnerabilities and licenses)
