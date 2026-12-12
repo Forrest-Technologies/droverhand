@@ -198,25 +198,74 @@ jobs:
           path: "**/TestResults/**"
           if-no-files-found: ignore
 
+  native-plan:
+    name: Determine native coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo scope=push >> "$GITHUB_OUTPUT"
+          else
+            # Compare the tested merge tree to its base. Deletions and both sides of renames count.
+            test "$(git rev-parse HEAD^1)" = "$BASE"
+            if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude,top)docs/**' ':(exclude,glob)**/*.md'; then
+              echo scope=docs >> "$GITHUB_OUTPUT"
+            else
+              status=$?
+              test "$status" = 1
+              echo scope=clients >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+  native:
+    needs: native-plan
+    if: needs.native-plan.outputs.scope == 'clients'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] Pinned by the tested commit.
+
+  # Let superseded pushes cancel before they take hosted Mac slots from pull requests.
+  native-push:
+    needs: build-test
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] Pinned by the pushed commit.
+
   # The required check. It passes only when the build, the format check, and every test job passed.
   build-test:
     name: Build, format, test
     if: always()
-    needs: [build, format, engine-tests, other-tests, server-tests]
+    needs: [build, format, engine-tests, other-tests, server-tests, native-plan, native]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Require the build, format check and every test job
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          for result in $RESULTS; do
-            if [ "$result" != success ]; then
-              echo "::error::A required job ended with: $result"
-              exit 1
-            fi
-          done
+          jq -e --arg event "$GITHUB_EVENT_NAME" '
+            .["native-plan"].outputs.scope as $scope |
+            (del(.native) | all(.[]; .result == "success")) and
+            (if $event == "pull_request" and $scope == "clients" then .native.result == "success"
+             elif ($event == "pull_request" and $scope == "docs") or ($event == "push" and $scope == "push")
+             then .native.result == "skipped"
+             else false end)
+          ' <<< "$RESULTS"
 
   compose:
     name: Compose builds and starts within budget
@@ -228,6 +277,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Protected pushes do a cold build. Only PRs download the matching dependency stage.
+      - name: Look up the Docker dependency layers
+        id: layers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/docker-deps
+          key: docker-deps-v1-${{ runner.arch }}-${{ hashFiles('Dockerfile', '.dockerignore', 'global.json', 'nuget.config', 'Directory.*.props', 'src/**/*.csproj', 'tools/**/*.csproj') }}
+          lookup-only: ${{ github.event_name == 'push' }}
       - name: Validate compose files
         env:
           DROVER_DOMAIN: drover.example.org
@@ -273,7 +330,11 @@ jobs:
             test "$(wc -l < /proc/swaps)" = "1"
           fi
           start=$(date +%s)
-          docker buildx build --builder budget --load -t drover:local .
+          cache=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ -f "$RUNNER_TEMP/docker-deps/index.json" ]; then
+            cache+=(--cache-from "type=local,src=$RUNNER_TEMP/docker-deps" --no-cache-filter build,runtime)
+          fi
+          docker buildx build --builder budget "${cache[@]}" --load -t drover:local .
           build_seconds=$(( $(date +%s) - start ))
           image_bytes=$(docker image inspect drover:local --format '{{.Size}}')
           peak_bytes=$(cat "$cgroup/memory.peak")
@@ -399,6 +460,17 @@ jobs:
           done
           echo "ready stayed at ${code} with the database stopped"
           exit 1
+      - name: Export dependency layers after a successful cold build
+        if: github.event_name == 'push' && github.ref_protected && steps.layers.outputs.cache-hit != 'true'
+        run: |
+          docker buildx build --builder budget --target dependencies \
+            --cache-to "type=local,dest=$RUNNER_TEMP/docker-deps,mode=min" .
+      - name: Share only dependencies with PR builds
+        if: github.event_name == 'push' && github.ref_protected && steps.layers.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/docker-deps
+          key: ${{ steps.layers.outputs.cache-primary-key }}
       - name: Logs on failure
         if: failure()
         run: docker compose logs --no-color

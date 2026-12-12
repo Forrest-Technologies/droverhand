@@ -37,7 +37,7 @@ permissions: {}
 
 concurrency:
   group: android-preview-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

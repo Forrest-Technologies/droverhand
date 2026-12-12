@@ -1,19 +1,9 @@
 name: Native clients
 
 on:
-  pull_request:
-    # Documentation alone cannot change a native build. These checks are not required, so skipping is safe.
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-  push:
-    branches: [main, develop]
+  workflow_call:
 
 permissions: {}
-
-concurrency:
-  group: native-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   DOTNET_NOLOGO: "true"
@@ -36,8 +26,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Cache Android dependency downloads
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Android dependency downloads
+        id: downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ env.NUGET_PACKAGES }}
@@ -178,6 +169,19 @@ jobs:
           name: native-android-development
           path: src/Drover.Native/bin/Release/net11.0-android/*-Signed.apk
           if-no-files-found: error
+
+      - name: Share Android downloads from protected branches
+        if: github.event_name == 'push' && github.ref_protected && matrix.variant == 'shipping' && steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.NUGET_PACKAGES }}
+            ~/.m2/repository
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.cache/dotnet-android/MavenCacheDirectory
+            ~/.local/share/Xamarin/zips
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
 
   android:
     name: Android
@@ -527,3 +531,26 @@ jobs:
           name: native-browser
           path: artifacts/native/wwwroot
           if-no-files-found: error
+
+  verify:
+    name: Verify native clients
+    needs: [android, ios, desktop, browser]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Require all applicable clients
+        env:
+          ANDROID: ${{ needs.android.result }}
+          DESKTOP: ${{ needs.desktop.result }}
+          BROWSER: ${{ needs.browser.result }}
+          IOS: ${{ needs.ios.result }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          test "$ANDROID $DESKTOP $BROWSER" = "success success success"
+          if [ "$FORK" = true ]; then
+            test "$IOS" = skipped
+          else
+            test "$IOS" = success
+          fi

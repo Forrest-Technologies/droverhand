@@ -151,7 +151,7 @@ Two more settings the checks themselves depend on, found on the first pull reque
 | Workflow | Triggers | Jobs |
 | --- | --- | --- |
 | `ci.yml` | Pull request, push to `main` and `develop` | Restore, a Debug build of the Web SDK test projects (local builds run Debug), build with warnings as errors, format check, all tests including the isolation suite (six server shards, the engine suite and all remaining projects run in parallel under the required `Build, format, test` check), vulnerable package check, license check. Compose: validate the file, build the image under a 2 GB memory limit, start it, wait for health, and check that the browser client is served at the root and `/native/` sends the browser there. |
-| `native.yml` | Pull request, push to `main` and `develop` | The native client: Android builds and emulator checks, iOS simulator checks on pushes and same-repository PRs, desktop builds on Linux, macOS, and Windows, and the browser publish with its voice check under the server's content security policy. The browser smoke check (`scripts/check-native-browser.mjs`) is switched off in CI for now and runs locally only (#1464). |
+| `native.yml` | Called by `ci.yml` | The native client: Android builds and emulator checks, iOS simulator checks on pushes and same-repository PRs, desktop builds on Linux, macOS, and Windows, and the browser publish with its voice check under the server's content security policy. The browser smoke check (`scripts/check-native-browser.mjs`) is switched off in CI for now and runs locally only (#1464). |
 | `security.yml` | Pull request, push to `main` and `develop`, weekly | CodeQL, dependency review, secret scan, workflow lint, Dockerfile lint |
 | `android-preview.yml` | Pull request affecting Android, push to protected `develop` or `main`, legacy Android preview tag | Build APK; protected pushes sign in the Android environment and publish a prerelease from `develop` or stable APK from `main`. Android releases do not change the desktop latest-release pointer. |
 | `release.yml` | Version tag | Verify the tag is on `main`, build, test, SBOM, source archive, provenance and SBOM attestations, GitHub release. No images. |
@@ -161,10 +161,29 @@ Every third-party action is pinned to a full commit SHA with its version in a co
 
 The secret scanner and the workflow linter are downloaded as release binaries and verified against checksums written in the workflow file.
 
+### Required client checks and runner capacity
+
+On pull requests, `Build, format, test` waits for the native workflow as well as the core jobs. The plan compares
+the merge tree with its first parent and verifies that parent against the PR base SHA. Only changes confined to
+`docs/` and Markdown files skip the entire client suite. A fork runs Android, desktop and browser checks. The
+hosted Xcode runner remains limited to same-repository PRs and protected branch pushes. A failed plan,
+unexpected skip or cancelled suite cannot satisfy the required check.
+
+On pushes to `develop` and `main`, the repeat native run starts after the core jobs finish. New pushes cancel
+superseded runs before they take scarce Mac slots. The Android release workflow only cancels superseded PR
+runs. CodeQL runs C# separately from Actions, JavaScript/TypeScript and Python. Both groups use the extended
+security queries and must pass for `Static analysis (CodeQL)` to succeed.
+
+Only protected pushes populate the CI Android download cache and the Docker dependency cache. PR builds use
+read-only restore actions. The Compose check imports a matching dependency stage if available. It always
+compiles the checked-out sources, applies runtime updates, measures the 2 GB build, scans the image and runs
+the deployment tests. Protected pushes build cold and export only the dependency stage after the tests pass.
+
 ### Measuring pull request latency
 
-Measure from the first job start on a PR revision to the last required check finishing. Track the last native
-check separately, including the time queued between jobs. Compare the median and slowest run across at least
+Measure from the first job start on a PR revision to the last required check finishing. Track the last core test and native
+check separately, including the time queued between jobs. Since native verification joined the required gate,
+compare historical core timings with the last core job and historical native timings with the native summary. Compare the median and slowest run across at least
 five comparable successful revisions per group. Keep fork and same-repository results separate because forks
 do not run iOS. Record failures, reruns and total runner minutes alongside elapsed time.
 

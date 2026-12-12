@@ -15,8 +15,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  codeql:
-    name: Static analysis (CodeQL)
+  analyze:
+    name: CodeQL analysis (${{ matrix.group }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: CSharp
+            languages: csharp
+          - group: Scripts
+            languages: actions, javascript-typescript, python
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -28,10 +36,23 @@ jobs:
           persist-credentials: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          languages: csharp, actions, javascript-typescript, python
+          languages: ${{ matrix.languages }}
           build-mode: none
           queries: security-extended
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+
+  codeql:
+    name: Static analysis (CodeQL)
+    needs: analyze
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Require both analysis groups
+        env:
+          RESULT: ${{ needs.analyze.result }}
+        run: test "$RESULT" = success
 
   dependency-review:
     name: New dependencies (vulnerabilities and licenses)
@@ -99,6 +120,7 @@ jobs:
         run: |
           python3 scripts/check-release-workflow.py
           bash scripts/test-wait-ios-simulator.sh
+          /usr/bin/python3 scripts/test-pr-gates.py
           python3 scripts/test-android-release-metadata.py
           python3 scripts/test-android-release-notes.py
           python3 scripts/test-check-desktop-assets.py
