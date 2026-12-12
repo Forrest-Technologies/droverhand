@@ -45,6 +45,12 @@ public sealed class UnusableToolRequestsTests
         <｜DSML｜calls><｜DSML｜invoke name="sandbox.run"><｜DSML｜parameter name="command">ls</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜calls
         """;
 
+    private const string OrphanedInvocations = """
+        <｜DSML｜invoke name="browser" string="true">x</｜DSML｜parameter></｜DSML｜invoke>
+        <｜DSML｜invoke name="sandbox_run"><｜DSML｜parameter name="command" string="true">ls -la</｜DSML｜parameter></｜DSML｜invoke>
+        </｜DSML｜calls>
+        """;
+
     #endregion
 
     #region Detection
@@ -102,6 +108,21 @@ public sealed class UnusableToolRequestsTests
         handoff.ParametersSet();
 
         handoff.AnswerUnusable.Should().BeTrue("a handoff answer cut off inside a request is marked too");
+    }
+
+    [Fact]
+    public void A_persisted_orphaned_protocol_reply_is_marked_unusable_after_reload()
+    {
+        var reply = Message("assistant", false, new PartView("text", OrphanedInvocations)) with
+        {
+            RunId = Guid.CreateVersion7(),
+        };
+
+        var reloaded = new[] { reply }.ToChatMessages().Single();
+
+        reloaded.UnusableToolRequest.Should().BeTrue();
+        reloaded.Text.Should().Be(OrphanedInvocations);
+        reloaded.Tools.Should().BeEmpty();
     }
 
     [Fact]

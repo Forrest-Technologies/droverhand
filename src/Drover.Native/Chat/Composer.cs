@@ -23,6 +23,12 @@ public sealed class Composer : Grid
 
     private readonly Grid quoteRow = new() { Visibility = Visibility.Collapsed };
 
+    private readonly MenuItem queue = new() { Content = "Queue message" };
+
+    private const int HoldMilliseconds = 600;
+
+    private long? pressedAt;
+
     private readonly MenuItem attach = new();
 
     private readonly MenuItem media = new();
@@ -158,7 +164,17 @@ public sealed class Composer : Grid
             }
         };
         stop.Click += async (_, _) => await (model?.Cancel() ?? Task.CompletedTask);
-        send.Click += async (_, _) => await Send();
+        send.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) =>
+            pressedAt = Environment.TickCount64), handledEventsToo: true);
+        send.AddHandler(PointerCanceledEvent, new PointerEventHandler((_, _) => pressedAt = null), handledEventsToo: true);
+        send.KeyDown += (_, _) => pressedAt = null;
+        send.Click += async (_, _) =>
+        {
+            var held = pressedAt is { } start && Environment.TickCount64 - start >= HoldMilliseconds;
+            pressedAt = null;
+            await Send(held);
+        };
+        queue.Selected += async (_, _) => await Send(queueOnce: true);
         tray.Remove += async (_, id) => await (model?.Remove(id) ?? Task.CompletedTask);
         microphone.Click += async (_, _) => await voice.Press();
         discard.Click += async (_, _) => await voice.Discard();
@@ -377,6 +393,10 @@ public sealed class Composer : Grid
         {
             ApplyWidth();
         }
+        else if (change.PropertyName is nameof(ConversationDisplaySettings.WhileWorking))
+        {
+            Show();
+        }
     }
 
     private void ApplyWidth() =>
@@ -458,7 +478,22 @@ public sealed class Composer : Grid
             options.Items.Remove(pickModel);
         }
 
-        more.IsEnabled = attach.IsEnabled || (offersModel && pickModel.IsEnabled);
+        var steer = display?.WhileWorking is BusySend.Steer && model?.Running is true;
+        if (steer && !options.Items.Contains(queue))
+        {
+            options.Items.Add(queue);
+        }
+        else if (!steer)
+        {
+            options.Items.Remove(queue);
+        }
+
+        queue.IsEnabled = steer && model?.CanSend is true;
+        more.IsEnabled = attach.IsEnabled || (offersModel && pickModel.IsEnabled) || queue.IsEnabled;
+        var hint = model?.Running is not true ? SendLabel
+            : steer ? "Steer now. Hold Send to queue." : "Queue message";
+        ToolTipService.SetToolTip(send, hint);
+        AutomationProperties.SetHelpText(send, hint);
     }
 
     // A phone keeps the composer close to the screen's edges and its buttons close together, so the words get the room.
@@ -554,13 +589,13 @@ public sealed class Composer : Grid
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-    private async Task Send()
+    private async Task Send(bool queueOnce = false)
     {
         // The change event for the last letters can still be on its way when Send arrives.
         Typed();
         if (model is not null)
         {
-            await model.Send();
+            await (queueOnce ? model.Queue() : model.Send());
         }
     }
 

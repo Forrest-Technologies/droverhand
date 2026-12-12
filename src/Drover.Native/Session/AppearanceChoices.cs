@@ -110,6 +110,9 @@ public sealed class AppearanceChoices : StackPanel
                 (SendShortcut.ButtonOnly, "Send button only")));
         }
 
+        group.Children.Add(Choice("While the bot works", chat.WhileWorking, value => chat.WhileWorking = value,
+            (BusySend.Queue, "Queue messages"),
+            (BusySend.Steer, "Steer now (hold Send to queue)")));
         group.Children.Add(Choice("Message timestamps", chat.MessageTimes, value => chat.MessageTimes = value,
             (MessageTimeFormat.TwelveHour, "12-hour (9:40 PM)"),
             (MessageTimeFormat.TwentyFourHour, "24-hour (21:40)"),

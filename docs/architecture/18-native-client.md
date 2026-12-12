@@ -116,6 +116,10 @@ does not send or overwrite them. If storage is unavailable, changes last for the
   Standard uses the reading measure, Wide uses the work area measure and Full width uses the available space.
 - **Long replies** normally pause when the first line reaches the top. Follow the latest words keeps the end
   in view until the reader scrolls up. Jump to latest returns to the end in either mode.
+- **While the bot works** defaults to Queue messages for each signed-in user on this device. A queued message shows **Steer now** beneath it.
+  This asks the current run to read that same message at its next step. It never cancels the run or resends the text.
+  Choose Steer now to steer with Send or the keyboard shortcut. Hold Send for 600 ms and release, or choose
+  Queue message in More options, to queue just that message. An idle conversation starts normally in either mode.
 - **Send shortcut** on a keyboard defaults to Enter. Choose Ctrl+Enter or Cmd+Enter to use Enter for a new line,
   or Send button only to disable the shortcut. Shift+Enter always breaks the line. On touch devices the
   shortcut choice is hidden and Enter still breaks the line.
@@ -443,7 +447,7 @@ The ledger still names the tool and its outcome in words. Check the new icon in 
 | `ReactionBar` (native only, inside `ChatEntry`'s menu) | `Show(message, react)`; the menu's `Header` holds it above the items with a `DvLine` divider. Six `IconButton`s in `ChatRows.ReactionOrder`: Love, Good, Bad, Laugh, Emphasize, Question, each named and tooltipped, on `DvTargetPointer` or `DvTargetTouch`. It is an `ArrowKeyZone`: Left and Right move, Home and End jump, and Down leaves for the menu's first item. A chosen reaction is `DvBg3` with a `DvEmber` icon and its toggle state exposed. Choosing one closes the menu, returns the focus where it opened, and calls `ConversationViewModel.React` | |
 | `ReactionChips` (native only, inside `ChatEntry`) | `Show(message, react)`; one chip per reaction the message has, in `ChatRows.ReactionOrder`, with the key's icon and count in `DvText12`, surface `DvBg2`, a 1 px `DvLine`, corner `DvRadiusFull`, and `DvBg3` with a `DvEmber` icon when it is the person's own. The accessible name is `ChatRows.ChipName`: "Love, you", "Good, 3 people including you". It wraps, is an `ArrowKeyZone`, and sits under the bubble on its side, or under the words in the document layout, before the reply footer. No motion | |
 | `MessageVersions` (native only, inside `ChatEntry`) | `ShowVersion`, `OnAct`; `Show(message)` draws the message's `Versions` switch ("2 of 3" between previous and next) and Edit or Write another reply when the message offers it | |
-| `UnusableToolRequestCard` (native only, inside `ChatEntry` and an unusable handoff answer) | `MessageKey`, `BotName`, `OriginalResponse`, `CanRetry`; shown when a completed bot reply holds a raw DSML tool-call protocol request, whole or cut off before its closing tags (`UnusableToolRequests.IsUnusableRequest`), with a plain-word explanation, the existing retry action where the message list offers it, and a collapsed disclosure of the original response | `Retry` |
+| `UnusableToolRequestCard` (native only, inside `ChatEntry` and an unusable handoff answer) | `MessageKey`, `BotName`, `OriginalResponse`, `CanRetry`; shown when a completed bot reply holds a raw DSML tool-call protocol request, whole, cut off, or missing its opening calls tag (`UnusableToolRequests.IsUnusableRequest`), with a plain-word explanation, the existing retry action where the message list offers it, and a collapsed disclosure of the original response | `Retry` |
 | `ExchangedFiles` | `Bot`, `Version` | |
 | `MemoryPanel` | `State`, `BotName`, `Notes`, `NearlyFull`, `Problem`, `EditorHref`, `OnAdd`, `OnChange`; `FocusNote(id)` | `Remove`, `Retry` |
 | `MemoryRail` | `Bot`, `Version` | |

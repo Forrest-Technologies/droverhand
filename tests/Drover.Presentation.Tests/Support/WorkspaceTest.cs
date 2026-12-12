@@ -29,7 +29,7 @@ public abstract class WorkspaceTest : IDisposable
         var api = Server.CreateApi(presence);
         Session = new(api, Inbox);
         Toasts = new(TimeProvider.System);
-        Talk = new(api, Session, Navigator, Toasts, Inbox, Ui, NullLoggerFactory.Instance);
+        Talk = new(api, Session, Navigator, Toasts, Inbox, Ui, NullLoggerFactory.Instance, display: Display);
         Navigator.Navigated += (address, kind) =>
         {
             if (routes.Match(address) is { } match)
@@ -67,6 +67,9 @@ public abstract class WorkspaceTest : IDisposable
     protected SessionState Session { get; }
 
     protected ToastService Toasts { get; }
+
+    protected ConversationDisplaySettings Display { get; } =
+        new(new MemorySettings(), NullLogger<ConversationDisplaySettings>.Instance);
 
     protected TalkViewModel Talk { get; }
 

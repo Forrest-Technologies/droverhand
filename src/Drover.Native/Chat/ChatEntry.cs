@@ -65,6 +65,10 @@ public sealed record ChatEntryParameters(string BotName, int BotHue)
     /// <summary>Deletes a message, by its id, with the rest of its reply. Without it, no message offers a delete.</summary>
     public Func<Guid, Task>? Delete { get; init; }
 
+    public Func<Guid, Guid, Task>? Steer { get; init; }
+
+    public Guid? ActiveRunId { get; init; }
+
     /// <summary>Rewrites the words of a message in place, by its id. Without it, no message offers that.</summary>
     public Func<Guid, string, Task>? ChangeText { get; init; }
 
@@ -188,6 +192,8 @@ public sealed class ChatEntry : ContentControl
     private CodeBlock? receivedBody;
 
     private TextBlock? pending;
+
+    private Button? steer;
 
     private Flyout? timestampDetail;
 
@@ -464,7 +470,8 @@ public sealed class ChatEntry : ContentControl
     private FrameworkElement Lay(ChatEntryShape wanted, bool bubbles, bool hasOutreach)
     {
         Detach(words, unusableReply, reasoning, ledger, ledgerAfter, sources, tools, files, reactions, footer, versions, editor, quoteAbove);
-        Detach(bubble, suggestion, outreach, reply, sentBy, received, pending, plate, head, name, run, messageTail, messageLine, said);
+        Detach(bubble, suggestion, outreach, reply, sentBy, received, pending, steer, plate, head, name, run,
+            messageTail, messageLine, said);
         fromGrid = null;
         answerColumn = null;
         bodyColumn = null;
@@ -668,7 +675,7 @@ public sealed class ChatEntry : ContentControl
         SyncChildren(answerColumn, HorizontalAlignment.Right, quoteAbove, bubble, suggestion, editor);
         suggestion?.HorizontalAlignment = HorizontalAlignment.Stretch;
 
-        SyncChildren(bodyColumn, HorizontalAlignment.Right, answerColumn, reactions, sentBy, received, files, pending, versions);
+        SyncChildren(bodyColumn, HorizontalAlignment.Right, answerColumn, reactions, sentBy, received, files, pending, steer, versions);
     }
 
     private void SyncToolsChildren() =>
@@ -925,12 +932,21 @@ public sealed class ChatEntry : ContentControl
             if (message.Pending)
             {
                 var waiting = EnsurePending();
-                waiting.Text = ChatRows.Pending(parameters.BotName);
+                waiting.Text = message.Steers ? ChatRows.Pending(parameters.BotName) : "Queued for the next run.";
                 waiting.Visibility = Visibility.Visible;
             }
             else
             {
                 pending?.Visibility = Visibility.Collapsed;
+            }
+
+            if (message.CanSteer && parameters.Steer is not null && parameters.ActiveRunId == message.SteerableRunId)
+            {
+                EnsureSteer().Visibility = Visibility.Visible;
+            }
+            else
+            {
+                steer?.Visibility = Visibility.Collapsed;
             }
         }
         else
@@ -2031,6 +2047,25 @@ public sealed class ChatEntry : ContentControl
         }
 
         return received;
+    }
+
+    private Button EnsureSteer()
+    {
+        if (steer is null)
+        {
+            steer = new() { Content = "Steer now", HorizontalAlignment = HorizontalAlignment.Right };
+            AutomationProperties.SetName(steer, "Steer now");
+            steer.Click += async (_, _) =>
+            {
+                if (shown is { CanSteer: true } message && ChatRows.StoredId(message) is { } id
+                    && with is { Steer: { } promote, ActiveRunId: { } runId })
+                {
+                    await promote(id, runId);
+                }
+            };
+        }
+
+        return steer;
     }
 
     private TextBlock EnsurePending()

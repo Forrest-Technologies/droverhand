@@ -66,6 +66,9 @@ public static class ThreadEndpoints
         space.MapPost("/threads/{threadId:guid}/messages", PostMessage)
             .WithName("PostMessage")
             .WithSummary("Stores the message and returns the run that answers it. While a run is active the message is pending: it steers that run or waits for it to end, as whenBusy says.");
+        space.MapPost("/threads/{threadId:guid}/messages/{messageId:guid}/steer", SteerMessage)
+            .WithName("SteerMessage")
+            .WithSummary("Changes one of the caller's queued messages to steer the named active run at its next step.");
         space.MapPost("/threads/{threadId:guid}/messages/{messageId:guid}/regenerate", Regenerate)
             .WithName("RegenerateReply")
             .WithSummary("Answers again the person's message a bot's reply answers. The reply and everything after it are kept as the earlier version; the new run answers with the conversation's current model. Only the message's author may, while no run works on the thread.");
@@ -544,10 +547,45 @@ public static class ThreadEndpoints
 
         var message = post.Message!.ToResponse();
         var briefs = await suggestions.Briefs(access.SpaceId, [post.Message!.Id], access.UserId, context.RequestAborted);
-        message = message with { Suggestion = briefs.GetValueOrDefault(post.Message.Id) };
+        message = message with
+        {
+            Suggestion = briefs.GetValueOrDefault(post.Message.Id),
+            SteerableRunId = ThreadService.MayPromote(post.Message, access.UserId)
+                && post.Run is { CancelRequestedAt: null } active && active.PrincipalUserId == access.UserId ? active.Id : null,
+        };
         return TypedResults.Accepted(
             $"/api/spaces/{access.SpaceId}/runs/{post.Run!.Id}",
             new SendMessageResponse(message, post.Run.ToSummary()));
+    }
+
+    private static async Task<Results<Ok<MessageResponse>, NotFound, ForbidHttpResult, ProblemHttpResult>> SteerMessage(
+        Guid threadId,
+        Guid messageId,
+        Guid runId,
+        HttpContext context,
+        RunService runs,
+        RuleSuggestions suggestions)
+    {
+        var access = context.GetSpaceAccess();
+        var steered = await runs.SteerMessage(threadId, messageId, runId, access.UserId, context.RequestAborted);
+
+        if (steered.Outcome is not MessageSteerOutcome.Done)
+        {
+            return steered.Outcome switch
+            {
+                MessageSteerOutcome.NotFound => TypedResults.NotFound(),
+                MessageSteerOutcome.Forbidden => TypedResults.Forbid(),
+                MessageSteerOutcome.Conflict => TypedResults.Problem(
+                    title: steered.Detail,
+                    statusCode: StatusCodes.Status409Conflict),
+                _ => throw new InvalidOperationException("Unknown steer outcome."),
+            };
+        }
+
+        var stored = steered.Message!;
+        var message = stored.ToResponse();
+        var briefs = await suggestions.Briefs(access.SpaceId, [stored.Id], access.UserId, context.RequestAborted);
+        return TypedResults.Ok(message with { Suggestion = briefs.GetValueOrDefault(stored.Id) });
     }
 
     #endregion
@@ -568,6 +606,7 @@ public static class ThreadEndpoints
         var briefs = await threads.SuggestionBriefs(messages, access.UserId, context.RequestAborted);
         var crons = await threads.ListScheduleCrons(messages, context.RequestAborted);
         var principals = await threads.ListRunPrincipals(messages, context.RequestAborted);
+        var steerable = await threads.SteerableRun(messages, access.UserId, context.RequestAborted);
         var reactions = await threads.ListReactions(messages, access.UserId, context.RequestAborted);
         var outreached = await outreach.ListForMessages(
             [.. messages.Where(message => message.Mark is not null).Select(message => message.Id)],
@@ -587,6 +626,7 @@ public static class ThreadEndpoints
                     Suggestion = briefs.GetValueOrDefault(message.Id),
                     Reactions = reactions.GetValueOrDefault(message.Id) ?? [],
                     Outreach = said,
+                    SteerableRunId = ThreadService.MayPromote(message, access.UserId) ? steerable : null,
                 };
             }),
         ];

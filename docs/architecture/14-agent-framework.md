@@ -236,6 +236,11 @@ Added by the run engine (step 9), at the same seams:
 3. **Tool arguments are redacted where they are stored**, in the `tool_calls` row and in the thread's message, through `IRunGovernor.Redact`. Results are redacted by the governor before it returns them.
 4. **The chat client comes from the run.** `ChatClientResolver` takes the `RunExecution`, and the server gives it the model client the engine built (`RunExecution.Model`). A child run gets its own, built by the engine for the child's bot. A team run resumed from a checkpoint is covered by proofs 4 and 5 against the framework directly. Delegation is in the runtime conformance suite (`A_delegate_call_is_begun_run_and_completed_through_the_governor_and_its_result_is_the_tool_result`, `A_refused_delegation_runs_no_child_and_the_refusal_is_the_tool_result`) and is covered end to end by `DelegationTests` in `Drover.Engine.Tests`.
 5. **A held call the tool itself refuses is answered no, not asked.** When a tool's own rules would refuse a call, the translator ends it with the refusal as its result and answers the framework's held request no in the same execution, so no card is shown and nobody is asked to approve a call that would be refused. The refusal is read through `IRunGovernor.RefusesBeforeAsking` with no tenant scope open, before the approval event is written. `PhoneTools` uses it for a number that `PhoneNumberRules` would refuse (`A_call_that_would_be_refused_asks_nobody_and_is_refused`).
+6. **An orphaned textual tool invocation never becomes a call.** Some compatible providers can return one or more
+   DSML `invoke` elements after losing the enclosing `calls` opener. `UnusableToolText` replaces that malformed span
+   before the framework streams or persists it, keeps ordinary prose around it, and leaves any real structured tool
+   call beside it unchanged. Complete DSML envelopes remain text for the client's existing unusable-request retry
+   presentation, and quoted code examples remain unchanged.
 
 Added for computer use ([07-sandbox.md](07-sandbox.md#computer-use)), at the chat-client seam:
 

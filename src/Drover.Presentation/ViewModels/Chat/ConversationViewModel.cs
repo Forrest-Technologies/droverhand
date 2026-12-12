@@ -182,7 +182,8 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
             ? display.Recent(person.UserId, Bot.ModelConnectionId, Composer.ModelOptions)
             : [];
         seenThreadRevision = pendingThreadRevision = parameters.ThreadRevision;
-        Composer.OnSend = text => Rendered(Send(text));
+        Composer.OnSend = text => Rendered(Send(text, display?.WhileWorking ?? BusySend.Queue));
+        Composer.OnQueue = text => Rendered(Send(text, BusySend.Queue));
         Composer.OnCancel = () => Rendered(Stop());
         Composer.OnFiles = files => Rendered(Attach(files));
         Composer.OnNotice = (words, kind) => toasts.Show(words, kind);
@@ -202,6 +203,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         List.OnShowVersion = messageId => Rendered(ShowVersion(messageId));
         List.OnRegenerate = replyId => Rendered(Regenerate(replyId));
         List.OnEdit = (messageId, text) => Rendered(Edit(messageId, text));
+        List.OnSteer = (messageId, runId) => Rendered(Steer(messageId, runId));
         List.OnDelete = messageId => Rendered(Delete(messageId));
         List.OnChangeText = (messageId, text) => Rendered(ChangeText(messageId, text));
         List.OnReact = (messageId, key) => Rendered(React(messageId, key));
@@ -1080,13 +1082,28 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         Changed();
     }
 
-    private async Task<bool> Send(string text) => await PostMessage(text, null) is null;
+    private async Task<bool> Send(string text, BusySend mode) => await PostMessage(text, null, mode) is null;
+
+    private async Task Steer(Guid messageId, Guid runId)
+    {
+        if (ReadOnly || run is not { IsActive: true } || run.RunId != runId
+            || !Messages.Any(message => message.CanSteer && message.SteerableRunId == runId && ChatRows.StoredId(message) == messageId))
+        {
+            return;
+        }
+
+        await Change(current => api.SteerMessage(SpaceId, current.Id, messageId, runId, left),
+            "Could not steer this run.",
+            apply: promoted => stored = [.. stored.Select(message => message.Id == promoted.Id && message.Position is null
+                ? message with { Steers = promoted.Steers }
+                : message)]);
+    }
 
     private Task<string?> SendCard(CardAnswer answer) => ReadOnly || thread is null || sending
         ? Task.FromResult<string?>("Wait until this conversation is ready, then try again.")
         : PostMessage(null, answer);
 
-    private async Task<string?> PostMessage(string? text, CardAnswer? answer)
+    private async Task<string?> PostMessage(string? text, CardAnswer? answer, BusySend mode = BusySend.Queue)
     {
         var quote = answer is null ? Composer.Quote : null;
         sending = true;
@@ -1100,7 +1117,8 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
             thread = await OpenThread();
             var fileIds = inFlight = answer is null ? draft.FileIds : [];
             var sent = answer is null
-                ? await api.SendMessage(SpaceId, thread.Id, text!, fileIds: fileIds,
+                ? await api.SendMessage(SpaceId, thread.Id, text!,
+                    mode is BusySend.Steer ? BusyModes.Steer : BusyModes.Queue, fileIds: fileIds,
                     quote: quote?.MessageKey is { } key && Guid.TryParse(key, out var source)
                         ? new QuoteRequest(thread.Id, source) : null)
                 : await api.SendMessage(SpaceId, thread.Id, answer);
@@ -1492,7 +1510,11 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
 
     // Asks the server for a change to the conversation's messages and reads the conversation again, as showing
     // another version does. Returns what the server answered, or null when it refused, which the screen says.
-    private async Task<TResult?> Change<TResult>(Func<ThreadSummary, Task<TResult>> ask, string notDone, bool ok = false)
+    private async Task<TResult?> Change<TResult>(
+        Func<ThreadSummary, Task<TResult>> ask,
+        string notDone,
+        bool ok = false,
+        Action<TResult>? apply = null)
         where TResult : class?
     {
         if (changing || thread is null)
@@ -1509,8 +1531,15 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
             await timelineGate.WaitAsync(left);
             enteredTimeline = true;
             answer = await ask(thread);
-            Take(await ReadLoaded(thread.Id, null, null, CancellationToken.None));
-            run = run is { IsActive: true } ? run : null;
+            if (apply is null)
+            {
+                Take(await ReadLoaded(thread.Id, null, null, CancellationToken.None));
+                run = run is { IsActive: true } ? run : null;
+            }
+            else
+            {
+                apply(answer);
+            }
         }
         catch (OperationCanceledException) when (left.IsCancellationRequested)
         {

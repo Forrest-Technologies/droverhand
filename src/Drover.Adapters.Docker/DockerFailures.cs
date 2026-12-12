@@ -61,6 +61,9 @@ internal static class DockerFailures
     /// <summary>The network is not known to be there or not yet. The settler tries again within half a minute.</summary>
     public static SandboxProviderException Starting() => new(SandboxFailure.RetryLater, StartingText, TimeSpan.FromSeconds(30));
 
+    public static SandboxProviderException Changing() =>
+        new(SandboxFailure.Conflict, "The sandbox is changing state. Try again shortly.");
+
     public static SandboxProviderException NetworkSetup() => new(SandboxFailure.Unavailable, NetworkSetupText);
 
     public static SandboxProviderException NotRunning() =>

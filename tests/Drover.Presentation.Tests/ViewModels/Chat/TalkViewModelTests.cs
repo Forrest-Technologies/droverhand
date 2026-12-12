@@ -1769,8 +1769,76 @@ public sealed class TalkViewModelTests : WorkspaceTest
     }
 
     [Fact]
+    public void A_second_user_on_the_same_device_starts_in_queue_mode()
+    {
+        var device = new MemorySettings();
+        var settings = new ConversationDisplaySettings(device, NullLogger<ConversationDisplaySettings>.Instance, Session);
+        Session.Begin(Person);
+        settings.WhileWorking = BusySend.Steer;
+        Session.Begin(Person with { UserId = Guid.NewGuid() });
+        settings.WhileWorking.Should().Be(BusySend.Queue);
+        Session.Begin(Person);
+        settings.WhileWorking.Should().Be(BusySend.Steer);
+    }
+
+    [Fact]
+
+    public async Task A_shared_run_for_someone_else_does_not_offer_to_steer_my_queued_message()
+
+    {
+        Main(Thread(runId) with { IsShared = true });
+        var events = Server.Stream($"{Space}/runs/{runId}/events");
+        var path = $"{Space}/threads/{threadId}/messages";
+        var queued = Said("user", "Wait for my turn") with { Position = null, AuthorUserId = Person.UserId };
+        Server.Answer("GET", path, new[] { queued });
+        await Go($"/talk/{botId}");
+        await events.Send(Event(1, RunEventTypes.RunStarted, new RunStatusChanged("running", null, null, 1, null)));
+        await Until(() => MainPane.Messages.Should().ContainSingle(message => message.Pending && message.Owned));
+        MainPane.Messages.Single(message => message.Pending).CanSteer.Should().BeFalse();
+        await Do(() => MainPane.List.OnSteer!(queued.Id, runId));
+        Server.Sent("POST", $"{path}/{queued.Id}/steer").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Queuing_then_steering_changes_the_same_message_without_stopping_or_resending()
+    {
+        var events = RunStarts();
+        await Go($"/talk/{botId}");
+        await Until(() => MainPane.Messages.Should().HaveCount(2));
+        await Send(() => MainPane, "Another sample question");
+        await events.Send(Event(1, RunEventTypes.RunStarted, new RunStatusChanged("running", null, null, 1, null)));
+        await Until(() => MainPane.Composer.ShowsStop.Should().BeTrue());
+
+        var path = $"{Space}/threads/{threadId}/messages";
+        var queued = Said("user", "Keep it short") with { Position = null, AuthorUserId = Person.UserId, SteerableRunId = runId };
+        Server.Answer("POST", path, new SendMessageResponse(queued, Run("running")), HttpStatusCode.Accepted);
+        await Send(() => MainPane, "Keep it short");
+        Server.Sent("POST", path).Last().Should().Contain("\"whenBusy\":\"queue\"");
+        await Until(() => MainPane.Messages[^1].CanSteer.Should().BeTrue());
+        var pending = MainPane.Messages[^1];
+        (pending with { Owned = false }).CanSteer.Should().BeFalse();
+        (pending with { SentBy = "Routine" }).CanSteer.Should().BeFalse();
+
+        var promoted = queued with { Steers = true };
+        var action = $"{path}/{queued.Id}/steer";
+        Server.Answer("POST", action, promoted);
+        await Do(() => MainPane.List.OnSteer!(queued.Id, Guid.NewGuid()));
+        Server.Sent("POST", action).Should().BeEmpty();
+        await Do(() => MainPane.List.OnSteer!(queued.Id, runId));
+        await Until(() => MainPane.Messages[^1].Steers.Should().BeTrue());
+        MainPane.Messages[^1].CanSteer.Should().BeFalse();
+        await Do(() => MainPane.List.OnSteer!(queued.Id, runId));
+        Server.Sent("POST", action).Should().ContainSingle();
+        Server.Addresses.Should().Contain($"POST {action}?runId={runId}");
+        MainPane.Messages.Should().ContainSingle(message => message.Text == "Keep it short");
+        Server.Sent("POST", path).Should().HaveCount(2);
+        Server.Sent("POST", $"{Space}/runs/{runId}/cancel").Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task A_message_sent_while_the_bot_works_waits_as_pending_and_takes_its_place_when_delivered()
     {
+        Display.WhileWorking = BusySend.Steer;
         var events = RunStarts();
         await Go($"/talk/{botId}");
         await Until(() => MainPane.Messages.Should().HaveCount(2));
@@ -1788,6 +1856,7 @@ public sealed class TalkViewModelTests : WorkspaceTest
         });
 
         await Until(() => MainPane.Messages[^1].Pending.Should().BeTrue());
+        Server.Sent("POST", $"{Space}/threads/{threadId}/messages").Last().Should().Contain("\"whenBusy\":\"steer\"");
         ChatRows.Pending("Marshal").Should().Be("Sent. Marshal reads it at its next step.");
         MainPane.Messages[^1].Text.Should().Be("Keep it short");
         MainPane.Composer.ShowsStop.Should().BeTrue("the run is still the same one");
@@ -1991,8 +2060,34 @@ public sealed class TalkViewModelTests : WorkspaceTest
     }
 
     [Fact]
+    public async Task Queue_once_leaves_steering_selected_and_preserves_the_draft_on_refusal()
+    {
+        Display.WhileWorking = BusySend.Steer;
+        var events = RunStarts();
+        await Go($"/talk/{botId}");
+        await Until(() => MainPane.Messages.Should().HaveCount(2));
+        await Send(() => MainPane, "Another sample question");
+        await events.Send(Event(1, RunEventTypes.RunStarted, new RunStatusChanged("running", null, null, 1, null)));
+        await Until(() => MainPane.Composer.ShowsStop.Should().BeTrue());
+        var path = $"{Space}/threads/{threadId}/messages";
+        Server.Refuse("POST", path, HttpStatusCode.Conflict, "Try again.");
+        await Do(() =>
+        {
+            MainPane.Composer.Text = "Later";
+            return MainPane.Composer.Queue();
+        });
+
+        Server.Sent("POST", path).Last().Should().Contain("\"whenBusy\":\"queue\"");
+        MainPane.Composer.Text.Should().Be("Later");
+        Display.WhileWorking.Should().Be(BusySend.Steer);
+        await Do(() => MainPane.Composer.Send());
+        Server.Sent("POST", path).Last().Should().Contain("\"whenBusy\":\"steer\"");
+    }
+
+    [Fact]
     public async Task A_steer_the_server_refuses_puts_the_words_back_in_the_field()
     {
+        Display.WhileWorking = BusySend.Steer;
         var events = RunStarts();
         await Go($"/talk/{botId}");
         await Until(() => MainPane.Messages.Should().HaveCount(2));
