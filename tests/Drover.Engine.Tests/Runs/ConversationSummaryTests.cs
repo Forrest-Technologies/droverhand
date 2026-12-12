@@ -26,16 +26,10 @@ public sealed class ConversationSummaryTests(PostgresServer postgres)
             bot.MemorySettings = new MemorySettings { CompactAtTokens = 1000 };
             var model = await db.ModelCatalog.SingleAsync(RunWorld.Token);
             model.Capabilities = new ModelCapabilities { ContextTokens = 2800, MaxOutputTokens = 1000 };
+            // Measure summary passes independently of the tool definitions a new bot receives by default.
+            await db.ToolGrants.Where(grant => grant.BotId == world.BotId).ExecuteDeleteAsync(RunWorld.Token);
             return true;
         });
-        // This small test window is for measuring the summary passes. Keep tools the fixture never calls out of it.
-        foreach (var tool in AutomationTools.AllowedByDefault
-                     .Concat(AutomationTools.AskedByDefault)
-                     .Concat(PlanTools.Names)
-                     .Concat([ConversationCards.ShowName, ConversationReply.Name]))
-        {
-            await world.Revoke(tool);
-        }
 
         world.StartHost(options =>
         {
@@ -46,6 +40,7 @@ public sealed class ConversationSummaryTests(PostgresServer postgres)
         await Exchange(world, thread, new string('a', 3500));
 
         (await WaitForSummary(world, thread, "Both messages.")).SummaryThroughPosition.Should().Be(2);
+        world.Model.ToolsOffered[0].Should().BeEmpty();
         var passes = world.Model.Requests.Skip(1).ToList();
         passes.Should().HaveCount(2);
         passes.Should().OnlyContain(request => TokenEstimate.Request(request) <= 1800);
