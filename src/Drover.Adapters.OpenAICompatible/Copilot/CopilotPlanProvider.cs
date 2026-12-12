@@ -19,7 +19,7 @@ public sealed class CopilotPlanProvider(
 
     public string Kind => ModelConnectionKinds.CopilotSignIn;
 
-    public Uri? FixedAddress => CopilotApiAddress.WithTrailingSlash(options.CurrentValue.ApiAddress);
+    public Uri? FixedAddress => CopilotApiAddress.WithTrailingSlash(Settings().ApiAddress);
 
     /// <summary>Read for each request, so a changed return address in the settings needs no restart.</summary>
     public ModelProviderDescriptor Descriptor => new(
@@ -31,8 +31,8 @@ public sealed class CopilotPlanProvider(
         KeyHint: null,
         ReportsCapabilities: true,
         SignInName: "GitHub Copilot",
-        UsagePage: options.CurrentValue.UsagePage,
-        SignInReturn: options.CurrentValue.RedirectUri);
+        UsagePage: Settings().UsagePage,
+        SignInReturn: Settings().RedirectUri);
 
     #endregion
 
@@ -154,6 +154,8 @@ public sealed class CopilotPlanProvider(
             && address.UserInfo.Length == 0
                 ? CopilotApiAddress.WithTrailingSlash(address)
                 : CopilotApiAddress.WithTrailingSlash(connection.BaseAddress);
+
+    private CopilotPlanOptions Settings() => CopilotPlanOptions.Validated(options.CurrentValue);
 
     #endregion
 }

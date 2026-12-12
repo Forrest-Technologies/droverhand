@@ -288,13 +288,25 @@ public sealed class ModelSignIns(
             return false;
         }
 
-        if (found.SignIn is { } signIn && credentials.FindRefusal(signIn) is null && found.Tokens is { AccessToken.Length: > 0 } tokens)
+        try
         {
-            await Revoke(signIn, found.Policy!, tokens, connectionId, cancellationToken);
+            if (found.SignIn is { } signIn
+                && credentials.FindRefusal(signIn) is null
+                && found.Tokens is { AccessToken.Length: > 0 } tokens)
+            {
+                await Revoke(signIn, found.Policy!, tokens, connectionId, cancellationToken);
+            }
+        }
+        finally
+        {
+            // Once this caller owns the credential lock, no provider failure or cancellation may leave a usable local
+            // secret behind. The provider call is over; this transaction uses None and does not wait on a network.
+            await tenant.Transact(
+                services => Retire(services, connectionId, userId, found.Tokens, CancellationToken.None),
+                CancellationToken.None);
+            logger.LogInformation("Signed out of model connection {ConnectionId}", connectionId);
         }
 
-        await tenant.Transact(services => Retire(services, connectionId, userId, found.Tokens, CancellationToken.None), CancellationToken.None);
-        logger.LogInformation("Signed out of model connection {ConnectionId}", connectionId);
         return true;
     }
 
@@ -626,7 +638,12 @@ public sealed class ModelSignIns(
             using var outbound = OutboundAttempt.Begin(policy);
             await signIn.Revoke(tokens, cancellationToken);
         }
-        catch (Exception failure) when (failure is ModelProviderException or SignInEndedException or HttpRequestException or IOException)
+        catch (Exception failure) when (failure is ModelProviderException
+            or SignInEndedException
+            or HttpRequestException
+            or IOException
+            or TimeoutException
+            || (failure is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             var status = failure is ModelProviderException provider ? provider.HttpStatus : null;
             logger.LogInformation(

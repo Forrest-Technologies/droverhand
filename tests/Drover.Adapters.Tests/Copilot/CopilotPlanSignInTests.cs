@@ -282,6 +282,45 @@ public sealed class CopilotPlanSignInTests
         github.Requests.Should().ContainSingle(request => request.Method == HttpMethod.Delete);
     }
 
+    [Fact]
+    public async Task An_http_revocation_timeout_is_reported_for_local_retirement_to_handle()
+    {
+        var github = new CopilotAuthServer { RevokeTimeout = true };
+        var signIn = github.SignIn();
+
+        var revoking = () => signIn.Revoke(
+            new ModelTokens { AccessToken = "copilot-private", RenewalAccessToken = "gho-private" },
+            Token);
+
+        await revoking.Should().ThrowAsync<TaskCanceledException>();
+        github.Requests.Should().ContainSingle(request => request.Method == HttpMethod.Delete);
+    }
+
+    [Fact]
+    public async Task A_reload_cannot_bypass_https_validation_before_sign_in_sends_anything()
+    {
+        var settings = new ChangingOptions<CopilotPlanOptions>(new CopilotPlanOptions
+        {
+            ClientId = CopilotAuthServer.TestClientId,
+            ClientSecret = CopilotAuthServer.TestClientSecret,
+        });
+        var handler = new ScriptedHandler((_, _, _) =>
+            Task.FromResult(ScriptedHandler.Json(HttpStatusCode.OK, """{"unused":true}""")));
+        var signIn = new CopilotPlanSignIn(new FixtureHttpClientFactory(handler), settings, TimeProvider.System);
+        settings.CurrentValue = new CopilotPlanOptions
+        {
+            ClientId = CopilotAuthServer.TestClientId,
+            ClientSecret = CopilotAuthServer.TestClientSecret,
+            TokenAddress = new Uri("http://github.example.test/token"),
+        };
+
+        var beginning = () => signIn.Begin(ReturnAttempt(), Token);
+
+        var failure = await beginning.Should().ThrowAsync<ModelProviderException>();
+        failure.Which.Message.Should().Contain(nameof(CopilotPlanOptions.TokenAddress));
+        handler.Count.Should().Be(0);
+    }
+
     #endregion
 
     #region Private Methods

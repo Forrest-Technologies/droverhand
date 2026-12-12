@@ -105,6 +105,44 @@ public sealed class ModelSignInCancellationTests(PostgresServer postgres)
         (await Read(world, host)).Problem.Should().Be(ModelCredentialProblem.SignInMissing);
     }
 
+    [Fact]
+    public async Task Signing_out_deletes_the_local_sign_in_after_provider_revocation_times_out()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var signIn = new FakeModelSignIn(ScriptedModelProvider.ConnectionKind) { RevokeTimesOut = true };
+        var host = world.IdleHost(services => services.AddSingleton<IModelSignIn>(signIn));
+        await ModelCredentialsTests.SignIn(world, host, signIn, world.UserId);
+
+        var signedOut = await host.Services.GetRequiredService<ModelSignIns>()
+            .SignOut(world.SpaceId, world.UserId, world.ConnectionId, RunWorld.Token);
+
+        signedOut.Should().BeTrue();
+        signIn.Revoked.Should().ContainSingle("the timed-out revocation was attempted");
+        (await world.Read(db => db.ModelConnectionCredentials.SingleAsync(RunWorld.Token))).Status
+            .Should().Be(ModelSignInStatus.NeedsSignIn);
+        (await Read(world, host)).Problem.Should().Be(ModelCredentialProblem.SignInMissing);
+    }
+
+    [Fact]
+    public async Task A_cancelled_sign_out_reports_cancellation_after_deleting_the_local_sign_in()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var signIn = new FakeModelSignIn(ScriptedModelProvider.ConnectionKind);
+        var host = world.IdleHost(services => services.AddSingleton<IModelSignIn>(signIn));
+        await ModelCredentialsTests.SignIn(world, host, signIn, world.UserId);
+        using var cancel = new CancellationTokenSource();
+        signIn.BeforeRevoke = cancel.Cancel;
+
+        var signingOut = () => host.Services.GetRequiredService<ModelSignIns>()
+            .SignOut(world.SpaceId, world.UserId, world.ConnectionId, cancel.Token);
+
+        await signingOut.Should().ThrowAsync<OperationCanceledException>();
+        signIn.Revoked.Should().ContainSingle("the cancellation happened after revocation started");
+        (await world.Read(db => db.ModelConnectionCredentials.SingleAsync(RunWorld.Token))).Status
+            .Should().Be(ModelSignInStatus.NeedsSignIn);
+        (await Read(world, host)).Problem.Should().Be(ModelCredentialProblem.SignInMissing);
+    }
+
     #endregion
 
     #region Losing The Sign-In During A Run

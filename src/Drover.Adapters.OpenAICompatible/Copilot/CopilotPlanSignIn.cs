@@ -48,7 +48,7 @@ public sealed class CopilotPlanSignIn(
             return true;
         }
 
-        var configured = options.CurrentValue.RedirectUri;
+        var configured = Settings().RedirectUri;
 
         return redirectUri.IsAbsoluteUri
             && redirectUri.Scheme == Uri.UriSchemeHttp
@@ -86,7 +86,7 @@ public sealed class CopilotPlanSignIn(
         {
             EnsureClientId();
             EnsureClientSecret();
-            var settings = options.CurrentValue;
+            var settings = Settings();
             var body = TokenBody(settings, new Dictionary<string, string>
             {
                 ["grant_type"] = "refresh_token",
@@ -100,7 +100,7 @@ public sealed class CopilotPlanSignIn(
 
     public async Task Revoke(ModelTokens current, CancellationToken cancellation)
     {
-        var settings = options.CurrentValue;
+        var settings = Settings();
         var token = current.RenewalAccessToken ?? current.AccessToken;
 
         if (token.Length == 0)
@@ -141,7 +141,7 @@ public sealed class CopilotPlanSignIn(
 
     private ModelSignInStep BeginReturn(ModelSignInAttempt attempt)
     {
-        var settings = options.CurrentValue;
+        var settings = Settings();
         var query = string.Join(
             '&',
             $"client_id={Uri.EscapeDataString(settings.ClientId)}",
@@ -157,7 +157,7 @@ public sealed class CopilotPlanSignIn(
 
     private async Task<ModelSignInStep> BeginDevice(CancellationToken cancellation)
     {
-        var settings = options.CurrentValue;
+        var settings = Settings();
         EnsureAbsolute(settings.DeviceCodeAddress, nameof(CopilotPlanOptions.DeviceCodeAddress));
         using var request = Form(
             settings.DeviceCodeAddress,
@@ -219,7 +219,7 @@ public sealed class CopilotPlanSignIn(
         }
 
         EnsureClientSecret();
-        var settings = options.CurrentValue;
+        var settings = Settings();
         var body = TokenBody(settings, new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code",
@@ -238,7 +238,7 @@ public sealed class CopilotPlanSignIn(
             throw new ModelSignInRefusedException();
         }
 
-        var settings = options.CurrentValue;
+        var settings = Settings();
         var body = TokenBody(settings, new Dictionary<string, string>
         {
             ["grant_type"] = DeviceGrant,
@@ -292,7 +292,7 @@ public sealed class CopilotPlanSignIn(
         bool refreshing,
         CancellationToken cancellation)
     {
-        var address = options.CurrentValue.TokenAddress;
+        var address = Settings().TokenAddress;
         EnsureAbsolute(address, nameof(CopilotPlanOptions.TokenAddress));
         using var request = Form(address, body);
 
@@ -381,7 +381,7 @@ public sealed class CopilotPlanSignIn(
             : (TimeSpan?)null;
         var scopes = Text(answer, "scope") is { Length: > 0 } granted
             ? granted.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            : current?.Scopes ?? options.CurrentValue.Scope.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            : current?.Scopes ?? Settings().Scope.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
         return new ModelTokens
         {
@@ -399,7 +399,7 @@ public sealed class CopilotPlanSignIn(
 
     private async Task<ModelTokens> Exchange(ModelTokens github, CancellationToken cancellation)
     {
-        var address = options.CurrentValue.CopilotTokenAddress;
+        var address = Settings().CopilotTokenAddress;
         EnsureAbsolute(address, nameof(CopilotPlanOptions.CopilotTokenAddress));
         using var request = new HttpRequestMessage(HttpMethod.Get, address);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", github.AccessToken);
@@ -519,7 +519,7 @@ public sealed class CopilotPlanSignIn(
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, options.CurrentValue.UserAddress);
+            using var request = new HttpRequestMessage(HttpMethod.Get, Settings().UserAddress);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             ApplyGitHubHeaders(request);
             using var response = await Auth().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
@@ -586,7 +586,7 @@ public sealed class CopilotPlanSignIn(
 
     private void EnsureClientId()
     {
-        if (options.CurrentValue.ClientId.Length == 0)
+        if (Settings().ClientId.Length == 0)
         {
             throw ModelProviderException.FromRefusal(
                 $"The operator has not set the GitHub app's client id. Set {CopilotPlanOptions.Section}:{nameof(CopilotPlanOptions.ClientId)}.");
@@ -595,7 +595,7 @@ public sealed class CopilotPlanSignIn(
 
     private void EnsureClientSecret()
     {
-        if (options.CurrentValue.ClientSecret.Length == 0)
+        if (Settings().ClientSecret.Length == 0)
         {
             throw ModelProviderException.FromRefusal(
                 $"The operator has not set the GitHub app's client secret. Set {CopilotPlanOptions.Section}:{nameof(CopilotPlanOptions.ClientSecret)}.");
@@ -633,6 +633,8 @@ public sealed class CopilotPlanSignIn(
         attempt.RedirectUri is { } listening
             ? new UriBuilder(settings.RedirectUri) { Port = listening.Port }.Uri
             : settings.RedirectUri;
+
+    private CopilotPlanOptions Settings() => CopilotPlanOptions.Validated(options.CurrentValue);
 
     private static Answer Read(string text)
     {

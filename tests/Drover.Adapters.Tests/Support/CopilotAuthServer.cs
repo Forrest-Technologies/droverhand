@@ -47,6 +47,8 @@ public sealed class CopilotAuthServer
 
     public HttpStatusCode RevokeStatus { get; set; } = HttpStatusCode.NoContent;
 
+    public bool RevokeTimeout { get; set; }
+
     public CopilotPlanOptions Settings { get; } = new()
     {
         ClientId = TestClientId,
@@ -139,6 +141,11 @@ public sealed class CopilotAuthServer
 
         if (path.Contains("/grant", StringComparison.Ordinal))
         {
+            if (RevokeTimeout)
+            {
+                throw new TaskCanceledException("The revocation request timed out.");
+            }
+
             return new HttpResponseMessage(RevokeStatus);
         }
 
