@@ -28,8 +28,6 @@ public sealed class Companion
 
     private readonly PhoneSettings settings;
 
-    private readonly TouchWatch touches = new(TimeProvider.System);
-
     private ScreenService? service;
 
     private NotificationReader? reader;
@@ -217,24 +215,8 @@ public sealed class Companion
     /// <summary>Only the person resumes: Resume in the notification, or here.</summary>
     public void Resume() => jobs?.Resume();
 
-    /// <summary>
-    /// A touch began somewhere on the screen. While a bot holds the screen and the person's switch is on, a touch that
-    /// is not the bot's own pauses it. A touch in an app no bot is let into, such as DroverHand where the person chats
-    /// with the bot, takes nothing from the bot and pauses nothing.
-    /// </summary>
-    public void PersonTouched()
-    {
-        if (Switches.PauseOnTouch && jobs is { Status: { Active: true, Paused: false } } held && touches.IsThePersons()
-            && !InAnAppBotsAreKeptOutOf())
-        {
-            held.Pause();
-        }
-    }
-
-    /// <summary>True when the app in front is one no bot is let into whatever the person chose.</summary>
-    private bool InAnAppBotsAreKeptOutOf() =>
-        service?.ForegroundApp() is { } front
-        && ScreenLimits.For(LocalProcess.Platform).AppLimit(front, null) is ScreenAppLimit.Itself or ScreenAppLimit.System;
+    internal void TouchBegan(PhoneTouch touch) =>
+        touch.PauseIfNeeded(jobs, Switches.PauseOnTouch, () => service?.ForegroundApp());
 
     private Task Restart()
     {
@@ -267,7 +249,7 @@ public sealed class Companion
     internal void ServiceStarted(ScreenService started)
     {
         service = started;
-        var screen = new PhoneScreen(started, touches, log, () => Switches.PauseOnTouch, () => jobs?.Pause(), () => reader);
+        var screen = new PhoneScreen(started, log, () => reader);
         jobs = new ScreenJobs(screen, log, TimeProvider.System, Always, Notices.Ask, ScreenLimits.For(LocalProcess.Platform));
         jobs.Changed += OnScreenChanged;
         Apply();

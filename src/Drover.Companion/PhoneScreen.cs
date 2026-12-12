@@ -9,10 +9,7 @@ namespace Drover.Companion;
 /// </summary>
 public sealed class PhoneScreen(
     ScreenService service,
-    TouchWatch touches,
     ILogger logger,
-    Func<bool> pauseOnTouch,
-    Action personTouched,
     Func<NotificationReader?> reader) : IScreen
 {
     #region Private Fields
@@ -37,8 +34,6 @@ public sealed class PhoneScreen(
     public const string NotTakenSentence = "The app did not take that. Look at the window again.";
 
     public const string NoMiddleButtonSentence = "A phone has no middle button. A left click is a tap and a right click is a long press.";
-
-    public const string InterruptedSentence = "A touch on the screen interrupted that. Try again.";
 
     public const string NoLinkAppSentence = "No app on this phone opens that link.";
 
@@ -760,7 +755,7 @@ public sealed class PhoneScreen(
 
     /// <summary>
     /// Sends one touch: a tap, a long press, two taps or a swipe. Nothing is sent when another window is over either
-    /// end of it now. A gesture Android cancels was interrupted by a real touch, which is the person's.
+    /// end of it now. Android can cancel a gesture even when nobody touched the screen.
     /// </summary>
     private async Task Gesture(string window, int fromX, int fromY, int toX, int toY, int milliseconds, bool twice, CancellationToken cancellationToken)
     {
@@ -784,34 +779,14 @@ public sealed class PhoneScreen(
 
         var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var callback = new GestureEnd(sent);
-        touches.GestureBegins();
 
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!service.DispatchGesture(builder.Build()!, callback, null))
         {
-            if (!service.DispatchGesture(builder.Build()!, callback, null))
-            {
-                throw new ConnectorRefusedException(NotTakenSentence);
-            }
-
-            await using var stop = cancellationToken.Register(() => sent.TrySetCanceled(cancellationToken));
-
-            if (await sent.Task)
-            {
-                return;
-            }
-        }
-        finally
-        {
-            touches.GestureEnded();
+            throw new ConnectorRefusedException(NotTakenSentence);
         }
 
-        if (pauseOnTouch())
-        {
-            personTouched();
-            throw new ConnectorRefusedException(ScreenJobs.TakenBackSentence);
-        }
-
-        throw new ConnectorRefusedException(InterruptedSentence);
+        await PhoneGesture.WaitForCompletion(sent.Task, cancellationToken);
     }
 
     #endregion
