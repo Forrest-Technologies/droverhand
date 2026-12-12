@@ -86,7 +86,8 @@ try {
     const log = await run({ action: "console" });
     assert(log.entries.some(entry => entry.text === "Sample sent"));
     const handoff = run({ action: "handoff", find: "Protected value" });
-    await page.waitForTimeout(100);
+    await page.waitForFunction(() => window[Symbol.for("droverhand.console")]?.paused === true
+        && document.activeElement?.type === "password");
     await page.keyboard.type("person-only-secret");
     await page.touchscreen.tap(235, 29);
     assert.equal((await handoff).userEntered, true);
@@ -116,7 +117,12 @@ try {
         host.remove();
     });
     await page.locator("#drover-browser-control").waitFor({ state: "visible" });
-    await page.touchscreen.tap(299, 29);
+    const stopped = assert.rejects(run({ action: "handoff", find: "Protected value" }), /stopped|abort/i);
+    await page.waitForFunction(() => window[Symbol.for("droverhand.console")]?.paused === true
+        && document.activeElement?.type === "password");
+    await page.touchscreen.tap(330, 29);
+    await stopped;
+    assert.equal(await page.evaluate(() => window[Symbol.for("droverhand.console")] === undefined), true);
     await page.locator("#drover-browser-control").waitFor({ state: "detached" });
     await popup.evaluate(() => globalThis.release());
     console.log("Chromium touch and scripting checks passed.");

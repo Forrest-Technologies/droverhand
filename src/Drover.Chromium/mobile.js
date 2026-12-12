@@ -49,13 +49,19 @@ export async function mobileAction(tab, request, owner, signal) {
         if (privateEntry) {
             await inject(tab.id, pageConsole, [origin, "pause"], "MAIN");
         }
+        signal?.throwIfAborted();
         const result = await inject(tab.id, webPage, [origin, owner.bot, input]);
         signal?.throwIfAborted();
-        return { ...result, tab: tab.id };
-    } finally {
-        if (privateEntry) {
-            await inject(tab.id, pageConsole, [origin, "resume"], "MAIN").catch(() => undefined);
+        if (privateEntry && result.userEntered === true) {
+            await inject(tab.id, pageConsole, [origin, "resume"], "MAIN");
         }
+        return { ...result, tab: tab.id };
+    } catch (error) {
+        if (privateEntry) {
+            await inject(tab.id, pageConsole, ["", "stop"], "MAIN").catch(() => undefined);
+        }
+        throw error;
+    } finally {
         signal?.removeEventListener("abort", stop);
     }
 }
@@ -75,6 +81,7 @@ function pageConsole(origin, action) {
         return { done: true };
     }
     if (location.origin !== origin) return { error: "The page changed. Read it again." };
+    if (action === "resume" && !window[key]) return { done: true };
     if (!window[key]) {
         const entries = [];
         const restore = [];
@@ -83,7 +90,7 @@ function pageConsole(origin, action) {
             const capture = function (...args) {
                 const text = args.slice(0, 20).map(value =>
                     ["string", "number", "boolean"].includes(typeof value) ? String(value).slice(0, 2048) : "[object]");
-                if (!window[key].paused) {
+                if (window[key]?.paused === false) {
                     entries.push({ level, text: text.join(" ").slice(0, 2048) });
                     if (entries.length > 100) entries.shift();
                 }
@@ -159,18 +166,25 @@ async function webPage(origin, bot, input) {
                 finishHandoff = null;
                 clearTimeout(handoffTimer);
                 continueButton.style.display = "none";
+                button.textContent = `Stop · ${bot}`;
                 status.textContent = `${bot} controls this tab`;
                 finish(true);
             }
         });
         status.style.cssText = "position:fixed;right:8px;top:60px;max-width:75vw;padding:6px 9px;border-radius:6px;background:#191b24;color:white;font:600 13px system-ui";
-        shadow.append(button, continueButton, status, cursor);
+        const actions = document.createElement("div");
+        actions.style.cssText = "position:fixed;right:8px;top:8px;display:flex;max-width:calc(100vw - 16px);gap:8px";
+        button.style.position = continueButton.style.position = "static";
+        continueButton.style.flexShrink = "0";
+        actions.append(continueButton, button);
+        shadow.append(actions, status, cursor);
         document.documentElement.append(host);
         guard.observe(document.documentElement, { childList: true });
         guard.observe(host, { attributes: true, attributeFilter: ["style", "hidden"] });
         state = globalThis.__droverHandTab = {
             host, cursor, refs: new Map(), counter: 0,
             handoff() {
+                button.textContent = "Stop";
                 status.textContent = "Your turn · enter sensitive information";
                 continueButton.style.display = "block";
                 return new Promise(resolve => {
@@ -179,6 +193,7 @@ async function webPage(origin, bot, input) {
                         if (finishHandoff === resolve) {
                             finishHandoff = null;
                             continueButton.style.display = "none";
+                            button.textContent = `Stop · ${bot}`;
                             status.textContent = `${bot} controls this tab`;
                             resolve(false);
                         }

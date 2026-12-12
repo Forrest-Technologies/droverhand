@@ -683,10 +683,7 @@ public static class Conversations
     // A handoff note also carries plain words for clients that do not know the part. This app draws the card instead,
     // so those words never become a second bubble.
     //
-    // A provider can hand one run of words over in pieces: a reply that cites the web is cut wherever a source is
-    // named. Pieces with nothing but sources, pictures or files between them are one text and join exactly as they came,
-    // so a sentence is never broken after its first word. A thought or tool can interrupt a token too.
-    // Keep the paragraph break between complete sentences and preserve fragments exactly.
+    // A reasoning, citation or tool event can land inside any token. Only the text carries whitespace.
     private static string Words(MessageView message)
     {
         if (message.Parts.Any(part => part.Kind is HandoffKind))
@@ -694,62 +691,8 @@ public static class Conversations
             return string.Empty;
         }
 
-        StringBuilder words = new();
-        var apart = false;
-        foreach (var part in message.Parts)
-        {
-            if (part.Kind is ReasoningKind or ToolCallKind or ToolResultKind)
-            {
-                apart = true;
-                continue;
-            }
-
-            if (part.Kind is not TextKind || string.IsNullOrEmpty(part.Text))
-            {
-                continue;
-            }
-
-            if (apart && words.Length > 0 && EndsSentence(words))
-            {
-                if (string.IsNullOrWhiteSpace(part.Text))
-                {
-                    continue;
-                }
-
-                if (char.IsUpper(part.Text[0]))
-                {
-                    TrimEnd(words).Append("\n\n");
-                }
-            }
-
-            apart = false;
-            words.Append(part.Text);
-        }
-
-        return string.IsNullOrWhiteSpace(words.ToString()) ? string.Empty : words.ToString();
-    }
-
-    private static bool EndsSentence(StringBuilder words)
-    {
-        for (var index = words.Length - 1; index >= 0; index--)
-        {
-            if (!char.IsWhiteSpace(words[index]))
-            {
-                return words[index] is '.' or '!' or '?' or '。' or '！' or '？';
-            }
-        }
-
-        return false;
-    }
-
-    private static StringBuilder TrimEnd(StringBuilder words)
-    {
-        while (words.Length > 0 && char.IsWhiteSpace(words[^1]))
-        {
-            words.Length--;
-        }
-
-        return words;
+        var text = string.Concat(message.Parts.Where(part => part.Kind is TextKind).Select(part => part.Text));
+        return string.IsNullOrWhiteSpace(text) ? string.Empty : text;
     }
 
     #endregion
