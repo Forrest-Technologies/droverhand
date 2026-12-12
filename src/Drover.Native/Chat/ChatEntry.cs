@@ -115,6 +115,13 @@ public sealed class ChatEntry : ContentControl
 
     private readonly MessageTimeLine messageLine = new();
 
+    private readonly StackPanel messageTail = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = Tokens.Number("DvSpace1"),
+        VerticalAlignment = VerticalAlignment.Bottom,
+    };
+
     private readonly PlainButton timestamp = new()
     {
         Ink = "DvText3",
@@ -173,6 +180,10 @@ public sealed class ChatEntry : ContentControl
     private TextBlock? said;
 
     private TextBlock? sentBy;
+
+    private CopyButton? messageCopy;
+
+    private TextSelectionPopover? textSelection;
 
     // What another system sent with a routine's call: outside material, so it stands apart from the words and is
     // closed until a person opens it, and a long body is held in a bounded block.
@@ -285,6 +296,7 @@ public sealed class ChatEntry : ContentControl
         var timeInset = (Targets.Minimum - Tokens.Number("DvSpace4")) / 2;
         timestamp.Margin = new(0, -timeInset, 0, -timeInset);
         timestamp.HorizontalAlignment = HorizontalAlignment.Right;
+        messageTail.Children.Add(timestamp);
         AutomationProperties.SetAutomationId(timestamp, "MessageTimestamp");
         timestamp.Click += (_, _) => ShowTimestampDetail();
         Loaded += (_, _) => RefreshTimestamp();
@@ -458,7 +470,8 @@ public sealed class ChatEntry : ContentControl
     private FrameworkElement Lay(ChatEntryShape wanted, bool bubbles, bool hasOutreach)
     {
         Detach(words, unusableReply, reasoning, ledger, ledgerAfter, sources, tools, files, reactions, footer, versions, editor, quoteAbove);
-        Detach(bubble, suggestion, outreach, reply, sentBy, received, pending, steer, plate, head, name, run, timestamp, messageLine, said);
+        Detach(bubble, suggestion, outreach, reply, sentBy, received, pending, steer, plate, head, name, run,
+            messageTail, messageLine, said);
         fromGrid = null;
         answerColumn = null;
         bodyColumn = null;
@@ -567,12 +580,13 @@ public sealed class ChatEntry : ContentControl
 
     private MessageTimeLine WithTime(FrameworkElement text)
     {
-        if (messageLine.Children.Count != 2 || !ReferenceEquals(messageLine.Children[0], text) || !ReferenceEquals(messageLine.Children[1], timestamp))
+        if (messageLine.Children.Count != 2 || !ReferenceEquals(messageLine.Children[0], text)
+            || !ReferenceEquals(messageLine.Children[1], messageTail))
         {
-            Detach(text, timestamp);
+            Detach(text, messageTail);
             messageLine.Children.Clear();
             messageLine.Children.Add(text);
-            messageLine.Children.Add(timestamp);
+            messageLine.Children.Add(messageTail);
         }
 
         return messageLine;
@@ -665,7 +679,7 @@ public sealed class ChatEntry : ContentControl
     }
 
     private void SyncToolsChildren() =>
-        SyncChildren(bodyColumn!, HorizontalAlignment.Stretch, tools, sources, files, reactions, timestamp, versions);
+        SyncChildren(bodyColumn!, HorizontalAlignment.Stretch, tools, sources, files, reactions, messageTail, versions);
 
     private void SyncCompactChildren() =>
         SyncChildren(
@@ -1024,6 +1038,8 @@ public sealed class ChatEntry : ContentControl
             editor?.Visibility = Visibility.Collapsed;
         }
 
+        ShowMessageCopy(message);
+
         var inTurnForCards = !message.FromPerson && (message.Ledger is not null || message.LedgerAfter is not null || message.ContinuesTurn);
         List<ToolCard> cards = message.Tools.Count == 0
             ? []
@@ -1165,6 +1181,13 @@ public sealed class ChatEntry : ContentControl
                 var item = MenuItem.Marked(ActionMark(action), ChatRows.ActionLabel(action, message), action is MessageAction.Delete);
                 item.Selected += async (_, _) => await Choose(action);
                 menu.Items.Add(item);
+
+                if (action is MessageAction.Copy)
+                {
+                    var select = MenuItem.Marked(IconName.Emphasis, ChatRows.SelectTextLabel, opensFlyout: true);
+                    select.Selected += (_, _) => SelectText();
+                    menu.Items.Add(select);
+                }
             }
         }
 
@@ -1346,6 +1369,18 @@ public sealed class ChatEntry : ContentControl
                 await (parameters.Delete?.Invoke(id) ?? Task.CompletedTask);
                 break;
         }
+    }
+
+    private void SelectText()
+    {
+        if (shown is not { } message || with is not { } parameters)
+        {
+            return;
+        }
+
+
+        more?.Close();
+        (textSelection ??= new()).Open(this, message.Text, ChatRows.SelectionFieldName(message, parameters.BotName));
     }
 
     // A right-click, and a long press that arrives as one, open the menu where it landed. Text a person is selecting
@@ -1915,6 +1950,31 @@ public sealed class ChatEntry : ContentControl
         }
 
         return words;
+    }
+
+    private CopyButton EnsureMessageCopy()
+    {
+        if (messageCopy is null)
+        {
+            messageCopy = new() { Ink = "DvText3", VerticalAlignment = VerticalAlignment.Center };
+            messageCopy.Text = () => shown?.Text ?? string.Empty;
+            messageTail.Children.Insert(0, messageCopy);
+        }
+
+        return messageCopy;
+    }
+
+    private void ShowMessageCopy(ChatMessage message)
+    {
+        if (message.Text.Length == 0 || editing is not Editing.None || message.UnusableToolRequest)
+        {
+            messageCopy?.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var copy = EnsureMessageCopy();
+        copy.Label = ChatRows.CopyButtonLabel(message);
+        copy.Visibility = Visibility.Visible;
     }
 
     private UnusableToolRequestCard EnsureUnusableReply()

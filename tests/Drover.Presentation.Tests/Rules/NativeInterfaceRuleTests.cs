@@ -132,6 +132,21 @@ public sealed partial class NativeInterfaceRuleTests
     }
 
     [Fact]
+    public void Every_message_exposes_direct_copy_and_one_field_for_whole_text_selection()
+    {
+        var entry = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/ChatEntry.cs").Text;
+        var selection = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/TextSelectionPopover.cs").Text;
+
+        var card = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/UnusableToolRequestCard.cs").Text;
+        card.Should().Contain("Text = () => OriginalResponse ?? string.Empty");
+        entry.Should().Contain("ShowMessageCopy(message);");
+        entry.Should().Contain("messageCopy.Text = () => shown?.Text ?? string.Empty;");
+        entry.Should().Contain("ChatRows.SelectTextLabel, opensFlyout: true");
+        selection.Should().Contain("IsReadOnly = true");
+        selection.Should().Contain("text.SelectAll();", "one native field selects across every Markdown paragraph");
+    }
+
+    [Fact]
     public void Shipping_builds_omit_the_long_conversation_check_and_ci_runs_it()
     {
         var nativeRoot = Path.Combine(Repository.Root, "src", "Drover.Native");

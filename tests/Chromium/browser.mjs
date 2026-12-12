@@ -130,13 +130,46 @@ try {
     await fixture.run(browserJob("type", { tab: tabId, element: field.ref, text: "Sample browser work" }));
     assert.equal(await isActive(tabId), true, "typing was hidden in a background tab");
 
+    const controlledPage = context.pages().find(page => page.url() === `${site.origin}/`);
+    assert(controlledPage, "the add-on-opened test tab was not visible to Playwright");
+    const message = controlledPage.getByRole("textbox", { name: "Message" });
+    assert.equal(await message.inputValue(), "Sample browser work");
+    const press = (...keys) => fixture.run(browserJob("key", { tab: tabId, keys }));
+    await press("Backspace", "backspace");
+    assert.equal(await message.inputValue(), "Sample browser wo");
+    await press("Ctrl", "A");
+    assert.deepEqual(await message.evaluate(node => [node.selectionStart, node.selectionEnd]), [0, 17]);
+    await fixture.run(browserJob("type", { tab: tabId, element: field.ref, text: "Sample browser work" }));
+
+    progress("replacing numeric fields and using native arrow keys");
+    const allocation = read.result.elements.find(element => element.role === "spinbutton");
+    assert(allocation?.ref);
+    assert.equal(allocation.value, "50");
+    assert.equal(read.result.elements.some(element => element.name === "Verification code"), false);
+    const number = controlledPage.getByRole("spinbutton", { name: "Allocation" });
+    await fixture.run(browserJob("type", { tab: tabId, element: allocation.ref, text: "12.5" }));
+    assert.equal(await number.inputValue(), "12.5");
+    await press("ArrowDown");
+    assert.equal(await number.inputValue(), "11.5");
+    await press("up");
+    assert.equal(await number.inputValue(), "12.5");
+
+    await assert.rejects(fixture.run(browserJob("type", {
+        tab: tabId, element: allocation.ref, text: "invalid",
+    })), /not editable/);
+    assert.equal(await number.inputValue(), "12.5");
+    await controlledPage.getByRole("combobox").focus();
+    await press("Down");
+    assert.equal(await controlledPage.getByRole("combobox").inputValue(), "Second");
+    await press("arrow_up");
+    assert.equal(await controlledPage.getByRole("combobox").inputValue(), "First");
+    assert.equal(await isActive(tabId), true);
+
     progress("showing the controlled tab before clicking");
     await personPage.bringToFront();
     assert.equal(await isActive(tabId), false);
     await fixture.run(browserJob("click", { tab: tabId, element: submit.ref }));
     assert.equal(await isActive(tabId), true, "the live pointer was hidden in a background tab");
-    const controlledPage = context.pages().find(page => page.url() === `${site.origin}/`);
-    assert(controlledPage, "the add-on-opened test tab was not visible to Playwright");
     await controlledPage.getByText("Received Sample browser work").waitFor();
 
     progress("reading console output and a screenshot");
@@ -623,7 +656,10 @@ function testSite() {
                 }).end(`<!doctype html>
                     <html lang="en"><meta charset="utf-8"><title>Browser control sample</title>
                     <body><main><h1>Browser control sample</h1>
-                    <form><label>Message <input name="message" autocomplete="off"></label>
+                    <form><label>Message <input name="message" value="old message" autocomplete="off"></label>
+                    <label>Allocation <input type="number" step="any" value="50"></label>
+                    <select aria-label="Choice"><option>First</option><option disabled>Skip</option><option>Second</option></select>
+                    <label>Verification code <input type="number" autocomplete="one-time-code"></label>
                     <label>Password <input name="password" type="password" value="sample secret"></label>
                     <button type="submit">Send message</button></form><p id="result"></p></main>
                     ${new URL(request.url, origin).searchParams.has("frame") ? '<iframe srcdoc="<p>Child frame</p>"></iframe>' : ""}

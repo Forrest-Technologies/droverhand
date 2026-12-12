@@ -11,26 +11,27 @@ const MaxConsoleText = 2_000;
 const ControlWorld = "DroverChromiumControl";
 const InputActions = new Set(["type", "handoff", "key", "click", "doubleClick", "move", "drag", "scroll", "select"]);
 const AllowedButtons = new Set(["left", "middle", "right"]);
+const EditableRoles = new Set(["combobox", "searchbox", "spinbutton", "textbox"]);
 const AllowedKeys = new Map([
-    ["backspace", { key: "Backspace", code: "Backspace", virtualKeyCode: 8 }],
-    ["tab", { key: "Tab", code: "Tab", virtualKeyCode: 9 }],
-    ["enter", { key: "Enter", code: "Enter", virtualKeyCode: 13 }],
-    ["escape", { key: "Escape", code: "Escape", virtualKeyCode: 27 }],
-    ["page_up", { key: "PageUp", code: "PageUp", virtualKeyCode: 33 }],
-    ["page_down", { key: "PageDown", code: "PageDown", virtualKeyCode: 34 }],
-    ["end", { key: "End", code: "End", virtualKeyCode: 35 }],
-    ["home", { key: "Home", code: "Home", virtualKeyCode: 36 }],
-    ["arrow_left", { key: "ArrowLeft", code: "ArrowLeft", virtualKeyCode: 37 }],
-    ["arrow_up", { key: "ArrowUp", code: "ArrowUp", virtualKeyCode: 38 }],
-    ["arrow_right", { key: "ArrowRight", code: "ArrowRight", virtualKeyCode: 39 }],
-    ["arrow_down", { key: "ArrowDown", code: "ArrowDown", virtualKeyCode: 40 }],
-    ["delete", { key: "Delete", code: "Delete", virtualKeyCode: 46 }],
+    ["backspace", { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }],
+    ["tab", { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 }],
+    ["enter", { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }],
+    ["escape", { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }],
+    ["page_up", { key: "PageUp", code: "PageUp", windowsVirtualKeyCode: 33 }],
+    ["page_down", { key: "PageDown", code: "PageDown", windowsVirtualKeyCode: 34 }],
+    ["end", { key: "End", code: "End", windowsVirtualKeyCode: 35 }],
+    ["home", { key: "Home", code: "Home", windowsVirtualKeyCode: 36 }],
+    ["arrow_left", { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 }],
+    ["arrow_up", { key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 }],
+    ["arrow_right", { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 }],
+    ["arrow_down", { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 }],
+    ["delete", { key: "Delete", code: "Delete", windowsVirtualKeyCode: 46 }],
 ]);
 const ModifierKeys = new Map([
-    ["alt", { bit: 1, key: "Alt", code: "AltLeft", virtualKeyCode: 18 }],
-    ["control", { bit: 2, key: "Control", code: "ControlLeft", virtualKeyCode: 17 }],
-    ["meta", { bit: 4, key: "Meta", code: "MetaLeft", virtualKeyCode: 91 }],
-    ["shift", { bit: 8, key: "Shift", code: "ShiftLeft", virtualKeyCode: 16 }],
+    ["alt", { bit: 1, key: "Alt", code: "AltLeft", windowsVirtualKeyCode: 18 }],
+    ["control", { bit: 2, key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17 }],
+    ["meta", { bit: 4, key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 }],
+    ["shift", { bit: 8, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 }],
 ]);
 
 const owners = new Map();
@@ -719,9 +720,10 @@ async function read(tabId, request) {
         }
         const role = node.role?.value ?? "";
         const name = clean(node.name?.value);
-        const value = clean(node.value?.value);
+        const raw = node.value?.value;
+        const value = role === "spinbutton" && Number.isFinite(raw) ? String(raw) : clean(raw);
         if (node.backendDOMNodeId
-            && ["combobox", "searchbox", "textbox"].includes(role)
+            && EditableRoles.has(role)
             && sensitiveField((await command(tabId, "DOM.describeNode", {
                 backendNodeId: node.backendDOMNodeId,
                 depth: 0,
@@ -775,7 +777,8 @@ function clean(value) {
 }
 
 function isProtected(node) {
-    return (node.properties ?? []).some(property => property.name === "protected" && property.value?.value === true);
+    return (node.properties ?? []).some(property => property.name === "protected" && property.value?.value === true)
+        || node.role?.value === "spinbutton" && sensitiveLabel(node.name?.value ?? "");
 }
 
 function interactive(role) {
@@ -896,30 +899,94 @@ async function mouse(tabId, request, owner, signal, generation) {
     return { done: true };
 }
 
-async function type(tabId, request, owner, generation) {
-    if (!request.element) {
-        throw new Error("type needs an element ref so password fields stay protected.");
-    }
-    const backendNodeId = backendId(request.element);
+async function requireEditableField(tabId, backendNodeId) {
     const node = await command(tabId, "Accessibility.getPartialAXTree", { backendNodeId, fetchRelatives: false });
     if (!node.nodes?.length || node.nodes.some(isProtected)) {
         throw new Error("Bots cannot type in a password or protected field.");
     }
     const role = node.nodes[0].role?.value;
-    if (!["combobox", "searchbox", "textbox"].includes(role)) {
-        throw new Error("Bots type only in a text field returned by read.");
+    if (!EditableRoles.has(role)) {
+        throw new Error("Use type on an editable text or number field returned by read.");
     }
     const described = await command(tabId, "DOM.describeNode", { backendNodeId, depth: 0, pierce: false });
     if (sensitiveField(described.node)) {
         throw new Error("Bots cannot type in a password, sign-in code, or other sensitive field.");
     }
+}
+
+async function type(tabId, request, owner, generation) {
+    if (!request.element) {
+        throw new Error("type needs an element ref so password fields stay protected.");
+    }
+    const backendNodeId = backendId(request.element);
+    await requireEditableField(tabId, backendNodeId);
     const text = requiredInput(request.text, "text", 20_000);
     const position = await center(tabId, request.element);
     await ensureAccess(tabId, owner, generation);
     await showPointer(tabId, position.x, position.y, owner.bot);
     await command(tabId, "DOM.focus", { backendNodeId });
-    await command(tabId, "Input.insertText", { text });
+    const executionContextId = controlContexts.get(tabId);
+    if (!executionContextId) {
+        throw new Error("The page changed. Read it again before typing.");
+    }
+    await ensureAccess(tabId, owner, generation);
+    await requireEditableField(tabId, backendNodeId);
+    const resolved = await command(tabId, "DOM.resolveNode", { backendNodeId, executionContextId });
+    const objectId = resolved.object?.objectId;
+    if (!objectId) {
+        throw new Error("The field is no longer available. Read the page again.");
+    }
+    try {
+        const selected = await command(tabId, "Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: selectField.toString(),
+            arguments: [{ value: text }],
+            returnByValue: true,
+        });
+        if (selected.result?.value !== true) {
+            throw new Error("The field is not editable or lost focus. Read the page again.");
+        }
+        await ensureAccess(tabId, owner, generation);
+        await requireEditableField(tabId, backendNodeId);
+        const ready = await command(tabId, "Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: `function() {
+                return this.isConnected && this.getRootNode().activeElement === this
+                    && !this.matches(":disabled, [readonly], input[type=password], input[type=file]");
+            }`,
+            returnByValue: true,
+        });
+        if (ready.result?.value !== true) {
+            throw new Error("The field changed before typing. Read the page again.");
+        }
+        await command(tabId, "Input.insertText", { text });
+    } finally {
+        await command(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
+    }
     return { done: true };
+}
+
+// Runs in the isolated control world on the exact element returned by read.
+function selectField(text) {
+    if (!this.isConnected || this.getRootNode().activeElement !== this || this.matches(":disabled, [aria-readonly=true]")) {
+        return false;
+    }
+    if (this instanceof HTMLTextAreaElement || this instanceof HTMLInputElement
+        && ["text", "search", "email", "tel", "url", "number"].includes(this.type)) {
+        if (this.readOnly) return false;
+        if (this.type === "number") {
+            const probe = document.createElement("input");
+            probe.type = "number";
+            probe.value = text;
+            if (!probe.value) return false;
+        }
+        this.select();
+    } else if (this.isContentEditable) {
+        getSelection().selectAllChildren(this);
+    } else {
+        return false;
+    }
+    return this.getRootNode().activeElement === this;
 }
 
 async function handoff(tabId, request, owner, generation) {
@@ -927,7 +994,7 @@ async function handoff(tabId, request, owner, generation) {
     const find = requiredText(request.find, "find", 512).toLocaleLowerCase();
     let chosen;
     for (const node of tree.nodes ?? []) {
-        if (!node.backendDOMNodeId || !["combobox", "searchbox", "textbox"].includes(node.role?.value)) {
+        if (!node.backendDOMNodeId || !EditableRoles.has(node.role?.value)) {
             continue;
         }
         const described = await command(tabId, "DOM.describeNode", {
@@ -989,6 +1056,10 @@ async function network(tabId) {
     return { entries: Array.isArray(result.result?.value) ? result.result.value : [] };
 }
 
+function sensitiveLabel(value) {
+    return /(?:auth|credential|one.?time|otp|passcode|password|secret|token|verification.?code|card.?number|security.?code|cvv|cvc)/i.test(value);
+}
+
 function sensitiveField(node) {
     const attributes = new Map();
     for (let index = 0; index < (node?.attributes?.length ?? 0); index += 2) {
@@ -1001,14 +1072,41 @@ function sensitiveField(node) {
         return true;
     }
     return ["name", "id", "aria-label", "placeholder"].some(attribute =>
-        /(?:auth|credential|one.?time|otp|passcode|password|secret|token|verification.?code|card.?number|cvv|cvc)/i.test(attributes.get(attribute) ?? ""));
+        sensitiveLabel(attributes.get(attribute) ?? ""));
+}
+
+function normalizedKeys(keys) {
+    if (!Array.isArray(keys) || keys.length < 1 || keys.length > 8) {
+        throw new Error("keys must hold from 1 to 8 navigation keys.");
+    }
+    return keys.map(value => {
+        const name = String(value).toLowerCase();
+        const direction = /^(?:arrow_?)?(up|down|left|right)$/.exec(name);
+        if (direction) return `arrow_${direction[1]}`;
+        return name === "ctrl" ? "control" : name;
+    });
+}
+
+// Some platforms open a popup instead of changing a collapsed select on ArrowDown.
+function moveSelection(direction) {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLSelectElement) || field.multiple || field.size > 1) return false;
+    if (field.matches(":disabled")) return true;
+    const options = field.options;
+    let index = field.selectedIndex;
+    if (index < 0 && direction < 0) index = options.length;
+    for (index += direction; index >= 0 && index < options.length; index += direction) {
+        if (options[index].matches(":disabled") || options[index].hidden) continue;
+        field.selectedIndex = index;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+        break;
+    }
+    return true;
 }
 
 async function pressKeys(tabId, request) {
-    if (!Array.isArray(request.keys) || request.keys.length < 1 || request.keys.length > 8) {
-        throw new Error("keys must hold from 1 to 8 navigation keys.");
-    }
-    const names = request.keys.map(value => String(value).toLocaleLowerCase());
+    const names = request.keys;
     const modifiers = names.filter(name => ModifierKeys.has(name));
     const ordinary = names.filter(name => !ModifierKeys.has(name));
     if (modifiers.length === 0) {
@@ -1017,6 +1115,11 @@ async function pressKeys(tabId, request) {
             throw new Error("A printable key needs control, alt, meta, or shift. Use type for text.");
         }
         for (const key of keys) {
+            if (key.key === "ArrowDown" || key.key === "ArrowUp") {
+                const direction = key.key === "ArrowDown" ? 1 : -1;
+                const moved = await evaluateControl(tabId, `(${moveSelection})(${direction})`);
+                if (moved.result?.value === true) continue;
+            }
             await command(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...key });
             await command(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...key });
         }
@@ -1025,10 +1128,16 @@ async function pressKeys(tabId, request) {
     if (ordinary.length !== 1 || new Set(modifiers).size !== modifiers.length) {
         throw new Error("A key chord needs unique modifiers and one key.");
     }
-    const letter = /^[a-z]$/.test(ordinary[0])
-        ? { key: ordinary[0], code: `Key${ordinary[0].toUpperCase()}`, virtualKeyCode: ordinary[0].toUpperCase().charCodeAt(0) }
+    const digit = modifiers.length === 1 && modifiers[0] === "control" && /^[0-9]$/.test(ordinary[0]);
+    const chordKey = digit
+        ? { key: ordinary[0], code: `Digit${ordinary[0]}`, windowsVirtualKeyCode: ordinary[0].charCodeAt(0) }
+        : /^[a-z]$/.test(ordinary[0])
+        ? { key: ordinary[0], code: `Key${ordinary[0].toUpperCase()}`, windowsVirtualKeyCode: ordinary[0].toUpperCase().charCodeAt(0) }
         : AllowedKeys.get(ordinary[0]);
-    if (!letter || ["c", "v", "x"].includes(ordinary[0])) {
+    if (!chordKey) {
+        throw new Error("Unsupported chord. Use type with the field reference for numbers and text.");
+    }
+    if (["c", "v", "x"].includes(ordinary[0])) {
         throw new Error("That chord is not allowed. Clipboard actions use a separately protected tool.");
     }
     let bits = 0;
@@ -1037,8 +1146,9 @@ async function pressKeys(tabId, request) {
         bits |= modifier.bit;
         await command(tabId, "Input.dispatchKeyEvent", { type: "rawKeyDown", ...modifier, modifiers: bits });
     }
-    await command(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...letter, modifiers: bits });
-    await command(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...letter, modifiers: bits });
+    const commands = ordinary[0] === "a" && (bits === 2 || bits === 4) ? ["selectAll"] : [];
+    await command(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...chordKey, modifiers: bits, commands });
+    await command(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...chordKey, modifiers: bits });
     for (const modifier of held.reverse()) {
         bits &= ~modifier.bit;
         await command(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...modifier, modifiers: bits });
@@ -1166,6 +1276,9 @@ async function perform(request, owner, signal) {
     let tab = await tabFor(request, owner);
     const generation = generations.get(tab.id) ?? 0;
     checkAbort(signal);
+    if (request.action === "key") {
+        request = { ...request, keys: normalizedKeys(request.keys) };
+    }
     const input = InputActions.has(request.action);
     // Background tabs can defer pointer events. Show the target in its own window before sending input.
     if (input && !tab.active) {

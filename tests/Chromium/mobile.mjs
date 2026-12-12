@@ -19,6 +19,9 @@ const site = createServer((_, response) => {
         <h1>Sample mobile form</h1>
         <form><label>Sample message<input id="message"></label>
         <label>Email address<input id="email" type="email"></label>
+        <label>Fund allocation<input id="allocation" type="number" value="30"></label>
+        <label>Market<select id="market"><option>ADA</option><optgroup label="Unavailable" disabled><option>ETH</option></optgroup>
+        <option>BTC</option></select></label>
         <input type="password" aria-label="Protected value" value="hidden">
         <button>Submit sample</button></form><output></output>
         <script>document.querySelector("form").onsubmit = e => {
@@ -74,12 +77,54 @@ try {
     assert.doesNotMatch(JSON.stringify(read), /Protected value|hidden/u);
     const field = read.elements.find(item => item.role === "textbox");
     const email = read.elements.find(item => item.name === "Email address");
+    const allocation = read.elements.find(item => item.role === "spinbutton");
+    const market = read.elements.find(item => item.role === "combobox");
     const button = read.elements.find(item => item.role === "button");
     await popup.bringToFront();
     assert.equal(await popup.evaluate(async id => (await chrome.tabs.get(id)).active, tab), false);
     await run({ action: "type", element: field.ref, text: "Hello from the sample" });
+    await run({ action: "type", element: field.ref, text: "Replacement text" });
+    assert.equal(await page.locator("#message").inputValue(), "Replacement text");
+    await run({ action: "key", keys: ["control", "a"] });
+    await run({ action: "key", keys: ["backspace"] });
+    assert.equal(await page.locator("#message").inputValue(), "");
+    await run({ action: "type", element: field.ref, text: "Hello from the sample" });
     await run({ action: "type", element: email.ref, text: "sample@example.test" });
     assert.equal(await page.locator("#email").inputValue(), "sample@example.test");
+    await run({ action: "type", element: allocation.ref, text: "40" });
+    assert.equal(await page.locator("#allocation").inputValue(), "40");
+    await assert.rejects(run({ action: "type", element: allocation.ref, text: "invalid" }), /valid number/u);
+    assert.equal(await page.locator("#allocation").inputValue(), "40");
+    await run({ action: "click", element: market.ref });
+    await run({ action: "key", keys: ["arrow_down"] });
+    assert.equal(await page.locator("#market").inputValue(), "BTC");
+    await run({ action: "key", keys: ["arrow_up"] });
+    assert.equal(await page.locator("#market").inputValue(), "ADA");
+    await page.locator("#message").evaluate(node => node.setAttribute("aria-label", "Secret token"));
+    await assert.rejects(run({ action: "type", element: field.ref, text: "must not enter" }), /protected/u);
+    assert.equal(await page.locator("#message").inputValue(), "Hello from the sample");
+    await page.locator("#message").evaluate(node => node.setAttribute("aria-label", "Author name"));
+    await run({ action: "type", element: field.ref, text: "Author value" });
+    assert.equal(await page.locator("#message").inputValue(), "Author value");
+    await page.locator("#message").evaluate(node => node.addEventListener("beforeinput", () => {
+        node.setAttribute("aria-label", "Secret token");
+    }, { once: true }));
+    await assert.rejects(run({ action: "type", element: field.ref, text: "must not enter" }), /changed/u);
+    assert.equal(await page.locator("#message").inputValue(), "Author value");
+    await page.locator("#message").evaluate(node => node.setAttribute("aria-label", "Author name"));
+    await page.locator("#message").evaluate(node => { node.readOnly = true; });
+    await assert.rejects(run({ action: "key", keys: ["backspace"] }), /stopped|changed|unavailable/u);
+    assert.equal(await page.locator("#message").inputValue(), "Author value");
+    await page.locator("#message").evaluate(node => { node.readOnly = false; });
+    await run({ action: "key", keys: ["control", "a"] });
+    await page.locator("#message").evaluate(node => node.addEventListener("beforeinput", () => {
+        node.readOnly = true;
+    }, { once: true }));
+    await assert.rejects(run({ action: "key", keys: ["backspace"] }), /changed/u);
+    assert.equal(await page.locator("#message").inputValue(), "Author value");
+    await page.locator("#message").evaluate(node => { node.readOnly = false; });
+    await run({ action: "type", element: field.ref, text: "Hello from the sample" });
+    await page.locator("#message").evaluate(node => node.setAttribute("aria-label", "Sample message"));
     assert.equal(await popup.evaluate(async id => (await chrome.tabs.get(id)).active, tab), true);
     await run({ action: "click", element: button.ref });
     assert.equal(await page.locator("output").innerText(), "Hello from the sample");
