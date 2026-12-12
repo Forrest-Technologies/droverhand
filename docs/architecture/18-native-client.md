@@ -976,7 +976,7 @@ Everything else is written once, on top of those two, and tested without a devic
   reply starts when its first sound does. Two channels are averaged into one. The sizes a streamed file states for
   itself are not trusted; the sound runs to the end of the stream. A clip that is not 16-bit samples is refused in a
   sentence.
-- **A message is recorded by `PcmRecording`** on a head with no encoder of its own (desktop, Android): it listens as
+- **A message is recorded by `PcmRecording`** on a head with no encoder of its own (desktop, Android, iOS): it listens as
   a call does, keeps the samples in memory (at most 64 MiB), and hands them back as a WAV file, which the
   transcription route takes. The browser uses its own recorder and sends `audio/webm` (or `audio/mp4`, `audio/ogg`).
 - **The socket of a call** is opened through `CallConnection`. A browser passes none: the page's own socket carries
@@ -988,12 +988,14 @@ Everything else is written once, on top of those two, and tested without a devic
 | Browser | `BrowserAudio` over the shared `voice.js`: `getUserMedia` with echo cancellation, noise suppression and gain control on; `MediaRecorder` for a message; for a call an `AudioWorklet` (`voice-worklet.js`, loaded from the app's own origin; a `ScriptProcessorNode` where a browser has no worklet) resamples the microphone to 24,000 a second on the audio thread and transfers ready-to-send PCM16 chunks | An `AudioContext` at the rate asked for, with a continuous ring-buffer `AudioWorklet` (`drover-playback`, falling back to scheduled buffers where unavailable) | The browser's own. `CancelsEcho` is true |
 | Android | `AndroidAudio`: `AudioRecord` on the `VOICE_COMMUNICATION` source at 24,000 a second (at 48,000 and halved where a device does not record at that rate), read on a thread of its own; the system's `AcousticEchoCanceler` is switched on where the device has one. `RECORD_AUDIO` is in the manifest and asked the first time something records (`Permissions.RequestMicrophone`) | `AudioTrack` in stream mode, as speech on the media stream, written on a thread of its own; what was played is the track's own head position | The system's, where the device has one (`AcousticEchoCanceler.IsAvailable`) |
 | Desktop: Windows, macOS, Linux | `DesktopAudio` over SoundFlow (miniaudio): the system's default capture device, opened at 24,000 a second in one channel, the system converting from its own format | The system's default playback device at the rate asked for, fed by a component of the sound graph that hands over what is queued and counts the frames it gave | None. `CancelsEcho` is false, so a call ignores the microphone for 600 ms after the bot's voice starts (`CallViewModel.EchoGuard`). With loudspeakers the bot can still hear itself after that and take it for the person talking over it; headphones avoid it |
-| iOS | None yet | None yet | |
+| iOS | `IosAudio` asks for permission when recording or when a call is ready. An input tap and a continuous `AVAudioConverter` supply 24,000 mono PCM16 samples per second. | An `AVAudioSourceNode` feeds the mixer at the requested rate, with the device converting to its route. | The input and output share one voice-processing `AVAudioEngine`. |
 
-iOS registers `NoAudio`, which says neither service is available: no control of voice is shown there, and the Voice
-page says so in one sentence above the space's settings. It was left out because the iOS head cannot be built or
-run where this was written, and sound written blind against `AVAudioSession` is the kind of code that fails only on
-a device. The two services are all it needs.
+A native iOS call reserves its speaker before it starts reading the socket. Only the ready event starts the
+duplex engine. Playing a clip uses a playback-only session and needs no microphone access. The iOS speech clock
+counts samples pulled by the mixer, delayed by the reported presentation latency. It excludes silence inserted
+on underrun and keeps the count of speech already played when an interruption flushes the queue. Hanging up
+releases the tap, engine and audio session. The simulator screen checks render synthetic speech offline without
+opening the microphone. Physical devices are still needed to check speaker echo, route changes and audible lip sync.
 
 Sound is never written to storage or to a log on any head. A recording is dropped when its words have arrived or
 it was discarded; what the microphone hears on a call is copied once, into a bounded queue of about four seconds
