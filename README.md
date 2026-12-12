@@ -176,7 +176,7 @@ The design notes behind this table are in [docs/architecture](docs/architecture/
     <td colspan="2" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/tool-grants-light.png" />
-        <img src="docs/images/readme/tool-grants-dark.png" width="600" alt="The Tools section of the bot editor: each built-in tool with Off, Ask, and Allow, a note that making a bot always asks a person, and notes that the parent bot's setting limits this one" />
+        <img src="docs/images/readme/tool-grants-dark.png" width="600" alt="The Tools section shows the approval policy and Off, Ask, and Allow controls for each built-in tool." />
       </picture>
       <p>Tool grants. Each tool is Off, Ask, or Allow for this bot, and the editor tells you when the parent bot's setting is the limit.</p>
     </td>
