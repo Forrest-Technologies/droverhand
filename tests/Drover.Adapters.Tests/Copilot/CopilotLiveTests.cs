@@ -2,7 +2,7 @@ namespace Drover.Adapters.Tests;
 
 /// <summary>
 /// Runs the Copilot adapter against GitHub with a GitHub user token the owner supplies in
-/// DROVER_TEST_COPILOT_GITHUB_TOKEN (a token from a completed registered-app sign-in). These tests are explicit
+/// DROVER_TEST_COPILOT_GITHUB_TOKEN (a token from the completed public-client device flow). These tests are explicit
 /// and carry the Live trait: the normal run, and pull request CI, never execute them. The test exchanges that
 /// GitHub credential for a Copilot bearer and uses the returned account endpoint. Run it with:
 /// <c>DROVER_TEST_COPILOT_GITHUB_TOKEN=... dotnet test --project tests/Drover.Adapters.Tests -- --explicit only --filter-trait "Live=true" --filter-class Drover.Adapters.Tests.CopilotLiveTests</c>.
@@ -20,11 +20,11 @@ public sealed class CopilotLiveTests
     #region Token exchange (#526)
 
     /// <summary>
-    /// The registered-app GitHub token is exchanged for the account's short-lived Copilot credential. If exchange,
+    /// The public-client GitHub token is exchanged for the account's short-lived Copilot credential. If exchange,
     /// catalog discovery, or chat fails, ADR 0029 and the internal-wire compatibility are reopened.
     /// </summary>
     [Fact(Explicit = true)]
-    public async Task Registered_app_token_is_exchanged_and_lists_models_and_answers()
+    public async Task Public_client_token_is_exchanged_and_lists_models_and_answers()
     {
         var live = Build();
         var github = new ModelTokens { AccessToken = ReadToken() };
@@ -70,7 +70,7 @@ public sealed class CopilotLiveTests
     private static string ReadToken() =>
         Environment.GetEnvironmentVariable(TokenVariable)
         ?? throw new InvalidOperationException(
-            $"Set {TokenVariable} to a GitHub user token from a completed Copilot registered-app sign-in to run the live tests.");
+            $"Set {TokenVariable} to a GitHub user token from the bundled Copilot device flow to run the live tests.");
 
     private static void Note(string message) => TestContext.Current.SendDiagnosticMessage(message);
 

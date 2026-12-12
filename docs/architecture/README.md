@@ -95,7 +95,7 @@ Subscription sign-in by provider, as verified:
 | Poe | Permitted for any app that registers its own client | Sign-in supported. The operator registers the app and sets the client id. No client id is shipped |
 | xAI plan | The flow uses the provider's own tool client identifier and scopes. No published statement was found that forbids this use (21 May 2026) | Sign-in on self-hosted servers. The hosted preset refuses it. Whether a plan token is accepted at the inference address is unconfirmed |
 | Hugging Face | Permitted, OAuth with an inference scope | Sign-in supported |
-| GitHub Copilot | Personal plans sign in through a GitHub OAuth app or GitHub App the operator registers; the GitHub credential is exchanged for a short-lived account-scoped Copilot bearer ([ADR 0029](../adr/0029-copilot-registered-oauth-model-client.md)); chat is a DroverHand model client, not the Copilot SDK agent | Sign-in on self-hosted servers after the operator sets the app; hosted preset refuses personal plans; internal wire compatibility is a maintenance risk |
+| GitHub Copilot | Personal plans sign in through a bundled public GitHub device-flow client; the GitHub credential is exchanged for a short-lived account-scoped Copilot bearer ([ADR 0029](../adr/0029-copilot-registered-oauth-model-client.md)); chat is a DroverHand model client, not the Copilot SDK agent | Sign-in on self-hosted servers with no operator app; hosted preset refuses personal plans; sign-out is local-only and internal wire compatibility is a maintenance risk |
 | Venice | Key only; no sign-in exists | First-party key connection |
 | Anthropic, Google | Prohibited for third-party apps | Key-only |
 | Others | No public mechanism or unclear | Key-only |

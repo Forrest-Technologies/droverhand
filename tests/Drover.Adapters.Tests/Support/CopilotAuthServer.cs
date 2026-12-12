@@ -1,17 +1,13 @@
 namespace Drover.Adapters.Tests.Support;
 
 /// <summary>
-/// GitHub's OAuth authorize, device, token, user, and revoke endpoints for a Copilot plan sign-in, played in memory.
+/// GitHub's public-client device, token, and user endpoints for a Copilot plan sign-in, played in memory.
 /// It issues GitHub user tokens, rotates refresh tokens, and records only exchanges that produced a token set so a
 /// pending device poll is not an exchange.
 /// </summary>
 public sealed class CopilotAuthServer
 {
     #region Private Fields
-
-    public const string TestClientId = "Iv1.test-client";
-
-    public const string TestClientSecret = "copilot-test-secret";
 
     public const string DeviceCode = "device-1";
 
@@ -45,15 +41,7 @@ public sealed class CopilotAuthServer
 
     public bool UserTimeout { get; set; }
 
-    public HttpStatusCode RevokeStatus { get; set; } = HttpStatusCode.NoContent;
-
-    public bool RevokeTimeout { get; set; }
-
-    public CopilotPlanOptions Settings { get; } = new()
-    {
-        ClientId = TestClientId,
-        ClientSecret = TestClientSecret,
-    };
+    public CopilotPlanOptions Settings { get; } = new();
 
     public List<SentRequest> Requests { get; } = [];
 
@@ -76,12 +64,6 @@ public sealed class CopilotAuthServer
         approved = false;
         TokenError = "access_denied";
     }
-
-    public ModelSignInReturn BrowserApproval(string state) =>
-        new($"code=github-code&state={Uri.EscapeDataString(state)}");
-
-    public static ModelSignInReturn BrowserRefusal(string state) =>
-        new($"error=access_denied&state={Uri.EscapeDataString(state)}");
 
     public CopilotPlanSignIn SignIn(CopilotPlanOptions? options = null) =>
         new(
@@ -139,16 +121,6 @@ public sealed class CopilotAuthServer
                 """);
         }
 
-        if (path.Contains("/grant", StringComparison.Ordinal))
-        {
-            if (RevokeTimeout)
-            {
-                throw new TaskCanceledException("The revocation request timed out.");
-            }
-
-            return new HttpResponseMessage(RevokeStatus);
-        }
-
         return new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 
@@ -160,16 +132,6 @@ public sealed class CopilotAuthServer
         {
             TokenRequests.Add(new SignInTokenRequest(grant, null, null, form.GetValueOrDefault("refresh_token")));
             return Refresh();
-        }
-
-        if (grant == "authorization_code")
-        {
-            TokenRequests.Add(new SignInTokenRequest(
-                grant,
-                form.GetValueOrDefault("code"),
-                form.GetValueOrDefault("code_verifier"),
-                null));
-            return Session();
         }
 
         if (grant == "urn:ietf:params:oauth:grant-type:device_code")

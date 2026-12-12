@@ -1,10 +1,9 @@
 namespace Drover.Adapters.OpenAICompatible;
 
 /// <summary>
-/// Signs a person in to their own Copilot plan with the operator's registered GitHub OAuth app. The GitHub user
+/// Signs a person in to their own Copilot plan with the bundled public GitHub Copilot client. The GitHub user
 /// credential remains private in the vault and is exchanged for a short-lived Copilot token, which is the credential
-/// sent by a model call. A device that listens gets the browser's return with PKCE; a device that cannot listen uses
-/// GitHub's device-code flow. See <see cref="CopilotPlanOptions"/> for the sources.
+/// sent by a model call. Every client uses GitHub's device-code flow; a listener is ignored when a device has one.
 /// </summary>
 public sealed class CopilotPlanSignIn(
     IHttpClientFactory httpClients,
@@ -38,23 +37,14 @@ public sealed class CopilotPlanSignIn(
     #region Interface Implementations
 
     /// <summary>
-    /// A loopback address on the configured path and any port, or no address at all: such a device uses the device
-    /// code. The address sent to GitHub names the configured host on the device's port.
+    /// No browser return is needed. A loopback listener a device offers is accepted but not used.
     /// </summary>
     public bool AcceptsRedirect(Uri? redirectUri)
     {
-        if (redirectUri is null)
-        {
-            return true;
-        }
-
-        var configured = Settings().RedirectUri;
-
-        return redirectUri.IsAbsoluteUri
+        return redirectUri is null
+            || redirectUri.IsAbsoluteUri
             && redirectUri.Scheme == Uri.UriSchemeHttp
             && IsLoopback(redirectUri)
-            && IsLoopback(configured)
-            && redirectUri.AbsolutePath == configured.AbsolutePath
             && redirectUri.Query.Length == 0
             && redirectUri.Fragment.Length == 0
             && redirectUri.UserInfo.Length == 0;
@@ -62,13 +52,12 @@ public sealed class CopilotPlanSignIn(
 
     public Task<ModelSignInStep> Begin(ModelSignInAttempt attempt, CancellationToken cancellation)
     {
-        EnsureClientId();
-        EnsureClientSecret();
-        return attempt.RedirectUri is null ? BeginDevice(cancellation) : Task.FromResult(BeginReturn(attempt));
+        Settings();
+        return BeginDevice(cancellation);
     }
 
     public Task<ModelTokens?> Finish(ModelSignInAttempt attempt, ModelSignInReturn arrived, CancellationToken cancellation) =>
-        attempt.RedirectUri is null ? FinishDevice(attempt, cancellation) : FinishReturn(attempt, arrived, cancellation);
+        FinishDevice(attempt, cancellation);
 
     public async Task<ModelTokens> Refresh(ModelTokens current, CancellationToken cancellation)
     {
@@ -84,76 +73,30 @@ public sealed class CopilotPlanSignIn(
 
         if (github.RefreshToken is { Length: > 0 } refreshToken)
         {
-            EnsureClientId();
-            EnsureClientSecret();
-            var settings = Settings();
-            var body = TokenBody(settings, new Dictionary<string, string>
+            var body = TokenBody(new Dictionary<string, string>
             {
                 ["grant_type"] = "refresh_token",
                 ["refresh_token"] = refreshToken,
             });
             github = await AskGitHub(body, github, refreshing: true, cancellation);
         }
+        else if (github.ExpiresAt is { } expiresAt && expiresAt <= time.GetUtcNow())
+        {
+            throw new SignInEndedException();
+        }
 
         return await Exchange(github, cancellation);
     }
 
-    public async Task Revoke(ModelTokens current, CancellationToken cancellation)
-    {
-        var settings = Settings();
-        var token = current.RenewalAccessToken ?? current.AccessToken;
-
-        if (token.Length == 0)
-        {
-            return;
-        }
-
-        EnsureClientId();
-        EnsureClientSecret();
-        EnsureHttps(settings.RevokeAddress, nameof(CopilotPlanOptions.RevokeAddress));
-        var address = new UriBuilder(settings.RevokeAddress)
-        {
-            Path = $"/applications/{Uri.EscapeDataString(settings.ClientId)}/grant",
-            Query = string.Empty,
-            Fragment = string.Empty,
-            UserName = string.Empty,
-            Password = string.Empty,
-        }.Uri;
-        using var request = new HttpRequestMessage(HttpMethod.Delete, address)
-        {
-            Content = JsonContent.Create(new Dictionary<string, string> { ["access_token"] = token }),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue(
-            "Basic",
-            Convert.ToBase64String(Encoding.ASCII.GetBytes($"{settings.ClientId}:{settings.ClientSecret}")));
-        ApplyGitHubHeaders(request);
-        using var response = await Auth().SendAsync(request, cancellation);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            throw ModelProviderException.FromStatus((int)response.StatusCode);
-        }
-    }
+    /// <summary>
+    /// A public OAuth client cannot authenticate grant revocation. Drover signs out locally; the person can remove
+    /// the device authorization from GitHub's own application settings.
+    /// </summary>
+    public Task Revoke(ModelTokens current, CancellationToken cancellation) => Task.CompletedTask;
 
     #endregion
 
     #region Starting
-
-    private ModelSignInStep BeginReturn(ModelSignInAttempt attempt)
-    {
-        var settings = Settings();
-        var query = string.Join(
-            '&',
-            $"client_id={Uri.EscapeDataString(settings.ClientId)}",
-            "response_type=code",
-            $"redirect_uri={Uri.EscapeDataString(RedirectFor(attempt, settings).AbsoluteUri)}",
-            $"scope={Uri.EscapeDataString(settings.Scope)}",
-            $"code_challenge={Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(attempt.Verifier)))}",
-            "code_challenge_method=S256",
-            $"state={Uri.EscapeDataString(attempt.State)}");
-
-        return new ModelSignInStep(new UriBuilder(settings.AuthorizeAddress) { Query = query }.Uri, null, ModelSignInWait.Return);
-    }
 
     private async Task<ModelSignInStep> BeginDevice(CancellationToken cancellation)
     {
@@ -163,7 +106,7 @@ public sealed class CopilotPlanSignIn(
             settings.DeviceCodeAddress,
             new Dictionary<string, string>
             {
-                ["client_id"] = settings.ClientId,
+                ["client_id"] = CopilotPlanOptions.ClientId,
                 ["scope"] = settings.Scope,
             });
         using var response = await Auth().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
@@ -207,30 +150,6 @@ public sealed class CopilotPlanSignIn(
 
     #region Finishing
 
-    private async Task<ModelTokens?> FinishReturn(ModelSignInAttempt attempt, ModelSignInReturn arrived, CancellationToken cancellation)
-    {
-        var answer = Read(arrived.Text);
-        var stateMatches = answer.State is { } state
-            && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(state), Encoding.UTF8.GetBytes(attempt.State));
-
-        if (answer.Refused || !stateMatches || answer.Code is not { Length: > 0 } code)
-        {
-            throw new ModelSignInRefusedException();
-        }
-
-        EnsureClientSecret();
-        var settings = Settings();
-        var body = TokenBody(settings, new Dictionary<string, string>
-        {
-            ["grant_type"] = "authorization_code",
-            ["code"] = code,
-            ["redirect_uri"] = RedirectFor(attempt, settings).AbsoluteUri,
-            ["code_verifier"] = attempt.Verifier,
-        });
-
-        return await Complete(await AskGitHub(body, null, refreshing: false, cancellation), cancellation);
-    }
-
     private async Task<ModelTokens?> FinishDevice(ModelSignInAttempt attempt, CancellationToken cancellation)
     {
         if (attempt.Begun.TryGetValue(DeviceCodeKey, out var deviceCode) is false || deviceCode.Length == 0)
@@ -239,7 +158,7 @@ public sealed class CopilotPlanSignIn(
         }
 
         var settings = Settings();
-        var body = TokenBody(settings, new Dictionary<string, string>
+        var body = TokenBody(new Dictionary<string, string>
         {
             ["grant_type"] = DeviceGrant,
             [DeviceCodeKey] = deviceCode,
@@ -317,16 +236,6 @@ public sealed class CopilotPlanSignIn(
         catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException { InnerException: TimeoutException })
         {
             throw ModelProviderException.FromNetwork();
-        }
-    }
-
-    private static void EnsureHttps(Uri address, string name)
-    {
-        EnsureAbsolute(address, name);
-        if (address.Scheme != Uri.UriSchemeHttps)
-        {
-            throw ModelProviderException.FromRefusal(
-                $"The server setting {CopilotPlanOptions.Section}:{name} is not HTTPS. Ask the operator to correct it.");
         }
     }
 
@@ -569,38 +478,14 @@ public sealed class CopilotPlanSignIn(
         CopilotRequestHeaders.Apply(request);
     }
 
-    private static Dictionary<string, string> TokenBody(CopilotPlanOptions settings, Dictionary<string, string> fields)
+    private static Dictionary<string, string> TokenBody(Dictionary<string, string> fields)
     {
-        fields["client_id"] = settings.ClientId;
-
-        if (settings.ClientSecret.Length > 0)
-        {
-            fields["client_secret"] = settings.ClientSecret;
-        }
-
+        fields["client_id"] = CopilotPlanOptions.ClientId;
         return fields;
     }
 
     private static async Task<JsonDocument> ReadAnswer(HttpResponseMessage response, CancellationToken cancellation) =>
         await BoundedResponse.ReadJson(response.Content, MaxAnswerBytes, "sign-in answer", cancellation);
-
-    private void EnsureClientId()
-    {
-        if (Settings().ClientId.Length == 0)
-        {
-            throw ModelProviderException.FromRefusal(
-                $"The operator has not set the GitHub app's client id. Set {CopilotPlanOptions.Section}:{nameof(CopilotPlanOptions.ClientId)}.");
-        }
-    }
-
-    private void EnsureClientSecret()
-    {
-        if (Settings().ClientSecret.Length == 0)
-        {
-            throw ModelProviderException.FromRefusal(
-                $"The operator has not set the GitHub app's client secret. Set {CopilotPlanOptions.Section}:{nameof(CopilotPlanOptions.ClientSecret)}.");
-        }
-    }
 
     private static void EnsureAbsolute(Uri address, string name)
     {
@@ -629,57 +514,11 @@ public sealed class CopilotPlanSignIn(
 
     #region Returns
 
-    private static Uri RedirectFor(ModelSignInAttempt attempt, CopilotPlanOptions settings) =>
-        attempt.RedirectUri is { } listening
-            ? new UriBuilder(settings.RedirectUri) { Port = listening.Port }.Uri
-            : settings.RedirectUri;
-
     private CopilotPlanOptions Settings() => CopilotPlanOptions.Validated(options.CurrentValue);
-
-    private static Answer Read(string text)
-    {
-        var value = text.Trim();
-
-        if (value.Length == 0)
-        {
-            return new Answer(null, null, Refused: false);
-        }
-
-        if (Uri.TryCreate(value, UriKind.Absolute, out var address)
-            && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps))
-        {
-            return FromQuery(address.Query);
-        }
-
-        return value.Contains('=', StringComparison.Ordinal) ? FromQuery(value) : new Answer(value, null, Refused: false);
-    }
-
-    private static Answer FromQuery(string query)
-    {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        foreach (var pair in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var parts = pair.Split('=', 2);
-            values[Uri.UnescapeDataString(parts[0].Replace('+', ' '))] =
-                parts.Length > 1 ? Uri.UnescapeDataString(parts[1].Replace('+', ' ')) : string.Empty;
-        }
-
-        return new Answer(values.GetValueOrDefault("code"), values.GetValueOrDefault("state"), values.ContainsKey("error"));
-    }
 
     private static bool IsLoopback(Uri address) =>
         address.IsLoopback || string.Equals(address.Host, "localhost", StringComparison.OrdinalIgnoreCase);
 
     #endregion
 
-    #region Nested Types
-
-    /// <summary>A code and its state as they came back, or a refusal. It holds a one-time code, so it prints nothing of it.</summary>
-    private sealed record Answer(string? Code, string? State, bool Refused)
-    {
-        public override string ToString() => nameof(Answer);
-    }
-
-    #endregion
 }

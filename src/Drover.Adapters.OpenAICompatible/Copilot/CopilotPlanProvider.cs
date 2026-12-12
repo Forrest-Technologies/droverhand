@@ -1,8 +1,8 @@
 namespace Drover.Adapters.OpenAICompatible;
 
 /// <summary>
-/// Copilot as a named provider. Each person signs in with the operator's GitHub app; there is no key and no address
-/// to paste. The short-lived Copilot bearer from the token exchange goes to the account-specific API endpoint in the
+/// Copilot as a named provider. Each person signs in with the bundled public GitHub client; there is no operator app,
+/// key, or address to paste. The short-lived Copilot bearer from the token exchange goes to the account-specific API endpoint in the
 /// sign-in details. When the model list cannot be read, the failure is reported in plain words.
 /// </summary>
 public sealed class CopilotPlanProvider(
@@ -31,8 +31,7 @@ public sealed class CopilotPlanProvider(
         KeyHint: null,
         ReportsCapabilities: true,
         SignInName: "GitHub Copilot",
-        UsagePage: Settings().UsagePage,
-        SignInReturn: Settings().RedirectUri);
+        UsagePage: Settings().UsagePage);
 
     #endregion
 

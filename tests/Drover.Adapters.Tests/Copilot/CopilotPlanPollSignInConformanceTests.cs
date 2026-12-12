@@ -1,8 +1,7 @@
 namespace Drover.Adapters.Tests;
 
 /// <summary>
-/// Copilot's device-code poll through the shared poll suite, against the same registered GitHub app the browser
-/// return uses.
+/// Copilot's bundled public-client device-code poll through the shared poll suite.
 /// </summary>
 public sealed class CopilotPlanPollSignInConformanceTests : ModelSignInPollConformance
 {

@@ -6,13 +6,11 @@ public sealed class PlanAddressValidationTests
     #region Public Methods
 
     [Theory]
-    [InlineData(nameof(CopilotPlanOptions.AuthorizeAddress))]
     [InlineData(nameof(CopilotPlanOptions.DeviceCodeAddress))]
     [InlineData(nameof(CopilotPlanOptions.TokenAddress))]
     [InlineData(nameof(CopilotPlanOptions.UserAddress))]
     [InlineData(nameof(CopilotPlanOptions.CopilotTokenAddress))]
     [InlineData(nameof(CopilotPlanOptions.ApiAddress))]
-    [InlineData(nameof(CopilotPlanOptions.RevokeAddress))]
     public void Every_copilot_credential_address_must_be_absolute_https(string property)
     {
         foreach (var address in new[]
@@ -76,9 +74,6 @@ public sealed class PlanAddressValidationTests
     {
         switch (property)
         {
-            case nameof(CopilotPlanOptions.AuthorizeAddress):
-                options.AuthorizeAddress = address;
-                break;
             case nameof(CopilotPlanOptions.DeviceCodeAddress):
                 options.DeviceCodeAddress = address;
                 break;
@@ -93,9 +88,6 @@ public sealed class PlanAddressValidationTests
                 break;
             case nameof(CopilotPlanOptions.ApiAddress):
                 options.ApiAddress = address;
-                break;
-            case nameof(CopilotPlanOptions.RevokeAddress):
-                options.RevokeAddress = address;
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(property), property, "Unknown Copilot address.");
