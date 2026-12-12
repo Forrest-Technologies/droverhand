@@ -20,6 +20,8 @@ public sealed record ChatEntryParameters(string BotName, int BotHue)
 
     public MessageTimeFormat TimeFormat { get; init; }
 
+    public ConversationStyle? Style { get; init; }
+
     /// <summary>True inside work handed to another bot: no head beside each message, the card has it.</summary>
     public bool Compact { get; init; }
 
@@ -311,7 +313,7 @@ public sealed class ChatEntry : ContentControl
     /// </summary>
     public void Show(ChatMessage message, ChatEntryParameters parameters, bool isMoment = false, bool isNewest = true)
     {
-        var style = ThemeTokens.Current.Surfaces.Conversation;
+        var style = parameters.Style ?? ThemeTokens.Current.Surfaces.Conversation;
         var asBefore = parameters == with && isMoment == moment && isNewest == newest && style == laidStyle;
         if (asBefore && Same(message, shown))
         {
@@ -1611,6 +1613,7 @@ public sealed class ChatEntry : ContentControl
             BotSheet = work.ChildSheet,
             Compact = true,
             TimeFormat = parameters.TimeFormat,
+            Style = parameters.Style,
             Decide = parameters.Decide,
             ReadWhole = parameters.ReadWhole,
             Takeovers = ChatRows.ForBotBeneath(parameters.Takeovers, work),
@@ -1706,7 +1709,7 @@ public sealed class ChatEntry : ContentControl
     private void Paint()
     {
         var clear = Tokens.Transparent;
-        var bubbles = ThemeTokens.Current.Surfaces.Conversation is ConversationStyle.Bubbles;
+        var bubbles = laidStyle is ConversationStyle.Bubbles;
         var ringed = (moment || reveals) && FocusState is not FocusState.Unfocused;
         ring.BorderBrush = ringed ? Tokens.Brush(this, Tokens.Focus) : clear;
 

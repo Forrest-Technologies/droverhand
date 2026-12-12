@@ -1,6 +1,29 @@
 namespace Drover.Presentation.ViewModels.Chat;
 
-/// <summary>The chat status bar preference and recent model choices for this app session.</summary>
+public enum ChatLayout
+{
+    Theme,
+    Bubbles,
+    Document,
+}
+
+
+public enum ChatWidth
+{
+    Standard,
+    Wide,
+    Full,
+}
+
+
+public enum ReplyScroll
+{
+    PauseAtStart,
+    FollowLatest,
+}
+
+
+/// <summary>Device chat preferences and the current session's recent model choices.</summary>
 public sealed class ConversationDisplaySettings(IDeviceSettings device, ILogger<ConversationDisplaySettings> logger)
     : ObservableObject
 {
@@ -12,11 +35,27 @@ public sealed class ConversationDisplaySettings(IDeviceSettings device, ILogger<
 
     private const string MessageTimesKey = "drover.conversation.message-times";
 
+    private const string LayoutKey = "drover.conversation.layout";
+
+    private const string WidthKey = "drover.conversation.width";
+
+    private const string ScrollKey = "drover.conversation.reply-scroll";
+
+    private const string ShortcutKey = "drover.conversation.send-shortcut";
+
     private const int RecentLimit = 5;
 
     private bool? showStatusBar;
 
     private MessageTimeFormat? messageTimes;
+
+    private ChatLayout? layout;
+
+    private ChatWidth? width;
+
+    private ReplyScroll? scrolling;
+
+    private SendShortcut? sendShortcut;
 
     private readonly Dictionary<(Guid User, Guid Connection), IReadOnlyList<string>> recent = [];
 
@@ -50,31 +89,44 @@ public sealed class ConversationDisplaySettings(IDeviceSettings device, ILogger<
 
     public MessageTimeFormat MessageTimes
     {
-        get => messageTimes ??= LoadMessageTimes();
-        set
-        {
-            if (value == MessageTimes)
-            {
-                return;
-            }
+        get => messageTimes ??= ReadChoice<MessageTimeFormat>(MessageTimesKey);
+        set => SaveChoice(ref messageTimes, MessageTimes, value, MessageTimesKey, nameof(MessageTimes));
+    }
 
-            messageTimes = value;
-            try
-            {
-                device.Write(MessageTimesKey, value.ToString());
-            }
-            catch (InvalidOperationException exception)
-            {
-                logger.LogWarning(exception, "The message timestamp format could not be saved");
-            }
+    public ChatLayout Layout
+    {
+        get => layout ??= ReadChoice<ChatLayout>(LayoutKey);
+        set => SaveChoice(ref layout, Layout, value, LayoutKey, nameof(Layout));
+    }
 
-            OnPropertyChanged();
-        }
+    public ChatWidth Width
+    {
+        get => width ??= ReadChoice<ChatWidth>(WidthKey);
+        set => SaveChoice(ref width, Width, value, WidthKey, nameof(Width));
+    }
+
+    public ReplyScroll Scrolling
+    {
+        get => scrolling ??= ReadChoice<ReplyScroll>(ScrollKey);
+        set => SaveChoice(ref scrolling, Scrolling, value, ScrollKey, nameof(Scrolling));
+    }
+
+    public SendShortcut SendShortcut
+    {
+        get => sendShortcut ??= ReadChoice<SendShortcut>(ShortcutKey);
+        set => SaveChoice(ref sendShortcut, SendShortcut, value, ShortcutKey, nameof(SendShortcut));
     }
 
     #endregion
 
     #region Public Methods
+
+    public ConversationStyle StyleFor(ConversationStyle theme) => Layout switch
+    {
+        ChatLayout.Bubbles => ConversationStyle.Bubbles,
+        ChatLayout.Document => ConversationStyle.Document,
+        _ => theme,
+    };
 
     public IReadOnlyList<string> Recent(Guid user, Guid connection) => recent.GetValueOrDefault((user, connection)) ?? [];
 
@@ -104,22 +156,38 @@ public sealed class ConversationDisplaySettings(IDeviceSettings device, ILogger<
 
     #region Private Methods
 
-    private MessageTimeFormat LoadMessageTimes()
+    private T ReadChoice<T>(string key) where T : struct, Enum
     {
         try
         {
-            return device.Read(MessageTimesKey) switch
-            {
-                nameof(MessageTimeFormat.TwentyFourHour) => MessageTimeFormat.TwentyFourHour,
-                nameof(MessageTimeFormat.Relative) => MessageTimeFormat.Relative,
-                _ => MessageTimeFormat.TwelveHour,
-            };
+            var stored = device.Read(key);
+            return Enum.TryParse<T>(stored, out var choice) && Enum.GetName(choice) == stored ? choice : default;
         }
         catch (InvalidOperationException exception)
         {
-            logger.LogWarning(exception, "The message timestamp format could not be read");
-            return MessageTimeFormat.TwelveHour;
+            logger.LogWarning(exception, "Could not read chat preference {Key}", key);
+            return default;
         }
+    }
+
+    private void SaveChoice<T>(ref T? field, T current, T value, string key, string property) where T : struct, Enum
+    {
+        if (current.Equals(value) || !Enum.IsDefined(value))
+        {
+            return;
+        }
+
+        field = value;
+        try
+        {
+            device.Write(key, value.ToString());
+        }
+        catch (InvalidOperationException exception)
+        {
+            logger.LogWarning(exception, "Could not save chat preference {Key}", key);
+        }
+
+        OnPropertyChanged(property);
     }
 
     private bool LoadStatusBar()

@@ -842,6 +842,7 @@ const screens = [
     ['sandbox-terminal', `/bots/${botId}/sandbox?tab=terminal`, "Sample bot's sandbox"],
     ['conversation', `/talk/${botId}`, 'Sample bot'],
     ...Object.entries(headerNames).map(([scene, name]) => [scene, `/talk/${botId}`, name]),
+    ['conversation-preferences', `/talk/${botId}`, 'Sample bot'],
     ['conversation-jump', `/talk/${botId}`, 'Sample bot'],
     ['conversation-approval', `/talk/${botId}`, 'Sample bot'],
     ...sharedCardScenes.slice(1).map(name => [name, `/talk/${botId}`, 'Sample bot']),
@@ -1904,7 +1905,7 @@ try {
                         : current === 'conversation-unusable-tool-request'
                             ? (unusableRegenerateRequests > 0 ? unusableMessages.slice(0, 3) : unusableMessages)
                             : current === 'conversation-search' ? searchMessages
-                                : current === 'conversation-jump' ? approvalMessages.slice(0, 16)
+                                : ['conversation-jump', 'conversation-preferences'].includes(current) ? approvalMessages.slice(0, 16)
                                 : current === 'conversation-approval' ? (sharedCardsOnly ? approvalMessages.slice(-2) : approvalMessages)
                                 : address.endsWith(`/threads/${outreachDraftThreadId}/messages`) ? [outreachApprovalMessage]
                                     : current === 'conversation-outreach'
@@ -2198,7 +2199,7 @@ try {
                     || name === 'rule-checks-off' || name === 'sentence-rule-no-model' || name === 'sentence-rule-off'
                     || name === 'sentence-rule-reply' || name.startsWith('bot-look-') || name === 'bot-editor-limits'
                     || name.startsWith('model-sign-in-') || name === 'bot-editor-model-picker'
-                    || name === 'conversation-load-failed' || name === 'conversation-jump'
+                    || name === 'conversation-load-failed' || name === 'conversation-jump' || name === 'conversation-preferences'
                     || Object.hasOwn(headerNames, name)
                     || name === 'conversation-picker' || name === 'conversation-quick-replies'
                     || name === 'conversation-reactions' || name === 'conversation-outreach' || name === 'conversation-card-answer-quote' || name === 'conversation-reply'
@@ -2372,6 +2373,9 @@ try {
                 if (Object.hasOwn(headerNames, name)) {
                     await checkConversationHeader(page, headerNames[name], width);
                     await page.emulateMedia({ reducedMotion: 'reduce' });
+                }
+                if (name === 'conversation-preferences') {
+                    await checkChatPreferences(page, width, theme);
                 }
                 if (name === 'conversation-jump') {
                     await checkJumpToLatest(page, width, theme);
@@ -5388,9 +5392,70 @@ async function checkCardFits(page, width, controls) {
     }
 }
 
-// Approving one of several waiting requests must leave the reader where they were and the focus near the answered
-// card, not on a control in the composer. The mock holds a conversation longer than the viewport with three calls
-// waiting: the first is answered with the pointer, the second from the keyboard, and one is left waiting below.
+async function checkChatPreferences(page, width, theme) {
+    const field = page.getByRole('textbox', { name: 'Message to Sample bot', exact: true });
+    await field.waitFor({ state: 'attached' });
+    const before = await field.boundingBox();
+    if (width === 360) {
+        await page.getByRole('link', { name: 'Back to conversations', exact: true }).dispatchEvent('click');
+    } else {
+        await fillInto(page, field, 'Sample draft');
+    }
+    await page.getByRole('button', { name: /^(Account for )?Sample person$/ }).dispatchEvent('click');
+    await page.getByRole('menuitem', { name: 'Appearance', exact: true }).dispatchEvent('click');
+    const heading = page.getByRole('heading', { name: 'Chat on this device', exact: true });
+    await heading.waitFor({ state: 'attached', timeout: 8000 });
+    await page.mouse.move(width / 2, 480);
+    await page.mouse.wheel(0, 4200);
+    await focusSettled(page);
+    const select = label => page.getByRole('combobox', { name: label, exact: true });
+    for (const label of ['Message layout', 'Chat width', 'Long replies', 'Send shortcut', 'Message timestamps']) {
+        const box = await select(label).boundingBox();
+        assert(box && box.width > 0 && box.x >= 0 && box.x + box.width <= width + 1, label);
+    }
+    await page.screenshot({ path: path.join(pictures, `chat-preferences-${width}-${theme}.png`) });
+
+    const choose = async (label, option, key, value) => {
+        await focusWhenSettled(page, select(label), label);
+        await page.keyboard.press('Enter');
+        const item = page.getByRole('option', { name: option, exact: true });
+        await item.waitFor({ state: 'attached', timeout: 5000 });
+        await focusSettled(page);
+        await page.keyboard.press(key === 'send-shortcut' ? 'ArrowDown' : 'End');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(([key, value]) => localStorage.getItem(key) === value,
+            [`drover.conversation.${key}`, value], { timeout: 5000 });
+    };
+    await choose('Message layout', 'Document', 'layout', 'Document');
+    await choose('Chat width', 'Full width', 'width', 'Full');
+    await choose('Long replies', 'Follow the latest words', 'reply-scroll', 'FollowLatest');
+    await choose('Send shortcut', 'Ctrl+Enter or Cmd+Enter', 'send-shortcut', 'ModifiedEnter');
+    await page.keyboard.press('Escape');
+    await heading.waitFor({ state: 'detached', timeout: 5000 });
+    if (width === 360) {
+        await page.goto(`${origin}/talk/${botId}`);
+        await field.waitFor({ state: 'attached' });
+        await fillInto(page, field, 'Sample draft');
+    } else {
+        assert.equal(await field.inputValue(), 'Sample draft');
+        assert((await field.boundingBox()).width > before.width, 'Full width expands the open composer.');
+    }
+    await focusWhenSettled(page, field, 'Message');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Second line');
+    assert.equal((await field.inputValue()).replace(/\r\n?/g, '\n'), 'Sample draft\nSecond line');
+    const sent = page.waitForRequest(request => request.method() === 'POST'
+        && new URL(request.url()).pathname.endsWith('/messages'), { timeout: 8000 });
+    await page.keyboard.press(theme === 'light' ? 'Meta+Enter' : 'Control+Enter');
+    assert.equal((await sent).postDataJSON().text.replace(/\r\n?/g, '\n'), 'Sample draft\nSecond line');
+    await page.evaluate(() => {
+        for (const key of ['layout', 'width', 'reply-scroll', 'send-shortcut']) {
+            localStorage.removeItem(`drover.conversation.${key}`);
+        }
+    });
+}
+
 async function checkJumpToLatest(page, width, theme) {
     const field = page.getByRole('textbox', { name: 'Message to Sample bot', exact: true });
     const jump = page.getByRole('button', { name: 'Jump to latest', exact: true });
@@ -5402,8 +5467,10 @@ async function checkJumpToLatest(page, width, theme) {
     await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
     await page.mouse.wheel(0, -area.height);
     await jump.waitFor({ state: 'visible', timeout: 10000 });
-    const box = await jump.boundingBox();
+    const box = await settledCanvasBounds(page, jump);
     assert.ok(box.width >= 32 && box.height >= 32 && box.x >= 0 && box.x + box.width <= width);
+    const visible = await port.boundingBox();
+    assert.ok(box.y >= visible.y + visible.height - 1, 'The jump button is below the message viewport.');
     assert.ok(box.y + box.height <= (await field.boundingBox()).y);
     await page.screenshot({ path: path.join(pictures, `jump-${width}-${theme}.png`) });
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -5423,6 +5490,9 @@ async function checkJumpToLatest(page, width, theme) {
     assert.ok(returned.y >= area.y && returned.y + returned.height <= area.y + area.height + 1);
 }
 
+// Approving one of several waiting requests must leave the reader where they were and the focus near the answered
+// card, not on a control in the composer. The mock holds a conversation longer than the viewport with three calls
+// waiting: the first is answered with the pointer, the second from the keyboard, and one is left waiting below.
 async function checkApprovalKeepsPosition(page, width, theme) {
     const approves = page.getByRole('button', { name: 'Approve', exact: true });
     await approves.nth(2).waitFor({ state: 'attached', timeout: 20000 });

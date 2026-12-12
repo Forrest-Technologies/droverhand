@@ -1,17 +1,14 @@
 namespace Drover.Native.Session;
 
 /// <summary>
-/// The body of the Appearance dialog the account menu opens: the theme, the mode, where the theme offers more than its
-/// own, the accent, and how a working bot shows it works. Each is a group of which one is in use. A choice applies at once, and the groups are
-/// drawn again from the model with the focus kept on the option that was chosen. The arrow keys move within a group.
+/// Account appearance and device chat choices. Theme changes redraw the options and restore keyboard focus.
+/// Chat choices update the open conversation in place.
 /// </summary>
 public sealed class AppearanceChoices : StackPanel
 {
     #region Private Fields
 
     private readonly AppearanceViewModel model;
-
-    private readonly Switch statusBar = new() { Label = ConversationDisplaySettings.StatusBarLabel };
 
     private readonly Dictionary<string, AppearanceOption> options = [];
 
@@ -45,29 +42,8 @@ public sealed class AppearanceChoices : StackPanel
     {
         this.model = model;
         body.Spacing = Tokens.Number("DvSpace5");
-        statusBar.Value = conversation.ShowStatusBar;
-        statusBar.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) => conversation.ShowStatusBar = statusBar.Value);
         Children.Add(body);
-        Children.Add(statusBar);
-        var messageTimes = new Select
-        {
-            Label = "Message timestamps",
-            Options =
-            [
-                new(nameof(MessageTimeFormat.TwelveHour), "12-hour (9:40 PM)"),
-                new(nameof(MessageTimeFormat.TwentyFourHour), "24-hour (21:40)"),
-                new(nameof(MessageTimeFormat.Relative), "Relative (2m ago)"),
-            ],
-            Value = conversation.MessageTimes.ToString(),
-        };
-        messageTimes.RegisterPropertyChangedCallback(Select.ValueProperty, (_, _) =>
-        {
-            if (Enum.TryParse<MessageTimeFormat>(messageTimes.Value, out var format))
-            {
-                conversation.MessageTimes = format;
-            }
-        });
-        Children.Add(messageTimes);
+        Children.Add(ChatChoices(conversation));
         Children.Add(spoken);
         Loaded += (_, _) => Listen(true);
         Unloaded += (_, _) => Listen(false);
@@ -91,6 +67,64 @@ public sealed class AppearanceChoices : StackPanel
     #endregion
 
     #region Private Methods
+
+    private static StackPanel ChatChoices(ConversationDisplaySettings chat)
+    {
+        var group = new StackPanel
+        {
+            Spacing = Tokens.Number("DvSpace3"),
+            Margin = new(0, Tokens.Number("DvSpace5"), 0, 0),
+        };
+        var title = Styles.Text("Chat on this device", "DvTextLabel");
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level3);
+        group.Children.Add(title);
+        group.Children.Add(Choice("Message layout", chat.Layout, value => chat.Layout = value,
+            (ChatLayout.Theme, "Follow theme"),
+            (ChatLayout.Bubbles, "Bubbles"),
+            (ChatLayout.Document, "Document")));
+        group.Children.Add(Choice("Chat width", chat.Width, value => chat.Width = value,
+            (ChatWidth.Standard, "Standard"),
+            (ChatWidth.Wide, "Wide"),
+            (ChatWidth.Full, "Full width")));
+        group.Children.Add(Choice("Long replies", chat.Scrolling, value => chat.Scrolling = value,
+            (ReplyScroll.PauseAtStart, "Pause at the first line"),
+            (ReplyScroll.FollowLatest, "Follow the latest words")));
+        if (!Targets.IsCoarse)
+        {
+            group.Children.Add(Choice("Send shortcut", chat.SendShortcut, value => chat.SendShortcut = value,
+                (SendShortcut.Enter, "Enter"),
+                (SendShortcut.ModifiedEnter, "Ctrl+Enter or Cmd+Enter"),
+                (SendShortcut.ButtonOnly, "Send button only")));
+        }
+
+        group.Children.Add(Choice("Message timestamps", chat.MessageTimes, value => chat.MessageTimes = value,
+            (MessageTimeFormat.TwelveHour, "12-hour (9:40 PM)"),
+            (MessageTimeFormat.TwentyFourHour, "24-hour (21:40)"),
+            (MessageTimeFormat.Relative, "Relative (2m ago)")));
+        var status = new Switch { Label = ConversationDisplaySettings.StatusBarLabel, Value = chat.ShowStatusBar };
+        status.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) => chat.ShowStatusBar = status.Value);
+        group.Children.Add(status);
+        return group;
+    }
+
+    private static Select Choice<T>(string label, T value, Action<T> apply, params (T Value, string Label)[] choices)
+        where T : struct, Enum
+    {
+        var select = new Select
+        {
+            Label = label,
+            Options = [.. choices.Select(item => new SelectOption(item.Value.ToString(), item.Label))],
+            Value = value.ToString(),
+        };
+        select.RegisterPropertyChangedCallback(Select.ValueProperty, (_, _) =>
+        {
+            if (Enum.TryParse<T>(select.Value, out var chosen))
+            {
+                apply(chosen);
+            }
+        });
+        return select;
+    }
 
     private void Listen(bool shown)
     {

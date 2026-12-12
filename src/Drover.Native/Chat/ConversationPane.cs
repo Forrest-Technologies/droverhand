@@ -55,7 +55,7 @@ public sealed class ConversationPane : Grid
         Loaded += (_, _) => UpdateStatusLabel();
         Unloaded += (_, _) => activity.Update(null, null);
 #endif
-        composer = new() { Picker = picker };
+        composer = new(list.Display) { Picker = picker };
         status = new() { Picker = picker };
         statusHost.Child = status;
         list.RunIndicator.StateLabelChanged += UpdateStatusLabel;
