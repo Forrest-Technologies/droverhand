@@ -562,9 +562,19 @@ public sealed class InitiativePassTests(PostgresServer postgres)
     [Fact]
     public async Task An_early_unpause_keeps_todays_upcoming_brief()
     {
-        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
-        var upcoming = DateTimeOffset.UtcNow + TimeSpan.FromHours(1);
-        await Seed(world, settings => settings.NextBriefAt = upcoming);
+        var monday = new DateTimeOffset(2026, 12, 7, 7, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(monday);
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel(),
+            everyHost: services => services.AddSingleton<TimeProvider>(clock));
+        var upcoming = monday.AddHours(1);
+        await Seed(world, settings =>
+        {
+            settings.UpdatedAt = monday;
+            settings.BriefTime = new(8, 0);
+            settings.NextBriefAt = upcoming;
+        });
         await world.Transact(services => services.GetRequiredService<InitiativeService>()
             .Pause(world.BotId, world.UserId, true, "UTC", RunWorld.Token));
 
