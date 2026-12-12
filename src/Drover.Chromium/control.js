@@ -171,7 +171,7 @@ function registerListeners() {
             recordConsole(source.tabId, parameters.entry?.level ?? "log", parameters.entry?.text ?? "");
         } else if (method === "Runtime.executionContextCreated" && parameters.context?.name === ControlWorld
             && mainFrames.has(source.tabId) && parameters.context.auxData?.frameId === mainFrames.get(source.tabId)) {
-            controlContexts.set(source.tabId, parameters.context.id);
+            void identifyOverlay(source.tabId, parameters.context);
         } else if (method === "Runtime.executionContextDestroyed"
             && controlContexts.get(source.tabId) === parameters.executionContextId) {
             controlContexts.delete(source.tabId);
@@ -182,6 +182,22 @@ function registerListeners() {
             generations.set(source.tabId, (generations.get(source.tabId) ?? 0) + 1);
         }
     });
+}
+
+// Older Chromium builds can report several same-named worlds for the main frame on reload.
+// Only the top document's installed overlay can receive pointer updates or send Stop.
+async function identifyOverlay(tabId, context) {
+    const token = stopTokens.get(tabId);
+    if (!token) return;
+    const result = await command(tabId, "Runtime.evaluate", {
+        contextId: context.id,
+        expression: 'window === window.top && typeof globalThis.__droverPointer === "function"',
+        returnByValue: true,
+    }).catch(() => null);
+    if (result?.result?.value === true && token === stopTokens.get(tabId)
+        && context.auxData.frameId === mainFrames.get(tabId) && attached.has(tabId)) {
+        controlContexts.set(tabId, context.id);
+    }
 }
 
 async function stopFromBrowser() {

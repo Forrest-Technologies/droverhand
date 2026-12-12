@@ -97,6 +97,10 @@ function fakeChrome(options = {}) {
         emitConsole(tabId, text) {
             for (const listener of listeners.event) listener({ tabId }, "Runtime.consoleAPICalled", { type: "log", args: [{ type: "string", value: text }] });
         },
+        emitWorld(tabId, id) {
+            const context = { name: "DroverChromiumControl", id, auxData: { frameId: "frame-1" } };
+            for (const listener of listeners.event) listener({ tabId }, "Runtime.executionContextCreated", { context });
+        },
         emitStop(tabId) {
             const source = calls.findLast(call => call[0] === "Page.addScriptToEvaluateOnNewDocument")?.[2]?.source ?? "";
             const token = /console\.debug\("([^"]+)"\)/u.exec(source)?.[1];
@@ -367,6 +371,29 @@ test("input rechecks control after a background tab becomes active", async () =>
         };
         await assert.rejects(driver.execute({ ...identity, action: "click", tab: 1, x: 20, y: 20 }), /left its Drover control group/u);
         assert(!browser.calls.some(([method]) => method.startsWith("Input.")));
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a second same-frame context without an overlay cannot redirect pointer updates or Stop", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?duplicate=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        await driver.execute({ ...identity, action: "read", tab: 1 });
+        browser.emitWorld(1, 101);
+        await new Promise(resolve => setImmediate(resolve));
+        await driver.execute({ ...identity, action: "move", tab: 1, x: 410, y: 301 });
+        const pointer = browser.calls.findLast(([method, , params]) => method === "Runtime.evaluate"
+            && params.expression.startsWith("globalThis.__droverPointer("));
+        assert.equal(pointer[2].contextId, 99);
+        let stopped = false;
+        driver.setStopHandler(() => { stopped = true; });
+        browser.emitStop(1);
+        assert(stopped);
+        await driver.release();
     } finally {
         globalThis.chrome = chrome;
     }
