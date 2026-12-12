@@ -228,6 +228,223 @@ public sealed class ConversationSummaryTests(PostgresServer postgres)
         usage.Should().OnlyContain(record => record.CachedTokens == 7);
     }
 
+    [Theory]
+    [InlineData(SummaryVersionChange.Edit)]
+    [InlineData(SummaryVersionChange.Regenerate)]
+    [InlineData(SummaryVersionChange.Show)]
+    public async Task A_version_change_inside_the_range_being_summarized_discards_that_summary(
+        SummaryVersionChange change)
+    {
+        var script = change is SummaryVersionChange.Show
+            ? new ScriptedModel(
+                [new TextOutput("Original answer.")],
+                [new TextOutput("Alternate answer.")],
+                [new TextOutput("Answer two.")],
+                [new TextOutput("Stale summary.")],
+                [new TextOutput("Answer after change.")],
+                [new TextOutput("Fresh summary.")])
+            : new ScriptedModel(
+                [new TextOutput("Answer one.")],
+                [new TextOutput("Answer two.")],
+                [new TextOutput("Stale summary.")],
+                [new TextOutput("Regenerated answer.")],
+                [new TextOutput("Answer after change.")],
+                [new TextOutput("Fresh summary.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        world.StartHost(OneWorker(summaryAfter: 4));
+        var threadId = await world.NewMainThread();
+        await Exchange(world, threadId, "one");
+        var alternateId = (Guid?)null;
+
+        if (change is SummaryVersionChange.Show)
+        {
+            var original = (await Shown(world, threadId)).Single(message => message.Role is MessageRole.Assistant);
+            var regenerated = await world.WithService<RunService, VersionChange>(runs =>
+                runs.Regenerate(threadId, original.Id, world.UserId, RunWorld.Token));
+            await world.WaitForStatus(regenerated.Run!.Id, RunStatus.Completed);
+            alternateId = (await Shown(world, threadId)).Single(message =>
+                message.Role is MessageRole.Assistant && message.Id != original.Id).Id;
+            var shown = await world.WithService<RunService, VersionChange>(runs =>
+                runs.ShowVersion(threadId, original.Id, world.UserId, RunWorld.Token));
+            shown.Outcome.Should().Be(VersionOutcome.Shown);
+        }
+
+        var summaryCall = change is SummaryVersionChange.Show ? 3 : 2;
+        var summaryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSummary = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var versionRunStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseVersionRun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Model.BeforeCall = call => call switch
+        {
+            var current when current == summaryCall => Hold(summaryStarted, releaseSummary),
+            var current when current == summaryCall + 1 && change is not SummaryVersionChange.Show =>
+                Hold(versionRunStarted, releaseVersionRun),
+            _ => Task.CompletedTask,
+        };
+
+        VersionChange changed;
+        try
+        {
+            var promptingRun = await Exchange(world, threadId, "two");
+            await summaryStarted.Task.WaitAsync(patience, RunWorld.Token);
+
+            if (change is SummaryVersionChange.Edit)
+            {
+                var message = (await Shown(world, threadId)).First(found => found.Role is MessageRole.User);
+                changed = await world.WithService<RunService, VersionChange>(runs =>
+                    runs.Edit(threadId, message.Id, "edited one", world.UserId, RunWorld.Token));
+            }
+            else if (change is SummaryVersionChange.Regenerate)
+            {
+                var message = (await Shown(world, threadId)).First(found => found.Role is MessageRole.Assistant);
+                changed = await world.WithService<RunService, VersionChange>(runs =>
+                    runs.Regenerate(threadId, message.Id, world.UserId, RunWorld.Token));
+            }
+            else
+            {
+                changed = await world.WithService<RunService, VersionChange>(runs =>
+                    runs.ShowVersion(threadId, alternateId!.Value, world.UserId, RunWorld.Token));
+            }
+
+            changed.Outcome.Should().BeOneOf(VersionOutcome.Queued, VersionOutcome.Shown);
+            releaseSummary.TrySetResult();
+
+            if (changed.Run is not null)
+            {
+                await versionRunStarted.Task.WaitAsync(patience, RunWorld.Token);
+            }
+
+            var usage = await WaitForUsage(world, promptingRun, 2);
+            var thread = await world.ReadThread(threadId);
+            thread.Summary.Should().BeNull("the model read a conversation version that is no longer shown");
+            thread.SummaryThroughPosition.Should().BeNull();
+            thread.SummaryUpdatedAt.Should().BeNull();
+            usage.Should().HaveCount(2, "the discarded summary call was still billed to the run it followed");
+        }
+        finally
+        {
+            releaseSummary.TrySetResult();
+            releaseVersionRun.TrySetResult();
+        }
+
+        if (changed.Run is not null)
+        {
+            await world.WaitForStatus(changed.Run.Id, RunStatus.Completed);
+        }
+
+        await Exchange(world, threadId, "after change");
+        await WaitForSummary(world, threadId, "Fresh summary.");
+        var freshRequest = script.Requests[^1].Should().ContainSingle().Subject.Summary;
+        freshRequest.Should().Contain(change switch
+        {
+            SummaryVersionChange.Edit => "edited one",
+            SummaryVersionChange.Regenerate => "Regenerated answer.",
+            _ => "Alternate answer.",
+        });
+        freshRequest.Should().NotContain(change switch
+        {
+            SummaryVersionChange.Edit => "Person: one",
+            SummaryVersionChange.Regenerate => "Answer one.",
+            _ => "Original answer.",
+        });
+    }
+
+    [Fact]
+    public async Task A_reply_rewritten_while_it_is_being_summarized_discards_that_summary()
+    {
+        var script = new ScriptedModel(
+            [new TextOutput("Answer one.")],
+            [new TextOutput("Answer two.")],
+            [new TextOutput("Stale summary.")],
+            [new TextOutput("Answer after rewrite.")],
+            [new TextOutput("Fresh summary.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        world.StartHost(OneWorker(summaryAfter: 4));
+        var threadId = await world.NewMainThread();
+        await Exchange(world, threadId, "one");
+        var summaryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSummary = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Model.BeforeCall = call => call == 2 ? Hold(summaryStarted, releaseSummary) : Task.CompletedTask;
+
+        try
+        {
+            var promptingRun = await Exchange(world, threadId, "two");
+            await summaryStarted.Task.WaitAsync(patience, RunWorld.Token);
+            var reply = (await Shown(world, threadId)).First(message => message.Role is MessageRole.Assistant);
+            var changed = await world.WithService<RunService, MessageChange>(runs => runs.ChangeText(
+                threadId,
+                reply.Id,
+                "Rewritten answer.",
+                "Answer one.",
+                world.UserId,
+                RunWorld.Token));
+            changed.Outcome.Should().Be(MessageChangeOutcome.Done);
+            releaseSummary.TrySetResult();
+            var usage = await WaitForUsage(world, promptingRun, 2);
+            var thread = await world.ReadThread(threadId);
+            thread.Summary.Should().BeNull("the reply changed after the model read it");
+            thread.SummaryThroughPosition.Should().BeNull();
+            thread.SummaryUpdatedAt.Should().BeNull();
+            usage.Should().HaveCount(2, "the discarded summary call was still billed to the run it followed");
+        }
+        finally
+        {
+            releaseSummary.TrySetResult();
+        }
+
+        await Exchange(world, threadId, "after rewrite");
+        await WaitForSummary(world, threadId, "Fresh summary.");
+        script.Requests[^1].Should().ContainSingle().Which.Summary.Should().Contain("Rewritten answer.");
+    }
+
+    [Fact]
+    public async Task An_edit_after_the_summarys_reach_leaves_the_summary_to_be_stored()
+    {
+        var script = new ScriptedModel(
+            [new TextOutput("Answer one.")],
+            [new TextOutput("Answer two.")],
+            [new TextOutput("Summary A.")],
+            [new TextOutput("Edited answer.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        world.StartHost(OneWorker(summaryAfter: 4));
+        var threadId = await world.NewMainThread();
+        await Exchange(world, threadId, "one");
+        var summaryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSummary = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var versionRunStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseVersionRun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Model.BeforeCall = call => call switch
+        {
+            2 => Hold(summaryStarted, releaseSummary),
+            3 => Hold(versionRunStarted, releaseVersionRun),
+            _ => Task.CompletedTask,
+        };
+
+        VersionChange changed;
+        try
+        {
+            var promptingRun = await Exchange(world, threadId, "two");
+            await summaryStarted.Task.WaitAsync(patience, RunWorld.Token);
+            var latest = (await Shown(world, threadId)).Last(message => message.Role is MessageRole.User);
+            changed = await world.WithService<RunService, VersionChange>(runs =>
+                runs.Edit(threadId, latest.Id, "edited two", world.UserId, RunWorld.Token));
+            changed.Outcome.Should().Be(VersionOutcome.Queued);
+            releaseSummary.TrySetResult();
+            await versionRunStarted.Task.WaitAsync(patience, RunWorld.Token);
+            await WaitForUsage(world, promptingRun, 2);
+            var thread = await world.ReadThread(threadId);
+            thread.Summary.Should().Be("Summary A.");
+            thread.SummaryThroughPosition.Should().Be(2, "the edit was after the planned reach");
+        }
+        finally
+        {
+            releaseSummary.TrySetResult();
+            releaseVersionRun.TrySetResult();
+        }
+
+        await world.WaitForStatus(changed.Run!.Id, RunStatus.Completed);
+    }
+
     [Fact]
     public async Task A_model_that_fails_leaves_the_summary_as_it_was_and_a_later_run_tries_again()
     {
@@ -584,8 +801,47 @@ public sealed class ConversationSummaryTests(PostgresServer postgres)
         }
     }
 
+    private static async Task<IReadOnlyList<UsageRecord>> WaitForUsage(RunWorld world, Guid runId, int count)
+    {
+        var watch = Stopwatch.StartNew();
+
+        while (true)
+        {
+            var usage = await world.ReadUsage(runId);
+
+            if (usage.Count == count)
+            {
+                return usage;
+            }
+
+            (watch.Elapsed < patience).Should().BeTrue(
+                $"run {runId} should have {count} usage records but has {usage.Count}");
+            await Task.Delay(25, RunWorld.Token);
+        }
+    }
+
+    private static Task Hold(TaskCompletionSource started, TaskCompletionSource release)
+    {
+        started.TrySetResult();
+        return release.Task.WaitAsync(patience, RunWorld.Token);
+    }
+
+    private static async Task<List<Message>> Shown(RunWorld world, Guid threadId) =>
+        [.. (await world.ReadMessages(threadId)).Where(message => message is { ShelvedAt: null, Position: not null })];
+
     private static Message Spoken(int position, MessageRole role, string text, bool withheld = false) =>
         new() { Position = position, Role = role, Withheld = withheld, Parts = [new TextPart(text)] };
+
+    #endregion
+
+    #region Nested Types
+
+    public enum SummaryVersionChange
+    {
+        Edit,
+        Regenerate,
+        Show,
+    }
 
     #endregion
 }

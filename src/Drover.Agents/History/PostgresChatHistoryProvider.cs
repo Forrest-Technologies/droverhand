@@ -139,7 +139,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
 
         if (summary is not null)
         {
-            given.Insert(0, ToSummaryMessage(summary));
+            given.Insert(0, ModelChatMapping.AsReference(ToSummaryMessage(summary)));
         }
 
         if (projectFiles is { } shared)
@@ -154,7 +154,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
                 shared.OmittedCount + unavailable,
                 shared.OversizedCount) is { } sharedFiles)
             {
-                given.Insert(summary is null ? 0 : 1, sharedFiles);
+                given.Insert(summary is null ? 0 : 1, ModelChatMapping.AsReference(sharedFiles));
             }
         }
 

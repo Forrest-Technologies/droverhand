@@ -14,6 +14,26 @@ public sealed class PlanToolsTests(PostgresServer postgres)
     #region Recall And Grants
 
     [Fact]
+    public async Task Compaction_keeps_the_persons_original_task_alongside_the_recalled_plan()
+    {
+        var task = "Check the tests before releasing.";
+        var script = new ScriptedModel([new TextOutput(new string('x', 8_000))], [new TextOutput("Ready.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        await AddPlan(world, world.UserId, "Finish the release.");
+        world.StartHost();
+        var thread = await world.NewThread();
+        await world.WaitForStatus(await world.Post(thread, task), RunStatus.Completed);
+        await world.WaitForStatus(await world.Post(thread, "Continue."), RunStatus.Completed);
+
+        var request = world.Model.Requests[1];
+        TextOf(request).Should().Contain(PlanHeading).And.Contain(task);
+        var compact = RequestCompaction.Fit(request, "sample", TokenEstimate.Request(request) - 500, 50, 1, 1);
+
+        TextOf(compact).Should().Contain(PlanHeading).And.Contain(task).And.Contain("Continue.");
+        compact.Messages.Should().NotContain(message => message.Role == "assistant");
+    }
+
+    [Fact]
     public async Task Level_off_gives_no_plan_and_no_plan_tools()
     {
         await using var world = await RunWorld.Create(postgres, new ScriptedModel([new TextOutput("Hello.")]));
