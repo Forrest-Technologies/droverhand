@@ -3,7 +3,7 @@ import test from "node:test";
 
 function fakeChrome(options = {}) {
     const listeners = { removed: [], updated: [], detach: [], event: [] };
-    const tabs = new Map([[1, { id: 1, title: "Example", url: "https://example.test/", incognito: false, groupId: -1 }]]);
+    const tabs = new Map([[1, { id: 1, title: "Example", url: "https://example.test/", incognito: false, active: true, groupId: -1 }]]);
     const calls = [];
     let localStored = {};
     let sessionStored = {};
@@ -345,6 +345,28 @@ test("revocation during focus never dispatches text", async () => {
         assert(browser.calls.some(([method]) => method === "DOM.focus"));
         assert(!browser.calls.some(([method]) => method === "Input.insertText"));
         await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("input rechecks control after a background tab becomes active", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?activation=${Date.now()}`);
+        await browser.tabs.update(1, { active: false });
+        await driver.share(1, identity.origin);
+        await driver.execute({ ...identity, action: "read", tab: 1 });
+        assert.equal((await browser.tabs.get(1)).active, false);
+        const update = browser.tabs.update;
+        browser.tabs.update = async (id, details) => {
+            assert.deepEqual(details, { active: true });
+            browser.setGroup(id, -1);
+            return update(id, details);
+        };
+        await assert.rejects(driver.execute({ ...identity, action: "click", tab: 1, x: 20, y: 20 }), /left its Drover control group/u);
+        assert(!browser.calls.some(([method]) => method.startsWith("Input.")));
     } finally {
         globalThis.chrome = chrome;
     }

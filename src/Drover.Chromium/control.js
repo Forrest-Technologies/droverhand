@@ -8,6 +8,7 @@ const MaxNodes = 500;
 const MaxConsoleEntries = 25;
 const MaxConsoleText = 2_000;
 const ControlWorld = "DroverChromiumControl";
+const InputActions = new Set(["type", "key", "click", "doubleClick", "move", "drag", "scroll", "select"]);
 const AllowedButtons = new Set(["left", "middle", "right"]);
 const AllowedKeys = new Map([
     ["backspace", { key: "Backspace", code: "Backspace", virtualKeyCode: 8 }],
@@ -1032,12 +1033,20 @@ async function perform(request, owner, signal) {
     if (request.action === "open") {
         return await open(request, owner, signal);
     }
-    const tab = await tabFor(request, owner);
+    let tab = await tabFor(request, owner);
     const generation = generations.get(tab.id) ?? 0;
     checkAbort(signal);
-    if (!supportsDebugger() && [
-        "read", "console", "type", "key", "click", "doubleClick", "move", "drag", "scroll", "select", "screenshot",
-    ].includes(request.action)) {
+    const input = InputActions.has(request.action);
+    // Background tabs can defer pointer events. Show the target in its own window before sending input.
+    if (input && !tab.active) {
+        await chromeApi().tabs.update(tab.id, { active: true });
+        tab = await ensureAccess(tab.id, owner, generation);
+        checkAbort(signal);
+        if (!tab.active) {
+            throw new Error("The controlled tab could not be activated. No input was sent.");
+        }
+    }
+    if (!supportsDebugger() && (input || ["read", "console", "screenshot"].includes(request.action))) {
         await ensureAccess(tab.id, owner, generation);
         const result = await mobileAction(tab, request, owner, signal);
         if (result?.error) {

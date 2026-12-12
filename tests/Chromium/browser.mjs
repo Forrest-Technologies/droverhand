@@ -97,7 +97,9 @@ try {
     assert.equal(preserved.title, "Person group");
     assert.equal(preserved.color, "blue");
 
-    progress("reading an agent-friendly accessibility tree");
+    const isActive = id => worker.evaluate(async tab => (await chrome.tabs.get(tab)).active, id);
+    progress("reading an agent-friendly accessibility tree in a background tab");
+    assert.equal(await isActive(personGroup.tabId), true);
     const read = await fixture.run(browserJob("read", { tab: tabId }));
     assert.match(read.result.text, /heading Browser control sample/u);
     assert.doesNotMatch(read.result.text, /sample secret/u);
@@ -107,9 +109,17 @@ try {
     assert(field?.ref, "the page text field had no stable accessibility ref");
     assert(submit?.ref, "the page button had no stable accessibility ref");
 
-    progress("typing and clicking through the browser protocol");
+    assert.equal(await isActive(personGroup.tabId), true, "a read took focus from a person's tab");
+
+    progress("showing the controlled tab before typing");
     await fixture.run(browserJob("type", { tab: tabId, element: field.ref, text: "Sample browser work" }));
+    assert.equal(await isActive(tabId), true, "typing was hidden in a background tab");
+
+    progress("showing the controlled tab before clicking");
+    await personPage.bringToFront();
+    assert.equal(await isActive(tabId), false);
     await fixture.run(browserJob("click", { tab: tabId, element: submit.ref }));
+    assert.equal(await isActive(tabId), true, "the live pointer was hidden in a background tab");
     const controlledPage = context.pages().find(page => page.url() === `${site.origin}/`);
     assert(controlledPage, "the add-on-opened test tab was not visible to Playwright");
     await controlledPage.getByText("Received Sample browser work").waitFor();
@@ -372,7 +382,11 @@ function connectorFixture() {
                 leaseExpiresAt: new Date(Date.now() + 45_000).toISOString(),
             };
             const result = new Promise((resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error(`Browser job ${request.action} did not finish.`)), timeout);
+                const timer = setTimeout(() => {
+                    const heartbeats = requests.filter(item => item.path === `/api/connector/jobs/${id}/heartbeat`).length;
+                    const phase = jobs.includes(job) ? "awaiting claim" : `claimed with ${heartbeats} heartbeats`;
+                    reject(new Error(`Browser job ${request.action} did not finish within ${timeout} ms (${phase}).`));
+                }, timeout);
                 completed.set(id, value => {
                     clearTimeout(timer);
                     if (value.isError) {

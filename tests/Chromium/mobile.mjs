@@ -70,7 +70,10 @@ try {
     assert.doesNotMatch(JSON.stringify(read), /Protected value|hidden/u);
     const field = read.elements.find(item => item.role === "textbox");
     const button = read.elements.find(item => item.role === "button");
+    await popup.bringToFront();
+    assert.equal(await popup.evaluate(async id => (await chrome.tabs.get(id)).active, tab), false);
     await run({ action: "type", element: field.ref, text: "Hello from the sample" });
+    assert.equal(await popup.evaluate(async id => (await chrome.tabs.get(id)).active, tab), true);
     await run({ action: "click", element: button.ref });
     assert.equal(await page.locator("output").innerText(), "Hello from the sample");
     const log = await run({ action: "console" });

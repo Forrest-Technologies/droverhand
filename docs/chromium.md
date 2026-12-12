@@ -17,7 +17,7 @@ Download `droverhand-chromium.zip` and `droverhand-chromium.zip.sha256` from the
 4. Start a private conversation with a chosen bot. Try asking it to open a public page in this browser and summarize the headings. With several browsers connected, name the one you want.
 5. By default the extension asks once per bot and conversation. Look for the toolbar badge or notification, then choose **Allow this conversation** or **Don’t allow**. **Allow automatically** skips the browser prompt for eligible requests. Both modes respect server permissions. For fully automatic access in a private chat, the bot also needs Allow on its tool grant.
 
-A bot sees the tabs it opens for this conversation and tabs you explicitly offer with **Share this tab**. A shared tab becomes available to the next approved bot that uses it. Only share a tab if you trust the eligible bots. Bot-created tabs are grouped where the browser supports groups. A tab already in your own group keeps that group.
+A bot sees the tabs it opens for this conversation and tabs you explicitly offer with **Share this tab**. A shared tab becomes available to the next approved bot that uses it. Only share a tab if you trust the eligible bots. Bot-created tabs are grouped where the browser supports groups. A tab already in your own group keeps that group. Before typing or moving the pointer, the extension brings the controlled tab to the front in its window so you can see the action. Reading a page leaves the active tab alone.
 
 ## What the bot can do
 
