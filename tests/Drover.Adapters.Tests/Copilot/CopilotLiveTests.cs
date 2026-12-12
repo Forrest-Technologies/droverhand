@@ -3,7 +3,8 @@ namespace Drover.Adapters.Tests;
 /// <summary>
 /// Runs the Copilot adapter against GitHub with a GitHub user token the owner supplies in
 /// DROVER_TEST_COPILOT_GITHUB_TOKEN (a token from a completed registered-app sign-in). These tests are explicit
-/// and carry the Live trait: the normal run, and pull request CI, never execute them. Run them with:
+/// and carry the Live trait: the normal run, and pull request CI, never execute them. The test exchanges that
+/// GitHub credential for a Copilot bearer and uses the returned account endpoint. Run it with:
 /// <c>DROVER_TEST_COPILOT_GITHUB_TOKEN=... dotnet test --project tests/Drover.Adapters.Tests -- --explicit only --filter-trait "Live=true" --filter-class Drover.Adapters.Tests.CopilotLiveTests</c>.
 /// Each run bills the signed-in Copilot plan.
 /// </summary>
@@ -16,27 +17,39 @@ public sealed class CopilotLiveTests
 
     #endregion
 
-    #region Direct bearer (#526)
+    #region Token exchange (#526)
 
     /// <summary>
-    /// The GitHub user token is the chat bearer. If this cannot list models or complete a reply, ADR 0029 is
-    /// reopened rather than impersonating another client.
+    /// The registered-app GitHub token is exchanged for the account's short-lived Copilot credential. If exchange,
+    /// catalog discovery, or chat fails, ADR 0029 and the internal-wire compatibility are reopened.
     /// </summary>
     [Fact(Explicit = true)]
-    public async Task Registered_app_token_lists_models_and_answers()
+    public async Task Registered_app_token_is_exchanged_and_lists_models_and_answers()
     {
         var live = Build();
-        var token = ReadToken();
-        var connection = new ModelEndpoint(ModelConnectionKinds.CopilotSignIn, live.Provider.FixedAddress!);
+        var github = new ModelTokens { AccessToken = ReadToken() };
+        var tokens = await live.SignIn.Refresh(github, TestContext.Current.CancellationToken);
+        var connection = new ModelEndpoint(ModelConnectionKinds.CopilotSignIn, live.Provider.FixedAddress!)
+        {
+            SignInDetails = tokens.Details,
+        };
 
-        var models = await live.Provider.ListModels(connection, token, TestContext.Current.CancellationToken);
-        models.Should().NotBeEmpty("a registered-app GitHub token should list the signed-in plan's models");
-        Note($"Registered-app token listed {models.Count} models. First: {models[0].Id}.");
+        tokens.AccessToken.Should().NotBe(github.AccessToken);
+        var models = await live.Provider.ListModels(
+            connection,
+            tokens.AccessToken,
+            TestContext.Current.CancellationToken);
+        models.Should().NotBeEmpty("the exchanged Copilot token should list the signed-in plan's models");
+        Note($"Exchanged token listed {models.Count} models. First: {models[0].Id}.");
 
-        var client = live.Provider.CreateChatClient(connection, token, models[0].Id, new ModelSettings());
+        var client = live.Provider.CreateChatClient(
+            connection,
+            tokens.AccessToken,
+            models[0].Id,
+            new ModelSettings { MaxOutputTokens = 32 });
         var response = await client.Ask("Reply with the single word: ready", new ChatOptions { MaxOutputTokens = 32 });
         response.Text.Should().NotBeNullOrWhiteSpace();
-        Note($"Registered-app chat from {models[0].Id}: {response.Text}");
+        Note($"Copilot chat from {models[0].Id}: {response.Text}");
     }
 
     #endregion
@@ -49,7 +62,9 @@ public sealed class CopilotLiveTests
         services.AddLogging();
         services.AddCopilotPlanProvider();
         var provider = services.BuildServiceProvider();
-        return new(provider.GetRequiredService<CopilotPlanProvider>());
+        return new(
+            provider.GetRequiredService<CopilotPlanProvider>(),
+            provider.GetRequiredService<CopilotPlanSignIn>());
     }
 
     private static string ReadToken() =>
@@ -63,7 +78,7 @@ public sealed class CopilotLiveTests
 
     #region Nested Types
 
-    private sealed record Live(CopilotPlanProvider Provider);
+    private sealed record Live(CopilotPlanProvider Provider, CopilotPlanSignIn SignIn);
 
     #endregion
 }

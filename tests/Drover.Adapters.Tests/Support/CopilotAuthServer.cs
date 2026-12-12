@@ -41,6 +41,8 @@ public sealed class CopilotAuthServer
 
     public string? EndedAnswer { get; set; }
 
+    public bool TopLevelProxyEndpoint { get; set; }
+
     public CopilotPlanOptions Settings { get; } = new()
     {
         ClientId = TestClientId,
@@ -113,9 +115,16 @@ public sealed class CopilotAuthServer
         if (path == "/copilot_internal/v2/token")
         {
             copilotTokensIssued++;
+            var endpoint = TopLevelProxyEndpoint
+                ? """
+                "proxy-ep":"https://proxy.business.githubcopilot.com"
+                """
+                : """
+                "endpoints":{"proxy":"https://proxy.individual.githubcopilot.com"}
+                """;
             return Json(
-                $$$"""
-                {"token":"copilot-{{{copilotTokensIssued}}}","expires_at":4102444800,"endpoints":{"proxy":"https://proxy.individual.githubcopilot.com"}}
+                $$$$"""
+                {"token":"copilot-{{{{copilotTokensIssued}}}}","expires_at":4102444800,{{{{endpoint}}}}}
                 """);
         }
 

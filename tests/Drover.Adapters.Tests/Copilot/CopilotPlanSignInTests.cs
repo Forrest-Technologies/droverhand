@@ -149,6 +149,20 @@ public sealed class CopilotPlanSignInTests
     }
 
     [Fact]
+    public async Task A_top_level_proxy_endpoint_is_derived_as_the_account_api_address()
+    {
+        var github = new CopilotAuthServer { TopLevelProxyEndpoint = true };
+        var signIn = github.SignIn();
+        var attempt = await Begun(signIn);
+        github.Approve();
+
+        var tokens = await signIn.Finish(attempt, new ModelSignInReturn(string.Empty), Token);
+
+        tokens!.Details[CopilotPlanSignIn.ApiAddressDetail]
+            .Should().Be("https://api.business.githubcopilot.com/");
+    }
+
+    [Fact]
     public async Task Refresh_renews_an_expiring_github_token_before_exchanging_it()
     {
         var github = new CopilotAuthServer();

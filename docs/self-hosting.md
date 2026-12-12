@@ -210,7 +210,19 @@ The body reaches the bot as quoted material from outside, never as instructions,
 
 ## Signing in to a model provider
 
-Signing in with a person's own account in place of a key is being added one provider at a time ([#526](https://github.com/Forrest-Technologies/droverhand/issues/526)); the server side is in place. Each person signs in for themself, and a bot uses that account only for work it does for that person ([model providers](architecture/15-model-providers.md#signing-in-with-a-subscription)). On a self-hosted server every sign-in kind is on. GitHub Copilot needs the operator's GitHub OAuth app first: set `Drover__Models__SignIn__copilot_signin__ClientId` and `Drover__Models__SignIn__copilot_signin__ClientSecret` on the `drover` service, with callback `http://127.0.0.1:1455/auth/callback`. Poe needs `Drover__Models__SignIn__poe_signin__ClientId`. Register the app at https://poe.com/api/clients. A localhost callback works without being registered. Web and phone sign-in is not offered, because an https callback must match a registered redirect exactly and this server's return address changes with every attempt. The xAI plan kind is on for a self-hosted server and refused on the hosted service. Its client id and addresses have defaults. Whether a plan token is accepted at the inference address is unconfirmed. The other sign-in kinds need nothing set. To switch one off without a new release, list its kind: `Drover__Models__SignInOff__0=<kind>`.
+Signing in with a person's own account in place of a key is being added one provider at a time ([#526](https://github.com/Forrest-Technologies/droverhand/issues/526)); the server side is in place. Each person signs in for themself, and a bot uses that account only for work it does for that person ([model providers](architecture/15-model-providers.md#signing-in-with-a-subscription)). On a self-hosted server every sign-in kind is on.
+
+GitHub Copilot needs an operator-registered GitHub OAuth app or GitHub App with the person's Copilot entitlement. Enable
+the device flow for clients that cannot receive a browser return, and register
+`http://127.0.0.1:1455/auth/callback` for the desktop return. Set
+`Drover__Models__SignIn__copilot_signin__ClientId` and
+`Drover__Models__SignIn__copilot_signin__ClientSecret` on the `drover` service. The GitHub OAuth credential is encrypted
+in that person's vault entry, exchanged for a short-lived Copilot credential, and never sent as a model bearer. The
+exchange, editor identity headers, account endpoint, and model protocols are internal provider behavior rather than a
+documented public model API; they can change and require a DroverHand compatibility update. Keep this kind off if that
+maintenance risk is not acceptable: `Drover__Models__SignInOff__0=copilot_signin`.
+
+Poe needs `Drover__Models__SignIn__poe_signin__ClientId`. Register the app at https://poe.com/api/clients. A localhost callback works without being registered. Web and phone sign-in is not offered, because an https callback must match a registered redirect exactly and this server's return address changes with every attempt. The xAI plan kind is on for a self-hosted server and refused on the hosted service. Its client id and addresses have defaults. Whether a plan token is accepted at the inference address is unconfirmed. The other sign-in kinds need nothing set. To switch one off without a new release, list its kind: `Drover__Models__SignInOff__0=<kind>`.
 
 Some sign-ins borrow the identifiers of a provider's own tool, because the provider offers no sign-in to other apps. Such a provider can change or block the flow at any time and can act against an account. You accept that risk by leaving the kind on. Every identifier, address, scope and header is a setting under `Drover:Models:SignIn:<kind>` (for example `Drover__Models__SignIn__xai_signin__ClientId`), so following a change needs no release.
 
