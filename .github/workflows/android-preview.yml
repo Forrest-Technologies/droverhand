@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/android-preview.yml'
       - '.github/workflows/android-build.yml'
+      - 'scripts/publish-android-package.sh'
+      - 'scripts/test-android-maven-retry.sh'
       - 'scripts/android-play-release.py'
       - 'scripts/test-android-play-release.py'
       - 'scripts/sign-android-play-bundle.sh'
