@@ -39,6 +39,24 @@ public sealed class CopilotCatalogTests
     }
 
     [Fact]
+    public void A_policy_enabled_by_the_refresh_is_added_even_when_it_was_not_in_the_picker()
+    {
+        using var document = JsonDocument.Parse(
+            """
+            {"data":[
+              {"id":"enabled","model_picker_enabled":false,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}},
+              {"id":"failed","model_picker_enabled":false,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}}
+            ]}
+            """);
+        HashSet<string> enabled = ["enabled"];
+
+        CopilotCatalog.Parse(document.RootElement, allowPolicyFallback: false, enabled)
+            .Select(model => model.Id)
+            .Should().Equal("enabled");
+        CopilotCatalog.Unconfigured(document.RootElement).Should().Equal("enabled", "failed");
+    }
+
+    [Fact]
     public void A_missing_data_array_is_malformed()
     {
         using var document = JsonDocument.Parse("""{"models":[]}""");

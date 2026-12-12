@@ -47,6 +47,98 @@ public sealed class CopilotPlanProviderTests
         result.Message.Should().Contain("HTTP 502");
     }
 
+    [Fact]
+    public async Task Model_discovery_uses_the_account_endpoint_and_enables_unconfigured_models_best_effort()
+    {
+        List<SentRequest> requests = [];
+        var provider = Provider(async request =>
+        {
+            requests.Add(await Capture(request));
+            return request.Method == HttpMethod.Post
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                : ScriptedHandler.Json(
+                    HttpStatusCode.OK,
+                    """{"data":[{"id":"new-model","model_picker_enabled":false,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}}]}""");
+        });
+        var endpoint = new ModelEndpoint(ModelConnectionKinds.CopilotSignIn, provider.FixedAddress!)
+        {
+            SignInDetails = new Dictionary<string, string>
+            {
+                [CopilotPlanSignIn.ApiAddressDetail] = "https://api.business.githubcopilot.com/",
+            },
+        };
+
+        var models = await provider.ListModels(endpoint, "session-token", TestContext.Current.CancellationToken);
+
+        models.Select(model => model.Id).Should().Equal("new-model");
+        requests.Select(request => request.Uri.AbsoluteUri).Should().Equal(
+            "https://api.business.githubcopilot.com/models",
+            "https://api.business.githubcopilot.com/models/new-model/policy");
+        requests.Should().OnlyContain(request =>
+            request.Headers["Authorization"] == "Bearer session-token"
+            && request.Headers["Copilot-Integration-Id"] == "vscode-chat"
+            && request.Headers["Editor-Version"].StartsWith("vscode/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_failed_policy_enable_does_not_fail_model_discovery()
+    {
+        var provider = Provider(request => Task.FromResult(request.Method == HttpMethod.Post
+            ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+            : ScriptedHandler.Json(
+                HttpStatusCode.OK,
+                """{"data":[{"id":"existing","model_picker_enabled":true,"policy":{"state":"enabled"},"capabilities":{"supports":{"tool_calls":true}}},{"id":"new-model","model_picker_enabled":false,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}}]}""")));
+
+        var models = await provider.ListModels(
+            new ModelEndpoint(ModelConnectionKinds.CopilotSignIn, provider.FixedAddress!),
+            "session-token",
+            TestContext.Current.CancellationToken);
+
+        models.Select(model => model.Id).Should().Equal("existing");
+    }
+
+    [Fact]
+    public async Task Chat_requests_name_the_initiator_and_vision_content()
+    {
+        List<SentRequest> requests = [];
+        var provider = Provider(async request =>
+        {
+            requests.Add(await Capture(request));
+            return ScriptedHandler.Json(HttpStatusCode.OK, ScriptedHandler.ChatReply);
+        });
+        using var client = provider.CreateChatClient(
+            new ModelEndpoint(ModelConnectionKinds.CopilotSignIn, provider.FixedAddress!),
+            "session-token",
+            "gpt-4.1",
+            new ModelSettings());
+        byte[] picture = [1, 2, 3];
+
+        await client.GetResponse(
+            new ModelChatRequest(
+                [new ModelChatMessage("user", [new ModelText("Look."), new ModelData(picture, "image/png")])],
+                new ModelChatOptions()),
+            TestContext.Current.CancellationToken);
+        await client.GetResponse(
+            new ModelChatRequest(
+            [
+                new ModelChatMessage(
+                    "assistant",
+                    [new ModelToolCall("call-1", "weather", JsonSerializer.SerializeToElement(new { city = "Paris" }))]),
+                new ModelChatMessage(
+                    "tool",
+                    [new ModelToolResult("call-1", JsonSerializer.SerializeToElement("Sunny"))]),
+            ],
+            new ModelChatOptions()),
+            TestContext.Current.CancellationToken);
+
+        requests.Should().HaveCount(2);
+        requests[0].Headers["X-Initiator"].Should().Be("user");
+        requests[0].Headers["Copilot-Vision-Request"].Should().Be("true");
+        requests[0].Headers["Openai-Intent"].Should().Be("conversation-panel");
+        requests[1].Headers["X-Initiator"].Should().Be("agent");
+        requests[1].Headers.Should().NotContainKey("Copilot-Vision-Request");
+    }
+
     #endregion
 
     #region Private Methods
@@ -55,6 +147,16 @@ public sealed class CopilotPlanProviderTests
         new(
             new FixtureHttpClientFactory(new ScriptedHandler((request, _, _) => respond(request))),
             new SettableOptions<CopilotPlanOptions>(new CopilotPlanOptions()));
+
+    private static async Task<SentRequest> Capture(HttpRequestMessage request) =>
+        new(
+            request.Method,
+            request.RequestUri!,
+            request.Headers.ToDictionary(
+                header => header.Key,
+                header => string.Join(',', header.Value),
+                StringComparer.OrdinalIgnoreCase),
+            request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync());
 
     #endregion
 }

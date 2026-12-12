@@ -548,9 +548,7 @@ public sealed class CopilotPlanSignIn(
     private static void ApplyCopilotHeaders(HttpRequestMessage request)
     {
         ApplyGitHubHeaders(request);
-        request.Headers.TryAddWithoutValidation("Editor-Version", "vscode/1.104.0");
-        request.Headers.TryAddWithoutValidation("Editor-Plugin-Version", "copilot-chat/0.31.0");
-        request.Headers.TryAddWithoutValidation("Copilot-Integration-Id", "vscode-chat");
+        CopilotRequestHeaders.Apply(request);
     }
 
     private static Dictionary<string, string> TokenBody(CopilotPlanOptions settings, Dictionary<string, string> fields)
