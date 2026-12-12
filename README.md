@@ -67,7 +67,9 @@ off.
 
 Replies stream into the conversation. Each turn lists what the bot did. Open a row to see a tool call's arguments, output, and result. When you answer an approval request, focus moves to that card without scrolling away from the other requests. When you say something DroverHand can keep as a rule, a card under your message asks. Yes adds it and No leaves it out. The card then becomes one line, Rule added or Rule not added, which you can open. Answering keeps your scroll position and moves focus to that line. An answer to a bot card keeps the card's question above your message, including after a reload. You can edit a message, regenerate a reply, open a side chat, or read the running summary.
 
-Front Office is the default theme, with rounded message bubbles for both you and the bot. Night Yard is the original theme. Both have dark, light, and black modes, and you can choose an accent color. Themes also set typography, density, shapes, character styling, and motion. Your choices sync across devices when you're signed in. Offline changes sync once the server is reachable. The build checks contrast, colors, layout bounds, touch targets, and ink.
+Open **Account → Appearance** to compare ten themes in dark, light, or black mode. Front Office is the default. Try Paper Ledger for long reads, Workbench for larger text, or Quiet Hours for muted colors. Night Yard, Signal Room, Blueprint, and Foundry offer different takes on a technical workspace. Candy Circuit has bright pastels and Green Screen has terminal-style headings. Your theme, mode, and accent sync across devices when you sign in. Offline changes sync when the server is reachable.
+
+**Background on this device** follows the theme unless you pick a plain surface, dots, a grid, or ruled lines. Dots and grids also have a gentle fade option. With reduced motion enabled, the pattern stays still.
 
 Code, tables, diffs, logs, and binary data have their own display formats. You can wrap lines and open blocks full screen. Blocks over 400 lines or 64 KiB show a preview until you ask for the rest.
 
@@ -162,11 +164,11 @@ The design notes behind this table are in [docs/architecture](docs/architecture/
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/readme/crew-dark.png" alt="The Bots screen: Sample project bot at the top, Research and Writer beneath it, and Fact check beneath Research" />
+      <img src="docs/images/readme/crew-dark.png" alt="The Bots screen shows Sample captain with Sample research and Sample writer beneath it. Sample fact check reports to Sample research." />
       <p>The bot tree. A bot can manage only the bots below it.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/readme/rules-dark.png" alt="The Rules section of the bot editor with starter rules, and the Memory, Routines, Sandbox, Team, and Limits sections below it" />
+      <img src="docs/images/readme/rules-dark.png" alt="The Rules section shows a sample approval rule, starter rules, and a form for testing a tool call." />
       <p>Rules in the bot editor, with the starter rules and the limits this bot runs under.</p>
     </td>
   </tr>

@@ -16,7 +16,11 @@ This file records the current design: identity, palette, type, motion, and what 
 
 ## Themes
 
-Front Office is the default look, a professional one ([ADR 0021](docs/adr/0021-front-office-black-and-accents.md)), and it is one theme of a family ([ADR 0020](docs/adr/0020-a-family-of-themes.md)). Night Yard, the first look, charged and faceted, stays in the app. Each theme has a dark and a light mode, and a black mode worked out from the dark one for screens that turn their pixels off, and may set color, type, density, shape, surfaces, motion and how the characters are drawn, inside the bounds in [09-design-direction.md](docs/architecture/09-design-direction.md#themes). No theme changes what this page holds: the three accent roles, light means live, the four live states and their static equivalents, depth by surface and line only, and everything under "What DroverHand's interface never does". The designed themes are Front Office, Night Yard, Signal Room, Paper Ledger, Workbench, Blueprint, Quiet Hours and Foundry. The rest of this page describes Front Office, and says where Night Yard differs.
+Front Office is the default look, a professional one ([ADR 0021](docs/adr/0021-front-office-black-and-accents.md)), and it is one theme of a family ([ADR 0020](docs/adr/0020-a-family-of-themes.md)). Night Yard, the first look, charged and faceted, stays in the app. Each theme has a dark and a light mode, and a black mode worked out from the dark one for screens that turn their pixels off, and may set color, type, density, shape, surfaces, motion and how the characters are drawn, inside the bounds in [09-design-direction.md](docs/architecture/09-design-direction.md#themes). No theme changes what this page holds: the three accent roles, light means live, the four live states and their static equivalents, depth by surface and line only, and everything under "What DroverHand's interface never does". The app ships Front Office, Night Yard, Signal Room, Paper Ledger, Workbench, Blueprint, Quiet Hours, Foundry, Candy Circuit and Green Screen. The rest of this page describes Front Office, and says where Night Yard differs.
+
+Appearance shows the mode first. Each theme previews its background, intent, activity and delegation colors in that mode. Names and check marks keep the selection legible without color. The grid uses one column on a phone and two when space permits.
+
+Workspace titles use the display size on wide screens. A narrow screen gives the smaller heading two lines beside its actions. An empty list starts at the same left edge as its heading, without a surrounding card. The dock replaces the workspace links when the wordmark, links and account cannot fit together.
 
 ## Personality
 
@@ -39,7 +43,7 @@ Not: playful, loud, decorative, stiff, or "AI-themed".
 - Focus is plain ink, not an accent: a focused field's edge and the keyboard's focus ring are `text-2`. A field a person clicked into shows the edge only; the ring is for the keyboard.
 - Violet is work passing between bots.
 - A live thing blooms: a soft light in its own accent color, around the thing that is working and nothing else.
-- If nothing is happening, nothing glows and nothing moves.
+- At rest, nothing glows. The workspace stays still unless someone explicitly enables a moving texture on this device.
 
 This is the identity motif. It is why a screenshot of DroverHand is recognizable without a logo.
 
@@ -117,7 +121,9 @@ Four things move, because four things are states worth seeing:
 | A tool is running | Its card's edge lies still in the theme's own color. A success seen as it happens turns the edge green for a moment, then it settles back to rest; a failure stays red. Its tick on the trail is lit the same way ([ADR 0030](docs/adr/0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)) |
 | Work passes between bots | One pulse along the connector, out and back |
 
-Durations 120, 220, and 420 ms, one easing curve. Motion stops when the work stops. With reduced motion set, each state has a static equivalent and nothing animates.
+Durations 120, 220, and 420 ms, one easing curve. Activity indicators stop when the work stops. With reduced motion set, each state has a static equivalent and nothing animates.
+
+In Appearance, the background can follow the theme, stay plain, show dots, grid or ruled lines, or gently fade the dots or grid. Only the last two choices animate. A cycle takes ten breath durations. Reduced motion always keeps the pattern still.
 
 A live avatar follows the bot’s spoken audio during a call. With reduced motion enabled, the call shows the still picture or seeded character.
 
@@ -150,7 +156,7 @@ These are the habits that make an interface look generated. Each one is checked 
 **Decoration**
 
 - No emoji as decoration or as icons. (test)
-- No glow, pulse, or dot that is not reporting a live state. (test: looping animation only inside the four state classes)
+- Reserve glow and status pulses for live work. Only the background preferences in [ADR 0048](docs/adr/0048-optional-workspace-textures.md) may animate a texture at rest.
 - The machine face is for what the machine wrote: tool names, arguments, commands, output, code, addresses. Names of bots and people, statuses, counts, captions, and labels are in the interface face.
 - A link on a line of its own is told apart by the intent color and label weight. Its underline appears under the pointer or the keyboard's focus. Links inside a paragraph of a message keep their underline.
 - A menu's actions each start with a mark, and an action that removes something is in the danger color. A menu's actions, and the choices of a list whose choices have no order of their own, are in the order of the alphabet by the words shown, so one is found by its name. An action that removes something or ends the session stays last. Choices that are steps of a scale (off, ask, allow; today, 7 days, 30 days) keep the scale's order, and the screens of the navigation keep theirs. A menu button that is only a mark has no box; a floating list takes the control edge, since nothing else lifts it.
@@ -210,7 +216,7 @@ These are the habits that make an interface look generated. Each one is checked 
 | A glowing visor, a trail tick, a pulse, each with bloom | Each reports a live state and stops when the state ends. That is the product's central idea, not decoration. The owner chose the charged look over the flat one on 2026-11-12, and a restrained default with less bloom on 2026-11-24; the charged look is Night Yard. |
 | A person's messages in a tint of their accent | The color is the person's intent, used for what the person said. Text on it is checked at 4.5:1 for every theme, mode and accent. |
 | A choice of accent | It turns one color, the person's own, and only to hues that stay apart from a bot working and work passing between bots. |
-| A loop while a bot thinks | It runs only while work is in progress. Nothing loops at rest. |
+| A loop while a bot thinks | It runs only while work is in progress. Background motion is a separate device choice. |
 | A uniform spacing scale and consistent structure | This is a tool. Predictability is the point. Variety is spent on the two bold screens. |
 | Monospace beyond code blocks | It marks machine activity as distinct from conversation. |
 | No illustrations | Empty states use words and one action. The bot tree and timeline are the visuals. |

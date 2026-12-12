@@ -2,8 +2,8 @@ namespace Drover.Ui.Theme;
 
 /// <summary>
 /// The themes that ship inside the app, each read once from its file in <c>Theme/Themes</c> the first time it is
-/// asked for. Front Office is the default and Night Yard the first look Drover had; a theme joins this list when the
-/// issue that designs it embeds its file.
+/// asked for. Front Office is the default and Night Yard the first look Drover had. The order here is the order in
+/// which the appearance choices show the built-in family.
 /// </summary>
 public static class BuiltInThemes
 {
@@ -14,7 +14,19 @@ public static class BuiltInThemes
 
     private const string NightYardId = "night-yard";
 
-    private static readonly string[] ids = [DefaultId, NightYardId];
+    private static readonly string[] ids =
+    [
+        DefaultId,
+        NightYardId,
+        "signal-room",
+        "paper-ledger",
+        "workbench",
+        "blueprint",
+        "quiet-hours",
+        "foundry",
+        "candy-circuit",
+        "green-screen",
+    ];
 
     private static readonly Lazy<IReadOnlyDictionary<string, ThemeFile>> themes = new(Load);
 

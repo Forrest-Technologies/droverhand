@@ -10,7 +10,7 @@ public sealed class ShareToPage : Screen
 
     private readonly WorkLayout layout = new();
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace4"), Padding = Tokens.Space("DvSpace4", "DvSpace5") };
+    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace4") };
 
     private readonly ShareToViewModel model = Make<ShareToViewModel>();
 
@@ -20,9 +20,8 @@ public sealed class ShareToPage : Screen
 
     public ShareToPage()
     {
-        // The web's column: as wide as an entry screen, centered, never wider than the window.
         column.MaxWidth = Tokens.Number("DvEntryWidth");
-        column.HorizontalAlignment = HorizontalAlignment.Center;
+        column.HorizontalAlignment = HorizontalAlignment.Left;
         layout.Body.Add(new ScreenHeader { Title = ShareToViewModel.Heading });
         layout.Body.Add(column);
         Content = layout;

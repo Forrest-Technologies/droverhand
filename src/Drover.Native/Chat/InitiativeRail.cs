@@ -12,7 +12,6 @@ public sealed class InitiativeRail : Grid
     private readonly StackPanel column = new()
     {
         Spacing = Tokens.Number("DvSpace4"),
-        Padding = new(Tokens.Number("DvSpace4")),
     };
 
     private readonly TextBlock loading = Styles.Text("Loading initiative.", "DvTextSecondary");

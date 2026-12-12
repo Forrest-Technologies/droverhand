@@ -48,7 +48,7 @@ Checked against the code on the trunk, not against older documents.
 | Complete | No desktop or iOS release. No app update notice | 08 |
 | Complete | No shared spaces in practice: nobody can be invited | 09 |
 | Complete | A room is recorded as the lead bot's conversation with a cap on bot replies between a person's messages (ADR 0019), but no room view is built. Searchable text and a bounded finder are in place without a find control. Message actions, voice and offline reading are open | 13, 18, 19, 20 |
-| Yours to shape | Two built-in themes have dark, light and black modes, accents and account-wide sync. No shortcuts list, no command palette, few display choices | 12, 14 |
+| Yours to shape | Ten built-in themes have dark, light and black modes, accents and account-wide sync. Backgrounds are chosen per device. No shortcuts list or command palette | 12, 14 |
 | Secure | Known defects in sandbox network rules, sessions, logs and outbound calls | 02 |
 | Secure | No single page that says what is protected and how it is proven. No proof of who may call each route | 02 |
 | Secure | Password only. No identity provider, no second step, no readable audit log | 09 |

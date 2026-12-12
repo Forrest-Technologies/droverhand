@@ -12,11 +12,19 @@
     <InternalsVisibleTo Include="Drover.Native" />
   </ItemGroup>
 
-  <!-- Front Office, the default, and Night Yard ship through the pipeline. The other theme files in the same
-       folder are the designs of issue 421: each is embedded when the issue that ships it lands. -->
+  <!-- The built-in theme family ships as assembly resources, so a chosen look is available before the first frame
+       and without a server round trip. Keep this list in the same order as BuiltInThemes. -->
   <ItemGroup>
     <EmbeddedResource Include="Theme\Themes\front-office.json" LogicalName="Drover.Themes.front-office.json" />
     <EmbeddedResource Include="Theme\Themes\night-yard.json" LogicalName="Drover.Themes.night-yard.json" />
+    <EmbeddedResource Include="Theme\Themes\signal-room.json" LogicalName="Drover.Themes.signal-room.json" />
+    <EmbeddedResource Include="Theme\Themes\paper-ledger.json" LogicalName="Drover.Themes.paper-ledger.json" />
+    <EmbeddedResource Include="Theme\Themes\workbench.json" LogicalName="Drover.Themes.workbench.json" />
+    <EmbeddedResource Include="Theme\Themes\blueprint.json" LogicalName="Drover.Themes.blueprint.json" />
+    <EmbeddedResource Include="Theme\Themes\quiet-hours.json" LogicalName="Drover.Themes.quiet-hours.json" />
+    <EmbeddedResource Include="Theme\Themes\foundry.json" LogicalName="Drover.Themes.foundry.json" />
+    <EmbeddedResource Include="Theme\Themes\candy-circuit.json" LogicalName="Drover.Themes.candy-circuit.json" />
+    <EmbeddedResource Include="Theme\Themes\green-screen.json" LogicalName="Drover.Themes.green-screen.json" />
   </ItemGroup>
 
   <ItemGroup>

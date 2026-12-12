@@ -28,6 +28,7 @@ internal sealed class NavLink : PlainButton
         (this.address, this.matchesWhole, stacked) = (address, matchesWhole, icon is not null);
         (Ink, HoverInk) = ("DvText2", "DvText");
         words.Text = label;
+        AutomationProperties.SetName(this, label);
         MinHeight = Tokens.Number("DvTargetTouch");
 
         if (icon is { } name)
@@ -38,7 +39,9 @@ internal sealed class NavLink : PlainButton
             column.Children.Add(this.icon);
             column.Children.Add(words);
             var cell = new Grid();
-            mark.Height = Tokens.Number("DvBorder");
+            mark.Height = Tokens.Number("DvFocusWidth");
+            mark.Width = Tokens.Number("DvSpace6");
+            mark.HorizontalAlignment = HorizontalAlignment.Center;
             mark.VerticalAlignment = VerticalAlignment.Top;
             cell.Children.Add(column);
             cell.Children.Add(mark);
@@ -51,10 +54,13 @@ internal sealed class NavLink : PlainButton
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
             VerticalContentAlignment = VerticalAlignment.Stretch;
             words.HorizontalAlignment = HorizontalAlignment.Center;
+            words.TextTrimming = TextTrimming.CharacterEllipsis;
         }
         else
         {
             Content = words;
+            Radius = null;
+            RingInside = true;
             Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0);
         }
 
@@ -73,7 +79,7 @@ internal sealed class NavLink : PlainButton
 
         (Ink, HoverInk) = (here ? "DvText" : "DvText2", "DvText");
         FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[here ? "DvWeightHeading" : "DvWeightLabel"];
-        words.TextDecorations = here && !stacked ? Windows.UI.Text.TextDecorations.Underline : Windows.UI.Text.TextDecorations.None;
+        Underline = here && !stacked ? "DvText" : null;
         mark.Tag = here;
         AutomationProperties.SetItemStatus(this, here ? "Current page" : string.Empty);
         Repaint();

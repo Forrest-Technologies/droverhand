@@ -45,7 +45,7 @@ public sealed class GallerySection : StackPanel
     private static Border Panel(string name, ElementTheme theme, IEnumerable<UIElement> samples)
     {
         var flow = new FlowPanel { Gap = Tokens.Number("DvSpace4") };
-        var label = Styles.Text(name, "DvTextMono");
+        var label = Styles.Text(name, "DvTextLabel");
         FlowPanel.SetFullRow(label, true);
         flow.Children.Add(label);
         foreach (var sample in samples)

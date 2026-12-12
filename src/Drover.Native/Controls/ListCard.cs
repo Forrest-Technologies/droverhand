@@ -155,7 +155,8 @@ public sealed class ListCard : StackPanel
             line.Children.Add(leading);
         }
 
-        var name = Styles.Text(Title, "DvTextH3");
+        var name = Styles.Text(Title, "DvTextBody");
+        name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
         AutomationProperties.SetHeadingLevel(name, AutomationHeadingLevel.None);
         name.HorizontalAlignment = HorizontalAlignment.Stretch;
         name.VerticalAlignment = VerticalAlignment.Center;
@@ -193,7 +194,7 @@ public sealed class ListCard : StackPanel
 
         if (Facts is { Length: > 0 } facts)
         {
-            var lineOfFacts = BotParts.Mono(facts).Inked("DvText2");
+            var lineOfFacts = Styles.Text(facts, "DvTextLabel");
             lineOfFacts.HorizontalAlignment = HorizontalAlignment.Stretch;
             lineOfFacts.TextWrapping = TextWrapping.NoWrap;
             lineOfFacts.TextTrimming = TextTrimming.CharacterEllipsis;

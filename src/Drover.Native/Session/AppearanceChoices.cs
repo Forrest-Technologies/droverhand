@@ -42,6 +42,19 @@ public sealed class AppearanceChoices : StackPanel
     {
         this.model = model;
         body.Spacing = Tokens.Number("DvSpace5");
+        // Uno positions the semantic groups before their parent stacks have been arranged. Refresh the
+        // whole section after reflow so each group, including the ones below the grid, moves with its rows.
+        if (OperatingSystem.IsBrowser())
+        {
+            body.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (body.IsLoaded)
+                {
+                    SemanticTree.PutBack(body);
+                }
+            });
+        }
+
         Children.Add(body);
         Children.Add(ChatChoices(conversation));
         Children.Add(spoken);
@@ -164,14 +177,20 @@ public sealed class AppearanceChoices : StackPanel
         retryButton = null;
         body.Children.Clear();
 
-        body.Children.Add(Group("Theme", Rows(looks.Select(LookRow))));
+        var modeOptions = new FlowPanel { Gap = Tokens.Number("DvSpace1") };
+        foreach (var mode in modes)
+        {
+            modeOptions.Children.Add(ModeRow(mode));
+        }
+
+        body.Children.Add(Group("Mode", modeOptions));
+        body.Children.Add(Group("Theme", LookGrid()));
 
         // A space with no extension that offers a theme has nothing more to list.
         if (offered.Count > 0)
         {
             body.Children.Add(Group(AppearanceViewModel.OfferedLegend, Rows(offered.Select(LookRow))));
         }
-        body.Children.Add(Group("Mode", Rows(modes.Select(ModeRow))));
 
         // A theme with no accent but its own has nothing to choose here.
         if (accents.Count > 1)
@@ -185,6 +204,7 @@ public sealed class AppearanceChoices : StackPanel
             body.Children.Add(Group("Accent", swatches));
         }
 
+        body.Children.Add(BackgroundChoices());
         body.Children.Add(Group("While a bot works", Rows(livenesses.Select(LivenessRow))));
 
         // Said last, so the options do not move under the pointer when it appears.
@@ -217,6 +237,66 @@ public sealed class AppearanceChoices : StackPanel
         }
 
         return null;
+    }
+
+    private StackPanel BackgroundChoices()
+    {
+        var group = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
+        group.Children.Add(Choice("Background on this device", model.Background, value => model.Background = value,
+            (WorkspaceBackground.Theme, "Follow theme"),
+            (WorkspaceBackground.Plain, "Plain"),
+            (WorkspaceBackground.Dots, "Dots"),
+            (WorkspaceBackground.Grid, "Grid"),
+            (WorkspaceBackground.Lines, "Ruled lines"),
+            (WorkspaceBackground.SoftDots, "Dots with gentle motion"),
+            (WorkspaceBackground.SoftGrid, "Grid with gentle motion")));
+        if (Motion.IsReduced)
+        {
+            group.Children.Add(Styles.Text("Reduced motion keeps backgrounds still.", "DvTextCaption"));
+        }
+
+        return group;
+    }
+
+    private Grid LookGrid()
+    {
+        var grid = new Grid { RowSpacing = Tokens.Number("DvSpace1"), ColumnSpacing = Tokens.Number("DvSpace2") };
+        foreach (var look in looks)
+        {
+            grid.Children.Add(LookRow(look));
+        }
+
+        void Fit(double width)
+        {
+            var columns = width >= (double)Styles.Dictionary["DvBreakPhone"] ? 2 : 1;
+            if (grid.ColumnDefinitions.Count == columns)
+            {
+                return;
+            }
+
+            grid.ColumnDefinitions.Clear();
+            grid.RowDefinitions.Clear();
+            for (var index = 0; index < columns; index++)
+            {
+                grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            }
+
+            for (var index = 0; index < grid.Children.Count; index++)
+            {
+                if (index % columns == 0)
+                {
+                    grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                }
+
+                var item = (FrameworkElement)grid.Children[index];
+                Grid.SetRow(item, index / columns);
+                Grid.SetColumn(item, index % columns);
+            }
+        }
+
+        Fit(ActualWidth);
+        grid.SizeChanged += (_, args) => Fit(args.NewSize.Width);
+        return grid;
     }
 
     private static StackPanel Group(string heading, UIElement choices)
@@ -266,12 +346,44 @@ public sealed class AppearanceChoices : StackPanel
         return line;
     }
 
-    private AppearanceOption LookRow(LookOption look) => Option(
-        $"look:{look.Id}",
-        Row(look.Name, look.Source is null ? look.Intent : $"{look.Intent} From {look.Source}.", look.InUse),
-        look.InUse,
-        look.AccessibleName,
-        () => model.ChooseLook(look.Id));
+    private AppearanceOption LookRow(LookOption look)
+    {
+        var mode = ActualTheme is ElementTheme.Light ? ColorMode.Light
+            : ThemeTokens.Black ? ColorMode.Black : ColorMode.Dark;
+        var preview = Palette(model.Preview(look.Id, mode));
+        var detail = look.Source is null ? look.Intent : $"{look.Intent} From {look.Source}.";
+        var content = Row(look.Name, detail, look.InUse, preview);
+        return Option($"look:{look.Id}", content, look.InUse, look.AccessibleName, () => model.ChooseLook(look.Id));
+    }
+
+    private static Border Palette(ModeColors mode)
+    {
+        var gap = Tokens.Number("DvSpace1");
+        var bands = new Grid { ColumnSpacing = gap };
+        foreach (var key in (string[])["ember", "ion", "violet"])
+        {
+            bands.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            var band = new Border { Background = new SolidColorBrush(mode.Colors[key].ToColor()) };
+            Grid.SetColumn(band, bands.Children.Count);
+            bands.Children.Add(band);
+        }
+
+        var sample = new Border
+        {
+            Width = Tokens.Number("DvSpace7"),
+            Height = Tokens.Number("DvSpace6"),
+            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new(Tokens.Number("DvRadiusControl")),
+            Background = new SolidColorBrush(mode.Colors["bg-0"].ToColor()),
+            BorderBrush = new SolidColorBrush(mode.Colors["line"].ToColor()),
+            BorderThickness = new(Tokens.Number("DvBorder")),
+            Padding = new(gap),
+            Child = bands,
+            IsHitTestVisible = false,
+        };
+        AutomationProperties.SetAccessibilityView(sample, AccessibilityView.Raw);
+        return sample;
+    }
 
     private AppearanceOption ModeRow(ThemeOption mode) => Option(
         $"mode:{mode.Mode}",
@@ -322,7 +434,7 @@ public sealed class AppearanceChoices : StackPanel
 
     // The name, what the choice is for under it where it says so, and the tick's place at the end, kept whether or
     // not the tick is there so the words do not move when the choice does.
-    private static Grid Row(string name, string? detail, bool inUse)
+    private static Grid Row(string name, string? detail, bool inUse, Border? preview = null)
     {
         var words = new StackPanel
         {
@@ -332,10 +444,19 @@ public sealed class AppearanceChoices : StackPanel
         words.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap });
         if (detail is not null)
         {
-            words.Children.Add(Styles.Text(detail, "DvTextSecondary"));
+            var description = Styles.Text(detail, "DvTextLabel");
+            description.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightBody"];
+            words.Children.Add(description);
         }
 
-        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
+        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        if (preview is not null)
+        {
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            row.Children.Add(preview);
+            Grid.SetColumn(words, 1);
+        }
+
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = new(Tokens.Number("DvIcon16")) });
         row.Children.Add(words);
@@ -343,7 +464,7 @@ public sealed class AppearanceChoices : StackPanel
         if (inUse)
         {
             var tick = Tick();
-            Grid.SetColumn(tick, 1);
+            Grid.SetColumn(tick, row.ColumnDefinitions.Count - 1);
             row.Children.Add(tick);
         }
 

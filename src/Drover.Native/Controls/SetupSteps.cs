@@ -7,7 +7,7 @@ public sealed class SetupSteps : StackPanel
 
     private static readonly string[] names = ["Create your account", "Connect a model", "Create your first bot"];
 
-    private readonly TextBlock count = Styles.Text(null, "DvTextCaption");
+    private readonly TextBlock count = Styles.Text(null, "DvTextLabel");
 
     private readonly Grid bars = new() { ColumnSpacing = Tokens.Number("DvSpace1") };
 
@@ -18,7 +18,6 @@ public sealed class SetupSteps : StackPanel
     public SetupSteps()
     {
         Spacing = Tokens.Number("DvSpace2");
-        count.FontSize = Tokens.Number("DvText13");
         AutomationProperties.SetName(this, "Setup steps");
         AutomationProperties.SetLandmarkType(this, AutomationLandmarkType.Navigation);
 

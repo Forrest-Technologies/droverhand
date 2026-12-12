@@ -76,8 +76,7 @@ public sealed partial class NativeInterfaceRuleTests
         ("Chat/", "conversation pieces and composer, #682 and #735"),
     ];
 
-    // The only places a clock ticks or an animation repeats: the four live states, the trail's one-beat laying of a new
-    // tick, and the motion they share.
+    // The live states and their clock stay here. Motion also owns the opt-in background fade (ADR 0048).
     private static readonly string[] liveStateFiles =
     [
         "Theme/Motion.cs", "Controls/AvatarCanvas.cs", "Controls/LiveTrail.cs", "Controls/LiveLight.cs",
@@ -293,7 +292,7 @@ public sealed partial class NativeInterfaceRuleTests
     }
 
     [Fact]
-    public void Nothing_repeats_or_ticks_outside_the_four_live_states()
+    public void Only_the_shared_motion_and_live_state_controls_repeat_or_tick()
     {
         // The long conversation check times the frames the screen draws while it scrolls. It shows nothing of its
         // own and is not in a shipping build (Shipping_builds_omit_the_long_conversation_check_and_ci_runs_it).
@@ -306,7 +305,7 @@ public sealed partial class NativeInterfaceRuleTests
                        where file.Text.Contains("RepeatBehavior", StringComparison.Ordinal)
                        select $"{file.Path}: RepeatBehavior";
 
-        inCode.Concat(inMarkup).Should().BeEmpty("if nothing is happening, nothing moves: motion comes from Motion, LiveTrail, LiveLight, and the avatar");
+        inCode.Concat(inMarkup).Should().BeEmpty("only Motion, LiveTrail, LiveLight and the avatar own repeating motion");
     }
 
     [Fact]
@@ -544,7 +543,7 @@ public sealed partial class NativeInterfaceRuleTests
     public void Nothing_on_a_card_animates()
     {
         // The card's states are said in words (agent-cards.md, 5). A card has no live state of its own, so it
-        // draws no storyboard, animation, transition or timer. Nothing_repeats_or_ticks_outside_the_four_live_states
+        // draws no storyboard, animation, transition or timer. Only_the_shared_motion_and_live_state_controls_repeat_or_tick
         // covers looping across the client; this one covers a card that moves once.
         var found = from file in CardSource()
                     from word in motionWords

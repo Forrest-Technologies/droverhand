@@ -2,7 +2,7 @@
   "format": 1,
   "id": "paper-ledger",
   "name": "Paper Ledger",
-  "intent": "Warm paper and a reading face, for long reading and writing in conversation.",
+  "intent": "Warm paper for long reads.",
   "group": "expressive",
   "firstMode": "light",
   "suits": [],

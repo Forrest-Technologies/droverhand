@@ -11,7 +11,7 @@ public sealed class ThemeFileTests
     private static readonly string[] shipped =
     [
         "front-office", "night-yard", "signal-room", "paper-ledger", "workbench", "blueprint", "quiet-hours",
-        "foundry",
+        "foundry", "candy-circuit", "green-screen",
     ];
 
     #endregion
@@ -32,24 +32,57 @@ public sealed class ThemeFileTests
     }
 
     [Fact]
-    public void The_theme_folder_holds_the_eight_themes_and_nothing_else()
+    public void The_theme_folder_holds_the_built_in_family_and_nothing_else()
     {
         Directory.EnumerateFiles(Repository.ThemeFolder).Select(Path.GetFileNameWithoutExtension)
             .Should().BeEquivalentTo(shipped);
     }
 
     [Fact]
-    public void Front_office_and_night_yard_ship_through_the_pipeline_and_are_read_from_their_files()
+    public void Every_built_in_theme_ships_through_the_pipeline_and_is_read_from_its_file()
     {
-        var file = File.ReadAllText(Path.Combine(Repository.ThemeFolder, "night-yard.json"));
-        var first = File.ReadAllText(Path.Combine(Repository.ThemeFolder, "front-office.json"));
+        BuiltInThemes.All.Select(theme => theme.Id).Should().Equal(shipped);
+        Drover.Contracts.Themes.ThemeIds.Reserved.Should().Equal(shipped);
+        foreach (var id in shipped)
+        {
+            var file = File.ReadAllText(Path.Combine(Repository.ThemeFolder, $"{id}.json"));
 
-        BuiltInThemes.All.Select(theme => theme.Id).Should().Equal("front-office", "night-yard");
-        BuiltInThemes.NightYard.Should().BeEquivalentTo(ThemeFileReader.Read(file, "night-yard"));
-        BuiltInThemes.Default.Should().BeEquivalentTo(ThemeFileReader.Read(first, "front-office"));
+            BuiltInThemes.Get(id).Should().BeEquivalentTo(ThemeFileReader.Read(file, id));
+        }
+
         BuiltInThemes.Default.Group.Should().Be(ThemeGroup.Professional);
-        BuiltInThemes.Get("signal-room").Should()
-            .BeNull("a theme joins the app when the issue that ships it embeds its file");
+        BuiltInThemes.NightYard.Group.Should().Be(ThemeGroup.Expressive);
+    }
+
+    [Fact]
+    public void The_built_in_family_has_unique_names_and_a_short_reason_to_choose_each_look()
+    {
+        BuiltInThemes.All.Select(theme => theme.Name).Should().OnlyHaveUniqueItems();
+        BuiltInThemes.All.Select(theme => theme.Intent).Should().OnlyHaveUniqueItems()
+            .And.OnlyContain(intent => intent.Length <= 96);
+    }
+
+    [Fact]
+    public void Candy_circuit_is_a_playful_rounded_bubble_theme()
+    {
+        var theme = BuiltInThemes.Get("candy-circuit")!;
+
+        theme.Shape.Corners.Should().Be(CornerLanguage.Rounded);
+        theme.Surfaces.Texture.Should().Be(YardTexture.Dots);
+        theme.Surfaces.Conversation.Should().Be(ConversationStyle.Bubbles);
+        theme.Type.HeadingWeight.Should().Be(700);
+    }
+
+    [Fact]
+    public void Green_screen_is_a_compact_terminal_theme()
+    {
+        var theme = BuiltInThemes.Get("green-screen")!;
+
+        theme.Type.Headings.Should().Be(HeadingFace.Machine);
+        theme.Type.MachineNumerals.Should().BeTrue();
+        theme.Shape.Corners.Should().Be(CornerLanguage.Square);
+        theme.Surfaces.Texture.Should().Be(YardTexture.Grid);
+        theme.Dark.Colors["ember"].Green.Should().BeGreaterThan(theme.Dark.Colors["ember"].Red);
     }
 
     [Fact]

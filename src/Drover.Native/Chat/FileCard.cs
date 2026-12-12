@@ -21,7 +21,7 @@ public sealed class FileCard : Grid
 
     private readonly CardFrame card = new(bare: false, fileTitle: true);
 
-    private readonly PlainButton picture = new() { HoverFill = null, Radius = null, HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left };
+    private readonly PlainButton picture = new() { HoverFill = null, Radius = null, HorizontalAlignment = HorizontalAlignment.Left };
 
     private readonly Border pictureFrame = new();
 
@@ -121,6 +121,8 @@ public sealed class FileCard : Grid
         pictureFrame.Child = pictureBody;
         pictureFrame.BorderThickness = new(Tokens.Number("DvBorder"));
         pictureFrame.HorizontalAlignment = HorizontalAlignment.Left;
+        // Keep even a tiny image at its natural size within a full pointer target.
+        picture.MinWidth = Targets.Minimum;
         picture.Content = pictureFrame;
         picture.Padding = new(0);
         picture.Click += (_, _) =>
@@ -217,6 +219,19 @@ public sealed class FileCard : Grid
         Visibility = Visibility.Collapsed;
         model.PropertyChanged += (_, _) => batch.Draw();
         this.WhenShownOrRethemed(batch.Draw);
+        if (OperatingSystem.IsBrowser())
+        {
+            // Uno can leave the download link at the top of the card, over the picture, when the
+            // body settles. Reposition the link once the actions have moved below the body.
+            card.Body.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (card.IsLoaded && download.Visibility is Visibility.Visible)
+                {
+                    SemanticTree.PutBack(card.Actions);
+                }
+            });
+        }
+
         SizeChanged += (_, _) =>
         {
             if (mediaDialog.Open)

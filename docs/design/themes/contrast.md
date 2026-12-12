@@ -454,3 +454,115 @@ it one level down. A person's bubble is the card surface, or a tint of `ember` w
 | black | `visor` | every head | 3.31 | `head-11` | 3 |
 | black | `visor-lit` | every head | 4.01 | `head-6` | 3 |
 | black | `visor-failed` | every head | 3.42 | `head-6` | 3 |
+
+## Candy Circuit
+
+| Mode | Foreground | On | Lowest | Where | Needs |
+| --- | --- | --- | --- | --- | --- |
+| dark | `text` | every surface | 12.93 | `bg-3` | 4.5 |
+| dark | `text-2` | every surface | 9.22 | `bg-3` | 4.5 |
+| dark | `text-3` | every surface | 6.34 | `bg-3` | 4.5 |
+| dark | `ember` | every surface | 7.20 | `bg-3` | 4.5 |
+| dark | `ion` | every surface | 9.57 | `bg-3` | 4.5 |
+| dark | `violet` | every surface | 7.54 | `bg-3` | 4.5 |
+| dark | `ok` | every surface | 9.20 | `bg-3` | 4.5 |
+| dark | `warn` | every surface | 10.16 | `bg-3` | 4.5 |
+| dark | `danger` | every surface | 7.08 | `bg-3` | 4.5 |
+| dark | `hue-0 to hue-11` | every surface | 8.48 | `bg-3` | 4.5 |
+| dark | `control edge (text-3)` | every surface | 6.34 | `bg-3` | 3 |
+| dark | `on-accent` | ember | 9.13 | `ember` | 4.5 |
+| dark | `text` | a person's bubble | 8.85 | `#583B40` | 4.5 |
+| dark | `text-2` | a person's bubble | 6.31 | `#583B40` | 4.5 |
+| dark | `visor` | every head | 3.47 | `head-0` | 3 |
+| dark | `visor-lit` | every head | 4.01 | `head-5` | 3 |
+| dark | `visor-failed` | every head | 3.44 | `head-5` | 3 |
+| light | `text` | every surface | 12.76 | `bg-3` | 4.5 |
+| light | `text-2` | every surface | 6.97 | `bg-3` | 4.5 |
+| light | `text-3` | every surface | 5.09 | `bg-3` | 4.5 |
+| light | `ember` | every surface | 4.68 | `bg-3` | 4.5 |
+| light | `ion` | every surface | 5.38 | `bg-3` | 4.5 |
+| light | `violet` | every surface | 5.12 | `bg-3` | 4.5 |
+| light | `ok` | every surface | 5.48 | `bg-3` | 4.5 |
+| light | `warn` | every surface | 5.81 | `bg-3` | 4.5 |
+| light | `danger` | every surface | 5.91 | `bg-3` | 4.5 |
+| light | `hue-0 to hue-11` | every surface | 6.58 | `bg-3` | 4.5 |
+| light | `control edge (text-3)` | every surface | 5.09 | `bg-3` | 3 |
+| light | `on-accent` | ember | 6.25 | `ember` | 4.5 |
+| light | `text` | a person's bubble | 10.71 | `#EAC4C4` | 4.5 |
+| light | `text-2` | a person's bubble | 5.85 | `#EAC4C4` | 4.5 |
+| light | `visor` | every head | 3.47 | `head-0` | 3 |
+| light | `visor-lit` | every head | 4.01 | `head-5` | 3 |
+| light | `visor-failed` | every head | 3.44 | `head-5` | 3 |
+| black | `text` | every surface | 14.52 | `bg-3` | 4.5 |
+| black | `text-2` | every surface | 10.35 | `bg-3` | 4.5 |
+| black | `text-3` | every surface | 7.12 | `bg-3` | 4.5 |
+| black | `ember` | every surface | 8.09 | `bg-3` | 4.5 |
+| black | `ion` | every surface | 10.74 | `bg-3` | 4.5 |
+| black | `violet` | every surface | 8.47 | `bg-3` | 4.5 |
+| black | `ok` | every surface | 10.33 | `bg-3` | 4.5 |
+| black | `warn` | every surface | 11.41 | `bg-3` | 4.5 |
+| black | `danger` | every surface | 7.95 | `bg-3` | 4.5 |
+| black | `hue-0 to hue-11` | every surface | 9.53 | `bg-3` | 4.5 |
+| black | `control edge (text-3)` | every surface | 7.12 | `bg-3` | 3 |
+| black | `on-accent` | ember | 9.13 | `ember` | 4.5 |
+| black | `text` | a person's bubble | 9.63 | `#523638` | 4.5 |
+| black | `text-2` | a person's bubble | 6.87 | `#523638` | 4.5 |
+| black | `visor` | every head | 3.47 | `head-0` | 3 |
+| black | `visor-lit` | every head | 4.01 | `head-5` | 3 |
+| black | `visor-failed` | every head | 3.44 | `head-5` | 3 |
+
+## Green Screen
+
+| Mode | Foreground | On | Lowest | Where | Needs |
+| --- | --- | --- | --- | --- | --- |
+| dark | `text` | every surface | 14.41 | `bg-3` | 4.5 |
+| dark | `text-2` | every surface | 9.58 | `bg-3` | 4.5 |
+| dark | `text-3` | every surface | 7.01 | `bg-3` | 4.5 |
+| dark | `ember` | every surface | 10.27 | `bg-3` | 4.5 |
+| dark | `ion` | every surface | 9.55 | `bg-3` | 4.5 |
+| dark | `violet` | every surface | 7.52 | `bg-3` | 4.5 |
+| dark | `ok` | every surface | 9.44 | `bg-3` | 4.5 |
+| dark | `warn` | every surface | 10.12 | `bg-3` | 4.5 |
+| dark | `danger` | every surface | 7.52 | `bg-3` | 4.5 |
+| dark | `hue-0 to hue-11` | every surface | 7.61 | `bg-3` | 4.5 |
+| dark | `control edge (text-3)` | every surface | 7.01 | `bg-3` | 3 |
+| dark | `on-accent` | ember | 11.96 | `ember` | 4.5 |
+| dark | `text` | a person's bubble | 15.95 | `#0B170E` | 4.5 |
+| dark | `text-2` | a person's bubble | 10.60 | `#0B170E` | 4.5 |
+| dark | `visor` | every head | 3.34 | `head-11` | 3 |
+| dark | `visor-lit` | every head | 3.37 | `head-6` | 3 |
+| dark | `visor-failed` | every head | 3.21 | `head-6` | 3 |
+| light | `text` | every surface | 14.02 | `bg-3` | 4.5 |
+| light | `text-2` | every surface | 7.30 | `bg-3` | 4.5 |
+| light | `text-3` | every surface | 5.16 | `bg-3` | 4.5 |
+| light | `ember` | every surface | 5.95 | `bg-3` | 4.5 |
+| light | `ion` | every surface | 5.73 | `bg-3` | 4.5 |
+| light | `violet` | every surface | 6.39 | `bg-3` | 4.5 |
+| light | `ok` | every surface | 5.84 | `bg-3` | 4.5 |
+| light | `warn` | every surface | 6.00 | `bg-3` | 4.5 |
+| light | `danger` | every surface | 6.27 | `bg-3` | 4.5 |
+| light | `hue-0 to hue-11` | every surface | 5.44 | `bg-3` | 4.5 |
+| light | `control edge (text-3)` | every surface | 5.16 | `bg-3` | 3 |
+| light | `on-accent` | ember | 7.68 | `ember` | 4.5 |
+| light | `text` | a person's bubble | 15.45 | `#E4F0E7` | 4.5 |
+| light | `text-2` | a person's bubble | 8.05 | `#E4F0E7` | 4.5 |
+| light | `visor` | every head | 3.34 | `head-11` | 3 |
+| light | `visor-lit` | every head | 3.37 | `head-6` | 3 |
+| light | `visor-failed` | every head | 3.21 | `head-6` | 3 |
+| black | `text` | every surface | 15.95 | `bg-3` | 4.5 |
+| black | `text-2` | every surface | 10.60 | `bg-3` | 4.5 |
+| black | `text-3` | every surface | 7.76 | `bg-3` | 4.5 |
+| black | `ember` | every surface | 11.36 | `bg-3` | 4.5 |
+| black | `ion` | every surface | 10.57 | `bg-3` | 4.5 |
+| black | `violet` | every surface | 8.32 | `bg-3` | 4.5 |
+| black | `ok` | every surface | 10.44 | `bg-3` | 4.5 |
+| black | `warn` | every surface | 11.20 | `bg-3` | 4.5 |
+| black | `danger` | every surface | 8.32 | `bg-3` | 4.5 |
+| black | `hue-0 to hue-11` | every surface | 8.43 | `bg-3` | 4.5 |
+| black | `control edge (text-3)` | every surface | 7.76 | `bg-3` | 3 |
+| black | `on-accent` | ember | 11.96 | `ember` | 4.5 |
+| black | `text` | a person's bubble | 16.77 | `#071009` | 4.5 |
+| black | `text-2` | a person's bubble | 11.14 | `#071009` | 4.5 |
+| black | `visor` | every head | 3.34 | `head-11` | 3 |
+| black | `visor-lit` | every head | 3.37 | `head-6` | 3 |
+| black | `visor-failed` | every head | 3.21 | `head-6` | 3 |

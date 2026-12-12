@@ -2,7 +2,7 @@
   "format": 1,
   "id": "night-yard",
   "name": "Night Yard",
-  "intent": "A dark, calm workspace where the bots are the lit things.",
+  "intent": "Cut corners on a field of dots.",
   "group": "expressive",
   "firstMode": "dark",
   "suits": [],

@@ -218,13 +218,16 @@ public sealed class ShellViewModelTests : IDisposable
     public void The_appearance_choices_list_the_themes_and_the_accents_of_the_one_in_use_and_changes_them()
     {
         using var choices = Make<AppearanceViewModel>();
-        choices.Looks.Select(look => look.Id).Should().Equal("front-office", "night-yard");
+        choices.Looks.Select(look => look.Id).Should().Equal(ThemeIds.Reserved);
+        choices.Preview("green-screen", ColorMode.Light).Colors.Should()
+            .Equal(BuiltInThemes.Get("green-screen")!.Light.Colors);
         choices.Looks.Single(look => look.InUse).AccessibleName.Should().StartWith("Front Office, in use. ");
         choices.AccentChoices.Select(accent => accent.Id).Should().Equal("theme", "green", "blue");
         choices.AccentChoices.Single(accent => accent.InUse).AccessibleName.Should().Be("Theme color, in use");
 
         choices.ChooseAccent("blue");
         choices.AccentChoices.Single(accent => accent.InUse).Name.Should().Be("Blue");
+        choices.Preview("front-office", ColorMode.Dark).Colors["ember"].Should().Be(theme.Theme.Dark.Colors["ember"]);
         theme.Theme.Dark.Colors["ember"].Should().Be(choices.AccentChoices.Single(accent => accent.InUse).Dark);
 
         choices.ChooseLook("night-yard");

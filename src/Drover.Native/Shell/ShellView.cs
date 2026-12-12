@@ -226,6 +226,7 @@ public sealed class ShellView : Grid
         var dialog = new Dialog
         {
             Title = "Appearance",
+            BodyWidth = Tokens.Number("DvWorkWidth"),
             Body = new AppearanceChoices(appearanceModel, services.GetRequiredService<ConversationDisplaySettings>()) { FocusHeld = held },
             OpensAtOnce = before is not null,
         };

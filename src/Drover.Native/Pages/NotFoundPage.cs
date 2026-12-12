@@ -7,7 +7,10 @@ public sealed class NotFoundPage : Screen
 
     public NotFoundPage()
     {
-        Content = new NotFound();
+        var page = new Grid();
+        page.Children.Add(new Yard());
+        page.Children.Add(new ScrollViewer { Content = new NotFound(), IsTabStop = false });
+        Content = page;
     }
 
     #endregion

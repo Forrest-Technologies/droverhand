@@ -4,7 +4,7 @@ namespace Drover.Native.Theme;
 /// The motion of the interface. Four things move, because four things are states worth seeing: a bot thinking, text
 /// streaming, a tool running, work passing between bots. Each has a method here, and with reduced motion set each
 /// leaves its element still in a static equivalent. The ticker of a working bot types its state out once when the
-/// state changes. Nothing else in the app starts a repeating animation.
+/// state changes. Only an explicitly chosen device background can also move at rest.
 /// </summary>
 public static class Motion
 {
@@ -44,6 +44,33 @@ public static class Motion
     /// <summary>A token duration as a time: zero when motion is reduced, as the web client's tokens are.</summary>
     public static TimeSpan Duration(string key) =>
         IsReduced ? TimeSpan.Zero : TimeSpan.FromMilliseconds(Tokens.Number(key));
+
+    /// <summary>Vary only the opacity of the cached texture, never the content in front of it.</summary>
+    internal static Action? AnimateBackground(WorkspaceBackground background, Action<byte> paint)
+    {
+        if (!background.Animates(IsReduced))
+        {
+            return null;
+        }
+
+        // A Skia canvas paints its own alpha. Only invalidate it when the next shade differs.
+        var cycle = 10 * Tokens.Number("DvDurBreath");
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var clock = new DispatcherTimer { Interval = Duration("DvDur2") };
+        var last = byte.MaxValue;
+        clock.Tick += (_, _) =>
+        {
+            var phase = elapsed.Elapsed.TotalMilliseconds % cycle / cycle;
+            var alpha = (byte)Math.Round(byte.MaxValue * (0.725 + 0.275 * Math.Cos(phase * 2 * Math.PI)));
+            if (alpha != last)
+            {
+                last = alpha;
+                paint(alpha);
+            }
+        };
+        clock.Start();
+        return clock.Stop;
+    }
 
     /// <summary>
     /// A bot is thinking: a slow breath of light, or in a theme that fades its states one fade up to fully lit.

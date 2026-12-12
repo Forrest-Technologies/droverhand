@@ -12,6 +12,8 @@ public sealed class WorkLayout : Grid
 
     private readonly Border header = new();
 
+    private double barWidth;
+
     private readonly StackPanel nav = new() { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace1") };
 
     private readonly AccountMenu account = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -58,11 +60,13 @@ public sealed class WorkLayout : Grid
 
         var bar = new Grid { ColumnSpacing = Tokens.Number("DvSpace4") };
         bar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        bar.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        account.HorizontalAlignment = HorizontalAlignment.Right;
         SetColumn(nav, 1);
         SetColumn(account, 2);
-        bar.Children.Add(Home());
+        var home = Home();
+        bar.Children.Add(home);
         bar.Children.Add(nav);
         bar.Children.Add(account);
         header.Child = bar;
@@ -71,7 +75,6 @@ public sealed class WorkLayout : Grid
         header.BorderThickness = new(0, 0, 0, Tokens.Number("DvBorder"));
 
         body.MaxWidth = Tokens.Number("DvWorkWidth");
-        body.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace5"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace7"));
         var main = new Grid();
         main.Children.Add(new Yard());
         scroller.Content = body;
@@ -88,6 +91,19 @@ public sealed class WorkLayout : Grid
         gate.Body = page;
         Children.Add(gate);
 
+        // Keep room for the account name before the six links compete with it.
+        void MeasureBar()
+        {
+            if (nav.ActualWidth > 0 && home.ActualWidth > 0)
+            {
+                barWidth = home.ActualWidth + nav.ActualWidth + 2 * bar.ColumnSpacing
+                    + header.Padding.Left + header.Padding.Right + Tokens.Number("DvEntryWidth") / 3;
+                Fit();
+            }
+        }
+
+        nav.SizeChanged += (_, _) => MeasureBar();
+        home.SizeChanged += (_, _) => MeasureBar();
         SizeChanged += (_, _) => Fit();
         Loaded += (_, _) => Watch();
         Unloaded += (_, _) => navigator.Navigated -= ShowWhere;
@@ -143,7 +159,16 @@ public sealed class WorkLayout : Grid
 
     private void Fit()
     {
-        var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
+        var phone = ActualWidth > 0 && ActualWidth < Math.Max(barWidth, (double)Styles.Dictionary["DvBreakCrew"]);
+        var side = Tokens.Number("DvSpace4");
+        var top = Tokens.Number(phone ? "DvSpace4" : "DvSpace6");
+        body.Padding = new(side, top, side, Tokens.Number("DvSpace7"));
+        body.Spacing = Tokens.Number(phone ? "DvSpace4" : "DvSpace5");
+        if (!phone && barWidth > 0)
+        {
+            account.FitLabel(ActualWidth - barWidth + Tokens.Number("DvEntryWidth") / 3);
+        }
+
         nav.Visibility = account.Visibility = phone ? Visibility.Collapsed : Visibility.Visible;
         dock.Visibility = phone ? Visibility.Visible : Visibility.Collapsed;
     }

@@ -20,6 +20,10 @@ public sealed partial class ThemeModel(IDeviceSettings settings, ILogger<ThemeMo
     /// <summary>The name under which the file of an offered theme in use is kept, so the next start can draw it before the server answers.</summary>
     public const string KeptThemeName = "drover.theme.file";
 
+    internal const string BackgroundKey = "drover.workspace.background";
+
+    private WorkspaceBackground background;
+
     private Dictionary<string, string> offeredFiles = [];
 
     private ThemeFile? kept;
@@ -58,12 +62,34 @@ public sealed partial class ThemeModel(IDeviceSettings settings, ILogger<ThemeMo
     /// <summary>True when the choice is the black mode, which the dark mode of the window is then drawn in.</summary>
     public bool IsBlack => Choice.Mode is ThemeMode.Black;
 
+    public WorkspaceBackground Background
+    {
+        get => background;
+        set
+        {
+            if (!Enum.IsDefined(value) || !SetProperty(ref background, value))
+            {
+                return;
+            }
+
+            try
+            {
+                settings.Write(BackgroundKey, value.ToString());
+            }
+            catch (InvalidOperationException exception)
+            {
+                logger.LogWarning(exception, "Could not save the workspace background on this device");
+            }
+        }
+    }
+
     #endregion
 
     #region Public Methods
 
     public void Load()
     {
+        background = ReadBackground();
         kept = ReadKept();
         Choice = ThemeChoice.Parse(Stored(), logger);
     }
@@ -147,6 +173,22 @@ public sealed partial class ThemeModel(IDeviceSettings settings, ILogger<ThemeMo
     #endregion
 
     #region Private Methods
+
+    private WorkspaceBackground ReadBackground()
+    {
+        try
+        {
+            var stored = settings.Read(BackgroundKey);
+            return Enum.TryParse<WorkspaceBackground>(stored, out var value) && Enum.GetName(value) == stored
+                ? value
+                : WorkspaceBackground.Theme;
+        }
+        catch (InvalidOperationException exception)
+        {
+            logger.LogWarning(exception, "Could not read the workspace background on this device");
+            return WorkspaceBackground.Theme;
+        }
+    }
 
     /// <summary>The theme this device already holds for the same id and the same text, or null.</summary>
     private ThemeFile? Known(string id, string file) =>

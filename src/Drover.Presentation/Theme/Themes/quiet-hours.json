@@ -2,7 +2,7 @@
   "format": 1,
   "id": "quiet-hours",
   "name": "Quiet Hours",
-  "intent": "Low stimulus: soft color, no light effects, and every live state said in words.",
+  "intent": "Muted colors without glow.",
   "group": "expressive",
   "firstMode": "dark",
   "suits": ["reduced-motion"],
