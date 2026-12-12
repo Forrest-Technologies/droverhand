@@ -8,6 +8,7 @@ public enum PassReasons
     BriefTime = 1,
     Inputs = 2,
     Plan = 4,
+    Deadline = 8,
 }
 
 
@@ -76,8 +77,8 @@ public static class InitiativePass
         This is a planning pass. Nobody asked for it: you are thinking ahead for this person, on your own, because
         something changed or because it is time for their brief. Nobody reads this conversation.
         Work in this order.
-        First, read what changed: your game plan with {{BuiltinTool.ModelName(PlanTools.Names[0])}}, your notes, and the
-        read tools you have.
+        First, check the supplied plan and notes. Use {{BuiltinTool.ModelName(PlanTools.Names[0])}} if needed for
+        missing entries or edits. Read only the sources needed to check what changed or whether due work is still open.
         Second, update the game plan with {{BuiltinTool.ModelName(PlanTools.Names[1])}}: add what is coming up, what has
         been promised and is still open, and ideas worth raising; change or remove entries that are done or wrong. Keep
         one idea to an entry and give it a due time when one is known.
@@ -120,7 +121,11 @@ public static class InitiativePass
             started.Add("their conversations with you or what one of your read tools reports changed");
         }
 
-        if (reasons.HasFlag(PassReasons.Plan))
+        if (reasons.HasFlag(PassReasons.Deadline))
+        {
+            started.Add("an upcoming item or open loop is due");
+        }
+        else if (reasons.HasFlag(PassReasons.Plan))
         {
             started.Add("the game plan was changed");
         }

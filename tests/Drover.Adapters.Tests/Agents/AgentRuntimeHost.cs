@@ -11,9 +11,14 @@ public sealed class AgentRuntimeHost : IRuntimeHost
 
     #region Constructors
 
-    public AgentRuntimeHost(PostgresFixture postgres, ScriptedModel model, CapabilityResolver? capabilities = null)
+    public AgentRuntimeHost(
+        PostgresFixture postgres,
+        ScriptedModel model,
+        CapabilityResolver? capabilities = null,
+        Action<IServiceCollection>? configure = null)
     {
         var services = postgres.NewServices();
+        configure?.Invoke(services);
         services.AddDroverAgents(_ => new ScriptedChatClient(model), capabilities);
         provider = services.BuildServiceProvider();
     }

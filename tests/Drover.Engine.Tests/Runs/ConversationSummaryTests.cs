@@ -48,6 +48,63 @@ public sealed class ConversationSummaryTests(PostgresServer postgres)
     }
 
     [Fact]
+    public void A_later_runs_in_flight_tool_call_stays_outside_the_summary_even_when_nothing_is_kept()
+    {
+        var completed = Guid.CreateVersion7();
+        var next = Guid.CreateVersion7();
+        var first = Spoken(1, MessageRole.User, "Earlier.");
+        var reply = Spoken(2, MessageRole.Assistant, "Reply.");
+        reply.RunId = completed;
+        var call = new Message
+        {
+            Position = 3,
+            Role = MessageRole.Assistant,
+            RunId = next,
+            Parts = [new ToolCallPart(Guid.CreateVersion7(), "c1", "lookup", JsonElement.Parse("{}"))],
+        };
+
+        var covered = ConversationSummarizer.ThroughRun([first, reply, call], completed);
+        var options = new RunOptions { SummaryAfterMessages = 1, SummaryKeepsRecentMessages = 0 };
+        var plan = ConversationSummarizer.Plan(new ChatThread { IsMain = true }, covered, options);
+        plan!.ThroughPosition.Should().Be(2);
+        plan.Covered.Should().Equal(first, reply);
+        ConversationSummarizer.ThroughRun([call], completed).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_call_left_unanswered_after_the_summarys_reach_is_still_repaired()
+    {
+        var tools = new TestTools().AddPausing("test.write", ToolSensitivity.Write);
+        var script = new ScriptedModel([new ToolCallOutput("c1", "test_write")], [new TextOutput("Check the file.")]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        await world.Grant("test.write", GrantEffect.Allow);
+        var first = world.StartHost();
+        var threadId = await world.NewMainThread();
+        await world.SeedConversation(threadId, (MessageRole.User, "Earlier message."));
+        await world.Read(async db =>
+        {
+            var thread = await db.Threads.SingleAsync(row => row.Id == threadId, RunWorld.Token);
+            thread.Summary = "Earlier summary.";
+            thread.SummaryThroughPosition = 1;
+            thread.SummaryUpdatedAt = DateTimeOffset.UtcNow;
+            return true;
+        });
+        var runId = await world.Post(threadId, "Write the file.");
+        await tools.Paused.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        var workerId = first.WorkerId;
+        await first.Kill();
+        world.StartHost();
+        await world.ExpireLeaseOf(workerId, runId);
+        var run = await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed);
+
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        tools.Count("test.write").Should().Be(1);
+        script.Requests[1][0].Summary.Should().Contain("Earlier summary.");
+        script.Requests[1].Should().Contain(new SeenMessage("tool", "c1 = \"interrupted, outcome unknown\""));
+        (await world.ReadToolCalls(runId)).Should().ContainSingle(call => call.Status == ToolCallStatus.Interrupted);
+    }
+
+    [Fact]
     public async Task No_summary_is_written_while_fewer_messages_than_the_threshold_lie_beyond_it()
     {
         var script = new ScriptedModel([new TextOutput("Answer one.")], [new TextOutput("Answer two.")], [new TextOutput("Answer three.")]);

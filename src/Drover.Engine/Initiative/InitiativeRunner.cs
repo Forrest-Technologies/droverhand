@@ -3,7 +3,7 @@ namespace Drover.Engine.Initiative;
 /// <summary>
 /// One pass of the initiative loop: claims the people whose change check or brief time is due in every space, checks
 /// each in code, and starts a planning pass only for those whose inputs changed or whose brief time came. The server's
-/// schedule loop calls <see cref="RunDue"/> on its own tick, so nothing wakes up on a timer of its own.
+/// scheduler runs this pass independently of routine delivery, at the same interval.
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
@@ -33,11 +33,17 @@ public sealed class InitiativeRunner(
 {
     #region Private Fields
 
-    /// <summary>The most rows one claim takes. A pass claims again while a claim comes back full.</summary>
-    private const int MaxPerClaim = 50;
+    /// <summary>The most outreach rows one claim takes. A pass claims again while a claim comes back full.</summary>
+    private const int MaxOutreachPerClaim = 50;
 
-    /// <summary>The most claims in one pass, so one pass cannot run on without end.</summary>
-    private const int MaxClaimsPerPass = 20;
+    /// <summary>The most people one check claim takes and processes at once.</summary>
+    private const int MaxConcurrentChecks = 8;
+
+    /// <summary>The most check claims in one pass, retaining the existing 1,000-person ceiling.</summary>
+    private const int MaxCheckClaimsPerPass = 1_000 / MaxConcurrentChecks;
+
+    /// <summary>The most outreach claims in one pass, so one pass cannot run on without end.</summary>
+    private const int MaxOutreachClaimsPerPass = 20;
 
     private const string Unavailable = "unavailable";
 
@@ -63,24 +69,50 @@ public sealed class InitiativeRunner(
         await DeliverDue(cancellationToken);
         var started = 0;
 
-        for (var claim = 0; claim < MaxClaimsPerPass; claim++)
+        for (var claim = 0; claim < MaxCheckClaimsPerPass; claim++)
         {
             var now = time.GetUtcNow();
             var claimUntil = ToDatabasePrecision(now + ClaimFor);
             var due = await scopes.WithoutTenant(
-                services => services.GetRequiredService<InitiativeRepository>().ClaimDue(now, claimUntil, MaxPerClaim, cancellationToken),
+                services => services.GetRequiredService<InitiativeRepository>()
+                    .ClaimDue(now, claimUntil, MaxConcurrentChecks, cancellationToken),
                 cancellationToken);
 
-            foreach (var entry in due)
-            {
-                started += await Check(entry, claimUntil, cancellationToken) ? 1 : 0;
-            }
+            started += await RunChecks(
+                due,
+                MaxConcurrentChecks,
+                (entry, checking) => Check(entry, claimUntil, checking),
+                cancellationToken);
 
-            if (due.Count < MaxPerClaim)
+            if (due.Count < MaxConcurrentChecks)
             {
                 break;
             }
         }
+
+        return started;
+    }
+
+    internal static async Task<int> RunChecks<T>(
+        IReadOnlyList<T> entries,
+        int maxConcurrency,
+        Func<T, CancellationToken, Task<bool>> check,
+        CancellationToken cancellationToken)
+    {
+        var started = 0;
+        var parallel = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = maxConcurrency,
+            CancellationToken = cancellationToken,
+        };
+
+        await Parallel.ForEachAsync(entries, parallel, async (entry, checking) =>
+        {
+            if (await check(entry, checking))
+            {
+                Interlocked.Increment(ref started);
+            }
+        });
 
         return started;
     }
@@ -116,7 +148,11 @@ public sealed class InitiativeRunner(
             signal.Wake();
             return true;
         }
-        catch (Exception failure) when (failure is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception failure)
         {
             // One person does not end the pass; the row is due again when its claim runs out. Only the kind of failure:
             // its text could hold what a tool server answered.
@@ -135,11 +171,12 @@ public sealed class InitiativeRunner(
     /// <summary>Posts what the people who are due have been holding, a claim at a time, like the loop over checks.</summary>
     private async Task DeliverDue(CancellationToken cancellationToken)
     {
-        for (var claim = 0; claim < MaxClaimsPerPass; claim++)
+        for (var claim = 0; claim < MaxOutreachClaimsPerPass; claim++)
         {
             var now = time.GetUtcNow();
             var due = await scopes.WithoutTenant(
-                services => services.GetRequiredService<OutreachRepository>().ClaimDue(now, ToDatabasePrecision(now + ClaimFor), MaxPerClaim, cancellationToken),
+                services => services.GetRequiredService<OutreachRepository>()
+                    .ClaimDue(now, ToDatabasePrecision(now + ClaimFor), MaxOutreachPerClaim, cancellationToken),
                 cancellationToken);
 
             foreach (var entry in due)
@@ -147,7 +184,7 @@ public sealed class InitiativeRunner(
                 await Deliver(entry, cancellationToken);
             }
 
-            if (due.Count < MaxPerClaim)
+            if (due.Count < MaxOutreachPerClaim)
             {
                 break;
             }
@@ -172,7 +209,11 @@ public sealed class InitiativeRunner(
                 push.Outreach(delivery.SpaceId, delivery.UserId, delivery.BotId, main);
             }
         }
-        catch (Exception failure) when (failure is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception failure)
         {
             // One person does not end the pass; what they hold is due again when its claim runs out. Only the kind of failure.
             logger.LogWarning(
@@ -230,7 +271,7 @@ public sealed class InitiativeRunner(
     }
 
     /// <summary>PostgreSQL keeps microseconds, so the claim is compared with what the database stored.</summary>
-    private static DateTimeOffset ToDatabasePrecision(DateTimeOffset moment) =>
+    internal static DateTimeOffset ToDatabasePrecision(DateTimeOffset moment) =>
         new(moment.UtcTicks - (moment.UtcTicks % 10), TimeSpan.Zero);
 
     #endregion

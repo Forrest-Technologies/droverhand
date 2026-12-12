@@ -88,9 +88,14 @@ public sealed class InitiativeChecks(
         var newest = settings.Sources.Contains(InitiativeSource.Conversations)
             ? await initiatives.FindNewestMessageAt(due.BotId, due.AudienceUserId, cancellationToken)
             : null;
-        var planAt = (await initiatives.FindPlan(due.BotId, due.AudienceUserId, cancellationToken))?.UpdatedAt;
+        var plan = await initiatives.FindPlan(due.BotId, due.AudienceUserId, cancellationToken);
+        var planAt = PlanVersion(plan, now);
         var fingerprint = Fingerprint(newest, feedHashes);
         var reasons = Compare(settings, fingerprint, planAt, check.BriefDue);
+        if (reasons.HasFlag(PassReasons.Plan) && planAt > plan?.UpdatedAt)
+        {
+            reasons |= PassReasons.Deadline;
+        }
 
         if (reasons is PassReasons.None || await initiatives.HasPassUnderway(due.BotId, due.AudienceUserId, cancellationToken))
         {
@@ -173,6 +178,33 @@ public sealed class InitiativeChecks(
                 now);
             settings.UpdatedAt = now;
         }
+    }
+
+    /// <summary>
+    /// A deadline advances the plan version once, even when nobody edits the plan. Match PostgreSQL timestamp
+    /// precision so an extra tick in a JSON date cannot start another pass after the version is read back.
+    /// </summary>
+    internal static DateTimeOffset? PlanVersion(BotPlan? plan, DateTimeOffset through)
+    {
+        if (plan is null)
+        {
+            return null;
+        }
+
+        var version = InitiativeRunner.ToDatabasePrecision(plan.UpdatedAt);
+        foreach (var entry in plan.Content.Upcoming.Concat(plan.Content.Loops))
+        {
+            if (entry.Due is { } due)
+            {
+                var deadline = InitiativeRunner.ToDatabasePrecision(due);
+                if (deadline <= through && deadline > version)
+                {
+                    version = deadline;
+                }
+            }
+        }
+
+        return version;
     }
 
     /// <summary>

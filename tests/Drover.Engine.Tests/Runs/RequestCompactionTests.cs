@@ -65,5 +65,39 @@ public sealed class RequestCompactionTests
         TokenEstimate.Calibration(100, 1).Should().Be(2);
     }
 
+    [Fact]
+    public void Compaction_returns_the_exact_estimate_without_rescanning_the_compacted_request()
+    {
+        var request = new ModelChatRequest([
+            new("system", [new ModelText("Follow the rules.")]),
+            new("user", [new ModelText("Original task")]),
+            new("assistant", [
+                new ModelReasoning(new string('r', 2_000), ProtectedData: "protected"),
+                new ModelToolCall("one", "lookup", JsonSerializer.SerializeToElement(new string('a', 500))),
+            ]),
+            new("tool", [new ModelToolResult("one", JsonSerializer.SerializeToElement(new string('x', 4_000)))]),
+            new("user", [new ModelText("Continue")]),
+        ], new ModelChatOptions
+        {
+            Instructions = "Answer briefly.",
+            ResponseSchema = JsonSerializer.SerializeToElement(new { type = "object" }),
+            Tools = [new ModelTool("lookup", "Find", JsonSerializer.SerializeToElement(new { type = "string" }))],
+        });
+        var rawEstimate = TokenEstimate.Request(request);
+
+        var (compacted, compactedEstimate) = RequestCompaction.FitAndEstimate(
+            request,
+            "sample",
+            700,
+            50,
+            1,
+            1,
+            rawEstimate);
+
+        compacted.Should().NotBeSameAs(request);
+        compactedEstimate.Should().Be(TokenEstimate.Request(compacted));
+        rawEstimate.Should().Be(TokenEstimate.Request(request));
+    }
+
     #endregion
 }

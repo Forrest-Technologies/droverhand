@@ -72,12 +72,11 @@ public sealed partial class RunExecutor(
 
         if (await ExecuteLoaded(loaded, tenant, workerId, stopping))
         {
-            await memoryFeed.Remember(tenant, loaded.Run, stopping);
-
-            if (loaded.Thread is { IsMain: true })
-            {
-                await summarizer.Summarize(tenant, loaded.Run, stopping);
-            }
+            var remember = memoryFeed.Remember(tenant, loaded.Run, stopping);
+            var summarize = loaded.Thread is { IsMain: true }
+                ? summarizer.Summarize(tenant, loaded.Run, stopping)
+                : Task.CompletedTask;
+            await Task.WhenAll(remember, summarize);
         }
     }
 
@@ -336,10 +335,12 @@ public sealed partial class RunExecutor(
         var rows = await toolCalls.ListToolCalls(unsettled, cancellationToken);
         var approvalEvents = await events.ListEventsOfRun(runId, approvalEventTypes, cancellationToken);
         var asked = ReadLastApprovalRequests(approvalEvents);
-        var answered = asked.Count == 0 ? [] : await services.GetRequiredService<MessageRepository>().ListAnsweredCalls(run.ThreadId, cancellationToken);
+        var askedIds = asked.Select(request => request.ToolCallId).ToArray();
+        var answered = await services.GetRequiredService<MessageRepository>()
+            .ListAnsweredCalls(run.ThreadId, askedIds, cancellationToken);
         var answers = ToAnswers(
             [.. asked.Where(request => !answered.Contains(request.ToolCallId))],
-            await toolCalls.ListToolCalls([.. asked.Select(request => request.ToolCallId)], cancellationToken));
+            await toolCalls.ListToolCalls(askedIds, cancellationToken));
         var askedCalls = ReadAskedCalls(approvalEvents);
         answers.AddRange(AutoRefusedSecretOffers(rows, askedCalls));
         answers.AddRange(HeldWithoutAPerson(
@@ -1025,7 +1026,8 @@ public sealed partial class RunExecutor(
                 return await FinishAfterFailure(session, new OperationCanceledException(), serverStopping);
             }
 
-            if (loaded.PlanningContext is { Tainted: true })
+            if (loaded.PlanningContext is { Tainted: true }
+                || loaded.PassGate is not null && loaded.Plan is { Tainted: true })
             {
                 await session.Taint();
             }

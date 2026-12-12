@@ -154,6 +154,20 @@ public sealed class ConversationSummarizer(
 
     #region Preparing
 
+    /// <summary>Keep a later run’s unfinished calls outside this summary.</summary>
+    internal static IReadOnlyList<Message> ThroughRun(IReadOnlyList<Message> conversation, Guid runId)
+    {
+        for (var index = conversation.Count - 1; index >= 0; index--)
+        {
+            if (conversation[index].RunId == runId)
+            {
+                return index == conversation.Count - 1 ? conversation : [.. conversation.Take(index + 1)];
+            }
+        }
+
+        return [];
+    }
+
     private async Task<Pending?> Prepare(IServiceProvider services, Run run, CancellationToken cancellationToken)
     {
         var thread = await services.GetRequiredService<ThreadRepository>().FindThread(run.ThreadId, cancellationToken);
@@ -162,8 +176,6 @@ public sealed class ConversationSummarizer(
         {
             return null;
         }
-
-        var conversation = await services.GetRequiredService<MessageRepository>().ListMessages(thread.Id, cancellationToken);
 
         if (await services.GetRequiredService<BotRepository>().FindBot(run.BotId, cancellationToken) is not { Status: BotStatus.Active } bot)
         {
@@ -187,7 +199,10 @@ public sealed class ConversationSummarizer(
             bot.MemorySettings.CompactAtPercent,
             context,
             bot.ModelSettings.MaxOutputTokens ?? entry?.EffectiveCapabilities.MaxOutputTokens);
-        if (Plan(thread, conversation, options.Value, threshold, bot.MemorySettings.KeepRecentMessages) is not { } plan)
+        var conversation = await services.GetRequiredService<MessageRepository>()
+            .ListMessages(thread.Id, thread.SummaryThroughPosition ?? 0, cancellationToken);
+        var completed = ThroughRun(conversation, run.Id);
+        if (Plan(thread, completed, options.Value, threshold, bot.MemorySettings.KeepRecentMessages) is not { } plan)
         {
             return null;
         }

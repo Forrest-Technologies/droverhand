@@ -37,6 +37,76 @@ public sealed class InitiativePassTests(PostgresServer postgres)
     }
 
     [Fact]
+    public void A_deadline_on_the_start_tick_is_still_seen_after_the_pass_start_round_trips_through_postgres()
+    {
+        var stored = new DateTimeOffset(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
+        var started = stored.AddTicks(3);
+        var edited = stored.AddDays(-1);
+        var item = new PlanEntry(Guid.CreateVersion7(), "Review", started, "person", null, false, edited);
+        var later = item with { Id = Guid.CreateVersion7(), Due = stored.AddTicks(10) };
+        var plan = new BotPlan
+        {
+            Content = PlanContent.Empty with { Upcoming = [item, later] },
+            UpdatedAt = edited,
+        };
+
+        InitiativeChecks.PlanVersion(plan, started).Should().Be(stored);
+        InitiativeChecks.PlanVersion(plan, stored).Should().Be(stored);
+        InitiativeChecks.PlanVersion(plan, stored.AddTicks(10)).Should().Be(later.Due);
+    }
+
+    [Fact]
+    public async Task A_deadline_without_an_edit_starts_one_pass_after_the_cooldown()
+    {
+        var start = new DateTimeOffset(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(start);
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel(),
+            everyHost: services => services.AddSingleton<TimeProvider>(clock));
+        await Seed(world, settings =>
+        {
+            settings.UpdatedAt = start;
+            settings.LastPassAt = start;
+        });
+        await world.Read(db =>
+        {
+            var due = start.AddMinutes(10).AddTicks(3);
+            var loop = new PlanEntry(Guid.CreateVersion7(), "Review the report", due, "person", null, false, start);
+            db.BotPlans.Add(new BotPlan
+            {
+                BotId = world.BotId,
+                AudienceUserId = world.UserId,
+                Content = PlanContent.Empty with { Loops = [loop] },
+                UpdatedAt = start,
+            });
+            return Task.FromResult(true);
+        });
+
+        var pending = new PendingCheck(new(world.SpaceId, world.BotId, world.UserId, false), false, []);
+        Task<QueuedRun?> CheckPlan() => world.Transact(services => services.GetRequiredService<InitiativeChecks>()
+            .Finish(pending, new Dictionary<Guid, string>(), RunWorld.Token));
+
+        (await CheckPlan()).Should().BeNull("the first check establishes a baseline");
+        clock.Advance(TimeSpan.FromMinutes(11));
+        (await CheckPlan()).Should().BeNull("the cooldown still applies");
+        clock.Advance(TimeSpan.FromMinutes(20));
+        (await CheckPlan()).Should().NotBeNull("the deadline passed even though nobody edited the plan");
+        var pass = (await Passes(world)).Should().ContainSingle().Which;
+        var trigger = (await world.ReadMessages(pass.ThreadId)).Should().ContainSingle().Which;
+        trigger.Parts.OfType<TextPart>().Single().Text.Should().Contain("due").And.NotContain("Review the report");
+        await world.Transact(async services =>
+        {
+            await services.GetRequiredService<InitiativeService>()
+                .AcceptPlan(world.BotId, world.UserId, RunWorld.Token);
+            return true;
+        });
+        await FinishPasses(world);
+        clock.Advance(TimeSpan.FromHours(1));
+        (await CheckPlan()).Should().BeNull("a deadline is consumed once, even at sub-microsecond precision");
+    }
+
+    [Fact]
     public async Task Change_check_with_a_new_calendar_entry_starts_one_pass()
     {
         var calendar = """{"events":["standup"]}""";
@@ -336,6 +406,23 @@ public sealed class InitiativePassTests(PostgresServer postgres)
         pass.Status.Should().Be(RunStatus.Completed, pass.Error?.Message);
         pass.Tainted.Should().BeFalse();
         tools.Count("test.send").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_pass_recalling_an_untrusted_plan_entry_keeps_the_same_write_gate()
+    {
+        var tools = new TestTools().Add("test.send", ToolSensitivity.Write);
+        var script = new ScriptedModel([new ToolCallOutput("c1", "test_send")], [new TextOutput(NoCandidates)]);
+        await using var world = await RunWorld.Create(postgres, script, tools);
+        await GrantAll(world, "test.send");
+        await Seed(world, settings => settings.Level = InitiativeLevel.Act);
+        await ChangePlan(world, world.UserId, Untrusted, tainted: true);
+
+        var pass = await RunOnePass(world, world.StartHost());
+
+        pass.Status.Should().Be(RunStatus.Completed, pass.Error?.Message);
+        pass.Tainted.Should().BeTrue();
+        tools.Count("test.send").Should().Be(0);
     }
 
     [Fact]
@@ -740,7 +827,7 @@ public sealed class InitiativePassTests(PostgresServer postgres)
             return (IReadOnlyList<Guid>)[message.Id];
         });
 
-    private static Task<bool> ChangePlan(RunWorld world, Guid userId, string text) =>
+    private static Task<bool> ChangePlan(RunWorld world, Guid userId, string text, bool tainted = false) =>
         world.TransactAs(world.SpaceId, userId, services =>
         {
             var db = services.GetRequiredService<DroverDbContext>();
@@ -749,7 +836,8 @@ public sealed class InitiativePassTests(PostgresServer postgres)
                 BotId = world.BotId,
                 AudienceUserId = userId,
                 Content = new(
-                    [new(Guid.CreateVersion7(), text, null, "person", null, false, DateTimeOffset.UtcNow)],
+                    [new(Guid.CreateVersion7(), text, null, tainted ? "tool:feed" : "person", null, tainted,
+                        DateTimeOffset.UtcNow)],
                     [],
                     [],
                     []),

@@ -23,6 +23,12 @@ public sealed class ToolCallRepository(DroverDbContext db)
     public async Task<ToolCall?> GetToolCall(Guid id, CancellationToken cancellationToken) =>
         await db.ToolCalls.SingleOrDefaultAsync(call => call.Id == id, cancellationToken);
 
+    /// <summary>Tracked for reconciliation of interrupted calls and framework refusals.</summary>
+    public Task<List<ToolCall>> GetToolCalls(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) =>
+        ids.Count == 0
+            ? Task.FromResult<List<ToolCall>>([])
+            : db.ToolCalls.Where(call => ids.Contains(call.Id)).ToListAsync(cancellationToken);
+
     public async Task<ToolCallStatus?> FindStatus(Guid id, CancellationToken cancellationToken) =>
         await db.ToolCalls.AsNoTracking()
             .Where(call => call.Id == id)

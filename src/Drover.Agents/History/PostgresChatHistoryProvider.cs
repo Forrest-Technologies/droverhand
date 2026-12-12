@@ -57,15 +57,15 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
                 var repository = services.GetRequiredService<MessageRepository>();
                 await RequireHeld(services, cancellationToken);
                 var toolCalls = services.GetRequiredService<ToolCallRepository>();
-                var reconciled = await ledger.PreferRows(
-                    await WithoutResultsForCallsToRunAgain(
-                        await WithoutSecondResults([.. context.RequestMessages], repository, cancellationToken),
-                        toolCalls,
-                        cancellationToken),
-                    toolCalls,
-                    cancellationToken);
+                var request = await WithoutSecondResults([.. context.RequestMessages], repository, cancellationToken);
+                var supplied = AnsweredIn(request);
+                var rows = (await toolCalls.GetToolCalls(supplied, cancellationToken)).ToDictionary(row => row.Id);
+                var reconciled = ledger.PreferRows(WithoutResultsForCallsToRunAgain(request, rows), rows);
+                var summary = await ReadSummary(repository, cancellationToken);
                 var (messages, rerun, settled) = await LoadAndRepair(
                     services,
+                    summary,
+                    rows,
                     AnsweredIn(reconciled),
                     cancellationToken);
                 var waiting = await ListSteering(services.GetRequiredService<MessageRepository>(), cancellationToken);
@@ -75,7 +75,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
                     rerun,
                     settled,
                     waiting,
-                    await ReadSummary(repository, cancellationToken),
+                    summary,
                     await ReadProjectFiles(services, cancellationToken),
                     await FindReadableReferences(services, [.. messages, .. waiting], cancellationToken));
             },
@@ -232,10 +232,10 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
 
                 var repository = services.GetRequiredService<MessageRepository>();
                 request = await WithoutSecondResults(request, repository, cancellationToken);
-                var reconciled = await ledger.PreferRows(
-                    [.. request, .. context.ResponseMessages ?? []],
-                    services.GetRequiredService<ToolCallRepository>(),
-                    cancellationToken);
+                List<ChatMessage> combined = [.. request, .. context.ResponseMessages ?? []];
+                var rows = await services.GetRequiredService<ToolCallRepository>()
+                    .GetToolCalls(AnsweredIn(combined), cancellationToken);
+                var reconciled = ledger.PreferRows(combined, rows.ToDictionary(row => row.Id));
                 List<(bool IsReply, Message Message)> converted =
                 [
                     .. reconciled
@@ -419,12 +419,7 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         MessageRepository repository,
         CancellationToken cancellationToken)
     {
-        if (!messages.Exists(message => message.Contents.Any(content => content is FunctionResultContent)))
-        {
-            return messages;
-        }
-
-        var answered = await repository.ListAnsweredCalls(run.Thread.Id, cancellationToken);
+        var answered = await repository.ListAnsweredCalls(run.Thread.Id, AnsweredIn(messages), cancellationToken);
         if (answered.Count == 0)
         {
             return messages;
@@ -462,13 +457,16 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
     /// framework then answers as rejected. The call's row says it is still running, so the call is left unanswered
     /// here and asked again below, through the governor, like any cut-off call.
     /// </summary>
-    private async Task<List<ChatMessage>> WithoutResultsForCallsToRunAgain(List<ChatMessage> messages, ToolCallRepository calls, CancellationToken cancellationToken)
+    private List<ChatMessage> WithoutResultsForCallsToRunAgain(
+        List<ChatMessage> messages,
+        IReadOnlyDictionary<Guid, ToolCall> calls)
     {
         HashSet<string> again = [];
 
         foreach (var result in messages.SelectMany(message => message.Contents.OfType<FunctionResultContent>()))
         {
-            if (FindToolToRunAgain(await calls.GetToolCall(ToolCallIds.For(run.Execution.RunId, result.CallId), cancellationToken)) is not null)
+            var id = ToolCallIds.For(run.Execution.RunId, result.CallId);
+            if (FindToolToRunAgain(calls.GetValueOrDefault(id)) is not null)
             {
                 again.Add(result.CallId);
             }
@@ -516,12 +514,17 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         IReadOnlyList<CutOffCall> RunAgain,
         IReadOnlyList<(string ToolName, string CallId)> Settled)> LoadAndRepair(
         IServiceProvider services,
+        HistorySummary? summary,
+        Dictionary<Guid, ToolCall> rows,
         HashSet<Guid> supplied,
         CancellationToken cancellationToken)
     {
         var repository = services.GetRequiredService<MessageRepository>();
         // A message a rule withheld stays in the thread for people. The model is never given it.
-        IReadOnlyList<Message> messages = [.. (await repository.ListMessages(run.Thread.Id, cancellationToken)).Where(message => !message.Withheld)];
+        var history = summary is null
+            ? await repository.ListMessages(run.Thread.Id, cancellationToken)
+            : await repository.ListMessages(run.Thread.Id, summary.ThroughPosition, cancellationToken);
+        IReadOnlyList<Message> messages = [.. history.Where(message => !message.Withheld)];
         var unanswered = FindUnansweredCalls(messages, supplied);
 
         if (unanswered.Count == 0)
@@ -529,14 +532,20 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
             return (messages, [], []);
         }
 
+        var missing = unanswered.Select(call => call.ToolCallId).Except(rows.Keys).ToArray();
         var toolCalls = services.GetRequiredService<ToolCallRepository>();
+        foreach (var row in await toolCalls.GetToolCalls(missing, cancellationToken))
+        {
+            rows.Add(row.Id, row);
+        }
+
         List<MessagePart> results = [];
         List<CutOffCall> cutOff = [];
         List<(string ToolName, string CallId)> settled = [];
 
         foreach (var call in unanswered)
         {
-            var row = await toolCalls.GetToolCall(call.ToolCallId, cancellationToken);
+            var row = rows.GetValueOrDefault(call.ToolCallId);
 
             if (FindToolToRunAgain(row) is { } tool)
             {

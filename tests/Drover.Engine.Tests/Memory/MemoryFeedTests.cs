@@ -424,6 +424,47 @@ public sealed class MemoryFeedTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_summary_can_finish_while_private_memory_is_still_being_saved()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var memory = new FakeMemoryProvider
+        {
+            OnRemember = (_, _, token) =>
+            {
+                entered.TrySetResult();
+                return release.Task.WaitAsync(token);
+            },
+        };
+        var model = new ScriptedModel([new TextOutput("Reply.")], [new TextOutput("Summary.")]);
+        await using var world = await RunWorld.Create(
+            postgres,
+            model,
+            everyHost: services => UseMemoryProvider(services, memory, rememberTimeoutSeconds: 60));
+        await TurnMemoryOn(world);
+        var host = world.StartHost(options =>
+        {
+            options.Workers = 1;
+            options.SummaryAfterMessages = 2;
+            options.SummaryKeepsRecentMessages = 0;
+        });
+        var thread = await world.NewMainThread();
+        try
+        {
+            var id = await world.Post(thread, "Remember this.", through: host);
+            var run = await world.WaitForStatus(id, RunStatus.Completed, RunStatus.Failed);
+            run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(15), RunWorld.Token);
+            await WaitFor(async () => (await world.ReadThread(thread)).Summary == "Summary.");
+            release.Task.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task A_hanging_provider_in_Remember_times_out_and_still_frees_the_worker()
     {
         var hangFirst = true;
