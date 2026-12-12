@@ -1,17 +1,13 @@
 namespace Drover.Adapters.Tests.Support;
 
 /// <summary>
-/// GitHub's OAuth authorize, device, token, user, and revoke endpoints for a Copilot plan sign-in, played in memory.
+/// GitHub's public-client device, token, and user endpoints for a Copilot plan sign-in, played in memory.
 /// It issues GitHub user tokens, rotates refresh tokens, and records only exchanges that produced a token set so a
 /// pending device poll is not an exchange.
 /// </summary>
 public sealed class CopilotAuthServer
 {
     #region Private Fields
-
-    public const string TestClientId = "Iv1.test-client";
-
-    public const string TestClientSecret = "copilot-test-secret";
 
     public const string DeviceCode = "device-1";
 
@@ -20,6 +16,8 @@ public sealed class CopilotAuthServer
     private int tokensIssued;
 
     private int refreshNumber;
+
+    private int copilotTokensIssued;
 
     private bool approved;
 
@@ -39,11 +37,11 @@ public sealed class CopilotAuthServer
 
     public string? EndedAnswer { get; set; }
 
-    public CopilotPlanOptions Settings { get; } = new()
-    {
-        ClientId = TestClientId,
-        ClientSecret = TestClientSecret,
-    };
+    public bool TopLevelProxyEndpoint { get; set; }
+
+    public bool UserTimeout { get; set; }
+
+    public CopilotPlanOptions Settings { get; } = new();
 
     public List<SentRequest> Requests { get; } = [];
 
@@ -66,12 +64,6 @@ public sealed class CopilotAuthServer
         approved = false;
         TokenError = "access_denied";
     }
-
-    public ModelSignInReturn BrowserApproval(string state) =>
-        new($"code=github-code&state={Uri.EscapeDataString(state)}");
-
-    public static ModelSignInReturn BrowserRefusal(string state) =>
-        new($"error=access_denied&state={Uri.EscapeDataString(state)}");
 
     public CopilotPlanSignIn SignIn(CopilotPlanOptions? options = null) =>
         new(
@@ -105,12 +97,28 @@ public sealed class CopilotAuthServer
 
         if (path == "/user")
         {
+            if (UserTimeout)
+            {
+                throw new TaskCanceledException("The optional account-label request timed out.");
+            }
+
             return Json("""{"login":"sam"}""");
         }
 
-        if (path.Contains("/grant", StringComparison.Ordinal))
+        if (path == "/copilot_internal/v2/token")
         {
-            return new HttpResponseMessage(HttpStatusCode.NoContent);
+            copilotTokensIssued++;
+            var endpoint = TopLevelProxyEndpoint
+                ? """
+                "proxy-ep":"https://proxy.business.githubcopilot.com"
+                """
+                : """
+                "endpoints":{"proxy":"https://proxy.individual.githubcopilot.com"}
+                """;
+            return Json(
+                $$$$"""
+                {"token":"copilot-{{{{copilotTokensIssued}}}}","expires_at":4102444800,{{{{endpoint}}}}}
+                """);
         }
 
         return new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -124,16 +132,6 @@ public sealed class CopilotAuthServer
         {
             TokenRequests.Add(new SignInTokenRequest(grant, null, null, form.GetValueOrDefault("refresh_token")));
             return Refresh();
-        }
-
-        if (grant == "authorization_code")
-        {
-            TokenRequests.Add(new SignInTokenRequest(
-                grant,
-                form.GetValueOrDefault("code"),
-                form.GetValueOrDefault("code_verifier"),
-                null));
-            return Session();
         }
 
         if (grant == "urn:ietf:params:oauth:grant-type:device_code")

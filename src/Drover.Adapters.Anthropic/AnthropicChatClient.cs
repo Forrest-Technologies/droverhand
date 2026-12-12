@@ -21,7 +21,9 @@ internal sealed class AnthropicChatClient(
     AnthropicDestination destination,
     DiscoveryLimits limits,
     string modelId,
-    ModelSettings settings) : IModelChatClient
+    ModelSettings settings,
+    ModelInfo? knownModel = null,
+    Func<DelegatingHandler>? requestHeaders = null) : IModelChatClient
 {
     #region Private Fields
 
@@ -121,7 +123,7 @@ internal sealed class AnthropicChatClient(
         var effective = WithDefaults(request.Options);
         RefuseWhatTheProviderCannotTake(request, effective);
         var model = effective.ModelId ?? modelId;
-        var facts = await Facts(model, cancellation);
+        var facts = knownModel ?? await Facts(model, cancellation);
         var instructions = SystemBlocks(effective.Instructions);
         return ([.. instructions, .. ToChatMessages(request.Messages)], ToChatOptions(effective, model, facts, cacheAfterTools: instructions.Count == 0));
     }
@@ -357,7 +359,7 @@ internal sealed class AnthropicChatClient(
         MaxRetries = 0,
         Timeout = Timeout.InfiniteTimeSpan,
         OpenTelemetry = false,
-        Handlers = [capture],
+        Handlers = requestHeaders is null ? [capture] : [capture, requestHeaders()],
     });
 
     #endregion

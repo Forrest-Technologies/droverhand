@@ -1,7 +1,14 @@
 namespace Drover.Adapters.OpenAICompatible;
 
 /// <summary>Uses the vendor client for wire handling and exposes only Drover-owned transport values.</summary>
-internal sealed class ProtocolChatClient(HttpClient httpClient, ModelEndpoint endpoint, string apiKey, string modelId, ModelSettings settings, bool includeProviderData) : IModelChatClient
+internal sealed class ProtocolChatClient(
+    HttpClient httpClient,
+    ModelEndpoint endpoint,
+    string apiKey,
+    string modelId,
+    ModelSettings settings,
+    bool includeProviderData,
+    PipelinePolicy? requestPolicy = null) : IModelChatClient
 {
     #region Interface Implementations
 
@@ -98,6 +105,11 @@ internal sealed class ProtocolChatClient(HttpClient httpClient, ModelEndpoint en
         if (ProtocolKey.ExtraHeaders(endpoint.BaseAddress, apiKey) is { Count: > 0 } extra)
         {
             options.AddPolicy(new ProtocolRequestHeaders(extra), PipelinePosition.PerCall);
+        }
+
+        if (requestPolicy is not null)
+        {
+            options.AddPolicy(requestPolicy, PipelinePosition.PerCall);
         }
 
         return new OpenAIClient(new ApiKeyCredential(apiKey), options).GetChatClient(modelId).AsIChatClient();

@@ -21,6 +21,7 @@ public sealed class CopilotCatalogTests
         models.Should().ContainSingle().Which.Id.Should().Be("kept");
         models[0].Capabilities.Vision.Should().BeTrue();
         models[0].Capabilities.ToolCalling.Should().BeTrue();
+        models[0].Traits.Should().Contain("copilot-protocol:chatcompletions");
     }
 
     [Fact]
@@ -36,6 +37,20 @@ public sealed class CopilotCatalogTests
 
         CopilotCatalog.Parse(document.RootElement, allowPolicyFallback: true).Select(model => model.Id).Should().Equal("enabled");
         CopilotCatalog.Parse(document.RootElement, allowPolicyFallback: false).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Unconfigured_policy_is_not_selected_or_changed()
+    {
+        using var document = JsonDocument.Parse(
+            """
+            {"data":[
+              {"id":"enabled","model_picker_enabled":false,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}},
+              {"id":"failed","model_picker_enabled":false,"policy":{"state":"unconfigured"},"capabilities":{"supports":{"tool_calls":true}}}
+            ]}
+            """);
+        CopilotCatalog.Parse(document.RootElement, allowPolicyFallback: false).Should().BeEmpty();
+        CopilotCatalog.Parse(document.RootElement, allowPolicyFallback: true).Should().BeEmpty();
     }
 
     [Fact]

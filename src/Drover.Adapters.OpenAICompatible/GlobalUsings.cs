@@ -20,6 +20,7 @@ global using System.Text.Json;
 global using System.Text.Json.Nodes;
 global using System.Threading;
 global using System.Threading.Tasks;
+global using Drover.Adapters.Anthropic;
 global using Drover.Domain.Bots;
 global using Drover.Domain.Images;
 global using Drover.Domain.Models;

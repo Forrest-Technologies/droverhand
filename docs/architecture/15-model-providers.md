@@ -25,7 +25,7 @@ A provider is a `Drover.Adapters.*` project compiled into the server and added b
 | `openrouter_signin` | OpenRouter (each person signs in) | Required (the person's key) | Fixed | No |
 | `poe_signin` | Poe (each person signs in) | Required (the person's key) | Fixed | No |
 | `xai_signin` | Grok plan (each person signs in) | Required (the person's token) | Fixed | No |
-| `copilot_signin` | GitHub Copilot (each person signs in) | Required (the person's GitHub token) | Fixed | Yes |
+| `copilot_signin` | GitHub Copilot (each person signs in) | Required (the exchanged per-account Copilot token) | Fixed by token exchange | Yes |
 | `openai_compatible` | Compatible endpoint | Optional | Required | No |
 
 **The catalog.** `ModelProviderCatalog` (`Drover.Engine`, a singleton) holds the registered providers in registration order and answers which are offered. It is built when the server starts (`ModelProviderStartupCheck`): two providers with one kind, or a provider whose descriptor names another kind, stop the server with a sentence that names the kind. Every place that picks a provider for a connection asks it, so the deployment policy applies to a test, a refresh, a run, a screen reader, a summary, an image, and speech alike.
@@ -77,7 +77,7 @@ Tool definitions are ordered by the name the model sees. The run reads notes in 
 | `openrouter_signin` | The user's own OpenRouter account, authorization code with PKCE; the exchange makes a key that belongs to the person ([OpenRouter sign-in](#openrouter-sign-in)) | `Drover.Adapters.OpenAICompatible` | 1 |
 | `poe_signin` | The user's own Poe account, for an app the operator registers; the exchange makes a key that belongs to the person ([Poe sign-in](#poe-sign-in)) | `Drover.Adapters.OpenAICompatible` | 1 |
 | `xai_signin` | The user's own xAI plan, by device code, self-hosted only ([xAI plan](#xai-plan-for-self-hosted-servers)) | `Drover.Adapters.OpenAICompatible` | 1 |
-| `copilot_signin` | The user's own GitHub Copilot plan, through a GitHub OAuth app the operator registers ([GitHub Copilot](#github-copilot-for-self-hosted-servers)) | `Drover.Adapters.OpenAICompatible` | 1 |
+| `copilot_signin` | The user's own GitHub Copilot plan, through the bundled public device-flow client ([GitHub Copilot](#github-copilot-for-self-hosted-servers)) | `Drover.Adapters.OpenAICompatible` | 1 |
 | `huggingface_signin` | OAuth to the user's own account | One adapter | 2 |
 
 Every adapter must pass the model provider conformance suite: list models, plain reply, streaming, tool call round trip, structured output where claimed, reasoning text where claimed, protected reasoning sent back unchanged in a tool loop where claimed, cached input tokens reported where claimed, a rate-limit response mapped to "retry later", an invalid key mapped to a clear setup message. The suite reads the wire through `IChatWire` (`tests/Drover.Adapters.Conformance/ChatWire.cs`), which each adapter's test class gives on its `ProviderUnderTest`: which requests are model calls, the tool names offered, the text sent back for a tool call, the structured output asked for, and the protected reasoning sent back. `ChatCompletionsWire` is the default and serves the compatible and Venice adapters; `ResponsesWire` serves OpenAI, `AnthropicWire` serves Anthropic and `GeminiWire` serves Gemini. A wire also gives the PDFs a call sent as documents (`SentPdfs`, empty where it has none) and says whether it names a schema (`NamesSchemas`: Anthropic's and Gemini's send the schema alone). `ConformanceClaims` says which optional features an adapter's test model has: `StructuredOutput`, `ReasoningText`, `ProtectedReasoning`, `CachedUsage`, `JsonObject` (a bare JSON reply with no schema; where it is not claimed, a bot set to JSON-only is refused in words before anything is sent) and `PdfInput` (the model record says it reads PDFs, and a PDF goes on the wire as a document; checked both ways).
@@ -564,17 +564,30 @@ Unconfirmed, and left to the owner's `Live` test (`XaiPlanLiveTests`): whether a
 
 ### GitHub Copilot, for self-hosted servers
 
-`CopilotPlanSignIn` and `CopilotPlanProvider` in `Drover.Adapters.OpenAICompatible`, kind `copilot_signin`, connection name "GitHub Copilot" (#526 layer 8, [ADR 0029](../adr/0029-copilot-registered-oauth-model-client.md)). Sign-in is GitHub's OAuth for an app the operator registers. The GitHub user token is stored in the vault and is the bearer a model call sends. Chat is one `IModelChatClient` call; DroverHand does not reference the Copilot SDK. Editor-impersonation headers and `copilot_internal` token exchange are not used.
+`CopilotPlanSignIn` and `CopilotPlanProvider` in `Drover.Adapters.OpenAICompatible`, kind `copilot_signin`,
+connection name "GitHub Copilot" (#526 layer 8,
+[ADR 0029](../adr/0029-copilot-registered-oauth-model-client.md)). Sign-in uses GitHub's bundled public Copilot
+device-flow client with no operator app and no client secret. The GitHub user credential remains in the per-user vault secret and is exchanged at
+`/copilot_internal/v2/token` for the short-lived Copilot bearer. The exchange also names the account endpoint from
+`endpoints.api` or by deriving the API host from `proxy-ep`/`endpoints.proxy`. Only the Copilot bearer and that endpoint
+leave the adapter for a model call. Microsoft Agent Framework remains the owner of tool execution and orchestration;
+DroverHand neither references the Copilot SDK nor runs Copilot's tools or sessions.
 
 | Aspect | Design |
 | --- | --- |
-| Operator setup | A GitHub OAuth app or GitHub App, with callback `http://127.0.0.1:1455/auth/callback`. Client id and secret under `Drover:Models:SignIn:copilot_signin`. Empty client id refuses sign-in and names the setting. |
-| Sign-in flow | A device that listens waits on `return`: authorize at `https://github.com/login/oauth/authorize` with PKCE (`S256`) and DroverHand's `state`. A device that cannot listen waits on `poll`: GitHub's device-code flow of that same app. `CanReturnToServer` is false. |
-| Tokens | The GitHub user token is `AccessToken`. Refresh uses GitHub's `refresh_token` when one was issued and rotates; a token with none is handed back unchanged. `invalid_grant`, `bad_refresh_token`, 401 and 403 end the sign-in. The account label is GitHub's `login`. |
-| Runs | The compatible chat protocol on `https://api.individual.githubcopilot.com/`, User-Agent `DroverHand` only. Tool object schemas are closed (`additionalProperties: false`) so Copilot's backends take them. |
+| Operator setup | None for identity. The public Copilot device-flow client id is bundled. Endpoint overrides remain under `Drover:Models:SignIn:copilot_signin` for compatibility changes. |
+| Sign-in flow | Every device waits on `poll`: GitHub's device-code flow of the bundled public client. A loopback listener a desktop offers is ignored, so no callback needs to be registered. `CanReturnToServer` is false. |
+| Tokens | The short-lived exchanged Copilot token is `AccessToken`; the longer-lived GitHub access credential is separate renewal-only vault data, with its refresh token and its own expiry. Every Copilot refresh exchanges again; an expiring or refused GitHub credential follows the normal sign-in renewal/end rules. The account label is GitHub's `login`. |
+| Discovery | `GET /models` uses the account-specific endpoint and Copilot bearer. Discovery is read-only: disabled, unconfigured, and non-tool models stay out; Drover never changes an account policy during listing, test, or refresh. |
+| Headers | Static editor identity, `Openai-Intent`, API version, and user-agent headers go on exchange, catalog, and model requests. `X-Initiator` is `user` or `agent`, and `Copilot-Vision-Request` is present only for image input. |
+| Runs | The catalog stores a protocol trait selected by model family: Anthropic Messages for Claude, OpenAI Responses for GPT-5/O-series/Codex, and OpenAI Chat Completions for the remaining catalog. Tool schemas are closed where compatible, while all Drover tool declarations and tool loops stay on `IModelChatClient`. The Anthropic package remains contained in `Drover.Adapters.Anthropic`; the Copilot adapter calls it through a vendor-free factory. |
 | Who | Each person signs in with their own plan; the hosted preset refuses the kind (`SubscriptionSignIn`), and `Drover:Models:SignInOff` switches it off on any server. |
+| Sign-out | DroverHand deletes its local GitHub and Copilot credentials. The public client cannot authenticate GitHub grant revocation; the person can remove the device authorization in GitHub settings. |
 
-Unconfirmed, and left to the owner's `Live` test (`CopilotLiveTests`): whether a registered-app GitHub token lists models and completes a chat without the internal exchange. If it cannot, ADR 0029 is reopened rather than impersonating another client.
+The internal exchange, editor identity headers, account endpoints, catalog, and protocol routing are not a documented
+public model API and can change without notice. Deterministic fixtures pin the exchange and all three wires; the
+owner's explicit `Live` test (`CopilotLiveTests`) verifies a supplied GitHub token from the public flow can exchange, list,
+and answer. It is not run in pull-request CI and was not run without the owner's token.
 
 ### Others
 

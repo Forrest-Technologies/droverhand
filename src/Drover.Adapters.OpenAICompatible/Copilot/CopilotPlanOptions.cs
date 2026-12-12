@@ -2,9 +2,8 @@ namespace Drover.Adapters.OpenAICompatible;
 
 /// <summary>
 /// What the Copilot plan sign-in and its runs read, under <c>Drover:Models:SignIn:copilot_signin</c>. Every address
-/// and name the flow needs is here, so following a change at GitHub needs no release. There is no compiled-in client
-/// id: the operator registers a GitHub OAuth app or GitHub App and sets <see cref="ClientId"/> (and
-/// <see cref="ClientSecret"/> for a browser return).
+/// and name the flow needs is here, so a provider address change can be configured by the operator. The bundled
+/// public Copilot client identity is fixed in code and never asks the operator for an app or secret.
 /// </summary>
 public sealed class CopilotPlanOptions
 {
@@ -14,20 +13,12 @@ public sealed class CopilotPlanOptions
 
     public const string UserAgent = "DroverHand";
 
+    /// <summary>The public GitHub Copilot OAuth client used for the device-code flow.</summary>
+    internal const string ClientId = "Iv1.b507a08c87ecfe98";
+
     #endregion
 
     #region Properties
-
-    /// <summary>The client id of the operator's GitHub app. Empty until the operator sets it; sign-in then refuses.</summary>
-    public string ClientId { get; set; } = string.Empty;
-
-    /// <summary>
-    /// The client secret of a confidential GitHub app, used on the token exchange and refresh. Empty until the
-    /// operator sets it; a browser return then refuses.
-    /// </summary>
-    public string ClientSecret { get; set; } = string.Empty;
-
-    public Uri AuthorizeAddress { get; set; } = new("https://github.com/login/oauth/authorize");
 
     public Uri DeviceCodeAddress { get; set; } = new("https://github.com/login/device/code");
 
@@ -35,7 +26,7 @@ public sealed class CopilotPlanOptions
 
     public Uri UserAddress { get; set; } = new("https://api.github.com/user");
 
-    public Uri RevokeAddress { get; set; } = new("https://api.github.com/applications");
+    public Uri CopilotTokenAddress { get; set; } = new("https://api.github.com/copilot_internal/v2/token");
 
     public Uri ApiAddress { get; set; } = new("https://api.individual.githubcopilot.com/");
 
@@ -44,8 +35,31 @@ public sealed class CopilotPlanOptions
 
     public string Scope { get; set; } = "read:user";
 
-    /// <summary>Where the desktop head receives the browser's return. Only the port may vary.</summary>
-    public Uri RedirectUri { get; set; } = new("http://127.0.0.1:1455/auth/callback");
+    #endregion
+
+    #region Address Validation
+
+    internal static CopilotPlanOptions Validated(CopilotPlanOptions settings)
+    {
+        EnsureHttps(settings.DeviceCodeAddress, nameof(DeviceCodeAddress));
+        EnsureHttps(settings.TokenAddress, nameof(TokenAddress));
+        EnsureHttps(settings.UserAddress, nameof(UserAddress));
+        EnsureHttps(settings.CopilotTokenAddress, nameof(CopilotTokenAddress));
+        EnsureHttps(settings.ApiAddress, nameof(ApiAddress));
+        return settings;
+    }
+
+    private static bool IsHttps(Uri address) =>
+        address is { IsAbsoluteUri: true, UserInfo.Length: 0 } && address.Scheme == Uri.UriSchemeHttps;
+
+    private static void EnsureHttps(Uri address, string name)
+    {
+        if (!IsHttps(address))
+        {
+            throw ModelProviderException.FromRefusal(
+                $"The server setting {Section}:{name} must be an absolute HTTPS address. Ask the operator to correct it.");
+        }
+    }
 
     #endregion
 }

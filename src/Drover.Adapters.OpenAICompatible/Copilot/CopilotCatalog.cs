@@ -26,7 +26,9 @@ internal static class CopilotCatalog
             }
         }
 
-        var picked = candidates.Where(candidate => candidate.PickerEnabled && candidate.PolicyState != "disabled").ToList();
+        var picked = candidates.Where(candidate =>
+            candidate.PickerEnabled
+            && candidate.PolicyState is not ("disabled" or "unconfigured")).ToList();
 
         if (picked.Count == 0 && allowPolicyFallback)
         {
@@ -88,8 +90,10 @@ internal static class CopilotCatalog
                     Streaming = true,
                     Vision = vision,
                     Reasoning = reasoning,
+                    StructuredOutput = Flag(supports, "structured_outputs") || Flag(supports, "structured_output"),
+                    PdfInput = Flag(supports, "pdf_input"),
                 },
-                []));
+                [CopilotProtocol.Trait(id)]));
     }
 
     private static bool Flag(JsonElement supports, string name) =>

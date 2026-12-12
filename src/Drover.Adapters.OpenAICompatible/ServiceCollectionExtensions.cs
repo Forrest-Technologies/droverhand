@@ -138,15 +138,24 @@ public static class ServiceCollectionExtensions
 
     /// <summary>
     /// Registers Copilot as a sign-in provider. Chat and model listing share the compatible transport with the
-    /// GitHub user token as bearer; GitHub's OAuth calls go through a second named client. Register the compatible
-    /// transport first. The operator's <c>Drover:Models:SignIn:copilot_signin</c> section is bound in
+    /// exchanged Copilot bearer; GitHub's device flow goes through a second named client. Register the compatible
+    /// transport first. The operator's optional endpoint overrides under
+    /// <c>Drover:Models:SignIn:copilot_signin</c> are bound in
     /// <c>AddDroverModels</c>.
     /// </summary>
     public static IServiceCollection AddCopilotPlanProvider(this IServiceCollection services)
     {
         services.AddOptions<CopilotPlanOptions>()
+            .Validate(options => IsHttps(options.DeviceCodeAddress),
+                $"{CopilotPlanOptions.Section}:{nameof(CopilotPlanOptions.DeviceCodeAddress)} must be an absolute HTTPS address.")
+            .Validate(options => IsHttps(options.TokenAddress),
+                $"{CopilotPlanOptions.Section}:{nameof(CopilotPlanOptions.TokenAddress)} must be an absolute HTTPS address.")
+            .Validate(options => IsHttps(options.UserAddress),
+                $"{CopilotPlanOptions.Section}:{nameof(CopilotPlanOptions.UserAddress)} must be an absolute HTTPS address.")
+            .Validate(options => IsHttps(options.CopilotTokenAddress),
+                $"{CopilotPlanOptions.Section}:{nameof(CopilotPlanOptions.CopilotTokenAddress)} must be an absolute HTTPS address.")
             .Validate(options => IsHttps(options.ApiAddress),
-                $"{CopilotPlanOptions.Section}:ApiAddress must be an absolute HTTPS address.")
+                $"{CopilotPlanOptions.Section}:{nameof(CopilotPlanOptions.ApiAddress)} must be an absolute HTTPS address.")
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.AddModelHttpClient(CopilotPlanProvider.HttpClientName);
@@ -164,7 +173,7 @@ public static class ServiceCollectionExtensions
 
     /// <summary>A model address the plan's bearer token is sent to must be HTTPS, so the token never travels in clear.</summary>
     private static bool IsHttps(Uri? address) =>
-        address is { IsAbsoluteUri: true } && address.Scheme == Uri.UriSchemeHttps;
+        address is { IsAbsoluteUri: true, UserInfo.Length: 0 } && address.Scheme == Uri.UriSchemeHttps;
 
     private static void AddModelHttpClient(this IServiceCollection services, string name, bool retryRateLimits = true) =>
         services.AddHttpClient(name)
