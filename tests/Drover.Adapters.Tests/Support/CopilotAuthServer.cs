@@ -21,6 +21,8 @@ public sealed class CopilotAuthServer
 
     private int refreshNumber;
 
+    private int copilotTokensIssued;
+
     private bool approved;
 
     private bool refused;
@@ -106,6 +108,15 @@ public sealed class CopilotAuthServer
         if (path == "/user")
         {
             return Json("""{"login":"sam"}""");
+        }
+
+        if (path == "/copilot_internal/v2/token")
+        {
+            copilotTokensIssued++;
+            return Json(
+                $$$"""
+                {"token":"copilot-{{{copilotTokensIssued}}}","expires_at":4102444800,"endpoints":{"proxy":"https://proxy.individual.githubcopilot.com"}}
+                """);
         }
 
         if (path.Contains("/grant", StringComparison.Ordinal))

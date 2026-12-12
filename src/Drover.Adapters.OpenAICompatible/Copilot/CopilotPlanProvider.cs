@@ -2,8 +2,8 @@ namespace Drover.Adapters.OpenAICompatible;
 
 /// <summary>
 /// Copilot as a named provider. Each person signs in with the operator's GitHub app; there is no key and no address
-/// to paste. Chat and model listing go to Copilot's OpenAI-compatible API with the GitHub user token as bearer.
-/// When the model list cannot be read, the failure is reported in plain words, the same as every other kind.
+/// to paste. The short-lived Copilot bearer from the token exchange goes to the account-specific API endpoint in the
+/// sign-in details. When the model list cannot be read, the failure is reported in plain words.
 /// </summary>
 public sealed class CopilotPlanProvider(
     IHttpClientFactory httpClients,
@@ -48,7 +48,7 @@ public sealed class CopilotPlanProvider(
         return new CopilotChatClient(
             new ProtocolChatClient(
                 httpClients.CreateClient(HttpClientName),
-                new ModelEndpoint(Kind, CopilotApiAddress.WithTrailingSlash(connection.BaseAddress)),
+                new ModelEndpoint(Kind, Destination(connection)),
                 apiKey,
                 modelId,
                 settings,
@@ -93,7 +93,7 @@ public sealed class CopilotPlanProvider(
         string apiKey,
         CancellationToken cancellation)
     {
-        var address = CopilotApiAddress.WithTrailingSlash(connection.BaseAddress);
+        var address = Destination(connection);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(address, "models"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         request.Headers.Accept.ParseAdd("application/json");
@@ -125,6 +125,14 @@ public sealed class CopilotPlanProvider(
             throw mapped;
         }
     }
+
+    private static Uri Destination(ModelEndpoint connection) =>
+        connection.SignInDetails.GetValueOrDefault(CopilotPlanSignIn.ApiAddressDetail) is { Length: > 0 } value
+            && Uri.TryCreate(value, UriKind.Absolute, out var address)
+            && address.Scheme == Uri.UriSchemeHttps
+            && address.UserInfo.Length == 0
+                ? CopilotApiAddress.WithTrailingSlash(address)
+                : CopilotApiAddress.WithTrailingSlash(connection.BaseAddress);
 
     #endregion
 }

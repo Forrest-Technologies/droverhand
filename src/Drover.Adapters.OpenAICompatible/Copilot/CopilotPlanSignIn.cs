@@ -1,11 +1,10 @@
 namespace Drover.Adapters.OpenAICompatible;
 
 /// <summary>
-/// Signs a person in to their own Copilot plan with the operator's registered GitHub OAuth app. A device that
-/// listens gets the browser's return (<see cref="ModelSignInWait.Return"/>) with PKCE; a device that cannot listen
-/// uses that same app's device-code flow (<see cref="ModelSignInWait.Poll"/>). The GitHub user token is the credential
-/// a model call sends. Refresh uses GitHub's refresh token when one was issued; a token with none is long-lived and
-/// is handed back unchanged. See <see cref="CopilotPlanOptions"/> for the sources.
+/// Signs a person in to their own Copilot plan with the operator's registered GitHub OAuth app. The GitHub user
+/// credential remains private in the vault and is exchanged for a short-lived Copilot token, which is the credential
+/// sent by a model call. A device that listens gets the browser's return with PKCE; a device that cannot listen uses
+/// GitHub's device-code flow. See <see cref="CopilotPlanOptions"/> for the sources.
 /// </summary>
 public sealed class CopilotPlanSignIn(
     IHttpClientFactory httpClients,
@@ -19,6 +18,8 @@ public sealed class CopilotPlanSignIn(
     private const string DeviceGrant = "urn:ietf:params:oauth:grant-type:device_code";
 
     private const string DeviceCodeKey = "device_code";
+
+    internal const string ApiAddressDetail = "copilot_api_address";
 
     private const int MaxAnswerBytes = 64 * 1024;
 
@@ -68,29 +69,40 @@ public sealed class CopilotPlanSignIn(
     public Task<ModelTokens?> Finish(ModelSignInAttempt attempt, ModelSignInReturn arrived, CancellationToken cancellation) =>
         attempt.RedirectUri is null ? FinishDevice(attempt, cancellation) : FinishReturn(attempt, arrived, cancellation);
 
-    public Task<ModelTokens> Refresh(ModelTokens current, CancellationToken cancellation)
+    public async Task<ModelTokens> Refresh(ModelTokens current, CancellationToken cancellation)
     {
-        if (current.RefreshToken is not { Length: > 0 } refreshToken)
+        var github = current.RenewalAccessToken is { Length: > 0 } renewal
+            ? current with
+            {
+                AccessToken = renewal,
+                ExpiresAt = current.RenewalExpiresAt,
+                RenewalAccessToken = null,
+                RenewalExpiresAt = null,
+            }
+            : current;
+
+        if (github.RefreshToken is { Length: > 0 } refreshToken)
         {
-            return Task.FromResult(current);
+            EnsureClientId();
+            var settings = options.CurrentValue;
+            var body = TokenBody(settings, new Dictionary<string, string>
+            {
+                ["grant_type"] = "refresh_token",
+                ["refresh_token"] = refreshToken,
+            });
+            github = await AskGitHub(body, github, refreshing: true, cancellation);
         }
 
-        EnsureClientId();
-        var settings = options.CurrentValue;
-        var body = TokenBody(settings, new Dictionary<string, string>
-        {
-            ["grant_type"] = "refresh_token",
-            ["refresh_token"] = refreshToken,
-        });
-
-        return Ask(body, current, refreshing: true, cancellation);
+        return await Exchange(github, cancellation);
     }
 
     public async Task Revoke(ModelTokens current, CancellationToken cancellation)
     {
         var settings = options.CurrentValue;
 
-        if (settings.ClientId.Length == 0 || settings.ClientSecret.Length == 0 || current.AccessToken.Length == 0)
+        var token = current.RenewalAccessToken ?? current.AccessToken;
+
+        if (settings.ClientId.Length == 0 || settings.ClientSecret.Length == 0 || token.Length == 0)
         {
             return;
         }
@@ -99,7 +111,7 @@ public sealed class CopilotPlanSignIn(
         {
             using var request = new HttpRequestMessage(HttpMethod.Delete, new Uri(settings.RevokeAddress, $"{settings.ClientId}/grant"))
             {
-                Content = JsonContent.Create(new Dictionary<string, string> { ["access_token"] = current.AccessToken }),
+                Content = JsonContent.Create(new Dictionary<string, string> { ["access_token"] = token }),
             };
             request.Headers.Authorization = new AuthenticationHeaderValue(
                 "Basic",
@@ -209,7 +221,7 @@ public sealed class CopilotPlanSignIn(
             ["code_verifier"] = attempt.Verifier,
         });
 
-        return await Ask(body, null, refreshing: false, cancellation);
+        return await Complete(await AskGitHub(body, null, refreshing: false, cancellation), cancellation);
     }
 
     private async Task<ModelTokens?> FinishDevice(ModelSignInAttempt attempt, CancellationToken cancellation)
@@ -233,7 +245,7 @@ public sealed class CopilotPlanSignIn(
 
         if (Text(root, "access_token") is { Length: > 0 })
         {
-            return await WithAccount(ToTokens(root, null), cancellation);
+            return await Complete(await WithAccount(ToGitHubTokens(root, null), cancellation), cancellation);
         }
 
         var error = Text(root, "error");
@@ -267,7 +279,11 @@ public sealed class CopilotPlanSignIn(
     /// answered 400, 401 or 403 with <c>invalid_grant</c> or <c>bad_refresh_token</c> ends the sign-in; anything else
     /// may pass. No message here holds a token, a code or anything the provider sent.
     /// </summary>
-    private async Task<ModelTokens> Ask(Dictionary<string, string> body, ModelTokens? current, bool refreshing, CancellationToken cancellation)
+    private async Task<ModelTokens> AskGitHub(
+        Dictionary<string, string> body,
+        ModelTokens? current,
+        bool refreshing,
+        CancellationToken cancellation)
     {
         var address = options.CurrentValue.TokenAddress;
         EnsureAbsolute(address, nameof(CopilotPlanOptions.TokenAddress));
@@ -284,7 +300,7 @@ public sealed class CopilotPlanSignIn(
             }
 
             using var document = await ReadAnswer(response, cancellation);
-            var tokens = ToTokens(document.RootElement, current);
+            var tokens = ToGitHubTokens(document.RootElement, current);
             return refreshing ? tokens : await WithAccount(tokens, cancellation);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
@@ -335,7 +351,7 @@ public sealed class CopilotPlanSignIn(
 #pragma warning restore DRV0005
     }
 
-    private ModelTokens ToTokens(JsonElement answer, ModelTokens? current)
+    private ModelTokens ToGitHubTokens(JsonElement answer, ModelTokens? current)
     {
         if (answer.ValueKind is not JsonValueKind.Object || Text(answer, "access_token") is not { Length: > 0 } accessToken)
         {
@@ -359,6 +375,121 @@ public sealed class CopilotPlanSignIn(
             AccountLabel = current?.AccountLabel,
             Details = current?.Details ?? new Dictionary<string, string>(StringComparer.Ordinal),
         };
+    }
+
+    private async Task<ModelTokens> Complete(ModelTokens github, CancellationToken cancellation) =>
+        await Exchange(github with { Details = new Dictionary<string, string>(StringComparer.Ordinal) }, cancellation);
+
+    private async Task<ModelTokens> Exchange(ModelTokens github, CancellationToken cancellation)
+    {
+        var address = options.CurrentValue.CopilotTokenAddress;
+        EnsureAbsolute(address, nameof(CopilotPlanOptions.CopilotTokenAddress));
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", github.AccessToken);
+        ApplyCopilotHeaders(request);
+
+        try
+        {
+            using var response = await Auth().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
+            if (!response.IsSuccessStatusCode)
+            {
+                var status = (int)response.StatusCode;
+                throw status is 401 or 403
+                    ? new SignInEndedException()
+                    : ModelProviderException.FromStatus(status);
+            }
+
+            using var document = await ReadAnswer(response, cancellation);
+            return ToCopilotTokens(document.RootElement, github);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
+        {
+            throw ModelProviderException.FromMalformedResponse();
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException { InnerException: TimeoutException })
+        {
+            throw ModelProviderException.FromNetwork();
+        }
+    }
+
+    private ModelTokens ToCopilotTokens(JsonElement answer, ModelTokens github)
+    {
+        if (answer.ValueKind is not JsonValueKind.Object || Text(answer, "token") is not { Length: > 0 } token)
+        {
+            throw ModelProviderException.FromMalformedResponse();
+        }
+
+        var endpoint = AccountEndpoint(answer);
+        var expiresAt = ExpiresAt(answer);
+
+        return new ModelTokens
+        {
+            AccessToken = token,
+            RefreshToken = github.RefreshToken,
+            ExpiresAt = expiresAt,
+            RenewalAccessToken = github.AccessToken,
+            RenewalExpiresAt = github.ExpiresAt,
+            Scopes = github.Scopes,
+            AccountLabel = github.AccountLabel,
+            Details = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [ApiAddressDetail] = endpoint.AbsoluteUri,
+            },
+        };
+    }
+
+    private Uri AccountEndpoint(JsonElement answer)
+    {
+        if (answer.TryGetProperty("endpoints", out var endpoints)
+            && endpoints.ValueKind is JsonValueKind.Object
+            && Text(endpoints, "api") is { Length: > 0 } published)
+        {
+            return HttpsAddress(published);
+        }
+
+        var proxy = answer.TryGetProperty("endpoints", out endpoints) && endpoints.ValueKind is JsonValueKind.Object
+            ? Text(endpoints, "proxy")
+            : null;
+        proxy ??= Text(answer, "proxy-ep");
+
+        if (proxy is not { Length: > 0 })
+        {
+            throw ModelProviderException.FromMalformedResponse();
+        }
+
+        var address = HttpsAddress(proxy);
+        var builder = new UriBuilder(address);
+        builder.Host = address.Host.StartsWith("proxy.", StringComparison.OrdinalIgnoreCase)
+            ? $"api.{address.Host[6..]}"
+            : address.Host.StartsWith("proxy-", StringComparison.OrdinalIgnoreCase)
+                ? $"api-{address.Host[6..]}"
+                : throw ModelProviderException.FromMalformedResponse();
+        return CopilotApiAddress.WithTrailingSlash(builder.Uri);
+    }
+
+    private static DateTimeOffset ExpiresAt(JsonElement answer)
+    {
+        if (answer.TryGetProperty("expires_at", out var expires)
+            && expires.ValueKind is JsonValueKind.Number
+            && expires.TryGetInt64(out var seconds)
+            && seconds > 0)
+        {
+            return DateTimeOffset.FromUnixTimeSeconds(seconds);
+        }
+
+        throw ModelProviderException.FromMalformedResponse();
+    }
+
+    private static Uri HttpsAddress(string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var address)
+            || address.Scheme != Uri.UriSchemeHttps
+            || address.UserInfo.Length > 0)
+        {
+            throw ModelProviderException.FromMalformedResponse();
+        }
+
+        return CopilotApiAddress.WithTrailingSlash(address);
     }
 
     private async Task<ModelTokens> WithAccount(ModelTokens tokens, CancellationToken cancellation)
@@ -412,6 +543,14 @@ public sealed class CopilotPlanSignIn(
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.UserAgent.Clear();
         request.Headers.UserAgent.ParseAdd(CopilotPlanOptions.UserAgent);
+    }
+
+    private static void ApplyCopilotHeaders(HttpRequestMessage request)
+    {
+        ApplyGitHubHeaders(request);
+        request.Headers.TryAddWithoutValidation("Editor-Version", "vscode/1.104.0");
+        request.Headers.TryAddWithoutValidation("Editor-Plugin-Version", "copilot-chat/0.31.0");
+        request.Headers.TryAddWithoutValidation("Copilot-Integration-Id", "vscode-chat");
     }
 
     private static Dictionary<string, string> TokenBody(CopilotPlanOptions settings, Dictionary<string, string> fields)

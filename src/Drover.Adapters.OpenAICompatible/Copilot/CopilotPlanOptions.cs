@@ -37,6 +37,8 @@ public sealed class CopilotPlanOptions
 
     public Uri RevokeAddress { get; set; } = new("https://api.github.com/applications");
 
+    public Uri CopilotTokenAddress { get; set; } = new("https://api.github.com/copilot_internal/v2/token");
+
     public Uri ApiAddress { get; set; } = new("https://api.individual.githubcopilot.com/");
 
     /// <summary>Where a person reviews Copilot on their GitHub account.</summary>
