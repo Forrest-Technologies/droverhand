@@ -151,7 +151,10 @@ public enum ScreenButton
 /// runs: its bundle identifier on macOS, the name of its program file on Windows, its desktop entry or program name on
 /// Linux. <see cref="ScreenLimits"/> and the person's yes go by it, never by <see cref="Title"/>, which the app writes.
 /// </summary>
-public sealed record ScreenWindow(string Id, string App, string? Title, string? AppId);
+public sealed record ScreenWindow(string Id, string App, string? Title, string? AppId)
+{
+    public bool IsHome { get; init; }
+}
 
 
 /// <summary>

@@ -22,6 +22,8 @@ public sealed class PhoneScreen(
     /// <summary>The last look at each window: its nodes, where it was on the display, and its picture's size.</summary>
     private readonly Dictionary<string, Look> looks = [];
 
+    private int homeRequested;
+
     private DateTimeOffset lastPictureAt = DateTimeOffset.MinValue;
 
     #endregion
@@ -54,11 +56,15 @@ public sealed class PhoneScreen(
 
     private const int SwipeMilliseconds = 300;
 
+    private const int HomeWindowRetryCount = 20;
+
     /// <summary>How far in from the display's edges a swipe stays, so it is never Back, Home or the notifications.</summary>
     private const int EdgeShare = 10;
 
     /// <summary>Android gives an accessibility service one picture a second.</summary>
     private static readonly TimeSpan pictureEvery = TimeSpan.FromMilliseconds(1100);
+
+    private static readonly TimeSpan homeWindowRetryEvery = TimeSpan.FromMilliseconds(50);
 
     #endregion
 
@@ -78,17 +84,29 @@ public sealed class PhoneScreen(
         return Task.FromResult(keyguard?.IsKeyguardLocked is not false || power?.IsInteractive is not true);
     }
 
-    public Task<IReadOnlyList<ScreenWindow>> Windows(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ScreenWindow>> Windows(CancellationToken cancellationToken)
     {
+        var homePackage = HomePackage();
+        var shown = Interlocked.Exchange(ref homeRequested, 0) == 1 && homePackage is not null
+            ? await PhoneWindows.WaitFor(
+                Shown,
+                window => IsHome(window, homePackage),
+                HomeWindowRetryCount,
+                homeWindowRetryEvery,
+                cancellationToken)
+            : Shown();
         List<ScreenWindow> windows = [];
 
-        foreach (var window in Shown())
+        foreach (var window in shown)
         {
             var package = RootOf(window)?.PackageName;
-            windows.Add(new ScreenWindow($"{WindowPrefix}{window.Id}", AppName(package), window.Title, package));
+            windows.Add(new ScreenWindow($"{WindowPrefix}{window.Id}", AppName(package), window.Title, package)
+            {
+                IsHome = PhoneWindows.IsHome(package, homePackage, window.Type == AccessibilityWindowType.Application),
+            });
         }
 
-        return Task.FromResult<IReadOnlyList<ScreenWindow>>(windows);
+        return windows;
     }
 
     /// <summary>
@@ -205,6 +223,7 @@ public sealed class PhoneScreen(
                 break;
             case PhoneKey.Home:
                 Global(GlobalAction.Home);
+                Interlocked.Exchange(ref homeRequested, 1);
                 break;
             case PhoneKey.Recents:
                 Global(GlobalAction.Recents);
@@ -392,6 +411,24 @@ public sealed class PhoneScreen(
 
         var active = service.RootInActiveWindow;
         return active?.WindowId == window.Id ? active : null;
+    }
+
+    private bool IsHome(AccessibilityWindowInfo window, string homePackage) =>
+        PhoneWindows.IsHome(
+            RootOf(window)?.PackageName,
+            homePackage,
+            window.Type == AccessibilityWindowType.Application);
+
+    private string? HomePackage()
+    {
+        if (service.PackageManager is not { } manager)
+        {
+            return null;
+        }
+
+        using var home = new Intent(Intent.ActionMain).AddCategory(Intent.CategoryHome);
+        var package = Resolve(manager, home)?.ActivityInfo?.PackageName;
+        return PhoneWindows.ResolvedHome(package);
     }
 
     /// <summary>Every window on the screen now except the companion's own, which is a pixel that covers nothing.</summary>

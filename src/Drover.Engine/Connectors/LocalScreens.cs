@@ -115,17 +115,28 @@ public sealed class LocalScreens(
         }
 
         var result = Read<LocalScreenWindowsResult>(outcome);
+        var android = computer.Screen!.Platform == "android";
+        var canGoHome = android && call.IsToolOffered(LocalScreenTools.KeyName);
+        var windows = result.Windows ?? [];
+        var atHome = windows.Any(window => window.IsHome && window.Usable is true);
         return LocalTools.Result(new
         {
             computer = computer.Name,
-            platform = computer.Screen!.Platform,
-            windows = (result.Windows ?? []).Select(window => new
+            platform = computer.Screen.Platform,
+            windows = windows.Select(window => new
             {
                 window = window.Id,
                 app = window.App,
                 title = window.Title,
-                usable = window.Usable,
+                access = !android || window.Usable is null ? null : window.Usable is true ? "app" : canGoHome ? "homeOnly" : "protected",
+                role = android && window.IsHome && window.Usable is true ? "home" : null,
             }),
+            home = canGoHome && !atHome ? new
+            {
+                tool = "local_key",
+                arguments = new { computer = computer.Name, window = windows.Count > 0 ? windows[0].Id : null, keys = (string[])["home"] },
+            } : null,
+            next = android ? PhoneNavigation(call, atHome, canGoHome) : null,
         });
     }
 
@@ -248,7 +259,7 @@ public sealed class LocalScreens(
     public async Task<JsonElement> Key(BuiltinToolCall call, CancellationToken cancellationToken)
     {
         var arguments = call.Arguments;
-        var window = RequiredId(arguments, "window");
+        var window = Id(arguments, "window");
         var keys = Keys(arguments);
         var repeat = ComputerTools.Integer(arguments, "repeat") ?? 1;
 
@@ -259,9 +270,23 @@ public sealed class LocalScreens(
         }
 
         var (computer, reach, bot) = await Choose(call, cancellationToken);
+        var home = computer.Screen!.Platform == "android" && keys is ["home" or "super"];
+        if (home)
+        {
+            // Older companions also understand the original Android name for Home.
+            keys = ["super"];
+        }
+        else if (window is null)
+        {
+            throw new BuiltinToolException("The argument window is required except for Android Home.");
+        }
+
         var request = new LocalScreenKeyJob(
-            RunOf(reach), ConversationOf(reach), window, keys, bot, repeat == 1 ? null : repeat);
-        return await Act(call, computer, ConnectorJobKind.ScreenKey, JsonSerializer.SerializeToElement(request), cancellationToken);
+            RunOf(reach), ConversationOf(reach), window ?? string.Empty, keys, bot, repeat == 1 ? null : repeat);
+        var next = home && call.IsToolOffered(LocalScreenTools.WindowsName)
+            ? "Call local_windows now to find the launcher and its dock."
+            : null;
+        return await Act(call, computer, ConnectorJobKind.ScreenKey, JsonSerializer.SerializeToElement(request), cancellationToken, next);
     }
 
     public async Task<JsonElement> Scroll(BuiltinToolCall call, CancellationToken cancellationToken)
@@ -588,13 +613,44 @@ public sealed class LocalScreens(
         });
     }
 
+    /// <summary>A successful list describes visible windows. It never reports a competing session.</summary>
+    private static string PhoneNavigation(BuiltinToolCall call, bool atHome, bool canGoHome)
+    {
+        List<string> steps = [];
+        if (!atHome)
+        {
+            steps.Add("These are visible windows. A protected window does not mean the screen is busy.");
+            if (call.IsToolOffered(LocalScreenTools.OpenName))
+            {
+                steps.Add("To open an app by name, use local_open.");
+            }
+
+            if (canGoHome)
+            {
+                steps.Add("To reach the dock, go Home even from a protected window, then call local_windows again.");
+            }
+        }
+
+        if ((atHome || canGoHome) && call.IsToolOffered(LocalScreenTools.LookName))
+        {
+            steps.Add("Read the Home launcher's dock with local_look using treeOnly true, or use question if a screen reader is configured.");
+            if (call.IsToolOffered(LocalScreenTools.ClickName))
+            {
+                steps.Add("Tap the icon with local_click, then call local_windows.");
+            }
+        }
+
+        return steps.Count == 0 ? "The Home launcher is visible." : string.Join(" ", steps);
+    }
+
     /// <summary>One action. A refusal from the computer is a result the bot can act on, not an error.</summary>
     private async Task<JsonElement> Act(
         BuiltinToolCall call,
         Connector computer,
         ConnectorJobKind kind,
         JsonElement request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? next = null)
     {
         var outcome = await broker.RunJob(call, computer.Id, kind, request, cancellationToken);
 
@@ -604,7 +660,12 @@ public sealed class LocalScreens(
         }
 
         var result = Read<LocalScreenActionResult>(outcome);
-        return LocalTools.Result(new { done = result.Done, note = string.IsNullOrWhiteSpace(result.Note) ? null : result.Note });
+        return LocalTools.Result(new
+        {
+            done = result.Done,
+            note = string.IsNullOrWhiteSpace(result.Note) ? null : result.Note,
+            next = result.Done ? next : null,
+        });
     }
 
     private static T Read<T>(ConnectorJobOutcome outcome)

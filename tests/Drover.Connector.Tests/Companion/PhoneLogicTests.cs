@@ -129,6 +129,105 @@ public sealed class PhonePictureTests
 }
 
 
+public sealed class PhoneWindowsTests
+{
+    #region Tests
+
+    [Theory]
+    [InlineData("com.sample.launcher", "com.sample.launcher")]
+    [InlineData("android", null)]
+    [InlineData(null, null)]
+    public void Androids_resolver_is_not_a_home_app(string? package, string? expected) =>
+        PhoneWindows.ResolvedHome(package).Should().Be(expected);
+
+    [Theory]
+    [InlineData("com.sample.launcher", "com.sample.launcher", true, true)]
+    [InlineData("com.sample.launcher", "com.sample.launcher", false, false)]
+    [InlineData("com.sample.overlay", "com.sample.launcher", true, false)]
+    [InlineData("com.sample.launcher", null, true, false)]
+    [InlineData(null, "com.sample.launcher", true, false)]
+    public void Home_is_only_the_matching_application_window(
+        string? package,
+        string? homePackage,
+        bool isApplication,
+        bool expected) =>
+        PhoneWindows.IsHome(package, homePackage, isApplication).Should().Be(expected);
+
+    [Fact]
+    public async Task A_home_transition_is_read_until_the_launcher_appears()
+    {
+        IReadOnlyList<HomeWindow>[] changing =
+        [
+            [],
+            [new("com.android.systemui", false)],
+            [new("com.android.systemui", false), new("com.sample.launcher", true)],
+        ];
+        var reads = 0;
+
+        var windows = await PhoneWindows.WaitFor<HomeWindow>(
+            () => changing[Math.Min(reads++, changing.Length - 1)],
+            window => PhoneWindows.IsHome(window.Package, "com.sample.launcher", window.IsApplication),
+            4,
+            TimeSpan.Zero,
+            TestContext.Current.CancellationToken);
+
+        reads.Should().Be(3);
+        windows.Should().ContainSingle(window => window.Package == "com.sample.launcher");
+    }
+
+    [Fact]
+    public async Task A_home_transition_stops_after_its_bound_when_the_launcher_never_appears()
+    {
+        var reads = 0;
+
+        var windows = await PhoneWindows.WaitFor<HomeWindow>(
+            () =>
+            {
+                reads++;
+                return [new HomeWindow("com.android.systemui", false)];
+            },
+            window => PhoneWindows.IsHome(window.Package, "com.sample.launcher", window.IsApplication),
+            2,
+            TimeSpan.Zero,
+            TestContext.Current.CancellationToken);
+
+        reads.Should().Be(3, "the initial read plus two retries is the whole bound");
+        windows.Should().ContainSingle().Which.Package.Should().Be("com.android.systemui");
+    }
+
+    [Fact]
+    public async Task A_home_transition_wait_is_cancellable_only_while_home_is_missing()
+    {
+        using var stopped = new CancellationTokenSource();
+        await stopped.CancelAsync();
+
+        var alreadyHome = await PhoneWindows.WaitFor<HomeWindow>(
+            () => [new HomeWindow("com.sample.launcher", true)],
+            window => PhoneWindows.IsHome(window.Package, "com.sample.launcher", window.IsApplication),
+            2,
+            TimeSpan.FromSeconds(1),
+            stopped.Token);
+        var missing = async () => await PhoneWindows.WaitFor<HomeWindow>(
+            () => [],
+            window => PhoneWindows.IsHome(window.Package, "com.sample.launcher", window.IsApplication),
+            2,
+            TimeSpan.FromSeconds(1),
+            stopped.Token);
+
+        alreadyHome.Should().ContainSingle();
+        await missing.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed record HomeWindow(string Package, bool IsApplication);
+
+    #endregion
+}
+
+
 public sealed class TouchWatchTests
 {
     #region Private Fields
