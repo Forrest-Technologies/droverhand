@@ -439,6 +439,9 @@ public sealed class CuaDriverScreenTests : IDisposable
 
             var typed = async () => await typing;
             await typed.Should().ThrowAsync<OperationCanceledException>();
+
+            // A flushed pipe does not mean the child has logged the message. Disposal can end it first.
+            await WaitFor(() => fake.Sent().Any(message => (string?)message["method"] == "notifications/cancelled"));
         }
 
         var cancelled = fake.Sent().Single(message => (string?)message["method"] == "notifications/cancelled");
