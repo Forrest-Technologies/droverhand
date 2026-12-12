@@ -37,6 +37,15 @@ internal sealed class LedgerRow : StackPanel
 
     private readonly Icon mark = new() { VerticalAlignment = VerticalAlignment.Center };
 
+    private readonly Grid line = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
+
+    private readonly StackPanel metrics = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = Tokens.Number("DvSpace2"),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
     private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly Fold fold = new();
@@ -69,6 +78,8 @@ internal sealed class LedgerRow : StackPanel
     // What the person chose by opening or closing the row, or true once they answered the call in it. Until then it is closed.
     private bool? chosen;
 
+    private bool? narrow;
+
     #endregion
 
     #region Constructors
@@ -76,27 +87,21 @@ internal sealed class LedgerRow : StackPanel
     public LedgerRow()
     {
         label.TextTrimming = summary.TextTrimming = TextTrimming.CharacterEllipsis;
-        label.TextWrapping = summary.TextWrapping = TextWrapping.NoWrap;
+        summary.TextWrapping = TextWrapping.NoWrap;
         label.VerticalAlignment = summary.VerticalAlignment = duration.VerticalAlignment = statusText.VerticalAlignment = VerticalAlignment.Center;
         failure.TextWrapping = TextWrapping.NoWrap;
         failure.TextTrimming = TextTrimming.CharacterEllipsis;
 
-        var line = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
-        GridLength[] widths = [GridLength.Auto, GridLength.Auto, new(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto];
-        foreach (var width in widths)
-        {
-            line.ColumnDefinitions.Add(new() { Width = width });
-        }
-
-        Place(line, kind, 0);
-        Place(line, label, 1);
-        Place(line, summary, 2);
-        Place(line, duration, 3);
         var stateCell = new Grid { VerticalAlignment = VerticalAlignment.Center };
         stateCell.Children.Add(state);
         stateCell.Children.Add(statusText);
-        Place(line, stateCell, 4);
-        Place(line, mark, 5);
+        metrics.Children.Add(duration);
+        metrics.Children.Add(stateCell);
+        line.Children.Add(kind);
+        line.Children.Add(label);
+        line.Children.Add(summary);
+        line.Children.Add(metrics);
+        line.Children.Add(mark);
 
         var words = new StackPanel();
         words.Children.Add(line);
@@ -129,7 +134,9 @@ internal sealed class LedgerRow : StackPanel
         Children.Add(top);
         Children.Add(fold);
         Loaded += (_, _) => toggle.MinHeight = Targets.Minimum;
+        SizeChanged += (_, _) => LayLine();
         this.WhenShownOrRethemed(Paint);
+        LayLine();
     }
 
     #endregion
@@ -214,10 +221,62 @@ internal sealed class LedgerRow : StackPanel
 
     #region Private Methods
 
-    private static void Place(Grid line, FrameworkElement part, int column)
+    // On a phone the name owns the first line and the command and outcome share the second. A long plain-language
+    // name can therefore be read instead of being squeezed between its icon, duration, state, disclosure, and copy.
+    private void LayLine()
+    {
+        var useNarrow = ActualWidth > 0 && ActualWidth < Tokens.Number("DvEntryWidth");
+        if (narrow == useNarrow)
+        {
+            return;
+        }
+
+        narrow = useNarrow;
+        line.ColumnDefinitions.Clear();
+        line.RowDefinitions.Clear();
+        line.RowSpacing = useNarrow ? Tokens.Number("DvSpace1") : 0;
+
+        if (useNarrow)
+        {
+            GridLength[] widths = [GridLength.Auto, new(1, GridUnitType.Star), GridLength.Auto];
+            foreach (var width in widths)
+            {
+                line.ColumnDefinitions.Add(new() { Width = width });
+            }
+
+            line.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            line.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            Place(kind, 0, 0, rowSpan: 2);
+            Place(label, 1, 0);
+            Place(mark, 2, 0);
+            Place(summary, 1, 1);
+            Place(metrics, 2, 1);
+        }
+        else
+        {
+            GridLength[] widths =
+                [GridLength.Auto, GridLength.Auto, new(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto];
+            foreach (var width in widths)
+            {
+                line.ColumnDefinitions.Add(new() { Width = width });
+            }
+
+            Place(kind, 0, 0);
+            Place(label, 1, 0);
+            Place(summary, 2, 0);
+            Place(metrics, 3, 0);
+            Place(mark, 4, 0);
+        }
+
+        label.TextWrapping = useNarrow ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        label.MaxLines = useNarrow ? 2 : 1;
+    }
+
+    private static void Place(FrameworkElement part, int column, int row, int rowSpan = 1)
     {
         Grid.SetColumn(part, column);
-        line.Children.Add(part);
+        Grid.SetRow(part, row);
+        Grid.SetRowSpan(part, rowSpan);
     }
 
     private void Toggle()
