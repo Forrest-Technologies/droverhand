@@ -314,7 +314,7 @@ public sealed class HonchoMemoryProvider(
 
         if (!sourceLines.Any(IsRepresentationHeading))
         {
-            return [.. sourceLines.Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line.Trim()).Distinct()];
+            return [.. sourceLines.Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line.Trim())];
         }
 
         List<RepresentationFact> facts = [];
@@ -349,7 +349,6 @@ public sealed class HonchoMemoryProvider(
         AddRepresentationFact(facts, lines);
         return [.. facts
             .OrderByDescending(fact => fact.Timestamp, StringComparer.Ordinal)
-            .DistinctBy(fact => fact.Text)
             .Select(fact => fact.Text)];
     }
 
@@ -425,7 +424,7 @@ public sealed class HonchoMemoryProvider(
 
     private static BoundedFacts BoundRepresentationFacts(IReadOnlyList<string> facts, int maxCharacters)
     {
-        List<string> normalized = [.. facts.Select(NoteText.Flatten).Where(fact => fact.Length > 0)];
+        var normalized = RecallTextBudget.DistinctFacts(facts);
         var allowance = RecallTextBudget.FactsAllowance(maxCharacters, normalized);
         List<string> shown = [];
         var used = 0;

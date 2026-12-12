@@ -5,11 +5,16 @@ public static class RecallTextBudget
 {
     #region Public Methods
 
-    public static int FactLineCharacters(string fact)
-    {
-        var flat = NoteText.Flatten(fact);
-        return 4 + flat.Length + flat.Count(character => character is '\\' or '"');
-    }
+    public static IReadOnlyList<string> DistinctFacts(IEnumerable<string> facts) =>
+        [.. facts.Select(fact => NoteText.Flatten(fact ?? string.Empty))
+            .Where(fact => fact.Length > 0)
+            .Distinct(StringComparer.Ordinal)];
+
+    /// <summary>Includes both quotes and the escape characters in a flattened line.</summary>
+    public static int QuotedCharacters(string flat) =>
+        2 + flat.Length + flat.Count(character => character is '\\' or '"');
+
+    public static int FactLineCharacters(string fact) => 2 + QuotedCharacters(NoteText.Flatten(fact));
 
     public static int FactsCharacters(IReadOnlyList<string> facts) =>
         facts.Select(FactLineCharacters).Sum() + Math.Max(0, facts.Count - 1);
