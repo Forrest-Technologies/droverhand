@@ -183,8 +183,8 @@ public sealed class FileCard : Grid
         body.Children.Add(preview);
         body.Children.Add(cut);
         inlineName.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
-        inlineName.MaxLines = 2;
-        inlineName.TextWrapping = TextWrapping.Wrap;
+        inlineName.MaxLines = 1;
+        inlineName.TextWrapping = TextWrapping.NoWrap;
         inlineName.TextTrimming = TextTrimming.CharacterEllipsis;
         body.Children.Add(inlineName);
         body.Children.Add(facts);
@@ -402,12 +402,18 @@ public sealed class FileCard : Grid
             return;
         }
 
-        var width = Math.Min(room, wide);
-        var height = Math.Round(width * high / wide);
+        var (width, height) = PreviewSize(room, wide, high);
         if (double.IsNaN(pictureFrame.Width) || Math.Abs(pictureFrame.Width - width) >= 1 || Math.Abs(pictureFrame.Height - height) >= 1)
         {
             (pictureFrame.Width, pictureFrame.Height) = (width, height);
         }
+    }
+
+    // Keep tall screenshots inside the same preview box as landscape pictures. A tap opens the original.
+    internal static (double Width, double Height) PreviewSize(double room, int wide, int high)
+    {
+        var scale = Math.Min(1, Math.Min(room / wide, Tokens.Number("DvImageWidth") / high));
+        return (Math.Max(1, Math.Round(wide * scale)), Math.Max(1, Math.Round(high * scale)));
     }
 
     // The server checks who asks for a file, so the picture is read through the same client every request uses.

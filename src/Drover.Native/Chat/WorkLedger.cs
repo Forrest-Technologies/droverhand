@@ -28,6 +28,8 @@ public sealed class WorkLedger : Grid
 
     private readonly Icon mark = new() { VerticalAlignment = VerticalAlignment.Center };
 
+    private readonly Grid line = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
+
     private readonly Grid top = new();
 
     private readonly CopyButton copy = new() { Label = TurnLedger.CopyWork, Ink = "DvText3", VerticalAlignment = VerticalAlignment.Center };
@@ -49,6 +51,8 @@ public sealed class WorkLedger : Grid
     // Closed until the person opens it.
     private bool open;
 
+    private bool? narrow;
+
     #endregion
 
     #region Constructors
@@ -56,15 +60,9 @@ public sealed class WorkLedger : Grid
     public WorkLedger()
     {
         gist.TextTrimming = facts.TextTrimming = TextTrimming.CharacterEllipsis;
-        gist.TextWrapping = facts.TextWrapping = TextWrapping.NoWrap;
+        facts.TextWrapping = TextWrapping.NoWrap;
         gist.VerticalAlignment = facts.VerticalAlignment = VerticalAlignment.Center;
 
-        var line = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
-        line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        SetColumn(facts, 1);
-        SetColumn(mark, 2);
         line.Children.Add(gist);
         line.Children.Add(facts);
         line.Children.Add(mark);
@@ -95,7 +93,9 @@ public sealed class WorkLedger : Grid
         frame.Children.Add(column);
         Children.Add(frame);
         Loaded += (_, _) => toggle.MinHeight = Targets.Minimum;
+        SizeChanged += (_, _) => LayHeader();
         this.WhenShownOrRethemed(Paint);
+        LayHeader();
     }
 
     #endregion
@@ -179,6 +179,45 @@ public sealed class WorkLedger : Grid
     {
         open = !open;
         Paint();
+    }
+
+    // On a phone the summary keeps the full row and the facts move below it. Keeping counts and time beside the
+    // summary made a useful title collapse to a few letters once the copy action and disclosure mark took their room.
+    private void LayHeader()
+    {
+        var useNarrow = ActualWidth > 0 && ActualWidth < Tokens.Number("DvEntryWidth");
+        if (narrow == useNarrow)
+        {
+            return;
+        }
+
+        narrow = useNarrow;
+        line.ColumnDefinitions.Clear();
+        line.RowDefinitions.Clear();
+        line.RowSpacing = useNarrow ? Tokens.Number("DvSpace1") : 0;
+        SetRow(gist, 0);
+        SetColumn(gist, 0);
+        SetColumnSpan(gist, 1);
+        SetRow(facts, useNarrow ? 1 : 0);
+        SetColumn(facts, useNarrow ? 0 : 1);
+        SetColumnSpan(facts, useNarrow ? 2 : 1);
+        SetRow(mark, 0);
+        SetColumn(mark, useNarrow ? 1 : 2);
+
+        line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        if (useNarrow)
+        {
+            line.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            line.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        }
+        else
+        {
+            line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        }
+
+        gist.TextWrapping = useNarrow ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        gist.MaxLines = useNarrow ? 2 : 1;
     }
 
     private bool FocusIsInRows()

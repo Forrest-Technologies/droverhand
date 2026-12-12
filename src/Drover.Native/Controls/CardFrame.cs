@@ -43,8 +43,8 @@ internal sealed class CardFrame : Grid
         title.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[weight];
         if (fileTitle)
         {
-            title.MaxLines = 2;
-            title.TextWrapping = TextWrapping.Wrap;
+            title.MaxLines = 1;
+            title.TextWrapping = TextWrapping.NoWrap;
             title.TextTrimming = TextTrimming.CharacterEllipsis;
         }
         else

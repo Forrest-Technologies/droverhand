@@ -39,6 +39,12 @@ public sealed class MessageList : Grid
 
     private readonly JumpButton newest = new();
 
+    private readonly Grid newestRow = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        Visibility = Visibility.Collapsed,
+    };
+
     private readonly Grid thinking = new() { ColumnSpacing = Tokens.Number("DvSpace3") };
 
     private readonly Facet thinkingPlate = new();
@@ -215,11 +221,19 @@ public sealed class MessageList : Grid
         RowDefinitions.Add(new() { Height = GridLength.Auto });
         RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
         RowDefinitions.Add(new() { Height = GridLength.Auto });
+        RowDefinitions.Add(new() { Height = GridLength.Auto });
         SetRow(scroller, 1);
-        SetRow(liveEdge, 2);
+        SetRow(newestRow, 2);
+        SetRow(liveEdge, 3);
         Children.Add(scroller);
-        SetRow(newest, 1);
-        Children.Add(newest);
+        newestRow.MaxWidth = column.MaxWidth;
+        newestRow.Padding = new(
+            Tokens.Number("DvSpace4"),
+            Tokens.Number("DvSpace2"),
+            Tokens.Number("DvSpace4"),
+            Tokens.Number("DvSpace2"));
+        newestRow.Children.Add(newest);
+        Children.Add(newestRow);
         Children.Add(liveEdge);
         dayPill.Child = day;
         dayPill.Padding = Tokens.Space("DvSpace3", "DvSpace1");
@@ -278,7 +292,7 @@ public sealed class MessageList : Grid
             }
 
             model = value;
-            newest.Show(model);
+            ShowNewestAction();
 
             if (model is not null)
             {
@@ -423,7 +437,7 @@ public sealed class MessageList : Grid
     {
         if (change.PropertyName == nameof(MessageListViewModel.AwayFromFoot))
         {
-            newest.Show(model);
+            ShowNewestAction();
             return;
         }
 
@@ -507,7 +521,7 @@ public sealed class MessageList : Grid
             tail: EntriesTail);
 
         earlier.Visibility = Shown(list.HasEarlier);
-        newest.Show(list);
+        ShowNewestAction();
 
         var styleChanged = LayThinking();
         thinking.Visibility = Shown(list.ShowsThinking);
@@ -806,6 +820,12 @@ public sealed class MessageList : Grid
     {
         scroller.Focus(FocusState.Programmatic);
         model?.Jump();
+    }
+
+    private void ShowNewestAction()
+    {
+        newest.Show(model);
+        newestRow.Visibility = newest.Visibility;
     }
 
     private async Task<string?> Decide(Guid callId, bool approved)

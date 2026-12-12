@@ -29,9 +29,8 @@ internal sealed class JumpButton : PlainButton
         Ink = "DvText2";
         Radius = "DvRadiusFull";
         MinWidth = Height = Targets.Minimum;
-        HorizontalAlignment = HorizontalAlignment.Center;
+        HorizontalAlignment = HorizontalAlignment.Right;
         VerticalAlignment = VerticalAlignment.Bottom;
-        Margin = new(0, 0, 0, Tokens.Number("DvSpace3"));
         Visibility = Visibility.Collapsed;
         var arrow = new Grid();
         arrow.Children.Add(new Icon { NameOfIcon = IconName.ChevronDown, Size = 20 });

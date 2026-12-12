@@ -195,6 +195,9 @@ internal static class LongConversationCheck
         await Until("the writing signal", () => jump.Visibility == Visibility.Visible && model.WritingBelow);
         Expect(AutomationProperties.GetName(jump) == "Jump to latest. Sample lead bot is writing below.",
             "The button did not name the bot writing below.");
+        var jumpTop = jump.TransformToVisual(list).TransformPoint(new(0, 0)).Y;
+        var scrollerBottom = scroller.TransformToVisual(list).TransformPoint(new(0, scroller.ActualHeight)).Y;
+        Expect(jumpTop >= scrollerBottom - 1, "The way to the newest messages covered the conversation.");
         var reading = FirstInView(list, scroller) ?? throw new InvalidOperationException("Missing reading position.");
         var top = ViewTop(reading, scroller);
         List<ChatMessage> next = [.. model.Messages];

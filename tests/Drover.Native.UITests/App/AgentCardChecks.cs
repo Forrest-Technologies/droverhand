@@ -444,11 +444,34 @@ internal sealed partial class ScreenChecks
                 DelegationPhase.Done, "The report is ready.", DelegationRefusal.None, null, 0),
         };
 
+        const string LongToolTitle = "List every open window on my phone right now";
+        var firstTool = new ToolCallView(
+            Guid.NewGuid(),
+            "sample_windows",
+            LongToolTitle,
+            "{}",
+            "write",
+            "completed",
+            DurationMs: 350).ToCard();
+        var secondTool = new ToolCallView(
+            Guid.NewGuid(),
+            "sample_apps",
+            "Read the active app window",
+            "{}",
+            "write",
+            "completed",
+            DurationMs: 350).ToCard();
+        var singleStep = new WorkLedger();
+        singleStep.Show([new([firstTool], null, false)]);
+        var groupedSteps = new WorkLedger();
+        groupedSteps.Show([new([firstTool], null, false), new([secondTool], null, false)]);
+
         FrameworkElement[] cards = [approval, takeover, image, text, audio, delegation];
+        FrameworkElement[] examples = [.. cards, singleStep, groupedSteps];
         var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
         var room = Math.Min(NarrowWidth, Width()) - 32;
         var column = new StackPanel { Width = room };
-        foreach (var card in cards)
+        foreach (var card in examples)
         {
             column.Children.Add(card);
         }
@@ -456,7 +479,7 @@ internal sealed partial class ScreenChecks
         var popup = new Popup { XamlRoot = root.XamlRoot, Child = column, IsOpen = true };
         try
         {
-            await Until("the card frames to be laid out", () => cards.All(card => IsShown(card)) ? column : null);
+            await Until("the card frames to be laid out", () => examples.All(card => IsShown(card)) ? column : null);
 
             var approve = CardAction(approval, "Approve");
             Require(approve.IsEnabled, "Approve should be enabled");
@@ -480,13 +503,37 @@ internal sealed partial class ScreenChecks
             const string LongFileName =
                 "sample-quarterly-report-appendix-with-regional-totals-and-detailed-inventory-reconciliation-notes.txt";
             var longName = Descendants(text).OfType<TextBlock>().Single(block => block.Text == LongFileName);
-            Require(longName.MaxLines == 2 && longName.TextTrimming == TextTrimming.CharacterEllipsis,
-                "a long file name ends after two lines");
+            Require(longName.MaxLines == 1 && longName.TextWrapping == TextWrapping.NoWrap
+                && longName.TextTrimming == TextTrimming.CharacterEllipsis,
+                "a long file name stays on one trimmed line");
             Require(AutomationProperties.GetHeadingLevel(longName) == AutomationHeadingLevel.None,
                 "the file name is not a heading");
             var imageName = Descendants(image).OfType<TextBlock>().Single(block => block.Text == "sample-chart.png");
-            Require(imageName.MaxLines == 2 && imageName.TextTrimming == TextTrimming.CharacterEllipsis,
-                "an image file name ends after two lines");
+            Require(imageName.MaxLines == 1 && imageName.TextWrapping == TextWrapping.NoWrap
+                && imageName.TextTrimming == TextTrimming.CharacterEllipsis,
+                "an image file name stays on one trimmed line");
+
+            var singleTitle = Descendants(singleStep).OfType<TextBlock>()
+                .Single(block => IsShown(block) && block.Text == LongToolTitle);
+            Require(singleTitle.MaxLines == 2 && singleTitle.TextWrapping == TextWrapping.Wrap,
+                "a long tool title gets two lines on a phone");
+            var groupedTitle = Descendants(groupedSteps).OfType<TextBlock>()
+                .Single(block => IsShown(block) && block.Text.StartsWith(LongToolTitle + ",", StringComparison.Ordinal));
+            var groupedFacts = Descendants(groupedSteps).OfType<TextBlock>()
+                .Single(block => block.Text == "2 steps · 0.7 s");
+            var titleBounds = groupedTitle.TransformToVisual(groupedSteps)
+                .TransformBounds(new(0, 0, groupedTitle.ActualWidth, groupedTitle.ActualHeight));
+            var factsBounds = groupedFacts.TransformToVisual(groupedSteps)
+                .TransformBounds(new(0, 0, groupedFacts.ActualWidth, groupedFacts.ActualHeight));
+            Require(groupedTitle.MaxLines == 2 && groupedTitle.TextWrapping == TextWrapping.Wrap,
+                "a grouped tool title gets two lines on a phone");
+            Require(factsBounds.Top >= titleBounds.Bottom - 1,
+                "grouped tool facts need their own line on a phone");
+            var (portraitWidth, portraitHeight) = FileCard.PreviewSize(room, 918, 1984);
+            Require(portraitWidth <= room && portraitHeight <= Tokens.Number("DvImageWidth")
+                && Math.Abs(portraitWidth - portraitHeight * 918 / 1984) <= 1,
+                "a phone screenshot keeps its aspect ratio inside the preview");
+            Require(FileCard.PreviewSize(room, 96, 96) == (96, 96), "a small picture keeps its natural size");
             var imageFrame = Descendants(image).OfType<Facet>().Single();
             Require(Clear(imageFrame.Fill), "an image file has no filled frame");
             Require(Clear(imageFrame.Edge), "an image file has no frame edge");
@@ -527,6 +574,23 @@ internal sealed partial class ScreenChecks
                 var bounds = frame.TransformToVisual(column).TransformBounds(new(0, 0, frame.ActualWidth, frame.ActualHeight));
                 Require(bounds.Left >= -1 && bounds.Right <= room + 1 && !ScrollsSideways(frame),
                     $"{card.GetType().Name} extends past the conversation at {Width():0} px");
+            }
+
+            if (requiredWidths is not [0])
+            {
+                await AtWidth(requiredWidths[^1]);
+                column.Width = Math.Min(Tokens.Number("DvMeasure"), Width() - 32);
+                await Until("the work summaries to use the desktop line", () =>
+                    singleTitle.TextWrapping == TextWrapping.NoWrap
+                    && groupedTitle.TextWrapping == TextWrapping.NoWrap
+                        ? groupedSteps
+                        : null);
+                titleBounds = groupedTitle.TransformToVisual(groupedSteps)
+                    .TransformBounds(new(0, 0, groupedTitle.ActualWidth, groupedTitle.ActualHeight));
+                factsBounds = groupedFacts.TransformToVisual(groupedSteps)
+                    .TransformBounds(new(0, 0, groupedFacts.ActualWidth, groupedFacts.ActualHeight));
+                Require(Math.Abs(titleBounds.Top - factsBounds.Top) <= 2,
+                    "grouped tool facts should stay on the title line when the room is available");
             }
         }
         finally
