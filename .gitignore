@@ -9,3 +9,4 @@ TestResults/
 .env
 __pycache__/
 .claude/worktrees/
+compose.override.yml
