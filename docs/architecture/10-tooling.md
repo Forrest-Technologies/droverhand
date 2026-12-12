@@ -163,13 +163,25 @@ The secret scanner and the workflow linter are downloaded as release binaries an
 
 ### Required client checks and runner capacity
 
-On pull requests, `Build, format, test` waits for the native workflow as well as the core jobs. The plan compares
-the merge tree with its first parent and verifies that parent against the PR base SHA. Only changes confined to
-`docs/` and Markdown files skip the entire client suite. A fork runs Android, desktop and browser checks. The
-hosted Xcode runner remains limited to same-repository PRs and protected branch pushes. A failed plan,
-unexpected skip or cancelled suite cannot satisfy the required check.
+On PRs, `Build, format, test` requires the core jobs and the clients selected by `scripts/native_coverage.py`.
+The plan checks the first parent of the tested merge against the PR base SHA, then combines the targets for
+every changed path. A move counts as a removal and an addition. The job summary lists the selected targets.
 
-On pushes to `develop` and `main`, the repeat native run starts after the core jobs finish. New pushes cancel
+| Changed inputs | Native checks before merge |
+| --- | --- |
+| Markdown, docs, connector CLI source, or isolated C# tests covered by the main solution | None |
+| Ordinary backend C# code | Shared screen checks against the real server on Linux |
+| Platform-specific sources and fixtures recognized by the selector | Corresponding platform, with all three operating systems for desktop |
+| Shared client and contract sources, sign-in and security boundaries, harness, build or workflow changes, links, and unknown inputs | All clients |
+
+The Linux server check runs the same scripted server interaction with PostgreSQL as the mobile harness.
+It omits desktop-only focus, layout and packaging checks. Desktop changes include that server check.
+Keep native formatting in the core format job even when no browser build runs.
+Forks never run Xcode. For a fork that only touches iOS, run all portable checks. Selector edits always
+require full coverage. A failed plan, unexpected skip or cancelled selection cannot pass the gate.
+Run `/usr/bin/python3 scripts/test-pr-gates.py` to exercise the planner and the gate commands.
+
+On pushes to `develop` and `main`, the full native run starts after the core jobs finish. New pushes cancel
 superseded runs before they take scarce Mac slots. The Android release workflow only cancels superseded PR
 runs. CodeQL keeps C#, Actions, JavaScript/TypeScript and Python in the same job with extended
 queries so GitHub can compare the scan with the base branch. PRs can restore CodeQL dependencies.

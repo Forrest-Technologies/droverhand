@@ -103,6 +103,9 @@ jobs:
         run: dotnet build tools/Drover.Analyzers.CodeFixes --no-restore
       - name: Format check
         run: dotnet format Drover.slnx --no-restore --verify-no-changes
+      - name: Check formatting of the native client and its shared sources
+        # The analyzers run in the builds above; this checks the layout of the files only, without a restore.
+        run: dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared tests/Drover.Native.UITests/App
 
   engine-tests:
     name: Engine tests
@@ -210,6 +213,7 @@ jobs:
       contents: read
     outputs:
       scope: ${{ steps.plan.outputs.scope }}
+      targets: ${{ steps.plan.outputs.targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -219,24 +223,34 @@ jobs:
       - id: plan
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             echo scope=push >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          # Never let a PR change the selector used to reduce its own coverage.
+          if git diff --quiet HEAD^1 HEAD -- scripts/native_coverage.py; then
+            targets="$(python3 -I scripts/native_coverage.py "$FORK")"
           else
-            # Compare the tested merge tree to its base. Deletions and both sides of renames count.
-            test "$(git rev-parse HEAD^1)" = "$BASE"
-            if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude,top)docs/**' ':(exclude,glob)**/*.md'; then
-              echo scope=docs >> "$GITHUB_OUTPUT"
-            else
-              status=$?
-              test "$status" = 1
-              echo scope=clients >> "$GITHUB_OUTPUT"
-            fi
+            status=$?
+            test "$status" = 1
+            targets='["android", "browser", "desktop", "ios"]'
+          fi
+          echo "Native targets for this revision: $targets" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+          if [ "$targets" = '[]' ]; then
+            echo scope=none >> "$GITHUB_OUTPUT"
+          else
+            echo scope=clients >> "$GITHUB_OUTPUT"
           fi
 
   native:
     needs: native-plan
     if: needs.native-plan.outputs.scope == 'clients'
+    with:
+      targets: ${{ needs.native-plan.outputs.targets }}
     permissions:
       contents: read
     uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] Pinned by the tested commit.
@@ -266,7 +280,7 @@ jobs:
             .["native-plan"].outputs.scope as $scope |
             (del(.native) | all(.[]; .result == "success")) and
             (if $event == "pull_request" and $scope == "clients" then .native.result == "success"
-             elif ($event == "pull_request" and $scope == "docs") or ($event == "push" and $scope == "push")
+             elif ($event == "pull_request" and $scope == "none") or ($event == "push" and $scope == "push")
              then .native.result == "skipped"
              else false end)
           ' <<< "$RESULTS"

@@ -2,6 +2,10 @@ name: Native clients
 
 on:
   workflow_call:
+    inputs:
+      targets:
+        type: string
+        default: '["android","browser","desktop","ios"]'
 
 permissions: {}
 
@@ -11,6 +15,7 @@ env:
 
 jobs:
   android-variants:
+    if: contains(fromJSON(inputs.targets), 'android')
     name: Android (${{ matrix.variant }})
     strategy:
       fail-fast: false
@@ -186,7 +191,7 @@ jobs:
   android:
     name: Android
     needs: android-variants
-    if: always()
+    if: always() && contains(fromJSON(inputs.targets), 'android')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -202,7 +207,7 @@ jobs:
       fail-fast: false
       matrix:
         variant: [shipping, screens]
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: contains(fromJSON(inputs.targets), 'ios') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -313,7 +318,7 @@ jobs:
   ios:
     name: iOS
     needs: ios-variants
-    if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: always() && contains(fromJSON(inputs.targets), 'ios') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -324,11 +329,12 @@ jobs:
         run: test "$RESULT" = success
 
   desktop:
+    if: contains(fromJSON(inputs.targets), 'desktop') || contains(fromJSON(inputs.targets), 'linux')
     name: Desktop (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(contains(fromJSON(inputs.targets), 'desktop') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -341,6 +347,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: Build desktop, warnings are errors
+        if: contains(fromJSON(inputs.targets), 'desktop')
         shell: bash
         run: |
           dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -c Release -warnaserror
@@ -351,7 +358,7 @@ jobs:
             exit 1
           fi
       - name: Build the Linux unreachable-open check
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && contains(fromJSON(inputs.targets), 'desktop')
         run: |
           dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -c Release \
             -p:DroverUnreachableCheck=true -warnaserror -o "$RUNNER_TEMP/unreachable-desktop"
@@ -359,7 +366,7 @@ jobs:
         if: runner.os == 'Linux'
         run: bash scripts/install-ubuntu-tools.sh xvfb x11-utils imagemagick libgl1-mesa-dri dbus gnome-keyring libsecret-1-0
       - name: Open the Linux app, verify its first frame, and keep a sign-in across a restart
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && contains(fromJSON(inputs.targets), 'desktop')
         run: |
           dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -p:DroverFieldCheck=true -c Release -warnaserror -o "$RUNNER_TEMP/field-check-desktop"
           xvfb-run -a bash scripts/check-native-desktop.sh "$RUNNER_TEMP/unreachable-desktop/Drover.Native.dll" "$RUNNER_TEMP/field-check-desktop/Drover.Native.dll"
@@ -367,6 +374,7 @@ jobs:
         if: runner.os != 'Linux'
         run: dotnet test --project tests/Drover.Native.Desktop.Tests -c Release
       - name: A focused activity row keeps focus when a new event arrives
+        if: contains(fromJSON(inputs.targets), 'desktop')
         shell: bash
         run: |
           dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -p:DroverTimelineFocusCheck=true -c Release -warnaserror -o "$RUNNER_TEMP/timeline-focus-desktop"
@@ -387,6 +395,7 @@ jobs:
             dotnet "$app"
           fi
       - name: Every multiline and single-line text input takes focus and accepts text after a tap
+        if: contains(fromJSON(inputs.targets), 'desktop')
         shell: bash
         run: |
           dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -p:DroverMultilineFocusCheck=true -c Release -warnaserror -o "$RUNNER_TEMP/multiline-focus-desktop"
@@ -408,7 +417,7 @@ jobs:
           fi
       - name: A long conversation costs what its page holds and stays in reach
         # The list is the same code on every desktop, so one of them runs it.
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && contains(fromJSON(inputs.targets), 'desktop')
         shell: bash
         run: |
           dotnet build src/Drover.Native -f net11.0-desktop -p:DroverNativeTargetFrameworks=net11.0-desktop -p:DroverLongConversationCheck=true -c Release -warnaserror -o "$RUNNER_TEMP/long-conversation-desktop"
@@ -428,6 +437,7 @@ jobs:
           fi
           exit "$code"
       - name: Check desktop dependency licenses
+        if: contains(fromJSON(inputs.targets), 'desktop')
         env:
           DroverNativeTargetFrameworks: net11.0-desktop
           DOTNET_ROLL_FORWARD: Major
@@ -469,6 +479,7 @@ jobs:
           fi
 
   browser:
+    if: contains(fromJSON(inputs.targets), 'browser')
     env:
       DroverNativeTargetFrameworks: net11.0-browserwasm
     name: Publish browser client
@@ -485,9 +496,6 @@ jobs:
           global-json-file: global.json
       - name: Install browser workload
         run: dotnet workload install wasm-tools
-      - name: Check formatting of the native client and its shared sources
-        # The analyzers run in the builds above; this checks the layout of the files only, without a restore.
-        run: dotnet format whitespace --folder --verify-no-changes --include src/Drover.Native src/Shared tests/Drover.Native.UITests/App
       - name: Check browser text selection routing
         run: node --test scripts/check-native-text-selection.mjs
       - name: Publish browser, warnings are errors
@@ -540,15 +548,23 @@ jobs:
     steps:
       - name: Require all applicable clients
         env:
-          ANDROID: ${{ needs.android.result }}
-          DESKTOP: ${{ needs.desktop.result }}
-          BROWSER: ${{ needs.browser.result }}
-          IOS: ${{ needs.ios.result }}
+          TARGETS: ${{ inputs.targets }}
+          RESULTS: ${{ toJSON(needs) }}
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
-          test "$ANDROID $DESKTOP $BROWSER" = "success success success"
-          if [ "$FORK" = true ]; then
-            test "$IOS" = skipped
-          else
-            test "$IOS" = success
-          fi
+          python3 - <<'PYTHON'
+          import json, os
+          targets = set(json.loads(os.environ["TARGETS"]))
+          if not targets or targets - {"android", "browser", "desktop", "linux", "ios"}:
+              raise SystemExit("Invalid native test plan")
+          if "linux" in targets:
+              targets.remove("linux")
+              targets.add("desktop")
+          if os.environ["FORK"] == "true":
+              targets.discard("ios")
+          results = json.loads(os.environ["RESULTS"])
+          for name in ("android", "browser", "desktop", "ios"):
+              expected = "success" if name in targets else "skipped"
+              if results[name]["result"] != expected:
+                  raise SystemExit(f"{name} should be {expected}, got {results[name]['result']}")
+          PYTHON
