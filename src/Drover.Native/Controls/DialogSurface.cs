@@ -148,6 +148,9 @@ internal sealed partial class DialogSurface
         }
     }
 
+    /// <summary>Whether a body with one focused task may be narrower than the standard form width.</summary>
+    public bool Compact { get; set; }
+
     /// <summary>
     /// How the person closed the surface: with the keyboard, or with a pointer or a touch. The keyboard until then.
     /// </summary>
@@ -316,9 +319,12 @@ internal sealed partial class DialogSurface
 
         if (!atEdge)
         {
+            var minimum = Compact
+                ? (4 * Targets.Minimum) + (3 * Tokens.Number("DvSpace2"))
+                : Tokens.Number("DvDialogWidth");
             var widest = double.IsNaN(bodyWidth)
-                ? Tokens.Number("DvDialogWidth")
-                : Math.Max(Tokens.Number("DvDialogWidth"), bodyWidth + (2 * Tokens.Number("DvSpace4")) + (2 * border));
+                ? minimum
+                : Math.Max(minimum, bodyWidth + (2 * Tokens.Number("DvSpace4")) + (2 * border));
             panel.Width = Math.Clamp(available.Width - Tokens.Number("DvSpace6"), 0, widest);
             panel.MaxHeight = Math.Max(0, available.Height - Tokens.Number("DvSpace6"));
             panel.Height = double.NaN;

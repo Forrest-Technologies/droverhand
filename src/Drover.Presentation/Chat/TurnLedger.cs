@@ -204,7 +204,8 @@ public static class TurnLedger
             : failed.Result is { Length: > 0 } result ? result
             : null;
 
-        return reason is null ? null : Shortened(reason);
+        var line = reason is null ? null : Shortened(reason);
+        return line is "{" or "[" or "" ? null : line;
     }
 
     /// <summary>A command's exit code in words, "Exit code 2", or nothing for a call without one.</summary>
@@ -376,6 +377,7 @@ public static class TurnLedger
             "sandbox.write_file" or "local.write_file" => $"Wrote {count} files",
             "sandbox.list_files" or "local.list_files" => $"Listed files {count} times",
             "local.agent" => $"Asked an agent {count} times",
+            "local.browser" when calls.Any(call => call.Label != calls[0].Label) => $"Used your browser {count} times",
             "computer.screenshot" => $"Took {count} screenshots",
             "computer.click" => $"Clicked {count} times",
             "computer.type" => $"Typed {count} times",

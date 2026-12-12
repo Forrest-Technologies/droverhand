@@ -102,9 +102,9 @@ internal sealed class NativeFilePreviewControl : StackPanel
     }
 
     internal static Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap? DecodePicture(
-        byte[] bytes, CancellationToken cancellationToken)
+        byte[] bytes, CancellationToken cancellationToken, int maxBytes = NativeFilePreview.MaxImageBytes)
     {
-        if (bytes.Length > NativeFilePreview.MaxImageBytes)
+        if (bytes.Length > maxBytes)
         {
             return null;
         }

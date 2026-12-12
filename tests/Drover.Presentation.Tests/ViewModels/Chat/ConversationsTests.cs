@@ -96,6 +96,23 @@ public sealed class ConversationsTests
         new[] { reply }.ToChatMessages().Single().Text.Should().Be("Checking the sample page.\n\nIt does.\n\nAnd it was changed this week.");
     }
 
+    [Theory]
+    [InlineData("C", "licks land.", "Clicks land.")]
+    [InlineData("Test", "ing now.", "Testing now.")]
+    [InlineData("Only", " cards render.", "Only cards render.")]
+    [InlineData("In", ". Already signed in.", "In. Already signed in.")]
+    [InlineData("Page", "\n\nNext paragraph.", "Page\n\nNext paragraph.")]
+    [InlineData("3.", "14", "3.14")]
+    public void Interruptions_inside_a_streamed_sentence_preserve_the_exact_text(string start, string end, string expected)
+    {
+        foreach (var kind in new[] { "reasoning", "tool_call", "tool_result" })
+        {
+            var reply = Message("assistant", false, new PartView("text", start),
+                new PartView(kind, "Checking.", ToolName: "local.browser", Arguments: "{}"), new PartView("text", end));
+            new[] { reply }.ToChatMessages().Single().Text.Should().Be(expected, kind);
+        }
+    }
+
     [Fact]
     public void A_reply_shows_the_web_sources_it_cites_once_each_with_a_title()
     {

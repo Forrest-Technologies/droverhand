@@ -83,6 +83,12 @@ public partial class Dialog : Grid
         set => surface.BodyWidth = value;
     }
 
+    /// <summary>Uses the body's useful width instead of the standard form width, for a focused media surface.</summary>
+    public bool Compact
+    {
+        init => surface.Compact = value;
+    }
+
     /// <summary>The control that takes the focus when the surface opens, before its own Close button.</summary>
     public FrameworkElement? InitialFocus { get; init; }
 

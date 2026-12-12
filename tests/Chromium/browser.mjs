@@ -87,6 +87,7 @@ try {
     const opened = await fixture.run(browserJob("open", { url: site.origin }));
     const tabId = opened.result.tab;
     assert(Number.isInteger(tabId) && tabId > 0);
+    assert.deepEqual(opened.result.capabilities, { tabScreenshot: true, nativeInput: true });
     const group = await worker.evaluate(async id => {
         const tab = await chrome.tabs.get(id);
         return tab.groupId >= 0 ? chrome.tabGroups.get(tab.groupId) : null;
@@ -114,6 +115,7 @@ try {
     progress("reading an agent-friendly accessibility tree in a background tab");
     assert.equal(await isActive(personGroup.tabId), true);
     const read = await fixture.run(browserJob("read", { tab: tabId }));
+    assert.deepEqual(read.result.capabilities, { tabScreenshot: true, nativeInput: true });
     assert.match(read.result.text, /heading Browser control sample/u);
     assert.doesNotMatch(read.result.text, /sample secret/u);
     assert.equal(read.result.elements.some(element => element.name === "Password"), false);
@@ -144,6 +146,25 @@ try {
     assert.equal(typeof screenshot.picture, "string");
     assert(screenshot.picture.length > 100);
     assert.equal("picture" in screenshot.result, false, "the screenshot bytes reached the stored result");
+    assert.equal(screenshot.result.width, screenshot.result.cssWidth);
+    assert.equal(screenshot.result.height, screenshot.result.cssHeight);
+    assert(screenshot.result.cssWidth > 0 && screenshot.result.cssHeight > 0);
+    assert.equal(screenshot.result.coordinateScale, 1);
+
+    progress("reading private network metadata without addresses");
+    const network = await fixture.run(browserJob("network", { tab: tabId }));
+    assert(Array.isArray(network.result.entries));
+    assert.equal(JSON.stringify(network.result).includes(site.origin), false, "network diagnostics exposed an address");
+
+    progress("handing a sensitive field to the person without reading its value");
+    const privateEntry = fixture.run(browserJob("handoff", { tab: tabId, find: "Password" }));
+    await controlledPage.waitForTimeout(100);
+    await controlledPage.keyboard.type("person-only-secret");
+    const privateViewport = controlledPage.viewportSize();
+    await controlledPage.mouse.click(privateViewport.width - 135, 40);
+    assert.equal((await privateEntry).result.userEntered, true);
+    const afterPrivateEntry = await fixture.run(browserJob("read", { tab: tabId }));
+    assert.doesNotMatch(JSON.stringify(afterPrivateEntry.result), /person-only-secret/u);
 
     progress("preserving the main-frame control through a navigation, child frame and reload");
     const next = site.origin + "/?frame=1";

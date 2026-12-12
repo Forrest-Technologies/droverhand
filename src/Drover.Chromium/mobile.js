@@ -44,11 +44,18 @@ export async function mobileAction(tab, request, owner, signal) {
     }
     const stop = () => void releaseMobile(tab.id);
     signal?.addEventListener("abort", stop, { once: true });
+    const privateEntry = action === "handoff";
     try {
+        if (privateEntry) {
+            await inject(tab.id, pageConsole, [origin, "pause"], "MAIN");
+        }
         const result = await inject(tab.id, webPage, [origin, owner.bot, input]);
         signal?.throwIfAborted();
         return { ...result, tab: tab.id };
     } finally {
+        if (privateEntry) {
+            await inject(tab.id, pageConsole, [origin, "resume"], "MAIN").catch(() => undefined);
+        }
         signal?.removeEventListener("abort", stop);
     }
 }
@@ -76,14 +83,26 @@ function pageConsole(origin, action) {
             const capture = function (...args) {
                 const text = args.slice(0, 20).map(value =>
                     ["string", "number", "boolean"].includes(typeof value) ? String(value).slice(0, 2048) : "[object]");
-                entries.push({ level, text: text.join(" ").slice(0, 2048) });
-                if (entries.length > 100) entries.shift();
+                if (!window[key].paused) {
+                    entries.push({ level, text: text.join(" ").slice(0, 2048) });
+                    if (entries.length > 100) entries.shift();
+                }
                 return original.apply(this, args);
             };
             console[level] = capture;
             restore.push(() => { if (console[level] === capture) console[level] = original; });
         }
-        window[key] = { entries, remove() { restore.forEach(fn => fn()); delete window[key]; } };
+        window[key] = { entries, paused: false, remove() { restore.forEach(fn => fn()); delete window[key]; } };
+    }
+    if (action === "pause") {
+        window[key].entries.length = 0;
+        window[key].paused = true;
+        return { done: true };
+    }
+    if (action === "resume") {
+        window[key].entries.length = 0;
+        window[key].paused = false;
+        return { done: true };
     }
     return action === "console" ? { entries: window[key].entries } : { done: true };
 }
@@ -116,8 +135,11 @@ async function webPage(origin, bot, input) {
             + "color:white;border:2px solid white;border-radius:8px;font:600 14px system-ui;padding:10px;"
             + "min-height:44px;max-width:65vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
         const cursor = document.createElement("span");
-        cursor.style.cssText = "position:fixed;left:0;top:0;width:16px;height:16px;border-radius:50%;"
-            + "background:#7147dc;border:2px solid white;box-shadow:0 0 0 4px #7147dc55;display:none";
+        cursor.style.cssText = "position:fixed;left:0;top:0;width:30px;height:38px;"
+            + "filter:drop-shadow(0 0 2px #111) drop-shadow(0 0 7px #8f7cff) drop-shadow(0 0 12px #8f7cff);display:none";
+        cursor.innerHTML = '<svg viewBox="0 0 30 38" aria-hidden="true" style="width:30px;height:38px;overflow:visible"><path d="M3 2v29l8-8 7 14 7-4-7-13h11z" fill="#fff" stroke="#352768" stroke-width="3" stroke-linejoin="round"/></svg>';
+        const status = document.createElement("span");
+        status.textContent = `${bot} controls this tab`;
         const stop = event => {
             if (event.isTrusted && (event.type === "click" || event.key === "Escape")) {
                 state.remove();
@@ -126,13 +148,46 @@ async function webPage(origin, bot, input) {
         };
         button.addEventListener("click", stop);
         window.addEventListener("keydown", stop, true);
-        shadow.append(button, cursor);
+        const continueButton = document.createElement("button");
+        continueButton.textContent = "Continue";
+        continueButton.style.cssText = `${button.style.cssText};right:80px;background:#b9ffb0;color:#132011;display:none;pointer-events:auto`;
+        let finishHandoff;
+        let handoffTimer;
+        continueButton.addEventListener("click", event => {
+            if (event.isTrusted && finishHandoff) {
+                const finish = finishHandoff;
+                finishHandoff = null;
+                clearTimeout(handoffTimer);
+                continueButton.style.display = "none";
+                status.textContent = `${bot} controls this tab`;
+                finish(true);
+            }
+        });
+        status.style.cssText = "position:fixed;right:8px;top:60px;max-width:75vw;padding:6px 9px;border-radius:6px;background:#191b24;color:white;font:600 13px system-ui";
+        shadow.append(button, continueButton, status, cursor);
         document.documentElement.append(host);
         guard.observe(document.documentElement, { childList: true });
         guard.observe(host, { attributes: true, attributeFilter: ["style", "hidden"] });
         state = globalThis.__droverHandTab = {
             host, cursor, refs: new Map(), counter: 0,
+            handoff() {
+                status.textContent = "Your turn · enter sensitive information";
+                continueButton.style.display = "block";
+                return new Promise(resolve => {
+                    finishHandoff = resolve;
+                    handoffTimer = setTimeout(() => {
+                        if (finishHandoff === resolve) {
+                            finishHandoff = null;
+                            continueButton.style.display = "none";
+                            status.textContent = `${bot} controls this tab`;
+                            resolve(false);
+                        }
+                    }, 5 * 60 * 1_000);
+                });
+            },
             remove() {
+                finishHandoff?.(false);
+                clearTimeout(handoffTimer);
                 guard.disconnect();
                 window.removeEventListener("keydown", stop, true);
                 host.remove();
@@ -162,16 +217,46 @@ async function webPage(origin, bot, input) {
                 INPUT: ["checkbox", "radio"].includes(node.type) ? node.type : "textbox" })[node.tagName] || "textbox";
             if (find && !`${role} ${name}`.toLowerCase().includes(find)) continue;
             if (count++ < offset) continue;
-            if (elements.length >= 200) break;
+            if (elements.length >= 100) continue;
             const ref = `m${++state.counter}`;
             state.refs.set(ref, node);
             elements.push({ ref, role, name });
         }
         const lines = (document.body?.innerText ?? "").split("\n");
         const text = (find ? lines.filter(line => line.toLowerCase().includes(find)) : lines).join("\n");
-        const start = Math.floor(offset / 200) * 32000;
-        return { title: document.title.slice(0, 512), text: text.slice(start, start + 32000), elements,
-            nextOffset: count > offset + 200 || text.length > start + 32000 ? offset + 200 : null };
+        const start = Math.floor(offset / 100) * 8000;
+        return { title: document.title.slice(0, 512), text: text.slice(start, start + 8000), elements,
+            nextOffset: count > offset + 100 || text.length > start + 8000 ? offset + 100 : null };
+    }
+    if (input.action === "network") {
+        const entries = performance.getEntriesByType("resource").filter(entry => {
+            try { return new URL(entry.name).origin === location.origin; } catch { return false; }
+        }).slice(-100).map(entry => ({
+            initiator: String(entry.initiatorType || "other").slice(0, 32),
+            durationMs: Math.round(entry.duration),
+            transferBytes: Math.max(0, Number(entry.transferSize) || 0),
+            decodedBytes: Math.max(0, Number(entry.decodedBodySize) || 0),
+            status: Math.max(0, Number(entry.responseStatus) || 0),
+            protocol: String(entry.nextHopProtocol || "").slice(0, 24),
+        }));
+        return { entries };
+    }
+    if (input.action === "handoff") {
+        const find = String(input.find ?? "").toLowerCase();
+        const candidates = [...document.querySelectorAll("input,textarea")].filter(item => sensitive(item));
+        const field = candidates.find(item => [item.getAttribute("aria-label"), item.labels?.[0]?.innerText,
+            item.placeholder, item.name, item.id].join(" ").toLowerCase().includes(find));
+        if (!find || !field) return fail("No matching sensitive field is visible. Give part of its label in find.");
+        field.scrollIntoView({ block: "center", inline: "nearest" });
+        field.focus();
+        if (document.activeElement !== field || !field.isConnected || location.origin !== origin) {
+            return fail("The sensitive field could not be focused.");
+        }
+        const box = field.getBoundingClientRect();
+        state.cursor.style.display = "block";
+        state.cursor.style.transform = `translate(${box.left + box.width / 2 - 2}px,${box.top + box.height / 2 - 2}px)`;
+        const continued = await state.handoff();
+        return continued ? { done: true, userEntered: true } : fail("Sensitive input handoff was stopped.");
     }
 
     const node = input.element ? state.refs.get(input.element) : null;
@@ -186,7 +271,7 @@ async function webPage(origin, bot, input) {
         const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
         state.cursor.style.display = "block";
         state.cursor.style.transition = reduced ? "none" : "transform 160ms ease-out";
-        state.cursor.style.transform = `translate(${left - 8}px,${top - 8}px)`;
+        state.cursor.style.transform = `translate(${left - 2}px,${top - 2}px)`;
         if (!reduced) await new Promise(resolve => setTimeout(resolve, 165));
     };
     await move(x, y);
@@ -222,8 +307,12 @@ async function webPage(origin, bot, input) {
                 && scroller.scrollWidth <= scroller.clientWidth) scroller = scroller.parentElement;
             const delta = (input.amount ?? 500) * (["up", "left"].includes(input.direction) ? -1 : 1);
             const horizontal = ["left", "right"].includes(input.direction);
-            (scroller ?? window).scrollBy(horizontal ? delta : 0, horizontal ? 0 : delta);
-            break;
+            const surface = scroller ?? window;
+            const before = horizontal ? surface.scrollX ?? surface.scrollLeft : surface.scrollY ?? surface.scrollTop;
+            surface.scrollBy({ left: horizontal ? delta : 0, top: horizontal ? 0 : delta, behavior: "auto" });
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const after = horizontal ? surface.scrollX ?? surface.scrollLeft : surface.scrollY ?? surface.scrollTop;
+            return { done: true, scrolled: Math.round(after - before) };
         }
         case "select":
         case "type": {
@@ -236,8 +325,17 @@ async function webPage(origin, bot, input) {
                 || node instanceof HTMLInputElement && ["text", "search", "email", "url", "tel"].includes(node.type))) {
                 node.focus();
                 if (!live() || document.activeElement !== node) return fail("That field changed.");
-                if (node.type === "email") node.value = input.text;
-                else node.setRangeText(input.text, node.selectionStart ?? 0, node.selectionEnd ?? node.value.length, "end");
+                const start = node.selectionStart ?? 0;
+                const end = node.selectionEnd ?? node.value.length;
+                const value = node.type === "email" ? input.text : `${node.value.slice(0, start)}${input.text}${node.value.slice(end)}`;
+                const before = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: input.text });
+                if (!node.dispatchEvent(before)) return fail("The page did not accept text in that field.");
+                if (!live() || document.activeElement !== node) return fail("That field changed.");
+                const setter = Object.getOwnPropertyDescriptor(node instanceof HTMLTextAreaElement
+                    ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")?.set;
+                setter?.call(node, value);
+                const caret = node.type === "email" ? input.text.length : start + input.text.length;
+                if (node.type !== "email") node.setSelectionRange?.(caret, caret);
             } else {
                 return fail("This field needs browser debugger support.");
             }

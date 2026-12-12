@@ -225,6 +225,15 @@ internal sealed class LedgerRow : StackPanel
     // name can therefore be read instead of being squeezed between its icon, duration, state, disclosure, and copy.
     private void LayLine()
     {
+        if (step?.Calls is [{ Tool: "local.browser" }] && ActualWidth > 0)
+        {
+            label.MaxWidth = ActualWidth / 2;
+        }
+        else
+        {
+            label.MaxWidth = double.PositiveInfinity;
+        }
+
         var useNarrow = ActualWidth > 0 && ActualWidth < Tokens.Number("DvEntryWidth");
         if (narrow == useNarrow)
         {
@@ -323,6 +332,7 @@ internal sealed class LedgerRow : StackPanel
         kind.NameOfIcon = icon.Shape;
         kind.ColorToken = icon.ColorToken;
         label.Text = TurnLedger.Label(shown);
+        LayLine();
         label.Foreground = Tokens.Brush(this, "DvText");
         summary.Text = TurnLedger.Summary(shown);
         summary.Foreground = Tokens.Brush(this, "DvText2");
@@ -438,6 +448,11 @@ internal sealed class LedgerRow : StackPanel
         if (card.Output.Count > 0)
         {
             body.Children.Add(Pieces.Part(ToolCallCardViewModel.OutputTitle, Output(card)));
+        }
+
+        if (card.HasScreenPreview && Parameters?.ReadScreen is { } read)
+        {
+            body.Children.Add(new ScreenPreviewButton(card.Id, read));
         }
 
         if (card.Result is { } result || card.ExitCode is not null)

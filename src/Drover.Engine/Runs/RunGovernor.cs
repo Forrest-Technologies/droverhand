@@ -14,7 +14,8 @@ public sealed class RunGovernor(
     ILogger logger,
     bool modelSeesImages = false,
     RunFiles? files = null,
-    RunExecutor.ChildRuns? children = null) : IRunGovernor
+    RunExecutor.ChildRuns? children = null,
+    ScreenPreviews? previews = null) : IRunGovernor
 {
     #region Private Fields
 
@@ -655,6 +656,13 @@ public sealed class RunGovernor(
             () => session.Taint(SourceName(toolCall)),
             images.Add)
         {
+            PreviewScreen = png =>
+            {
+                if (session.Thread.AudienceUserId == session.Tenant.UserId)
+                {
+                    previews?.Keep(session.Tenant, ToolCallIds.For(session.RunId, toolCall.CallId), png);
+                }
+            },
             ModelSeesImages = modelSeesImages,
             IsToolOffered = session.OffersBuiltin,
             ResultCharacterLimit = session.Options.MaxToolResultCharacters,

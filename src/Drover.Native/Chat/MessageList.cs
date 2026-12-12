@@ -676,6 +676,7 @@ public sealed class MessageList : Grid
             ForgottenNotes = forgotten,
             MemoryHref = list.MemoryHref,
             Takeovers = list.Takeovers,
+            ReadScreen = list.ReadScreen,
             ReadWhole = list.ReadWhole,
             LoadUsage = list.LoadUsage,
             ShowVersion = list.OnShowVersion is null ? null : cachedShowVersion,

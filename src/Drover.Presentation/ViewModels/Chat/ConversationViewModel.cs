@@ -217,6 +217,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         List.Reply = Reply;
         List.Forget = Forget;
         List.ReadWhole = ReadWhole;
+        List.ReadScreen = (id, token) => api.GetScreenPreview(SpaceId, id, token);
         List.LoadUsage = runId => api.GetRunUsage(SpaceId, runId);
         List.Logger = logger;
         Messages = Build();

@@ -102,6 +102,43 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
     #region Jobs
 
     [Fact]
+    public async Task Only_the_configured_reader_sees_the_picture_and_question_for_a_text_bot()
+    {
+        var reader = new ScriptedModelProvider(new ScriptedModel([new TextOutput("The sample is ready.")]), LocalScreenToolsTests.ReaderKind);
+        var model = new ScriptedModel(
+            [new ToolCallOutput("shot", "local_browser", """{"action":"screenshot","tab":42,"question":"Is the sample ready?"}""")],
+            [new TextOutput("Ready.")]);
+        await using var world = await RunWorld.Create(postgres, model,
+            everyHost: services => services.AddSingleton<IModelClientProvider>(reader));
+        await LocalScreenToolsTests.SetReader(world, RunWorld.NewModelKey());
+        var browser = await Browser(world);
+        await world.Grant(LocalBrowser.Name, GrantEffect.Allow);
+        var host = world.StartHost();
+        await using var device = new ScriptedComputer(host, world.SpaceId, world.UserId, browser)
+        {
+            Answer = _ => (JsonElement.Parse("{}"), false),
+            Picture = _ => TestPng.Make(800, 600),
+        };
+
+        var run = await world.Post(await world.NewThread(), "Check the sample");
+        (await world.WaitForStatus(run, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        device.Jobs.Single().Request.TryGetProperty("question", out _).Should().BeFalse();
+        var message = reader.Requests.Single().Messages.Single();
+        message.Contents.OfType<ModelText>().Single().Text.Should().Contain("Is the sample ready?");
+        message.Contents.OfType<ModelData>().Should().ContainSingle();
+        world.Model.ImagesSeen.Should().OnlyContain(images => images.Count == 0);
+        var result = (await world.ReadToolCalls(run)).Single().Result!.Value;
+        result.GetProperty("description").GetString().Should().Be("The sample is ready.");
+    }
+
+
+    [Theory]
+    [InlineData("""{"action":"network","tab":1}""", ConnectorJobKind.ScreenLook)]
+    [InlineData("""{"action":"handoff","tab":1,"find":"Password"}""", ConnectorJobKind.ScreenClick)]
+    public void Diagnostics_and_private_entry_use_the_normal_browser_gate(string json, ConnectorJobKind kind) =>
+        BrowserCommand.Read(JsonElement.Parse(json)).Kind().Should().Be(kind);
+
+    [Fact]
     public async Task A_named_request_reaches_only_the_matching_browser_regardless_of_case()
     {
         var model = new ScriptedModel(
@@ -167,7 +204,7 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
     {
         var model = new ScriptedModel(
             [new ToolCallOutput("first", "local_browser", """{"action":"read","tab":42,"find":"Sample"}""")],
-            [new ToolCallOutput("second", "local_browser", """{"action":"screenshot","tab":42}""")],
+            [new ToolCallOutput("second", "local_browser", """{"action":"screenshot","tab":42,"question":"What page is displayed?"}""")],
             [new TextOutput("Read.")]);
         await using var world = await RunWorld.Create(postgres, model);
         await world.Read(async db =>
@@ -181,7 +218,7 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
         var host = world.StartHost();
         await using var device = new ScriptedComputer(host, world.SpaceId, world.UserId, browser)
         {
-            Answer = _ => (JsonElement.Parse("""{"text":"Sample page"}"""), false),
+            Answer = _ => (JsonElement.Parse("""{"text":"Sample page","cssWidth":400,"cssHeight":300}"""), false),
             Picture = job => job.Request.GetProperty("action").GetString() == "screenshot"
                 ? TestPng.Make(800, 600)
                 : null,
@@ -208,6 +245,21 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
         calls[0].Result!.Value.GetRawText().Should().Contain("Sample page");
         calls[1].Result!.Value.GetProperty("picture").GetString().Should().Be("attached");
         world.Model.ImagesSeen[2].Should().ContainSingle();
+        device.Jobs[^1].Request.TryGetProperty("question", out _).Should().BeFalse();
+        var previews = host.Services.GetRequiredService<ScreenPreviews>();
+        var id = calls[1].Id;
+        calls[1].Result!.Value.GetProperty("cssWidth").GetInt32().Should().Be(400);
+        calls[1].Result!.Value.GetProperty("width").GetInt32().Should().Be(800);
+        previews.Read(world.SpaceId, world.UserId, id).Should().Equal(TestPng.Make(800, 600));
+        previews.Read(Guid.NewGuid(), world.UserId, id).Should().BeNull();
+        previews.Read(world.SpaceId, Guid.NewGuid(), id).Should().BeNull();
+
+        var clock = new FakeTimeProvider();
+        using var expiring = new ScreenPreviews(clock);
+        var tenant = host.Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId);
+        expiring.Keep(tenant, id, TestPng.Make(800, 600)).Should().BeTrue();
+        clock.Advance(TimeSpan.FromMinutes(10));
+        expiring.Read(world.SpaceId, world.UserId, id).Should().BeNull();
     }
 
     [Fact]
@@ -265,6 +317,10 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
     }
 
     [Theory]
+    [InlineData("""{"action":"handoff","tab":1,"find":"Password","text":"not allowed"}""")]
+    [InlineData("""{"action":"handoff","tab":1}""")]
+    [InlineData("""{"action":"network"}""")]
+    [InlineData("""{"action":"read","tab":1,"question":"wrong action"}""")]
     [InlineData("""{"action":"tabs","botId":"other"}""")]
     [InlineData("""{"action":"tabs","origin":"https://other.example"}""")]
     [InlineData("""{"action":"open","url":"file:///private"}""")]

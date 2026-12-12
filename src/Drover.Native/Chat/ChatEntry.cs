@@ -45,6 +45,8 @@ public sealed record ChatEntryParameters(string BotName, int BotHue)
     /// <summary>What a request for a person at the bot's screen needs here. Without it such a request is a plain tool card.</summary>
     public ScreenTakeovers? Takeovers { get; init; }
 
+    /// <summary>Reads a recent screenshot only when the person opens it.</summary>
+    public Func<Guid, CancellationToken, Task<byte[]>>? ReadScreen { get; init; }
     /// <summary>Reads a text file whole, for a file card that shows only its first lines.</summary>
     public Func<SharedFile, Task<FileText>>? ReadWhole { get; init; }
 
@@ -1615,6 +1617,7 @@ public sealed class ChatEntry : ContentControl
             TimeFormat = parameters.TimeFormat,
             Style = parameters.Style,
             Decide = parameters.Decide,
+            ReadScreen = parameters.ReadScreen,
             ReadWhole = parameters.ReadWhole,
             Takeovers = ChatRows.ForBotBeneath(parameters.Takeovers, work),
         };

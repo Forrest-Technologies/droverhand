@@ -3135,7 +3135,7 @@ try {
                     await openBeside(page, 'Files');
                     const panel = page.getByRole('region', { name: 'Files exchanged with Sample bot', exact: true });
                     await checkSingleInlinePicture(panel, panelFile);
-                    await checkPictureDialog(page, panel, panelFile);
+                    await checkPictureDialog(page, panel, panelFile, width, theme);
                     const panelPicturePath = `/api/spaces/${spaceId}/files/${panelFile.id}/native-preview`;
                     assert.equal(previewRequestCount(panelPicturePath), 1, 'The Files panel reads its inline picture once.');
 
@@ -4699,7 +4699,7 @@ async function checkMediaDialog(page, width, theme) {
     assert.equal(page.url(), address);
 }
 
-async function checkPictureDialog(page, surface, file) {
+async function checkPictureDialog(page, surface, file, width, theme) {
     const address = page.url();
     const opener = surface.getByRole('button', { name: `View ${file.name}`, exact: true });
     // Use the button coordinates. Uno's canvas receives the pointer event above its semantic button.
@@ -4710,6 +4710,19 @@ async function checkPictureDialog(page, surface, file) {
     await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
     const download = page.getByRole('button', { name: `Download ${file.name}`, exact: true });
     await download.waitFor({ state: 'attached' });
+    const zoomIn = page.getByRole('button', { name: 'Zoom in', exact: true });
+    const zoomOut = page.getByRole('button', { name: 'Zoom out', exact: true });
+    const fit = page.getByRole('button', { name: 'Fit picture', exact: true });
+    await zoomIn.waitFor({ state: 'attached' });
+    assert.equal(await zoomOut.isDisabled(), true, 'A picture opens fitted.');
+    assert.equal(await fit.isDisabled(), true, 'Fit is unavailable while the whole picture already shows.');
+    await zoomIn.press('Enter');
+    assert.equal(await zoomOut.isEnabled(), true, 'Zoom in changes the view.');
+    assert.equal(await fit.isEnabled(), true, 'An enlarged picture can return to fit.');
+    await page.keyboard.press('ArrowRight');
+    await page.screenshot({ path: path.join(pictures, `picture-viewer-zoomed-${width}-${theme}.png`) });
+    await fit.press('Enter');
+    assert.equal(await fit.isDisabled(), true, 'Fit returns the picture to its opening view.');
     await page.keyboard.press('Escape');
     await download.waitFor({ state: 'detached' });
     assert.equal(page.url(), address);

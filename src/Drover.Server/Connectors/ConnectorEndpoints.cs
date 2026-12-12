@@ -12,6 +12,7 @@ public static class ConnectorEndpoints
     public static IEndpointRouteBuilder MapSpaceConnectorEndpoints(this RouteGroupBuilder root)
     {
         var group = root.MapGroup("/connectors");
+        group.MapGet("/screens/{callId:guid}", Screen).WithName("GetScreenPreview");
         group.MapGet("/", List).AddEndpointFilter<TenantScopeFilter>().WithName("ListConnectors");
         group.MapPost("/pairing", CreatePairing).AddEndpointFilter<TenantScopeFilter>().WithName("CreateConnectorPairing");
         group.MapDelete("/{connectorId:guid}", Remove).WithName("RemoveConnector");
@@ -62,6 +63,16 @@ public static class ConnectorEndpoints
     #endregion
 
     #region Space Endpoints
+
+    private static IResult Screen(Guid callId, HttpContext context, ScreenPreviews previews)
+    {
+        var access = context.GetSpaceAccess();
+        context.Response.Headers.CacheControl = "private, no-store";
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+        return previews.Read(access.SpaceId, access.UserId, callId) is { } bytes
+            ? Results.Bytes(bytes, "image/png")
+            : Results.NotFound();
+    }
 
     private static async Task<Ok<List<ConnectorSummary>>> List(HttpContext context, ConnectorService connectors) =>
         TypedResults.Ok(await connectors.ListPaired(context.RequestAborted));

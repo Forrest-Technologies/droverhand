@@ -9,7 +9,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
 {
     #region Private Fields
 
-    private const string ReaderKind = "scripted_reader";
+    internal const string ReaderKind = "scripted_reader";
 
     private const string ReaderModel = "reader-model";
 
@@ -1003,7 +1003,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     }
 
     /// <summary>Sets a second model, of a provider of its own with its own key, to read the screen for the world's bot.</summary>
-    private static async Task SetReader(RunWorld world, string readerKey)
+    internal static async Task SetReader(RunWorld world, string readerKey)
     {
         var connectionId = await world.Transact(async services =>
         {

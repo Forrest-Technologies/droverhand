@@ -210,6 +210,8 @@ public sealed class MessageListViewModel : ObservableObject
     /// <summary>The bot's Limits settings, for a person who can edit the bot; null for everyone else.</summary>
     public string? LimitsHref { get; set; }
 
+    /// <summary>Reads a recent screenshot only when the person opens it.</summary>
+    public Func<Guid, CancellationToken, Task<byte[]>>? ReadScreen { get; set; }
     /// <summary>Reads a text file's whole content for "Show all".</summary>
     public Func<SharedFile, Task<FileText>>? ReadWhole { get; set; }
 
