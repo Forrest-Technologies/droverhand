@@ -7,31 +7,36 @@
     // element pointer-transparent so the canvas receives the input, which leaves only the anchor's keydown handler
     // able to invoke a link: a pointer click can never reach it. Give the anchors pointer input back, so a pointer
     // click and a keypress take the same invoke path, and the app still decides which addresses may be opened.
+    // The same transparency blocks iOS Safari's soft keyboard: a tap on the canvas only focuses the mirrored
+    // input programmatically, and Safari refuses to raise the keyboard without a real user-gesture focus on the
+    // input itself. Give text and password fields pointer input back for the same reason.
     const link = 'a:not([href]):not([role])';
     const semanticLink = '#uno-semantics-root a[role="link"]:not([href])';
+    const semanticText = '#uno-semantics-root input, #uno-semantics-root textarea';
+    const semanticPointer = `${semanticLink}, ${semanticText}`;
     // The text-selection checks load this script with a document that has no createElement. The style is only a
     // browser concern, so a stub without it simply runs the rest of the adapter as before.
     if (typeof document.createElement === 'function') {
         const styles = document.createElement('style');
-        styles.textContent = `${semanticLink} { pointer-events: auto !important; }`;
+        styles.textContent = `${semanticPointer} { pointer-events: auto !important; }`;
         document.head.appendChild(styles);
     }
 
     // Uno also sends pointer presses caught at the body to the canvas. Route primary presses on a semantic
-    // link through its DOM click handler so the canvas cannot activate the same link a second time.
-    const linkPointers = new Set();
+    // link or text field through the DOM element so the canvas cannot activate or focus it a second time.
+    const fieldPointers = new Set();
     document.addEventListener('pointerdown', event => {
-        if (event.button === 0 && event.target instanceof Element && event.target.closest(semanticLink)) {
-            linkPointers.add(event.pointerId);
+        if (event.button === 0 && event.target instanceof Element && event.target.closest(semanticPointer)) {
+            fieldPointers.add(event.pointerId);
             event.stopPropagation();
         }
     }, true);
     document.addEventListener('pointerup', event => {
-        if (linkPointers.delete(event.pointerId)) {
+        if (fieldPointers.delete(event.pointerId)) {
             event.stopPropagation();
         }
     }, true);
-    document.addEventListener('pointercancel', event => linkPointers.delete(event.pointerId), true);
+    document.addEventListener('pointercancel', event => fieldPointers.delete(event.pointerId), true);
 
     function stopActivationKey(event) {
         if (event.key === 'Enter' || event.key === ' ') {

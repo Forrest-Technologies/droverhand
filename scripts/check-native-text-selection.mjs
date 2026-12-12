@@ -178,6 +178,11 @@ function runSelect(environment, target) {
 }
 
 const tests = [
+    ['semantic text fields share pointer-events with links so a mobile browser can open its keyboard', () => {
+        assert.match(adapter, /#uno-semantics-root input, #uno-semantics-root textarea/);
+        assert.match(adapter, /semanticPointer/);
+        assert.match(adapter, /pointer-events: auto !important/);
+    }],
     ['document selection ignores a stale shared-input restore for a semantic field', () => {
         const environment = makeEnvironment();
         const input = new environment.HTMLTextAreaElement(
