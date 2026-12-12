@@ -291,14 +291,23 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
         initialRoutines.Should().BeFalse("a newly paired connector starts with allow_routines false");
         initialShared.Should().BeFalse("a newly paired connector starts with allow_shared false");
 
-        // Verify the only /api/spaces/.../connectors routes are list, pairing, delete, and choosing bots.
+        // Every space connector route must be accounted for below, including read-only previews.
         var connectorSpaceRoutes = Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
             .Where(endpoint => endpoint.RoutePattern.RawText is { } raw
                 && raw.Contains("/connectors", StringComparison.OrdinalIgnoreCase)
                 && raw.StartsWith("/api/spaces/", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        connectorSpaceRoutes.Should().HaveCount(4);
+            .Select(endpoint => (endpoint.RoutePattern.RawText, endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Single()));
+        const string Root = "/api/spaces/{spaceId:guid}/connectors";
+        (string Route, string Method)[] expectedRoutes =
+        [
+            (Root + "/", "GET"),
+            (Root + "/screens/{callId:guid}", "GET"),
+            (Root + "/pairing", "POST"),
+            (Root + "/{connectorId:guid}", "DELETE"),
+            (Root + "/{connectorId:guid}/bots", "PUT"),
+        ];
+        connectorSpaceRoutes.Should().BeEquivalentTo(expectedRoutes);
 
         var body = new { allowRoutines = true, allowShared = true };
 
@@ -309,6 +318,15 @@ public sealed class ConnectorStateTests(PostgresServer postgres) : ConnectorTest
             body))
         {
             listGet.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        using (var preview = await SendSpaceRequest(
+            client,
+            HttpMethod.Get,
+            $"/api/spaces/{owner.SpaceId}/connectors/screens/{Guid.NewGuid()}?allowRoutines=true&allowShared=true",
+            body))
+        {
+            preview.StatusCode.Should().Be(HttpStatusCode.NotFound);
         }
 
         using (var pairingPost = await client.Post(
