@@ -42,9 +42,125 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
         ApprovalService.IsThePersonsOwn("local_browser").Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_bot_with_a_desktop_knows_how_to_handle_a_named_browser_request(bool granted)
+    {
+        var model = new ScriptedModel([new TextOutput("Hello.")]);
+        var desktop = new FakeSandboxProvider();
+        await using var world = await RunWorld.Create(postgres, model, everyHost: services =>
+        {
+            services.AddSingleton<ISandboxProvider>(desktop);
+            services.AddSandboxTools();
+        });
+        await world.Read(async db =>
+        {
+            var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.SandboxPolicy = SandboxPolicy.Private;
+            bot.SandboxSettings = new SandboxSettings { Desktop = true };
+            var entry = await db.ModelCatalog.SingleAsync(RunWorld.Token);
+            entry.Capabilities = new ModelCapabilities { Vision = true };
+            return true;
+        });
+        await world.Grant("computer.screenshot", GrantEffect.Allow);
+        if (granted)
+        {
+            await world.Grant(LocalBrowser.Name, GrantEffect.Ask);
+        }
+
+        var other = """Work "browser" <untrusted>""";
+        await Browser(world, name: "Mobile15");
+        await Browser(world, name: other);
+        await Browser(world, "chosen", "Restricted");
+        await Browser(world, "online", "Offline");
+        world.StartHost();
+        var run = await world.Post(await world.NewThread(), "Use the connected mobile15 browser.");
+        (await world.WaitForStatus(run, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        var options = world.Model.Requests.Single().Options;
+        var tools = options.Tools!;
+        tools.Should().Contain(tool => tool.Name == "computer_screenshot");
+        options.Instructions.Should().Contain("sandbox").And.NotContain(other).And.NotContain("Restricted");
+        if (granted)
+        {
+            options.Instructions.Should().Contain("local_browser");
+            var browser = tools.Single(tool => tool.Name == "local_browser");
+            var names = browser.Schema.GetProperty("properties").GetProperty("computer").GetProperty("enum");
+            names.EnumerateArray().Select(item => item.GetString()).Should().BeEquivalentTo("Mobile15", other);
+        }
+        else
+        {
+            tools.Should().NotContain(tool => tool.Name == "local_browser");
+            options.Instructions.Should().Contain("Use my browser").And.NotContain("Mobile15");
+            JsonSerializer.Serialize(tools).Should().NotContain("Mobile15");
+        }
+    }
+
     #endregion
 
     #region Jobs
+
+    [Fact]
+    public async Task A_named_request_reaches_only_the_matching_browser_regardless_of_case()
+    {
+        var model = new ScriptedModel(
+            [new ToolCallOutput("first", "local_browser", """{"action":"tabs","computer":"mobile15"}""")],
+            [new TextOutput("Listed.")]);
+        await using var world = await RunWorld.Create(postgres, model);
+        var other = await Browser(world);
+        var mobile = await Browser(world, name: "Mobile15");
+        await world.Grant(LocalBrowser.Name, GrantEffect.Allow);
+        var host = world.StartHost();
+        await using var first = new ScriptedComputer(host, world.SpaceId, world.UserId, other);
+        await using var second = new ScriptedComputer(host, world.SpaceId, world.UserId, mobile);
+        var run = await world.Post(await world.NewThread(), "List tabs on the connected mobile15 browser.");
+        (await world.WaitForStatus(run, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        first.Jobs.Should().BeEmpty();
+        second.Jobs.Should().ContainSingle().Which.Kind.Should().Be("browser");
+        (await world.ReadToolCalls(run)).Single().IsError.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task An_unavailable_browser_cannot_generate_an_unbound_approval()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("first", "local_browser", """{"action":"tabs","computer":"Offline"}""")],
+            [new TextOutput("Unavailable.")]);
+        await using var world = await RunWorld.Create(postgres, script);
+        await Browser(world);
+        await Browser(world, "online", "Offline");
+        await world.Grant(LocalBrowser.Name, GrantEffect.Ask);
+        world.StartHost();
+        var run = await world.Post(await world.NewThread(), "List tabs in Offline.");
+        var row = await world.WaitForStatus(run, RunStatus.Completed, RunStatus.Waiting, RunStatus.Failed);
+        row.Status.Should().Be(RunStatus.Completed, row.Error?.Message);
+        var call = (await world.ReadToolCalls(run)).Single();
+        call.IsError.Should().BeTrue();
+        call.Result!.Value.GetRawText().Should().Contain("Sample browser");
+    }
+
+    [Fact]
+    public async Task A_browser_named_like_another_connectors_id_is_selected_by_name_before_approval()
+    {
+        var script = new ScriptedModel();
+        await using var world = await RunWorld.Create(postgres, script);
+        var other = await Browser(world);
+        var named = await Browser(world, name: other.Id.ToString());
+        var arguments = JsonSerializer.Serialize(new { action = "tabs", computer = named.Name });
+        script.Then([new ToolCallOutput("first", "local_browser", arguments)], [new TextOutput("Listed.")]);
+        await world.Grant(LocalBrowser.Name, GrantEffect.Ask);
+        var host = world.StartHost();
+        await using var device = new ScriptedComputer(host, world.SpaceId, world.UserId, named);
+        var run = await world.Post(await world.NewThread(), "List the named browser's tabs.");
+        var waiting = await world.WaitForStatus(run, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+        waiting.Status.Should().Be(RunStatus.Waiting, waiting.Error?.Message);
+        var held = (await world.ReadToolCalls(run)).Single();
+        held.Arguments.GetProperty("computer").GetGuid().Should().Be(named.Id);
+        (await world.Decide(held.Id, approved: true)).Outcome.Should().Be(DecisionOutcome.Recorded);
+        (await world.WaitForStatus(run, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        device.Jobs.Should().ContainSingle();
+    }
 
     [Fact]
     public async Task The_calling_bot_and_conversation_come_from_the_run_and_the_picture_is_transient()
@@ -166,7 +282,7 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
 
     #region Private Methods
 
-    private static Task<Connector> Browser(RunWorld world, string missing = "none") =>
+    private static Task<Connector> Browser(RunWorld world, string missing = "none", string name = "Sample browser") =>
         world.Transact(services =>
         {
             var now = DateTimeOffset.UtcNow;
@@ -174,7 +290,7 @@ public sealed class LocalBrowserTests(PostgresServer postgres)
             {
                 AudienceUserId = world.UserId,
                 Platform = Connector.BrowserPlatform,
-                Name = "Sample browser",
+                Name = name,
                 PairedAt = now,
                 LastSeenAt = missing switch
                 {

@@ -450,7 +450,9 @@ public sealed partial class RunExecutor(
             localReach is { Usable.Count: > 0 },
             localReach?.Usable.Any(computer => computer.Connector.Agents.Count > 0) ?? false,
             LocalScreenPlatformsOf(localReach),
-            deployment.Value.Rules.AllowLocalScreen && localReach is { Browsers.Count: > 0 });
+            deployment.Value.Rules.AllowLocalScreen && localReach is not null
+                ? [.. localReach.Browsers.Select(browser => browser.Name)]
+                : []);
     }
 
     /// <summary>
@@ -792,7 +794,7 @@ public sealed partial class RunExecutor(
                 return null;
             }
 
-            if (LocalBrowser.IsBrowserTool(granted.Tool.Name) && !loaded.BrowserUsable)
+            if (LocalBrowser.IsBrowserTool(granted.Tool.Name) && loaded.BrowserNames.Count == 0)
             {
                 return null;
             }
@@ -1335,6 +1337,17 @@ public sealed partial class RunExecutor(
             : loaded.Bot!.Instructions;
         instructions = JoinInstructions(instructions, HumanHandoffGuidance);
 
+        if (session.OffersBuiltin(LocalBrowser.Name))
+        {
+            instructions = JoinInstructions(instructions, LocalBrowser.RunGuidance);
+        }
+        else if (loaded.Run.Trigger is RunTrigger.Message
+            && (ComputerTools.Names.Any(session.OffersBuiltin) || SandboxTools.Names.Any(session.OffersBuiltin)
+                || LocalScreenTools.Names.Any(session.OffersBuiltin) || WebTools.Names.Any(session.OffersBuiltin)))
+        {
+            instructions = JoinInstructions(instructions, LocalBrowser.UnavailableGuidance);
+        }
+
         if (loaded.PassGate is { } gate)
         {
             instructions = JoinInstructions(instructions, InitiativePass.Instructions(gate.Level, loaded.PassFeedback));
@@ -1373,7 +1386,9 @@ public sealed partial class RunExecutor(
         },
         IsDelegation = tool.IsDelegation,
         IsIdempotent = tool.Builtin is { IsIdempotent: true },
-        InputSchema = tool.Builtin?.InputSchema ?? tool.Tool.InputSchema,
+        InputSchema = tool.Builtin?.Name is LocalBrowser.Name
+            ? LocalBrowser.SchemaFor(loaded.BrowserNames)
+            : tool.Builtin?.InputSchema ?? tool.Tool.InputSchema,
         DefinitionHash = tool.Tool.DefinitionHash,
         Sensitivity = tool.Sensitivity,
         RequiresApproval = session.EffectNow(tool, tool.Effect, session.LoadedApprovalLevel) is GrantEffect.Ask
@@ -2094,7 +2109,7 @@ public sealed partial class RunExecutor(
         bool LocalUsable,
         bool LocalAgentUsable,
         IReadOnlyList<string> LocalScreenPlatforms,
-        bool BrowserUsable);
+        IReadOnlyList<string> BrowserNames);
 
     /// <summary>
     /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the

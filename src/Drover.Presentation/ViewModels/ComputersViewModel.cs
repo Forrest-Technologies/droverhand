@@ -214,6 +214,14 @@ public sealed partial class ComputersViewModel(
     public const string ScreenToolsSentence =
         "A bot can use it once its tools under \"Your computers\" are on. Open the bot, then Tools.";
 
+    private const string BrowserGrantWords =
+        "\"Use my browser\" set to Ask or Allow under Tools > Your computers";
+
+    private const string PrivateBrowserChatWords = "Start in a private chat with the bot.";
+
+    public const string BrowserToolsSentence =
+        $"A bot also needs {BrowserGrantWords}. {PrivateBrowserChatWords}";
+
     public const string OpenBotsWords = "Open your bots";
 
     public const string BotsAddress = Addresses.Bots;
@@ -231,6 +239,12 @@ public sealed partial class ComputersViewModel(
 
     public const string ChosenSheetSentence =
         "Only the bots you tick can use this computer. A bot that hands work to another does not pass its place on: tick each one.";
+
+    public const string AllBrowserBotsSheetSentence =
+        $"Every bot is eligible. Each also needs {BrowserGrantWords}. {PrivateBrowserChatWords}";
+
+    public const string ChosenBrowserBotsSheetSentence =
+        $"Only the bots you tick are eligible. Each also needs {BrowserGrantWords}. {PrivateBrowserChatWords}";
 
     public const string BotsLoadingWords = "Loading your bots.";
 
@@ -468,7 +482,9 @@ public sealed partial class ComputersViewModel(
     public string BotsSheetTitleWords => BotsSheetTitle(BotsComputerName);
 
     /// <summary>What the switch in the sheet means as it stands now.</summary>
-    public string BotsSentence => OnlyChosenDraft ? ChosenSheetSentence : AllBotsSheetSentence;
+    public string BotsSentence => Computers.FirstOrDefault(row => row.Id == BotsFor)?.Platform is "chromium"
+        ? OnlyChosenDraft ? ChosenBrowserBotsSheetSentence : AllBrowserBotsSheetSentence
+        : OnlyChosenDraft ? ChosenSheetSentence : AllBotsSheetSentence;
 
     public bool BotsLoading => BotsOpen && SpaceBots is null && BotsProblem is null;
 
@@ -534,6 +550,17 @@ public sealed partial class ComputersViewModel(
             (true, 1) => $"Only {names[0]} can use it.",
             (true, <= 3) => $"Only {string.Join(", ", names.Take(names.Count - 1))} and {names[^1]} can use it.",
             _ => $"Only {string.Join(", ", names.Take(3))} and {names.Count - 3} more can use it.",
+        };
+
+    public static string BrowserBotsWordsOf(bool onlyChosen, IReadOnlyList<string> names) =>
+        (onlyChosen, names.Count) switch
+        {
+            (false, _) => "Every bot is eligible for this browser.",
+            (true, 0) => "No bot is eligible for this browser until you choose one.",
+            (true, 1) => $"Only {names[0]} is eligible for this browser.",
+            (true, <= 3) =>
+                $"Only {string.Join(", ", names.Take(names.Count - 1))} and {names[^1]} are eligible for this browser.",
+            _ => $"Only {string.Join(", ", names.Take(3))} and {names.Count - 3} more are eligible for this browser.",
         };
 
     public static string CommandAccessibleName(string command) => $"{CommandLabel}: {command}";
@@ -937,7 +964,9 @@ public sealed partial class ComputersViewModel(
             ScreenWords: ScreenWordsOf(connector, phone),
             OnlyChosenBots: connector.OnlyChosenBots,
             ChosenBots: chosen,
-            BotsWords: BotsWordsOf(connector.OnlyChosenBots, [.. chosen.Select(bot => bot.Name)]),
+            BotsWords: connector.Platform is "chromium"
+                ? BrowserBotsWordsOf(connector.OnlyChosenBots, [.. chosen.Select(bot => bot.Name)])
+                : BotsWordsOf(connector.OnlyChosenBots, [.. chosen.Select(bot => bot.Name)]),
             ChooseBotsLabel: ChooseBotsAccessibleName(connector.Name));
     }
 

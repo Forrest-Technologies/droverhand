@@ -139,7 +139,7 @@ function render() {
     elements["server-line"].textContent = `${state.credential.accountName} · ${state.credential.spaceName}`;
     elements["server-origin"].textContent = state.credential.origin;
     elements["access-mode"].value = state.mode;
-    elements["access-mode"].disabled = !state.compatible || state.blocked;
+    elements["access-mode"].disabled = !state.compatible || state.blocked || state.resuming;
     elements["pause-access"].hidden = state.paused || state.blocked;
     elements["resume-access"].hidden = (!state.paused && !state.blocked) || !state.compatible;
     elements["share-tab"].disabled = state.paused || state.blocked || !state.compatible;

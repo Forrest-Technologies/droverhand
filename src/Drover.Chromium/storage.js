@@ -1,6 +1,14 @@
 const CREDENTIAL_KEY = "connectorCredential";
 const SETTINGS_KEY = "browserSettings";
 
+// A later pause, block or disconnect must stay in effect after a worker restart.
+let settingsWrites = Promise.resolve();
+
+function writeSettings(write) {
+    settingsWrites = settingsWrites.catch(() => undefined).then(write);
+    return settingsWrites;
+}
+
 export const extensionStorage = {
     async protect() {
         await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
@@ -22,11 +30,11 @@ export const extensionStorage = {
         return (await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY] ?? null;
     },
 
-    async saveSettings(settings) {
-        await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
+    saveSettings(settings) {
+        return writeSettings(() => chrome.storage.local.set({ [SETTINGS_KEY]: settings }));
     },
 
-    async clearSettings() {
-        await chrome.storage.local.remove(SETTINGS_KEY);
+    clearSettings() {
+        return writeSettings(() => chrome.storage.local.remove(SETTINGS_KEY));
     },
 };

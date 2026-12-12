@@ -1,6 +1,7 @@
 import { ConnectorClient, ConnectorError } from "./connector-client.js";
 import { approve, decisionMatches, defaultSettings, mayRun, normalizeSettings, waitForDecision } from "./consent.js";
 import { execute, forgetAll, release, share, setStopHandler } from "./control.js";
+import { supportsDebugger } from "./mobile.js";
 import { extensionStorage } from "./storage.js";
 
 const POLL_ALARM = "drover-browser-poll";
@@ -18,6 +19,7 @@ let status = "Starting";
 let retryTimer = null;
 let reportedEnabled = null;
 let withdrawing = Promise.resolve();
+let resuming = false;
 let stateReporting = Promise.resolve();
 let failedPolls = 0;
 let nextWakeDelay = null;
@@ -82,6 +84,7 @@ async function initialize() {
 
 async function wake() {
     await ensureInitialized();
+    if (resuming) return;
     if (!compatible()) {
         status = "Browser tab control is unavailable";
         await reportState(false).catch(() => undefined);
@@ -223,7 +226,8 @@ async function handleJob(job) {
 async function ask(request) {
     status = `${botName(request)} requests browser access`;
     active.notificationId = `drover-browser-${active.job.id}`;
-    active.decision = { ...deferred(), nonce: crypto.randomUUID(), jobId: active.job.id };
+    const decision = { ...deferred(), nonce: crypto.randomUUID(), jobId: active.job.id };
+    active.decision = decision;
     await updateAction();
     await chrome.notifications?.create?.(active.notificationId, {
         type: "basic",
@@ -233,7 +237,7 @@ async function ask(request) {
         priority: 2,
         requireInteraction: true,
     }).catch(() => undefined);
-    return waitForDecision(active.decision, active.controller.signal);
+    return waitForDecision(decision, active.controller.signal);
 }
 
 async function keepAlive(job, controller) {
@@ -286,6 +290,34 @@ async function withdraw(reason, block) {
     await withdrawn;
 }
 
+async function resumeAccess() {
+    if (!compatible()) throw new Error("This browser does not expose tab control to add-ons.");
+    const stopped = withdrawing;
+    const checkStop = () => {
+        if (stopped !== withdrawing) throw new Error("Browser access changed while it was resuming.");
+    };
+    await stopped;
+    checkStop();
+    if (!client.paired) throw new Error("Pair this browser again to resume access.");
+    // An offline pause has to withdraw old jobs before this browser can start polling again.
+    await reportState(false);
+    checkStop();
+    try {
+        await reportState(true);
+        checkStop();
+        const resumed = { ...settings, paused: false, blocked: false };
+        await extensionStorage.saveSettings(resumed);
+        checkStop();
+        settings = resumed;
+    } catch (error) {
+        // The server may have applied a change even if its reply never reached us.
+        if (stopped === withdrawing) await reportState(false).catch(() => undefined);
+        throw error;
+    }
+    status = "Connected";
+    requestWake(0);
+}
+
 async function handlePopup(message) {
     if (!message || typeof message.type !== "string") {
         throw new Error("The popup message was invalid.");
@@ -316,6 +348,7 @@ async function handlePopup(message) {
         return { ok: true, state: publicState(), credential };
     }
     if (message.type === "mode") {
+        if (resuming) throw new Error("Wait for browser access to resume, then change its mode.");
         if (!client.paired || settings.blocked) throw new Error("Resume browser access before changing its mode.");
         const mode = message.mode === "auto" ? "auto" : "ask";
         if (settings.mode === "auto" && mode === "ask" && active) {
@@ -334,22 +367,14 @@ async function handlePopup(message) {
         return { ok: true, state: publicState() };
     }
     if (message.type === "resume") {
-        if (!compatible()) {
-            throw new Error("This browser does not expose tab control to add-ons.");
+        if (resuming) throw new Error("Browser access is already resuming.");
+        resuming = true;
+        try {
+            await resumeAccess();
+            return { ok: true, state: publicState() };
+        } finally {
+            resuming = false;
         }
-        await withdrawing;
-        if (!client.paired) throw new Error("Pair this browser again to resume access.");
-        // A pause while offline still has to withdraw old jobs before this browser can start polling again.
-        await reportState(false);
-        settings = { ...settings, paused: false, blocked: false };
-        await extensionStorage.saveSettings(settings);
-        await reportState(true);
-        if (settings.paused || settings.blocked) {
-            throw new Error("Browser access changed while it was resuming.");
-        }
-        status = "Connected";
-        requestWake(0);
-        return { ok: true, state: publicState() };
     }
     if (message.type === "block") {
         await stopAccess("The person blocked browser access.", true);
@@ -393,6 +418,7 @@ function publicState() {
         credential,
         mode: settings.mode,
         paused: settings.paused,
+        resuming,
         blocked: settings.blocked,
         status,
         pending: active?.decision ? {
@@ -432,7 +458,7 @@ function isPopup(sender) {
 }
 
 function compatible() {
-    return Boolean(chrome.debugger?.attach || chrome.scripting?.executeScript);
+    return Boolean(chrome.tabs && (supportsDebugger() || typeof chrome.scripting?.executeScript === "function"));
 }
 
 function scheduleWake(milliseconds) {
@@ -464,6 +490,8 @@ function reportState(enabled) {
         if (reportedEnabled === enabled || !client.paired) {
             return;
         }
+        // A dropped response can hide a successful state change. Retry even if the next request reverses it.
+        reportedEnabled = null;
         await client.sendState(enabled);
         reportedEnabled = enabled;
     });

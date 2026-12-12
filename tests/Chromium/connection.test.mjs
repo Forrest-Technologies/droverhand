@@ -133,6 +133,36 @@ test("a stale refresh cannot overwrite a new pairing", async () => {
     assert.equal(storage.value.connectorName, "New browser");
 });
 
+for (const replace of [false, true]) {
+    test(`a delayed refresh body cannot undo ${replace ? "a replacement pairing" : "a disconnect"}`, async () => {
+        const storage = memoryStorage({ origin: "https://old.example", refreshToken: randomUUID() });
+        const started = Promise.withResolvers();
+        const body = Promise.withResolvers();
+        const token = () => ({ accessToken: randomUUID(), expiresIn: 600, refreshToken: randomUUID() });
+        const client = new ConnectorClient({
+            storage,
+            fetcher: async url => {
+                if (url.endsWith("/refresh")) {
+                    return { ok: true, status: 200, json() { started.resolve(); return body.promise; } };
+                }
+                if (url.endsWith("/pair")) return json({ ...token(), connectorName: "New browser" });
+                return new Response(null, { status: 204 });
+            },
+        });
+        await client.load();
+        const pending = client.claim();
+        await started.promise;
+        await client.forget();
+        if (replace) {
+            await client.pair({ origin: "https://new.example", code: "new", name: "New browser", version: "1.0.1" });
+        }
+        body.resolve(token());
+        await assert.rejects(pending, error => error.code === "changed");
+        assert.equal(client.credential?.origin, replace ? "https://new.example" : undefined);
+        assert.equal(storage.value?.origin, client.credential?.origin);
+    });
+}
+
 test("approval is scoped to one bot and conversation and bounded", () => {
     let settings = defaultSettings();
     const request = { bot: "Atlas", botId: randomUUID(), conversation: randomUUID() };
