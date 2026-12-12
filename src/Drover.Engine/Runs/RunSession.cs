@@ -601,6 +601,9 @@ public sealed class RunSession(
     public RunTool? FindToolByModelName(string name) =>
         tools.FirstOrDefault(tool => string.Equals(tool.ModelName, name, StringComparison.Ordinal));
 
+    public bool OffersBuiltin(string name) =>
+        FindToolByModelName(BuiltinTool.ModelName(name))?.Builtin?.Name == name;
+
     public void MarkRefused(string callId) => Call(callId).Refused = true;
 
     /// <summary>A read-only call a restart cut off, which the runtime is about to run again.</summary>

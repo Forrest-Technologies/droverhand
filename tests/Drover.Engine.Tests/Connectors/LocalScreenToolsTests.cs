@@ -244,11 +244,11 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     [Fact]
     public void A_phone_is_described_with_its_own_keys()
     {
-        LocalScreenTools.DescribeFor("Presses keys.", ["android"])
+        LocalScreenTools.DescribeFor("Presses keys.", ["android"], LocalScreenTools.KeyName, _ => true)
             .Should().Be($"Presses keys. The computer runs Android. {LocalScreenTools.AndroidKeys}");
-        LocalScreenTools.DescribeFor("Presses keys.", ["macos", "android"])
+        LocalScreenTools.DescribeFor("Presses keys.", ["macos", "android"], LocalScreenTools.KeyName, _ => true)
             .Should().Be($"Presses keys. The person's computers run Android and macOS; each result names its computer and platform. {LocalScreenTools.AndroidKeys}");
-        LocalScreenTools.DescribeFor("Presses keys.", ["macos"]).Should().NotContain("Android");
+        LocalScreenTools.DescribeFor("Presses keys.", ["macos"], LocalScreenTools.KeyName, _ => true).Should().NotContain("Android");
     }
 
     #endregion
@@ -621,6 +621,117 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task Without_direct_launch_home_reaches_the_dock_and_the_reader_finds_messages()
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_windows")],
+            [new ToolCallOutput("c2", "local_key", """{"window":"chat","keys":["Home"]}""")],
+            [new ToolCallOutput("c3", "local_windows")],
+            [new ToolCallOutput("c4", "local_look", """{"window":"launcher","question":"Where is Messages on the dock?"}""")],
+            [new ToolCallOutput("c5", "local_click", """{"window":"launcher","element":"e1"}""")],
+            [new ToolCallOutput("c6", "local_windows")],
+            [new TextOutput("Messages is open.")]);
+        var reader = new ScriptedModelProvider(new ScriptedModel([new TextOutput("Messages is in the dock.")]), ReaderKind);
+        await using var world = await ScreenWorld(script, vision: false, everyHost: services => services.AddSingleton<IModelClientProvider>(reader));
+        await SetReader(world, RunWorld.NewModelKey());
+        await world.Grant(LocalScreenTools.WindowsName, GrantEffect.Allow);
+        await world.Grant(LocalScreenTools.KeyName, GrantEffect.Allow);
+        await world.Grant(LocalScreenTools.LookName, GrantEffect.Allow);
+        await world.Grant(LocalScreenTools.ClickName, GrantEffect.Allow);
+        var connector = await SeedConnector(world, platform: "android");
+        var host = world.StartHost();
+        await using var phone = LookingComputer(host, world, connector);
+        var shade = new LocalScreenWindow("shade", "System UI", null, false);
+        var listings = new Queue<LocalScreenWindowsResult>(
+        [
+            new([new("chat", "DroverHand", null, false), shade]),
+            new([new("launcher", "One UI Home", null, true, IsHome: true), shade]),
+            new([new("sms", "Messages", null, true), shade]),
+        ]);
+        phone.Answer = job => job.Kind switch
+        {
+            ConnectorJobKinds.ScreenWindows => (JsonSerializer.SerializeToElement(listings.Dequeue()), false),
+            ConnectorJobKinds.ScreenLook => (JsonSerializer.SerializeToElement(new LocalScreenLookResult(800, 600, "Messages [e1]")), false),
+            _ => (JsonSerializer.SerializeToElement(new LocalScreenActionResult(true)), false),
+        };
+
+        var runId = await world.Post(await NewAllowedThread(world, connector), "Use Home and the screen reader to open Messages");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var tools = world.Model.Requests[0].Options.Tools!;
+        tools.Should().NotContain(tool => tool.Name == "local_open");
+        tools.Single(tool => tool.Name == "local_windows").Description.Should()
+            .Contain("local_key").And.Contain("dock").And.NotContain("local_open");
+        var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
+        calls.Should().OnlyContain(call => !call.IsError);
+        var first = calls[0].Result!.Value;
+        first.GetRawText().Should().NotContain("usable").And.NotContain("local_open");
+        first.GetProperty("windows")[0].GetProperty("access").GetString().Should().Be("homeOnly");
+        var home = first.GetProperty("home");
+        home.GetProperty("tool").GetString().Should().Be("local_key");
+        home.GetProperty("arguments").GetProperty("window").GetString().Should().Be("chat");
+        home.GetProperty("arguments").GetProperty("keys")[0].GetString().Should().Be("home");
+        phone.Jobs[1].Request.GetProperty("keys")[0].GetString().Should().Be("super");
+        calls[1].Result!.Value.GetProperty("next").GetString().Should().Contain("local_windows");
+        calls[2].Result!.Value.GetProperty("windows")[0].GetProperty("role").GetString().Should().Be("home");
+        calls[2].Result!.Value.GetProperty("next").GetString().Should().Contain("local_look").And.Contain("dock");
+        calls[3].Result!.Value.GetProperty("description").GetString().Should().Be("Messages is in the dock.");
+        reader.Requests.Should().ContainSingle();
+        phone.Jobs[4].Request.GetProperty("window").GetString().Should().Be("launcher");
+        phone.Jobs[4].Request.GetProperty("element").GetString().Should().Be("e1");
+        calls[5].Result!.Value.GetProperty("windows")[0].GetProperty("app").GetString().Should().Be("Messages");
+    }
+
+    [Fact]
+    public async Task Listing_alone_never_suggests_an_ungranted_action()
+    {
+        var script = new ScriptedModel([new ToolCallOutput("c1", "local_windows")], [new TextOutput("Listed.")]);
+        await using var world = await ScreenWorld(script);
+        await world.Grant(LocalScreenTools.WindowsName, GrantEffect.Allow);
+        var connector = await SeedConnector(world, platform: "android");
+        var host = world.StartHost();
+        await using var phone = LookingComputer(host, world, connector);
+        phone.Answer = _ => (JsonSerializer.SerializeToElement(new LocalScreenWindowsResult([new("shade", "System UI", null, false)])), false);
+
+        var runId = await world.Post(await NewAllowedThread(world, connector), "List visible windows");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var result = (await world.ReadToolCalls(runId)).Single().Result!.Value;
+        world.Model.Requests[0].Options.Tools!.Single(tool => tool.Name == "local_windows").Description.Should()
+            .NotContain("local_key").And.NotContain("local_open").And.NotContain("local_look").And.NotContain("local_click");
+        result.GetProperty("windows")[0].GetProperty("access").GetString().Should().Be("protected");
+        result.GetRawText().Should().NotContain("local_key").And.NotContain("local_open").And.NotContain("local_look");
+    }
+
+    [Theory]
+    [InlineData("android", "super")]
+    [InlineData("linux", "home")]
+    public async Task Only_the_phone_accepts_home_without_a_window(string platform, string key)
+    {
+        var script = new ScriptedModel(
+            [new ToolCallOutput("c1", "local_key", """{"keys":["home"]}""")],
+            [new ToolCallOutput("c2", "local_key", """{"keys":["enter"]}""")],
+            [new ToolCallOutput("c3", "local_key", """{"window":"w1","keys":["home"]}""")],
+            [new TextOutput("Pressed.")]);
+        await using var world = await ScreenWorld(script);
+        await world.Grant(LocalScreenTools.KeyName, GrantEffect.Allow);
+        var connector = await SeedConnector(world, platform: platform);
+        var host = world.StartHost();
+        await using var computer = LookingComputer(host, world, connector);
+        var runId = await world.Post(await NewAllowedThread(world, connector), "Press Home");
+        var run = await world.WaitForStatus(runId, RunStatus.Waiting, RunStatus.Completed, RunStatus.Failed);
+        run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
+        var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
+        calls[0].IsError.Should().Be(platform != "android");
+        calls[1].IsError.Should().BeTrue();
+        calls[2].IsError.Should().BeFalse();
+        computer.Jobs.Should().HaveCount(platform == "android" ? 2 : 1);
+        computer.Jobs.Should().OnlyContain(job => job.Request.GetProperty("keys")[0].GetString() == key);
+        computer.Jobs[^1].Request.GetProperty("window").GetString().Should().Be("w1");
+        calls[2].Result!.Value.TryGetProperty("next", out _).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task An_android_app_opens_without_home_and_its_window_is_distinct_from_system_ui()
     {
         var script = new ScriptedModel(
@@ -656,13 +767,13 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         var calls = (await world.ReadToolCalls(runId)).OrderBy(call => call.StartedAt).ToList();
         calls.Should().OnlyContain(call => !call.IsError);
         var windows = calls[1].Result!.Value.GetProperty("windows");
-        windows[0].GetProperty("usable").GetBoolean().Should().BeTrue();
-        windows[1].GetProperty("usable").GetBoolean().Should().BeFalse();
+        windows[0].GetProperty("access").GetString().Should().Be("app");
+        windows[1].GetProperty("access").GetString().Should().Be("homeOnly");
         windows[1].TryGetProperty("title", out _).Should().BeFalse();
         calls[2].Result!.Value.GetProperty("tree").GetString().Should().Be("Inbox [e1]");
         var tools = world.Model.Requests[0].Options.Tools!;
         tools.Single(tool => tool.Name == "local_open").Description.Should().Contain("Messages");
-        tools.Single(tool => tool.Name == "local_windows").Description.Should().Contain("usable false");
+        tools.Single(tool => tool.Name == "local_windows").Description.Should().Contain("Home").And.Contain("dock");
     }
 
     [Fact]

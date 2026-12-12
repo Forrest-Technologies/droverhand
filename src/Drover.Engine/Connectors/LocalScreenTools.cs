@@ -47,10 +47,9 @@ public static class LocalScreenTools
     /// <summary>What a bot is told of an Android phone or tablet, which has no keyboard's worth of keys.</summary>
     public const string AndroidKeys =
         """
-        On Android, launch a named app directly with local_open when available, even from DroverHand or System UI.
-        No Home or icon tap is needed. Then use local_windows to find the app. Keys work one at a time: enter,
-        backspace, escape (Back), super (Home from any listed window), menu (Recents), page_up and page_down.
-        Right click is a long press.
+        On Android, local_key ["home"] goes Home from anywhere, including DroverHand and System UI.
+        Android takes one key: home (also super), escape (Back), menu (Recents), enter, backspace, page_up or
+        page_down. Right click is a long press.
         """;
 
     private const string AndroidPlatform = "android";
@@ -103,7 +102,11 @@ public static class LocalScreenTools
     /// reported, so the bot knows Command from Control, and a phone's few keys. A platform is one of four fixed words the server checked
     /// when the computer reported it; nothing else from the computer is part of a description.
     /// </summary>
-    public static string DescribeFor(string description, IReadOnlyList<string> platforms)
+    public static string DescribeFor(
+        string description,
+        IReadOnlyList<string> platforms,
+        string tool,
+        Func<string, bool> offered)
     {
         List<string> systems = [.. platforms.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(SystemName)];
 
@@ -114,18 +117,51 @@ public static class LocalScreenTools
             _ => $"{description} The person's computers run {string.Join(" and ", systems)}; each result names its computer and platform.",
         };
 
-        return platforms.Contains(AndroidPlatform, StringComparer.Ordinal) ? $"{described} {AndroidKeys}" : described;
+        if (!platforms.Contains(AndroidPlatform, StringComparer.Ordinal))
+        {
+            return described;
+        }
+
+        if (tool == KeyName)
+        {
+            return $"{described} {AndroidKeys}";
+        }
+
+        if (tool != WindowsName)
+        {
+            return described;
+        }
+
+        if (offered(OpenName))
+        {
+            described = $"{described} Use local_open to launch an app by name.";
+        }
+
+        if (offered(KeyName))
+        {
+            described = $"{described} Go Home with local_key keys [\"home\"] from any window, then list again.";
+        }
+
+        if (offered(LookName))
+        {
+            described = $"{described} Read the target app or Home launcher's dock with local_look.";
+            if (offered(ClickName))
+            {
+                described = $"{described} Tap an icon with local_click.";
+            }
+        }
+
+        return described;
     }
 
     public static BuiltinTool Windows(LocalScreens screens) =>
         Screen(
             screens,
             WindowsName,
-            "List open windows on my phone or computer",
+            "List windows",
             $"""
-            Lists open windows on the person's phone or computer. For a named app, prefer local_open first if
-            available. Choose the target app's window, skip entries marked usable false, then use local_look with
-            treeOnly true. System UI may just be an overlay. If the app is still opening, list again. {Untrusted}
+            Lists currently visible windows. An absent app may still be installed. On Android a System UI
+            overlay is separate from the Home launcher. {Untrusted}
             """,
             string.Empty,
             [],
@@ -136,7 +172,7 @@ public static class LocalScreenTools
         Screen(
             screens,
             LookName,
-            "Look at a window on my computer",
+            "Read screen",
             $"""
             Reads a window on the person's computer. Prefer treeOnly true for fast element ids. Use find to narrow
             the tree. If controls are missing, omit both options for a tree and picture. Use coordinates only from a
@@ -196,8 +232,8 @@ public static class LocalScreenTools
         Screen(
             screens,
             KeyName,
-            "Press keys in a window on my computer",
-            $"Presses keys together in one window on the person's own computer and lets them go, such as [\"ctrl\", \"l\"] or [\"enter\"]. Keys are letters, digits, and: {string.Join(", ", DesktopCommands.KeyNames.Where(name => name.Length > 1))}. {Background} {Untrusted}",
+            "Press keys",
+            $"Android Home works without a window. All other keys require a window. On desktop, press keys together, such as [\"ctrl\", \"l\"] or [\"enter\"]. Keys are letters, digits, and: {string.Join(", ", DesktopCommands.KeyNames.Where(name => name.Length > 1))}. {Background} {Untrusted}",
             $$"""
             {{WindowProperty.Trim()}},
             "keys": {
@@ -209,7 +245,7 @@ public static class LocalScreenTools
                 "description": "Total presses of one arrow or page key. Android takes page_up or page_down only."
             }
             """,
-            ["window", "keys"],
+            ["keys"],
             ToolSensitivity.Write,
             screens.Key);
 
@@ -235,7 +271,7 @@ public static class LocalScreenTools
         Screen(
             screens,
             OpenName,
-            "Open an app or link on my phone or computer",
+            "Open app or link",
             $"""
             Launches an app directly on the person's phone or computer. Start here for a named app, even if it
             has no open window. For example, give app "Messages". On Android you can also use an exact launcher

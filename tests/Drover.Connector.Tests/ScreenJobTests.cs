@@ -1174,7 +1174,7 @@ public sealed class ScreenJobTests : IDisposable
     {
         screen.OnScreen.Clear();
         screen.OnScreen.Add(new("shade", "System UI", "Private notification", "com.android.systemui"));
-        screen.OnScreen.Add(new("home", "Home", null, "com.android.launcher3"));
+        screen.OnScreen.Add(new("home", "Home", null, "com.android.launcher3") { IsHome = true });
         screen.Installed.Add(new("messages", "Messages", null, "com.sample.messages"));
         using var phone = new ScreenJobs(screen, log, clock, limits: ScreenLimits.For("android"))
         {
@@ -1183,18 +1183,40 @@ public sealed class ScreenJobTests : IDisposable
         var result = await Do(phone, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
         var windows = result.Result.GetProperty("windows");
         windows[0].GetProperty("id").GetString().Should().Be("home");
+        windows[0].GetProperty("isHome").GetBoolean().Should().BeTrue();
+        windows[1].TryGetProperty("isHome", out _).Should().BeFalse();
         windows[0].GetProperty("usable").GetBoolean().Should().BeTrue();
         windows[1].GetProperty("usable").GetBoolean().Should().BeFalse();
         result.Result.GetRawText().Should().NotContain("Private notification");
 
         var blocked = await Click(phone, "shade");
-        Note(blocked).Should().Contain("local_open").And.NotContain("Ask the person");
+        Note(blocked).Should().Contain("local_key").And.Contain("local_open").And.NotContain("Ask the person");
         var tree = new LocalScreenLookJob(runA, talkA, "shade", TreeOnly: true);
         Error(await Do(phone, ConnectorJobKinds.ScreenTree, tree)).Should().Contain("local_open");
         var open = new LocalScreenOpenJob(runA, talkA, "Messages", null);
         Done(await Do(phone, ConnectorJobKinds.ScreenOpen, open)).Should().BeTrue();
         screen.Actions.Should().ContainSingle().Which.Window.Should().Be("com.sample.messages");
         Done(await Click(phone, "home")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Only_android_home_can_run_without_a_window_and_it_still_needs_screen_consent()
+    {
+        var prompt = new Prompt();
+        using var phone = new ScreenJobs(screen, log, clock, null, prompt.Ask, ScreenLimits.For("android"), TimeSpan.Zero)
+        {
+            Choices = ScreenChoices.Safe with { AskOnceForTheScreen = true },
+        };
+        var home = new LocalScreenKeyJob(runA, talkA, string.Empty, ["super"]);
+        Note(await Do(phone, ConnectorJobKinds.ScreenKey, home)).Should().Be("A bot needs your yes to use Sam's laptop.");
+        screen.Actions.Should().BeEmpty();
+        prompt.Answer(ScreenAppAnswer.AllowOnce);
+        Done(await Do(phone, ConnectorJobKinds.ScreenKey, home)).Should().BeTrue();
+        Done(await Do(phone, ConnectorJobKinds.ScreenKey, home with { Keys = ["escape"] })).Should().BeFalse();
+        Done(await Do(phone, ConnectorJobKinds.ScreenKey, home with { Keys = ["super", "a"] })).Should().BeFalse();
+        using var desktop = new ScreenJobs(screen, log, clock, limits: ScreenLimits.For("linux"));
+        Done(await Do(desktop, ConnectorJobKinds.ScreenKey, home)).Should().BeFalse();
+        screen.Actions.Should().ContainSingle().Which.Detail.Should().Be("super");
     }
 
     [Fact]

@@ -1358,7 +1358,8 @@ public sealed partial class RunExecutor(
         {
             DelegateTool.MessageBotName => DelegateTool.DescribeMessages(loaded.Recipients),
             DelegateTool.Name => DelegateTool.DescribeFor(loaded.Children),
-            { } name when LocalScreenTools.IsScreenTool(name) => LocalScreenTools.DescribeFor(tool.Builtin!.Description, loaded.LocalScreenPlatforms),
+            { } name when LocalScreenTools.IsScreenTool(name) => LocalScreenTools.DescribeFor(
+                tool.Builtin!.Description, loaded.LocalScreenPlatforms, name, session.OffersBuiltin),
             _ => tool.Builtin?.Description ?? tool.Tool.Description,
         },
         IsDelegation = tool.IsDelegation,

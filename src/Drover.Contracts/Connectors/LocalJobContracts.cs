@@ -367,7 +367,9 @@ public sealed record LocalScreenWindow(
     [property: JsonPropertyName("app")] string App,
     [property: JsonPropertyName("title")] string? Title,
     [property: JsonPropertyName("usable"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    bool? Usable = null);
+    bool? Usable = null,
+    [property: JsonPropertyName("isHome"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool IsHome = false);
 
 
 /// <summary>The result of a <c>screen_windows</c> job.</summary>

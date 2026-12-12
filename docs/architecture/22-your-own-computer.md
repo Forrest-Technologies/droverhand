@@ -97,11 +97,11 @@ For a named app, use `local_open` directly when granted. For an existing window,
 
 | Tool | Sensitivity | Input | Result |
 | --- | --- | --- | --- |
-| `local.windows` | Read | none | The app name, window title and id. Android also reports `usable` when supported. Protected titles stay hidden. |
+| `local.windows` | Read | none | The app name, window title and id. On Android, `access` distinguishes an app from a protected window. A protected window shows `homeOnly` when the run can go Home. The resolved launcher has `role: "home"`. Protected titles stay hidden. |
 | `local.look` | Read | `window?` (none means the whole primary display), `question?` (screen reader), `treeOnly?`, `find?` | the window's accessibility tree, each actionable element with an `element` id, and its picture; for the display, the picture only |
 | `local.click` | Write | `window`, and `element`, or `x` and `y` in the last picture's pixels; `button?`, `double?` | `{"done":true}` |
 | `local.type` | Write | `window`, `text` (1 to 2000 characters, same rule as `computer.type`), `element?` | `{"done":true}` |
-| `local.key` | Write | `window`, `keys`, 1 to 5 names from the sandbox's fixed list, `repeat?` | `{"done":true}` |
+| `local.key` | Write | `window` (optional for Android Home), `keys`, 1 to 5 names from the sandbox's fixed list, `repeat?` | `{"done":true}` |
 | `local.scroll` | Write | `window`, `direction` (`up`, `down`, `left`, `right`), `amount?`, `element?` or `x?` and `y?` | `{"done":true}` |
 | `local.open` | Write | `app` (the displayed name or exact Android package, at most 80 characters) or `link` (an `https` or `http` link, at most 2048 characters), never both | `{"done":true,"note":"Maps is open. List the windows again to use it."}` |
 | `local.clipboard_read` | Read | none | `text` (at most 20000 characters, with `truncated` when the clipboard held more) |

@@ -756,7 +756,8 @@ public sealed class ScreenJobs(
             window.Id,
             window.App,
             usable ? window.Title : null,
-            refused.Platform == "android" ? usable : null);
+            refused.Platform == "android" ? usable : null,
+            IsHome: refused.Platform == "android" && usable && window.IsHome);
     }
 
     /// <summary>
@@ -997,10 +998,10 @@ public sealed class ScreenJobs(
             return new(IncompleteSentence, null);
         }
 
-        // Home on a phone leaves the app in front and does nothing in it, so it is let through from any listed window:
-        // a bot is never stuck behind the app its person chats in. It still needs the yes for the screen.
+        // Android Home is global. An empty id supports an empty window list. Check any supplied id as usual.
         var leaves = refused.Leaves(job.Keys);
-        var windowRefusal = leaves ? ListedRefusal(job.Window) : WindowRefusal(job.Window);
+        var windowRefusal = leaves && job.Window is "" ? null
+            : leaves ? ListedRefusal(job.Window) : WindowRefusal(job.Window);
 
         if ((windowRefusal ?? KeysRefusal(job.Keys) ?? CombinationRefusal(job.Window, job.Keys)) is { } refusal)
         {
@@ -1008,7 +1009,7 @@ public sealed class ScreenJobs(
         }
 
         List<string> keys = [.. job.Keys];
-        var needsYes = leaves && !AsksForTheScreen ? null : Listed(job.Window);
+        var needsYes = leaves ? WholeScreen() : Listed(job.Window);
         Func<bool, CancellationToken, Task<ScreenAct>> press =
             (foreground, stopping) => PressAndRemember(job.Window, keys, foreground, stopping);
         return new(
@@ -1550,8 +1551,9 @@ public sealed class ScreenJobs(
         if (refused.Platform == "android" && Limit(target) is ScreenAppLimit.System or ScreenAppLimit.Itself)
         {
             return $"""
-                Bots are never let into {NameOf(target)} on this phone. This restriction applies to this window.
-                To launch another app, use local_open with its name if available, then local_windows.
+                Bots are never let into {NameOf(target)} on this phone. This applies only to that window.
+                Home works here. If offered, use local_key with this window and keys ["super"], then local_windows.
+                Read the launcher's dock with local_look, or use local_open by app name if available.
                 """;
         }
 

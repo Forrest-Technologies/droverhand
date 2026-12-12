@@ -654,6 +654,7 @@ public sealed class RunGovernor(
             images.Add)
         {
             ModelSeesImages = modelSeesImages,
+            IsToolOffered = session.OffersBuiltin,
             ResultCharacterLimit = session.Options.MaxToolResultCharacters,
             BeginModelCall = session.BeginToolModelCall,
             RecordModelUsage = Record,
