@@ -165,7 +165,10 @@ public sealed class InitiativeService(
                     .. Read(plan.Content, PlanList.Loops),
                     .. Read(plan.Content, PlanList.Ideas),
                 ],
-                limit);
+                limit)
+            {
+                Tainted = plan.Content.Entries.Any(entry => entry.Tainted),
+            };
     }
 
     public async Task<(BotInitiative Settings, InitiativeSpend Spend)?> Budget(
@@ -289,7 +292,8 @@ public sealed class InitiativeService(
             return;
         }
 
-        settings.PlanSeenAt = (await initiatives.FindPlan(botId, userId, cancellationToken))?.UpdatedAt;
+        var plan = await initiatives.FindPlan(botId, userId, cancellationToken);
+        settings.PlanSeenAt = InitiativeChecks.PlanVersion(plan, settings.LastPassAt ?? time.GetUtcNow());
     }
 
     public static bool Spent(InitiativeBudget budget, InitiativeSpend spend) =>

@@ -7,6 +7,71 @@ namespace Drover.Data.Tests;
 [Collection(PostgresFixtureDefinition.Name)]
 public sealed class ThreadReadTests(PostgresFixture postgres)
 {
+    #region History Reads
+
+    [Fact]
+    public async Task Answered_calls_are_found_by_id()
+    {
+        await using var provider = postgres.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var bot = await SaveBot(provider, world.SpaceA, world.UserA1);
+        var thread = await InsertThread(provider, world.SpaceA, world.UserA1, bot.Id, shared: false);
+        var other = await InsertThread(provider, world.SpaceA, world.UserA1, bot.Id, shared: false);
+        var ids = Enumerable.Range(0, 6).Select(_ => Guid.CreateVersion7()).ToArray();
+        await using (var write = await TenantSession.Open(provider, world.SpaceA, world.UserA1))
+        {
+            write.Db.Messages.AddRange(
+                Result(thread, ids[0], 1),
+                Result(thread, ids[1], 2, shelved: true),
+                Result(thread, ids[2], null),
+                Result(thread, ids[3], 3),
+                Result(other, ids[4], 1));
+            await write.Commit();
+        }
+
+        await using var read = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        var repository = new MessageRepository(read.Db);
+        var requested = ids.Where(id => id != ids[3]).ToArray();
+        (await repository.ListAnsweredCalls(thread.Id, requested, Token)).Should().BeEquivalentTo([ids[0], ids[1]]);
+        (await repository.ListAnsweredCalls(thread.Id, [], Token)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Messages_after_a_position_leave_out_everything_up_to_it_and_everything_shelved_or_pending()
+    {
+        await using var provider = postgres.BuildServices();
+        var world = await TenantWorld.Seed(provider);
+        var bot = await SaveBot(provider, world.SpaceA, world.UserA1);
+        var thread = await InsertThread(provider, world.SpaceA, world.UserA1, bot.Id, shared: false);
+        await using (var write = await TenantSession.Open(provider, world.SpaceA, world.UserA1))
+        {
+            write.Db.Messages.AddRange(
+                Result(thread, Guid.CreateVersion7(), 1),
+                Result(thread, Guid.CreateVersion7(), 2),
+                Result(thread, Guid.CreateVersion7(), 3, shelved: true),
+                Result(thread, Guid.CreateVersion7(), null),
+                Result(thread, Guid.CreateVersion7(), 4),
+                Result(thread, Guid.CreateVersion7(), 5));
+            await write.Commit();
+        }
+
+        await using var read = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        var messages = await new MessageRepository(read.Db).ListMessages(thread.Id, 2, Token);
+        messages.Select(message => message.Position).Should().Equal(4, 5);
+    }
+
+    private static Message Result(ChatThread thread, Guid callId, int? position, bool shelved = false) => new()
+    {
+        ThreadId = thread.Id,
+        AudienceUserId = thread.AudienceUserId,
+        Position = position,
+        ShelvedAt = shelved ? DateTimeOffset.UtcNow : null,
+        Role = MessageRole.Tool,
+        Parts = [new ToolResultPart(callId, callId.ToString("N"), false, JsonElement.Parse("42"))],
+    };
+
+    #endregion
+
     #region Privacy
 
     [Fact]

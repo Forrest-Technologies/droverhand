@@ -180,10 +180,9 @@ public sealed class ToolCallLedger(RunContext run)
     /// The messages with every tool result replaced by its row's, where the row has one. A result the framework made
     /// for a call still waiting for approval is a refusal, so the row records it as denied.
     /// </summary>
-    public async Task<IReadOnlyList<ChatMessage>> PreferRows(
+    public IReadOnlyList<ChatMessage> PreferRows(
         IReadOnlyList<ChatMessage> messages,
-        ToolCallRepository calls,
-        CancellationToken cancellationToken)
+        IReadOnlyDictionary<Guid, ToolCall> calls)
     {
         List<ChatMessage> reconciled = [];
 
@@ -193,7 +192,7 @@ public sealed class ToolCallLedger(RunContext run)
 
             foreach (var content in message.Contents)
             {
-                contents.Add(content is FunctionResultContent result ? await PreferRow(result, calls, cancellationToken) : content);
+                contents.Add(content is FunctionResultContent result ? PreferRow(result, calls) : content);
             }
 
             var copy = message.Clone();
@@ -271,9 +270,9 @@ public sealed class ToolCallLedger(RunContext run)
         row.ApprovalRequestId = requestId;
     }
 
-    private async Task<AIContent> PreferRow(FunctionResultContent result, ToolCallRepository calls, CancellationToken cancellationToken)
+    private FunctionResultContent PreferRow(FunctionResultContent result, IReadOnlyDictionary<Guid, ToolCall> calls)
     {
-        var row = await calls.GetToolCall(ToolCallIds.For(run.Execution.RunId, result.CallId), cancellationToken);
+        var row = calls.GetValueOrDefault(ToolCallIds.For(run.Execution.RunId, result.CallId));
 
         if (row is null)
         {

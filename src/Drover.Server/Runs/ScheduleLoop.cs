@@ -2,9 +2,9 @@ namespace Drover.Server.Runs;
 
 /// <summary>
 /// The scheduler: sends the schedules that have come due, once when the server starts and then every
-/// <see cref="ScheduleRunner.Interval"/>, for as long as the server is up. On the same tick it claims the people whose
-/// initiative checks have come due (<see cref="InitiativeRunner"/>), so a planning pass starts from a change or a time and
-/// never from a timer of its own. Every server runs one; the claims in <c>sys.claim_due_schedules</c> and
+/// <see cref="ScheduleRunner.Interval"/>, while the server is up. On an independent loop with the same interval,
+/// it claims the people whose initiative checks have come due (<see cref="InitiativeRunner"/>), so a slow change feed
+/// never holds scheduled messages back. Every server runs both loops; the claims in <c>sys.claim_due_schedules</c> and
 /// <c>sys.claim_due_initiative</c> handle each row once however many there are. All of the work is in
 /// <c>Drover.Engine</c>. A pass that fails is logged and the next one tries again. When this server's clock and the
 /// database's are too far apart for the claim to accept, it says so in a warning, at most once every
@@ -33,21 +33,41 @@ public sealed class ScheduleLoop(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(ScheduleRunner.Interval, time);
-
         try
         {
-            do
-            {
-                await SendOnce(stoppingToken);
-                await CheckInitiativeOnce(stoppingToken);
-            }
-            while (await timer.WaitForNextTickAsync(stoppingToken));
+            await RunPasses(SendOnce, CheckInitiativeOnce, time, stoppingToken);
         }
-        catch (OperationCanceledException stopping)
+        catch (OperationCanceledException stopping) when (stoppingToken.IsCancellationRequested)
         {
             logger.LogDebug("The scheduler is stopping: {Reason}", stopping.GetType().Name);
         }
+    }
+
+    #endregion
+
+    #region Pass Scheduling
+
+    internal static Task RunPasses(
+        Func<CancellationToken, Task> sendSchedules,
+        Func<CancellationToken, Task> checkInitiative,
+        TimeProvider time,
+        CancellationToken stoppingToken) =>
+        Task.WhenAll(
+            RunPass(sendSchedules, time, stoppingToken),
+            RunPass(checkInitiative, time, stoppingToken));
+
+    private static async Task RunPass(
+        Func<CancellationToken, Task> pass,
+        TimeProvider time,
+        CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(ScheduleRunner.Interval, time);
+
+        do
+        {
+            await pass(stoppingToken);
+        }
+        while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
     #endregion
@@ -96,7 +116,11 @@ public sealed class ScheduleLoop(
 
             WarnWhenClocksDiffer();
         }
-        catch (Exception failure) when (failure is not OperationCanceledException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception failure)
         {
             logger.LogWarning("Looking for due schedules failed: {Failure}", failure.GetType().Name);
         }
@@ -113,7 +137,11 @@ public sealed class ScheduleLoop(
                 logger.LogInformation("Started {Count} planning passes", started);
             }
         }
-        catch (Exception failure) when (failure is not OperationCanceledException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception failure)
         {
             logger.LogWarning("Looking for due initiative checks failed: {Failure}", failure.GetType().Name);
         }

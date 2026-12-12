@@ -116,7 +116,11 @@ public static class AutomationTools
             descendant ? "Manage a descendant's routines" : "Manage your routines",
             descendant
                 ? "Adds, replaces, or removes a scheduled prompt for a bot beneath you. The routine runs for the person you are working for. Use routine_list first to find the bot and routine."
-                : "Adds, replaces, or removes one of your own scheduled prompts for the person you are working for. Use routine_list to find existing routines before changing them.",
+                : """
+                  Add, change or remove recurring work the person requests. Check routine_list before adding or changing
+                  a routine. Use their time zone and a self-contained prompt. Confirm only after success. Cron repeats,
+                  so never use it for a one-time reminder.
+                  """.ReplaceLineEndings(" "),
             MutationSchema(descendant, ["add", "change", "remove"], Routine),
             ToolSensitivity.Write,
             (call, cancellationToken) => Use(call, true, (service, target) =>

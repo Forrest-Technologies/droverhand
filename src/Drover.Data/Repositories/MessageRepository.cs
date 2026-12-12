@@ -19,6 +19,18 @@ public sealed class MessageRepository(DroverDbContext db)
             .OrderBy(message => message.Position)
             .ToListAsync(cancellationToken);
 
+    /// <summary>Placed messages in the current version beyond a summary's reach.</summary>
+    public async Task<IReadOnlyList<Message>> ListMessages(
+        Guid threadId,
+        int afterPosition,
+        CancellationToken cancellationToken) =>
+        await db.Messages.AsNoTracking()
+            .Where(message => message.ThreadId == threadId
+                && message.Position > afterPosition
+                && message.ShelvedAt == null)
+            .OrderBy(message => message.Position)
+            .ToListAsync(cancellationToken);
+
     /// <summary>
     /// One page of person and bot messages from the conversation shown, oldest first. Pending, withheld, and shelved
     /// messages are never included. <paramref name="before"/> is an exclusive position, or the end when null.
@@ -665,17 +677,28 @@ public sealed class MessageRepository(DroverDbContext db)
                                              AND entry.run_id = {card.RunId}))))))
             """).AnyAsync(cancellationToken);
 
-    /// <summary>The tool calls of a thread that have a result in the conversation.</summary>
-    public async Task<HashSet<Guid>> ListAnsweredCalls(Guid threadId, CancellationToken cancellationToken) =>
-    [
-        .. (await db.Messages
-                .AsNoTracking()
-                .Where(message => message.ThreadId == threadId && message.Role == MessageRole.Tool && message.Position != null)
-                .Select(message => message.Parts)
-                .ToListAsync(cancellationToken))
-            .SelectMany(parts => parts.OfType<ToolResultPart>())
-            .Select(result => result.ToolCallId),
-    ];
+    /// <summary>Answers to these calls in any placed version, including a version since shelved.</summary>
+    public Task<HashSet<Guid>> ListAnsweredCalls(
+        Guid threadId,
+        IReadOnlyCollection<Guid> toolCallIds,
+        CancellationToken cancellationToken)
+    {
+        if (toolCallIds.Count == 0)
+        {
+            return Task.FromResult<HashSet<Guid>>([]);
+        }
+
+        var ids = toolCallIds.ToArray();
+        return db.Database.SqlQuery<Guid>($"""
+            SELECT DISTINCT (part->>'tool_call_id')::uuid AS "Value"
+            FROM messages, LATERAL jsonb_array_elements(parts) AS part
+            WHERE thread_id = {threadId}
+              AND role = 'tool'
+              AND position IS NOT NULL
+              AND part->>'type' = 'tool_result'
+              AND (part->>'tool_call_id')::uuid = ANY ({ids})
+            """).ToHashSetAsync(cancellationToken);
+    }
 
     /// <summary>Marks a message as kept from the bot by a rule. No model is given a message marked so.</summary>
     public Task MarkWithheld(Guid id, CancellationToken cancellationToken) =>

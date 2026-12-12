@@ -6,18 +6,29 @@ public static class RequestCompaction
     #region Private Fields
 
     private static readonly ModelChatMessage notice = new("user", [new ModelText("Earlier parts of this conversation were left out to fit this model.")]);
+    private static readonly long noticeEstimate = TokenEstimate.Message(notice);
 
     #endregion
 
     #region Public Methods
 
     public static ModelChatRequest Fit(ModelChatRequest request, string model, long context, int reserve, int keepRecent, double calibration)
+        => FitAndEstimate(
+            request, model, context, reserve, keepRecent, calibration, TokenEstimate.Request(request)).Request;
+
+    internal static (ModelChatRequest Request, long RawEstimate) FitAndEstimate(
+        ModelChatRequest request,
+        string model,
+        long context,
+        int reserve,
+        int keepRecent,
+        double calibration,
+        long rawEstimate)
     {
-        var raw = TokenEstimate.Request(request);
         var target = Math.Max(1, context - reserve) / calibration;
-        if (raw <= target)
+        if (rawEstimate <= target)
         {
-            return request;
+            return (request, rawEstimate);
         }
 
         var messages = request.Messages.ToArray();
@@ -25,7 +36,7 @@ public static class RequestCompaction
         var last = Array.FindLastIndex(messages, IsPerson);
         var keepFrom = Math.Max(0, messages.Length - Math.Max(1, keepRecent));
         var retained = Enumerable.Repeat(true, messages.Length).ToArray();
-        var remaining = raw + TokenEstimate.Message(notice);
+        var remaining = rawEstimate + noticeEstimate;
 
         for (var i = 0; i < keepFrom && remaining > target; i++)
         {
@@ -77,8 +88,9 @@ public static class RequestCompaction
             start = end;
         }
 
-        var changed = remaining < raw + TokenEstimate.Message(notice);
-        var estimate = (long)Math.Ceiling((changed ? remaining : raw) * calibration);
+        var changed = remaining < rawEstimate + noticeEstimate;
+        var compactedEstimate = changed ? remaining : rawEstimate;
+        var estimate = (long)Math.Ceiling(compactedEstimate * calibration);
         if (estimate > context)
         {
             throw TooLong(model, estimate, context);
@@ -86,13 +98,13 @@ public static class RequestCompaction
 
         if (!changed)
         {
-            return request;
+            return (request, rawEstimate);
         }
 
         var kept = messages.Where((_, index) => retained[index]).ToList();
         var leadingInstructions = kept.TakeWhile(message => message.Role is "system" or "developer").Count();
         kept.Insert(leadingInstructions, notice);
-        return request with { Messages = kept };
+        return (request with { Messages = kept }, compactedEstimate);
     }
 
     public static ModelProviderException TooLong(string model, long estimate, long context) =>

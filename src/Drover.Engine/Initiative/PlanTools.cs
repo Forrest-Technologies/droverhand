@@ -75,7 +75,8 @@ public static class PlanTools
             "Update the game plan",
             """
             Adds, changes, or removes one game plan entry by id. Use plan_read first when changing or removing an entry.
-            Keep one idea to an entry and put a due time on it when one is known.
+            Track commitments in loops and future work in upcoming. Record known deadlines with their time zone.
+            Update existing entries instead of duplicating them. Remove resolved items. A plan is not a scheduled job.
             """.ReplaceLineEndings(" "),
             JsonElement.Parse(UpdateSchema),
             ToolSensitivity.Write,
