@@ -33,7 +33,8 @@ public sealed record LocalReach(
     bool Shared,
     IReadOnlyList<LocalComputer> Paired,
     IReadOnlyList<LocalComputer> Usable,
-    IReadOnlyList<LocalComputer> Unchosen)
+    IReadOnlyList<LocalComputer> Unchosen,
+    IReadOnlyList<Connector> Browsers)
 {
     #region Constants
 
@@ -80,10 +81,22 @@ public sealed record LocalReach(
         List<LocalComputer> paired = [];
         List<LocalComputer> usable = [];
         List<LocalComputer> unchosen = [];
+        List<Connector> browsers = [];
 
         foreach (var (connector, allowed) in access)
         {
             var computer = new LocalComputer(connector, IsConnected(connector, connectedClaims, now));
+            if (connector.Platform == Connector.BrowserPlatform)
+            {
+                if (allowed && computer.Connected && kind is LocalRootKind.Attended && !shared
+                    && root.PrincipalUserId == run.PrincipalUserId && root.Id == run.RootRunId)
+                {
+                    browsers.Add(connector);
+                }
+
+                continue;
+            }
+
             paired.Add(computer);
 
             if (!await IsUsable(connectors, computer.Connector, kind, shared, root.BotId, cancellationToken))
@@ -101,12 +114,13 @@ public sealed record LocalReach(
             }
         }
 
-        return new LocalReach(kind, root.Id, root.ThreadId, root.BotId, shared, paired, usable, unchosen);
+        return new LocalReach(kind, root.Id, root.ThreadId, root.BotId, shared, paired, usable, unchosen, browsers);
     }
 
     public static bool IsConnected(Connector connector, Func<Guid, bool> connectedClaims, DateTimeOffset now) =>
-        connectedClaims(connector.Id)
-        || (connector.LastSeenAt is { } seen && now - seen < ConnectorService.ConnectedWindow);
+        (connector.Platform != Connector.BrowserPlatform || connector.LastSeenAt is not null)
+        && (connectedClaims(connector.Id)
+            || (connector.LastSeenAt is { } seen && now - seen < ConnectorService.ConnectedWindow));
 
     /// <summary>
     /// The computer a call means: the one it names, or the only usable one, or the only connected one. Throws the

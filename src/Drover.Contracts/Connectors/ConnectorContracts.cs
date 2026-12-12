@@ -75,7 +75,8 @@ public sealed record ConnectorStateRequest(
     string? Version,
     bool AllowRoutines,
     bool AllowShared,
-    ConnectorScreenItem? Screen = null);
+    ConnectorScreenItem? Screen = null,
+    bool BrowserEnabled = false);
 
 
 /// <summary>One job handed to a connector by <c>POST /api/connector/jobs/claim</c>.</summary>

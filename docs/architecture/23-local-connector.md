@@ -144,6 +144,14 @@ The desktop head of `Drover.Native` references `Drover.Connector` in its desktop
 - **Lifetime:** one `ConnectorLoop` runs for each paired space while the app is open and the person who paired it is signed in to the same server. Signing out, pointing the app at another server, or closing the window stops every loop, and with each loop every agent program it started; closing waits up to five seconds for that. A server that cannot be reached is tried again at once, then every five seconds. When the server no longer knows the computer, the app forgets it and says so in the card.
 - **Agents:** the desktop app reports no agents yet; finding installed agents is layer 5.
 
+### A connected browser
+
+[DroverHand Browser](../chromium.md) is a Manifest V3 connector with platform `chromium`. See [ADR 0049](../adr/0049-a-browser-pairs-as-a-connector.md). It pairs through the same one-time code but offers only browser tabs. `BrowserEnabled` defaults to false. A withdrawn browser has a null last-seen time, cannot be revived by a claim and loses queued and claimed jobs. Browser jobs use existing screen operation categories in storage and the distinct `browser` wire kind. The server validates action arguments and supplies the acting bot and root conversation before queueing.
+
+Both local deployment rules, the person's bot selection and the separate `local.browser` grant apply. The broker checks the live caller and grant at claim and heartbeat. The extension checks again with a heartbeat after any prompt. Private, message-started runs only. A browser cannot run the computer tools, and a computer cannot claim browser actions. Text and console data taint the run. A screenshot uses the transient picture channel.
+
+The worker keeps the refresh credential in local extension storage restricted to trusted contexts and the short-lived access token in memory. It omits cookies, rejects redirects and requires HTTPS except on loopback. A 25-second claim, bounded network requests, a retry timer and an alarm let it resume after worker suspension or server deployment. A deployment must preserve the server's Data Protection keys. Existing leases cannot authorize a replay on a new server process.
+
 ## What never leaves the computer, and what does
 
 - **Stays on the person's computer:** the connector's refresh token, any local agent's own sign-in, the remembered agent session ids, that agent's model traffic and reasoning, and any file no job read.

@@ -352,7 +352,8 @@ public sealed class ApprovalService(
     /// their own computer or its screen.
     /// </summary>
     public static bool IsThePersonsOwn(string toolName) =>
-        ComputerTools.IsAskSecret(toolName) || LocalTools.IsLocalTool(toolName) || LocalScreenTools.IsScreenTool(toolName);
+        ComputerTools.IsAskSecret(toolName) || LocalTools.IsLocalTool(toolName)
+        || LocalScreenTools.IsScreenTool(toolName) || LocalBrowser.IsBrowserTool(toolName);
 
     /// <summary>
     /// The run no longer waits for a person at the screen, unless it asked for one again in the same step, so the

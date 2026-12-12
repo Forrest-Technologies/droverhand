@@ -47,9 +47,11 @@ public static class LocalTools
 
     #region Public Methods
 
-    /// <summary>Registers the five tools on every server: they need no sandbox provider, only a paired computer.</summary>
+    /// <summary>Registers computer and browser tools on every server. They use a paired connector.</summary>
     public static IServiceCollection AddConnectorTools(this IServiceCollection services)
     {
+        services.AddSingleton<LocalBrowser>();
+        services.AddSingleton(provider => provider.GetRequiredService<LocalBrowser>().Tool());
         services.AddSingleton<LocalComputers>();
         services.AddSingleton(provider => RunCommand(provider.GetRequiredService<LocalComputers>()));
         services.AddSingleton(provider => ReadFile(provider.GetRequiredService<LocalComputers>()));

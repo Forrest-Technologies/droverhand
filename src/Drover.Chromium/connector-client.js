@@ -1,0 +1,336 @@
+const REFRESH_MARGIN_MS = 120_000;
+const NETWORK_TIMEOUT_MS = 29_000;
+
+export class ConnectorError extends Error {
+    constructor(message, code = "refused") {
+        super(message);
+        this.name = "ConnectorError";
+        this.code = code;
+    }
+}
+
+export class ConnectorClient {
+    #credential;
+    #accessToken;
+    #accessExpiresAt = 0;
+    #refreshing;
+    #generation = 0;
+    #credentialWrites = Promise.resolve();
+
+    constructor({ fetcher = fetch, storage, now = Date.now }) {
+        this.fetcher = fetcher.bind(globalThis);
+        this.storage = storage;
+        this.now = now;
+    }
+
+    get paired() {
+        return Boolean(this.#credential);
+    }
+
+    get credential() {
+        if (!this.#credential) {
+            return null;
+        }
+
+        const { refreshToken: _, ...publicCredential } = this.#credential;
+        return publicCredential;
+    }
+
+    async load() {
+        this.#credential = await this.storage.loadCredential();
+        return this.credential;
+    }
+
+    async pair({ origin, code, name, version }) {
+        const generation = ++this.#generation;
+        const checkedOrigin = checkOrigin(origin);
+        const response = await this.fetcher(`${checkedOrigin}/api/connector/pair`, {
+            method: "POST",
+            redirect: "error",
+            credentials: "omit",
+            cache: "no-store",
+            signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS),
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ code: pairingCode(checkedOrigin, code), name: cleanName(name), platform: "chromium", version }),
+        });
+
+        if (!response.ok) {
+            throw new ConnectorError(await responseProblem(response, pairingSentence(response.status)));
+        }
+
+        const paired = await readJson(response, "The server's answer was not what pairing returns.");
+        requireTokenResponse(paired);
+        if (generation !== this.#generation) {
+            throw new ConnectorError("The browser connection changed while pairing.", "changed");
+        }
+        this.#credential = {
+            origin: checkedOrigin,
+            refreshToken: paired.refreshToken,
+            connectorId: paired.connectorId,
+            connectorName: paired.connectorName,
+            accountName: paired.accountName,
+            spaceName: paired.spaceName,
+        };
+        this.#accessToken = paired.accessToken;
+        this.#accessExpiresAt = this.now() + paired.expiresIn * 1000;
+        await this.#writeCredential(generation, this.#credential);
+        return this.credential;
+    }
+
+    async sendState(browserEnabled) {
+        const response = await this.#send("/api/connector/state", {
+            method: "PUT",
+            body: {
+                folders: [],
+                agents: [],
+                version: globalThis.chrome?.runtime?.getManifest?.().version ?? "development",
+                allowRoutines: false,
+                allowShared: false,
+                screen: null,
+                browserEnabled,
+            },
+        });
+
+        if (!response.ok) {
+            throw new ConnectorError(await responseProblem(response, `The server refused this browser's state (${response.status}).`));
+        }
+    }
+
+    async claim(signal) {
+        const response = await this.#send("/api/connector/jobs/claim", { method: "POST", signal });
+        if (response.status === 204) {
+            return null;
+        }
+        if (!response.ok) {
+            throw new ConnectorError(`The server refused a browser job (${response.status}).`);
+        }
+        return readJson(response, "The server's answer was not a browser job.");
+    }
+
+    async heartbeat(job, signal) {
+        const response = await this.#send(`/api/connector/jobs/${encodeURIComponent(job.id)}/heartbeat`, {
+            method: "POST",
+            body: { claimId: job.claimId },
+            signal,
+        });
+        if (!response.ok) {
+            return false;
+        }
+        const result = await readJson(response, "The server's heartbeat answer was invalid.");
+        return result.cancel === false;
+    }
+
+    async result(job, result, isError = false, picture = null, signal) {
+        const response = await this.#send(`/api/connector/jobs/${encodeURIComponent(job.id)}/result`, {
+            method: "POST",
+            body: { claimId: job.claimId, result, isError, picture },
+            signal,
+        });
+        return response.ok;
+    }
+
+    async disconnect() {
+        try {
+            if (this.#credential) {
+                const result = await this.#send("/api/connector", { method: "DELETE" });
+                if (!result.ok) throw new ConnectorError("The server could not remove this browser.");
+            }
+        } finally {
+            await this.forget();
+        }
+    }
+
+    async forget() {
+        const generation = ++this.#generation;
+        this.#credential = null;
+        this.#accessToken = null;
+        this.#accessExpiresAt = 0;
+        await this.#writeCredential(generation, null);
+    }
+
+    async #refresh() {
+        if (this.#refreshing) {
+            return this.#refreshing;
+        }
+
+        this.#refreshing = this.#refreshNow();
+        try {
+            await this.#refreshing;
+        } finally {
+            this.#refreshing = null;
+        }
+    }
+
+    async #refreshNow() {
+        if (!this.#credential) {
+            throw new ConnectorError("This browser is not paired.", "removed");
+        }
+
+        const credential = this.#credential;
+        const generation = this.#generation;
+        const response = await this.fetcher(`${credential.origin}/api/connector/refresh`, {
+            method: "POST",
+            redirect: "error",
+            credentials: "omit",
+            cache: "no-store",
+            signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS),
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ refreshToken: credential.refreshToken }),
+        });
+
+        if (generation !== this.#generation || credential !== this.#credential) {
+            throw new ConnectorError("The browser connection changed while renewing access.", "changed");
+        }
+
+        if (response.status === 401) {
+            await this.forget();
+            throw new ConnectorError("This browser was removed in DroverHand.", "removed");
+        }
+        if (!response.ok) {
+            throw new ConnectorError(`The server could not renew this browser (${response.status}).`, "network");
+        }
+
+        const refreshed = await readJson(response, "The server's refresh answer was invalid.");
+        requireTokenResponse(refreshed);
+        this.#accessToken = refreshed.accessToken;
+        this.#accessExpiresAt = this.now() + refreshed.expiresIn * 1000;
+        this.#credential = { ...credential, refreshToken: refreshed.refreshToken };
+        await this.#writeCredential(generation, this.#credential);
+    }
+
+    async #send(path, options) {
+        if (!this.#credential) {
+            throw new ConnectorError("This browser is not paired.", "removed");
+        }
+        if (!this.#accessToken || this.now() >= this.#accessExpiresAt - REFRESH_MARGIN_MS) {
+            await this.#refresh();
+        }
+
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const response = await this.fetcher(`${this.#credential.origin}${path}`, requestOptions(options, this.#accessToken));
+            if (response.status !== 401) {
+                return response;
+            }
+            if (attempt === 1) {
+                await this.forget();
+                throw new ConnectorError("This browser was removed in DroverHand.", "removed");
+            }
+            await this.#refresh();
+        }
+
+        throw new ConnectorError("This browser was removed in DroverHand.", "removed");
+    }
+
+    async #writeCredential(generation, credential) {
+        const before = this.#credentialWrites.catch(() => undefined);
+        this.#credentialWrites = before.then(async () => {
+            if (generation !== this.#generation) {
+                return;
+            }
+            if (credential) {
+                await this.storage.saveCredential(credential);
+            } else {
+                await this.storage.deleteCredential();
+            }
+        });
+        await this.#credentialWrites;
+    }
+}
+
+export function pairingCode(origin, value) {
+    const input = value.trim();
+    if (!input.startsWith("drover-connector")) return input.toUpperCase();
+    const match = /^drover-connector\s+(\S+)\s+([A-Z0-9-]+)$/iu.exec(input);
+    if (!match || checkOrigin(match[1]) !== origin) {
+        throw new ConnectorError("The pairing command must match the server address you entered.");
+    }
+    return match[2].toUpperCase();
+}
+
+export function checkOrigin(value) {
+    let origin;
+    try {
+        const parsed = new URL(String(value).trim());
+        if (parsed.username || parsed.password || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
+            throw new Error();
+        }
+        if (parsed.protocol === "http:" && !isLoopback(parsed.hostname)) {
+            throw new ConnectorError("The server address must use https. Plain http works only on this device.");
+        }
+        origin = parsed.origin;
+    } catch (error) {
+        if (error instanceof ConnectorError) {
+            throw error;
+        }
+        throw new ConnectorError("Enter a server address such as https://drover.example.");
+    }
+    return origin;
+}
+
+function requestOptions(options, accessToken) {
+    const request = {
+        method: options.method,
+        redirect: "error",
+        credentials: "omit",
+        cache: "no-store",
+        signal: options.signal
+            ? AbortSignal.any([options.signal, AbortSignal.timeout(NETWORK_TIMEOUT_MS)])
+            : AbortSignal.timeout(NETWORK_TIMEOUT_MS),
+        headers: { authorization: `Bearer ${accessToken}` },
+    };
+    if (options.body !== undefined) {
+        request.headers["content-type"] = "application/json";
+        request.body = JSON.stringify(options.body);
+    }
+    return request;
+}
+
+function cleanName(value) {
+    const name = String(value).replace(/[\u0000-\u001f\u007f]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 64);
+    if (!name) {
+        throw new ConnectorError("Give this browser a name.");
+    }
+    return name;
+}
+
+function isLoopback(hostname) {
+    const host = hostname.toLowerCase().replace(/^\[|\]$/gu, "");
+    return host === "localhost" || host === "::1" || host === "0:0:0:0:0:0:0:1" || /^127(?:\.\d{1,3}){3}$/u.test(host);
+}
+
+function requireTokenResponse(value) {
+    if (!value || typeof value.accessToken !== "string" || typeof value.refreshToken !== "string"
+        || !Number.isFinite(value.expiresIn) || value.expiresIn <= 0) {
+        throw new ConnectorError("The server's token answer was invalid.");
+    }
+}
+
+async function readJson(response, sentence) {
+    try {
+        return await response.json();
+    } catch {
+        throw new ConnectorError(sentence);
+    }
+}
+
+async function responseProblem(response, fallback) {
+    if (!["application/problem+json", "application/json"].includes(response.headers.get("content-type")?.split(";", 1)[0])) {
+        return fallback;
+    }
+    try {
+        const value = await response.json();
+        return typeof value.title === "string" && value.title ? value.title : fallback;
+    } catch {
+        return fallback;
+    }
+}
+
+function pairingSentence(status) {
+    if (status === 401) {
+        return "That code is wrong or has expired. Add the browser again in DroverHand for a new one.";
+    }
+    if (status === 429) {
+        return "Too many tries. Wait a minute, then try again.";
+    }
+    return `The server refused to pair this browser (${status}).`;
+}

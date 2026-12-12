@@ -1,0 +1,400 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+function fakeChrome(options = {}) {
+    const listeners = { removed: [], updated: [], detach: [], event: [] };
+    const tabs = new Map([[1, { id: 1, title: "Example", url: "https://example.test/", incognito: false, active: true, groupId: -1 }]]);
+    const calls = [];
+    let localStored = {};
+    let sessionStored = {};
+    return {
+        calls,
+        tabs: {
+            onRemoved: {
+                addListener: listener => listeners.removed.push(listener),
+                removeListener: listener => listeners.removed.splice(listeners.removed.indexOf(listener), 1),
+            },
+            onUpdated: {
+                addListener: listener => listeners.updated.push(listener),
+                removeListener: listener => listeners.updated.splice(listeners.updated.indexOf(listener), 1),
+            },
+            get: async id => {
+                if (!tabs.has(id)) throw new Error("No tab");
+                return tabs.get(id);
+            },
+            create: async details => {
+                const tab = {
+                    id: tabs.size + 1,
+                    title: "New",
+                    url: options.pendingOpen ? "" : details.url,
+                    pendingUrl: options.pendingOpen ? details.url : undefined,
+                    status: options.pendingOpen ? "loading" : "complete",
+                    incognito: false,
+                    groupId: -1,
+                };
+                tabs.set(tab.id, tab);
+                return tab;
+            },
+            update: async (id, details) => {
+                const tab = tabs.get(id);
+                Object.assign(tab, details);
+                return tab;
+            },
+            remove: async id => {
+                tabs.delete(id);
+                for (const listener of listeners.removed) listener(id);
+            },
+            group: async details => {
+                calls.push(["group", details]);
+                for (const id of details.tabIds) tabs.get(id).groupId = 7;
+                return 7;
+            },
+            reload: async id => calls.push(["reload", id]),
+            goBack: async id => calls.push(["back", id]),
+            goForward: async id => calls.push(["forward", id]),
+        },
+        tabGroups: { update: async (id, details) => calls.push(["tabGroup", id, details]) },
+        storage: {
+            local: {
+                get: async () => localStored,
+                set: async value => { localStored = value; },
+            },
+            session: {
+                get: async () => sessionStored,
+                set: async value => { sessionStored = value; },
+            },
+        },
+        debugger: {
+            onDetach: { addListener: listener => listeners.detach.push(listener) },
+            onEvent: { addListener: listener => listeners.event.push(listener) },
+            attach: async source => calls.push(["attach", source]),
+            detach: async source => {
+                calls.push(["detach", source]);
+                queueMicrotask(() => {
+                    for (const listener of listeners.detach) listener(source, "target_closed");
+                });
+            },
+            sendCommand: async (source, method, parameters) => {
+                calls.push([method, source, parameters]);
+                if (method === "Accessibility.getFullAXTree") {
+                    return { nodes: [
+                        { role: { value: "heading" }, name: { value: "Welcome" } },
+                        { role: { value: "button" }, name: { value: "Continue" }, backendDOMNodeId: 19 },
+                        { role: { value: "textbox" }, name: { value: "Password" }, value: { value: "secret" }, backendDOMNodeId: 20, properties: [{ name: "protected", value: { value: true } }] },
+                        { role: { value: "textbox" }, backendDOMNodeId: 21 },
+                    ] };
+                }
+                if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
+                if (method === "Page.captureScreenshot") return { data: options.screenshot ?? "cG5n" };
+                if (method === "DOM.getBoxModel") return { model: { content: [10, 10, 30, 10, 30, 30, 10, 30] } };
+                if (method === "Accessibility.getPartialAXTree") return { nodes: [{ role: { value: "textbox" } }] };
+                if (method === "DOM.describeNode" && parameters.backendNodeId === 22) return { node: { attributes: ["type", "password"] } };
+                if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
+                if (method === "Page.createIsolatedWorld") return { executionContextId: 99 };
+                return {};
+            },
+        },
+        emitConsole(tabId, text) {
+            for (const listener of listeners.event) listener({ tabId }, "Runtime.consoleAPICalled", { type: "log", args: [{ type: "string", value: text }] });
+        },
+        emitWorld(tabId, id) {
+            const context = { name: "DroverChromiumControl", id, auxData: { frameId: "frame-1" } };
+            for (const listener of listeners.event) listener({ tabId }, "Runtime.executionContextCreated", { context });
+        },
+        emitStop(tabId) {
+            const source = calls.findLast(call => call[0] === "Page.addScriptToEvaluateOnNewDocument")?.[2]?.source ?? "";
+            const token = /console\.debug\("([^"]+)"\)/u.exec(source)?.[1];
+            for (const listener of listeners.event) listener({ tabId }, "Runtime.consoleAPICalled", {
+                executionContextId: 99,
+                type: "debug",
+                args: [{ type: "string", value: token }],
+            });
+        },
+        setGroup(tabId, groupId) {
+            tabs.get(tabId).groupId = groupId;
+        },
+    };
+}
+
+function fakeMobileChrome() {
+    const mobile = fakeChrome();
+    delete mobile.debugger;
+    delete mobile.tabGroups;
+    delete mobile.tabs.group;
+    delete mobile.storage.session;
+    mobile.scripting = {
+        executeScript: async details => [{
+            frameId: 0,
+            result: details.world === "MAIN"
+                ? { done: true }
+                : { title: "Mobile page", text: "button Continue", elements: [{ ref: "m1", role: "button", name: "Continue" }] },
+        }],
+    };
+    return mobile;
+}
+
+const chrome = fakeChrome();
+globalThis.chrome = chrome;
+const control = await import(`../../src/Drover.Chromium/control.js?test=${Date.now()}`);
+const identity = { bot: "Atlas", botId: "bot-1", conversation: "thread-1", run: "run-1", origin: "https://drover.test/" };
+
+test("an existing tab requires an explicit share and joins a visible group", async () => {
+    await assert.rejects(control.execute({ ...identity, action: "read", tab: 1 }), /Share it/);
+    await control.share(1, identity.origin);
+    const result = await control.execute({ ...identity, action: "read", tab: 1 });
+    assert.equal(result.text, "heading Welcome\nbutton Continue\ntextbox");
+    assert.deepEqual(result.elements, [
+        { ref: "e19", role: "button", name: "Continue", value: "" },
+        { ref: "e21", role: "textbox", name: "", value: "" },
+    ]);
+    assert(chrome.calls.some(call => call[0] === "group"));
+    assert(chrome.calls.some(call => call[0] === "tabGroup" && call[2].title === "Drover: Atlas"));
+});
+
+test("another bot cannot take a controlled tab", async () => {
+    await assert.rejects(control.execute({ ...identity, botId: "bot-2", action: "read", tab: 1 }), /not controlled by this bot/);
+});
+
+test("server pages, browser pages, credentials, and incognito are refused", async () => {
+    await assert.rejects(control.execute({ ...identity, action: "navigate", tab: 1, url: "https://drover.test/account" }), /away from/);
+    await assert.rejects(control.execute({ ...identity, action: "open", url: "chrome://settings" }), /ordinary HTTP/);
+    await assert.rejects(control.execute({ ...identity, action: "open", url: "https://user:pass@example.test/" }), /ordinary HTTP/);
+    await assert.rejects(control.execute({ ...identity, action: "open", url: "https://chromewebstore.google.com/detail/example" }), /ordinary HTTP/);
+    await assert.rejects(control.execute({ ...identity, action: "open", url: "https://example.test/?access_token=value" }), /ordinary HTTP/);
+    await assert.rejects(control.share(1, "http://public.example/"), /origin/);
+});
+
+test("a share is bound to the server origin that requested it", async () => {
+    await control.release();
+    const originChrome = fakeChrome();
+    globalThis.chrome = originChrome;
+    const originControl = await import(`../../src/Drover.Chromium/control.js?origin=${Date.now()}`);
+    await originControl.share(1, identity.origin);
+    await assert.rejects(originControl.execute({ ...identity, origin: "https://other-drover.test/", action: "read", tab: 1 }), /Share it/);
+    const available = await originControl.execute({ ...identity, action: "tabs" });
+    assert.deepEqual(available.tabs, [{ tab: 1, title: "Example", url: "https://example.test/", shared: true }]);
+    globalThis.chrome = chrome;
+});
+
+test("screenshots are bounded to their dedicated result", async () => {
+    const before = chrome.calls.length;
+    const picture = await control.execute({ ...identity, action: "screenshot", tab: 1 });
+    assert.deepEqual(picture, { picture: "cG5n", width: 800, height: 600 });
+    const click = await control.execute({ ...identity, action: "click", tab: 1, element: "e19" });
+    assert.deepEqual(click, { done: true });
+    assert.equal("picture" in click, false);
+    const moves = chrome.calls.slice(before).filter(call => call[0] === "Input.dispatchMouseEvent" && call[2].type === "mouseMoved");
+    assert(moves.length >= 2);
+    assert.notEqual(moves[0][2].x, moves.at(-1)[2].x);
+});
+
+test("a screenshot over 4 MiB is refused", async () => {
+    await control.release();
+    const largeChrome = fakeChrome({ screenshot: "A".repeat(5_592_408) });
+    globalThis.chrome = largeChrome;
+    const largeControl = await import(`../../src/Drover.Chromium/control.js?large=${Date.now()}`);
+    await largeControl.share(1, identity.origin);
+    await assert.rejects(largeControl.execute({ ...identity, action: "screenshot", tab: 1 }), /over 4 MiB/);
+    await largeControl.forgetAll();
+    globalThis.chrome = chrome;
+});
+
+test("release promptly cancels a tab still opening", async () => {
+    await control.release();
+    const pendingChrome = fakeChrome({ pendingOpen: true });
+    globalThis.chrome = pendingChrome;
+    const pendingControl = await import(`../../src/Drover.Chromium/control.js?pending=${Date.now()}`);
+    const opening = pendingControl.execute({ ...identity, action: "open", url: "https://opening.test/" });
+    await new Promise(resolve => setImmediate(resolve));
+    await pendingControl.release();
+    await assert.rejects(opening, /stopped/);
+    globalThis.chrome = chrome;
+});
+
+test("console output is bounded and redacts common secrets", async () => {
+    await control.execute({ ...identity, action: "read", tab: 1 });
+    chrome.emitConsole(1, "token=secret-value");
+    const result = await control.execute({ ...identity, action: "console", tab: 1 });
+    assert.deepEqual(result.entries, [{ level: "log", text: "token=[redacted]" }]);
+    chrome.emitConsole(1, "Authorization: Bearer secret-value");
+    const authorization = await control.execute({ ...identity, action: "console", tab: 1, offset: 1 });
+    assert.deepEqual(authorization.entries, [{ level: "log", text: "authorization=[redacted]" }]);
+});
+
+test("typing requires a known non-password element", async () => {
+    await assert.rejects(control.execute({ ...identity, action: "type", tab: 1, text: "hello" }), /needs an element/);
+    const result = await control.execute({ ...identity, action: "type", tab: 1, element: "e19", text: "hello" });
+    assert.deepEqual(result, { done: true });
+    await control.execute({ ...identity, action: "type", tab: 1, element: "e21", text: "  keep me  " });
+    assert(chrome.calls.some(call => call[0] === "Input.insertText" && call[2].text === "  keep me  "));
+    await assert.rejects(control.execute({ ...identity, action: "type", tab: 1, element: "e22", text: "no" }), /sensitive field/);
+});
+
+test("read paging advances text and elements together", async () => {
+    const result = await control.execute({ ...identity, action: "read", tab: 1, offset: 1 });
+    assert.equal(result.text, "button Continue\ntextbox");
+    assert.equal(result.elements[0].ref, "e19");
+});
+
+test("scroll defaults to the viewport center and 500 pixels", async () => {
+    await control.execute({ ...identity, action: "scroll", tab: 1, direction: "down" });
+    const wheel = chrome.calls.findLast(call => call[0] === "Input.dispatchMouseEvent" && call[2].type === "mouseWheel");
+    assert.deepEqual({ x: wheel[2].x, y: wheel[2].y, deltaY: wheel[2].deltaY }, { x: 400, y: 300, deltaY: 500 });
+});
+
+test("safe modifier chords dispatch through the controlled page", async () => {
+    const result = await control.execute({ ...identity, action: "key", tab: 1, keys: ["control", "a"] });
+    assert.deepEqual(result, { done: true });
+    assert(chrome.calls.some(call => call[0] === "Input.dispatchKeyEvent" && call[2].code === "KeyA" && call[2].modifiers === 2));
+    await assert.rejects(control.execute({ ...identity, action: "key", tab: 1, keys: ["control", "v"] }), /Clipboard/);
+});
+
+test("sharing preserves an existing user tab group", async () => {
+    await control.release();
+    const otherChrome = fakeChrome();
+    otherChrome.tabs.get = async () => ({ id: 8, title: "Grouped", url: "https://grouped.test/", incognito: false, groupId: 42 });
+    globalThis.chrome = otherChrome;
+    const otherControl = await import(`../../src/Drover.Chromium/control.js?group=${Date.now()}`);
+    await otherControl.share(8, identity.origin);
+    await otherControl.execute({ ...identity, action: "read", tab: 8 });
+    assert.equal(otherChrome.calls.some(call => call[0] === "group"), false);
+    globalThis.chrome = chrome;
+});
+
+test("a tab dragged out of its managed group loses access and is not regrouped", async () => {
+    await control.release();
+    const groupChrome = fakeChrome();
+    globalThis.chrome = groupChrome;
+    const groupControl = await import(`../../src/Drover.Chromium/control.js?dragged=${Date.now()}`);
+    await groupControl.share(1, identity.origin);
+    await groupControl.execute({ ...identity, action: "read", tab: 1 });
+    groupChrome.setGroup(1, -1);
+    await assert.rejects(groupControl.execute({ ...identity, action: "read", tab: 1 }), /left its Drover control group/);
+    await groupControl.execute({ ...identity, action: "open", url: "https://new.test/" });
+    const latest = groupChrome.calls.filter(call => call[0] === "group").at(-1);
+    assert.deepEqual(latest[1].tabIds, [2]);
+    await groupControl.forgetAll();
+    globalThis.chrome = chrome;
+});
+
+test("mobile Chromium keeps strict ownership without a tab-groups API", async () => {
+    await control.release();
+    const mobileChrome = fakeMobileChrome();
+    globalThis.chrome = mobileChrome;
+    const mobileControl = await import(`../../src/Drover.Chromium/control.js?mobile=${Date.now()}`);
+    await mobileControl.share(1, identity.origin);
+    const result = await mobileControl.execute({ ...identity, action: "read", tab: 1 });
+    assert.equal(result.text, "button Continue");
+    assert.equal(result.url, "https://example.test/");
+    assert.equal(mobileChrome.calls.some(call => call[0] === "group"), false);
+    await mobileChrome.tabs.update(1, { url: "https://drover.test/private" });
+    await assert.rejects(mobileControl.execute({ ...identity, action: "read", tab: 1 }), /ordinary web tabs/);
+    await mobileControl.forgetAll();
+    globalThis.chrome = chrome;
+});
+
+test("release detaches every controlled tab and clears pending shares", async () => {
+    await control.release();
+    assert(chrome.calls.some(call => call[0] === "detach"));
+});
+
+test("trusted Stop binding notifies the coordinator and releases control", async () => {
+    await control.execute({ ...identity, action: "read", tab: 1 });
+    let stopped = 0;
+    control.setStopHandler(async () => { stopped += 1; await control.release(); });
+    chrome.emitStop(1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stopped, 1);
+    assert(chrome.calls.some(call => call[0] === "detach"));
+});
+
+test("a debugger attach finishing after release is detached before it can inspect the page", async () => {
+    const pending = fakeChrome();
+    globalThis.chrome = pending;
+    try {
+        let complete;
+        pending.debugger.attach = () => new Promise(resolve => { complete = resolve; });
+        const driver = await import(`../../src/Drover.Chromium/control.js?attaching=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const read = driver.execute({ ...identity, action: "read", tab: 1 });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(typeof complete, "function");
+        const stopped = driver.release();
+        complete();
+        await assert.rejects(read, /stopped/);
+        await stopped;
+        assert(pending.calls.some(([method]) => method === "detach"));
+        assert(!pending.calls.some(([method]) => method === "Page.enable"));
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("revocation during focus never dispatches text", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const revoked = new AbortController();
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            if (args[1] === "DOM.focus") revoked.abort();
+            return result;
+        };
+        const driver = await import(`../../src/Drover.Chromium/control.js?focus=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        await assert.rejects(driver.execute({
+            ...identity, action: "type", element: "e21", tab: 1, text: "cancelled",
+        }, revoked.signal), { name: "AbortError" });
+        assert(browser.calls.some(([method]) => method === "DOM.focus"));
+        assert(!browser.calls.some(([method]) => method === "Input.insertText"));
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("input rechecks control after a background tab becomes active", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?activation=${Date.now()}`);
+        await browser.tabs.update(1, { active: false });
+        await driver.share(1, identity.origin);
+        await driver.execute({ ...identity, action: "read", tab: 1 });
+        assert.equal((await browser.tabs.get(1)).active, false);
+        const update = browser.tabs.update;
+        browser.tabs.update = async (id, details) => {
+            assert.deepEqual(details, { active: true });
+            browser.setGroup(id, -1);
+            return update(id, details);
+        };
+        await assert.rejects(driver.execute({ ...identity, action: "click", tab: 1, x: 20, y: 20 }), /left its Drover control group/u);
+        assert(!browser.calls.some(([method]) => method.startsWith("Input.")));
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a second same-frame context without an overlay cannot redirect pointer updates or Stop", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?duplicate=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        await driver.execute({ ...identity, action: "read", tab: 1 });
+        browser.emitWorld(1, 101);
+        await new Promise(resolve => setImmediate(resolve));
+        await driver.execute({ ...identity, action: "move", tab: 1, x: 410, y: 301 });
+        const pointer = browser.calls.findLast(([method, , params]) => method === "Runtime.evaluate"
+            && params.expression.startsWith("globalThis.__droverPointer("));
+        assert.equal(pointer[2].contextId, 99);
+        let stopped = false;
+        driver.setStopHandler(() => { stopped = true; });
+        browser.emitStop(1);
+        assert(stopped);
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});

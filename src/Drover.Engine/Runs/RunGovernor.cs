@@ -262,7 +262,9 @@ public sealed class RunGovernor(
             return held.Verdict is ToolGateVerdict.Refuse ? held.Reason : null;
         }
 
-        if (session.RequiresCallApproval && tool is { IsKnownToOnlyRead: false })
+        // A browser grant may ask its owner about this action in chat. The browser still checks local consent.
+        if (tool?.Builtin?.Name is LocalBrowser.Name
+            || session.RequiresCallApproval && tool is { IsKnownToOnlyRead: false })
         {
             var decision = await DecideNow(call, cancellationToken, beforeApproval: true);
             return decision.Verdict is ToolGateVerdict.Refuse ? decision.Reason : null;

@@ -75,6 +75,7 @@ public sealed class ConnectorRepository(DroverDbContext db)
         CancellationToken cancellationToken) =>
         db.Connectors
             .Where(connector => connector.Id == id
+                && (connector.Platform != Connector.BrowserPlatform || connector.LastSeenAt != null)
                 && (connector.LastSeenAt == null || connector.LastSeenAt < minIntervalBefore))
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(connector => connector.LastSeenAt, seenAt),
@@ -167,7 +168,9 @@ public sealed class ConnectorRepository(DroverDbContext db)
                     .SetProperty(connector => connector.Platform, platform)
                     .SetProperty(connector => connector.Version, version)
                     .SetProperty(connector => connector.CredentialStamp, credentialStamp)
-                    .SetProperty(connector => connector.LastSeenAt, pairedAt),
+                    .SetProperty(
+                        connector => connector.LastSeenAt,
+                        platform == Connector.BrowserPlatform ? null : (DateTimeOffset?)pairedAt),
                 cancellationToken) == 1;
 
     #endregion
