@@ -8,6 +8,17 @@ public sealed partial class DroverApi
 {
     #region Connectors
 
+    public async Task<byte[]> GetScreenPreview(Guid spaceId, Guid callId, CancellationToken cancellationToken)
+    {
+        using var response = await Send(HttpMethod.Get, $"{Space(spaceId)}/connectors/screens/{callId}", null, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await DroverApiException.From(response, cancellationToken);
+        }
+
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
     public Task<List<ConnectorSummary>> ListConnectors(Guid spaceId, CancellationToken cancellationToken = default) =>
         Get<List<ConnectorSummary>>($"{Space(spaceId)}/connectors", cancellationToken);
 

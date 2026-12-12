@@ -24,6 +24,7 @@ public sealed partial class RunExecutor(
     IEnumerable<SandboxBroker> sandboxBrokers,
     SandboxAvailability sandboxAvailability,
     ConnectorHub connectorHub,
+    ScreenPreviews previews,
     IOptions<RunOptions> options,
     IOptions<DeploymentPolicyOptions> deployment,
     FindDecisionModel findDecisionModel,
@@ -1010,7 +1011,8 @@ public sealed partial class RunExecutor(
             loggers.CreateLogger<RunGovernor>(),
             loaded.Capabilities?.Vision ?? false,
             NewRunFiles(session, loaded),
-            new ChildRuns(this, session, serverStopping));
+            new ChildRuns(this, session, serverStopping),
+            previews);
         using var model = new MeteredModelClient(
             ChatClient(provider, endpoint, bot, loaded.Credential, session.Redactor, loaded.Run.IsBotRequest),
             session,

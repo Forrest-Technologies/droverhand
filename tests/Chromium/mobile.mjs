@@ -18,13 +18,16 @@ const site = createServer((_, response) => {
     response.end(`<!doctype html><meta name="viewport" content="width=device-width">
         <h1>Sample mobile form</h1>
         <form><label>Sample message<input id="message"></label>
+        <label>Email address<input id="email" type="email"></label>
         <input type="password" aria-label="Protected value" value="hidden">
         <button>Submit sample</button></form><output></output>
         <script>document.querySelector("form").onsubmit = e => {
             e.preventDefault();
             document.querySelector("output").textContent = document.querySelector("#message").value;
             console.log("Sample sent");
-        };</script>`);
+        };
+        document.querySelector('[type="password"]').addEventListener("input", event => console.log("private " + event.target.value));
+        </script>`);
 });
 let context;
 try {
@@ -66,18 +69,45 @@ try {
     const run = input => popup.evaluate(input => globalThis.action(input), input);
     const read = await run({ action: "read" });
     assert.equal(read.tab, tab);
+    assert.deepEqual(read.capabilities, { tabScreenshot: false, nativeInput: false });
     assert.match(read.text, /Sample mobile form/u);
     assert.doesNotMatch(JSON.stringify(read), /Protected value|hidden/u);
     const field = read.elements.find(item => item.role === "textbox");
+    const email = read.elements.find(item => item.name === "Email address");
     const button = read.elements.find(item => item.role === "button");
     await popup.bringToFront();
     assert.equal(await popup.evaluate(async id => (await chrome.tabs.get(id)).active, tab), false);
     await run({ action: "type", element: field.ref, text: "Hello from the sample" });
+    await run({ action: "type", element: email.ref, text: "sample@example.test" });
+    assert.equal(await page.locator("#email").inputValue(), "sample@example.test");
     assert.equal(await popup.evaluate(async id => (await chrome.tabs.get(id)).active, tab), true);
     await run({ action: "click", element: button.ref });
     assert.equal(await page.locator("output").innerText(), "Hello from the sample");
     const log = await run({ action: "console" });
     assert(log.entries.some(entry => entry.text === "Sample sent"));
+    const handoff = run({ action: "handoff", find: "Protected value" });
+    await page.waitForFunction(() => window[Symbol.for("droverhand.console")]?.paused === true
+        && document.activeElement?.type === "password");
+    await page.keyboard.type("person-only-secret");
+    await page.touchscreen.tap(235, 29);
+    assert.equal((await handoff).userEntered, true);
+    assert.equal(JSON.stringify(await run({ action: "console" })).includes("person-only-secret"), false);
+    await page.evaluate(() => {
+        const region = document.createElement("section");
+        region.append("x".repeat(9_000));
+        for (let index = 0; index < 120; index += 1) {
+            const button = document.createElement("button");
+            button.textContent = `Page item ${index}`;
+            region.append(button);
+        }
+        document.body.append(region);
+    });
+    const firstPage = await run({ action: "read" });
+    assert.equal(firstPage.text.length, 8_000);
+    assert.equal(firstPage.elements.length, 100);
+    assert.equal(firstPage.nextOffset, 100);
+    const secondPage = await run({ action: "read", offset: firstPage.nextOffset });
+    assert(secondPage.elements.length < 100);
     await assert.rejects(run({ action: "screenshot" }), /tab-specific screenshots/u);
     await page.locator("#drover-browser-control").waitFor({ state: "attached" });
     await page.evaluate(() => {
@@ -87,7 +117,12 @@ try {
         host.remove();
     });
     await page.locator("#drover-browser-control").waitFor({ state: "visible" });
-    await page.touchscreen.tap(299, 29);
+    const stopped = assert.rejects(run({ action: "handoff", find: "Protected value" }), /stopped|abort/i);
+    await page.waitForFunction(() => window[Symbol.for("droverhand.console")]?.paused === true
+        && document.activeElement?.type === "password");
+    await page.touchscreen.tap(330, 29);
+    await stopped;
+    assert.equal(await page.evaluate(() => window[Symbol.for("droverhand.console")] === undefined), true);
     await page.locator("#drover-browser-control").waitFor({ state: "detached" });
     await popup.evaluate(() => globalThis.release());
     console.log("Chromium touch and scripting checks passed.");

@@ -9,6 +9,28 @@ public sealed class ConnectorScreenApprovalApiTests(PostgresServer postgres) : C
 {
     #region Public Methods
 
+    [Fact]
+    public async Task Only_the_owner_can_request_a_recent_picture_and_clients_must_not_cache_it()
+    {
+        var owner = await SeedPerson("preview-owner");
+        var other = await SeedMember(owner.SpaceId, "preview-admin", MembershipRole.Admin);
+        var caller = await SignIn(owner.Email, owner.Password);
+        var admin = await SignIn(other.Email, other.Password);
+        var tenant = Services.GetRequiredService<RunScopes>().For(owner.SpaceId, owner.UserId);
+        var id = Guid.NewGuid();
+        var bytes = "sample picture"u8.ToArray();
+        Services.GetRequiredService<ScreenPreviews>().Keep(tenant, id, bytes).Should().BeTrue();
+        var path = $"/api/spaces/{owner.SpaceId}/connectors/screens/{id}";
+
+        using var denied = await admin.Get(path);
+        denied.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        using var received = await caller.Get(path);
+        received.StatusCode.Should().Be(HttpStatusCode.OK);
+        received.Headers.CacheControl?.NoStore.Should().BeTrue();
+        received.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        (await received.Content.ReadAsByteArrayAsync(Token)).Should().Equal(bytes);
+    }
+
     [Theory]
     [InlineData(MembershipRole.Admin)]
     [InlineData(MembershipRole.Member)]

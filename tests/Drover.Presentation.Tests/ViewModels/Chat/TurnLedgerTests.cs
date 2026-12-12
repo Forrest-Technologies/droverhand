@@ -17,6 +17,26 @@ public sealed class TurnLedgerTests
     #region Turns
 
     [Fact]
+    public void Browser_steps_name_the_target_and_show_the_error_instead_of_a_brace()
+    {
+        var request = new ToolCallView(Guid.NewGuid(), "local_browser", "Browser",
+            """{"action":"screenshot","computer":"Mobile"}""", "allow", "failed", true,
+            """{"error":"Use read on this tab."}""");
+        var step = new LedgerStep([request.ToCard()], null, false);
+        TurnLedger.Label(step).Should().Be("Used your browser · Mobile");
+        TurnLedger.FailureLine(step).Should().Be("Use read on this tab.");
+        var success = request with
+        {
+            State = "completed",
+            IsError = false,
+            Preview = """{"computer":"Phone","picture":"attached"}""",
+        };
+        success.ToCard().Label.Should().Be("Used your browser · Phone");
+        success.ToCard().HasScreenPreview.Should().BeTrue();
+        request.ToCard().HasScreenPreview.Should().BeFalse();
+    }
+
+    [Fact]
     public void A_runs_messages_are_one_turn_with_the_ledger_on_the_first()
     {
         IReadOnlyList<ChatMessage> messages =

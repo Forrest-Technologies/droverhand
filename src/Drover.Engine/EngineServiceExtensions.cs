@@ -67,6 +67,7 @@ public static class EngineServiceExtensions
         services.AddSingleton<PushNotifier>();
         services.AddSingleton<RunEventFeed>();
         services.AddSingleton<ConversationSummarizer>();
+        services.AddSingleton<ScreenPreviews>();
         services.AddSingleton<RunExecutor>();
 
         // A space's decision model is found before every rule check; a space with none ready has its judged rules unsure.

@@ -62,7 +62,7 @@ public sealed class FileCard : Grid
 
     private readonly Dialog mediaDialog = new();
 
-    private readonly Image viewedPicture = new() { Stretch = Stretch.Uniform };
+    private readonly PictureViewer pictureViewer = new();
 
     private readonly StatusNote mediaStatus = new();
 
@@ -166,7 +166,6 @@ public sealed class FileCard : Grid
         playMedia.Click += (_, _) => OpenMedia();
         keepMedia.Click += async (_, _) => await KeepFile();
         var media = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
-        media.Children.Add(viewedPicture);
         media.Children.Add(playback);
         media.Children.Add(mediaStatus);
         media.Children.Add(mediaExportStatus);
@@ -206,10 +205,12 @@ public sealed class FileCard : Grid
         Children.Add(card);
         Children.Add(previewDialog);
         Children.Add(mediaDialog);
+        Children.Add(pictureViewer);
 
         Unloaded += async (_, _) =>
         {
             mediaDialog.Open = false;
+            pictureViewer.Close();
             ClearPicture();
             previewSurface.Clear();
             await model.ClosePreview();
@@ -232,13 +233,6 @@ public sealed class FileCard : Grid
             });
         }
 
-        SizeChanged += (_, _) =>
-        {
-            if (mediaDialog.Open)
-            {
-                FitViewedPicture();
-            }
-        };
     }
 
     #endregion
@@ -273,6 +267,7 @@ public sealed class FileCard : Grid
         if (model.File is { } before && before.Id != File?.Id)
         {
             mediaDialog.Open = false;
+            pictureViewer.Close();
             previewDialog.Open = false;
             previewSurface.Clear();
             _ = model.ClosePreview();
@@ -579,11 +574,26 @@ public sealed class FileCard : Grid
         mediaDialog.Title = file.Name;
         keepMedia.Content = model.Delivers ? FileCardViewModel.Save : FileCardViewModel.Download;
         AutomationProperties.SetName(keepMedia, model.Delivers ? model.SaveName : model.DownloadName);
-        FitViewedPicture();
+        if (model.Kind is FileKind.Image)
+        {
+            pictureViewer.Open(
+                pictureSource,
+                file.Name,
+                file.Width ?? 0,
+                file.Height ?? 0,
+                pictureFailed ? FileCardViewModel.PictureFailed : null,
+                model.Delivers ? model.SaveName : model.DownloadName,
+                KeepFile,
+                model.Delivers ? FileCardViewModel.Save : FileCardViewModel.Download);
+            pictureViewer.ShowActionStatus(model.ExportingNote ?? model.ExportStatus, exported.Kind);
+
+            return;
+        }
+
         mediaDialog.Open = true;
         DrawMedia();
 
-        if (model.Kind is not FileKind.Image && FilePlayback.Extension(file.ContentType) is { } extension)
+        if (FilePlayback.Extension(file.ContentType) is { } extension)
         {
             _ = playback.Open(file, extension);
         }
@@ -591,6 +601,16 @@ public sealed class FileCard : Grid
 
     private void DrawMedia()
     {
+        if (pictureViewer.IsOpen && model.Kind is FileKind.Image)
+        {
+            pictureViewer.Update(
+                pictureSource,
+                model.File.Width ?? 0,
+                model.File.Height ?? 0,
+                pictureFailed ? FileCardViewModel.PictureFailed : null);
+            pictureViewer.ShowActionStatus(model.ExportingNote ?? model.ExportStatus, exported.Kind);
+        }
+
         if (!mediaDialog.Open)
         {
             return;
@@ -598,33 +618,6 @@ public sealed class FileCard : Grid
 
         mediaExportStatus.Kind = exported.Kind;
         mediaExportStatus.Text = model.ExportingNote ?? model.ExportStatus;
-        if (model.Kind is FileKind.Image)
-        {
-            viewedPicture.Source = pictureSource;
-            viewedPicture.Visibility = pictureSource is null ? Visibility.Collapsed : Visibility.Visible;
-            AutomationProperties.SetName(viewedPicture, model.PictureName);
-            mediaStatus.Text = pictureSource is not null ? null
-                : pictureFailed ? FileCardViewModel.PictureFailed : "Loading picture.";
-        }
-    }
-
-    // The viewer shows the picture as large as the window allows and never larger than the picture is, so a small one
-    // is not blown up and a large one is read whole without scrolling.
-    private void FitViewedPicture()
-    {
-        if (model.Kind is not FileKind.Image || model.File is not { Width: > 0 and var wide, Height: > 0 and var high } || XamlRoot is not { } root)
-        {
-            mediaDialog.BodyWidth = double.NaN;
-            (viewedPicture.Width, viewedPicture.Height) = (double.NaN, double.NaN);
-            return;
-        }
-
-        var (pad, edge, bar) = (Tokens.Number("DvSpace4"), Tokens.Number("DvSpace6"), Targets.Minimum + (2 * Tokens.Number("DvSpace4")));
-        var widest = Math.Max(1, root.Size.Width - edge - (2 * pad) - (2 * Tokens.Number("DvBorder")));
-        var tallest = Math.Max(1, root.Size.Height - edge - (2 * bar) - (2 * pad) - Targets.Minimum);
-        var scale = Math.Min(1, Math.Min(widest / wide, tallest / high));
-        (viewedPicture.Width, viewedPicture.Height) = (Math.Round(wide * scale), Math.Round(high * scale));
-        mediaDialog.BodyWidth = viewedPicture.Width;
     }
 
     // A picture that could not be read is read again when the person asks, from its first attempt.
@@ -644,8 +637,6 @@ public sealed class FileCard : Grid
     private void ResetMedia()
     {
         playback.Clear();
-        viewedPicture.Source = null;
-        viewedPicture.Visibility = Visibility.Collapsed;
         mediaStatus.Text = null;
         mediaExportStatus.Text = null;
     }

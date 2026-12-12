@@ -33,6 +33,8 @@ public sealed record ToolCard(
     /// <summary>The length of the result as stored or as the call's events carried it, before it was decoded.</summary>
     public int ResultLength { get; init; }
 
+    public bool HasScreenPreview { get; init; }
+
     public string? CommandError { get; init; }
 
     /// <summary>The tool's name in Drover's own form, such as <c>sandbox.run</c>: what a row of work groups by.</summary>

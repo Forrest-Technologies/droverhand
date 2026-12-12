@@ -91,6 +91,18 @@ function fakeChrome(options = {}) {
                 if (method === "DOM.describeNode" && parameters.backendNodeId === 22) return { node: { attributes: ["type", "password"] } };
                 if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
                 if (method === "Page.createIsolatedWorld") return { executionContextId: 99 };
+                if (method === "Runtime.evaluate" && parameters.expression?.startsWith("globalThis.__droverHandoff(")) {
+                    return { result: { value: true } };
+                }
+                if (method === "Runtime.evaluate" && parameters.expression?.includes('performance.getEntriesByType("resource")')) {
+                    return { result: { value: [{
+                        initiator: "fetch", durationMs: 12, transferBytes: 256,
+                        decodedBytes: 512, status: 200, protocol: "h2",
+                    }] } };
+                }
+                if (method === "Runtime.evaluate" && parameters.expression?.includes("globalThis.devicePixelRatio")) {
+                    return { result: { value: 2 } };
+                }
                 return {};
             },
         },
@@ -152,6 +164,7 @@ test("an existing tab requires an explicit share and joins a visible group", asy
         { ref: "e19", role: "button", name: "Continue", value: "" },
         { ref: "e21", role: "textbox", name: "", value: "" },
     ]);
+    assert.deepEqual(result.capabilities, { tabScreenshot: true, nativeInput: true });
     assert(chrome.calls.some(call => call[0] === "group"));
     assert(chrome.calls.some(call => call[0] === "tabGroup" && call[2].title === "Drover: Atlas"));
 });
@@ -178,19 +191,39 @@ test("a share is bound to the server origin that requested it", async () => {
     await assert.rejects(originControl.execute({ ...identity, origin: "https://other-drover.test/", action: "read", tab: 1 }), /Share it/);
     const available = await originControl.execute({ ...identity, action: "tabs" });
     assert.deepEqual(available.tabs, [{ tab: 1, title: "Example", url: "https://example.test/", shared: true }]);
+    assert.deepEqual(available.capabilities, { tabScreenshot: true, nativeInput: true });
     globalThis.chrome = chrome;
 });
 
 test("screenshots are bounded to their dedicated result", async () => {
     const before = chrome.calls.length;
     const picture = await control.execute({ ...identity, action: "screenshot", tab: 1 });
-    assert.deepEqual(picture, { picture: "cG5n", width: 800, height: 600 });
+    assert.deepEqual(picture, {
+        picture: "cG5n", width: 800, height: 600,
+        cssWidth: 800, cssHeight: 600, coordinateScale: 1,
+    });
+    const capture = chrome.calls.findLast(call => call[0] === "Page.captureScreenshot");
+    assert.deepEqual(capture[2].clip, { x: 0, y: 0, width: 800, height: 600, scale: 0.5 });
     const click = await control.execute({ ...identity, action: "click", tab: 1, element: "e19" });
     assert.deepEqual(click, { done: true });
     assert.equal("picture" in click, false);
+    const scroll = chrome.calls.findIndex((call, index) => index >= before && call[0] === "DOM.scrollIntoViewIfNeeded");
+    const bounds = chrome.calls.findIndex((call, index) => index >= before && call[0] === "DOM.getBoxModel");
+    assert(scroll >= before && scroll < bounds, "measure the target after bringing it into view");
     const moves = chrome.calls.slice(before).filter(call => call[0] === "Input.dispatchMouseEvent" && call[2].type === "mouseMoved");
     assert(moves.length >= 2);
     assert.notEqual(moves[0][2].x, moves.at(-1)[2].x);
+});
+
+test("the visible pointer is a highlighted arrow", async () => {
+    await control.execute({ ...identity, action: "move", tab: 1, x: 80, y: 90 });
+    const source = chrome.calls.findLast(call => call[0] === "Page.addScriptToEvaluateOnNewDocument")?.[2]?.source ?? "";
+    assert.match(source, /<svg viewBox="0 0 30 38"/u);
+    assert.match(source, /stroke="#352768"/u);
+    assert.match(source, /drop-shadow\(0 0 12px #8f7cff\)/u);
+    assert.doesNotMatch(source, /clip-path/u);
+    assert.match(source, /setTimeout\(\(\)=>/u);
+    assert.match(source, /300000/u);
 });
 
 test("a screenshot over 4 MiB is refused", async () => {
@@ -224,6 +257,48 @@ test("console output is bounded and redacts common secrets", async () => {
     chrome.emitConsole(1, "Authorization: Bearer secret-value");
     const authorization = await control.execute({ ...identity, action: "console", tab: 1, offset: 1 });
     assert.deepEqual(authorization.entries, [{ level: "log", text: "authorization=[redacted]" }]);
+});
+
+test("network diagnostics contain bounded metadata without request addresses", async () => {
+    const result = await control.execute({ ...identity, action: "network", tab: 1 });
+    assert.deepEqual(result.entries, [{
+        initiator: "fetch", durationMs: 12, transferBytes: 256,
+        decodedBytes: 512, status: 200, protocol: "h2",
+    }]);
+    assert.equal(JSON.stringify(result).includes("http"), false);
+});
+
+test("sensitive input handoff focuses a protected field without receiving its value", async () => {
+    const result = await control.execute({ ...identity, action: "handoff", tab: 1, find: "password" });
+    assert.deepEqual(result, { done: true, userEntered: true });
+    assert(chrome.calls.some(call => call[0] === "DOM.focus" && call[2].backendNodeId === 20));
+    assert.equal(chrome.calls.some(call => call[0] === "Input.insertText" && call[2].text), false);
+});
+
+test("console capture is suspended for the entire sensitive input handoff", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        let finish;
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] === "Runtime.evaluate" && args[2].expression?.startsWith("globalThis.__droverHandoff(")) {
+                return await new Promise(resolve => { finish = () => resolve({ result: { value: true } }); });
+            }
+            return await send(...args);
+        };
+        const driver = await import(`../../src/Drover.Chromium/control.js?handoff=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const pending = driver.execute({ ...identity, action: "handoff", tab: 1, find: "password" });
+        while (!finish) await new Promise(resolve => setImmediate(resolve));
+        browser.emitConsole(1, "password=person-entered-value");
+        finish();
+        await pending;
+        assert.deepEqual((await driver.execute({ ...identity, action: "console", tab: 1 })).entries, []);
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
 });
 
 test("typing requires a known non-password element", async () => {
@@ -291,6 +366,7 @@ test("mobile Chromium keeps strict ownership without a tab-groups API", async ()
     const result = await mobileControl.execute({ ...identity, action: "read", tab: 1 });
     assert.equal(result.text, "button Continue");
     assert.equal(result.url, "https://example.test/");
+    assert.deepEqual(result.capabilities, { tabScreenshot: false, nativeInput: false });
     assert.equal(mobileChrome.calls.some(call => call[0] === "group"), false);
     await mobileChrome.tabs.update(1, { url: "https://drover.test/private" });
     await assert.rejects(mobileControl.execute({ ...identity, action: "read", tab: 1 }), /ordinary web tabs/);

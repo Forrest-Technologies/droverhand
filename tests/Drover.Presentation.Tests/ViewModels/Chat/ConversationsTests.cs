@@ -81,19 +81,44 @@ public sealed class ConversationsTests
     }
 
     [Fact]
-    public void Words_on_either_side_of_a_thought_or_a_tool_call_are_two_paragraphs()
+    public void Explicit_paragraphs_survive_thoughts_and_tool_calls()
     {
         var reply = Message(
             "assistant",
             false,
-            new PartView("text", "Checking the sample page. "),
+            new PartView("text", "Checking the sample page."),
             new PartView("reasoning", "It lists it."),
-            new PartView("text", " "),
+            new PartView("text", "\n\n"),
             new PartView("text", "It does."),
             new PartView("tool_call", ToolName: "web.search", Arguments: "{}"),
-            new PartView("text", "And it was changed this week."));
+            new PartView("text", "\n\nAnd it was changed this week."));
 
         new[] { reply }.ToChatMessages().Single().Text.Should().Be("Checking the sample page.\n\nIt does.\n\nAnd it was changed this week.");
+    }
+
+    [Theory]
+    [InlineData("C", "licks land.", "Clicks land.")]
+    [InlineData("Test", "ing now.", "Testing now.")]
+    [InlineData("Only", " cards render.", "Only cards render.")]
+    [InlineData("In", ". Already signed in.", "In. Already signed in.")]
+    [InlineData("Page", "\n\nNext paragraph.", "Page\n\nNext paragraph.")]
+    [InlineData("3.", "14", "3.14")]
+    [InlineData("System.", "Text", "System.Text")]
+    public void Interruptions_inside_a_streamed_sentence_preserve_the_exact_text(string start, string end, string expected)
+    {
+        var kinds = (string[])["reasoning", "tool_call", "tool_result"];
+        foreach (var kind in kinds)
+        {
+            var reply = Message("assistant", false, new PartView("text", start),
+                new PartView(kind, "Checking.", ToolName: "local.browser", Arguments: "{}"), new PartView("text", end));
+            var replies = (MessageView[])[reply];
+            replies.ToChatMessages().Single().Text.Should().Be(expected, kind);
+            var spaced = Message("assistant", false, new PartView("text", "Done."),
+                new PartView(kind, "Checking.", ToolName: "local.browser", Arguments: "{}"),
+                new PartView("text", " "), new PartView("text", "next step"));
+            replies = [spaced];
+            replies.ToChatMessages().Single().Text.Should().Be("Done. next step", kind);
+        }
     }
 
     [Fact]

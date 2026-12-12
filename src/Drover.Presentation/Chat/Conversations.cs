@@ -683,10 +683,7 @@ public static class Conversations
     // A handoff note also carries plain words for clients that do not know the part. This app draws the card instead,
     // so those words never become a second bubble.
     //
-    // A provider can hand one run of words over in pieces: a reply that cites the web is cut wherever a source is
-    // named. Pieces with nothing but sources, pictures or files between them are one text and join exactly as they came,
-    // so a sentence is never broken after its first word. Words on either side of a thought or a tool call are two
-    // paragraphs.
+    // A reasoning, citation or tool event can land inside any token. Only the text carries whitespace.
     private static string Words(MessageView message)
     {
         if (message.Parts.Any(part => part.Kind is HandoffKind))
@@ -694,46 +691,8 @@ public static class Conversations
             return string.Empty;
         }
 
-        StringBuilder words = new();
-        var apart = false;
-        foreach (var part in message.Parts)
-        {
-            if (part.Kind is ReasoningKind or ToolCallKind or ToolResultKind)
-            {
-                apart = true;
-                continue;
-            }
-
-            if (part.Kind is not TextKind || string.IsNullOrEmpty(part.Text))
-            {
-                continue;
-            }
-
-            if (apart && words.Length > 0)
-            {
-                if (string.IsNullOrWhiteSpace(part.Text))
-                {
-                    continue;
-                }
-
-                TrimEnd(words).Append("\n\n");
-            }
-
-            apart = false;
-            words.Append(part.Text);
-        }
-
-        return string.IsNullOrWhiteSpace(words.ToString()) ? string.Empty : words.ToString();
-    }
-
-    private static StringBuilder TrimEnd(StringBuilder words)
-    {
-        while (words.Length > 0 && char.IsWhiteSpace(words[^1]))
-        {
-            words.Length--;
-        }
-
-        return words;
+        var text = string.Concat(message.Parts.Where(part => part.Kind is TextKind).Select(part => part.Text));
+        return string.IsNullOrWhiteSpace(text) ? string.Empty : text;
     }
 
     #endregion

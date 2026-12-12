@@ -30,11 +30,15 @@ A bot sees the tabs it opens for this conversation and tabs you explicitly offer
 
 ## What the bot can do
 
-The bot can open, activate, navigate, reload and close tabs, read text with element references, search within a page, move the visible pointer, click, drag, type, select options, send supported keys and scroll. It can read recent console output. With the debugger API it can also inspect accessibility information, follow history and send a screenshot to a model that sees images. The extension accepts named actions only. It has no arbitrary script or debugger command tool.
+The bot can open, activate, navigate, reload and close tabs, read text with element references, search within a page, move the visible pointer, click, drag, type, select options, send supported keys and scroll. It can read recent JavaScript console output and inspect the last 100 same-origin resource timings with `network`. These include request type, protocol, status when available, duration and sizes. Request URLs, headers, cookies and bodies are excluded from this diagnostic.
+
+For passwords and other protected fields, the bot can request `handoff` with part of the field label. Check the site and field before typing directly in the browser. Choose **Continue** when finished or **Stop** to end control. Never send the value in chat.
+
+With the debugger API it can also inspect accessibility information, follow history and send a screenshot to a model that sees images. The extension accepts named actions only. It has no arbitrary script or debugger command tool.
 
 Some mobile browsers expose page scripting without the debugger. On those browsers the extension requests HTTP and HTTPS page access to work on shared pages, uses the page structure for reading and simulates input. Some sites require native input. Console capture starts when the page is instrumented. History inspection, tab-specific screenshots and some keys require the debugger. Tab groups depend on a separate browser API. The touch test simulates these missing APIs in desktop Chromium. It does not certify a particular Quetta version.
 
-**Shared tabs use your signed-in web sessions.** A bot can submit forms and take actions as you. Page text, tab addresses, console messages and pictures may contain private information and can reach your model provider. Text results can remain in conversation history. Screenshots go directly to the waiting model call. Keep sensitive pages outside controlled tabs. Use a separate browser profile for narrower access. Incognito tabs, browser settings and the paired server origin are excluded.
+**Shared tabs use your signed-in web sessions.** A bot can submit forms and take actions as you. Page text, tab addresses, console messages and pictures may contain private information and can reach your model provider. Text results can remain in conversation history. The configured screen reader can answer a screenshot question for a text-only model. Otherwise the vision model sees the screenshot once. In a private conversation, open a screenshot step and choose **View screenshot** to fetch a recent image. Pinch, double-tap or use the zoom buttons, then pan or choose **Fit**. Previews are available in server memory for up to ten minutes and can disappear sooner after a restart or eviction. Pixels stay out of conversation history. Keep sensitive pages outside controlled tabs. Use a separate browser profile for narrower access. Incognito tabs, browser settings and the paired server origin are excluded.
 
 ## Stop, recover and update
 

@@ -31,6 +31,8 @@ public sealed record BuiltinToolCall(
     /// <summary>Whether the run's own model reads images, so a picture handed over with <see cref="Attach"/> is seen.</summary>
     public bool ModelSeesImages { get; init; }
 
+    public Action<byte[]> PreviewScreen { get; init; } = _ => { };
+
     /// <summary>Whether another built-in is offered in this run, for suggesting next steps only.</summary>
     public Func<string, bool> IsToolOffered { get; init; } = _ => false;
 

@@ -3,12 +3,13 @@ import { mobileAction, releaseMobile, supportsDebugger } from "./mobile.js";
 const ProtocolVersion = "1.3";
 const StateKey = "drover.chromium.control.v1";
 const SharedStateKey = "drover.chromium.shared.v1";
-const MaxText = 48_000;
-const MaxNodes = 500;
+const MaxText = 8_000;
+const MaxNodes = 100;
+const HandoffTimeoutMs = 5 * 60 * 1_000;
 const MaxConsoleEntries = 25;
 const MaxConsoleText = 2_000;
 const ControlWorld = "DroverChromiumControl";
-const InputActions = new Set(["type", "key", "click", "doubleClick", "move", "drag", "scroll", "select"]);
+const InputActions = new Set(["type", "handoff", "key", "click", "doubleClick", "move", "drag", "scroll", "select"]);
 const AllowedButtons = new Set(["left", "middle", "right"]);
 const AllowedKeys = new Map([
     ["backspace", { key: "Backspace", code: "Backspace", virtualKeyCode: 8 }],
@@ -36,6 +37,7 @@ const owners = new Map();
 const shared = new Map();
 const attached = new Set();
 const consoleEntries = new Map();
+const handoffTabs = new Set();
 const controlContexts = new Map();
 const mainFrames = new Map();
 // Actions run one at a time. Teardown runs immediately, including while a Chromium API call is pending.
@@ -102,6 +104,11 @@ function supportsGroups() {
     return typeof chromeApi().tabs.group === "function" && typeof chromeApi().tabGroups?.update === "function";
 }
 
+function capabilities() {
+    const native = supportsDebugger();
+    return { tabScreenshot: native, nativeInput: native };
+}
+
 function registerListeners() {
     chromeApi().tabs.onRemoved.addListener(tabId => {
         owners.delete(tabId);
@@ -111,6 +118,7 @@ function registerListeners() {
         controlContexts.delete(tabId);
         stopTokens.delete(tabId);
         consoleEntries.delete(tabId);
+        handoffTabs.delete(tabId);
         void save();
     });
     chromeApi().tabs.onUpdated.addListener((tabId, change) => {
@@ -137,6 +145,7 @@ function registerListeners() {
         mainFrames.delete(source.tabId);
         stopTokens.delete(source.tabId);
         consoleEntries.delete(source.tabId);
+        handoffTabs.delete(source.tabId);
         if (reason === "canceled_by_user" || reason === "replaced_with_devtools") {
             owners.delete(source.tabId);
             shared.delete(source.tabId);
@@ -164,10 +173,10 @@ function registerListeners() {
             && controlContexts.get(source.tabId) === parameters.executionContextId
             && stopTokens.has(source.tabId) && parameters.args?.[0]?.value === stopTokens.get(source.tabId)) {
             void stopFromBrowser();
-        } else if (method === "Runtime.consoleAPICalled") {
+        } else if (method === "Runtime.consoleAPICalled" && !handoffTabs.has(source.tabId)) {
             const parts = (parameters.args ?? []).map(argument => primitive(argument)).filter(Boolean);
             recordConsole(source.tabId, parameters.type ?? "log", parts.join(" "));
-        } else if (method === "Log.entryAdded") {
+        } else if (method === "Log.entryAdded" && !handoffTabs.has(source.tabId)) {
             recordConsole(source.tabId, parameters.entry?.level ?? "log", parameters.entry?.text ?? "");
         } else if (method === "Runtime.executionContextCreated" && parameters.context?.name === ControlWorld
             && mainFrames.has(source.tabId) && parameters.context.auxData?.frameId === mainFrames.get(source.tabId)) {
@@ -220,6 +229,7 @@ async function forget(tabId) {
     owners.delete(tabId);
     shared.delete(tabId);
     consoleEntries.delete(tabId);
+    handoffTabs.delete(tabId);
     stopTokens.delete(tabId);
     if (attached.delete(tabId)) {
         await detach(tabId);
@@ -447,17 +457,20 @@ function overlaySource(bot, stopToken) {
         const fixedStyle = host.getAttribute("style");
         const shadow = host.attachShadow({mode:"closed"});
         const style = document.createElement("style");
-        style.textContent = ":host{all:initial}.p{position:fixed;display:none;width:18px;height:18px;border-radius:50%;border:3px solid #fff;background:#6c5ce7;box-shadow:0 0 0 5px #6c5ce744,0 2px 8px #000;transform:translate(-3px,-3px)}.n{position:fixed;display:none;padding:3px 7px;border-radius:5px;background:#17151f;color:#fff;font:600 12px system-ui;white-space:nowrap}.s{position:fixed;right:16px;top:16px;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 12px;border:2px solid #fff;border-radius:9px;background:#17151f;color:#fff;box-shadow:0 0 0 5px #6c5ce766,0 3px 12px #0008;font:600 13px system-ui;pointer-events:auto}.s button{border:0;border-radius:6px;padding:7px 12px;background:#fff;color:#17151f;font:700 13px system-ui;cursor:pointer}.s button:focus-visible{outline:3px solid #a99dff;outline-offset:2px}";
-        const pointer = document.createElement("div"); pointer.className = "p";
+        style.textContent = ":host{all:initial}.p{position:fixed;display:none;width:30px;height:38px;filter:drop-shadow(0 0 2px #111) drop-shadow(0 0 7px #8f7cff) drop-shadow(0 0 12px #8f7cff);transform:translate(-2px,-2px)}.p svg{width:30px;height:38px;overflow:visible}.n{position:fixed;display:none;padding:3px 7px;border:2px solid #fff;border-radius:5px;background:#17151f;color:#fff;box-shadow:0 0 0 3px #6c5ce766;font:600 12px system-ui;white-space:nowrap}.s{position:fixed;right:16px;top:16px;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 12px;border:2px solid #fff;border-radius:9px;background:#17151f;color:#fff;box-shadow:0 0 0 5px #6c5ce766,0 3px 12px #0008;font:600 13px system-ui;pointer-events:auto}.s button{border:0;border-radius:6px;padding:7px 12px;background:#fff;color:#17151f;font:700 13px system-ui;cursor:pointer}.s button:focus-visible{outline:3px solid #a99dff;outline-offset:2px}.c{display:none;background:#b9ffb0!important;color:#132011!important;pointer-events:auto!important}";
+        const pointer = document.createElement("div"); pointer.className = "p"; pointer.innerHTML = '<svg viewBox="0 0 30 38" aria-hidden="true"><path d="M3 2v29l8-8 7 14 7-4-7-13h11z" fill="#fff" stroke="#352768" stroke-width="3" stroke-linejoin="round"/></svg>';
         const name = document.createElement("div"); name.className = "n";
         const status = document.createElement("div"); status.className = "s";
         const statusName = document.createElement("span");
         statusName.textContent = ${JSON.stringify(bot)}+" controls this tab";
         const stop = document.createElement("button"); stop.type = "button"; stop.textContent = "Stop"; stop.setAttribute("aria-label", "Stop browser control");
+        const continueButton = document.createElement("button"); continueButton.type = "button"; continueButton.textContent = "Continue"; continueButton.className = "c"; continueButton.setAttribute("aria-label", "Continue browser control after sensitive input");
+        let finishHandoff, handoffTimer;
         const stopControl = event => { if (event.isTrusted && (event.type === "click" || event.key === "Escape")) { event.preventDefault(); event.stopImmediatePropagation(); console.debug(${JSON.stringify(stopToken)}); } };
         stop.addEventListener("click", stopControl);
         document.addEventListener("keydown", stopControl, true);
-        status.append(statusName, stop); shadow.append(style, pointer, name, status);
+        continueButton.addEventListener("click", event => { if (event.isTrusted && finishHandoff) { event.preventDefault(); event.stopImmediatePropagation(); const finish = finishHandoff; finishHandoff = null; clearTimeout(handoffTimer); continueButton.style.display = "none"; statusName.textContent = ${JSON.stringify(bot)}+" controls this tab"; finish(true); } });
+        status.append(statusName, continueButton, stop); shadow.append(style, pointer, name, status);
         const mount = () => {
             const root = document.documentElement;
             if (!root) return;
@@ -471,8 +484,9 @@ function overlaySource(bot, stopToken) {
         observer.observe(document, { childList: true });
         observer.observe(host, { attributes: true, attributeFilter: ["style", "hidden", "inert"] });
         mount();
-        globalThis.__droverPointer = (x,y,label,show) => { pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.display=show?"block":"none"; name.style.left=(x+12)+"px"; name.style.top=(y+20)+"px"; name.style.display=show?"block":"none"; name.textContent=label; statusName.textContent=label+" controls this tab"; };
-        globalThis.__droverRemove = () => { observer.disconnect(); stop.removeEventListener("click",stopControl); document.removeEventListener("keydown",stopControl,true); host.remove(); delete globalThis.__droverPointer; delete globalThis.__droverRemove; };
+        globalThis.__droverPointer = (x,y,label,show) => { pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.display=show?"block":"none"; name.style.top=(y+20)+"px"; name.style.display=show?"block":"none"; name.textContent=label; name.style.left=Math.max(8,Math.min(x+32,innerWidth-name.offsetWidth-8))+"px"; statusName.textContent=label+" controls this tab"; };
+        globalThis.__droverHandoff = (x,y) => { pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.display="block"; name.style.display="none"; statusName.textContent="Your turn · enter sensitive information"; continueButton.style.display="block"; return new Promise(resolve => { finishHandoff = resolve; handoffTimer=setTimeout(()=>{if(finishHandoff===resolve){finishHandoff=null;continueButton.style.display="none";statusName.textContent=${JSON.stringify(bot)}+" controls this tab";resolve(false);}},${HandoffTimeoutMs}); }); };
+        globalThis.__droverRemove = () => { finishHandoff?.(false); finishHandoff=null; clearTimeout(handoffTimer); observer.disconnect(); stop.removeEventListener("click",stopControl); document.removeEventListener("keydown",stopControl,true); host.remove(); delete globalThis.__droverPointer; delete globalThis.__droverHandoff; delete globalThis.__droverRemove; };
     })()`;
 }
 
@@ -600,7 +614,7 @@ async function open(request, owner, signal) {
             await mobileAction(tab, { ...request, action: "watch" }, owner, signal).catch(() => undefined);
         }
         const current = await ensureAccess(tab.id, owner);
-        return tabResult(current);
+        return { ...tabResult(current), capabilities: capabilities() };
     } catch (error) {
         await chromeApi().tabs.remove(created.id).catch(() => undefined);
         throw error;
@@ -687,7 +701,7 @@ async function list(owner) {
         }
     }
     await save();
-    return { tabs: results };
+    return { tabs: results, capabilities: capabilities() };
 }
 
 function tabResult(tab) {
@@ -752,6 +766,7 @@ async function read(tabId, request) {
         text: lines.join("\n"),
         elements: page,
         nextOffset: next < entries.length ? next : null,
+        capabilities: capabilities(),
     };
 }
 
@@ -777,6 +792,7 @@ function backendId(reference) {
 
 async function center(tabId, reference) {
     const backendNodeId = backendId(reference);
+    await command(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId });
     const box = await command(tabId, "DOM.getBoxModel", { backendNodeId });
     const quad = box.model?.content ?? box.model?.border;
     if (!quad || quad.length !== 8) {
@@ -871,9 +887,12 @@ async function mouse(tabId, request, owner, signal, generation) {
         return { done: true };
     }
     await move(tabId, from, to, owner.bot, "none", signal, generation);
-    const clickCount = request.action === "doubleClick" ? 2 : 1;
-    await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...to, button, clickCount });
-    await command(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button, clickCount });
+    const count = request.action === "doubleClick" ? 2 : 1;
+    for (let clickCount = 1; clickCount <= count; clickCount++) {
+        await ensureAccess(tabId, owner, generation);
+        await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...to, button, clickCount });
+        await command(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button, clickCount });
+    }
     return { done: true };
 }
 
@@ -901,6 +920,73 @@ async function type(tabId, request, owner, generation) {
     await command(tabId, "DOM.focus", { backendNodeId });
     await command(tabId, "Input.insertText", { text });
     return { done: true };
+}
+
+async function handoff(tabId, request, owner, generation) {
+    const tree = await command(tabId, "Accessibility.getFullAXTree", { depth: 16 });
+    const find = requiredText(request.find, "find", 512).toLocaleLowerCase();
+    let chosen;
+    for (const node of tree.nodes ?? []) {
+        if (!node.backendDOMNodeId || !["combobox", "searchbox", "textbox"].includes(node.role?.value)) {
+            continue;
+        }
+        const described = await command(tabId, "DOM.describeNode", {
+            backendNodeId: node.backendDOMNodeId,
+            depth: 0,
+            pierce: false,
+        });
+        const label = clean(node.name?.value).toLocaleLowerCase();
+        if ((isProtected(node) || sensitiveField(described.node)) && label.includes(find)) {
+            chosen = node;
+            break;
+        }
+    }
+    if (!chosen) {
+        throw new Error("No matching sensitive field is visible. Give part of its accessible label in find.");
+    }
+    const reference = `e${chosen.backendDOMNodeId}`;
+    const position = await center(tabId, reference);
+    await ensureAccess(tabId, owner, generation);
+    handoffTabs.add(tabId);
+    consoleEntries.delete(tabId);
+    try {
+        const contextId = controlContexts.get(tabId);
+        if (!Number.isInteger(contextId)) {
+            throw new Error("The page control is not ready. Try the handoff again.");
+        }
+        await command(tabId, "DOM.focus", { backendNodeId: chosen.backendDOMNodeId });
+        const result = await command(tabId, "Runtime.evaluate", {
+            expression: `globalThis.__droverHandoff(${JSON.stringify(position.x)},${JSON.stringify(position.y)})`,
+            contextId,
+            returnByValue: true,
+            awaitPromise: true,
+        });
+        if (result.result?.value !== true) {
+            throw new Error("Sensitive input handoff was stopped.");
+        }
+        await ensureAccess(tabId, owner, generation);
+        return { done: true, userEntered: true };
+    } finally {
+        consoleEntries.delete(tabId);
+        handoffTabs.delete(tabId);
+    }
+}
+
+async function network(tabId) {
+    const result = await evaluateControl(tabId, `(() => {
+        const origin = location.origin;
+        return performance.getEntriesByType("resource").filter(entry => {
+            try { return new URL(entry.name).origin === origin; } catch { return false; }
+        }).slice(-100).map(entry => ({
+            initiator: String(entry.initiatorType || "other").slice(0, 32),
+            durationMs: Math.round(entry.duration),
+            transferBytes: Math.max(0, Number(entry.transferSize) || 0),
+            decodedBytes: Math.max(0, Number(entry.decodedBodySize) || 0),
+            status: Math.max(0, Number(entry.responseStatus) || 0),
+            protocol: String(entry.nextHopProtocol || "").slice(0, 24),
+        }));
+    })()`);
+    return { entries: Array.isArray(result.result?.value) ? result.result.value : [] };
 }
 
 function sensitiveField(node) {
@@ -1002,13 +1088,40 @@ async function select(tabId, request, owner, generation) {
 async function screenshot(tabId) {
     const metrics = await command(tabId, "Page.getLayoutMetrics");
     const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
-    const captured = await command(tabId, "Page.captureScreenshot", { format: "png", fromSurface: true, captureBeyondViewport: false });
+    const density = await evaluateControl(
+        tabId,
+        "Number.isFinite(globalThis.devicePixelRatio) ? globalThis.devicePixelRatio : 1");
+    const devicePixelRatio = Number(density.result?.value) || 1;
+    if (devicePixelRatio < 0.1 || devicePixelRatio > 8) {
+        throw new Error("The browser reported an unsupported screen scale.");
+    }
+    const cssWidth = Math.round(viewport.clientWidth);
+    const cssHeight = Math.round(viewport.clientHeight);
+    const captured = await command(tabId, "Page.captureScreenshot", {
+        format: "png",
+        fromSurface: true,
+        captureBeyondViewport: false,
+        clip: {
+            x: viewport.pageX ?? 0,
+            y: viewport.pageY ?? 0,
+            width: cssWidth,
+            height: cssHeight,
+            scale: 1 / devicePixelRatio,
+        },
+    });
     const padding = captured.data.endsWith("==") ? 2 : captured.data.endsWith("=") ? 1 : 0;
     const bytes = Math.floor(captured.data.length * 3 / 4) - padding;
     if (bytes > 4 * 1024 * 1024) {
         throw new Error("The browser picture is over 4 MiB, so it was not sent.");
     }
-    return { picture: captured.data, width: Math.round(viewport.clientWidth), height: Math.round(viewport.clientHeight) };
+    return {
+        picture: captured.data,
+        width: cssWidth,
+        height: cssHeight,
+        cssWidth,
+        cssHeight,
+        coordinateScale: 1,
+    };
 }
 
 async function navigate(tabId, request, owner) {
@@ -1063,7 +1176,7 @@ async function perform(request, owner, signal) {
             throw new Error("The controlled tab could not be activated. No input was sent.");
         }
     }
-    if (!supportsDebugger() && (input || ["read", "console", "screenshot"].includes(request.action))) {
+    if (!supportsDebugger() && (input || ["read", "console", "network", "handoff", "screenshot"].includes(request.action))) {
         await ensureAccess(tab.id, owner, generation);
         const result = await mobileAction(tab, request, owner, signal);
         if (result?.error) {
@@ -1079,7 +1192,7 @@ async function perform(request, owner, signal) {
                 nextOffset: null,
             };
         }
-        return request.action === "read" ? { ...result, url: tab.url } : result;
+        return request.action === "read" ? { ...result, url: tab.url, capabilities: capabilities() } : result;
     }
     switch (request.action) {
         case "navigate": return await navigate(tab.id, request, owner);
@@ -1105,11 +1218,17 @@ async function perform(request, owner, signal) {
             await ensureAccess(tab.id, owner, generation);
             return result;
         }
+        case "network": {
+            const result = await network(tab.id);
+            await ensureAccess(tab.id, owner, generation);
+            return result;
+        }
         case "click":
         case "doubleClick":
         case "move":
         case "drag": return await mouse(tab.id, request, owner, signal, generation);
         case "type": return await type(tab.id, request, owner, generation);
+        case "handoff": return await handoff(tab.id, request, owner, generation);
         case "key": await ensureAccess(tab.id, owner, generation); return await pressKeys(tab.id, request);
         case "scroll": return await scroll(tab.id, request, owner, generation);
         case "select": return await select(tab.id, request, owner, generation);

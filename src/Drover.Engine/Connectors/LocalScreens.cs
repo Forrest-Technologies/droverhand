@@ -200,6 +200,7 @@ public sealed class LocalScreens(
         if (reader is null)
         {
             call.Attach(new ToolImage(picture, "image/png"));
+            call.PreviewScreen(picture);
             return LocalTools.Result(new { computer = computer.Name, platform, picture = "attached", width = size.Width, height = size.Height, tree });
         }
 
@@ -215,6 +216,7 @@ public sealed class LocalScreens(
             return LocalTools.Result(new { computer = computer.Name, platform, picture = "not described", width = size.Width, height = size.Height, reader = unread.Message, tree });
         }
 
+        call.PreviewScreen(picture);
         return LocalTools.Result(new { computer = computer.Name, platform, picture = "described", width = size.Width, height = size.Height, description, tree });
     }
 

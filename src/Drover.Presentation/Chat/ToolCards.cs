@@ -129,7 +129,20 @@ public static partial class ToolCards
         // Both are read as they came; only what is shown of a structured result is laid out indented.
         var resultText = result?.Result is { Length: > 0 } stored ? stored : call.Preview;
 
-        var commandError = toolName is "sandbox.run" or "local.run" && ObjectIn(resultText) is { } outcome ? ToolResults.StringOf(outcome, "error") : null;
+        var outcome = ObjectIn(resultText);
+        var commandError = (phase is ToolPhase.Failed || toolName is "sandbox.run" or "local.run")
+            && outcome is { } value ? ToolResults.StringOf(value, "error") : null;
+        var label = LabelFor(words, phase);
+        if (toolName == "local.browser")
+        {
+            var browser = call.Details?.FirstOrDefault(detail => detail.Name == ToolApprovalRequested.ComputerDetail)?.Text
+                ?? (outcome is { } source ? ToolResults.StringOf(source, "computer") : null)
+                ?? ToolResults.StringOf(arguments, "computer");
+            if (!string.IsNullOrWhiteSpace(browser) && !Guid.TryParse(browser, out _))
+            {
+                label = $"{label} · {OneLine(browser)}";
+            }
+        }
         var exitCode = ExitCodeIn(resultText);
 
         if (phase is ToolPhase.Done && toolName is "sandbox.run" or "local.run"
@@ -143,7 +156,7 @@ public static partial class ToolCards
         var card = new ToolCard(
             call.ToolCallId,
             phase,
-            LabelFor(words, phase),
+            label,
             words.Ask,
             summary,
             argumentsText,
@@ -152,6 +165,8 @@ public static partial class ToolCards
             exitCode,
             call.Pieces.Count == 0 && toolName is "sandbox.run" or "local.run" ? ToolResults.CommandOutput(resultText) : call.Pieces)
         {
+            HasScreenPreview = phase is ToolPhase.Done && toolName is "local.browser" or "local.look" or "computer.screenshot"
+                && outcome is { } data && ToolResults.StringOf(data, toolName == "computer.screenshot" ? "screenshot" : "picture") is "attached" or "described",
             ResultLanguage = shown?.Language,
             ResultLength = resultText.Length,
             CommandError = commandError,

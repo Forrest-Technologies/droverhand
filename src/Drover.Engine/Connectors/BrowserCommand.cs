@@ -18,7 +18,8 @@ internal sealed record BrowserCommand(
     string? Direction,
     int? Amount,
     string? Find,
-    int? Offset)
+    int? Offset,
+    string? Question)
 {
     #region Private Fields
 
@@ -43,6 +44,11 @@ internal sealed record BrowserCommand(
                 throw new BuiltinToolException("Check the browser action, tab, target and arguments.");
             }
 
+            if (command.Question is not null)
+            {
+                return command with { Question = ScreenDescriber.ReadQuestion(arguments) };
+            }
+
             return command;
         }
         catch (JsonException)
@@ -57,8 +63,8 @@ internal sealed record BrowserCommand(
         "tabs" => ConnectorJobKind.ScreenWindows,
         "open" or "navigate" or "back" or "forward" or "reload" or "activate" or "close" =>
             ConnectorJobKind.ScreenOpen,
-        "read" or "screenshot" or "console" => ConnectorJobKind.ScreenLook,
-        "click" or "doubleClick" or "move" or "drag" => ConnectorJobKind.ScreenClick,
+        "read" or "screenshot" or "console" or "network" => ConnectorJobKind.ScreenLook,
+        "click" or "doubleClick" or "move" or "drag" or "handoff" => ConnectorJobKind.ScreenClick,
         "type" or "select" => ConnectorJobKind.ScreenType,
         "key" => ConnectorJobKind.ScreenKey,
         "scroll" => ConnectorJobKind.ScreenScroll,
@@ -67,7 +73,7 @@ internal sealed record BrowserCommand(
 
     public JsonElement ForBot(Bot bot, LocalReach reach)
     {
-        var request = JsonSerializer.SerializeToNode(this with { Computer = null }, options)!.AsObject();
+        var request = JsonSerializer.SerializeToNode(this with { Computer = null, Question = null }, options)!.AsObject();
         request["bot"] = bot.Name;
         request["botId"] = bot.Id;
         request["conversation"] = reach.RootThreadId;
@@ -86,6 +92,7 @@ internal sealed record BrowserCommand(
     private bool Valid()
     {
         if (Action is not ("tabs" or "open") && Tab is null or < 1
+            || Question is not null && Action != "screenshot"
             || X is < 0 || Y is < 0 || ToX is < 0 || ToY is < 0 || (X is null) != (Y is null)
             || Element is { Length: 0 or > 256 } || Element is not null && X is not null
             || Offset is < 0 || Find is { Length: > 512 } || Text is { Length: > 16384 }
@@ -98,7 +105,8 @@ internal sealed record BrowserCommand(
         return Action switch
         {
             "tabs" or "back" or "forward" or "reload" or "activate" or "close"
-                or "read" or "screenshot" or "console" => true,
+                or "read" or "screenshot" or "console" or "network" => true,
+            "handoff" => !string.IsNullOrWhiteSpace(Find) && !target && Text is null && Keys is null && Url is null,
             "open" or "navigate" => Url is { Length: <= 8192 } && Uri.TryCreate(Url, UriKind.Absolute, out var uri)
                 && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0 && !Url.Any(char.IsControl),
             "click" or "doubleClick" or "move" => target,

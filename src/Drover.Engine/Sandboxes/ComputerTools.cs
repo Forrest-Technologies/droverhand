@@ -101,6 +101,7 @@ public static class ComputerTools
                 if (reader is null)
                 {
                     call.Attach(new ToolImage(shot.Png, "image/png"));
+                    call.PreviewScreen(shot.Png);
                     return Result(new { screenshot = "attached", width = shot.Width, height = shot.Height, note = Note(shot.NewSandbox) });
                 }
 
@@ -115,6 +116,7 @@ public static class ComputerTools
                     return await Undescribed(broker, call, shot, unread, cancellationToken);
                 }
 
+                call.PreviewScreen(shot.Png);
                 return Result(new { screenshot = "described", width = shot.Width, height = shot.Height, description, note = Note(shot.NewSandbox) });
             })
         {
