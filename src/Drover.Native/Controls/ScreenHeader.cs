@@ -30,14 +30,20 @@ public sealed class ScreenHeader : Grid
         ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        ColumnSpacing = Tokens.Number("DvSpace2");
         MinHeight = Targets.Minimum;
 
         title.TextTrimming = TextTrimming.CharacterEllipsis;
-        title.TextWrapping = TextWrapping.NoWrap;
+        title.TextWrapping = TextWrapping.Wrap;
+        title.MaxLines = 2;
+        SizeChanged += (_, args) =>
+        {
+            var wide = args.NewSize.Width >= (double)Styles.Dictionary["DvBreakPhone"];
+            title.Style = (Style)Styles.Dictionary[wide ? "DvTextH1" : "DvTextH2"];
+        };
         title.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         SetColumn(title, 1);
+        actions.Margin = new(Tokens.Number("DvSpace2"), 0, 0, 0);
         SetColumn(actions, 2);
         Children.Add(title);
         Children.Add(actions);
@@ -95,6 +101,7 @@ public sealed class ScreenHeader : Grid
                 back = new IconButton { Icon = IconName.ArrowLeft, Label = label, VerticalAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetAutomationId(back, "ScreenBack");
                 back.Click += (_, _) => GoBack();
+                back.Margin = new(0, 0, Tokens.Number("DvSpace2"), 0);
                 SetColumn(back, 0);
                 Children.Insert(0, back);
             }

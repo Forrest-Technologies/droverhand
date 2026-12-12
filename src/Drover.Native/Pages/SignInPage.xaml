@@ -7,8 +7,10 @@
               xmlns:shell="using:Drover.Native.Shell">
 
   <layouts:EntryLayout>
-    <TextBlock Style="{StaticResource DvTextH2}" AutomationProperties.HeadingLevel="Level1" Text="Sign in" />
-    <TextBlock Style="{StaticResource DvTextSecondary}" Text="Use your account on this server." />
+    <StackPanel Spacing="{StaticResource DvSpace1}">
+      <TextBlock Style="{StaticResource DvTextH1}" Text="Sign in" />
+      <TextBlock Style="{StaticResource DvTextSecondary}" Text="Use your account on this server." />
+    </StackPanel>
     <StackPanel Spacing="{StaticResource DvSpace4}">
       <dv:Field x:Name="Email"
                 AutomationProperties.AutomationId="SignInEmail"

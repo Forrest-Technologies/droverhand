@@ -11,7 +11,7 @@ public sealed class EntryLayout : Grid
 
     private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace5") };
 
-    private readonly Facet panel = new() { Cut = Tokens.Number("DvSpace4") };
+    private readonly Facet panel = new();
 
     private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace4") };
 
@@ -31,6 +31,7 @@ public sealed class EntryLayout : Grid
         wordmark.Children.Add(word);
 
         panel.Children.Add(body);
+        wordmark.Margin = new(Tokens.Number("DvSpace1"), 0, 0, 0);
         column.Children.Add(wordmark);
         column.Children.Add(panel);
         column.MaxWidth = Tokens.Number("DvEntryWidth");
@@ -59,7 +60,9 @@ public sealed class EntryLayout : Grid
         var wide = ActualWidth >= (double)Styles.Dictionary["DvBreakEntry"];
         var side = Tokens.Number("DvSpace4");
 
-        column.Padding = new(side, Tokens.Number(wide ? "DvSpace7" : "DvSpace5"), side, Tokens.Number("DvSpace7"));
+        var top = wide ? Math.Clamp(ActualHeight / 8, Tokens.Number("DvSpace5"), 3 * Tokens.Number("DvSpace7"))
+            : Tokens.Number("DvSpace5");
+        column.Padding = new(side, top, side, Tokens.Number("DvSpace7"));
         panel.Padding = wide ? Tokens.Space("DvSpace5", "DvSpace6") : Tokens.Space("DvSpace4", "DvSpace5");
     }
 

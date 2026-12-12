@@ -64,6 +64,8 @@ public sealed class AccountMenu : Grid
 
     #region Public Methods
 
+    internal void FitLabel(double width) => menu.ConstrainLabel(width);
+
     /// <summary>
     /// Puts the focus on the menu's button, when the menu is showing: where it belongs after the appearance choices,
     /// which the shell shows over the screen, have closed. The ring shows only when the keyboard closed them.
@@ -76,6 +78,7 @@ public sealed class AccountMenu : Grid
 
     private void Show()
     {
+        menu.InDock = Compact;
         menu.Label = model.Label;
         menu.AccessibleLabel = model.AccessibleLabel;
         menu.TriggerIcon = Compact ? IconName.Account : null;
@@ -101,46 +104,46 @@ public sealed class AccountMenu : Grid
 
         // The shell shows the choices, over whichever screen is open, because a choice makes the screen again.
         // Everyone reads usage: a member reads their own runs, an owner or admin the whole space.
-        List<(string Label, Action Choose)> choices =
+        List<(string Label, IconName Icon, Action Choose)> choices =
         [
-            ("About DroverHand", model.OpenAbout),
-            ("Appearance", model.OpenAppearance),
-            (ApprovalsViewModel.ScreenTitle, () => model.Open(Addresses.Approvals)),
-            (BotDefaultsViewModel.ScreenTitle, () => model.Open(Addresses.BotDefaults)),
-            (ComputersViewModel.ScreenTitle, () => model.Open(Addresses.Computers)),
-            ("Extensions", () => model.Open(Addresses.Extensions)),
-            (InstructionsViewModel.ScreenTitle, () => model.Open(Addresses.Instructions)),
-            ("Models", () => model.Open(Addresses.Models)),
-            ("Notifications", model.OpenNotifications),
-            (RoutinesPageViewModel.Heading, () => model.Open(Addresses.Routines)),
-            (RulesViewModel.ScreenTitle, () => model.Open(Addresses.Rules)),
-            ("Usage", () => model.Open(Addresses.Usage)),
-            (VoiceWords.PageTitle, () => model.Open(Addresses.Voice)),
+            ("About DroverHand", IconName.Info, model.OpenAbout),
+            ("Appearance", IconName.Settings, model.OpenAppearance),
+            (ApprovalsViewModel.ScreenTitle, IconName.Check, () => model.Open(Addresses.Approvals)),
+            (BotDefaultsViewModel.ScreenTitle, IconName.Crew, () => model.Open(Addresses.BotDefaults)),
+            (ComputersViewModel.ScreenTitle, IconName.Screen, () => model.Open(Addresses.Computers)),
+            ("Extensions", IconName.Box, () => model.Open(Addresses.Extensions)),
+            (InstructionsViewModel.ScreenTitle, IconName.File, () => model.Open(Addresses.Instructions)),
+            ("Models", IconName.Model, () => model.Open(Addresses.Models)),
+            ("Notifications", IconName.Speaker, model.OpenNotifications),
+            (RoutinesPageViewModel.Heading, IconName.Regenerate, () => model.Open(Addresses.Routines)),
+            (RulesViewModel.ScreenTitle, IconName.StateDone, () => model.Open(Addresses.Rules)),
+            ("Usage", IconName.StateDoing, () => model.Open(Addresses.Usage)),
+            (VoiceWords.PageTitle, IconName.Microphone, () => model.Open(Addresses.Voice)),
         ];
 
         if (model.ShowsGit)
         {
-            choices.Add((GitViewModel.ScreenTitle, () => model.Open(Addresses.Git)));
+            choices.Add((GitViewModel.ScreenTitle, IconName.Command, () => model.Open(Addresses.Git)));
         }
 
         if (model.ShowsUpdates)
         {
-            choices.Add((model.UpdatesLabel, model.OpenUpdates));
+            choices.Add((model.UpdatesLabel, IconName.Download, model.OpenUpdates));
         }
 
         if (model.ShowsStatus)
         {
-            choices.Add(("Status", () => model.Open(Addresses.Status)));
+            choices.Add(("Status", IconName.Radio, () => model.Open(Addresses.Status)));
         }
 
         // The choices are in the order of the alphabet, so one is found by its name. Signing out ends the session
         // and stays last.
-        foreach (var (label, choose) in choices.OrderBy(choice => choice.Label, StringComparer.CurrentCultureIgnoreCase))
+        foreach (var (label, icon, choose) in choices.OrderBy(choice => choice.Label, StringComparer.CurrentCultureIgnoreCase))
         {
-            menu.Items.Add(Item(label, choose));
+            menu.Items.Add(Item(label, icon, choose));
         }
 
-        menu.Items.Add(Item("Sign out", () => _ = model.SignOut()));
+        menu.Items.Add(Item("Sign out", IconName.ExternalLink, () => _ = model.SignOut()));
     }
 
     // The control is made each time the dialog opens, so the device is asked afresh, and let go when it closes.
@@ -265,9 +268,9 @@ public sealed class AccountMenu : Grid
         }
     }
 
-    private static MenuItem Item(string label, Action choose)
+    private static MenuItem Item(string label, IconName icon, Action choose)
     {
-        var item = new MenuItem { Content = label, HorizontalContentAlignment = HorizontalAlignment.Left };
+        var item = MenuItem.Marked(icon, label);
         item.Selected += (_, _) => choose();
         return item;
     }

@@ -8,8 +8,6 @@ public sealed class EmptyState : Grid
 {
     #region Private Fields
 
-    private readonly Facet frame = new();
-
     private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly TextBlock title = Styles.Text(null, "DvTextH3");
@@ -31,10 +29,9 @@ public sealed class EmptyState : Grid
         column.Children.Add(cause);
         column.Children.Add(link);
         column.Children.Add(button);
-        frame.Role = FacetRole.Frame;
-        frame.Padding = new(Tokens.Number("DvSpace5"));
-        frame.Children.Add(column);
-        Children.Add(frame);
+        column.MaxWidth = Tokens.Number("DvMeasure");
+        column.HorizontalAlignment = HorizontalAlignment.Left;
+        Children.Add(column);
         button.Click += (_, _) => Action?.Invoke(this, EventArgs.Empty);
         Loaded += (_, _) => Require();
         Describe();
@@ -105,7 +102,8 @@ public sealed class EmptyState : Grid
         link.Text = ActionLabel;
         link.Address = ActionHref;
         link.Visibility = ActionHref is null ? Visibility.Collapsed : Visibility.Visible;
-        button.Content = ActionLabel;
+        button.Content = new TextBlock { Text = ActionLabel, TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetName(button, ActionLabel);
         button.Command = ActionCommand;
         button.Visibility = ActionHref is null ? Visibility.Visible : Visibility.Collapsed;
     }

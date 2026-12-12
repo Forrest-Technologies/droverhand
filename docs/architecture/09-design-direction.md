@@ -120,7 +120,7 @@ The look is a family of named themes ([ADR 0020](../adr/0020-a-family-of-themes.
 No theme may change these. They are not tokens, so a theme file has no way to say them:
 
 - The three accent roles and their meanings: `ember` is a person's intent, `ion` is a bot working, `violet` is work passing between bots. A person may turn the hue of `ember`, their own color, to an accent the theme offers (see "Black and accents"); its meaning does not change, and `ion` and `violet` are never a person's to change.
-- Light means live. Only the four live states move, bloom appears only inside them, and each has a static equivalent.
+- Light means live. Only the four live states use bloom, and each has a static equivalent.
 - The dark and the light mode ship, and they and the black mode pass every check.
 - Everything in "What DroverHand's interface never does" in `DESIGN.md`, including no drop shadows, no blur panels and no decorative gradients: depth is surface and line only.
 - Every screen works at 360 px and at 200 percent text; reduced motion leaves nothing animating.
@@ -164,7 +164,7 @@ Neither is stored in a theme file; both are worked out, and the gates run over w
 - **Black** is for screens that turn their pixels off. It is the dark mode with `bg-0` black and `bg-1`, `bg-2`, `bg-3` taking the dark mode's `bg-0`, `bg-1`, `bg-2`. Every other color is the dark mode's, so each stands on a darker surface than the one it passed on. Following the device chooses between dark and light only; black is a person's choice.
 - **Accents** turn the hue of `ember`. The list is fixed: Orange (55 degrees of the Oklab hue), Green (150) and Blue (255), after the theme's own color. The accent takes the chroma of the theme's `ember`, lowered where a screen cannot show it at that hue, and its lightness, moved lighter in a dark mode or darker in a light one until it reads at 4.5:1 on every surface; `on-accent` is the theme's where it still reads at 4.5:1, and black or white otherwise. A theme offers an accent only when it then passes every gate, so an accent within 45 degrees of the theme's `ion` or `violet` is not offered, and neither is one within 20 degrees of the theme's own `ember`. Front Office offers Green and Blue; Night Yard, whose bots work in cyan and hand over in violet, offers Green.
 
-### The first batch
+### Built-in themes
 
 The seven themes of ADR 0020 are in the `expressive` group. Front Office is the one theme in the `professional` group so far.
 
@@ -177,10 +177,14 @@ The seven themes of ADR 0020 are in the `expressive` group. Front Office is the 
 | Blueprint | Deep blue and a drawing grid, for people who like precise structure | Thin grid yard, ticked corners drawn as registration marks, headings in the machine face at 500, a strong travel line with bloom 3, motion 0.9 |
 | Quiet Hours | Low stimulus: soft color, no light effects, and every live state said in words | Low-chroma accents that still pass, bloom 0, live states as a single fade instead of a loop, durations 1.3, leading 1.6, square corners at radius 6, no yard. The theme to suggest when a device asks for less motion |
 | Foundry | Warm and heavy, soot and brass, for people who find the default cold | Charcoal and soot, ember leaning brass, ion a pale teal, headings at 600 with tighter tracking, faceted cuts 10 and 16, line yard at low strength, bloom 8. Light is warm stone |
+| Candy Circuit | Playful color | Rounded bubbles, warm coral and cool aqua on a dotted background |
+| Green Screen | Terminal style | Compact square frames, machine headings, a phosphor green accent and a fine grid |
+
+Appearance offers a device override for the workspace texture. It follows the chosen theme by default. Each theme preview shows the surface and the three accent roles for the selected mode. An active theme previews the chosen accent.
 
 Every pair is computed in [`docs/design/themes/contrast.md`](../design/themes/contrast.md) (`python3 scripts/themes/contrast.py`). The sample sheet, [`docs/design/themes/sample-sheet.html`](../design/themes/sample-sheet.html) (`python3 scripts/themes/sample-sheet.py`), draws the conversation with a running tool and an approval card, the crew and the bot editor in each of the seven themes of ADR 0020, dark and light, at desktop width and 360 px, and twenty-four characters per theme; its pictures are in `docs/screenshots/themes/`. Everything in it is a labeled sample.
 
-Two faces are added, both SIL OFL 1.1: Literata (Paper Ledger's reading face) and Atkinson Hyperlegible Next (Workbench's interface face). Each is fetched only when its theme is chosen where the platform allows; the theme issues that ship them record the download size.
+The native client uses the bundled Inter fallback for the Literata and Atkinson Hyperlegible Next slots in Paper Ledger and Workbench. These themes keep their own sizing, leading and spacing.
 
 ### The gates
 
@@ -250,13 +254,13 @@ A theme is one JSON file, `src/Drover.Presentation/Theme/Themes/{id}.json`. The 
 | `{mode}.hues.lightness`, `.chroma` | numbers | OKLCH of the twelve hues in that mode |
 | `{mode}.color` | object | Exactly the 43 color tokens of the Color row above, each `#RRGGBB`, named as in `tokens.css` without `--dv-` |
 
-Face ids are the faces DroverHand bundles: `inter`, `jetbrains-mono`, `literata`, `atkinson-hyperlegible-next`. A file never names a font file, a URL or a path. Derived values are not stored: the scrim is `bg-0` at 72 percent, the yard color is `line` at the yard strength, the control boundary `edge` is `text-3` mixed toward `bg-1` in steps of 5 percent, the quietest mix that still holds 3:1 against `bg-0` and `bg-1`, a person's bubble in `bubbles` is `ember` at 30 percent over `bg-1`, the black mode comes from the dark one, an accent from the theme's `ember`, spacing steps come from the multiplier, durations from the scale. The blocks group of [issue 783](https://github.com/Forrest-Technologies/droverhand/issues/783) will be added to this format by that issue.
+The theme format recognizes `inter`, `jetbrains-mono`, `literata` and `atkinson-hyperlegible-next`. A file never names a font file, a URL or a path. Derived values are not stored: the scrim is `bg-0` at 72 percent, the yard color is `line` at the yard strength, the control boundary `edge` is `text-3` mixed toward `bg-1` in steps of 5 percent, the quietest mix that still holds 3:1 against `bg-0` and `bg-1`, a person's bubble in `bubbles` is `ember` at 30 percent over `bg-1`, the black mode comes from the dark one, an accent from the theme's `ember`, spacing steps come from the multiplier, durations from the scale. The blocks group of [issue 783](https://github.com/Forrest-Technologies/droverhand/issues/783) will be added to this format by that issue.
 
 A new theme is a new file in that folder that passes the checks. A theme that ships in the app is also embedded by `Drover.Presentation.csproj` and listed in `BuiltInThemes`.
 
 ## Motion rules
 
-1. **Motion shows state, nothing else.** The four states that earn motion, each a class in `base.css` (`dv-state-thinking`, `dv-state-streaming`, `dv-state-tool`, `dv-state-delegation`):
+1. **Activity motion shows state.** The four states that earn motion, each a class in `base.css` (`dv-state-thinking`, `dv-state-streaming`, `dv-state-tool`, `dv-state-delegation`):
 
    | State | Motion |
    | --- | --- |
@@ -265,7 +269,7 @@ A new theme is a new file in that folder that passes the checks. A theme that sh
    | Tool running | The tool card's edge lies still in `ember`, the theme's own color, and its tick on the trail at the live edge of the conversation is lit the same way ([ADR 0030](../adr/0030-liveness-is-a-trail-a-ticker-and-a-live-edge.md)). When the tool finishes, a success turns the edge green for a moment and it settles back to rest over one breath; a failure stays red. Under reduced motion a success is at rest at once. The bot's visor sweeps while the tool runs. |
    | Delegation | A violet pulse travels the connector from parent to child in the tree and in the activity rail, once, when the handoff happens, and back when the result returns. |
 
-2. **Nothing loops unless something is in progress.** When the work stops, the motion stops.
+2. **Activity stops when the work stops.** The only ambient motion is an explicit choice of gently fading dots or grid on this device. [ADR 0048](../adr/0048-optional-workspace-textures.md) describes the static alternatives and reduced motion.
 3. **Nothing blocks.** No animation delays input or hides content that has arrived. Durations stay under half a second.
 4. **Reduced motion is respected.** Under `prefers-reduced-motion: reduce`, sweep, pulse and typing animations are replaced by an instant state change plus a static indicator: a lit visor and live edge for thinking, a "running" label and a lit tick for tools, a highlighted connector for delegation. No information is lost.
 5. **Layout does not jump.** Streaming text grows downward in a container that keeps the scroll position pinned only while the user is at the bottom.

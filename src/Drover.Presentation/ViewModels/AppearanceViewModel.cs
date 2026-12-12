@@ -83,6 +83,19 @@ public sealed partial class AppearanceViewModel : ObservableObject, IDisposable
     /// <summary>True while the choices are showing.</summary>
     public bool Open => theme.AppearanceOpen;
 
+    public WorkspaceBackground Background
+    {
+        get => theme.Background;
+        set => theme.Background = value;
+    }
+
+    public ModeColors Preview(string id, ColorMode mode)
+    {
+        var look = theme.Chosen.Id == id ? theme.Theme
+            : BuiltInThemes.Get(id) ?? theme.Offered.FirstOrDefault(item => item.Theme.Id == id)?.Theme;
+        return (look ?? BuiltInThemes.Default).In(mode);
+    }
+
     /// <summary>
     /// Said under the choices while the open screen keeps the shapes it was made with, and nothing otherwise.
     /// </summary>
@@ -195,6 +208,12 @@ public sealed partial class AppearanceViewModel : ObservableObject, IDisposable
 
     private void ThemeChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
     {
+        if (change.PropertyName is nameof(ThemeModel.Background))
+        {
+            OnPropertyChanged(nameof(Background));
+            return;
+        }
+
         if (change.PropertyName is nameof(ThemeModel.AppearanceOpen))
         {
             OnPropertyChanged(nameof(Open));

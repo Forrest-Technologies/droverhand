@@ -910,6 +910,9 @@ const nativeProjectScreens = [
     ['voice-nothing', '/voice', 'Voice', 'Voice'],
     ['voice', '/voice?rows=shown', 'Voice', 'Voice'],
     ['project-member', `/projects/${projectId}`, 'Project', 'Weekly'],
+    ['git-setup', '/git', 'Git'],
+    ['not-found', '/sample-missing-page', 'Not found'],
+    ['appearance', '/bots', 'Bots'],
 ];
 const errors = [];
 try {
@@ -922,7 +925,7 @@ try {
                 body: '<!DOCTYPE html><title>Sample sign-in</title>',
             }));
             await context.addInitScript(theme => {
-                if (window === window.top) {
+                if (window === window.top && !localStorage.getItem('drover.theme')) {
                     localStorage.setItem('drover.theme', theme);
                 }
             }, theme);
@@ -1454,6 +1457,10 @@ try {
                 else if (address.endsWith(`/bots/${helperBotId}/sandbox`)) { body = { available: false, hasSandbox: false, desktop: false, state: 'stopped' }; }
                 else if (address.includes(`/bots/${helperBotId}/`)) { body = []; }
                 else if (address.endsWith(`/bots/${botId}/sandbox`)) { body = { available: true, hasSandbox: true, desktop: current === 'conversation' || current === 'conversation-takeover', state: 'running' }; }
+                else if (address === `/api/spaces/${spaceId}/git`) {
+                    body = { hosts: [{ kind: 'github', displayName: 'Sample host', gitHost: 'git.example.test',
+                        setupProblem: 'Sample host needs setup.', installAddress: null, acceptsPersonalAccess: true }], accounts: [] };
+                }
                 else if (address.endsWith(`/bots/${botId}/git`)) { body = []; }
                 else if (address.endsWith('/sandbox/options')) { body = { available: true, maxIdleMinutes: 60 }; }
                 else if (address.endsWith('/schedules/options')) { body = { allowCalls: true, maxCallBodyBytes: 1048576, maxCallsPerHour: 60 }; }
@@ -2190,7 +2197,7 @@ try {
                 if (Object.hasOwn(headerNames, name)) {
                     await page.emulateMedia({ reducedMotion: 'no-preference' });
                 }
-                if (name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
+                if (name === 'appearance' || name === 'git-setup' || name === 'not-found' || name === 'account' || name === 'sign-in' || name === 'project-member' || name === 'rule-checks-member'
                     || name === 'instructions' || name === 'instructions-member' || name === 'rules' || name === 'rules-member'
                     || name === 'approvals' || name === 'approvals-member' || name.startsWith('routines')
                     || name === 'computers' || name.startsWith('computers-')
@@ -2373,6 +2380,9 @@ try {
                 if (Object.hasOwn(headerNames, name)) {
                     await checkConversationHeader(page, headerNames[name], width);
                     await page.emulateMedia({ reducedMotion: 'reduce' });
+                }
+                if (name === 'appearance') {
+                    await checkAppearance(page, width, theme);
                 }
                 if (name === 'conversation-preferences') {
                     await checkChatPreferences(page, width, theme);
@@ -4656,7 +4666,11 @@ async function checkPictureDialog(page, surface, file) {
     const address = page.url();
     const opener = surface.getByRole('button', { name: `View ${file.name}`, exact: true });
     // Use the button coordinates. Uno's canvas receives the pointer event above its semantic button.
-    await opener.click({ force: true });
+    const target = await showOnCanvas(page, opener);
+    assert(target.width >= 32 && target.height >= 32, 'A tiny picture still has a full pointer target.');
+    const link = await surface.getByRole('link', { name: `Download ${file.name}`, exact: true }).boundingBox();
+    assert(link && link.y >= target.y + target.height - 1, 'The download link stays below the picture.');
+    await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
     const download = page.getByRole('button', { name: `Download ${file.name}`, exact: true });
     await download.waitFor({ state: 'attached' });
     await page.keyboard.press('Escape');
@@ -5389,6 +5403,71 @@ async function checkCardFits(page, width, controls) {
         const box = await showOnCanvas(page, control, 0);
         assert(box.width > 0 && box.x >= -1 && box.x + box.width <= width + 1,
             `Card control exceeds the ${width}px viewport: ${JSON.stringify(box)}.`);
+    }
+}
+
+async function checkAppearance(page, width, theme) {
+    const account = page.getByRole('button', { name: /^(Account for )?Sample person$/ });
+    if (width === 1280) {
+        await page.setViewportSize({ width: 720, height: 1000 });
+        await checkPhoneNavLayout(page, 720);
+        await page.setViewportSize({ width, height: 1000 });
+        await page.getByRole('link', { name: 'Extensions', exact: true }).waitFor({ state: 'visible' });
+    }
+    await account.dispatchEvent('click');
+    await page.getByRole('menuitem', { name: 'Appearance', exact: true }).dispatchEvent('click');
+    const selected = name => page.getByRole('radio', { name: new RegExp(`^${name}, in use`) });
+    const option = name => page.getByRole('radio', { name: new RegExp(`^${name}[.]`) });
+    await selected('Front Office').waitFor({ state: 'attached', timeout: 8000 });
+    await focusSettled(page);
+    await page.screenshot({ path: path.join(pictures, `theme-list-${width}-${theme}.png`) });
+    for (const name of ['Night Yard', 'Signal Room', 'Paper Ledger', 'Workbench', 'Blueprint', 'Quiet Hours',
+        'Foundry', 'Candy Circuit', 'Green Screen']) {
+        const box = await option(name).boundingBox();
+        assert(box && box.width > 0 && box.x >= 0 && box.x + box.width <= width + 1, `${name} fits at ${width}px`);
+    }
+
+    await clickOnCanvas(page, option('Night Yard'));
+    await selected('Night Yard').waitFor({ state: 'attached', timeout: 8000 });
+    await focusWhenSettled(page, selected('Night Yard'), 'Night Yard');
+    await page.keyboard.press('End');
+    await focusSettled(page);
+    await page.keyboard.press('Space');
+    await selected('Green Screen').waitFor({ state: 'attached', timeout: 8000 });
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('drover.theme')).themeId === 'green-screen');
+    const background = page.getByRole('combobox', { name: 'Background on this device', exact: true });
+    await focusWhenSettled(page, background, 'Background on this device');
+    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: 'Grid with gentle motion', exact: true }).waitFor({ state: 'attached' });
+    await focusSettled(page);
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => localStorage.getItem('drover.workspace.background') === 'SoftGrid');
+    await page.getByRole('option', { name: 'Grid with gentle motion', exact: true }).waitFor({ state: 'detached' });
+    await focusSettled(page);
+    await page.screenshot({ path: path.join(pictures, `background-${width}-${theme}.png`) });
+    await page.keyboard.press('Escape');
+    await background.waitFor({ state: 'detached', timeout: 5000 });
+    const animated = width === 360 && theme === 'dark';
+    if (animated) {
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+    }
+    await page.reload();
+    await page.getByRole('heading', { name: 'Bots', exact: true }).waitFor({ state: 'attached' });
+    await page.waitForFunction(() => localStorage.getItem('drover.workspace.background') === 'SoftGrid'
+        && JSON.parse(localStorage.getItem('drover.theme')).themeId === 'green-screen');
+    await focusSettled(page);
+    if (width === 360) {
+        // Sample an empty patch of the yard well below the only bot. A frame in the fade must differ
+        // from the initial one, while a reduced-motion background must keep exactly the same pixels.
+        const patch = () => page.screenshot({ clip: { x: 48, y: 410, width: 220, height: 240 } });
+        const first = await patch();
+        await page.waitForTimeout(5400);
+        const second = await patch();
+        assert.equal(first.equals(second), !animated, 'Only a motion-enabled grid may fade.');
+    }
+    if (animated) {
+        await page.emulateMedia({ reducedMotion: 'reduce' });
     }
 }
 

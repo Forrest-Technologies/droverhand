@@ -62,3 +62,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0045](0045-share-the-android-release-signing-key.md) | The main app and companion share the Android release signing key | Proposed in its pull request; supersedes the signing-key choice in 0044 |
 | [0046](0046-a-phone-asks-once-before-a-bot-takes-it-over.md) | A phone asks once per conversation before a bot takes it over, and a screen is held by a conversation | Accepted; supersedes the per-app question on a phone in 0044 and the root-run holder in 0038 |
 | [0047](0047-a-phone-offers-one-folder-chosen-in-the-system-picker.md) | A phone offers one folder, chosen in Android's own folder picker, and no shell | Proposed in its pull request; amends 0044 ("no folders") |
+| [0048](0048-optional-workspace-textures.md) | Optional workspace textures can move gently on this device | Proposed, amends 0020 |

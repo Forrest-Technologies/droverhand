@@ -117,6 +117,8 @@ public sealed class Menu : Grid
     /// <summary>The menu's button, for a layout that shapes it: the dock of a phone stacks its icon over its label.</summary>
     public PlainButton Trigger => trigger;
 
+    internal bool InDock { get; set; }
+
     /// <summary>Where the list opens relative to its trigger.</summary>
     public FlyoutPlacementMode Placement
     {
@@ -127,6 +129,12 @@ public sealed class Menu : Grid
     #endregion
 
     #region Public Methods
+
+    internal void ConstrainLabel(double width)
+    {
+        words.TextTrimming = TextTrimming.CharacterEllipsis;
+        words.MaxWidth = Math.Max(0, width - trigger.Padding.Left - trigger.Padding.Right - 2 * Tokens.Number("DvBorder"));
+    }
 
     /// <summary>Puts the focus on the menu's button: where it belongs after something the menu opened has closed.</summary>
     public void ReturnFocusToTrigger() => trigger.TakeFocus();
@@ -213,7 +221,7 @@ public sealed class Menu : Grid
         words.Visibility = ShowTriggerLabel ? Visibility.Visible : Visibility.Collapsed;
 
         // A button that is only a mark sits bare among the other marks beside it; one with words is a quiet button.
-        (trigger.Fill, trigger.Line) = ShowTriggerLabel ? ("DvBg2", "DvLine") : (null, null);
+        (trigger.Fill, trigger.Line) = ShowTriggerLabel && !InDock ? ("DvBg2", "DvLine") : (null, null);
         AutomationProperties.SetName(trigger, AccessibleLabel ?? Label);
         AutomationProperties.SetName(list, Label);
     }

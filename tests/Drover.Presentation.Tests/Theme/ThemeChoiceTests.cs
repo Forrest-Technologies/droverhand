@@ -118,12 +118,12 @@ public sealed class ThemeChoiceTests
     public void A_theme_the_app_does_not_have_draws_as_the_default_but_keeps_the_name_it_was_given()
     {
         var settings = new MemorySettings();
-        settings.Values[ThemeModel.SettingName] = new ThemeChoice("signal-room", ThemeMode.Dark).ToStored();
+        settings.Values[ThemeModel.SettingName] = new ThemeChoice("no-such-theme", ThemeMode.Dark).ToStored();
         var model = new ThemeModel(settings, NullLogger<ThemeModel>.Instance);
 
         model.Load();
 
-        model.Choice.ThemeId.Should().Be("signal-room");
+        model.Choice.ThemeId.Should().Be("no-such-theme");
         model.Theme.Id.Should().Be("front-office");
     }
 

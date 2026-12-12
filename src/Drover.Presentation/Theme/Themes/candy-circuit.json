@@ -1,0 +1,191 @@
+{
+  "format": 1,
+  "id": "candy-circuit",
+  "name": "Candy Circuit",
+  "intent": "Bright pastels and soft bubbles.",
+  "group": "expressive",
+  "firstMode": "dark",
+  "suits": [],
+  "type": {
+    "interface": "inter",
+    "machine": "jetbrains-mono",
+    "reading": null,
+    "headings": "interface",
+    "machineNumerals": false,
+    "scale": [
+      12,
+      13,
+      15,
+      17,
+      21,
+      28
+    ],
+    "weights": {
+      "body": 400,
+      "label": 600,
+      "heading": 700
+    },
+    "leading": {
+      "text": 1.5,
+      "heading": 1.2
+    },
+    "tracking": 0.01,
+    "headingTracking": 0,
+    "measure": 64
+  },
+  "density": {
+    "spacing": 1.05,
+    "control": {
+      "pointer": 36,
+      "touch": 44
+    },
+    "row": {
+      "pointer": 40,
+      "touch": 48
+    },
+    "composerLines": 8
+  },
+  "shape": {
+    "corners": "rounded",
+    "cut": {
+      "control": 0,
+      "frame": 0
+    },
+    "registration": false,
+    "radius": {
+      "control": 10,
+      "card": 16,
+      "sheet": 22
+    },
+    "line": 1,
+    "iconStroke": 2
+  },
+  "surfaces": {
+    "levels": 2,
+    "yard": {
+      "texture": "dots",
+      "strength": 0.3,
+      "step": 20
+    },
+    "conversation": "bubbles"
+  },
+  "motion": {
+    "scale": 1.0,
+    "bloom": 5,
+    "breath": 2600,
+    "travel": 1300,
+    "live": "loop",
+    "travelLine": 2
+  },
+  "characters": {
+    "head": {
+      "lightness": 0.52,
+      "chroma": 0.11
+    },
+    "facet": 0.08,
+    "line": 2.5,
+    "visor": "band"
+  },
+  "dark": {
+    "hues": {
+      "lightness": 0.84,
+      "chroma": 0.11
+    },
+    "color": {
+      "bg-0": "#15101C",
+      "bg-1": "#1C1526",
+      "bg-2": "#251C31",
+      "bg-3": "#30243E",
+      "line": "#48375B",
+      "text": "#F7EFFD",
+      "text-2": "#D9C8E5",
+      "text-3": "#B8A4C8",
+      "ember": "#FF9E7A",
+      "ion": "#68E4E8",
+      "violet": "#D9A7FF",
+      "ok": "#75E49A",
+      "warn": "#F8D567",
+      "danger": "#FF989F",
+      "on-accent": "#1B1020",
+      "hue-0": "#FEB1C8",
+      "hue-1": "#FFB5A9",
+      "hue-2": "#FFBA81",
+      "hue-3": "#E6C873",
+      "hue-4": "#C1D582",
+      "hue-5": "#95DFA4",
+      "hue-6": "#6FE2CD",
+      "hue-7": "#67DEF2",
+      "hue-8": "#95D3FF",
+      "hue-9": "#B6C9FE",
+      "hue-10": "#D3BDFE",
+      "hue-11": "#F4B0ED",
+      "head-0": "#9B4B66",
+      "head-1": "#9E4E42",
+      "head-2": "#965719",
+      "head-3": "#816501",
+      "head-4": "#61721C",
+      "head-5": "#317A45",
+      "head-6": "#027A6B",
+      "head-7": "#007785",
+      "head-8": "#1870A1",
+      "head-9": "#5064A8",
+      "head-10": "#73599E",
+      "head-11": "#8C5087",
+      "on-head": "#FFFFFF",
+      "visor": "#050608",
+      "visor-lit": "#8FF0FB",
+      "visor-failed": "#FFC2C2"
+    }
+  },
+  "light": {
+    "hues": {
+      "lightness": 0.4,
+      "chroma": 0.12
+    },
+    "color": {
+      "bg-0": "#FFF7FC",
+      "bg-1": "#FFFFFF",
+      "bg-2": "#F6EAF5",
+      "bg-3": "#EADAEA",
+      "line": "#D2BDD2",
+      "text": "#251728",
+      "text-2": "#563F5A",
+      "text-3": "#6B536E",
+      "ember": "#A83A46",
+      "ion": "#00616B",
+      "violet": "#7542A4",
+      "ok": "#176331",
+      "warn": "#6A4E00",
+      "danger": "#9A2428",
+      "on-accent": "#FFFFFF",
+      "hue-0": "#782445",
+      "hue-1": "#7C271C",
+      "hue-2": "#6B3900",
+      "hue-3": "#594500",
+      "hue-4": "#424E02",
+      "hue-5": "#005725",
+      "hue-6": "#025449",
+      "hue-7": "#03515C",
+      "hue-8": "#004D74",
+      "hue-9": "#2F4087",
+      "hue-10": "#53347E",
+      "hue-11": "#6A2A66",
+      "head-0": "#9B4B66",
+      "head-1": "#9E4E42",
+      "head-2": "#965719",
+      "head-3": "#816501",
+      "head-4": "#61721C",
+      "head-5": "#317A45",
+      "head-6": "#027A6B",
+      "head-7": "#007785",
+      "head-8": "#1870A1",
+      "head-9": "#5064A8",
+      "head-10": "#73599E",
+      "head-11": "#8C5087",
+      "on-head": "#FFFFFF",
+      "visor": "#050608",
+      "visor-lit": "#8FF0FB",
+      "visor-failed": "#FFC2C2"
+    }
+  }
+}

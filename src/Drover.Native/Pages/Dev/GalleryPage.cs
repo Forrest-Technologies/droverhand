@@ -77,7 +77,15 @@ public sealed class GalleryPage : Screen
             column.Children.Add(section);
         }
 
-        Content = new ScrollViewer { Content = column, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false };
+        var gallery = new Grid();
+        gallery.Children.Add(new Yard());
+        gallery.Children.Add(new ScrollViewer
+        {
+            Content = column,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            IsTabStop = false,
+        });
+        Content = gallery;
     }
 
     #endregion
@@ -94,8 +102,7 @@ public sealed class GalleryPage : Screen
     {
         var header = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
         header.Children.Add(Styles.Text("Component gallery", "DvTextH1"));
-        header.Children.Add(Styles.Text("Every component in both themes. All names, text, and values on this page are samples.", "DvTextSecondary"));
-        header.Children.Add(new Badge { Text = "Sample content" });
+        header.Children.Add(Styles.Text("Compare each component in dark and light mode. All names and values are samples.", "DvTextSecondary"));
         return header;
     }
 
@@ -228,7 +235,7 @@ public sealed class GalleryPage : Screen
         var cardText = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         cardText.Children.Add(Styles.Text("sample_tool", "DvTextCode"));
         cardText.Children.Add(Styles.Text("Running a tool"));
-        card.WhenShownOrRethemed(() => (card.Fill, card.Edge) = (Tokens.Brush(card, "DvBg2"), Tokens.Brush(card, "DvEmber")));
+        card.WhenShownOrRethemed(() => (card.Fill, card.Edge) = (Tokens.Brush(card, "DvBg2"), Tokens.Brush(card, "DvLine")));
         card.Children.Add(cardText);
 
         // A sample of the live edge, in the style the person chose: two steps past and a sample tool running.

@@ -2,7 +2,7 @@
   "format": 1,
   "id": "workbench",
   "name": "Workbench",
-  "intent": "Large, high-contrast and touch-first, for phones, bright rooms and low vision.",
+  "intent": "Larger type and stronger contrast.",
   "group": "expressive",
   "firstMode": "dark",
   "suits": ["large-text"],

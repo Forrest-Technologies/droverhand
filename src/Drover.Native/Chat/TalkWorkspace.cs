@@ -1120,6 +1120,7 @@ internal sealed class TalkWorkspace : Grid
 
         // The account takes a row of its own under the links when the column is narrower than its default, or when
         // the links and the account do not fit on one row in the theme in use.
+        crewAccount.FitLabel((splitCrew ? listWidth : width) - listFooter.Padding.Left - listFooter.Padding.Right);
         var compactCrew = splitCrew && (listWidth < listDefault || !FooterFitsOneRow(listWidth));
         SetRow(crewAccount, compactCrew ? 1 : 0);
         SetColumn(crewAccount, compactCrew ? 0 : footerLinks.Length);

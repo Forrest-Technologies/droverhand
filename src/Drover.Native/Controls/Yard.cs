@@ -1,7 +1,7 @@
 namespace Drover.Native.Controls;
 
 /// <summary>
-/// The yard: the faint texture behind the working area, dots, lines or a grid, or nothing, as the theme says. It
+/// The yard: the faint texture behind the working area, dots, lines or a grid, or nothing. The device can override the theme. It
 /// fills whatever it is given and sits behind the content; lists and panels stay plain.
 /// </summary>
 public sealed class Yard : SKCanvasElement
@@ -9,6 +9,10 @@ public sealed class Yard : SKCanvasElement
     #region Private Fields
 
     private static (YardTexture Texture, int Step, float Weight, SKColor Color, SKShader Shader)? tile;
+
+    private Action? stopMotion;
+
+    private byte opacity = byte.MaxValue;
 
     #endregion
 
@@ -18,7 +22,18 @@ public sealed class Yard : SKCanvasElement
     {
         IsHitTestVisible = false;
         AutomationProperties.SetAccessibilityView(this, AccessibilityView.Raw);
-        this.WhenShownOrRethemed(Invalidate);
+        Loaded += (_, _) =>
+        {
+            ThemeTokens.YardChanged += Refresh;
+            Refresh();
+        };
+        Unloaded += (_, _) =>
+        {
+            ThemeTokens.YardChanged -= Refresh;
+            stopMotion?.Invoke();
+            stopMotion = null;
+        };
+        ActualThemeChanged += (_, _) => Invalidate();
     }
 
     #endregion
@@ -32,9 +47,21 @@ public sealed class Yard : SKCanvasElement
 
     #region Private Methods
 
+    private void Refresh()
+    {
+        stopMotion?.Invoke();
+        opacity = byte.MaxValue;
+        stopMotion = Motion.AnimateBackground(ThemeTokens.Background, alpha =>
+        {
+            opacity = alpha;
+            Invalidate();
+        });
+        Invalidate();
+    }
+
     protected override void RenderOverride(SKCanvas canvas, Size area)
     {
-        var texture = ThemeTokens.Current.Surfaces.Texture;
+        var texture = ThemeTokens.Background.Texture(ThemeTokens.Current.Surfaces.Texture);
         var stepValue = Tokens.Number("DvGridStep");
         Drawn = (texture, stepValue);
         if (texture is YardTexture.None || area.Width <= 0 || area.Height <= 0)
@@ -44,8 +71,15 @@ public sealed class Yard : SKCanvasElement
 
         var step = Math.Max(1, (int)Math.Round(stepValue));
         var weight = (float)Tokens.Number("DvBorder");
-        var color = Tokens.Color(this, "DvYardDot").ToSkia();
-        using var paint = new SKPaint { Shader = TileShader(texture, step, weight, color) };
+        var color = ThemeTokens.Background is WorkspaceBackground.Theme
+            ? Tokens.Color(this, "DvYardDot").ToSkia()
+            : Tokens.Color(this, "DvLine").ToSkia().WithAlpha((byte)(byte.MaxValue *
+                (texture is YardTexture.Dots ? 0.65 : 0.35)));
+        using var paint = new SKPaint
+        {
+            Shader = TileShader(texture, step, weight, color),
+            Color = color.WithAlpha(opacity),
+        };
         canvas.DrawRect(0, 0, (float)area.Width, (float)area.Height, paint);
     }
 

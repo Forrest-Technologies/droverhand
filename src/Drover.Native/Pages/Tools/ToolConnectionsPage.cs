@@ -540,7 +540,7 @@ public sealed class ToolConnectionsPage : Screen
                 : Styles.Text("A space owner or admin signs in for everyone.", "DvTextSecondary"));
         }
 
-        beneath.Children.Add(Styles.Text(Drover.Ui.Tools.ConnectionWords.Facts(connection, tools), "DvTextMono"));
+        beneath.Children.Add(Styles.Text(Drover.Ui.Tools.ConnectionWords.Facts(connection, tools), "DvTextLabel"));
 
         if (tools is { Count: > 0 })
         {
