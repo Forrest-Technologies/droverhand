@@ -4,6 +4,10 @@ public sealed record ModelChatRequest(IReadOnlyList<ModelChatMessage> Messages, 
 
 public sealed record ModelChatMessage(string Role, IReadOnlyList<ModelContent> Contents)
 {
+    /// <summary>Reference material inserted by the runtime. It never counts as a person's turn.</summary>
+    [JsonIgnore]
+    public bool IsReference { get; init; }
+
     public string? Id { get; init; }
 
     public string? AuthorName { get; init; }

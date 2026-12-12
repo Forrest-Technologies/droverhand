@@ -2,7 +2,20 @@ namespace Drover.ModelTransport;
 
 internal static class ModelChatMapping
 {
+    #region Private Fields
+
+    private const string ReferenceKey = "drover.reference";
+
+    #endregion
+
     #region Requests
+
+    public static ChatMessage AsReference(ChatMessage message)
+    {
+        message.AdditionalProperties ??= [];
+        message.AdditionalProperties[ReferenceKey] = true;
+        return message;
+    }
 
     public static ModelChatRequest ToModelRequest(IEnumerable<ChatMessage> messages, ChatOptions? options)
     {
@@ -84,6 +97,8 @@ internal static class ModelChatMapping
     public static ModelChatMessage ToModelMessage(ChatMessage message) =>
         new(message.Role.Value, ToModelContents(message.Contents))
         {
+            IsReference = message.AdditionalProperties?.TryGetValue(ReferenceKey, out var value) == true
+                && value is true,
             Id = message.MessageId,
             AuthorName = message.AuthorName,
             CreatedAt = message.CreatedAt,

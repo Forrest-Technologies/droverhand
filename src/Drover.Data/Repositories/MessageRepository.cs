@@ -31,6 +31,24 @@ public sealed class MessageRepository(DroverDbContext db)
             .OrderBy(message => message.Position)
             .ToListAsync(cancellationToken);
 
+    /// <summary>The positions, ids, and edit times shown in a placed range, in order.</summary>
+    public async Task<IReadOnlyList<(int Position, Guid Id, DateTimeOffset? EditedAt)>> ListShownState(
+        Guid threadId,
+        int afterPosition,
+        int throughPosition,
+        CancellationToken cancellationToken)
+    {
+        var shown = await db.Messages.AsNoTracking()
+            .Where(message => message.ThreadId == threadId
+                && message.Position > afterPosition
+                && message.Position <= throughPosition
+                && message.ShelvedAt == null)
+            .OrderBy(message => message.Position)
+            .Select(message => new { Position = message.Position!.Value, message.Id, message.EditedAt })
+            .ToListAsync(cancellationToken);
+        return [.. shown.Select(message => (message.Position, message.Id, message.EditedAt))];
+    }
+
     /// <summary>
     /// One page of person and bot messages from the conversation shown, oldest first. Pending, withheld, and shelved
     /// messages are never included. <paramref name="before"/> is an exclusive position, or the end when null.

@@ -35,6 +35,13 @@ public static class RequestCompaction
         var first = Array.FindIndex(messages, IsPerson);
         var last = Array.FindLastIndex(messages, IsPerson);
         var keepFrom = Math.Max(0, messages.Length - Math.Max(1, keepRecent));
+
+        // The recent window can start in the middle of a parallel tool exchange.
+        while (keepFrom > 0 && messages[keepFrom].Role == "tool")
+        {
+            keepFrom--;
+        }
+
         var retained = Enumerable.Repeat(true, messages.Length).ToArray();
         var remaining = rawEstimate + noticeEstimate;
 
@@ -73,7 +80,8 @@ public static class RequestCompaction
                 end++;
             }
 
-            if (end <= keepFrom && start != first && start != last && messages[start].Role is "assistant" or "user" && !IsContext(messages[start]))
+            if (end <= keepFrom && start != first && start != last
+                && messages[start].Role is "assistant" or "user" && !messages[start].IsReference)
             {
                 for (var i = start; i < end; i++)
                 {
@@ -88,7 +96,7 @@ public static class RequestCompaction
             start = end;
         }
 
-        var changed = remaining < rawEstimate + noticeEstimate;
+        var changed = remaining < rawEstimate;
         var compactedEstimate = changed ? remaining : rawEstimate;
         var estimate = (long)Math.Ceiling(compactedEstimate * calibration);
         if (estimate > context)
@@ -114,18 +122,14 @@ public static class RequestCompaction
 
     #region Private Methods
 
-    private static bool IsPerson(ModelChatMessage message) => message.Role == "user" && !IsContext(message);
-
-    private static bool IsContext(ModelChatMessage message) => message.Contents.OfType<ModelText>().Any(part =>
-        part.Text.StartsWith("[Project files]", StringComparison.Ordinal) ||
-        part.Text.StartsWith("[Summary of the conversation so far]", StringComparison.Ordinal) ||
-        part.Text.StartsWith("[Notes you kept about this person]", StringComparison.Ordinal));
+    private static bool IsPerson(ModelChatMessage message) => message.Role == "user" && !message.IsReference;
 
     private static ModelContent ShortenResult(ModelContent content)
     {
-        if (content is ModelToolResult result && result.Result.GetRawText() is { Length: > 100 } text)
+        if (content is ModelToolResult result && TokenEstimate.JsonLength(result.Result) is > 100 and var length)
         {
-            return result with { Result = JsonSerializer.SerializeToElement($"[A result of {text.Length} characters was left out to make room.]") };
+            var noticeText = $"[A result of {length} characters was left out to make room.]";
+            return result with { Result = JsonSerializer.SerializeToElement(noticeText) };
         }
 
         return content;

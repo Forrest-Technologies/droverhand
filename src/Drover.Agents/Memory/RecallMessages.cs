@@ -16,7 +16,7 @@ internal static class RecallMessages
         {
             Instructions = given.Instructions,
             Tools = given.Tools,
-            Messages = (given.Messages ?? []).Prepend(message),
+            Messages = (given.Messages ?? []).Prepend(ModelChatMapping.AsReference(message)),
         };
     }
 }

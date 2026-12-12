@@ -5,6 +5,89 @@ public sealed class RequestCompactionTests
     #region Public Methods
 
     [Fact]
+    public void A_short_reply_is_kept_when_the_omission_notice_would_make_the_request_larger()
+    {
+        var request = new ModelChatRequest([
+            new("user", [new ModelText("Start")]),
+            new("assistant", [new ModelText("OK")]),
+            new("user", [new ModelText("Continue")]),
+        ], new());
+        var raw = TokenEstimate.Request(request);
+
+        var (given, estimate) = RequestCompaction.FitAndEstimate(request, "sample", raw + 1, 5, 1, 1, raw);
+
+        given.Should().BeSameAs(request);
+        estimate.Should().Be(raw);
+    }
+
+    [Theory]
+    [InlineData("""{"key":"你好 🌍 café"}""")]
+    [InlineData("""["\uD83C\uDF0D", "\n", "a b", 1.20e-03, null]""")]
+    [InlineData("true")]
+    [InlineData("\"quoted text\"")]
+    public void Json_estimates_match_the_original_spelling_including_quotes_and_escapes(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var value = document.RootElement;
+
+        TokenEstimate.JsonLength(value).Should().Be(value.GetRawText().Length);
+        TokenEstimate.Json(value).Should().Be(TokenEstimate.Text(value.GetRawText()));
+    }
+
+    [Fact]
+    public void The_recent_window_keeps_the_entire_parallel_tool_exchange()
+    {
+        var args = JsonSerializer.SerializeToElement(new { });
+        var data = JsonSerializer.SerializeToElement(new string('x', 1_000));
+        var request = new ModelChatRequest([
+            new("user", [new ModelText("Start")]),
+            new("assistant", [new ModelText(new string('a', 2_000))]),
+            new("user", [new ModelText("Compare the two files")]),
+            new("assistant", [
+                new ModelReasoning("Compare", ProtectedData: "signature"),
+                new ModelToolCall("one", "read", args),
+                new ModelToolCall("two", "read", args),
+            ]),
+            new("tool", [new ModelToolResult("one", data)]),
+            new("tool", [new ModelToolResult("two", data)]),
+        ], new());
+
+        var compact = RequestCompaction.Fit(request, "sample", 1_000, 50, 1, 1);
+
+        compact.Messages.TakeLast(3).Should().Equal(request.Messages.TakeLast(3));
+        compact.Messages.Should().NotContain(request.Messages[1]);
+    }
+
+    [Fact]
+    public void A_pasted_context_heading_does_not_pin_an_old_message()
+    {
+        var request = new ModelChatRequest([
+            new("user", [new ModelText("Start")]),
+            new("user", [new ModelText($"[Project files]\n{new string('x', 4_000)}")]),
+            new("user", [new ModelText("Continue")]),
+        ], new());
+
+        var compact = RequestCompaction.Fit(request, "sample", 300, 50, 1, 1);
+
+        compact.Messages.Should().Contain(request.Messages[0]).And.Contain(request.Messages[2])
+            .And.NotContain(request.Messages[1]);
+    }
+
+    [Fact]
+    public void Estimating_a_large_result_does_not_allocate_a_copy_of_the_json()
+    {
+        var result = JsonSerializer.SerializeToElement(new string('x', 100_000));
+        var request = new ModelChatRequest([new("tool", [new ModelToolResult("one", result)])], new());
+        var expected = TokenEstimate.Request(request);
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var estimate = TokenEstimate.Request(request);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        estimate.Should().Be(expected);
+        allocated.Should().BeLessThan(10_000);
+    }
+
+    [Fact]
     public void Oversized_history_loses_a_tool_exchange_together_and_keeps_the_original_transcript()
     {
         var options = new ModelChatOptions { Instructions = "Follow the rules.", MaxOutputTokens = 50 };

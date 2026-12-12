@@ -85,9 +85,11 @@ public sealed class ConversationSummarizer(
                 var pass = FitSummary(remaining, pending);
                 var response = await Ask(pending, pass, deadline.Token);
                 var text = Read(response, pending);
-                var stored = await tenant.Transact(services => Store(services, run, pending, pass, response, text), CancellationToken.None);
-                logger.LogInformation("Thread {ThreadId} summary through message {Through}: {Stored}", run.ThreadId, pass.ThroughPosition, stored);
-                if (!stored || pass.Covered.Count == remaining.Covered.Count)
+                var outcome = await tenant.Transact(
+                    services => Store(services, run, pending, pass, response, text),
+                    CancellationToken.None);
+                LogStore(run.ThreadId, pass.ThroughPosition, outcome);
+                if (outcome is not SummaryStoreOutcome.Written || pass.Covered.Count == remaining.Covered.Count)
                 {
                     break;
                 }
@@ -250,7 +252,13 @@ public sealed class ConversationSummarizer(
     /// Records the call's usage against the run and replaces the summary, in one transaction. The summary's text and
     /// reach change in one statement, so a crash leaves the old summary or the new one, never half of each.
     /// </summary>
-    private async Task<bool> Store(IServiceProvider services, Run run, Pending pending, SummaryPlan pass, ModelChatResponse response, string text)
+    private async Task<SummaryStoreOutcome> Store(
+        IServiceProvider services,
+        Run run,
+        Pending pending,
+        SummaryPlan pass,
+        ModelChatResponse response,
+        string text)
     {
         if (Usage(response) is { } usage)
         {
@@ -274,18 +282,78 @@ public sealed class ConversationSummarizer(
             });
         }
 
-        return text.Length > 0
-            && await services.GetRequiredService<ThreadRepository>().ReplaceSummary(
-                run.ThreadId,
-                pass.PreviousThrough,
-                text,
-                pass.ThroughPosition,
-                time.GetUtcNow(),
-                CancellationToken.None);
+        if (text.Length == 0)
+        {
+            return SummaryStoreOutcome.Kept;
+        }
+
+        var threads = services.GetRequiredService<ThreadRepository>();
+        if (await threads.GetThreadForUpdate(run.ThreadId, CancellationToken.None) is not { } thread)
+        {
+            return SummaryStoreOutcome.Kept;
+        }
+
+        if (thread.SummaryThroughPosition != pass.PreviousThrough)
+        {
+            return (thread.SummaryThroughPosition ?? 0) > (pass.PreviousThrough ?? 0)
+                ? SummaryStoreOutcome.Kept
+                : SummaryStoreOutcome.Discarded;
+        }
+
+        if (thread.Summary != pass.PreviousSummary)
+        {
+            return SummaryStoreOutcome.Discarded;
+        }
+
+        var shown = await services.GetRequiredService<MessageRepository>().ListShownState(
+            run.ThreadId,
+            pass.PreviousThrough ?? 0,
+            pass.ThroughPosition,
+            CancellationToken.None);
+        var expected = pass.Covered.Select(message =>
+            (message.Position!.Value, message.Id, message.EditedAt));
+        if (!shown.SequenceEqual(expected))
+        {
+            return SummaryStoreOutcome.Discarded;
+        }
+
+        return await threads.ReplaceSummary(
+            run.ThreadId,
+            pass.PreviousThrough,
+            text,
+            pass.ThroughPosition,
+            time.GetUtcNow(),
+            CancellationToken.None)
+            ? SummaryStoreOutcome.Written
+            : SummaryStoreOutcome.Kept;
     }
 
     private static ModelTokenUsage? Usage(ModelChatResponse response) =>
         response.Usage ?? response.Messages.SelectMany(message => message.Contents).OfType<ModelTokenUsage>().LastOrDefault();
+
+    private void LogStore(Guid threadId, int throughPosition, SummaryStoreOutcome outcome)
+    {
+        switch (outcome)
+        {
+            case SummaryStoreOutcome.Written:
+                logger.LogInformation(
+                    "Thread {ThreadId} summary through message {Through} was written",
+                    threadId,
+                    throughPosition);
+                break;
+            case SummaryStoreOutcome.Kept:
+                logger.LogInformation(
+                    "Thread {ThreadId} kept its summary because a newer one exists or the model answered nothing",
+                    threadId);
+                break;
+            case SummaryStoreOutcome.Discarded:
+                logger.LogInformation(
+                    "Thread {ThreadId} summary through {Through} was discarded because its conversation changed",
+                    threadId,
+                    throughPosition);
+                break;
+        }
+    }
 
     #endregion
 
@@ -295,8 +363,8 @@ public sealed class ConversationSummarizer(
     {
         TextPart text => TokenEstimate.Text(text.Text),
         ReasoningPart reasoning => TokenEstimate.Text(reasoning.Text),
-        ToolCallPart call => TokenEstimate.Text(call.Arguments.GetRawText()),
-        ToolResultPart result => TokenEstimate.Text(result.Result.GetRawText()),
+        ToolCallPart call => TokenEstimate.Json(call.Arguments),
+        ToolResultPart result => TokenEstimate.Json(result.Result),
         HandoffPart handoff => TokenEstimate.Text(HandoffReference.Text(handoff)),
         BotMentionPart mention => TokenEstimate.Text($"@{mention.BotName}"),
         ThreadReferencePart reference => TokenEstimate.Text(reference.Title),
@@ -429,6 +497,13 @@ public sealed class ConversationSummarizer(
         public int? ContextTokens => contextTokens;
 
         #endregion
+    }
+
+    private enum SummaryStoreOutcome
+    {
+        Written,
+        Kept,
+        Discarded,
     }
 
     #endregion
