@@ -36,6 +36,10 @@ const shared = new Map();
 const attached = new Set();
 const consoleEntries = new Map();
 const controlContexts = new Map();
+const mainFrames = new Map();
+// Actions run one at a time. Teardown runs immediately, including while a Chromium API call is pending.
+let session = new AbortController();
+let activeSignal;
 const generations = new Map();
 const pointerPositions = new Map();
 const openingTabs = new Set();
@@ -102,6 +106,9 @@ function registerListeners() {
         owners.delete(tabId);
         shared.delete(tabId);
         attached.delete(tabId);
+        mainFrames.delete(tabId);
+        controlContexts.delete(tabId);
+        stopTokens.delete(tabId);
         consoleEntries.delete(tabId);
         void save();
     });
@@ -125,6 +132,8 @@ function registerListeners() {
 
         detachWaiters.get(source.tabId)?.();
         attached.delete(source.tabId);
+        controlContexts.delete(source.tabId);
+        mainFrames.delete(source.tabId);
         stopTokens.delete(source.tabId);
         consoleEntries.delete(source.tabId);
         if (reason === "canceled_by_user" || reason === "replaced_with_devtools") {
@@ -138,6 +147,7 @@ function registerListeners() {
             return;
         }
         if (method === "Page.frameNavigated" && !parameters.frame?.parentId) {
+            mainFrames.set(source.tabId, parameters.frame.id);
             const origin = owners.get(source.tabId)?.origin;
             if (origin && !safeUrl(parameters.frame.url, origin)) {
                 unsafeTabs.add(source.tabId);
@@ -150,20 +160,20 @@ function registerListeners() {
         }
 
         if (method === "Runtime.consoleAPICalled"
-            && controlContexts.get(source.tabId)?.has(parameters.executionContextId)
-            && parameters.args?.[0]?.value === stopTokens.get(source.tabId)) {
+            && controlContexts.get(source.tabId) === parameters.executionContextId
+            && stopTokens.has(source.tabId) && parameters.args?.[0]?.value === stopTokens.get(source.tabId)) {
             void stopFromBrowser();
         } else if (method === "Runtime.consoleAPICalled") {
             const parts = (parameters.args ?? []).map(argument => primitive(argument)).filter(Boolean);
             recordConsole(source.tabId, parameters.type ?? "log", parts.join(" "));
         } else if (method === "Log.entryAdded") {
             recordConsole(source.tabId, parameters.entry?.level ?? "log", parameters.entry?.text ?? "");
-        } else if (method === "Runtime.executionContextCreated" && parameters.context?.name === ControlWorld) {
-            const contexts = controlContexts.get(source.tabId) ?? new Set();
-            contexts.add(parameters.context.id);
-            controlContexts.set(source.tabId, contexts);
-        } else if (method === "Runtime.executionContextDestroyed") {
-            controlContexts.get(source.tabId)?.delete(parameters.executionContextId);
+        } else if (method === "Runtime.executionContextCreated" && parameters.context?.name === ControlWorld
+            && mainFrames.has(source.tabId) && parameters.context.auxData?.frameId === mainFrames.get(source.tabId)) {
+            controlContexts.set(source.tabId, parameters.context.id);
+        } else if (method === "Runtime.executionContextDestroyed"
+            && controlContexts.get(source.tabId) === parameters.executionContextId) {
+            controlContexts.delete(source.tabId);
         } else if (method === "Runtime.executionContextsCleared") {
             controlContexts.delete(source.tabId);
             generations.set(source.tabId, (generations.get(source.tabId) ?? 0) + 1);
@@ -340,6 +350,7 @@ function target(tabId) {
 }
 
 async function command(tabId, method, parameters = {}) {
+    checkAbort(activeSignal);
     return await chromeApi().debugger.sendCommand(target(tabId), method, parameters);
 }
 
@@ -350,6 +361,7 @@ async function attach(tabId, bot) {
     if (attached.has(tabId)) {
         return;
     }
+    checkAbort(activeSignal);
     await chromeApi().debugger.attach(target(tabId), ProtocolVersion);
     attached.add(tabId);
     const stopToken = crypto.randomUUID();
@@ -361,14 +373,13 @@ async function attach(tabId, bot) {
         await command(tabId, "Accessibility.enable");
         await command(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: overlaySource(bot, stopToken), worldName: ControlWorld });
         const frames = await command(tabId, "Page.getFrameTree");
+        mainFrames.set(tabId, frames.frameTree.frame.id);
         const isolated = await command(tabId, "Page.createIsolatedWorld", {
             frameId: frames.frameTree?.frame?.id,
             worldName: ControlWorld,
             grantUniveralAccess: false,
         });
-        const contexts = controlContexts.get(tabId) ?? new Set();
-        contexts.add(isolated.executionContextId);
-        controlContexts.set(tabId, contexts);
+        controlContexts.set(tabId, isolated.executionContextId);
         await command(tabId, "Runtime.evaluate", {
             expression: overlaySource(bot, stopToken),
             contextId: isolated.executionContextId,
@@ -409,10 +420,13 @@ async function detach(tabId) {
 
 function overlaySource(bot, stopToken) {
     return `(() => {
-        if (globalThis.__droverPointer) return;
+        if (window !== window.top || globalThis.__droverPointer) return;
         const host = document.createElement("div");
         host.id = "drover-browser-control";
         host.style.setProperty("position","fixed","important"); host.style.setProperty("inset","0","important"); host.style.setProperty("z-index","2147483647","important"); host.style.setProperty("pointer-events","none","important"); host.style.setProperty("display","block","important");
+        host.style.setProperty("visibility", "visible", "important");
+        host.style.setProperty("opacity", "1", "important");
+        const fixedStyle = host.getAttribute("style");
         const shadow = host.attachShadow({mode:"closed"});
         const style = document.createElement("style");
         style.textContent = ":host{all:initial}.p{position:fixed;display:none;width:18px;height:18px;border-radius:50%;border:3px solid #fff;background:#6c5ce7;box-shadow:0 0 0 5px #6c5ce744,0 2px 8px #000;transform:translate(-3px,-3px)}.n{position:fixed;display:none;padding:3px 7px;border-radius:5px;background:#17151f;color:#fff;font:600 12px system-ui;white-space:nowrap}.s{position:fixed;right:16px;top:16px;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 12px;border:2px solid #fff;border-radius:9px;background:#17151f;color:#fff;box-shadow:0 0 0 5px #6c5ce766,0 3px 12px #0008;font:600 13px system-ui;pointer-events:auto}.s button{border:0;border-radius:6px;padding:7px 12px;background:#fff;color:#17151f;font:700 13px system-ui;cursor:pointer}.s button:focus-visible{outline:3px solid #a99dff;outline-offset:2px}";
@@ -425,24 +439,37 @@ function overlaySource(bot, stopToken) {
         const stopControl = event => { if (event.isTrusted && (event.type === "click" || event.key === "Escape")) { event.preventDefault(); event.stopImmediatePropagation(); console.debug(${JSON.stringify(stopToken)}); } };
         stop.addEventListener("click", stopControl);
         document.addEventListener("keydown", stopControl, true);
-        status.append(statusName, stop); shadow.append(style, pointer, name, status); document.documentElement.append(host);
-        const observer = new MutationObserver(() => { if (!host.isConnected) document.documentElement.append(host); }); observer.observe(document.documentElement,{childList:true});
+        status.append(statusName, stop); shadow.append(style, pointer, name, status);
+        const mount = () => {
+            const root = document.documentElement;
+            if (!root) return;
+            if (host.parentNode !== root) root.append(host);
+            if (host.getAttribute("style") !== fixedStyle) host.setAttribute("style", fixedStyle);
+            host.removeAttribute("hidden");
+            host.removeAttribute("inert");
+            observer.observe(root, { childList: true });
+        };
+        const observer = new MutationObserver(mount);
+        observer.observe(document, { childList: true });
+        observer.observe(host, { attributes: true, attributeFilter: ["style", "hidden", "inert"] });
+        mount();
         globalThis.__droverPointer = (x,y,label,show) => { pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.display=show?"block":"none"; name.style.left=(x+12)+"px"; name.style.top=(y+20)+"px"; name.style.display=show?"block":"none"; name.textContent=label; statusName.textContent=label+" controls this tab"; };
         globalThis.__droverRemove = () => { observer.disconnect(); stop.removeEventListener("click",stopControl); document.removeEventListener("keydown",stopControl,true); host.remove(); delete globalThis.__droverPointer; delete globalThis.__droverRemove; };
     })()`;
 }
 
 async function showPointer(tabId, x, y, bot, show = true) {
-    const expression = `globalThis.__droverPointer?.(${JSON.stringify(x)},${JSON.stringify(y)},${JSON.stringify(bot)},${show})`;
-    await evaluateControl(tabId, expression);
+    const expression = `globalThis.__droverPointer(${JSON.stringify(x)},${JSON.stringify(y)},${JSON.stringify(bot)},${show})`;
+    const result = await evaluateControl(tabId, expression);
+    if (result.exceptionDetails) throw new Error("The visible pointer is unavailable. Read the page again.");
 }
 
 async function evaluateControl(tabId, expression) {
-    const contexts = [...(controlContexts.get(tabId) ?? [])];
-    if (!contexts.length) {
+    const contextId = controlContexts.get(tabId);
+    if (!contextId) {
         throw new Error("The page control is not ready. Try the action again.");
     }
-    return await command(tabId, "Runtime.evaluate", { expression, contextId: contexts.at(-1), returnByValue: true });
+    return await command(tabId, "Runtime.evaluate", { expression, contextId, returnByValue: true });
 }
 
 async function tabFor(request, owner) {
@@ -461,9 +488,9 @@ async function tabFor(request, owner) {
     } else if (!current || current.key !== owner.key) {
         throw new Error("That tab is not controlled by this bot in this conversation. Share it from the add-on first.");
     }
-    await validateGroup(tab, owners.get(tab.id));
+    await ensureAccess(tab.id, owner);
     await attach(tab.id, owner.bot);
-    return tab;
+    return await ensureAccess(tab.id, owner);
 }
 
 async function validateGroup(tab, owner) {
@@ -521,7 +548,9 @@ async function group(tabId, owner) {
             owners.delete(id);
         }
     }
+    checkAbort(activeSignal);
     const groupId = await chromeApi().tabs.group({ tabIds: siblings.includes(tabId) ? siblings : [...siblings, tabId] });
+    checkAbort(activeSignal);
     await chromeApi().tabGroups.update(groupId, { title: `Drover: ${owner.bot}`, color: "purple", collapsed: false });
     for (const id of siblings) {
         const current = owners.get(id);
@@ -537,14 +566,17 @@ async function open(request, owner, signal) {
     if (!safeUrl(url, owner.origin)) {
         throw new Error("url must be an ordinary HTTP or HTTPS page away from the DroverHand server.");
     }
+    checkAbort(activeSignal);
     const created = await chromeApi().tabs.create({ url, active: true });
     openingTabs.add(created.id);
     try {
         const tab = await waitForCommittedTab(created.id, owner.origin, signal);
+        checkAbort(signal);
         validateTab(tab, owner.origin);
         owners.set(tab.id, { ...owner, managedGroup: supportsGroups() });
         await save();
         await group(tab.id, owners.get(tab.id));
+        await ensureAccess(tab.id, owner);
         await attach(tab.id, owner.bot);
         if (!supportsDebugger()) {
             await mobileAction(tab, { ...request, action: "watch" }, owner, signal).catch(() => undefined);
@@ -668,7 +700,7 @@ async function read(tabId, request) {
         if (!name && !value && !interactive(role)) {
             continue;
         }
-        const text = [role, name, value].filter(Boolean).join(" ");
+        const text = [role, name, value].filter(Boolean).join(" ").slice(0, MaxText);
         if (find && !text.toLocaleLowerCase().includes(find)) {
             continue;
         }
@@ -861,11 +893,11 @@ function sensitiveField(node) {
     if ((attributes.get("type") ?? "").toLocaleLowerCase() === "password") {
         return true;
     }
-    if (/^(?:current-password|new-password|one-time-code)$/i.test(attributes.get("autocomplete") ?? "")) {
+    if (/(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:\s|$)/i.test(attributes.get("autocomplete") ?? "")) {
         return true;
     }
     return ["name", "id", "aria-label", "placeholder"].some(attribute =>
-        /(?:auth|credential|one.?time|otp|passcode|password|secret|token|verification.?code)/i.test(attributes.get(attribute) ?? ""));
+        /(?:auth|credential|one.?time|otp|passcode|password|secret|token|verification.?code|card.?number|cvv|cvc)/i.test(attributes.get(attribute) ?? ""));
 }
 
 async function pressKeys(tabId, request) {
@@ -984,6 +1016,7 @@ async function history(tabId, action, owner, generation) {
         throw new Error("That history entry is a protected page or the DroverHand server.");
     }
     await ensureAccess(tabId, owner, generation);
+    checkAbort(activeSignal);
     if (action === "back") {
         await chromeApi().tabs.goBack(tabId);
     } else {
@@ -1058,7 +1091,8 @@ async function perform(request, owner, signal) {
     }
 }
 
-export async function execute(request, signal) {
+export async function execute(request, caller) {
+    const signal = caller ? AbortSignal.any([caller, session.signal]) : session.signal;
     return await serialized(async () => {
         await load();
         checkAbort(signal);
@@ -1066,13 +1100,19 @@ export async function execute(request, signal) {
             throw new Error("A browser action is required.");
         }
         const owner = ownerOf(request);
-        const result = await perform(request, owner, signal);
-        checkAbort(signal);
-        return result;
+        activeSignal = signal;
+        try {
+            const result = await perform(request, owner, signal);
+            checkAbort(signal);
+            return result;
+        } finally {
+            activeSignal = undefined;
+        }
     }, signal);
 }
 
 export async function share(tabId, origin) {
+    const { signal } = session;
     return await serialized(async () => {
         await load();
         if (!Number.isInteger(tabId) || tabId <= 0) {
@@ -1084,6 +1124,7 @@ export async function share(tabId, origin) {
         if (owners.has(tabId)) {
             throw new Error("That tab is already controlled. Stop its current access before sharing it again.");
         }
+        checkAbort(signal);
         shared.set(tabId, checkedOrigin);
         await save();
         return { tab: tabId, title: String(tab.title ?? "").slice(0, 512), shared: true };
@@ -1091,6 +1132,9 @@ export async function share(tabId, origin) {
 }
 
 export async function release() {
+    session.abort(new DOMException("Browser access stopped.", "AbortError"));
+    session = new AbortController();
+    const pending = queue;
     await load();
     shared.clear();
     const tabs = supportsDebugger() ? [...attached] : [...owners.keys()];
@@ -1101,13 +1145,18 @@ export async function release() {
     await Promise.all(tabs.map(async tabId => {
         if (supportsDebugger()) {
             try {
-                await evaluateControl(tabId, "globalThis.__droverRemove?.()");
+                const contextId = controlContexts.get(tabId);
+                if (contextId) await chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
+                    contextId, expression: "globalThis.__droverRemove?.()",
+                });
             } catch {
                 // The tab may have navigated or closed while access stopped.
             }
         }
         await detach(tabId);
     }));
+    // Pending attaches see the cancellation before Page.enable and detach in their catch block.
+    await pending;
     pointerPositions.clear();
     consoleEntries.clear();
     stopTokens.clear();

@@ -111,7 +111,8 @@ async function openComputers() {
 async function disconnect() {
     const response = await command({ type: "disconnect" });
     if (response?.origin) {
-        await chrome.permissions.remove({ origins: permissionOrigins(response.origin) });
+        await chrome.permissions.remove({ origins: permissionOrigins(response.origin) })
+            .catch(() => showError(new Error("Remove any remaining site permissions in the browser’s extension settings.")));
         if (!response.removed) showError(new Error("Disconnected here. Remove this browser in Computers when the server is available."));
     }
 }

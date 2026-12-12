@@ -122,6 +122,28 @@ try {
     assert(screenshot.picture.length > 100);
     assert.equal("picture" in screenshot.result, false, "the screenshot bytes reached the stored result");
 
+    progress("preserving the main-frame control through a navigation, child frame and reload");
+    const next = site.origin + "/?frame=1";
+    await fixture.run(browserJob("navigate", { tab: tabId, url: next }));
+    await controlledPage.waitForURL(next);
+    await controlledPage.frameLocator("iframe").getByText("Child frame").waitFor();
+    const surface = controlledPage.locator("#drover-browser-control");
+    await surface.waitFor({ state: "visible", timeout: 3500 });
+    assert.equal(await controlledPage.frameLocator("iframe").locator("#drover-browser-control").count(), 0);
+    const reloaded = controlledPage.waitForEvent("load");
+    await fixture.run(browserJob("reload", { tab: tabId }));
+    await reloaded;
+    await surface.waitFor({ state: "visible", timeout: 3500 });
+    await surface.evaluate(host => {
+        host.style.setProperty("opacity", "0", "important");
+        host.hidden = true;
+        document.body.append(host);
+    });
+    await controlledPage.waitForFunction(() => {
+        const host = document.getElementById("drover-browser-control");
+        return host?.parentNode === document.documentElement && !host.hidden && getComputedStyle(host).opacity === "1";
+    }, null, { timeout: 3500 });
+
     progress("showing live bot control in the page");
     await fixture.run(browserJob("move", { tab: tabId, x: 60, y: 110 }));
     const overlay = controlledPage.locator("#drover-browser-control");
@@ -177,6 +199,12 @@ try {
     assert(Array.isArray(afterRestart.result.tabs));
     assert(fixture.refreshes >= 1, "the restarted service worker did not renew its persisted credential");
     assert.equal((await state(popup)).paired, true);
+
+    progress("removing the server pairing and local credential");
+    await popup.getByRole("button", { name: "Disconnect browser" }).click();
+    await fixture.waitFor(request => request.method === "DELETE" && request.path === "/api/connector");
+    await expectState(popup, value => !value.paired && value.credential === null);
+    assert.equal(await worker.evaluate(async () => Boolean((await chrome.storage.local.get("connectorCredential")).connectorCredential)), false);
 
     process.stdout.write("Chromium add-on browser checks passed.\n");
 } finally {
@@ -501,6 +529,7 @@ function testSite() {
                     <form><label>Message <input name="message" autocomplete="off"></label>
                     <label>Password <input name="password" type="password" value="sample secret"></label>
                     <button type="submit">Send message</button></form><p id="result"></p></main>
+                    ${new URL(request.url, origin).searchParams.has("frame") ? '<iframe srcdoc="<p>Child frame</p>"></iframe>' : ""}
                     <script>document.querySelector("form").addEventListener("submit", event => {
                         event.preventDefault();
                         const value = new FormData(event.currentTarget).get("message");

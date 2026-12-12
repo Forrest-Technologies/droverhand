@@ -165,6 +165,7 @@ async function handleJob(job) {
     try {
         if (!await client.heartbeat(job, controller.signal)) {
             controller.abort();
+            await release();
             return;
         }
         heartbeat = keepAlive(job, controller);
@@ -181,6 +182,7 @@ async function handleJob(job) {
         if (settings.paused || settings.blocked || !mayRun(settings, job.request)
             || !await client.heartbeat(job, controller.signal)) {
             controller.abort();
+            await release();
             return;
         }
         if (settings.paused || settings.blocked || !mayRun(settings, job.request)) {
@@ -240,6 +242,7 @@ async function keepAlive(job, controller) {
             await delay(HEARTBEAT_MS, controller.signal);
             if (!await client.heartbeat(job, controller.signal)) {
                 controller.abort();
+                await release();
                 return;
             }
         }
@@ -249,6 +252,7 @@ async function keepAlive(job, controller) {
                 active.failure = error;
             }
             controller.abort();
+            await release();
         }
     }
 }

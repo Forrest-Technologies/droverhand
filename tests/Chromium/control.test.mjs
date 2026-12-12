@@ -303,3 +303,49 @@ test("trusted Stop binding notifies the coordinator and releases control", async
     assert.equal(stopped, 1);
     assert(chrome.calls.some(call => call[0] === "detach"));
 });
+
+test("a debugger attach finishing after release is detached before it can inspect the page", async () => {
+    const pending = fakeChrome();
+    globalThis.chrome = pending;
+    try {
+        let complete;
+        pending.debugger.attach = () => new Promise(resolve => { complete = resolve; });
+        const driver = await import(`../../src/Drover.Chromium/control.js?attaching=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const read = driver.execute({ ...identity, action: "read", tab: 1 });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(typeof complete, "function");
+        const stopped = driver.release();
+        complete();
+        await assert.rejects(read, /stopped/);
+        await stopped;
+        assert(pending.calls.some(([method]) => method === "detach"));
+        assert(!pending.calls.some(([method]) => method === "Page.enable"));
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("revocation during focus never dispatches text", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const revoked = new AbortController();
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            if (args[1] === "DOM.focus") revoked.abort();
+            return result;
+        };
+        const driver = await import(`../../src/Drover.Chromium/control.js?focus=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        await assert.rejects(driver.execute({
+            ...identity, action: "type", element: "e21", tab: 1, text: "cancelled",
+        }, revoked.signal), { name: "AbortError" });
+        assert(browser.calls.some(([method]) => method === "DOM.focus"));
+        assert(!browser.calls.some(([method]) => method === "Input.insertText"));
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
