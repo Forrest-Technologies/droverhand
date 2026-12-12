@@ -332,7 +332,7 @@ jobs:
           start=$(date +%s)
           cache=()
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ -f "$RUNNER_TEMP/docker-deps/index.json" ]; then
-            cache+=(--cache-from "type=local,src=$RUNNER_TEMP/docker-deps" --no-cache-filter build,runtime)
+            cache+=(--cache-from "type=local,src=$RUNNER_TEMP/docker-deps" --no-cache-filter "build,runtime")
           fi
           docker buildx build --builder budget "${cache[@]}" --load -t drover:local .
           build_seconds=$(( $(date +%s) - start ))
