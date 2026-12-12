@@ -108,10 +108,12 @@ public sealed class Composer : Grid
         options.Items.Add(attach);
         IconOnly(stop, IconName.Stop, StopLabel);
         IconOnly(send, IconName.Send, SendLabel);
-        if (OperatingSystem.IsAndroid())
+        if (Targets.IsCoarse)
         {
-            // Moving focus on touch-down hides the keyboard and moves Send before the finger lifts.
+            // Moving focus on touch-down hides the keyboard and moves Send before the finger lifts. On a foldable
+            // phone that also resizes the safe area, the button leaves the finger before Click can fire.
             send.AllowFocusOnInteraction = false;
+            stop.AllowFocusOnInteraction = false;
         }
 
         microphoneMark = IconOnly(microphone, IconName.Microphone, VoiceWords.Record);

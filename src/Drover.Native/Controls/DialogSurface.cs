@@ -97,10 +97,9 @@ internal sealed partial class DialogSurface
         layer.Children.Add(scrim);
         layer.Children.Add(safeArea);
         safeArea.Children.Add(panel);
-#if ANDROID
+#if ANDROID || __IOS__
         // Popups are siblings of the shell and must reserve their own space for system bars and the keyboard.
         SafeArea.Attach(safeArea, avoidKeyboard: true);
-        scroll.SizeChanged += (_, _) => RevealFocusedEditor(scroll);
         safeArea.RegisterPropertyChangedCallback(Grid.PaddingProperty, (_, _) =>
         {
             if (popup.XamlRoot is { } root)
@@ -108,6 +107,9 @@ internal sealed partial class DialogSurface
                 Place(root.Size);
             }
         });
+#endif
+#if ANDROID
+        scroll.SizeChanged += (_, _) => RevealFocusedEditor(scroll);
 #endif
         popup.Child = layer;
     }
