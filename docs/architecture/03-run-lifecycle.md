@@ -461,6 +461,8 @@ A person's main thread with a bot grows without end, so the server keeps a runni
 
 **Using it.** When the bot's `memory_settings.compaction` is `summarization` and its main thread has a summary, `PostgresChatHistoryProvider` gives the model, before every model call, a first user message labeled as the summary of the first N messages and saying it is not an instruction, then only the messages placed after `summary_through_position`, in call order; a tool result whose call the summary covered is left out with it. The summary is read from the thread's row in the same transaction as the history, never from the framework's session, so a run picks up a summary written while it works. Every other compaction value, and every side chat, gets the whole conversation as before.
 
+The `conversation.read` and `conversation.search` built-ins let a run recover exact earlier words from its own thread, including messages covered by a summary or shortened out of a model request. Neither tool accepts a thread id. Both read only placed, non-withheld messages in the version the person currently sees, inside a short tenant transaction. Search examines `Runs:ConversationSearchWindow` messages at a time (default 5,000) and returns the oldest position examined so the bot can continue. Tool results are excluded unless the call requests them; that request taints the run before the result is returned.
+
 ## Live calls
 
 A live call is a spoken conversation with a thread's bot through a speech-to-speech model: the model hears the person and answers in its own voice. It is not a run. It has no event log, no worker and no lease; it is one WebSocket the server holds between the person and the provider, and what is said becomes ordinary messages of the thread.

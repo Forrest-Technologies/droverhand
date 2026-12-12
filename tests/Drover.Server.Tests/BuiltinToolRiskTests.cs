@@ -20,6 +20,7 @@ public sealed class BuiltinToolRiskTests(PostgresServer postgres) : ServerTestBa
     /// <summary>Tools that run unasked at the middle level: a bot they start is gated by its own level, and the web tools follow their own setting.</summary>
     private static readonly string[] contained =
     [
+        "conversation.read", "conversation.search",
         "time.now", "delegate", "message_bot", "web.fetch", "web.search", "memory.save", "memory.list",
         "plan.read", "plan.update", "routine.list", "rule.list", "crew.list", "phone.status", "phone.transcript", "conversation.show",
     ];

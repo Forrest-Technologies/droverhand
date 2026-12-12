@@ -6,11 +6,20 @@ public static class BuiltinTools
     #region Properties
 
     /// <summary>
-    /// The built-in tools every new bot starts with as Allow, subject to effective grants. Later built-ins
-    /// reach new bots only when explicitly added here.
+    /// The built-in tools every new bot starts with as Allow, subject to effective grants. These conversation reads
+    /// stay in the active thread. Reads beyond it require an explicit decision before joining this list.
     /// </summary>
     public static IReadOnlyList<string> GrantedToNewBots { get; } =
-        ["time.now", ConversationCards.ShowName, ConversationReply.Name, DelegateTool.MessageBotName, .. MemoryTools.Names, .. PlanTools.Names, .. AutomationTools.AllowedByDefault];
+        [
+            "time.now",
+            ConversationCards.ShowName,
+            ConversationReply.Name,
+            DelegateTool.MessageBotName,
+            .. ConversationTools.Names,
+            .. MemoryTools.Names,
+            .. PlanTools.Names,
+            .. AutomationTools.AllowedByDefault,
+        ];
 
     /// <summary>
     /// The built-in tools a bot a person creates at the top of the tree is granted as well, as ask, so a person
@@ -31,6 +40,7 @@ public static class BuiltinTools
             .AddDelegateTool()
             .AddMemoryTools()
             .AddPlanTools()
+            .AddConversationTools()
             .AddAutomationTools()
             .AddConversationCards()
             .AddConnectorTools()

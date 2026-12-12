@@ -19,6 +19,156 @@ public sealed class MessageRepository(DroverDbContext db)
             .OrderBy(message => message.Position)
             .ToListAsync(cancellationToken);
 
+    /// <summary>
+    /// One page of person and bot messages from the conversation shown, oldest first. Pending, withheld, and shelved
+    /// messages are never included. <paramref name="before"/> is an exclusive position, or the end when null.
+    /// </summary>
+    public async Task<MessagePage> ListConversationMessages(
+        Guid threadId,
+        int? before,
+        int count,
+        bool includeToolResults,
+        CancellationToken cancellationToken)
+    {
+        var end = before ?? int.MaxValue;
+        var query = db.Messages.AsNoTracking()
+            .Where(message => message.ThreadId == threadId
+                && message.Position != null
+                && message.Position < end
+                && message.ShelvedAt == null
+                && !message.Withheld
+                && (message.Role == MessageRole.User
+                    || message.Role == MessageRole.Assistant
+                    || (includeToolResults && message.Role == MessageRole.Tool)));
+        var page = await query.OrderByDescending(message => message.Position)
+            .Take(count)
+            .ToListAsync(cancellationToken);
+        page.Reverse();
+        var hasEarlier = page is [{ Position: { } first }, ..]
+            && await query.AnyAsync(message => message.Position < first, cancellationToken);
+        return new(page, hasEarlier);
+    }
+
+    /// <summary>Only local titles are stable. Connected tools use their recorded call names.</summary>
+    public async Task<IReadOnlyDictionary<Guid, string>> ListBuiltinToolTitles(
+        IReadOnlyCollection<Guid> toolCallIds,
+        CancellationToken cancellationToken)
+    {
+        if (toolCallIds.Count == 0)
+        {
+            return new Dictionary<Guid, string>();
+        }
+
+        return await db.ToolCalls.AsNoTracking()
+            .Where(call => toolCallIds.Contains(call.Id))
+            .Join(
+                db.Tools.AsNoTracking().Where(tool => tool.SourceKind == ToolSourceKind.Builtin),
+                call => call.ToolId,
+                tool => tool.Id,
+                (call, tool) => new { call.Id, Title = tool.Title ?? tool.Name })
+            .ToDictionaryAsync(entry => entry.Id, entry => entry.Title, cancellationToken);
+    }
+
+    /// <summary>
+    /// Searches one shown conversation for every word, case-insensitively and literally, inside a bounded window.
+    /// The result carries the oldest position examined so the caller can continue. Call inside a tenant transaction.
+    /// </summary>
+    public async Task<ConversationMessageSearch> SearchConversationMessages(
+        Guid threadId,
+        IReadOnlyCollection<string> words,
+        bool includeToolResults,
+        int? before,
+        int limit,
+        int window,
+        CancellationToken cancellationToken)
+    {
+        if (db.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("Conversation search requires a tenant transaction.");
+        }
+
+        await db.Database.ExecuteSqlRawAsync(SearchStatementTimeoutSql, cancellationToken);
+        var end = before ?? int.MaxValue;
+        window = Math.Clamp(window, 1, int.MaxValue - 1);
+        limit = Math.Clamp(limit, 1, int.MaxValue - 1);
+        var extraWindow = window + 1;
+        var extraResult = limit + 1;
+        var searched = words.ToArray();
+        var rows = await db.Database.SqlQuery<ConversationMessageSearchRow>(
+            $"""
+            WITH pool AS MATERIALIZED (
+                SELECT m.position, m.role, m.created_at, m.parts,
+                       row_number() OVER (ORDER BY m.position DESC) AS rn
+                FROM messages m
+                WHERE m.thread_id = {threadId}
+                  AND m.position IS NOT NULL
+                  AND m.position < {end}
+                  AND m.shelved_at IS NULL
+                  AND NOT m.withheld
+                  AND (m.role IN ('user', 'assistant') OR ({includeToolResults} AND m.role = 'tool'))
+                ORDER BY m.position DESC
+                LIMIT {extraWindow}
+            ),
+            said AS MATERIALIZED (
+                SELECT p.position, p.role, p.created_at,
+                       string_agg(
+                           CASE
+                               WHEN part->>'type' = 'text' THEN part->>'text'
+                               WHEN {includeToolResults} AND part->>'type' = 'tool_result' THEN part->>'result'
+                           END,
+                           E'\n' ORDER BY part_index) AS text
+                FROM pool p
+                CROSS JOIN LATERAL jsonb_array_elements(p.parts) WITH ORDINALITY AS item(part, part_index)
+                WHERE p.rn <= {window}
+                  AND (part->>'type' = 'text' OR ({includeToolResults} AND part->>'type' = 'tool_result'))
+                GROUP BY p.position, p.role, p.created_at
+            ),
+            found AS (
+                SELECT s.position, s.role, s.created_at, s.text,
+                       row_number() OVER (ORDER BY s.position DESC) AS place
+                FROM said s
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM unnest({searched}) AS word
+                    WHERE s.text NOT ILIKE '%'
+                        || replace(replace(replace(word, E'\\', E'\\\\'), '%', E'\\%'), '_', E'\\_') || '%' ESCAPE E'\\'
+                )
+                ORDER BY s.position DESC
+                LIMIT {extraResult}
+            ),
+            edge AS (
+                SELECT min(position)::integer AS searched_back_to,
+                       EXISTS (SELECT 1 FROM pool WHERE rn = {extraWindow}) AS has_older
+                FROM pool
+                WHERE rn <= {window}
+            )
+            SELECT f.position, f.role, f.created_at, f.text,
+                   NULL::integer AS searched_back_to, NULL::boolean AS has_older, f.place::bigint AS place
+            FROM found f
+            UNION ALL
+            SELECT NULL, NULL, NULL, NULL, e.searched_back_to, e.has_older, 9223372036854775807
+            FROM edge e
+            ORDER BY place
+            """).ToListAsync(cancellationToken);
+
+        var edge = rows.Single(row => row.Position is null);
+        var matches = rows.Where(row => row.Position is not null).Take(limit)
+            .Select(row => new ConversationMessageMatch(
+                row.Position!.Value,
+                row.Role switch
+                {
+                    "assistant" => MessageRole.Assistant,
+                    "tool" => MessageRole.Tool,
+                    _ => MessageRole.User,
+                },
+                row.CreatedAt!.Value,
+                row.Text ?? string.Empty))
+            .ToList();
+        var foundExtra = rows.Count(row => row.Position is not null) > limit;
+        var searchedBackTo = foundExtra && matches.Count > 0 ? matches[^1].Position : edge.SearchedBackTo;
+        return new(matches, searchedBackTo, foundExtra || edge.HasOlder is true);
+    }
+
     /// <summary>The messages with these ids, as stored, including one that is no longer in the shown version.</summary>
     public async Task<List<Message>> ListMessagesById(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
     {
@@ -1063,6 +1213,25 @@ public sealed record MessageMatch(
 /// One run of a conversation's messages, oldest first, and whether the conversation has messages before it.
 /// </summary>
 public sealed record MessagePage(IReadOnlyList<Message> Messages, bool HasEarlier);
+
+/// <summary>One literal word-search match from the active conversation.</summary>
+public sealed record ConversationMessageMatch(int Position, MessageRole Role, DateTimeOffset CreatedAt, string Text);
+
+/// <summary>A bounded search page and its continuation position.</summary>
+public sealed record ConversationMessageSearch(
+    IReadOnlyList<ConversationMessageMatch> Matches,
+    int? SearchedBackTo,
+    bool More);
+
+/// <summary>A search match or the edge row describing the bounded window.</summary>
+internal sealed record ConversationMessageSearchRow(
+    int? Position,
+    string? Role,
+    DateTimeOffset? CreatedAt,
+    string? Text,
+    int? SearchedBackTo,
+    bool? HasOlder,
+    long Place);
 
 
 /// <summary>A place in a space's messages, newest first: when a message was sent, and which message it was.</summary>

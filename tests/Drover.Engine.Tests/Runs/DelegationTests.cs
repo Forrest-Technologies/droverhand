@@ -11,6 +11,37 @@ public sealed class DelegationTests(PostgresServer postgres)
     #region The Child Run
 
     [Fact]
+    public async Task A_delegated_read_returns_only_the_child_task_and_reports_the_standard_tool_events()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var childId = await world.NewBotBeneath(world.BotId, "Finder");
+        await world.Grant(DelegateTool.Name, GrantEffect.Allow);
+        var threadId = await world.NewThread();
+        var arguments = JsonSerializer.Serialize(new { thread_id = threadId });
+        world.Script.Then(
+            [Delegate("d1", childId, "Review the schedule.")],
+            [new ToolCallOutput("c1", "conversation_read", arguments)],
+            [new TextOutput("Checked.")],
+            [new TextOutput("Done.")]);
+
+        world.StartHost();
+        var rootId = await world.Post(threadId, "Private appointment with my doctor.");
+        var root = await world.WaitForStatus(rootId, RunStatus.Completed, RunStatus.Failed);
+
+        root.Status.Should().Be(RunStatus.Completed, root.Error?.Message);
+        var child = (await world.ReadTree(rootId)).Should().ContainSingle(run => run.Id != rootId).Subject;
+        world.Model.ToolsOffered[1].Should().Contain("conversation_read").And.Contain("conversation_search");
+        var result = world.Script.Requests[2].Single(message => message.Role == "tool").Summary;
+        result.Should().Contain("Review the schedule.").And.NotContain("Private appointment");
+        (await world.ReadEvents(rootId)).Where(stored => stored.RunId == child.Id)
+            .Select(stored => stored.Type)
+            .Should().ContainInOrder(
+                RunEventTypes.ToolRequested,
+                RunEventTypes.ToolStarted,
+                RunEventTypes.ToolCompleted);
+    }
+
+    [Fact]
     public async Task A_delegate_call_makes_a_child_run_that_works_with_its_own_grants_and_its_answer_is_the_result()
     {
         var tools = new TestTools().Add("test.lookup", ToolSensitivity.Read, """{"answer":42}""").Add("test.write", ToolSensitivity.Write);

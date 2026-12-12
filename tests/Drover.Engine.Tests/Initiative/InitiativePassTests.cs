@@ -230,6 +230,8 @@ public sealed class InitiativePassTests(PostgresServer postgres)
                 BuiltinTool.ModelName(PlanTools.Names[0]),
                 BuiltinTool.ModelName(PlanTools.Names[1]),
                 "conversation_show",
+                "conversation_read",
+                "conversation_search",
                 "crew_list",
                 "routine_list",
                 "rule_list",
