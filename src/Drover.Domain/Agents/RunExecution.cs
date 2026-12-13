@@ -41,6 +41,19 @@ public sealed record RunExecution
     public int ToolFindLimit { get; init; } = 10;
 
     /// <summary>
+    /// How many tool servers' tools stay listed when a run is past <see cref="DirectToolLimit"/>, even when the built-in
+    /// tools fill the limit on their own: the ones this bot used most recently, then the ones that best match
+    /// <see cref="ToolQuery"/>. They are the tools the model most likely needs, so most runs need no lookup at all.
+    /// </summary>
+    public int LikelyToolCount { get; init; }
+
+    /// <summary>The tools this bot called lately, most recent first. Built-in tools may be among them.</summary>
+    public IReadOnlyList<Guid> RecentToolIds { get; init; } = [];
+
+    /// <summary>What the person asked for in the message that started the run, to pick likely tools by. Null for none.</summary>
+    public string? ToolQuery { get; init; }
+
+    /// <summary>
     /// The model the bot talks to, already built for the bot's connection. The engine owns it: it counts steps and
     /// records usage around every call, and disposes it when the step ends.
     /// </summary>

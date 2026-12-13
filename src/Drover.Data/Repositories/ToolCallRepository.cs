@@ -161,6 +161,32 @@ public sealed class ToolCallRepository(DroverDbContext db)
             .ThenByDescending(call => call.Id)
             .ToListAsync(cancellationToken);
 
+    /// <summary>
+    /// The tools a bot called in runs that started since <paramref name="since"/>, most recently used first, at most
+    /// <paramref name="take"/>. Built-in tools are among them.
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> ListRecentToolIds(
+        Guid spaceId,
+        Guid botId,
+        DateTimeOffset since,
+        int take,
+        CancellationToken cancellationToken) =>
+        await RecentToolIds(db, spaceId, botId, since, take).ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// The query behind <see cref="ListRecentToolIds"/>, served by the runs index on (space, bot, started at) and the
+    /// tool calls index on (space, run).
+    /// </summary>
+    internal static IQueryable<Guid> RecentToolIds(DroverDbContext db, Guid spaceId, Guid botId, DateTimeOffset since, int take) =>
+        (
+            from call in db.ToolCalls.AsNoTracking()
+            join run in db.Runs.AsNoTracking() on new { call.SpaceId, call.RunId } equals new { run.SpaceId, RunId = run.Id }
+            where run.SpaceId == spaceId && run.BotId == botId && run.StartedAt >= since && call.SpaceId == spaceId
+            group run.StartedAt by call.ToolId into used
+            orderby used.Max() descending, used.Key
+            select used.Key)
+        .Take(take);
+
     public void AddToolCall(ToolCall call) => db.ToolCalls.Add(call);
 
     /// <summary>Records which sandbox a call worked in. A call whose row is not there yet is left as it is.</summary>

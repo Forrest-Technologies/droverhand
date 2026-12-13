@@ -26,7 +26,7 @@ public sealed class ToolLookup
         {
           "type": "object",
           "properties": {
-            "name": { "type": "string", "description": "The name of a tool that tools_find returned." },
+            "name": { "type": "string", "description": "A tool's name, as tools_find returns it or as its group lists it." },
             "arguments": { "type": "object", "description": "The tool's arguments, as its input_schema says." }
           },
           "required": ["name", "arguments"]
@@ -48,6 +48,11 @@ public sealed class ToolLookup
     public const string FindName = "tools_find";
 
     public const string UseName = "tools_use";
+
+    /// <summary>What a tool event says about a call the model made through <c>tools_use</c>.</summary>
+    public const string Via = "tools.use";
+
+    private const int SuggestionCount = 3;
 
     private const int MaxQueryLength = 200;
 
@@ -102,8 +107,9 @@ public sealed class ToolLookup
             return null;
         }
 
-        var (name, arguments) = Read(call.Arguments);
-        return Problem(name, arguments) is null
+        var (given, arguments) = Read(call.Arguments);
+        var name = Canonical(given);
+        return Problem(given, arguments) is null
             ? new FunctionCallContent(call.CallId, name!, ToDictionary(arguments!.Value))
             {
                 AdditionalProperties = call.AdditionalProperties,
@@ -175,69 +181,78 @@ public sealed class ToolLookup
     private static Dictionary<string, object?> ToDictionary(JsonElement arguments) =>
         arguments.EnumerateObject().ToDictionary(property => property.Name, property => (object?)property.Value.Clone());
 
-    /// <summary>What is wrong with a <c>tools_use</c> call, in words for the model, or null when it can be made.</summary>
-    private string? Problem(string? name, JsonElement? arguments)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            return "Pass the name of a tool that tools_find returned.";
-        }
-
-        if (listed.Contains(name))
-        {
-            return $"Call {name} directly.";
-        }
-
-        if (!tools.TryGetValue(name, out var tool))
-        {
-            return $"No tool is named {name}. Search with tools_find, then use a name it returns.";
-        }
-
-        if (arguments is not { } given)
-        {
-            return $"Pass the arguments for {name} as an object, as its input_schema says.";
-        }
-
-        return SchemaProblem(name, tool.JsonSchema, given);
-    }
-
     /// <summary>
-    /// The first problem with the arguments against the tool's schema: a required property left out, or a property
-    /// the schema does not allow. The tool server still checks everything else, as it does for a direct call.
+    /// The full name a <c>tools_use</c> call means: the name itself, or a tool's short name as its group lists it
+    /// (without the connection's prefix) when only one tool has it. Null when it names no unlisted tool.
     /// </summary>
-    private static string? SchemaProblem(string name, JsonElement schema, JsonElement arguments)
+    private string? Canonical(string? given)
     {
-        if (schema.ValueKind is not JsonValueKind.Object)
+        if (string.IsNullOrWhiteSpace(given))
         {
             return null;
         }
 
-        if (schema.TryGetProperty("required", out var required) && required.ValueKind is JsonValueKind.Array)
+        var name = given.Trim();
+
+        if (tools.ContainsKey(name))
         {
-            foreach (var property in required.EnumerateArray())
-            {
-                if (property.GetString() is { } wanted && !arguments.TryGetProperty(wanted, out _))
-                {
-                    return $"{name} needs the argument {wanted}.";
-                }
-            }
+            return name;
         }
 
-        var closed = schema.TryGetProperty("additionalProperties", out var additional) && additional.ValueKind is JsonValueKind.False;
-        var properties = schema.TryGetProperty("properties", out var declared) && declared.ValueKind is JsonValueKind.Object ? declared : (JsonElement?)null;
+        var matches = ShortMatches(name);
+        return matches.Count == 1 ? matches[0] : null;
+    }
 
-        if (closed && properties is { } known)
+    private List<string> ShortMatches(string name) =>
+        [.. tools.Keys.Where(full => string.Equals(ToolIndex.ShortName(full), name, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(full, name, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal)];
+
+    /// <summary>What is wrong with a <c>tools_use</c> call, in words for the model, or null when it can be made.</summary>
+    private string? Problem(string? given, JsonElement? arguments)
+    {
+        if (string.IsNullOrWhiteSpace(given))
         {
-            foreach (var argument in arguments.EnumerateObject())
-            {
-                if (!known.TryGetProperty(argument.Name, out _))
-                {
-                    return $"{name} has no argument {argument.Name}.";
-                }
-            }
+            return "Pass the name of a tool from tools_find or from a group.";
         }
 
-        return null;
+        if (listed.Contains(given.Trim()))
+        {
+            return $"Call {given.Trim()} directly.";
+        }
+
+        if (Canonical(given) is not { } name)
+        {
+            var ambiguous = ShortMatches(given.Trim());
+            return ambiguous.Count > 1
+                ? $"More than one tool is named {given.Trim()}: {string.Join(", ", ambiguous)}. Pass the full name."
+                : $"No tool is named {given.Trim()}.{Suggest(given)} Search with tools_find, then use a name it returns.";
+        }
+
+        if (arguments is not { } values)
+        {
+            return $"Pass the arguments for {name} as an object, as its input_schema says.";
+        }
+
+        return ToolArgumentSchema.Problem(tools[name].JsonSchema, values) is { } problem ? $"{name}: {problem}" : null;
+    }
+
+    /// <summary>The closest names to one that matched none, so the model can try again without a search.</summary>
+    private string Suggest(string given)
+    {
+        var close = index.Search(given.Replace("__", " ", StringComparison.Ordinal), null, SuggestionCount);
+        return close.Count == 0 ? "" : $" The closest are {string.Join(", ", close.Select(tool => tool.Name))}.";
+    }
+
+    /// <summary>
+    /// A refused <c>tools_use</c> call. When it named a real tool, the refusal carries that tool's input_schema, so the
+    /// model can fix its arguments and call again at once, without a search.
+    /// </summary>
+    private ToolOutcome Refuse(string? given, JsonElement? arguments)
+    {
+        var problem = Problem(given, arguments) ?? "The call could not be made. Try it again.";
+        return Canonical(given) is { } name
+            ? new ToolOutcome(MessageParts.ToJson(new { error = problem, name, input_schema = tools[name].JsonSchema }), true)
+            : Refusal(problem);
     }
 
     /// <summary>The best matches for a query, each with what the model needs to call it.</summary>
@@ -281,7 +296,7 @@ public sealed class ToolLookup
         var groups = string.Join("; ", index.Groups.Select(group =>
             $"{group.Name} ({group.Count}: {string.Join(", ", group.Sample)}{(group.Count > group.Sample.Count ? ", ..." : "")})"));
         return Cut(
-            $"You have {tools.Count} more tools that are not listed here, in these groups: {groups}. Search them by what you need to do, or pass a group to see all of its tools. Call a tool it returns with tools_use.",
+            $"You have {tools.Count} more tools that are not listed here, in these groups: {groups}. Search them by what you need to do, or pass a group to see all of its tools. A search returns each tool's input_schema. Call a tool with tools_use, by a name a search returned or a group lists.",
             MaxFindDescriptionLength);
     }
 
@@ -368,14 +383,14 @@ public sealed class ToolLookup
         public override string Name => UseName;
 
         public override string Description =>
-            "Runs a tool that tools_find returned. Pass its name and its arguments as that tool's schema says.";
+            "Runs a tool that is not listed here. Pass its name, as tools_find returns it or as its group lists it, and its arguments as its input_schema says. When you already know the arguments, call it without searching first: a wrong argument returns the tool's input_schema.";
 
         public override JsonElement JsonSchema => useSchema;
 
         protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
         {
             var (name, toolArguments) = Read(arguments);
-            return ValueTask.FromResult<object?>(Refusal(lookup.Problem(name, toolArguments) ?? "The call could not be made. Try it again."));
+            return ValueTask.FromResult<object?>(lookup.Refuse(name, toolArguments));
         }
 
         #endregion

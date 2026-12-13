@@ -16,8 +16,9 @@ public static class GovernedAgentBuilder
         ILoggerFactory loggerFactory)
     {
         var tools = run.Execution.Tools.Select(definition => ToTool(definition, run)).ToList();
-        var split = ListedTools.Split(run.Execution.Tools, run.Execution.DirectToolLimit);
+        var split = ListedTools.Split(run.Execution.Tools, run.Execution.DirectToolLimit, run.Execution.LikelyToolCount, Preferred(run.Execution, tools));
         HashSet<string> unlisted = [.. split.Lookup.Select(definition => definition.Name)];
+        run.NoteUnlisted(unlisted);
         var lookup = unlisted.Count == 0
             ? null
             : new ToolLookup(
@@ -74,6 +75,29 @@ public static class GovernedAgentBuilder
     #endregion
 
     #region Private Methods
+
+    /// <summary>
+    /// The tool servers' tools most likely needed in this run, best first: those the bot used lately, then those that
+    /// match the person's message best. Only asked for when the run has more tools than it lists.
+    /// </summary>
+    private static List<Guid> Preferred(RunExecution execution, IReadOnlyList<AITool> tools)
+    {
+        if (execution.DirectToolLimit <= 0 || execution.Tools.Count <= execution.DirectToolLimit || execution.LikelyToolCount <= 0)
+        {
+            return [];
+        }
+
+        var server = execution.Tools.Where(tool => tool.DefinedByServer).ToDictionary(tool => tool.Name, StringComparer.Ordinal);
+        List<Guid> preferred = [.. execution.RecentToolIds.Where(id => server.Values.Any(tool => tool.ToolId == id))];
+
+        if (!string.IsNullOrWhiteSpace(execution.ToolQuery))
+        {
+            var index = new ToolIndex(tools.OfType<AIFunction>().Where(tool => server.ContainsKey(tool.Name)));
+            preferred.AddRange(index.Search(execution.ToolQuery, null, execution.LikelyToolCount).Select(tool => server[tool.Name].ToolId));
+        }
+
+        return preferred;
+    }
 
     /// <summary>
     /// The chat client that gives every model call the added instructions and the notes, through the framework's

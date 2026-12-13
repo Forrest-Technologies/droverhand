@@ -59,7 +59,7 @@ public sealed class AgentEventTranslator(RunContext run)
                 && await ledger.Clear(call.CallId, arguments, cancellationToken))
             {
                 cleared.Add((requestId, call));
-                events.Add(new ToolCallRequested(call.CallId, call.Name, arguments));
+                events.Add(new ToolCallRequested(call.CallId, call.Name, arguments, run.ViaOf(call.Name)));
                 continue;
             }
 
@@ -68,13 +68,13 @@ public sealed class AgentEventTranslator(RunContext run)
                 await ledger.RefuseHeld(call.CallId, refusal, cancellationToken);
                 run.MarkFinished(call.Name, call.CallId);
                 refused.Add((requestId, call, refusal));
-                events.Add(new ToolCallRequested(call.CallId, call.Name, arguments));
+                events.Add(new ToolCallRequested(call.CallId, call.Name, arguments, run.ViaOf(call.Name)));
                 events.Add(new ToolCallFinished(call.CallId, IsError: true, MessageParts.ToJson(new { error = refusal })));
                 continue;
             }
 
             Waiting = true;
-            events.Add(new ApprovalRequested(requestId, call.CallId, call.Name, arguments));
+            events.Add(new ApprovalRequested(requestId, call.CallId, call.Name, arguments, run.ViaOf(call.Name)));
         }
 
         held.Clear();
@@ -119,7 +119,7 @@ public sealed class AgentEventTranslator(RunContext run)
             case TextReasoningContent { Text.Length: > 0 } reasoning:
                 return new ReasoningDelta(reasoning.Text);
             case FunctionCallContent call:
-                return new ToolCallRequested(call.CallId, call.Name, MessageParts.ToJson(call.Arguments));
+                return new ToolCallRequested(call.CallId, call.Name, MessageParts.ToJson(call.Arguments), run.ViaOf(call.Name));
             case FunctionResultContent result:
                 run.MarkFinishedFromResult(result.CallId);
                 return new ToolCallFinished(result.CallId, result.Exception is not null || run.WasError(result.CallId), MessageParts.ToJson(result.Result));

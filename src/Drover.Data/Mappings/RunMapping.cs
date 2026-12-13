@@ -26,6 +26,9 @@ public sealed class RunMapping : IEntityTypeConfiguration<Run>
         // Subtree cancel, cost roll-up, and the activity tree.
         builder.HasIndex(run => new { run.SpaceId, run.RootRunId });
 
+        // The tools a bot used lately, which a run past its direct tool limit lists first.
+        builder.HasIndex(run => new { run.SpaceId, run.BotId, run.StartedAt });
+
         // thread_id, trigger_message_id and parent_tool_call_id are plain columns on purpose: a run has no audience,
         // and a foreign key to a row that has one must carry it (see the audience rule in docs/architecture/02).
         builder.WithinSpace<Run, Bot>(nameof(Run.BotId));

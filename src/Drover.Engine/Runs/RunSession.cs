@@ -624,7 +624,7 @@ public sealed class RunSession(
     public void MarkSettled(Guid toolCallId) => settled[toolCallId] = true;
 
     /// <summary>Emits <c>tool.requested</c> once for a call the model asked for, with its arguments redacted.</summary>
-    public async Task RequestTool(string callId, string modelName, JsonElement arguments)
+    public async Task RequestTool(string callId, string modelName, JsonElement arguments, string? via = null)
     {
         var call = Call(callId);
         call.ModelName = modelName;
@@ -644,7 +644,8 @@ public sealed class RunSession(
                 tool?.Tool.Name ?? modelName,
                 tool?.Tool.Title ?? tool?.Tool.Name ?? modelName,
                 redactor.Redact(arguments).GetRawText(),
-                (tool is null ? GrantEffect.Deny : EffectNow(tool, tool.Effect, LoadedApprovalLevel)).ToString().ToLowerInvariant()));
+                (tool is null ? GrantEffect.Deny : EffectNow(tool, tool.Effect, LoadedApprovalLevel)).ToString().ToLowerInvariant(),
+                via));
     }
 
     public async Task StartTool(string callId)
