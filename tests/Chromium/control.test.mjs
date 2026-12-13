@@ -749,3 +749,58 @@ test("a link that becomes protected during hover is checked again before press",
         globalThis.chrome = chrome;
     }
 });
+
+test("a page that cannot draw refuses screenshots and input without sending any", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?screen-off=${Date.now()}`);
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] === "Runtime.evaluate" && args[2].expression === "document.visibilityState") {
+                return { result: { value: "hidden" } };
+            }
+            if (args[1] === "Page.captureScreenshot") {
+                browser.calls.push([args[1], args[0], args[2]]);
+                return await new Promise(() => {});
+            }
+            return send(...args);
+        };
+        await assert.rejects(driver.execute({ ...identity, action: "click", tab: 1, x: 20, y: 20 }), /screen is off.*No input was sent/su);
+        await assert.rejects(driver.execute({ ...identity, action: "screenshot", tab: 1 }), /screen is off/u);
+        assert.equal(browser.calls.filter(([method]) => method.startsWith("Input.")).length, 0);
+        assert(!browser.calls.some(([method, , params]) => method === "Runtime.evaluate"
+            && params.expression === "globalThis.__droverCapture(true)"));
+        const read = await driver.execute({ ...identity, action: "read", tab: 1 });
+        assert.match(read.text, /Welcome/u);
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a hidden page that draws on request still takes input", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?hidden-draws=${Date.now()}`);
+        await browser.tabs.update(1, { active: false });
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] === "Runtime.evaluate" && args[2].expression === "document.visibilityState") {
+                return { result: { value: "hidden" } };
+            }
+            return send(...args);
+        };
+        const result = await driver.execute({ ...identity, action: "click", tab: 1, x: 20, y: 20 });
+        assert.deepEqual(result, { done: true });
+        const probe = browser.calls.findIndex(([method]) => method === "Page.captureScreenshot");
+        const input = browser.calls.findIndex(([method]) => method.startsWith("Input."));
+        assert(probe >= 0 && probe < input, "probe for a frame before the first input event");
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
