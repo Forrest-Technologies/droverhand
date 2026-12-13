@@ -86,7 +86,9 @@ public sealed class MessageVersions : Grid
             next.IsEnabled = versions is { Enabled: true, Next: not null };
         }
 
-        var offered = message.FromPerson ? OnAct is not null && message.MayEdit : OffersReplyAction && ChatRows.OffersRegenerate(message, OnAct is not null);
+        // A person's message is edited from its menu; the pencil joins the switch only where the versions already
+        // give the message a line, so no line is drawn for the pencil alone.
+        var offered = message.FromPerson ? OnAct is not null && message.MayEdit && shown is not null : OffersReplyAction && ChatRows.OffersRegenerate(message, OnAct is not null);
         action.Visibility = offered ? Visibility.Visible : Visibility.Collapsed;
         action.Icon = message.FromPerson ? IconName.Edit : IconName.Regenerate;
         action.Label = message.FromPerson ? ChatRows.EditMessageName : ChatRows.RegenerateLabel;

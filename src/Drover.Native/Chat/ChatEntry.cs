@@ -1274,7 +1274,6 @@ public sealed class ChatEntry : ContentControl
         {
             hasFooter = false;
             var needsVersions = message.Versions is not null
-                || (shape is ChatEntryShape.Person && message.MayEdit && parameters.Edit is not null)
                 || (shape is not ChatEntryShape.Person && message.MayRegenerate && parameters.Regenerate is not null);
             if (needsVersions || versions is not null)
             {

@@ -168,13 +168,14 @@ public static class ChatRows
 
     /// <summary>
     /// The parts of a reply's footer that it holds, in the order they stand on its line: copy, read aloud, the usage
-    /// of the reply, another reply, then the switch between versions.
+    /// of the reply, another reply, then the switch between versions. Copy stands here only for a reply whose own line
+    /// has no copy button (an unusable tool request): every other reply copies from beside its words, once.
     /// </summary>
     public static IReadOnlyList<FooterPart> FooterParts(ChatMessage message, bool canRegenerate, bool canSwitch, bool canReadUsage)
     {
         List<FooterPart> parts = [];
 
-        if (OffersCopy(message))
+        if (OffersCopy(message) && message.UnusableToolRequest)
         {
             parts.Add(FooterPart.Copy);
         }
