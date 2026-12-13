@@ -61,9 +61,10 @@ internal sealed class ProtocolChatClient(HttpClient httpClient, ModelEndpoint en
 
     #region Private Methods
 
-    /// <summary>The bot's settings fill what the call leaves unset.</summary>
+    /// <summary>The bot's settings fill what the call leaves unset, and tool schemas are cut to what every provider takes.</summary>
     internal static ModelChatOptions WithDefaults(ModelChatOptions options, ModelSettings settings) => options with
     {
+        Tools = CompatibleToolSchema.Simplify(options.Tools),
         Temperature = options.Temperature ?? (float?)settings.Temperature,
         MaxOutputTokens = options.MaxOutputTokens ?? settings.MaxOutputTokens,
         ReasoningEffort = options.ReasoningEffort ?? settings.ReasoningEffort,
