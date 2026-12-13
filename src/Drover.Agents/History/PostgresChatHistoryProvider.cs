@@ -33,6 +33,10 @@ namespace Drover.Agents.History;
 /// the outgoing copy of history once it reaches the bot's token threshold. It drops whole turns, and a run's own work
 /// counts as one turn however often its person steered it, so steering never drops what the run already did.
 /// </para>
+/// <para>
+/// A tool result from an earlier run that is longer than <see cref="RunExecution.EarlierToolResultCharacters"/> is
+/// given cut to its opening, with a note: see <see cref="EarlierToolResults"/>. This run's own results are given whole.
+/// </para>
 /// </remarks>
 public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) : ChatHistoryProvider
 {
@@ -133,7 +137,10 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         steering = [.. steered.Select(message => message.MessageId!)];
         context.RequestMessages = [.. request, .. steered];
 
-        List<ChatMessage> given = [.. shown.Select(message => message.ToChatMessage(files, readableReferences))];
+        // An earlier run's long tool results are cut short for the model: this run's own results are read whole.
+        List<ChatMessage> given = [.. shown.Select(message => message.RunId == run.Execution.RunId
+            ? message.ToChatMessage(files, readableReferences)
+            : EarlierToolResults.Shorten(message.ToChatMessage(files, readableReferences), run.Execution.EarlierToolResultCharacters))];
 
         given = await Compact(given, TurnsInRun(shown, given), cancellationToken);
 
