@@ -13,6 +13,14 @@ namespace Drover.Adapters.OpenAICompatible;
 /// </summary>
 public sealed class OpenAIPlanCodeOptions
 {
+    #region Private Fields
+
+    private const string MinimumClientVersion = "0.177.4";
+
+    private static readonly Version minimumVersion = new(MinimumClientVersion);
+
+    #endregion
+
     #region Properties
 
     /// <summary>The tool's public client identifier. Confirmed: the auth manager's <c>CLIENT_ID</c>.</summary>
@@ -76,10 +84,20 @@ public sealed class OpenAIPlanCodeOptions
     };
 
     /// <summary>
-    /// The provider uses <c>client_version</c> to decide which models to list. The daily release check compares
-    /// this default with the minimum versions in the latest stable catalog.
+    /// A newer catalog client version can be configured between releases. The daily release check compares
+    /// the built-in minimum with the versions required by the latest stable catalog.
     /// </summary>
-    public string ClientVersion { get; set; } = "0.177.4";
+    public string ClientVersion { get; set; } = MinimumClientVersion;
+
+    /// <summary>A deployment setting left over from an older release must not hide newly listed models.</summary>
+    internal string CatalogClientVersion =>
+        Version.TryParse(ClientVersion, out var version)
+        && version.Build >= 0
+        && version.Revision < 0
+        && version > minimumVersion
+        && version.ToString() == ClientVersion
+            ? ClientVersion
+            : MinimumClientVersion;
 
     #endregion
 }

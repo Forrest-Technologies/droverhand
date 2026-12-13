@@ -176,7 +176,7 @@ public sealed class OpenAIPlanProvider(IHttpClientFactory httpClients, IOptionsM
         }
 
         var code = options.CurrentValue.Code;
-        var address = new Uri(WithTrailingSlash(code.ApiAddress), $"codex/models?client_version={Uri.EscapeDataString(code.ClientVersion)}");
+        var address = new Uri(WithTrailingSlash(code.ApiAddress), $"codex/models?client_version={code.CatalogClientVersion}");
         var request = new HttpRequestMessage(HttpMethod.Get, address);
 
         foreach (var (name, value) in CodeHeaders(code, connection, apiKey))
