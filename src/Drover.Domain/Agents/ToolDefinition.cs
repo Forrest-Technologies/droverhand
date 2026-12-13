@@ -50,5 +50,11 @@ public sealed record ToolDefinition
     /// </summary>
     public bool DefinedByServer { get; init; }
 
+    /// <summary>
+    /// The name of the tool connection a server's tool comes from. Null for a built-in tool. A run with more tools than
+    /// it lists names its unlisted tools to the model by these groups.
+    /// </summary>
+    public string? Group { get; init; }
+
     #endregion
 }

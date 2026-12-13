@@ -138,7 +138,64 @@ public sealed class ToolLookupTests
 
         many.Result.GetArrayLength().Should().Be(3);
         empty.IsError.Should().BeTrue();
-        finder.Description.Should().StartWith("You have 20+ more tools");
+        finder.Description.Should().StartWith("You have 20 more tools that are not listed here, in these groups: crm (20: record_01");
+    }
+
+    [Fact]
+    public void Find_names_each_group_with_its_count_and_a_few_of_its_tools()
+    {
+        var finder = Lookup().MetaTools.Single(tool => tool.Name == ToolLookup.FindName);
+
+        finder.Description.Should().Contain("crm (2: update, update_deal)").And.Contain("files (1: read)").And.Contain("mail (1: send)");
+    }
+
+    [Fact]
+    public async Task A_group_alone_lists_every_tool_in_it_without_schemas()
+    {
+        var finder = Lookup().MetaTools.Single(tool => tool.Name == ToolLookup.FindName);
+
+        var outcome = (ToolOutcome)(await finder.InvokeAsync(new() { ["group"] = "CRM" }, TestContext.Current.CancellationToken))!;
+
+        outcome.Result.GetProperty("count").GetInt32().Should().Be(2);
+        var listed = outcome.Result.GetProperty("tools").EnumerateArray().ToList();
+        listed.Select(tool => tool.GetProperty("name").GetString()).Should().Equal("crm__update", "crm__update_deal");
+        listed.Select(tool => tool.TryGetProperty("input_schema", out var _)).Should().OnlyContain(hasSchema => !hasSchema);
+    }
+
+    [Fact]
+    public async Task An_unknown_group_is_refused_with_the_groups_there_are()
+    {
+        var finder = Lookup().MetaTools.Single(tool => tool.Name == ToolLookup.FindName);
+
+        var outcome = (ToolOutcome)(await finder.InvokeAsync(new() { ["group"] = "billing" }, TestContext.Current.CancellationToken))!;
+
+        outcome.IsError.Should().BeTrue();
+        outcome.Result.GetProperty("error").GetString().Should().Be("There is no group billing. The groups are: crm, files, mail.");
+    }
+
+    [Theory]
+    [InlineData("updates the deals stage", "crm__update_deal")]
+    [InlineData("update_deal", "crm__update_deal")]
+    [InlineData("crm__update", "crm__update")]
+    [InlineData("reading files", "files__read")]
+    [InlineData("pipeline", "crm__update_deal")]
+    public async Task Search_ranks_by_name_group_description_and_arguments_with_word_endings_ignored(string query, string first)
+    {
+        var finder = Lookup().MetaTools.Single(tool => tool.Name == ToolLookup.FindName);
+
+        var outcome = (ToolOutcome)(await finder.InvokeAsync(new() { ["query"] = query }, TestContext.Current.CancellationToken))!;
+
+        outcome.Result.EnumerateArray().First().GetProperty("name").GetString().Should().Be(first);
+    }
+
+    [Fact]
+    public async Task A_query_with_a_group_searches_only_that_group()
+    {
+        var finder = Lookup().MetaTools.Single(tool => tool.Name == ToolLookup.FindName);
+
+        var outcome = (ToolOutcome)(await finder.InvokeAsync(new() { ["query"] = "send mail", ["group"] = "crm" }, TestContext.Current.CancellationToken))!;
+
+        outcome.Result.EnumerateArray().Select(tool => tool.GetProperty("group").GetString()).Should().OnlyContain(group => group == "crm");
     }
 
     #endregion
@@ -160,6 +217,7 @@ public sealed class ToolLookupTests
         [
             Function("crm__update", "Changes a deal's stage. Can also send mail to the owner.", """{"type":"object","properties":{"id":{"type":"string"},"stage":{"type":"string"}},"required":["id"],"additionalProperties":false}"""),
             new ApprovalRequiredAIFunction(Function("mail__send", "Sends an email.")),
+            Function("crm__update_deal", "Moves a deal.", """{"type":"object","properties":{"pipeline":{"type":"string","description":"The sales pipeline."},"stage":{"type":"string"}}}"""),
             Function("files__read", "Reads a file."),
         ],
         ["thread_show"],
