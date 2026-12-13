@@ -62,6 +62,16 @@ public sealed class RunOptions
     /// <summary>The most tools one <c>tools_find</c> search returns.</summary>
     public int ToolFindLimit { get; set; } = 10;
 
+    /// <summary>
+    /// How many tool servers' tools stay listed past <see cref="DirectToolLimit"/> even when the built-in tools fill it:
+    /// those the bot used within <see cref="RecentToolDays"/>, most recent first, then those that best match the
+    /// person's message. Zero lists none of them past the limit.
+    /// </summary>
+    public int LikelyToolCount { get; set; } = 8;
+
+    /// <summary>How far back a bot's tool calls count as recent use when the likely tools are picked.</summary>
+    public int RecentToolDays { get; set; } = 30;
+
     public TimeSpan DeltaFlushInterval { get; set; } = TimeSpan.FromMilliseconds(100);
 
     public int DeltaFlushCharacters { get; set; } = 512;

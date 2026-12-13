@@ -39,6 +39,30 @@ public sealed class ToolLookupTests
     }
 
     [Fact]
+    public void Likely_tools_stay_listed_even_when_built_ins_fill_the_limit()
+    {
+        var tools = Definitions(("a_builtin", false), ("b_builtin", false), ("crm__find", true), ("crm__update", true), ("mail__send", true));
+
+        var split = ListedTools.Split(tools, 1, likely: 2);
+
+        split.Direct.Select(tool => tool.Name).Should().Equal("a_builtin", "b_builtin", "crm__find", "crm__update");
+        split.Lookup.Select(tool => tool.Name).Should().Equal("mail__send");
+    }
+
+    [Fact]
+    public void Preferred_tools_are_listed_first_and_the_list_keeps_the_run_order()
+    {
+        var tools = Definitions(("a_builtin", false), ("crm__find", true), ("crm__update", true), ("mail__send", true), ("notes__add", true));
+        var mail = tools[3].ToolId;
+        var notes = tools[4].ToolId;
+
+        var split = ListedTools.Split(tools, 3, likely: 2, preferred: [notes, tools[0].ToolId, mail, notes]);
+
+        split.Direct.Select(tool => tool.Name).Should().Equal("a_builtin", "mail__send", "notes__add");
+        split.Lookup.Select(tool => tool.Name).Should().Equal("crm__find", "crm__update");
+    }
+
+    [Fact]
     public void A_limit_of_zero_lists_every_tool()
     {
         var tools = Definitions(("a_builtin", false), ("crm__find", true), ("crm__update", true));
@@ -77,10 +101,12 @@ public sealed class ToolLookupTests
     }
 
     [Theory]
-    [InlineData("crm__nothing", """{"id":"1"}""", "No tool is named crm__nothing. Search with tools_find")]
+    [InlineData("crm__nothing", """{"id":"1"}""", "No tool is named crm__nothing.")]
     [InlineData("thread_show", "{}", "Call thread_show directly.")]
-    [InlineData("crm__update", "{}", "crm__update needs the argument id.")]
-    [InlineData("crm__update", """{"id":"1","owner":"x"}""", "crm__update has no argument owner.")]
+    [InlineData("crm__update", "{}", "crm__update: arguments needs id.")]
+    [InlineData("crm__update", """{"id":"1","owner":"x"}""", "crm__update: arguments has no owner. It takes id, stage.")]
+    [InlineData("crm__update", """{"id":1}""", "crm__update: arguments.id must be a string, not a number.")]
+    [InlineData("crm__update", """{"id":"1","stage":"lost"}""", "crm__update: arguments.stage must be one of \"open\", \"won\".")]
     public async Task A_call_that_cannot_be_made_stays_a_tools_use_call_that_says_why(string name, string arguments, string reason)
     {
         var lookup = Lookup();
@@ -94,6 +120,44 @@ public sealed class ToolLookupTests
 
         outcome.IsError.Should().BeTrue();
         outcome.Result.GetProperty("error").GetString().Should().StartWith(reason);
+    }
+
+    [Fact]
+    public void A_tool_can_be_used_by_the_short_name_its_group_lists_without_a_search()
+    {
+        var real = Lookup().Resolve(Use("c1", "update_deal", """{"stage":"won"}"""));
+
+        real!.Name.Should().Be("crm__update_deal");
+    }
+
+    [Fact]
+    public async Task A_short_name_two_groups_share_asks_for_the_full_name()
+    {
+        var lookup = new ToolLookup([Function("crm__search", "Finds deals."), Function("mail__search", "Finds mail.")], [], 10);
+        var call = Use("c1", "search", "{}");
+
+        lookup.Resolve(call).Should().BeNull();
+
+        (await Refusal(lookup, call)).GetProperty("error").GetString()
+            .Should().Be("More than one tool is named search: crm__search, mail__search. Pass the full name.");
+    }
+
+    [Fact]
+    public async Task A_refused_call_to_a_real_tool_carries_its_schema_so_the_next_call_can_be_right()
+    {
+        var refusal = await Refusal(Lookup(), Use("c1", "crm__update", "{}"));
+
+        refusal.GetProperty("name").GetString().Should().Be("crm__update");
+        refusal.GetProperty("input_schema").GetProperty("required")[0].GetString().Should().Be("id");
+    }
+
+    [Fact]
+    public async Task An_unknown_name_is_answered_with_the_closest_names()
+    {
+        var refusal = await Refusal(Lookup(), Use("c1", "crm__move_deal", "{}"));
+
+        refusal.GetProperty("error").GetString().Should().Contain("The closest are crm__update_deal");
+        refusal.TryGetProperty("input_schema", out var _).Should().BeFalse();
     }
 
     [Fact]
@@ -215,13 +279,23 @@ public sealed class ToolLookupTests
 
     private static ToolLookup Lookup() => new(
         [
-            Function("crm__update", "Changes a deal's stage. Can also send mail to the owner.", """{"type":"object","properties":{"id":{"type":"string"},"stage":{"type":"string"}},"required":["id"],"additionalProperties":false}"""),
+            Function("crm__update", "Changes a deal's stage. Can also send mail to the owner.", """{"type":"object","properties":{"id":{"type":"string"},"stage":{"type":"string","enum":["open","won"]}},"required":["id"],"additionalProperties":false}"""),
             new ApprovalRequiredAIFunction(Function("mail__send", "Sends an email.")),
             Function("crm__update_deal", "Moves a deal.", """{"type":"object","properties":{"pipeline":{"type":"string","description":"The sales pipeline."},"stage":{"type":"string"}}}"""),
             Function("files__read", "Reads a file."),
         ],
         ["thread_show"],
         10);
+
+    private static async Task<JsonElement> Refusal(ToolLookup lookup, FunctionCallContent call)
+    {
+        var user = lookup.MetaTools.Single(tool => tool.Name == ToolLookup.UseName);
+#pragma warning disable IDE0028 // The suggested collection expression does not compile for AIFunctionArguments.
+        var outcome = (ToolOutcome)(await user.InvokeAsync(new AIFunctionArguments(call.Arguments), TestContext.Current.CancellationToken))!;
+#pragma warning restore IDE0028
+        outcome.IsError.Should().BeTrue();
+        return outcome.Result;
+    }
 
     private static FunctionCallContent Use(string callId, string name, string argumentsJson) =>
         new(callId, ToolLookup.UseName, new Dictionary<string, object?>

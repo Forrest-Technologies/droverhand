@@ -21,6 +21,8 @@ public sealed class RunContext(RunExecution execution, IRunGovernor governor, Ru
 
     private ShownImage? imageForNextCall;
 
+    private HashSet<string> unlisted = [];
+
     #endregion
 
     #region Properties
@@ -36,6 +38,12 @@ public sealed class RunContext(RunExecution execution, IRunGovernor governor, Ru
     #endregion
 
     #region Public Methods
+
+    /// <summary>Notes the tools the model is not listed, which it reaches through <c>tools_use</c>.</summary>
+    public void NoteUnlisted(IEnumerable<string> names) => unlisted = [.. names];
+
+    /// <summary><c>tools.use</c> for a tool the model reaches through the lookup, and null for a listed tool.</summary>
+    public string? ViaOf(string name) => unlisted.Contains(name) ? ToolLookup.Via : null;
 
     public ToolDefinition? FindTool(string name) =>
         execution.Tools.FirstOrDefault(tool => string.Equals(tool.Name, name, StringComparison.Ordinal));

@@ -43,6 +43,12 @@ public sealed partial class RunExecutor(
     /// <summary>How long <c>sys.claim_runs</c> and a renewal lease a run for.</summary>
     private static readonly TimeSpan leaseDuration = TimeSpan.FromSeconds(45);
 
+    /// <summary>The most recently used tools read for a run; more than any run lists past its limit.</summary>
+    private const int MaxRecentTools = 50;
+
+    /// <summary>How much of the person's message picks likely tools. The start of a message says what it is about.</summary>
+    private const int MaxToolQueryCharacters = 1_000;
+
     private static readonly string[] toolEventTypes = [RunEventTypes.ToolRequested, RunEventTypes.ToolCompleted];
 
     private static readonly string[] approvalEventTypes = [RunEventTypes.ToolApprovalRequested, RunEventTypes.RunWaiting];
@@ -395,6 +401,18 @@ public sealed partial class RunExecutor(
             ? await ReadLatestPersonMessage(services, thread.Id, run.TriggerMessageId, cancellationToken)
             : null;
 
+        // Past the run's direct limit, the tools the bot used lately and the person's own words pick which tool
+        // servers' tools stay listed, so the model seldom has to look one up.
+        var splits = options.Value.DirectToolLimit > 0 && granted.Count > options.Value.DirectToolLimit && bot is not null;
+        var recentToolIds = splits && options.Value.RecentToolDays > 0
+            ? await services.GetRequiredService<ToolCallRepository>().ListRecentToolIds(
+                run.SpaceId, bot!.Id, time.GetUtcNow().AddDays(-options.Value.RecentToolDays), MaxRecentTools, cancellationToken)
+            : (IReadOnlyList<Guid>)[];
+        var toolQuery = splits && run.TriggerMessageId is { } triggerId
+            && await services.GetRequiredService<MessageRepository>().FindMessage(triggerId, cancellationToken) is { } trigger
+            ? Cut(MemoryFeed.SpokenText(trigger), MaxToolQueryCharacters)
+            : null;
+
         Project? project = null;
 
         if (!run.IsBotRequest && thread?.ProjectId is { } projectId)
@@ -438,6 +456,8 @@ public sealed partial class RunExecutor(
             plan,
             memoryUnavailableNoted,
             latestPersonMessage,
+            recentToolIds,
+            string.IsNullOrWhiteSpace(toolQuery) ? null : toolQuery,
             children,
             recipients,
             project,
@@ -530,6 +550,8 @@ public sealed partial class RunExecutor(
 
         return null;
     }
+
+    private static string Cut(string text, int length) => text.Length <= length ? text : text[..length];
 
     private static bool HasHandoffGrant(IReadOnlyList<GrantedTool> grants, string name) =>
         grants.Any(grant => grant.Effect is GrantEffect.Allow or GrantEffect.Ask
@@ -1128,7 +1150,7 @@ public sealed partial class RunExecutor(
                     await session.Delta("reasoning", delta.Text);
                     break;
                 case ToolCallRequested requested:
-                    await session.RequestTool(requested.CallId, requested.ToolName, requested.Arguments);
+                    await session.RequestTool(requested.CallId, requested.ToolName, requested.Arguments, requested.Via);
                     break;
                 // A result the framework made from a stale session for a call that is to be asked again is not the
                 // call's end: the call runs again, and its own result ends it.
@@ -1136,7 +1158,7 @@ public sealed partial class RunExecutor(
                     await session.CompleteTool(finished.CallId, new ToolOutcome(finished.Result, finished.IsError));
                     break;
                 case ApprovalRequested approval:
-                    await session.RequestTool(approval.CallId, approval.ToolName, approval.Arguments);
+                    await session.RequestTool(approval.CallId, approval.ToolName, approval.Arguments, approval.Via);
                     await governor.RuleOnApprovalRequest(approval.CallId, approval.ToolName, approval.Arguments, cancellationToken);
                     if (await session.SecretOfferProblem(approval.ToolName, approval.CallId) is { } secretProblem)
                     {
@@ -1267,6 +1289,9 @@ public sealed partial class RunExecutor(
             Tools = tools,
             DirectToolLimit = session.Options.DirectToolLimit,
             ToolFindLimit = session.Options.ToolFindLimit,
+            LikelyToolCount = session.Options.LikelyToolCount,
+            RecentToolIds = loaded.RecentToolIds,
+            ToolQuery = loaded.ToolQuery,
             Model = model,
             Memory = OfferedMemoryTools(session, loaded) is { Count: > 0 } offered && loaded.Memory is { } memory
                 ? memory with { CanList = offered.Contains("memory.list") }
@@ -2107,6 +2132,8 @@ public sealed partial class RunExecutor(
         RecalledPlan? Plan,
         bool MemoryUnavailableNoted,
         string? LatestPersonMessage,
+        IReadOnlyList<Guid> RecentToolIds,
+        string? ToolQuery,
         IReadOnlyList<Bot> Children,
         IReadOnlyList<Bot> Recipients,
         Project? Project,
