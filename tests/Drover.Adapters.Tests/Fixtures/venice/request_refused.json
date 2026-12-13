@@ -1,0 +1,29 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: Venice's DetailedError shape from its published API schema (read 2026-12-13): a summary in error and a validator field tree in details. The rejected value is repeated after 'received' as a validator does, and the summary carries no input. Not captured from the live API.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/chat/completions",
+      "status": 400,
+      "body": {
+        "error": "Invalid request parameters",
+        "details": {
+          "_errors": [],
+          "tools": {
+            "_errors": [],
+            "41": {
+              "_errors": [],
+              "function": {
+                "_errors": [],
+                "name": { "_errors": ["String must contain at most 64 character(s), received 'PRIVATE-INPUT-ECHO'"] }
+              }
+            }
+          },
+          "reasoning_effort": { "_errors": ["Invalid enum value. Expected 'none' | 'low' | 'high' | 'max', received 'PRIVATE-INPUT-ECHO'"] }
+        },
+        "venice_request_id": "01a270ea-394e-72e8-901f-6a8826d59061"
+      }
+    }
+  ]
+}

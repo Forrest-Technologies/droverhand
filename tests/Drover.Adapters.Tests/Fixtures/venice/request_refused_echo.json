@@ -1,0 +1,12 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: an OpenAI-shaped refusal whose message quotes the request. Only the code and param may be shown.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/chat/completions",
+      "status": 400,
+      "body": { "error": { "code": "invalid_value", "type": "invalid_request_error", "param": "messages[1].content", "message": "Bad content: PRIVATE-INPUT-ECHO" } }
+    }
+  ]
+}
