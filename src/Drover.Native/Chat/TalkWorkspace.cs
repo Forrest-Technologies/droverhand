@@ -156,6 +156,8 @@ internal sealed class TalkWorkspace : Grid
     private Guid? menuBot;
 
     private string? menuItems;
+    private MenuItem? sideContextItem;
+    private string? sideContextLabel;
 
     // The menu's ways beside the conversation, by the view each opens, so the one that is open can say so without the
     // menu being made again while it closes from that very choice.
@@ -570,6 +572,23 @@ internal sealed class TalkWorkspace : Grid
             sideActions.Items.Remove(sideScreenItem);
         }
 
+        // The context action leads the side chat's menu, and is made again when what it does changes.
+        var context = model.Side is SideView.Chat && model.SidePane is { OffersContext: true } pane ? pane.ContextLabel : null;
+        if (context != sideContextLabel)
+        {
+            if (sideContextItem is not null)
+            {
+                sideActions.Items.Remove(sideContextItem);
+            }
+
+            sideContextItem = context is null ? null : ContextItem(context, side: true);
+            sideContextLabel = context;
+            if (sideContextItem is not null)
+            {
+                sideActions.Items.Insert(0, sideContextItem);
+            }
+        }
+
         if (model.CanDeleteOpenSideChat && !callUsesSideChat && !sideActions.Items.Contains(deleteSideChatItem))
         {
             sideActions.Items.Add(deleteSideChatItem);
@@ -748,7 +767,7 @@ internal sealed class TalkWorkspace : Grid
     // way to the side chats says how many there are.
     private void DrawMenu(BotSummary shown)
     {
-        var items = $"{model.OffersScreen}|{model.SideChatsLabel}";
+        var items = $"{model.OffersScreen}|{model.SideChatsLabel}|{model.MainPane?.OffersContext}|{model.MainPane?.ContextLabel}";
         if (menu is not null && menuBot == shown.Id && items == menuItems)
         {
             menu.Bot = shown;
@@ -788,6 +807,9 @@ internal sealed class TalkWorkspace : Grid
             .. wanted.Zip(menuWays, (way, made) => (way.Label, made.Item)),
             (ConversationSaver.MarkdownLabel, SaveItem(ConversationSaver.MarkdownLabel, ExportFormats.Markdown)),
             (ConversationSaver.JsonLabel, SaveItem(ConversationSaver.JsonLabel, ExportFormats.Json)),
+            .. model.MainPane is { OffersContext: true } pane
+                ? [(pane.ContextLabel, ContextItem(pane.ContextLabel, side: false))]
+                : Array.Empty<(string, MenuItem)>(),
         ];
         menu.Items = [.. listed.OrderBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase).Select(item => item.Item)];
         menu.Bot = shown;
@@ -820,6 +842,20 @@ internal sealed class TalkWorkspace : Grid
                 AutomationProperties.SetItemStatus(item, status);
             }
         }
+    }
+
+    // Clearing the context is how a conversation a provider refuses to read goes on; the same place puts it back.
+    private MenuItem ContextItem(string label, bool side)
+    {
+        var item = MenuItem.Marked(label == ChatRows.RestoreContextLabel ? IconName.Regenerate : IconName.Close, label);
+        item.Selected += async (_, _) =>
+        {
+            if ((side ? model.SidePane : model.MainPane) is { } pane)
+            {
+                await pane.ChangeContext();
+            }
+        };
+        return item;
     }
 
     private MenuItem SaveItem(string label, string format, bool side = false)

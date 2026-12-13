@@ -2893,6 +2893,55 @@ public sealed class TalkViewModelTests : WorkspaceTest
 
     #endregion
 
+    #region Fork And Context
+
+    [Fact]
+    public async Task Forking_at_a_message_asks_the_server_and_opens_the_new_side_chat()
+    {
+        var question = Said("user", "Sample question");
+        var reply = Said("assistant", "Sample answer") with { Id = replyId, RunId = failedRunId };
+        var fork = Side with { Title = "Fork of Sample question" };
+        Server.Answer("GET", $"{Space}/threads/{threadId}/messages", new[] { question, reply });
+        Server.Answer("POST", $"{Space}/threads/{threadId}/messages/{replyId}/fork", fork, HttpStatusCode.Created);
+        Server.Answer("GET", $"{Space}/threads/{sideId}/messages", new[] { question, reply });
+        await Go($"/talk/{botId}");
+        await Until(() => MainPane.Messages.Should().HaveCount(2));
+        MainPane.Messages.Should().OnlyContain(message => message.MayFork, "every stored message of a quiet conversation can be forked at");
+
+        await Do(() => MainPane.List.Fork(replyId));
+
+        await Until(() => Navigator.Current.Should().Be(Addresses.SideChat(botId, sideId)));
+        Server.Sent("POST", $"{Space}/threads/{threadId}/messages/{replyId}/fork").Should().ContainSingle();
+        MainPane.Messages.Select(message => message.Text).Should().Equal(["Sample question", "Sample answer"], "the conversation forked from stays as it is");
+    }
+
+    [Fact]
+    public async Task Clearing_the_context_asks_the_server_says_so_under_the_conversation_and_offers_the_way_back()
+    {
+        Server.Answer("GET", $"{Space}/threads/{threadId}/messages", new[] { Said("user", "Sample question"), Said("assistant", "Sample answer") });
+        await Go($"/talk/{botId}");
+        await Until(() => MainPane.Messages.Should().HaveCount(2));
+        var open = MainPane.OffersContext;
+        var before = (MainPane.ContextLabel, MainPane.Notice);
+        var thread = Thread(null);
+        Server.Answer("POST", $"{Space}/threads/{threadId}/context/clear", thread with { ContextFromPosition = 2 });
+        Server.Answer("POST", $"{Space}/threads/{threadId}/context/restore", thread);
+
+        await Do(MainPane.ChangeContext);
+        var cleared = (MainPane.ContextLabel, MainPane.Notice);
+        await Do(MainPane.ChangeContext);
+
+        open.Should().BeTrue();
+        before.Should().Be((ChatRows.ClearContextLabel, (string?)null));
+        cleared.Should().Be((ChatRows.RestoreContextLabel, (string?)ChatRows.ContextClearedNotice));
+        (MainPane.ContextLabel, MainPane.Notice).Should().Be((ChatRows.ClearContextLabel, (string?)null));
+        MainPane.Messages.Should().HaveCount(2, "clearing the context removes nothing a person reads");
+        Server.Sent("POST", $"{Space}/threads/{threadId}/context/clear").Should().ContainSingle();
+        Server.Sent("POST", $"{Space}/threads/{threadId}/context/restore").Should().ContainSingle();
+    }
+
+    #endregion
+
     #region Versions
 
     [Fact]

@@ -77,7 +77,7 @@ public sealed class GrantMutationTests(PostgresFixture postgres)
         """
         REVOKE UPDATE ON threads FROM drover_app;
         GRANT UPDATE (id, space_id, audience_user_id, bot_id, project_id, title, origin, last_activity_at, archived_at, is_main,
-            summary, summary_through_position, summary_updated_at, model, model_connection_id, reasoning_effort, web_search)
+            summary, summary_through_position, summary_updated_at, model, model_connection_id, reasoning_effort, web_search, context_from_position)
             ON threads TO drover_app
         """,
         "*Table 'threads'*UPDATE*")]

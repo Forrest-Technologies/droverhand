@@ -312,7 +312,8 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
     /// </summary>
     private async Task<HistorySummary?> ReadSummary(MessageRepository repository, CancellationToken cancellationToken) =>
         run.Execution.Bot.Compaction is CompactionStrategy.Summarization && run.Thread.IsMain
-            && await repository.GetThread(run.Thread.Id, cancellationToken) is { Summary: { } text, SummaryThroughPosition: { } through }
+            && await repository.GetThread(run.Thread.Id, cancellationToken) is { Summary: { } text, SummaryThroughPosition: { } through } thread
+            && through >= (thread.ContextFromPosition ?? 0)
             ? new HistorySummary(text, through)
             : null;
 
@@ -524,7 +525,9 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         var history = summary is null
             ? await repository.ListMessages(run.Thread.Id, cancellationToken)
             : await repository.ListMessages(run.Thread.Id, summary.ThroughPosition, cancellationToken);
-        IReadOnlyList<Message> messages = [.. history.Where(message => !message.Withheld)];
+        // Nor anything at or before the place where a person cleared the conversation's context.
+        var cleared = run.Thread.ContextFromPosition ?? 0;
+        IReadOnlyList<Message> messages = [.. history.Where(message => !message.Withheld && message.Position > cleared)];
         var unanswered = FindUnansweredCalls(messages, supplied);
 
         if (unanswered.Count == 0)

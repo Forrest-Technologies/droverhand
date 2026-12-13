@@ -49,6 +49,12 @@ public sealed class ChatThread : ISpaceOwned, IAudienceScoped
     public DateTimeOffset? SummaryUpdatedAt { get; set; }
 
     /// <summary>
+    /// Where the person cleared the conversation's context: no model is given a message at or before this position.
+    /// The messages stay in the conversation for people to read. Null while the whole conversation is read.
+    /// </summary>
+    public int? ContextFromPosition { get; set; }
+
+    /// <summary>
     /// The model this conversation answers with in place of the bot's own. Null answers with the bot's model.
     /// </summary>
     public string? Model { get; set; }

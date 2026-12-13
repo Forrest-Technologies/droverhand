@@ -120,6 +120,19 @@ A person has the same control over the messages on both sides of a conversation:
 - **What is dropped.** As for a new version, a summary that covers the position and the framework's session are dropped, and the next run starts from the messages shown. `threads.last_activity_at` is set to the moment of the change.
 - **Undo.** `restore` is for the person who may delete the message, within ten minutes (`UndoWindow`), and only while the thread is as the deletion left it: `last_activity_at` is still the moment of the deletion and no run works. Otherwise 409. Rewriting a reply is undone by writing the old words back with `was` set to the new ones.
 
+### Clearing the context and forking
+
+Two ways out of a conversation that went wrong without losing what was said.
+
+| Route | What it does |
+| --- | --- |
+| `POST .../threads/{threadId}/context/clear` | Sets `threads.context_from_position` to the last shown position, drops the thread's summary and the framework's session. From then on no model is given anything said up to that point; the messages stay. Returns the `ThreadSummary`. |
+| `POST .../threads/{threadId}/context/restore` | Sets it back to null: the model reads the whole conversation again. Returns the `ThreadSummary`. |
+| `POST .../threads/{threadId}/messages/{messageId}/fork` | Starts a side chat with the same bot, private to the caller, holding the conversation up to and including that message (a reply is taken whole). Returns 201 with the new `ThreadSummary`. |
+
+- **Clearing is for the model only.** `PostgresChatHistoryProvider` and `ConversationSummarizer` both start after `context_from_position`. Only the conversation's owner may clear or restore, not while a run works on the thread (409), and not in handed work. An edit or another reply made at or before the cleared point moves the point to just before it, so the new words are read and what was cleared before them stays cleared; deleting or putting back cleared messages moves it with them.
+- **A fork carries words, not work.** `ConversationForks` copies each person's message (without answers to a bot's questions) and, for each run, one reply holding its text, sources, pictures, files and quotes. Tool calls, tool results, reasoning, and system messages are not copied: they belong to the run that made them, and tool output is untrusted text that must not come back as the bot's own words. Copies keep their author, time, `withheld` and `tainted`, and have no `run_id`. The fork takes the source's conversation model settings and not its project. A reply still being written cannot be forked at (409); anything before it can. Anyone who can read the conversation can fork it, and the fork is theirs alone. Copied file parts point at the source conversation's files, so they stop opening if the source is deleted.
+
 ## Project context on a run
 
 A conversation in a project gives that run two more inputs. Both are read as the run's person, in a tenant transaction, against one pinned project loaded with the bot, before the run persists context.

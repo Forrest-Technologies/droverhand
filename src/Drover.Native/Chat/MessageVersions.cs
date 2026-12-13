@@ -22,8 +22,6 @@ public sealed class MessageVersions : Grid
 
     private readonly IconButton action = new() { Icon = IconName.Regenerate, Label = ChatRows.RegenerateLabel, Ink = "DvText3" };
 
-    // The menu of the message's actions stands at the end of the line.
-    private readonly StackPanel moreSlot = new() { VerticalAlignment = VerticalAlignment.Center };
 
     private VersionSwitch? shown;
 
@@ -45,7 +43,6 @@ public sealed class MessageVersions : Grid
         action.Click += async (_, _) => await Act();
         line.Children.Add(switcher);
         line.Children.Add(action);
-        line.Children.Add(moreSlot);
         Children.Add(line);
         this.WhenShownOrRethemed(Paint);
     }
@@ -69,8 +66,7 @@ public sealed class MessageVersions : Grid
     /// <summary>True when there is anything on the line to use.</summary>
     public bool HasAny =>
         switcher.Visibility is Visibility.Visible
-        || action.Visibility is Visibility.Visible
-        || moreSlot.Children.Any(part => part.Visibility is Visibility.Visible);
+        || action.Visibility is Visibility.Visible;
 
     #endregion
 
@@ -90,20 +86,13 @@ public sealed class MessageVersions : Grid
             next.IsEnabled = versions is { Enabled: true, Next: not null };
         }
 
-        var offered = message.FromPerson ? OnAct is not null && message.MayEdit : OffersReplyAction && ChatRows.OffersRegenerate(message, OnAct is not null);
+        // A person's message is edited from its menu; the pencil joins the switch only where the versions already
+        // give the message a line, so no line is drawn for the pencil alone.
+        var offered = message.FromPerson ? OnAct is not null && message.MayEdit && shown is not null : OffersReplyAction && ChatRows.OffersRegenerate(message, OnAct is not null);
         action.Visibility = offered ? Visibility.Visible : Visibility.Collapsed;
         action.Icon = message.FromPerson ? IconName.Edit : IconName.Regenerate;
         action.Label = message.FromPerson ? ChatRows.EditMessageName : ChatRows.RegenerateLabel;
         Paint();
-    }
-
-    /// <summary>Puts the menu of the message's actions at the end of this line.</summary>
-    public void HoldMore(UIElement more)
-    {
-        if (!moreSlot.Children.Contains(more))
-        {
-            moreSlot.Children.Add(more);
-        }
     }
 
     /// <summary>Puts the focus back on the way to a new version, for when the edit it opened is closed.</summary>

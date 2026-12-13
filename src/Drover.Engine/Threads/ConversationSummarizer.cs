@@ -120,7 +120,7 @@ public sealed class ConversationSummarizer(
     /// </summary>
     public static SummaryPlan? Plan(ChatThread thread, IReadOnlyList<Message> conversation, RunOptions options, int? tokenThreshold = null, int? keepRecent = null)
     {
-        var previous = thread.SummaryThroughPosition ?? 0;
+        var previous = Math.Max(thread.SummaryThroughPosition ?? 0, thread.ContextFromPosition ?? 0);
         List<Message> counted = [.. conversation.Where(message => message.Position > previous && IsSpoken(message))];
         var keep = Math.Max(0, keepRecent ?? options.SummaryKeepsRecentMessages);
 
@@ -202,7 +202,7 @@ public sealed class ConversationSummarizer(
             context,
             bot.ModelSettings.MaxOutputTokens ?? entry?.EffectiveCapabilities.MaxOutputTokens);
         var conversation = await services.GetRequiredService<MessageRepository>()
-            .ListMessages(thread.Id, thread.SummaryThroughPosition ?? 0, cancellationToken);
+            .ListMessages(thread.Id, Math.Max(thread.SummaryThroughPosition ?? 0, thread.ContextFromPosition ?? 0), cancellationToken);
         var completed = ThroughRun(conversation, run.Id);
         if (Plan(thread, completed, options.Value, threshold, bot.MemorySettings.KeepRecentMessages) is not { } plan)
         {

@@ -157,6 +157,9 @@ public sealed class MessageListViewModel : ObservableObject
     /// <summary>Deletes a message, by its id, and with it the rest of its reply.</summary>
     public Func<Guid, Task>? OnDelete { get; set; }
 
+    /// <summary>Forks the conversation at a message, by its id, into a new side chat.</summary>
+    public Func<Guid, Task>? OnFork { get; set; }
+
     public Func<Guid, Guid, Task>? OnSteer { get; set; }
 
     /// <summary>Rewrites the words of a message in place, by its id.</summary>
@@ -403,6 +406,9 @@ public sealed class MessageListViewModel : ObservableObject
 
     /// <summary>Deletes a message. While one change is being asked for, another does nothing.</summary>
     public Task Delete(Guid messageId) => Changing ? Task.CompletedTask : OnDelete?.Invoke(messageId) ?? Task.CompletedTask;
+
+    /// <summary>Forks the conversation at a message. While one change is being asked for, another does nothing.</summary>
+    public Task Fork(Guid messageId) => Changing ? Task.CompletedTask : OnFork?.Invoke(messageId) ?? Task.CompletedTask;
 
     /// <summary>Rewrites a message's words in place. While one change is being asked for, another does nothing.</summary>
     public Task ChangeText(Guid messageId, string text) =>

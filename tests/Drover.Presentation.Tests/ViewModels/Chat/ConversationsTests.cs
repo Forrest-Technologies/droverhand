@@ -472,7 +472,7 @@ public sealed class ConversationsTests
     }
 
     [Fact]
-    public void Only_the_last_words_of_a_reply_are_rewritten_in_place_and_the_menu_button_stands_where_a_row_does()
+    public void Only_the_last_words_of_a_reply_are_rewritten_in_place_and_every_message_has_its_menu_button()
     {
         var mine = Guid.NewGuid();
         var run = Guid.NewGuid();
@@ -486,8 +486,32 @@ public sealed class ConversationsTests
         var shown = timeline.ToChatMessages(reader: new UsageReader(mine, false)).OfferingVersions(idle: true);
 
         shown.Select(message => message.MayChangeText).Should().Equal(false, false, true);
-        ChatRows.ShowsMoreButton(shown[0], ChatRows.MessageActions(shown[0], true, true, true, true)).Should().BeTrue("the last message of the person has its row");
-        ChatRows.ShowsMoreButton(shown[0] with { MayEdit = false }, ChatRows.MessageActions(shown[0], true, true, true, true)).Should().BeFalse("an older message opens its menu by gesture");
+        shown.Select(message => ChatRows.ShowsMoreButton(message, ChatRows.MessageActions(message, true, true, true, true, canFork: true)))
+            .Should().Equal([true, true, true], "every message carries the way to its own menu, not only the last");
+        ChatRows.ShowsMoreButton(shown[0] with { Pending = true }, [MessageAction.Copy]).Should().BeFalse("a menu that would only copy adds nothing beside the copy button");
+    }
+
+    [Fact]
+    public void Every_settled_message_can_be_forked_at_and_a_reply_still_arriving_cannot()
+    {
+        var mine = Guid.NewGuid();
+        MessageView[] timeline =
+        [
+            Message("user", false, new PartView("text", "Ask")) with { AuthorUserId = mine },
+            Message("assistant", false, new PartView("text", "Answer")) with { RunId = Guid.NewGuid(), RunPrincipalUserId = mine },
+            Message("user", false, new PartView("text", "Ask again")) with { AuthorUserId = mine },
+            Message("assistant", false, new PartView("text", "Answering")) with { RunId = Guid.NewGuid(), RunPrincipalUserId = mine },
+        ];
+        var settled = timeline.ToChatMessages(reader: new UsageReader(mine, false));
+
+        var quiet = settled.OfferingVersions(idle: true);
+        var working = settled.OfferingVersions(idle: false);
+
+        quiet.Select(message => message.MayFork).Should().Equal(true, true, true, true);
+        working.Select(message => message.MayFork).Should().Equal([true, true, true, false], "the reply being written is not there to fork yet");
+        quiet.Select(message => ChatRows.MessageActions(message, true, true, true, true, canFork: true).Contains(MessageAction.Fork))
+            .Should().Equal(true, true, true, true);
+        ChatRows.MessageActions(quiet[1], true, true, true, true).Should().NotContain(MessageAction.Fork, "a screen with no way to fork offers none");
     }
 
     #endregion

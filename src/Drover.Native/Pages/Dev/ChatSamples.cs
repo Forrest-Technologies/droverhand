@@ -445,6 +445,7 @@ internal static class ChatSamples
             OnRegenerate = _ => Task.CompletedTask,
             OnEdit = (_, _) => Task.CompletedTask,
             OnDelete = _ => Task.CompletedTask,
+            OnFork = _ => Task.CompletedTask,
             OnChangeText = (_, _) => Task.CompletedTask,
         };
         list.Update();

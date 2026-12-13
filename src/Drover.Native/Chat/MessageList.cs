@@ -113,6 +113,8 @@ public sealed class MessageList : Grid
 
     private Func<Guid, Task>? cachedDelete;
 
+    private Func<Guid, Task>? cachedFork;
+
     private Func<Guid, string, Task>? cachedChangeText;
 
     private Func<Guid, string, Task>? cachedReact;
@@ -656,6 +658,7 @@ public sealed class MessageList : Grid
             cachedRegenerate = list.Regenerate;
             cachedEdit = list.Edit;
             cachedDelete = list.Delete;
+            cachedFork = list.Fork;
             cachedChangeText = list.ChangeText;
             cachedReact = list.React;
         }
@@ -685,6 +688,7 @@ public sealed class MessageList : Grid
             Steer = list.Asker is null && list.Run is { IsActive: true } ? list.OnSteer : null,
             ActiveRunId = list.Run?.RunId,
             Delete = list.OnDelete is null ? null : cachedDelete,
+            Fork = list.OnFork is null ? null : cachedFork,
             ChangeText = list.OnChangeText is null ? null : cachedChangeText,
             React = list.CanReact && list.OnReact is not null ? cachedReact : null,
             Answered = answered,

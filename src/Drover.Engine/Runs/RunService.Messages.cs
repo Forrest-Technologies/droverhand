@@ -113,6 +113,7 @@ public sealed partial class RunService
                 else
                 {
                     await messages.Splice(thread.Id, [.. taken.Select(taken => taken.Id)], now, cancellationToken);
+                    ShiftContext(thread, position, -taken.Count(taken => taken.Position <= thread.ContextFromPosition));
                 }
 
                 await ForgetDerivedState(thread, position, cancellationToken);
@@ -179,6 +180,7 @@ public sealed partial class RunService
             else
             {
                 await messages.Unsplice(thread.Id, deletedAt, cancellationToken);
+                ShiftContext(thread, position, deleted.Count);
             }
 
             await ForgetDerivedState(thread, position, cancellationToken);
@@ -290,9 +292,21 @@ public sealed partial class RunService
             return message.AuthorUserId == userId ? null : new MessageChange(MessageChangeOutcome.Forbidden);
         }
 
-        var principal = message.RunId is { } runId ? (await runs.FindRun(runId, cancellationToken))?.PrincipalUserId : null;
+        var principal = message.RunId is { } runId ? (await runs.FindRun(runId, cancellationToken))?.PrincipalUserId : HolderOfCopiedReply(message);
         return principal == userId ? null : new MessageChange(MessageChangeOutcome.Forbidden);
     }
+
+    /// <summary>
+    /// The person a reply that no run wrote belongs to: the one whose private conversation holds it, as a fork's copy
+    /// of a reply does. Null for a reply a run wrote, a handoff note, and anything in a conversation shared with the
+    /// space, where no one person holds it.
+    /// </summary>
+    public static Guid? HolderOfCopiedReply(Message message) =>
+        message is { Role: MessageRole.Assistant, RunId: null }
+        && message.AudienceUserId != Audience.Everyone
+        && !message.Parts.Any(part => part is HandoffPart)
+            ? message.AudienceUserId
+            : null;
 
     /// <summary>The message, or for a reply every shown message of the run that wrote it, in order.</summary>
     private async Task<IReadOnlyList<Message>> FindMessagesOfOne(ChatThread thread, Message message, CancellationToken cancellationToken)
