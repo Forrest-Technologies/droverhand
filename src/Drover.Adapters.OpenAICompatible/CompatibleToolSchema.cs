@@ -1,21 +1,22 @@
-namespace Drover.Adapters.Venice;
+namespace Drover.Adapters.OpenAICompatible;
 
 /// <summary>
-/// Rewrites a tool's JSON schema into the plain subset Venice takes. Tool servers publish full JSON Schema (draft
-/// 2020-12 from n8n's server, for one), and Venice refuses the whole request over keywords it does not take. The
-/// rewrite keeps what a model needs to call the tool:
+/// Rewrites a tool's JSON schema into the plain subset every OpenAI-compatible provider takes. Tool servers publish full
+/// JSON Schema (draft 2020-12 from n8n's server, for one), and a provider with a stricter validator refuses the whole
+/// request over one keyword, so a single tool can stop every run of a bot. The rewrite keeps what a model needs to
+/// call the tool:
 /// <list type="bullet">
 /// <item><c>not</c>, <c>propertyNames</c>, <c>if</c>/<c>then</c>/<c>else</c>, <c>dependentRequired</c>,
 /// <c>dependentSchemas</c> and <c>unevaluatedProperties</c> are dropped. They only narrow what is valid, and the tool
-/// server checks its own input. Keywords Venice is known to take (<c>$schema</c>, <c>const</c>, <c>anyOf</c>,
-/// <c>oneOf</c>, <c>enum</c>, lengths and patterns) are kept as they are.</item>
-/// <item>A <c>type</c> list loses <c>null</c>; one type left becomes that type, several are left out.</item>
+/// server still checks its own input.</item>
 /// <item>A property whose schema is only <c>not</c> (n8n's way to forbid a field) is left out, and out of
 /// <c>required</c>.</item>
-/// <item>Every nested schema is rewritten the same way.</item>
+/// <item>A <c>type</c> list loses <c>null</c>; one type left becomes that type, several are left out.</item>
+/// <item>Every nested schema is rewritten the same way. Everything else (<c>$schema</c>, <c>const</c>, <c>anyOf</c>,
+/// <c>oneOf</c>, <c>enum</c>, lengths, patterns) is kept as it is.</item>
 /// </list>
 /// </summary>
-internal static class VeniceToolSchema
+internal static class CompatibleToolSchema
 {
     #region Private Fields
 
@@ -43,7 +44,8 @@ internal static class VeniceToolSchema
 
     #region Public Methods
 
-    public static ModelTool Simplify(ModelTool tool) => tool with { Schema = Simplify(tool.Schema) };
+    public static IReadOnlyList<ModelTool>? Simplify(IReadOnlyList<ModelTool>? tools) =>
+        tools is { Count: > 0 } ? [.. tools.Select(tool => tool with { Schema = Simplify(tool.Schema) })] : tools;
 
     public static JsonElement Simplify(JsonElement schema)
     {
@@ -52,7 +54,7 @@ internal static class VeniceToolSchema
             return schema;
         }
 
-        using var stream = new System.IO.MemoryStream();
+        using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
             WriteSchema(writer, schema, 0);

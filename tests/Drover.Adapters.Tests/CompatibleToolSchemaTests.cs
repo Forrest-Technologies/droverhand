@@ -1,7 +1,7 @@
 namespace Drover.Adapters.Tests;
 
-/// <summary>A tool server's full JSON Schema reaches Venice as the plain subset it takes.</summary>
-public sealed class VeniceToolSchemaTests
+/// <summary>A tool server's full JSON Schema reaches every OpenAI-compatible provider as the plain subset they all take.</summary>
+public sealed class CompatibleToolSchemaTests
 {
     #region Private Fields
 
@@ -42,7 +42,7 @@ public sealed class VeniceToolSchemaTests
     #region Simplify
 
     [Fact]
-    public void Drops_the_keywords_venice_does_not_take_and_keeps_what_a_model_needs()
+    public void Drops_the_keywords_strict_providers_refuse_and_keeps_what_a_model_needs()
     {
         var simplified = Simplify(ToolServerSchema);
         var text = simplified.GetRawText();
@@ -68,7 +68,7 @@ public sealed class VeniceToolSchemaTests
     }
 
     [Fact]
-    public void Keeps_the_keywords_venice_takes_and_rewrites_inside_combinators()
+    public void Keeps_the_keywords_providers_take_and_rewrites_inside_combinators()
     {
         var simplified = Simplify(ToolServerSchema);
         var skill = simplified.GetProperty("properties").GetProperty("skill").GetProperty("properties");
@@ -102,10 +102,12 @@ public sealed class VeniceToolSchemaTests
 
     #region Wire
 
-    [Fact]
-    public async Task Sends_the_simplified_schema_on_the_wire()
+    [Theory]
+    [InlineData("venice")]
+    [InlineData("openai-compatible")]
+    public async Task Every_compatible_provider_sends_the_simplified_schema_on_the_wire(string provider)
     {
-        var rig = VeniceRig.Start(ConformanceScenarios.PlainReply);
+        var rig = provider == "venice" ? VeniceRig.Start(ConformanceScenarios.PlainReply) : CompatibleRig.Start(ConformanceScenarios.PlainReply);
         using var schema = JsonDocument.Parse(ToolServerSchema);
         var request = new ModelChatRequest(
             [new ModelChatMessage("user", [new ModelText("Make a skill.")])],
@@ -126,7 +128,7 @@ public sealed class VeniceToolSchemaTests
     private static JsonElement Simplify(string schema)
     {
         using var document = JsonDocument.Parse(schema);
-        return VeniceToolSchema.Simplify(document.RootElement);
+        return CompatibleToolSchema.Simplify(document.RootElement);
     }
 
     #endregion

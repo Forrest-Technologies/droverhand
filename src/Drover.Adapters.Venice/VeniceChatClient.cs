@@ -107,7 +107,6 @@ internal sealed class VeniceChatClient(IModelChatClient inner, string modelId, M
                 Temperature = request.Options.Temperature ?? (float?)settings.Temperature,
                 MaxOutputTokens = request.Options.MaxOutputTokens ?? settings.MaxOutputTokens,
                 ResponseFormat = request.Options.ResponseFormat ?? (settings.StructuredOutput && !canCallTools ? "json" : null),
-                Tools = request.Options.Tools is { Count: > 0 } tools ? [.. tools.Select(VeniceToolSchema.Simplify)] : request.Options.Tools,
             },
         };
     }
