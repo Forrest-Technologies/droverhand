@@ -79,6 +79,14 @@ public sealed class RunOptions
     /// </summary>
     public int EarlierToolResultCharacters { get; set; } = 2_000;
 
+    /// <summary>
+    /// How long a result of a run's own tools may be before the model is given its first 6,000 and last 2,000
+    /// characters, with a note to read the rest through <c>tool_result_read</c> by offset or by searching it. The full
+    /// result stays in the <c>tool_calls</c> row. Without this, one long result is sent again on every later model call
+    /// of its run. Zero gives every result whole and offers no reader.
+    /// </summary>
+    public int ToolResultSpillCharacters { get; set; } = 24_000;
+
     public TimeSpan DeltaFlushInterval { get; set; } = TimeSpan.FromMilliseconds(100);
 
     public int DeltaFlushCharacters { get; set; } = 512;

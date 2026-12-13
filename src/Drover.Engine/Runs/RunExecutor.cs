@@ -1293,6 +1293,7 @@ public sealed partial class RunExecutor(
             RecentToolIds = loaded.RecentToolIds,
             ToolQuery = loaded.ToolQuery,
             EarlierToolResultCharacters = session.Options.EarlierToolResultCharacters,
+            ToolResultSpillCharacters = session.Options.ToolResultSpillCharacters,
             Model = model,
             Memory = OfferedMemoryTools(session, loaded) is { Count: > 0 } offered && loaded.Memory is { } memory
                 ? memory with { CanList = offered.Contains("memory.list") }

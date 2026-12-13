@@ -225,7 +225,7 @@ public sealed class DelegationTests(PostgresServer postgres)
         childThread.OwnerUserId.Should().Be(parentThread.OwnerUserId);
         world.Model.Requests[0].Options.Tools!.Single(tool => tool.Name == DelegateTool.MessageBotName)
             .Description.Should().Contain("Voice").And.Contain("Reviews drafts.");
-        world.Model.ToolsOffered[1].Should().Equal(DelegateTool.MessageBotName);
+        world.Model.ToolsOffered[1].Should().Equal(DelegateTool.MessageBotName, LookupTools.ReadResultName);
         world.Script.Instructions[1].Should().Contain("You are Voice.");
         world.Script.Requests[2].Should().Contain(seen => seen.Role == "tool" && seen.Summary.Contains(RunReasons.LoopDetected, StringComparison.Ordinal));
         world.Script.Requests[3].Should().Contain(new SeenMessage("tool", "m1 = \"Make the opening shorter.\""));

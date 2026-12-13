@@ -545,7 +545,7 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
             .Select(BuiltinTool.ModelName);
         world.Model.ToolsOffered[0].Should().BeEquivalentTo(
             ["sandbox_list_files", "time_now", "conversation_show", "conversation_reply_to", "crew_list", "crew_add", "crew_change",
-                "crew_remove", "plan_read", "plan_update", "conversation_read", "conversation_search",
+                "crew_remove", "plan_read", "plan_update", "conversation_read", "conversation_search", LookupTools.ReadResultName,
                 .. automationTools],
             "a new bot is granted no sandbox tool by default");
     }

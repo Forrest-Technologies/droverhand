@@ -60,6 +60,13 @@ public sealed record RunExecution
     public int EarlierToolResultCharacters { get; init; }
 
     /// <summary>
+    /// How long a result of this run's own tools may be before the model is given its opening and its end, with a note
+    /// to read the rest through <c>tool_result_read</c>. Decided once per result, so the model sees one version of it on
+    /// every call. Zero gives every result whole and offers no reader.
+    /// </summary>
+    public int ToolResultSpillCharacters { get; init; }
+
+    /// <summary>
     /// The model the bot talks to, already built for the bot's connection. The engine owns it: it counts steps and
     /// records usage around every call, and disposes it when the step ends.
     /// </summary>
