@@ -66,6 +66,11 @@ public sealed class ConversationSearch : StackPanel
         this.model = model;
         Spacing = Tokens.Number("DvSpace2");
         Padding = new(0, 0, 0, Tokens.Number("DvSpace2"));
+        if (Targets.IsCoarse)
+        {
+            // Keep the search field focused so Clear does not dismiss the keyboard before Click fires.
+            clear.AllowFocusOnInteraction = false;
+        }
 
         var box = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
         box.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });

@@ -165,7 +165,7 @@ public sealed class MessageList : Grid
         failure.Retry += async (_, _) => await (model?.Retry() ?? Task.CompletedTask);
 
         ApplyWidth();
-        column.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace5"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace4"));
+        FitInsets();
         AutomationProperties.SetAutomationId(earlier, "MessageListEarlier");
         AutomationProperties.SetAutomationId(newest, "MessageListNewest");
         earlier.Click += (_, _) => ShowEarlier();
@@ -181,6 +181,7 @@ public sealed class MessageList : Grid
         // The column sits at the foot of the view while it is shorter than the view, and grows upward from there.
         floor.Children.Add(column);
         scroller.Content = floor;
+        SizeChanged += (_, _) => FitInsets();
         scroller.SizeChanged += (_, _) =>
         {
             floor.MinHeight = scroller.ActualHeight;
@@ -211,7 +212,6 @@ public sealed class MessageList : Grid
             ShowDay();
         };
 
-        liveEdge.Padding = new(Tokens.Number("DvSpace4"), 0, Tokens.Number("DvSpace4"), 0);
         live.HorizontalAlignment = HorizontalAlignment.Left;
         live.VerticalAlignment = VerticalAlignment.Bottom;
         liveEdge.Children.Add(live);
@@ -225,11 +225,6 @@ public sealed class MessageList : Grid
         SetRow(newestRow, 2);
         SetRow(liveEdge, 3);
         Children.Add(scroller);
-        newestRow.Padding = new(
-            Tokens.Number("DvSpace4"),
-            Tokens.Number("DvSpace2"),
-            Tokens.Number("DvSpace4"),
-            Tokens.Number("DvSpace2"));
         newestRow.Children.Add(newest);
         newestRow.SizeChanged += (_, _) => RefreshJumpBounds();
         Children.Add(newestRow);
@@ -572,6 +567,19 @@ public sealed class MessageList : Grid
         {
             column.MaxWidth = liveEdge.MaxWidth = newestRow.MaxWidth = width;
         }
+    }
+
+    // Match the composer's phone inset so Jump, the live edge and the bubbles share one vertical edge on a Duo outer.
+    private void FitInsets()
+    {
+        var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
+        var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
+        var top = Tokens.Number("DvSpace5");
+        var bottom = Tokens.Number("DvSpace4");
+        var jumpBlock = Tokens.Number("DvSpace2");
+        column.Padding = new(inline, top, inline, bottom);
+        liveEdge.Padding = new(inline, 0, inline, 0);
+        newestRow.Padding = new(inline, jumpBlock, inline, jumpBlock);
     }
 
     private void DisplayChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)

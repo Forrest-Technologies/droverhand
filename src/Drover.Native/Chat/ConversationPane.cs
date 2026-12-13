@@ -25,7 +25,7 @@ public sealed class ConversationPane : Grid
     // One state for a conversation that could not be read, kept while it is read again so the button keeps the focus.
     private readonly EmptyState loadFailed = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 
-    private readonly Border center = new() { Padding = new(Tokens.Number("DvSpace4")) };
+    private readonly Border center = new();
 
     private readonly Border readBox = new();
 
@@ -69,8 +69,8 @@ public sealed class ConversationPane : Grid
         AutomationProperties.SetLiveSetting(loading, AutomationLiveSetting.Polite);
 
         readBox.Child = readHint;
-        readBox.Padding = Tokens.Space("DvSpace4", "DvSpace3");
         readBox.BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0);
+        FitInsets();
         SetRow(composer, 1);
         SetRow(readBox, 1);
         SetRow(statusHost, 2);
@@ -81,6 +81,7 @@ public sealed class ConversationPane : Grid
 
         // The messages stand above the composer and move when it grows or shrinks, as when its words wrap onto
         // another line. A browser keeps their accessible boxes where they were until they are built again.
+        SizeChanged += (_, _) => FitInsets();
         composer.SizeChanged += (_, change) =>
         {
             if (change.PreviousSize.Height != change.NewSize.Height)
@@ -167,6 +168,16 @@ public sealed class ConversationPane : Grid
     #endregion
 
     #region Private Methods
+
+    // Match the composer's phone inset so empty and read-only chrome share the same edge as the message list.
+    private void FitInsets()
+    {
+        var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
+        var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
+        var block = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
+        center.Padding = new(inline);
+        readBox.Padding = new(inline, block, inline, block);
+    }
 
     private void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
     {
