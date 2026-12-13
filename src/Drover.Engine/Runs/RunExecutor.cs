@@ -1265,6 +1265,8 @@ public sealed partial class RunExecutor(
                 KeepRecentMessages = loaded.Bot.MemorySettings.KeepRecentMessages,
             },
             Tools = tools,
+            DirectToolLimit = session.Options.DirectToolLimit,
+            ToolFindLimit = session.Options.ToolFindLimit,
             Model = model,
             Memory = OfferedMemoryTools(session, loaded) is { Count: > 0 } offered && loaded.Memory is { } memory
                 ? memory with { CanList = offered.Contains("memory.list") }

@@ -31,6 +31,8 @@ public sealed class ScriptedModel(params IReadOnlyList<ModelOutput>[] turns)
 
     private readonly ConcurrentQueue<string?> instructions = new();
 
+    private readonly ConcurrentQueue<IReadOnlyList<string>> offered = new();
+
     private readonly TaskCompletionSource paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     #endregion
@@ -42,6 +44,9 @@ public sealed class ScriptedModel(params IReadOnlyList<ModelOutput>[] turns)
     /// <summary>The system instructions each call was given beside its messages, in the order of <see cref="Requests"/>.</summary>
     public IReadOnlyList<string?> Instructions => [.. instructions];
 
+    /// <summary>The names of the tools each call was offered, in the order of <see cref="Requests"/>.</summary>
+    public IReadOnlyList<IReadOnlyList<string>> Offered => [.. offered];
+
     /// <summary>Completes when a call reaches a <see cref="PauseOutput"/>.</summary>
     public Task Paused => paused.Task;
 
@@ -49,10 +54,11 @@ public sealed class ScriptedModel(params IReadOnlyList<ModelOutput>[] turns)
 
     #region Public Methods
 
-    public IReadOnlyList<ModelOutput> NextTurn(IReadOnlyList<SeenMessage> request, string? instructionsGiven = null)
+    public IReadOnlyList<ModelOutput> NextTurn(IReadOnlyList<SeenMessage> request, string? instructionsGiven = null, IReadOnlyList<string>? toolsOffered = null)
     {
         requests.Enqueue(request);
         instructions.Enqueue(instructionsGiven);
+        offered.Enqueue(toolsOffered ?? []);
         return remaining.TryDequeue(out var turn)
             ? turn
             : throw new InvalidOperationException($"The model was called {requests.Count} times; the script has fewer turns.");

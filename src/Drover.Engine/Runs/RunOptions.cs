@@ -52,6 +52,16 @@ public sealed class RunOptions
     /// </summary>
     public int SummaryKeepsRecentMessages { get; set; } = 6;
 
+    /// <summary>
+    /// The most tools a run shows the model by name. Past it, tool servers' tools that do not fit are found and called
+    /// through <c>tools_find</c> and <c>tools_use</c>, so a bot granted hundreds of tools does not send every
+    /// definition on every model call. Built-in tools are always listed. Zero lists every tool.
+    /// </summary>
+    public int DirectToolLimit { get; set; } = 30;
+
+    /// <summary>The most tools one <c>tools_find</c> search returns.</summary>
+    public int ToolFindLimit { get; set; } = 10;
+
     public TimeSpan DeltaFlushInterval { get; set; } = TimeSpan.FromMilliseconds(100);
 
     public int DeltaFlushCharacters { get; set; } = 512;

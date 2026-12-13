@@ -101,6 +101,7 @@ public sealed class AgentWorld(IServiceProvider services, Guid spaceId, Guid use
                     InputSchema = tool.InputSchema,
                     Sensitivity = spec.Sensitivity,
                     RequiresApproval = spec.RequiresApproval,
+                    DefinedByServer = spec.DefinedByServer,
                 });
             }
 

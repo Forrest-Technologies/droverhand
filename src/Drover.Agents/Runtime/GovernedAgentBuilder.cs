@@ -16,15 +16,25 @@ public static class GovernedAgentBuilder
         ILoggerFactory loggerFactory)
     {
         var tools = run.Execution.Tools.Select(definition => ToTool(definition, run)).ToList();
-        RejectDuplicateNames(tools.Select(tool => tool.Name));
+        var split = ListedTools.Split(run.Execution.Tools, run.Execution.DirectToolLimit);
+        HashSet<string> unlisted = [.. split.Lookup.Select(definition => definition.Name)];
+        var lookup = unlisted.Count == 0
+            ? null
+            : new ToolLookup(
+                [.. tools.Where(tool => unlisted.Contains(tool.Name)).OfType<AIFunction>()],
+                tools.Where(tool => !unlisted.Contains(tool.Name)).Select(tool => tool.Name),
+                run.Execution.ToolFindLimit);
+        RejectDuplicateNames([.. tools.Select(tool => tool.Name), .. (lookup?.MetaTools ?? []).Select(tool => tool.Name)]);
 
         options.Id ??= run.Execution.Bot.BotId.ToString("N");
         options.Name ??= run.Execution.Bot.Name;
         options.ChatOptions ??= new ChatOptions();
         options.ChatOptions.Instructions ??= run.Execution.Bot.Instructions;
         options.ChatOptions.ModelId ??= run.Execution.Bot.Model;
-        options.ChatOptions.Tools = tools;
-        List<string> catalogNames = [.. tools.Select(tool => tool.Name)];
+        // Every tool stays in the framework's list, so the function middleware wraps it and each call passes the gate.
+        // Past the run's limit, ToolLookupChatClient leaves the unlisted ones out of what the model is sent.
+        options.ChatOptions.Tools = lookup is null ? tools : [.. tools, .. lookup.MetaTools];
+        List<string> catalogNames = [.. tools.Select(tool => tool.Name), .. (lookup?.MetaTools ?? []).Select(tool => tool.Name)];
         options.AIContextProviders = [.. (options.AIContextProviders ?? []).Select(provider => new CapabilityGuard(provider, catalogNames))];
 
         var gate = new ToolGate(run, loggerFactory.CreateLogger<ToolGate>());
@@ -32,7 +42,7 @@ public static class GovernedAgentBuilder
         // tool's picture and the bot's notes are added below them, after the framework has handed the call's messages
         // to history, so neither is ever stored.
         var agent = new UnusableToolText(
-            new ReplyRules(new TransientImages(WithContext(chatClient, run), run), run.Governor))
+            new ReplyRules(new TransientImages(WithContext(lookup is null ? chatClient : new ToolLookupChatClient(chatClient, lookup), run), run), run.Governor))
             .AsAIAgent(options, loggerFactory);
 
         // Keep ChatClientAgent's own middleware ordering. In particular, its per-call history decorator must stay

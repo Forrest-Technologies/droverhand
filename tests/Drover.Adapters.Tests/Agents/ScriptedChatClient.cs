@@ -28,7 +28,7 @@ public sealed class ScriptedChatClient(ScriptedModel model) : IChatClient
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var turn = model.NextTurn([.. messages.SelectMany(Seen)], options?.Instructions);
+        var turn = model.NextTurn([.. messages.SelectMany(Seen)], options?.Instructions, [.. (options?.Tools ?? []).Select(tool => tool.Name)]);
         var messageId = Guid.NewGuid().ToString("N");
 
         foreach (var output in turn)

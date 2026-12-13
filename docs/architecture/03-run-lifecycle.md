@@ -211,6 +211,15 @@ A child run has limits of its own, from its own bot. The tree as a whole is boun
 
 Read-only tools requested together run in parallel. Everything else runs in order: a call that is not read-only waits for the calls that are not read-only listed before it in the same model response.
 
+**Many tools.** Every tool the model is shown costs tokens on every model call, and a bot granted several tool servers can carry hundreds of definitions (on 2026-12-13 one bot sent about 50,000 tokens of tool-server definitions on each call). Past `RunOptions.DirectToolLimit` (default 30; 0 lists every tool) a run lists every built-in tool and the tool servers' tools that fit, in name order, and the model reaches the rest through two lookup tools that the runtime supplies only when something is left over:
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `tools_find` | `query` (1 to 200 characters), `limit` (default 5, at most `RunOptions.ToolFindLimit`, 10) | `[{ name, description, input_schema, asks }]`, from the run's unlisted tools only, name matches first, each description cut at 400 characters |
+| `tools_use` | `name`, `arguments` | the real tool's result |
+
+The split is made once, when the agent is built, and holds for the run. Every tool stays in the framework's own list, so the function middleware wraps it and each call passes the gate; `ToolLookupChatClient`, next to the model, leaves the unlisted ones out of what the model is sent. When the model answers with a `tools_use` call that names an unlisted tool with an object of arguments that has every required property (and no property a closed schema does not allow), that client turns it into the call to the real tool, with the model's call id, before anything else reads the answer. From there it is the real tool's call: the same approval wrapping, gate decision, rules, `tool_calls` row, events and stored history as a direct call. On the way back to the model, a stored call to an unlisted tool is written as the `tools_use` call the model made, so the model is never shown a call to a tool it was not given. A `tools_use` call that cannot be made (an unknown name, a listed tool, missing or unexpected arguments) reaches no tool: it returns an error result that says why. `tools_find` reads only the run's own granted tools and needs no approval. Neither lookup tool has a `tool_calls` row.
+
 ## The runtime boundary
 
 ```csharp
