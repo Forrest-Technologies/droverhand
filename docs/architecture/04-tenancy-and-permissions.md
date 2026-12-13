@@ -346,6 +346,8 @@ A `needs_review` grant counts as `ask` until a human confirms it. On top of that
 
 Pure functions in `Drover.Domain` implement the ordering and the minimum. The SQL function and the C# function are tested against the same table of cases.
 
+`tools_find` and `tools_use`, the lookup tools a run with many tools is given ([03-run-lifecycle.md](03-run-lifecycle.md#executing-a-run)), are the one exception to "every tool is a catalog row". They take no grant of their own because they widen nothing: they reach only the tools in the run's own list, which was built from effective grants, and a call made through `tools_use` is the real tool's call by the time the gate sees it.
+
 ### Approval levels
 
 A grant of `ask` means a call needs a person. The space's approval level says which of those calls still do, once for every bot, so a person does not have to change grant after grant. It never grants a tool, never shows one, and never changes a grant, a rule, or what `allow` and `deny` mean. The levels, strictest first:

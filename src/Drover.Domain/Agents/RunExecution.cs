@@ -31,6 +31,16 @@ public sealed record RunExecution
     public required IReadOnlyList<ToolDefinition> Tools { get; init; }
 
     /// <summary>
+    /// The most tools the model is shown by name. Past it the built-in tools stay listed with the tool servers' tools
+    /// that fit, and the model finds and calls the rest through <c>tools_find</c> and <c>tools_use</c>. Zero lists
+    /// every tool.
+    /// </summary>
+    public int DirectToolLimit { get; init; }
+
+    /// <summary>The most tools one <c>tools_find</c> search returns.</summary>
+    public int ToolFindLimit { get; init; } = 10;
+
+    /// <summary>
     /// The model the bot talks to, already built for the bot's connection. The engine owns it: it counts steps and
     /// records usage around every call, and disposes it when the step ends.
     /// </summary>

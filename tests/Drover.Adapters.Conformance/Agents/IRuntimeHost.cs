@@ -11,4 +11,4 @@ public interface IRuntimeHost : IAsyncDisposable
 
 
 /// <summary>A tool to grant the bot in a conformance run.</summary>
-public sealed record ToolSpec(string Name, ToolSensitivity Sensitivity = ToolSensitivity.Read, bool RequiresApproval = false);
+public sealed record ToolSpec(string Name, ToolSensitivity Sensitivity = ToolSensitivity.Read, bool RequiresApproval = false, bool DefinedByServer = false);

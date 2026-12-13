@@ -50,6 +50,15 @@ public sealed class ToolGate(RunContext run, ILogger logger)
         Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>> next,
         CancellationToken cancellationToken)
     {
+        if (context.Function.GetService<ToolLookup.MetaFunction>() is not null)
+        {
+            // tools_find reads the run's own granted tools, and tools_use runs only to say why a call could not be
+            // made. Neither reaches a tool: a valid tools_use call is the real tool's call by the time it gets here.
+            var answer = (ToolOutcome)(await next(context, cancellationToken))!;
+            run.RecordOutcome(context.CallContent.CallId, answer.IsError);
+            return answer.Result;
+        }
+
         var definition = CatalogDefinition(context.Function);
         var wrapped = context.Function.GetService<ApprovalRequiredAIFunction>() is not null;
         var request = await BuildRequest(context, definition, wrapped, cancellationToken);
