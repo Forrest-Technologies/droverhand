@@ -13,6 +13,21 @@ AGENT = "Microsoft.Agents.AI"
 REVIEW = f"### [{AI} 11.1.0](https://github.com/dotnet/extensions/releases/tag/v11.1.0)"
 
 
+class PlanCatalog(unittest.TestCase):
+    def test_only_listed_models_raise_the_minimum_client_version(self):
+        verify = runpy.run_path(str(Path(__file__).with_name("check-plan-catalog.py")))["check"]
+        models = [
+            {"visibility": "list", "minimal_client_version": "0.9.0"},
+            {"visibility": "list", "minimal_client_version": "0.10.0"},
+            {"visibility": "hide", "minimal_client_version": "0.11.0"},
+        ]
+        verify("0.10.0", models)
+        with self.assertRaisesRegex(SystemExit, "need 0.10.0"):
+            verify("0.9.1", models)
+        with self.assertRaisesRegex(SystemExit, "No listed models"):
+            verify("0.10.0", [])
+
+
 class Releases(unittest.TestCase):
     def test_each_new_version_is_reported_including_previews(self):
         versions = ["11.1.0", "11.2.0-preview.2", "11.2.0-preview.10"]
