@@ -132,6 +132,7 @@ public sealed class OpenAIPlanProvider(IHttpClientFactory httpClients, IOptionsM
     private async Task<List<PlanModel>> ReadModels(ModelEndpoint connection, string? apiKey, CancellationToken cancellation)
     {
         using var request = ModelListRequest(connection, apiKey);
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
 
         if (!string.IsNullOrEmpty(apiKey))
         {

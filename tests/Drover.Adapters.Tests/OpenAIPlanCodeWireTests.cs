@@ -212,6 +212,7 @@ public sealed class OpenAIPlanCodeWireTests
         settings.CurrentValue = new OpenAIPlanOptions();
         var refreshed = await provider.ListModels(endpoint, token, Token);
 
+        wire.Sent.Should().AllSatisfy(request => request.Headers.CacheControl!.NoCache.Should().BeTrue());
         first.Select(model => model.Id).Should().Equal("gpt-6.2-astra");
         refreshed.Select(model => model.Id).Should().Equal("gpt-6.3-astra", "future-model");
         wire.Sent.Select(request => request.RequestUri!.Query).Should().Equal("?client_version=0.159.3", "?client_version=0.177.4");
