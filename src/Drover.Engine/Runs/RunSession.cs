@@ -644,7 +644,7 @@ public sealed class RunSession(
                 tool?.Tool.Name ?? modelName,
                 tool?.Tool.Title ?? tool?.Tool.Name ?? modelName,
                 redactor.Redact(arguments).GetRawText(),
-                (tool is null ? GrantEffect.Deny : EffectNow(tool, tool.Effect, LoadedApprovalLevel)).ToString().ToLowerInvariant(),
+                Effect(tool, modelName).ToString().ToLowerInvariant(),
                 via));
     }
 
@@ -809,6 +809,11 @@ public sealed class RunSession(
     #endregion
 
     #region Private Methods
+
+    // A lookup tool is in no catalog and needs no grant: it always runs, and what it passes on meets the gate itself.
+    private GrantEffect Effect(RunTool? tool, string modelName) => tool is not null
+        ? EffectNow(tool, tool.Effect, LoadedApprovalLevel)
+        : LookupTools.Is(modelName) ? GrantEffect.Allow : GrantEffect.Deny;
 
     private ToolCallState Call(string callId) => calls.GetOrAdd(callId, _ => new ToolCallState());
 

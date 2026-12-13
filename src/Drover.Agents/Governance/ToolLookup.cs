@@ -45,9 +45,9 @@ public sealed class ToolLookup
 
     #region Constants
 
-    public const string FindName = "tools_find";
+    public const string FindName = LookupTools.FindName;
 
-    public const string UseName = "tools_use";
+    public const string UseName = LookupTools.UseName;
 
     /// <summary>What a tool event says about a call the model made through <c>tools_use</c>.</summary>
     public const string Via = "tools.use";

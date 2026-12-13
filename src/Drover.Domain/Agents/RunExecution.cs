@@ -54,6 +54,12 @@ public sealed record RunExecution
     public string? ToolQuery { get; init; }
 
     /// <summary>
+    /// How long a tool result from an earlier run in the thread may be before the model is given only its opening.
+    /// This run's own results are always given whole. Zero gives every result whole.
+    /// </summary>
+    public int EarlierToolResultCharacters { get; init; }
+
+    /// <summary>
     /// The model the bot talks to, already built for the bot's connection. The engine owns it: it counts steps and
     /// records usage around every call, and disposes it when the step ends.
     /// </summary>

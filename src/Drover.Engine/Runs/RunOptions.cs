@@ -72,6 +72,13 @@ public sealed class RunOptions
     /// <summary>How far back a bot's tool calls count as recent use when the likely tools are picked.</summary>
     public int RecentToolDays { get; set; } = 30;
 
+    /// <summary>
+    /// How long a tool result from an earlier run in the thread may be before the model is given only its opening,
+    /// with a note to call the tool again for the rest. A run's own results are always given whole, so this only stops
+    /// one long result from being sent again on every later model call. Zero gives every result whole.
+    /// </summary>
+    public int EarlierToolResultCharacters { get; set; } = 2_000;
+
     public TimeSpan DeltaFlushInterval { get; set; } = TimeSpan.FromMilliseconds(100);
 
     public int DeltaFlushCharacters { get; set; } = 512;

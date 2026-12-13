@@ -163,6 +163,21 @@ public sealed class IndirectToolCallTests(PostgresServer postgres)
         world.Model.ToolsOffered[0].Should().Contain("weather__alerts").And.NotContain("weather__forecast");
     }
 
+    [Fact]
+    public async Task A_search_is_reported_as_allowed_since_it_needs_no_grant()
+    {
+        var script = new ScriptedModel([new ToolCallOutput("c1", "tools_find", """{"query":"weather"}""")], [new TextOutput("Found it.")]);
+        await using var world = await Weather(script, GrantEffect.Allow, GrantEffect.Allow, TrustLevel.Trusted);
+        StartHost(world, lookedUp: true);
+
+        var runId = await world.Post(await world.NewThread(), "What can you do about weather?");
+        (await world.WaitForStatus(runId, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+
+        var requested = await Requested(world, runId);
+        requested.ToolName.Should().Be("tools_find");
+        requested.Effect.Should().Be("allow");
+    }
+
     #endregion
 
     #region Private Methods

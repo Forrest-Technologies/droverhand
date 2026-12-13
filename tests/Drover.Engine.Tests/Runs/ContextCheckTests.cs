@@ -72,12 +72,13 @@ public sealed class ContextCheckTests(PostgresServer postgres)
             await world.WaitForStatus(await world.Post(thread, "Check once more."), RunStatus.Completed);
             var followUp = world.Model.Requests.Skip(4).ToList();
             followUp.Should().HaveCount(2);
-            foreach (var request in followUp)
-            {
-                var history = request.Messages.SelectMany(message => message.Contents).OfType<ModelToolResult>();
-                history.Take(3).Select(item => item.Result.GetRawText())
-                    .Should().Equal(results.Select(item => item.Result.GetRawText()));
-            }
+
+            // The earlier run's long results are given cut to their opening, the same way on every call of the later
+            // run, so that run still reuses its own cache.
+            var earlier = followUp.Select(request => request.Messages.SelectMany(message => message.Contents)
+                .OfType<ModelToolResult>().Take(3).Select(item => item.Result.GetRawText()).ToList()).ToList();
+            earlier[0].Should().HaveCount(3).And.OnlyContain(text => text.Contains("This result is from an earlier turn", StringComparison.Ordinal));
+            earlier[1].Should().Equal(earlier[0]);
         }
     }
 
