@@ -1696,7 +1696,13 @@ public sealed partial class RunExecutor(
 
         if (Find<ModelProviderException>(failure) is { } provider)
         {
-            logger.LogWarning("Run {RunId} failed at the model provider: {Failure}", session.RunId, provider.Failure);
+            // The reason is the adapter's sanitized reading of the error body: a code and the fields refused, never the input.
+            logger.LogWarning(
+                "Run {RunId} failed at the model provider: {Failure} (HTTP {Status}) {Reason}",
+                session.RunId,
+                provider.Failure,
+                provider.HttpStatus,
+                provider.ProviderReason);
             return (RunStatus.Failed, null, new RunError(provider.Failure is ModelFailure.TooLong ? "context_too_long" : provider.Failure.ToWireName(), provider.Message));
         }
 

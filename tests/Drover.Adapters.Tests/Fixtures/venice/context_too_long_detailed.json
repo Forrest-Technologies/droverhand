@@ -1,0 +1,12 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: a context-length refusal in Venice's DetailedError shape, a string error rather than OpenAI's coded object. Not captured from the live API.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "/chat/completions",
+      "status": 400,
+      "body": { "error": "This model's maximum context length is 131072 tokens. Please reduce the length of the messages.", "details": {} }
+    }
+  ]
+}
