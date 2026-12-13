@@ -23,13 +23,22 @@ const site = createServer((_, response) => {
         <label>Market<select id="market"><option>ADA</option><optgroup label="Unavailable" disabled><option>ETH</option></optgroup>
         <option>BTC</option></select></label>
         <input type="password" aria-label="Protected value" value="hidden">
+        <input style="-webkit-text-security:disc" aria-label="Masked entry" value="css-hidden-value">
         <button>Submit sample</button></form><output></output>
+        <a href="/bot-detail/182562?access_token=must-not-leak#private">APY</a>
+        <div style="display:contents"><span onclick="this.dataset.open='true'" title="More options">⋮</span></div>
+        <sample-panel></sample-panel>
         <script>document.querySelector("form").onsubmit = e => {
             e.preventDefault();
             document.querySelector("output").textContent = document.querySelector("#message").value;
             console.log("Sample sent");
         };
         document.querySelector('[type="password"]').addEventListener("input", event => console.log("private " + event.target.value));
+        const panel = document.querySelector("sample-panel").attachShadow({ mode: "open" });
+        panel.innerHTML = '<h2>Shadow portfolio</h2><span id="shadow-label">Open strategy</span>'
+            + '<button aria-labelledby="shadow-label">ignored fallback</button>'
+            + '<label>Shadow note<input></label>';
+        panel.querySelector("button").onclick = () => document.querySelector("output").textContent = "shadow clicked";
         </script>`);
 });
 let context;
@@ -74,12 +83,29 @@ try {
     assert.equal(read.tab, tab);
     assert.deepEqual(read.capabilities, { tabScreenshot: false, nativeInput: false });
     assert.match(read.text, /Sample mobile form/u);
-    assert.doesNotMatch(JSON.stringify(read), /Protected value|hidden/u);
+    assert.match(read.text, /Shadow portfolio/u);
+    assert.doesNotMatch(read.text, /Stop · Sample bot|controls this tab/u);
+    assert.doesNotMatch(JSON.stringify(read), /Protected value|Masked entry|hidden/u);
     const field = read.elements.find(item => item.role === "textbox");
     const email = read.elements.find(item => item.name === "Email address");
     const allocation = read.elements.find(item => item.role === "spinbutton");
     const market = read.elements.find(item => item.role === "combobox");
     const button = read.elements.find(item => item.role === "button");
+    const shadowButton = read.elements.find(item => item.name === "Open strategy");
+    const shadowField = read.elements.find(item => item.name === "Shadow note");
+    const link = read.elements.find(item => item.role === "link");
+    assert(shadowButton?.ref, "the open shadow-root button had no ref");
+    assert(shadowField?.ref, "the open shadow-root field had no ref");
+    assert.equal(link?.href, `${url}bot-detail/182562`);
+    assert.doesNotMatch(JSON.stringify(link), /access_token|must-not-leak|private/u);
+    await assert.rejects(run({ action: "click", element: link.ref }), /protected address/u);
+    assert.equal(page.url(), url);
+    const menu = read.elements.find(item => item.name === "More options");
+    assert(menu?.ref);
+    await run({ action: "click", element: menu.ref });
+    assert.equal(await page.locator('[title="More options"]').getAttribute("data-open"), "true");
+    const repeatedRead = await run({ action: "read" });
+    assert.equal(repeatedRead.elements.find(item => item.name === "Open strategy")?.ref, shadowButton.ref);
     await popup.bringToFront();
     assert.equal(await popup.evaluate(async id => (await chrome.tabs.get(id)).active, tab), false);
     await run({ action: "type", element: field.ref, text: "Hello from the sample" });
@@ -91,6 +117,12 @@ try {
     await run({ action: "type", element: field.ref, text: "Hello from the sample" });
     await run({ action: "type", element: email.ref, text: "sample@example.test" });
     assert.equal(await page.locator("#email").inputValue(), "sample@example.test");
+    await run({ action: "type", element: shadowField.ref, text: "visible in a web component" });
+    assert.equal(await page.locator("sample-panel").evaluate(node => node.shadowRoot.querySelector("input").value),
+        "visible in a web component");
+    await run({ action: "key", keys: ["control", "a"] });
+    await run({ action: "key", keys: ["backspace"] });
+    assert.equal(await page.locator("sample-panel").evaluate(node => node.shadowRoot.querySelector("input").value), "");
     await run({ action: "type", element: allocation.ref, text: "40" });
     assert.equal(await page.locator("#allocation").inputValue(), "40");
     await assert.rejects(run({ action: "type", element: allocation.ref, text: "invalid" }), /valid number/u);
@@ -125,9 +157,13 @@ try {
     await page.locator("#message").evaluate(node => { node.readOnly = false; });
     await run({ action: "type", element: field.ref, text: "Hello from the sample" });
     await page.locator("#message").evaluate(node => node.setAttribute("aria-label", "Sample message"));
-    assert.equal(await popup.evaluate(async id => (await chrome.tabs.get(id)).active, tab), true);
+    assert.equal(await popup.evaluate(async id => (await chrome.tabs.get(id)).active, tab), false);
     await run({ action: "click", element: button.ref });
     assert.equal(await page.locator("output").innerText(), "Hello from the sample");
+    await run({ action: "click", element: shadowButton.ref });
+    assert.equal(await page.locator("output").innerText(), "shadow clicked");
+    await page.locator("sample-panel").evaluate(node => node.shadowRoot.querySelector("button").remove());
+    await assert.rejects(run({ action: "click", element: shadowButton.ref }), /current element references/u);
     const log = await run({ action: "console" });
     assert(log.entries.some(entry => entry.text === "Sample sent"));
     const handoff = run({ action: "handoff", find: "Protected value" });
@@ -169,6 +205,13 @@ try {
     await stopped;
     assert.equal(await page.evaluate(() => window[Symbol.for("droverhand.console")] === undefined), true);
     await page.locator("#drover-browser-control").waitFor({ state: "detached" });
+    await page.evaluate(() => {
+        document.body.replaceChildren();
+        setTimeout(() => { document.body.innerHTML = "<button>Late content</button>"; }, 250);
+    });
+    const late = await run({ action: "read" });
+    assert.equal(late.elements[0].name, "Late content");
+    assert.doesNotMatch(late.text, /Stop|controls this tab/u);
     await popup.evaluate(() => globalThis.release());
     console.log("Chromium touch and scripting checks passed.");
 } finally {

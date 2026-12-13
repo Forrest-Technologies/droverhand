@@ -25,7 +25,7 @@ export async function mobileAction(tab, request, owner, signal) {
 
     const { action, element, x, y, toX, toY, text, keys, button, amount, direction, find, offset } = request;
     const input = Object.fromEntries(Object.entries({
-        action, element, x, y, toX, toY, text, keys, button, amount, direction, find, offset,
+        action, element, x, y, toX, toY, text, keys, button, amount, direction, find, offset, server: owner.origin,
     }).filter(([, value]) => value !== undefined));
     if (["watch", "read", "console"].includes(action)) {
         const messages = await inject(tab.id, pageConsole, [origin, action], "MAIN").catch(error => {
@@ -50,7 +50,18 @@ export async function mobileAction(tab, request, owner, signal) {
             await inject(tab.id, pageConsole, [origin, "pause"], "MAIN");
         }
         signal?.throwIfAborted();
-        const result = await inject(tab.id, webPage, [origin, owner.bot, input]);
+        let result = await inject(tab.id, webPage, [origin, owner.bot, input]);
+        if (action === "read" && !find && !offset) {
+            for (const delay of [150, 300, 450]) {
+                if (result.text || result.elements?.length) break;
+                await new Promise(resolve => setTimeout(resolve, delay));
+                signal?.throwIfAborted();
+                result = await inject(tab.id, webPage, [origin, owner.bot, input]);
+            }
+            if (!result.text && !result.elements?.length) {
+                throw new Error("No readable page content appeared yet. Wait for this tab to load and read it again.");
+            }
+        }
         signal?.throwIfAborted();
         if (privateEntry && result.userEntered === true) {
             await inject(tab.id, pageConsole, [origin, "resume"], "MAIN");
@@ -134,6 +145,7 @@ async function webPage(origin, bot, input) {
             if (host.parentNode !== document.documentElement) document.documentElement.append(host);
             if (host.getAttribute("style") !== style) host.setAttribute("style", style);
             host.removeAttribute("hidden");
+            host.removeAttribute("inert");
         });
         const shadow = host.attachShadow({ mode: "closed" });
         const button = document.createElement("button");
@@ -180,9 +192,9 @@ async function webPage(origin, bot, input) {
         shadow.append(actions, status, cursor);
         document.documentElement.append(host);
         guard.observe(document.documentElement, { childList: true });
-        guard.observe(host, { attributes: true, attributeFilter: ["style", "hidden"] });
+        guard.observe(host, { attributes: true, attributeFilter: ["style", "hidden", "inert"] });
         state = globalThis.__droverHandTab = {
-            host, cursor, refs: new Map(), counter: 0,
+            host, cursor, refs: new Map(), reverseRefs: new WeakMap(), counter: crypto.getRandomValues(new Uint32Array(1))[0],
             handoff() {
                 button.textContent = "Stop";
                 status.textContent = "Your turn · enter sensitive information";
@@ -211,35 +223,122 @@ async function webPage(origin, bot, input) {
         };
     }
 
-    const sensitive = node => node?.matches('input[type="password"], input[type="file"], [autocomplete^="cc-"],'
+    const sensitive = node => node?.matches('input[type="password"], input[type="file"], input[type="hidden"], [autocomplete^="cc-"],'
         + '[autocomplete*="password"], [autocomplete="one-time-code"]')
+        || /(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:\s|$)/iu.test(node?.getAttribute("autocomplete") ?? "")
+        || node instanceof Element && (getComputedStyle(node).webkitTextSecurity || "none") !== "none"
         || /\bauth(?:entication|orization)?\b|credential|one.?time|otp|passcode|password|secret|token|api.?key|verification.?code|credit.?card|card.?number|security.?code|\bcvv\b/iu
             .test([node?.id, node?.name, node?.getAttribute("aria-label"), node?.placeholder,
                 node?.labels?.[0]?.innerText].join(" "));
+    const childrenOf = node => {
+        if (node instanceof HTMLSlotElement) {
+            const assigned = node.assignedElements({ flatten: true });
+            if (assigned.length) return assigned;
+        }
+        if (node instanceof Element && node.shadowRoot) return [...node.shadowRoot.children];
+        return [...(node.children ?? [])];
+    };
+    const composedElements = root => {
+        const found = [];
+        const visit = node => {
+            if (!(node instanceof Element) || node === state.host) return;
+            if (node.hidden || node.getAttribute("aria-hidden") === "true" || node.inert) return;
+            found.push(node);
+            for (const child of childrenOf(node)) visit(child);
+        };
+        for (const child of root?.children ?? []) visit(child);
+        return found;
+    };
+    const visible = node => !node.hidden && node.getAttribute("aria-hidden") !== "true"
+        && getComputedStyle(node).visibility === "visible"
+        && (node.getClientRects().length > 0 || getComputedStyle(node).display === "contents");
+    const accessibleName = node => {
+        const root = node.getRootNode();
+        const labelledBy = (node.getAttribute("aria-labelledby") ?? "").trim().split(/\s+/u)
+            .filter(Boolean).map(id => root.getElementById?.(id)?.textContent?.trim()
+                || document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+        return (node.getAttribute("aria-label") || labelledBy || node.labels?.[0]?.innerText || node.alt
+            || node.title || node.querySelector("svg title")?.textContent || node.innerText || node.placeholder || "").trim().replace(/\s+/gu, " ").slice(0, 512);
+    };
+    const roleOf = node => {
+        if (node.getAttribute("role")) return node.getAttribute("role");
+        if (node.tagName === "INPUT") {
+            if (["button", "image", "reset", "submit"].includes(node.type)) return "button";
+            if (["checkbox", "radio"].includes(node.type)) return node.type;
+            if (node.type === "number") return "spinbutton";
+            if (node.type === "range") return "slider";
+            if (node.type === "search") return "searchbox";
+            return node.type === "hidden" ? "" : "textbox";
+        }
+        if (!node.matches("a,select,textarea") && (node.matches("[onclick], [aria-haspopup]")
+            || node.matches("[tabindex], [aria-label], [title]") && getComputedStyle(node).cursor === "pointer")) return "button";
+        return ({ A: "link", BUTTON: "button", SELECT: "combobox", TEXTAREA: "textbox",
+            SUMMARY: "button" })[node.tagName] || (node.isContentEditable ? "textbox" : "");
+    };
+    const safeHref = node => {
+        if (!(node instanceof HTMLAnchorElement)) return undefined;
+        try {
+            const url = new URL(node.href, location.href);
+            return /^https?:$/u.test(url.protocol) && !url.username && !url.password
+                ? `${url.origin}${url.pathname}`.slice(0, 512) : undefined;
+        } catch {
+            return undefined;
+        }
+    };
+    const textOf = root => {
+        const pieces = [];
+        const visit = node => {
+            if (node instanceof Text) {
+                const value = node.data.trim();
+                if (value) pieces.push(value);
+                return;
+            }
+            if (!(node instanceof Element) || node === state.host || !visible(node)
+                || ["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(node.tagName) || sensitive(node)) return;
+            if (node instanceof HTMLSlotElement) {
+                const assigned = node.assignedNodes({ flatten: true });
+                if (assigned.length) {
+                    for (const child of assigned) visit(child);
+                    return;
+                }
+            }
+            const root = node.shadowRoot ?? node;
+            for (const child of root.childNodes) visit(child);
+        };
+        for (const child of root?.childNodes ?? []) visit(child);
+        return pieces.join("\n").replace(/[ \t]+/gu, " ");
+    };
     const done = { done: true };
     if (input.action === "watch") return done;
     if (input.action === "read") {
         const elements = [];
         const find = (input.find ?? "").toLowerCase();
         const offset = input.offset ?? 0;
-        const selector = 'a[href],button,input,textarea,select,[role],[contenteditable=true]';
-        state.refs.clear();
+        const interactiveRoles = new Set(["button", "checkbox", "combobox", "link", "listbox", "menuitem",
+            "menuitemcheckbox", "menuitemradio", "treeitem", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox"]);
+        for (const [ref, reference] of state.refs) {
+            if (!reference.deref()?.isConnected) state.refs.delete(ref);
+        }
         let count = 0;
-        for (const node of document.querySelectorAll(selector)) {
-            if (node.hidden || node.disabled || !node.getClientRects().length || sensitive(node)) continue;
-            const name = (node.getAttribute("aria-label") || node.labels?.[0]?.innerText || node.innerText
-                || node.placeholder || node.title || "").trim().slice(0, 512);
-            const role = node.getAttribute("role") || ({ A: "link", SELECT: "combobox", BUTTON: "button",
-                INPUT: ["checkbox", "radio"].includes(node.type) ? node.type
-                    : node.type === "number" ? "spinbutton" : "textbox" })[node.tagName] || "textbox";
-            if (find && !`${role} ${name}`.toLowerCase().includes(find)) continue;
+        for (const node of composedElements(document.body)) {
+            const role = roleOf(node);
+            if (!interactiveRoles.has(role) || !visible(node) || node.disabled || sensitive(node)) continue;
+            const name = accessibleName(node);
+            const href = safeHref(node);
+            if (find && !`${role} ${name} ${href ?? ""}`.toLowerCase().includes(find)) continue;
             if (count++ < offset) continue;
             if (elements.length >= 100) continue;
-            const ref = `m${++state.counter}`;
-            state.refs.set(ref, node);
-            elements.push({ ref, role, name });
+            let ref = state.reverseRefs.get(node);
+            if (!ref) {
+                ref = `m${++state.counter}`;
+                state.reverseRefs.set(node, ref);
+                state.refs.set(ref, new WeakRef(node));
+            } else if (!state.refs.has(ref)) {
+                state.refs.set(ref, new WeakRef(node));
+            }
+            elements.push({ ref, role, name, ...(href ? { href } : {}) });
         }
-        const lines = (document.body?.innerText ?? "").split("\n");
+        const lines = textOf(document.body).split("\n");
         const text = (find ? lines.filter(line => line.toLowerCase().includes(find)) : lines).join("\n");
         const start = Math.floor(offset / 100) * 8000;
         return { title: document.title.slice(0, 512), text: text.slice(start, start + 8000), elements,
@@ -260,13 +359,13 @@ async function webPage(origin, bot, input) {
     }
     if (input.action === "handoff") {
         const find = String(input.find ?? "").toLowerCase();
-        const candidates = [...document.querySelectorAll("input,textarea")].filter(item => sensitive(item));
+        const candidates = composedElements(document.body).filter(item => item.matches("input,textarea") && visible(item) && sensitive(item));
         const field = candidates.find(item => [item.getAttribute("aria-label"), item.labels?.[0]?.innerText,
             item.placeholder, item.name, item.id].join(" ").toLowerCase().includes(find));
         if (!find || !field) return fail("No matching sensitive field is visible. Give part of its label in find.");
         field.scrollIntoView({ block: "center", inline: "nearest" });
         field.focus();
-        if (document.activeElement !== field || !field.isConnected || location.origin !== origin) {
+        if (field.getRootNode().activeElement !== field || !field.isConnected || location.origin !== origin) {
             return fail("The sensitive field could not be focused.");
         }
         const box = field.getBoundingClientRect();
@@ -276,13 +375,15 @@ async function webPage(origin, bot, input) {
         return continued ? { done: true, userEntered: true } : fail("Sensitive input handoff was stopped.");
     }
 
-    const node = input.element ? state.refs.get(input.element) : null;
+    const node = input.element ? state.refs.get(input.element)?.deref() : null;
     if (input.element && !node?.isConnected) return fail("Read this page again for current element references.");
     if (node) node.scrollIntoView({ block: "nearest", inline: "nearest" });
     const box = node?.getBoundingClientRect();
     const x = box ? box.left + box.width / 2 : input.x ?? innerWidth / 2;
     const y = box ? box.top + box.height / 2 : input.y ?? innerHeight / 2;
-    const target = node ?? (input.action === "key" ? document.activeElement : document.elementFromPoint(x, y));
+    let focused = document.activeElement;
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+    const target = node ?? (input.action === "key" ? focused : document.elementFromPoint(x, y));
     if (!target || target === state.host || sensitive(target)) return fail("That target is protected or unavailable.");
     const move = async (left, top) => {
         const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -295,10 +396,29 @@ async function webPage(origin, bot, input) {
     const live = () => state.host.isConnected && target.isConnected && location.origin === origin && !sensitive(target)
         && !target.disabled && !target.readOnly;
     if (!live()) return fail("Browser access stopped or the page changed.");
-    const mouse = (kind, left, top, buttons = 0) => target.dispatchEvent(new MouseEvent(kind, {
-        bubbles: true, cancelable: true, clientX: left, clientY: top, buttons,
-        button: ({ left: 0, middle: 1, right: 2 })[input.button] ?? 0,
-    }));
+    const checkLink = () => {
+        const link = target.closest("a[href],area[href]");
+        if (!link) return true;
+        const url = new URL(link.href, location.href);
+        if (!/^https?:$/u.test(url.protocol) || url.username || url.password || url.origin === new URL(input.server).origin
+            || url.hostname === "chromewebstore.google.com" || url.hostname === "chrome.google.com" && url.pathname.startsWith("/webstore")
+            || [...url.searchParams.keys()].some(key => /^(?:access_token|api_?key|auth|code|credential|id_token|key|password|secret|session|token)$/iu.test(key))
+            || /(?:access_token|id_token|auth|code|credential|password|secret|token)=/iu.test(url.hash)) {
+            return false;
+        }
+        return true;
+    };
+    if ((["click", "doubleClick", "drag"].includes(input.action) || input.keys?.includes("enter")) && !checkLink()) {
+        return fail("This link leads to a protected address.");
+    }
+    const mouse = (kind, left, top, buttons = 0) => {
+        if (!live()) throw new Error("The target changed during input. Read the page again.");
+        if (kind !== "mousemove" && !checkLink()) throw new Error("The link changed during input.");
+        return target.dispatchEvent(new MouseEvent(kind, {
+            bubbles: true, cancelable: true, clientX: left, clientY: top, buttons,
+            button: ({ left: 0, middle: 1, right: 2 })[input.button] ?? 0,
+        }));
+    };
     switch (input.action) {
         case "move": mouse("mousemove", x, y); break;
         case "click":
@@ -351,10 +471,10 @@ async function webPage(origin, bot, input) {
                     if (!number.value) return fail("That is not a valid number.");
                 }
                 node.focus();
-                if (!live() || document.activeElement !== node) return fail("That field changed.");
+                if (!live() || node.getRootNode().activeElement !== node) return fail("That field changed.");
                 const before = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: input.text });
                 if (!node.dispatchEvent(before)) return fail("The page did not accept text in that field.");
-                if (!live() || document.activeElement !== node) return fail("That field changed.");
+                if (!live() || node.getRootNode().activeElement !== node) return fail("That field changed.");
                 const setter = Object.getOwnPropertyDescriptor(node instanceof HTMLTextAreaElement
                     ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")?.set;
                 setter?.call(node, input.text);
@@ -383,7 +503,7 @@ async function webPage(origin, bot, input) {
                     const before = new InputEvent("beforeinput", { bubbles: true, cancelable: true,
                         inputType: "deleteContentBackward", data: null });
                     if (!target.dispatchEvent(before)) return fail("The page did not accept that edit.");
-                    if (!live() || document.activeElement !== target) return fail("That field changed.");
+                    if (!live() || target.getRootNode().activeElement !== target) return fail("That field changed.");
                     target.setRangeText("", end > start ? start : start - 1, end, "end");
                     target.dispatchEvent(new Event("input", { bubbles: true }));
                 }

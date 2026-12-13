@@ -95,6 +95,15 @@ try {
     assert.equal(group?.title, "Drover: Sample bot");
     assert.equal(group?.color, "purple");
 
+    progress("keeping a single group while the person switches tabs");
+    const second = await fixture.run(browserJob("open", { url: site.origin + "/?second=1" }));
+    const grouped = await worker.evaluate(async ids => Promise.all(ids.map(async id => {
+        const tab = await chrome.tabs.get(id);
+        return tab.groupId;
+    })), [tabId, second.result.tab]);
+    assert.deepEqual(grouped, [group.id, group.id]);
+    await fixture.run(browserJob("close", { tab: second.result.tab }));
+
     progress("sharing a person's existing grouped tab without changing its group");
     const personPage = await context.newPage();
     await personPage.goto(`${site.origin}/?person=1`);
@@ -119,6 +128,10 @@ try {
     assert.match(read.result.text, /heading Browser control sample/u);
     assert.doesNotMatch(read.result.text, /sample secret/u);
     assert.equal(read.result.elements.some(element => element.name === "Password"), false);
+    assert.doesNotMatch(read.result.text, /Stop browser control|controls this tab/);
+    assert(read.result.elements.some(element => element.name === "More options" && element.ref));
+    assert(read.result.elements.some(element => element.role === "link" && element.href === site.origin + "/details/42"));
+    assert.doesNotMatch(JSON.stringify(read.result), /query-private/);
     const field = read.result.elements.find(element => element.role === "textbox" && element.name === "Message");
     const submit = read.result.elements.find(element => element.role === "button" && element.name === "Send message");
     assert(field?.ref, "the page text field had no stable accessibility ref");
@@ -126,12 +139,16 @@ try {
 
     assert.equal(await isActive(personGroup.tabId), true, "a read took focus from a person's tab");
 
-    progress("showing the controlled tab before typing");
+    progress("typing without taking focus");
     await fixture.run(browserJob("type", { tab: tabId, element: field.ref, text: "Sample browser work" }));
-    assert.equal(await isActive(tabId), true, "typing was hidden in a background tab");
+    assert.equal(await isActive(personGroup.tabId), true, "typing took focus");
 
     const controlledPage = context.pages().find(page => page.url() === `${site.origin}/`);
     assert(controlledPage, "the add-on-opened test tab was not visible to Playwright");
+    const details = read.result.elements.find(element => element.role === "link" && element.name === "Details");
+    await controlledPage.getByText("Details", { exact: true }).evaluate(link => link.href = "/details?token=private");
+    await assert.rejects(fixture.run(browserJob("click", { tab: tabId, element: details.ref })), /protected address/u);
+    assert.equal(controlledPage.url(), site.origin + "/");
     const message = controlledPage.getByRole("textbox", { name: "Message" });
     assert.equal(await message.inputValue(), "Sample browser work");
     const press = (...keys) => fixture.run(browserJob("key", { tab: tabId, keys }));
@@ -163,13 +180,18 @@ try {
     assert.equal(await controlledPage.getByRole("combobox").inputValue(), "Second");
     await press("arrow_up");
     assert.equal(await controlledPage.getByRole("combobox").inputValue(), "First");
-    assert.equal(await isActive(tabId), true);
+    const choice = read.result.elements.find(element => element.role === "combobox");
+    assert(choice?.ref);
+    await assert.rejects(fixture.run(browserJob("select", { tab: tabId, element: choice.ref, text: "Skip" })), /unavailable/u);
+    await fixture.run(browserJob("select", { tab: tabId, element: choice.ref, text: "Second" }));
+    assert.equal(await controlledPage.getByRole("combobox").inputValue(), "Second");
+    assert.equal(await isActive(personGroup.tabId), true);
 
-    progress("showing the controlled tab before clicking");
+    progress("clicking without taking focus");
     await personPage.bringToFront();
     assert.equal(await isActive(tabId), false);
     await fixture.run(browserJob("click", { tab: tabId, element: submit.ref }));
-    assert.equal(await isActive(tabId), true, "the live pointer was hidden in a background tab");
+    assert.equal(await isActive(personGroup.tabId), true, "clicking took focus");
     await controlledPage.getByText("Received Sample browser work").waitFor();
 
     progress("reading console output and a screenshot");
@@ -184,17 +206,36 @@ try {
     assert(screenshot.result.cssWidth > 0 && screenshot.result.cssHeight > 0);
     assert.equal(screenshot.result.coordinateScale, 1);
 
+    assert.equal(await isActive(personGroup.tabId), true, "capture took focus");
+
     progress("reading private network metadata without addresses");
     const network = await fixture.run(browserJob("network", { tab: tabId }));
     assert(Array.isArray(network.result.entries));
     assert.equal(JSON.stringify(network.result).includes(site.origin), false, "network diagnostics exposed an address");
 
     progress("handing a sensitive field to the person without reading its value");
+    // The control uses a closed shadow root. Locate the user's accessible button,
+    // then exercise the real pointer hit target even when the tag moves.
+    const controlPoint = async name => {
+        for (let attempt = 0; attempt < 40; attempt++) {
+            const point = await worker.evaluate(async ({ tabId, name }) => {
+                const command = (method, params) => chrome.debugger.sendCommand({ tabId }, method, params);
+                const { nodes } = await command("Accessibility.getFullAXTree", {});
+                const button = nodes.find(node => node.role?.value === "button" && node.name?.value === name);
+                if (!button) return null;
+                const { model } = await command("DOM.getBoxModel", { backendNodeId: button.backendDOMNodeId });
+                return [(model.border[0] + model.border[4]) / 2, (model.border[1] + model.border[5]) / 2];
+            }, { tabId, name });
+            if (point) return point;
+            await controlledPage.waitForTimeout(50);
+        }
+        throw new Error(`Missing control button ${name}`);
+    };
     const privateEntry = fixture.run(browserJob("handoff", { tab: tabId, find: "Password" }));
-    await controlledPage.waitForTimeout(100);
+    const continuePoint = await controlPoint("Continue browser control after sensitive input");
+    assert.equal(await isActive(tabId), true, "private handoff needs the controlled tab");
     await controlledPage.keyboard.type("person-only-secret");
-    const privateViewport = controlledPage.viewportSize();
-    await controlledPage.mouse.click(privateViewport.width - 135, 40);
+    await controlledPage.mouse.click(...continuePoint);
     assert.equal((await privateEntry).result.userEntered, true);
     const afterPrivateEntry = await fixture.run(browserJob("read", { tab: tabId }));
     assert.doesNotMatch(JSON.stringify(afterPrivateEntry.result), /person-only-secret/u);
@@ -231,8 +272,7 @@ try {
 
     progress("stopping control from the visible page control");
     await controlledPage.bringToFront();
-    const viewport = controlledPage.viewportSize();
-    await controlledPage.mouse.click(viewport.width - 50, 40);
+    await controlledPage.mouse.click(...await controlPoint("Stop browser control"));
     await expectState(popup, value => value.paused && value.status === "Paused");
     await fixture.waitFor(request => request.path === "/api/connector/state" && request.body?.browserEnabled === false);
     const attachedAfterStop = await worker.evaluate(async id => {
@@ -656,6 +696,8 @@ function testSite() {
                 }).end(`<!doctype html>
                     <html lang="en"><meta charset="utf-8"><title>Browser control sample</title>
                     <body><main><h1>Browser control sample</h1>
+                    <a href="/details/42?tracking=query-private#card">Details</a>
+                    ${"<section>".repeat(24)}<div onclick="this.dataset.open='yes'" title="More options">⋮</div>${"</section>".repeat(24)}
                     <form><label>Message <input name="message" value="old message" autocomplete="off"></label>
                     <label>Allocation <input type="number" step="any" value="50"></label>
                     <select aria-label="Choice"><option>First</option><option disabled>Skip</option><option>Second</option></select>

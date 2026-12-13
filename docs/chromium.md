@@ -17,7 +17,9 @@ Download `droverhand-chromium.zip` and `droverhand-chromium.zip.sha256` from the
 4. Start a private conversation with a chosen bot. Try asking it to open a public page in this browser and summarize the headings. With several browsers connected, name the one you want.
 5. By default the extension asks once per bot and conversation. Look for the toolbar badge or notification, then choose **Allow this conversation** or **Don’t allow**. **Allow automatically** skips the browser prompt for eligible requests. Both modes respect server permissions. For fully automatic access in a private chat, the bot also needs Allow on its tool grant.
 
-A bot sees the tabs it opens for this conversation and tabs you explicitly offer with **Share this tab**. A shared tab becomes available to the next approved bot that uses it. Only share a tab if you trust the eligible bots. Bot-created tabs are grouped where the browser supports groups. A tab already in your own group keeps that group. Before typing or moving the pointer, the extension brings the controlled tab to the front in its window so you can see the action. Reading a page leaves the active tab alone.
+A bot sees the tabs it opens for this conversation and tabs you explicitly offer with **Share this tab**. A shared tab becomes available to the next approved bot that uses it. Only share a tab if you trust the eligible bots. Where the browser supports groups, new bot tabs join the existing group for that bot and conversation. You can keep working in another tab or window while the bot opens pages, reads, types, clicks and takes supported screenshots. An explicit activation or a private input handoff brings the controlled tab forward in its window.
+
+A tab already in your own group keeps that group. Moving a managed tab out of the bot’s group revokes control of that tab. Moving an unrelated tab into the group does not grant access. Use **Share this tab** to offer it. If the browser restarts and clears session storage, share any existing tabs you still want the bot to use.
 
 ## If a bot cannot find the browser
 
@@ -36,7 +38,9 @@ For passwords and other protected fields, the bot can request `handoff` with par
 
 With the debugger API it can also inspect accessibility information, follow history and send a screenshot to a model that sees images. The extension accepts named actions only. It has no arbitrary script or debugger command tool.
 
-In version 1.0.3, `type` replaces the contents of an editable text or number field using its reference from `read`. Use a decimal point for fractional numbers. Use `select` for a named option. The `key` action accepts Backspace, Ctrl+A as `["control", "a"]`, and arrow names such as `Down`, `ArrowDown` and `arrow_down`. Ctrl+digit sends a shortcut on browsers with debugger support. Enter numbers with `type`. Clipboard shortcuts remain blocked.
+`type` replaces the contents of an editable text or number field using its reference from `read`. Use a decimal point for fractional numbers. Use `select` for a named option. The `key` action accepts Backspace, Ctrl+A as `["control", "a"]`, and arrow names such as `Down`, `ArrowDown` and `arrow_down`. Ctrl+digit sends a shortcut on browsers with debugger support. Enter numbers with `type`. Clipboard shortcuts remain blocked.
+
+Version 1.0.4 looks for deeply nested controls, including menus and controls in open web components. A read waits briefly for late page content. Link destinations omit query strings and fragments. If a page changes, read again before using an old reference. If the browser reports an interrupted action, check what changed before repeating it. A page dialog may require your attention.
 
 Some mobile browsers expose page scripting without the debugger. On those browsers the extension requests HTTP and HTTPS page access to work on shared pages, uses the page structure for reading and simulates input. Some sites require native input. Console capture starts when the page is instrumented. History inspection, tab-specific screenshots and some keys require the debugger. Tab groups depend on a separate browser API. The touch test simulates these missing APIs in desktop Chromium. It does not certify a particular Quetta version.
 
