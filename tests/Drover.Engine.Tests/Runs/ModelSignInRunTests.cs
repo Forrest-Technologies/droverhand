@@ -182,6 +182,51 @@ public sealed class ModelSignInRunTests(PostgresServer postgres)
     #region Connection Calls
 
     [Fact]
+    public async Task A_refresh_that_lost_its_connection_cannot_claim_matching_saved_ids_are_fresh()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var host = world.IdleHost();
+        world.Model.Discover = async cancellation =>
+        {
+            await world.Read(db => db.ModelConnections.Where(connection => connection.Id == world.ConnectionId)
+                .ExecuteUpdateAsync(change => change.SetProperty(connection => connection.BaseUrl, "https://changed.example.test/"), cancellation));
+            return [new ModelInfo("scripted", "New name", new ModelCapabilities(), [])];
+        };
+
+        var tenant = host.Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId);
+        ModelRefresh? refresh = null;
+        await tenant.InScope(async services => refresh = await services.GetRequiredService<ModelConnectionService>()
+            .RefreshModels(world.ConnectionId, RunWorld.Token));
+
+        refresh!.Failure.Should().Be(ModelFailure.Rejected);
+        refresh.Catalog.Should().ContainSingle(entry => entry.Model == "scripted" && entry.DisplayName == "Scripted");
+    }
+
+    [Fact]
+    public async Task An_empty_or_unusable_plan_response_does_not_report_saved_models_as_fresh()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var signIn = new FakeModelSignIn(ScriptedModelProvider.ConnectionKind);
+        var host = world.IdleHost(services => services.AddSingleton<IModelSignIn>(signIn));
+        await ModelCredentialsTests.SignIn(world, host, signIn, world.UserId);
+
+        var tenant = host.Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId);
+        ModelRefresh? refresh = null;
+        await tenant.InScope(async services => refresh = await services.GetRequiredService<ModelConnectionService>()
+            .RefreshModels(world.ConnectionId, RunWorld.Token));
+
+        refresh!.Failure.Should().Be(ModelFailure.Rejected);
+        refresh.Catalog.Should().NotBeEmpty();
+
+        world.Model.Discover = _ => Task.FromResult<IReadOnlyList<ModelInfo>>(
+            [new ModelInfo(new string('x', CatalogUpsert.MaxModelIdLength + 1), "Too long", new ModelCapabilities(), [])]);
+        await tenant.InScope(async services => refresh = await services.GetRequiredService<ModelConnectionService>()
+            .RefreshModels(world.ConnectionId, RunWorld.Token));
+
+        refresh!.Failure.Should().Be(ModelFailure.Rejected, "the provider named a model the catalog could not store");
+    }
+
+    [Fact]
     public async Task A_test_and_a_refresh_with_a_token_that_runs_out_soon_each_renew_it_once_and_succeed_and_a_sign_in_lists_the_models()
     {
         await using var world = await RunWorld.Create(postgres, new ScriptedModel());
@@ -198,10 +243,14 @@ public sealed class ModelSignInRunTests(PostgresServer postgres)
         var tenant = host.Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId);
         await tenant.InScope(async services => test = await services.GetRequiredService<ModelConnectionService>().Test(world.ConnectionId, RunWorld.Token));
         signIn.Refreshes.Should().Be(2);
+        world.Model.Discover = _ => Task.FromResult<IReadOnlyList<ModelInfo>>(
+            [new ModelInfo("gpt-6.3-astra", "Astra", new ModelCapabilities(), [])]);
         await tenant.InScope(async services => refresh = await services.GetRequiredService<ModelConnectionService>().RefreshModels(world.ConnectionId, RunWorld.Token));
 
         test!.Result!.Succeeded.Should().BeTrue(test.Message);
         refresh!.Failure.Should().BeNull(refresh.Message);
+        refresh.Message.Should().Be("Your provider listed one model.");
+        refresh.Catalog.Should().Contain(entry => entry.Model == "gpt-6.3-astra" && entry.State == AvailabilityState.Available);
         signIn.Refreshes.Should().Be(3, "each call renewed the token once");
     }
 

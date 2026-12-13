@@ -12,6 +12,38 @@ public sealed class ModelSignInByCodeTests(PostgresServer postgres)
     #region Polling
 
     [Fact]
+    public async Task A_device_sign_in_reports_done_only_after_the_new_catalog_is_visible()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var (clock, signIn, signIns) = Rig(world, ModelSignInWait.Poll);
+        var listing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Model.Discover = async cancellation =>
+        {
+            listing.TrySetResult();
+            await release.Task.WaitAsync(cancellation);
+            return [new ModelInfo("gpt-6.3-astra", "Astra", new ModelCapabilities(), [])];
+        };
+        var begun = await signIns.Begin(world.SpaceId, world.UserId, signIn.Kind, null, RunWorld.Token);
+        signIn.DeviceApproved = true;
+        clock.Advance(TimeSpan.FromSeconds(5));
+        try
+        {
+            await listing.Task.WaitAsync(TimeSpan.FromSeconds(20), RunWorld.Token);
+            signIns.Read(world.SpaceId, world.UserId, begun.AttemptId).State.Should().Be(ModelSignInState.Waiting);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await Until(() => signIns.Read(world.SpaceId, world.UserId, begun.AttemptId).State is ModelSignInState.Done);
+        var discovered = await world.Read(db => db.ModelCatalog.AnyAsync(
+            row => row.ModelConnectionId == world.ConnectionId && row.Model == "gpt-6.3-astra", RunWorld.Token));
+        discovered.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task A_code_is_polled_at_the_providers_interval_never_sooner_and_slower_when_asked()
     {
         await using var world = await RunWorld.Create(postgres, new ScriptedModel());

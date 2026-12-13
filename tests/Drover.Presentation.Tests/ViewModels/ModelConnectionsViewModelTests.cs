@@ -9,7 +9,13 @@ public sealed class ModelConnectionsViewModelTests : IDisposable
 
     private static readonly string space = $"/api/spaces/{Samples.Session().Spaces[0].Id}";
 
+    private static readonly string connectionsPath = $"{space}/model-connections";
+
+    private static readonly Guid attemptId = Guid.NewGuid();
+
     private readonly FakeServer server = new();
+
+    private readonly FakeModelSignInListener listener = new();
 
     private readonly SessionState session;
 
@@ -256,12 +262,259 @@ public sealed class ModelConnectionsViewModelTests : IDisposable
             .Should().BeEquivalentTo(new CreateModelConnectionRequest("sample_own_wire", "Sample own wire", null, "sample-key", null));
     }
 
+    [Fact]
+    public async Task Signing_in_again_reloads_the_open_catalog_saved_by_the_server()
+    {
+        var (signedOut, active) = SignInConnections();
+        var modelsPath = $"{connectionsPath}/{signedOut.Id}/models";
+        server.Answer("GET", PresetsPath, SignInProviders());
+        server.AnswerInTurn("GET", connectionsPath, (ModelConnectionSummary[])[signedOut], [active]);
+        server.AnswerInTurn("GET", modelsPath, (ModelCatalogResponse[])[CatalogEntry("old")], [CatalogEntry("new")]);
+        AnswerSignIn(active);
+        var model = Models();
+        await model.Open();
+        await model.ShowCatalog(signedOut);
+
+        var running = model.SignInAgain(signedOut, _ => Task.CompletedTask);
+        await Until(() => listener.Current is not null);
+        listener.Current!.Bring("code=sample-code&state=sample");
+        await running;
+
+        model.Catalog!.Select(entry => entry.Model).Should().Equal("new");
+        server.Sent("GET", modelsPath).Should().HaveCount(2, "sign-in reads the catalog saved by the server once");
+        server.Sent("POST", $"{modelsPath}/refresh").Should().BeEmpty("sign-in already refreshed at the provider");
+    }
+
+    [Fact]
+    public async Task Hiding_the_catalog_while_its_post_sign_in_read_waits_does_not_put_it_back()
+    {
+        var (signedOut, active) = SignInConnections();
+        var modelsPath = $"{connectionsPath}/{signedOut.Id}/models";
+        server.Answer("GET", PresetsPath, SignInProviders());
+        server.AnswerInTurn("GET", connectionsPath, (ModelConnectionSummary[])[signedOut], [active]);
+        server.Answer("GET", modelsPath, (ModelCatalogResponse[])[CatalogEntry("old")]);
+        AnswerSignIn(active);
+        var model = Models();
+        await model.Open();
+        await model.ShowCatalog(signedOut);
+        var arrived = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = server.Hold("GET", modelsPath, ignoreCancellation: true, arrived);
+
+        var running = model.SignInAgain(signedOut, _ => Task.CompletedTask);
+        await Until(() => listener.Current is not null);
+        listener.Current!.Bring("code=sample-code&state=sample");
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        model.HideCatalog();
+        release.TrySetResult();
+        await running;
+
+        model.ShownCatalog.Should().BeNull();
+        model.Catalog.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_manual_refresh_started_after_the_post_sign_in_read_keeps_its_newer_catalog()
+    {
+        var (signedOut, active) = SignInConnections();
+        var modelsPath = $"{connectionsPath}/{signedOut.Id}/models";
+        server.Answer("GET", PresetsPath, SignInProviders());
+        server.AnswerInTurn("GET", connectionsPath, (ModelConnectionSummary[])[signedOut], [active]);
+        server.Answer("GET", modelsPath, (ModelCatalogResponse[])[CatalogEntry("old")]);
+        server.Answer(
+            "POST",
+            $"{modelsPath}/refresh",
+            new ModelRefreshResponse(true, null, null, [CatalogEntry("manual-refresh")]));
+        AnswerSignIn(active);
+        var model = Models();
+        await model.Open();
+        await model.ShowCatalog(signedOut);
+        var arrived = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = server.Hold("GET", modelsPath, ignoreCancellation: true, arrived);
+
+        var signingIn = model.SignInAgain(signedOut, _ => Task.CompletedTask);
+        await Until(() => listener.Current is not null);
+        listener.Current!.Bring("code=sample-code&state=sample");
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await model.RefreshCatalog(signedOut);
+        release.TrySetResult();
+        await signingIn;
+
+        model.Catalog!.Select(entry => entry.Model).Should().Equal("manual-refresh");
+        model.Notice.Should().Be("Model list refreshed.", "the older sign-in must not replace the newer operation's notice");
+    }
+
+    [Fact]
+    public async Task A_manual_refresh_while_sign_in_reloads_connections_skips_the_older_catalog_read_and_notice()
+    {
+        var (signedOut, active) = SignInConnections();
+        var modelsPath = $"{connectionsPath}/{signedOut.Id}/models";
+        server.Answer("GET", PresetsPath, SignInProviders());
+        server.AnswerInTurn("GET", connectionsPath, (ModelConnectionSummary[])[signedOut], [active]);
+        server.Answer("GET", modelsPath, (ModelCatalogResponse[])[CatalogEntry("old")]);
+        server.Answer(
+            "POST",
+            $"{modelsPath}/refresh",
+            new ModelRefreshResponse(true, null, null, [CatalogEntry("manual-refresh")]));
+        AnswerSignIn(active);
+        var model = Models();
+        await model.Open();
+        await model.ShowCatalog(signedOut);
+        var arrived = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = server.Hold("GET", connectionsPath, ignoreCancellation: true, arrived);
+
+        var signingIn = model.SignInAgain(signedOut, _ => Task.CompletedTask);
+        await Until(() => listener.Current is not null);
+        listener.Current!.Bring("code=sample-code&state=sample");
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await model.RefreshCatalog(signedOut);
+        release.TrySetResult();
+        await signingIn;
+
+        model.Catalog!.Select(entry => entry.Model).Should().Equal("manual-refresh");
+        model.Notice.Should().Be("Model list refreshed.", "the newer operation's notice stays current");
+        server.Sent("GET", modelsPath).Should().ContainSingle("the stale sign-in skips its catalog read");
+    }
+
+    [Fact]
+    public async Task A_catalog_read_that_fails_after_sign_in_clears_the_old_rows_and_marks_that_connection()
+    {
+        var (signedOut, active) = SignInConnections();
+        var modelsPath = $"{connectionsPath}/{signedOut.Id}/models";
+        server.Answer("GET", PresetsPath, SignInProviders());
+        server.AnswerInTurn("GET", connectionsPath, (ModelConnectionSummary[])[signedOut], [active]);
+        server.Answer("GET", modelsPath, (ModelCatalogResponse[])[CatalogEntry("old")]);
+        AnswerSignIn(active);
+        var model = Models();
+        await model.Open();
+        await model.ShowCatalog(signedOut);
+        server.Answer("GET", modelsPath, HttpStatusCode.InternalServerError);
+
+        var running = model.SignInAgain(signedOut, _ => Task.CompletedTask);
+        await Until(() => listener.Current is not null);
+        listener.Current!.Bring("code=sample-code&state=sample");
+        await running;
+
+        model.Catalog.Should().BeNull();
+        model.Problems.Should().ContainKey(signedOut.Id);
+        model.SignIn.Stage.Should().Be(ModelSignInStage.Done, "catalog display failure does not undo the successful sign-in");
+    }
+
+    [Fact]
+    public async Task A_failed_manual_refresh_marks_the_connection_and_says_that_saved_rows_are_still_shown()
+    {
+        var (_, active) = SignInConnections();
+        var modelsPath = $"{connectionsPath}/{active.Id}/models";
+        server.Answer("GET", PresetsPath, SignInProviders());
+        server.Answer("GET", connectionsPath, (ModelConnectionSummary[])[active]);
+        server.Answer("GET", modelsPath, (ModelCatalogResponse[])[CatalogEntry("saved")]);
+        server.Answer(
+            "POST",
+            $"{modelsPath}/refresh",
+            new ModelRefreshResponse(false, "The provider could not be reached.", "unreachable", [CatalogEntry("saved")]));
+        var model = Models();
+        await model.Open();
+        await model.ShowCatalog(active);
+
+        await model.RefreshCatalog(active);
+
+        model.Notice.Should().Be("The provider could not be reached.");
+        model.NoticeIsProblem.Should().BeTrue();
+        model.Problems[active.Id].Should().Be("The provider could not be reached. The saved model list is still shown.");
+        model.Catalog!.Select(entry => entry.Model).Should().Equal("saved");
+    }
+
+    [Fact]
+    public async Task Signing_out_closes_that_connections_open_catalog()
+    {
+        var (_, active) = SignInConnections();
+        var modelsPath = $"{connectionsPath}/{active.Id}/models";
+        server.Answer("GET", PresetsPath, SignInProviders());
+        server.Answer("GET", connectionsPath, (ModelConnectionSummary[])[active]);
+        server.Answer("GET", modelsPath, (ModelCatalogResponse[])[CatalogEntry("old")]);
+        server.Answer("DELETE", $"{connectionsPath}/{active.Id}/sign-in", HttpStatusCode.NoContent);
+        var model = Models();
+        await model.Open();
+        await model.ShowCatalog(active);
+        server.Answer("GET", connectionsPath, HttpStatusCode.InternalServerError);
+
+        await model.SignOut(active);
+
+        model.ShownCatalog.Should().BeNull();
+        model.Catalog.Should().BeNull();
+        model.Problems.Should().ContainKey(active.Id, "the connection reload failed after sign-out succeeded");
+    }
+
     #endregion
 
     #region Private Methods
 
+    private void AnswerSignIn(ModelConnectionSummary connection)
+    {
+        server.Answer("POST", $"{connectionsPath}/sign-in", new ModelSignInStarted(
+            attemptId,
+            "https://auth.example.test/authorize?state=sample",
+            ModelSignInWaits.Return));
+        server.Answer("POST", $"{connectionsPath}/sign-in/{attemptId}/finish", connection);
+    }
+
+    private static ModelCatalogResponse CatalogEntry(string id) =>
+        new(
+            id,
+            id,
+            new ModelCapabilitiesResponse(null, null, true, true, false, false, [], false, false),
+            new ModelPriceResponse(null, null, null, "USD"),
+            null,
+            [],
+            "available",
+            DateTimeOffset.UnixEpoch);
+
+    private static (ModelConnectionSummary SignedOut, ModelConnectionSummary Active) SignInConnections()
+    {
+        var signedOut = new ModelConnectionSummary(
+            Guid.NewGuid(),
+            "Sample plan",
+            "sample_plan_signin",
+            null,
+            false,
+            "ready",
+            null,
+            [],
+            null,
+            null,
+            new ModelSignInSummary(ModelSignInStatuses.SignedOut, null));
+        return (signedOut, signedOut with { SignIn = new(ModelSignInStatuses.Active, "sam@example.test") });
+    }
+
+    private static ModelProviderKindResponse[] SignInProviders() =>
+    [
+        .. SampleProviders.WithOwnWire(),
+        new(
+            "sample_plan_signin",
+            "Sample plan",
+            "required",
+            "fixed",
+            null,
+            null,
+            false,
+            [],
+            SignIn: true,
+            SignInName: "Sample",
+            PersonalPlan: true,
+            ChecksCatalogOnly: true),
+    ];
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var tries = 0; tries < 200 && !condition(); tries++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        condition().Should().BeTrue();
+    }
+
     private ModelConnectionsViewModel Models() =>
-        new(server.CreateApi(), session, new(server.CreateApi(), session, NullLogger<SpaceVoice>.Instance), new NoModelSignInListener(), NullLogger<ModelConnectionsViewModel>.Instance);
+        new(server.CreateApi(), session, new(server.CreateApi(), session, NullLogger<SpaceVoice>.Instance), listener, NullLogger<ModelConnectionsViewModel>.Instance);
 
     #endregion
 }

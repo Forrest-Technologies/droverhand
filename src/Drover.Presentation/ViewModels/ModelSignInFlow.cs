@@ -334,7 +334,20 @@ public sealed partial class ModelSignInFlow(DroverApi api, IModelSignInListener 
         while (true)
         {
             await Task.Delay(ReadEvery, clock, cancellation);
-            var progress = await api.ReadModelSignIn(spaceId, attemptId, cancellation);
+            ModelSignInProgress progress;
+
+            try
+            {
+                progress = await api.ReadModelSignIn(spaceId, attemptId, cancellation);
+            }
+            catch (Exception failure) when (CanRetryProgressRead(failure, cancellation))
+            {
+                logger.LogInformation(
+                    failure,
+                    "A model sign-in progress read was interrupted; attempt {AttemptId} remains pending",
+                    attemptId);
+                continue;
+            }
 
             switch (progress.Status)
             {
@@ -353,6 +366,19 @@ public sealed partial class ModelSignInFlow(DroverApi api, IModelSignInListener 
             }
         }
     }
+
+    /// <summary>
+    /// A phone may suspend its request while the provider's page is in front. The server still owns the attempt, so a
+    /// transport interruption waits and reads that same attempt again. Explicit cancellation still ends it at once.
+    /// </summary>
+    private static bool CanRetryProgressRead(Exception failure, CancellationToken cancellation) =>
+        !cancellation.IsCancellationRequested
+        && (failure is OperationCanceledException
+            || Failures.IsUnreachable(failure)
+            || failure is DroverApiException
+            {
+                StatusCode: HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests,
+            });
 
     /// <summary>
     /// Takes pasted codes until one works. One that does not is said, and the person can paste again from the same

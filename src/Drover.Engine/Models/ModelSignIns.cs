@@ -340,8 +340,16 @@ public sealed class ModelSignIns(
 
         // The one-time code is spent: the tokens are kept whatever happens to the request now.
         var connectionId = await tenant.Transact(services => Store(services, pending, signIn, tokens, ModelSignInStatus.Active, CancellationToken.None), CancellationToken.None);
-        pending.Done(connectionId);
-        await ListModels(tenant, connectionId, cancellationToken);
+        pending.BeginListing();
+        try
+        {
+            await ListModels(tenant, connectionId, cancellationToken);
+        }
+        finally
+        {
+            pending.Done(connectionId);
+        }
+
         logger.LogInformation("Model sign-in {AttemptId} to {Kind} finished for connection {ConnectionId}", pending.Attempt.Id, pending.Kind, connectionId);
         return Outcome(pending, null, 200);
     }
@@ -689,7 +697,7 @@ public sealed class ModelSignIns(
 
         foreach (var (id, pending) in attempts)
         {
-            if (now > pending.Deadline)
+            if (pending.CanForget(now))
             {
                 attempts.TryRemove(id, out _);
             }
@@ -822,6 +830,8 @@ public sealed class ModelSignIns(
 
         private bool storingPoll;
 
+        private bool listing;
+
         private bool finishing;
 
         private int pastes;
@@ -910,8 +920,29 @@ public sealed class ModelSignIns(
             }
         }
 
-        public ModelSignInState StateAt(DateTimeOffset now) =>
-            State is ModelSignInState.Waiting && now > Deadline ? ModelSignInState.Expired : State;
+        public ModelSignInState StateAt(DateTimeOffset now)
+        {
+            lock (sync)
+            {
+                return State is ModelSignInState.Waiting && !listing && now > Deadline ? ModelSignInState.Expired : State;
+            }
+        }
+
+        public bool CanForget(DateTimeOffset now)
+        {
+            lock (sync)
+            {
+                return !listing && now > Deadline;
+            }
+        }
+
+        public void BeginListing()
+        {
+            lock (sync)
+            {
+                listing = true;
+            }
+        }
 
         public bool TryCancelPoll(TimeProvider time)
         {
@@ -988,6 +1019,7 @@ public sealed class ModelSignIns(
             lock (sync)
             {
                 ConnectionId = connectionId;
+                listing = false;
                 State = ModelSignInState.Done;
             }
         }
