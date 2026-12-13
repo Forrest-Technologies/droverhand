@@ -3,8 +3,9 @@ import test from "node:test";
 
 function fakeChrome(options = {}) {
     const listeners = { removed: [], updated: [], detach: [], event: [] };
-    const tabs = new Map([[1, { id: 1, title: "Example", url: "https://example.test/", incognito: false, active: true, groupId: -1 }]]);
+    const tabs = new Map([[1, { id: 1, title: "Example", url: "https://example.test/", incognito: false, active: true, groupId: -1, windowId: 1 }]]);
     const calls = [];
+    let nextGroupId = 7;
     let localStored = {};
     let sessionStored = {};
     return {
@@ -30,7 +31,9 @@ function fakeChrome(options = {}) {
                     pendingUrl: options.pendingOpen ? details.url : undefined,
                     status: options.pendingOpen ? "loading" : "complete",
                     incognito: false,
+                    active: details.active === true,
                     groupId: -1,
+                    windowId: 1,
                 };
                 tabs.set(tab.id, tab);
                 return tab;
@@ -46,8 +49,9 @@ function fakeChrome(options = {}) {
             },
             group: async details => {
                 calls.push(["group", details]);
-                for (const id of details.tabIds) tabs.get(id).groupId = 7;
-                return 7;
+                const groupId = details.groupId ?? nextGroupId++;
+                for (const id of details.tabIds) tabs.get(id).groupId = groupId;
+                return groupId;
             },
             reload: async id => calls.push(["reload", id]),
             goBack: async id => calls.push(["back", id]),
@@ -348,6 +352,39 @@ test("sharing preserves an existing user tab group", async () => {
     globalThis.chrome = chrome;
 });
 
+test("one session group survives new tabs, user tab switches, and connector recovery", async () => {
+    await control.release();
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const firstDriver = await import(`../../src/Drover.Chromium/control.js?stable-group=${Date.now()}`);
+        const first = await firstDriver.execute({ ...identity, action: "open", url: "https://first.test/" });
+        const second = await firstDriver.execute({ ...identity, action: "open", url: "https://second.test/" });
+        assert.equal((await browser.tabs.get(first.tab)).active, false);
+        assert.equal((await browser.tabs.get(second.tab)).active, false);
+        assert.deepEqual(browser.calls.filter(([method]) => method === "group").map(([, details]) => details), [
+            { tabIds: [first.tab] },
+            { tabIds: [second.tab], groupId: 7 },
+        ]);
+        assert.equal(browser.calls.filter(([method]) => method === "tabGroup").length, 1);
+
+        await firstDriver.release();
+        const recoveredDriver = await import(`../../src/Drover.Chromium/control.js?recovered-group=${Date.now()}`);
+        const recovered = await recoveredDriver.execute({ ...identity, action: "open", url: "https://recovered.test/" });
+        const selected = await browser.tabs.create({ url: "https://selected.test/", active: true });
+        await recoveredDriver.share(selected.id, identity.origin);
+        await recoveredDriver.execute({ ...identity, action: "read", tab: selected.id });
+
+        const groups = browser.calls.filter(([method]) => method === "group").map(([, details]) => details);
+        assert.deepEqual(groups.at(-2), { tabIds: [recovered.tab], groupId: 7 });
+        assert.deepEqual(groups.at(-1), { tabIds: [selected.id], groupId: 7 });
+        assert.equal(browser.calls.filter(([method]) => method === "tabGroup").length, 1);
+        await recoveredDriver.forgetAll();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
 test("a tab dragged out of its managed group loses access and is not regrouped", async () => {
     await control.release();
     const groupChrome = fakeChrome();
@@ -490,23 +527,50 @@ test("leaving the control group during selection prevents replacement", async ()
     }
 });
 
-test("input rechecks control after a background tab becomes active", async () => {
+test("background input does not take over the person's active tab", async () => {
     const browser = fakeChrome();
     globalThis.chrome = browser;
     try {
-        const driver = await import(`../../src/Drover.Chromium/control.js?activation=${Date.now()}`);
+        const driver = await import(`../../src/Drover.Chromium/control.js?background-input=${Date.now()}`);
         await browser.tabs.update(1, { active: false });
         await driver.share(1, identity.origin);
         await driver.execute({ ...identity, action: "read", tab: 1 });
         assert.equal((await browser.tabs.get(1)).active, false);
         const update = browser.tabs.update;
         browser.tabs.update = async (id, details) => {
-            assert.deepEqual(details, { active: true });
-            browser.setGroup(id, -1);
+            assert.notDeepEqual(details, { active: true });
             return update(id, details);
         };
-        await assert.rejects(driver.execute({ ...identity, action: "click", tab: 1, x: 20, y: 20 }), /left its Drover control group/u);
-        assert(!browser.calls.some(([method]) => method.startsWith("Input.")));
+        await driver.execute({ ...identity, action: "click", tab: 1, x: 20, y: 20 });
+        assert(browser.calls.some(([method]) => method.startsWith("Input.")));
+        browser.tabs.update = update;
+        await driver.execute({ ...identity, action: "activate", tab: 1 });
+        assert.equal((await browser.tabs.get(1)).active, true);
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("sensitive handoff activates the tab and rechecks its group before focusing", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import(`../../src/Drover.Chromium/control.js?handoff-activation=${Date.now()}`);
+        await browser.tabs.update(1, { active: false });
+        await driver.share(1, identity.origin);
+        await driver.execute({ ...identity, action: "read", tab: 1 });
+        const update = browser.tabs.update;
+        browser.tabs.update = async (id, details) => {
+            assert.deepEqual(details, { active: true });
+            browser.setGroup(id, -1);
+            return await update(id, details);
+        };
+        await assert.rejects(driver.execute({
+            ...identity, action: "handoff", tab: 1, find: "password",
+        }), /left its Drover control group/u);
+        assert(!browser.calls.some(([method]) => method === "DOM.focus"));
+        await driver.release();
     } finally {
         globalThis.chrome = chrome;
     }
@@ -529,6 +593,76 @@ test("a second same-frame context without an overlay cannot redirect pointer upd
         driver.setStopHandler(() => { stopped = true; });
         browser.emitStop(1);
         assert(stopped);
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a fresh read waits through an empty tree and omits protected descendants", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import("../../src/Drover.Chromium/control.js?late-tree");
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        let reads = 0;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] !== "Accessibility.getFullAXTree") return send(...args);
+            if (++reads === 1) return { nodes: [{ role: { value: "RootWebArea" }, name: { value: "Loading" } }] };
+            return { nodes: [
+                { nodeId: "1", backendDOMNodeId: 42, role: { value: "textbox" }, name: { value: "One-time code" } },
+                { nodeId: "2", parentId: "1", role: { value: "StaticText" }, name: { value: "private" } },
+                { nodeId: "3", backendDOMNodeId: 43, role: { value: "button" }, name: { value: "Ready" } },
+            ] };
+        };
+        const result = await driver.execute({ ...identity, action: "read", tab: 1 });
+        assert.equal(reads, 2);
+        assert.equal(result.text, "button Ready");
+        assert.equal(result.elements[0].ref, "e43");
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a navigation between key events stops the rest of the chord", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import("../../src/Drover.Chromium/control.js?mid-chord");
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            if (args[1] === "Input.dispatchKeyEvent") await browser.tabs.update(1, { url: "https://other.test/" });
+            return result;
+        };
+        await assert.rejects(driver.execute({ ...identity, action: "key", tab: 1, keys: ["Ctrl", "a"] }),
+            /Stopped after 1 input event/u);
+        assert.equal(browser.calls.filter(([method]) => method === "Input.dispatchKeyEvent").length, 1);
+        assert(browser.calls.some(([method]) => method === "detach"), "an interrupted chord left its debugger attached");
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a failed screenshot restores the visible control", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import("../../src/Drover.Chromium/control.js?capture");
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] === "Page.captureScreenshot") throw new Error("No surface");
+            return send(...args);
+        };
+        await assert.rejects(driver.execute({ ...identity, action: "screenshot", tab: 1 }), /No surface/u);
+        assert.deepEqual(browser.calls.filter(([method]) => method === "Runtime.evaluate")
+            .map(([, , params]) => params.expression).filter(value => value.startsWith("globalThis.__droverCapture(")),
+        ["globalThis.__droverCapture(true)", "globalThis.__droverCapture(false)"]);
         await driver.release();
     } finally {
         globalThis.chrome = chrome;

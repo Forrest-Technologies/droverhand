@@ -154,6 +154,8 @@ For a private call, `ScreenPreviews` holds recent browser, local and sandbox cap
 
 For each run that offers `local.browser`, the server lists the eligible browser names in the tool schema as the choices for `computer`. Names stay out of system instructions and the shared catalog. The model is instructed to use the requested browser and report missing access without switching to its sandbox. The server resolves the target again at call time and binds approvals to the connector ID.
 
+The extension serializes browser work. Session storage ties each managed tab to the paired origin, bot, conversation and browser group ID. New tabs use a live member to locate the group and window. Neither a matching group title nor an opener ID grants access. Ordinary input stays on the controlled tab, with explicit activation for a private handoff. Debugger input checks the tab, group, document generation and origin between events. Scripting-only browsers use isolated document references and reject screenshots because a visible-tab capture could include another page.
+
 The worker keeps the refresh credential in local extension storage restricted to trusted contexts and the short-lived access token in memory. It omits cookies, rejects redirects and requires HTTPS except on loopback. A 25-second claim, bounded network requests, a retry timer and an alarm let it resume after worker suspension or server deployment. A deployment must preserve the server's Data Protection keys. Existing leases cannot authorize a replay on a new server process.
 
 ## What never leaves the computer, and what does

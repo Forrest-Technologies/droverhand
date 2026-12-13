@@ -44,6 +44,8 @@ const mainFrames = new Map();
 // Actions run one at a time. Teardown runs immediately, including while a Chromium API call is pending.
 let session = new AbortController();
 let activeSignal;
+let inputTarget;
+const dialogs = new Set();
 const generations = new Map();
 const pointerPositions = new Map();
 const openingTabs = new Set();
@@ -112,6 +114,9 @@ function capabilities() {
 
 function registerListeners() {
     chromeApi().tabs.onRemoved.addListener(tabId => {
+        dialogs.delete(tabId);
+        generations.delete(tabId);
+        pointerPositions.delete(tabId);
         owners.delete(tabId);
         shared.delete(tabId);
         attached.delete(tabId);
@@ -140,6 +145,7 @@ function registerListeners() {
             return;
         }
 
+        dialogs.delete(source.tabId);
         detachWaiters.get(source.tabId)?.();
         attached.delete(source.tabId);
         controlContexts.delete(source.tabId);
@@ -157,7 +163,11 @@ function registerListeners() {
         if (!source.tabId || !attached.has(source.tabId)) {
             return;
         }
+        if (method === "Page.javascriptDialogOpening") dialogs.add(source.tabId);
+        if (method === "Page.javascriptDialogClosed") dialogs.delete(source.tabId);
         if (method === "Page.frameNavigated" && !parameters.frame?.parentId) {
+            consoleEntries.delete(source.tabId);
+            pointerPositions.delete(source.tabId);
             mainFrames.set(source.tabId, parameters.frame.id);
             const origin = owners.get(source.tabId)?.origin;
             if (origin && !safeUrl(parameters.frame.url, origin)) {
@@ -378,9 +388,70 @@ function target(tabId) {
     return { tabId };
 }
 
+function linkAtPoint(x, y) {
+    const keyboard = x === null;
+    let element = keyboard ? document.activeElement : document.elementFromPoint(x, y);
+    while (element?.shadowRoot) {
+        const next = keyboard ? element.shadowRoot.activeElement : element.shadowRoot.elementFromPoint(x, y);
+        if (!next || next === element) break;
+        element = next;
+    }
+    return element?.closest("a[href], area[href]")?.href ?? null;
+}
+
 async function command(tabId, method, parameters = {}) {
     checkAbort(activeSignal);
-    return await chromeApi().debugger.sendCommand(target(tabId), method, parameters);
+    const input = method.startsWith("Input.") || method === "DOM.focus";
+    if (input && inputTarget) {
+        const { owner, generation, origin, sent } = inputTarget;
+        try {
+            if (parameters.type === "mousePressed" || parameters.type === "keyDown" && parameters.key === "Enter") {
+                const point = parameters.type === "mousePressed" ? [parameters.x, parameters.y] : [null, null];
+                const link = await evaluateControl(tabId, `(${linkAtPoint})(...${JSON.stringify(point)})`);
+                if (link.exceptionDetails || link.result?.value != null && !safeUrl(link.result.value, owner.origin)) {
+                    throw new Error("This link leads to a protected address. No click or key was sent.");
+                }
+            }
+            const tab = await ensureAccess(tabId, owner, generation);
+            if (tab.pendingUrl || new URL(tab.url).origin !== origin) {
+                throw new Error("The page changed. Read this tab again.");
+            }
+        } catch (error) {
+            if (!sent) throw error;
+            throw new Error(`${error.message} Stopped after ${sent} input event${sent === 1 ? "" : "s"}. Check the page before retrying.`);
+        }
+        checkAbort(activeSignal);
+    }
+    if (dialogs.has(tabId)) {
+        throw new Error("A page dialog is open. Ask the person to dismiss it before continuing.");
+    }
+    // A deadline must never release the serial queue while an edit is still in flight.
+    const bounded = ["Page.captureScreenshot", "Page.getLayoutMetrics", "Accessibility.getFullAXTree"].includes(method);
+    let timer;
+    try {
+        const pending = chromeApi().debugger.sendCommand(target(tabId), method, parameters);
+        const result = bounded ? await Promise.race([
+            pending,
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(
+                    "The browser did not respond. Check for a dialog or sleeping tab and read the page before retrying.")), 8_000);
+            }),
+        ]) : await pending;
+        if (input && inputTarget) {
+            inputTarget.sent++;
+            const key = parameters.code ?? parameters.button;
+            if (["rawKeyDown", "keyDown", "mousePressed"].includes(parameters.type)) inputTarget.held.add(key);
+            if (["keyUp", "mouseReleased"].includes(parameters.type)) inputTarget.held.delete(key);
+        }
+        return result;
+    } catch (error) {
+        if (/could not find node|no node with given id|could not compute box model|node is detached/i.test(error.message)) {
+            throw new Error("The element is no longer available. Read the page again for a fresh reference.");
+        }
+        throw error;
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 async function attach(tabId, bot) {
@@ -427,6 +498,12 @@ async function detach(tabId) {
         await releaseMobile(tabId);
         return;
     }
+    const contextId = controlContexts.get(tabId);
+    if (contextId && !dialogs.has(tabId)) {
+        await chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
+            contextId, expression: "globalThis.__droverRemove?.()",
+        }).catch(() => {});
+    }
     let observed;
     const detached = new Promise(resolve => { observed = resolve; });
     detachWaiters.set(tabId, observed);
@@ -458,20 +535,24 @@ function overlaySource(bot, stopToken) {
         const fixedStyle = host.getAttribute("style");
         const shadow = host.attachShadow({mode:"closed"});
         const style = document.createElement("style");
-        style.textContent = ":host{all:initial}.p{position:fixed;display:none;width:30px;height:38px;filter:drop-shadow(0 0 2px #111) drop-shadow(0 0 7px #8f7cff) drop-shadow(0 0 12px #8f7cff);transform:translate(-2px,-2px)}.p svg{width:30px;height:38px;overflow:visible}.n{position:fixed;display:none;padding:3px 7px;border:2px solid #fff;border-radius:5px;background:#17151f;color:#fff;box-shadow:0 0 0 3px #6c5ce766;font:600 12px system-ui;white-space:nowrap}.s{position:fixed;right:16px;top:16px;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 12px;border:2px solid #fff;border-radius:9px;background:#17151f;color:#fff;box-shadow:0 0 0 5px #6c5ce766,0 3px 12px #0008;font:600 13px system-ui;pointer-events:auto}.s button{border:0;border-radius:6px;padding:7px 12px;background:#fff;color:#17151f;font:700 13px system-ui;cursor:pointer}.s button:focus-visible{outline:3px solid #a99dff;outline-offset:2px}.c{display:none;background:#b9ffb0!important;color:#132011!important;pointer-events:auto!important}";
-        const pointer = document.createElement("div"); pointer.className = "p"; pointer.innerHTML = '<svg viewBox="0 0 30 38" aria-hidden="true"><path d="M3 2v29l8-8 7 14 7-4-7-13h11z" fill="#fff" stroke="#352768" stroke-width="3" stroke-linejoin="round"/></svg>';
+        style.textContent = ":host{all:initial}:host([data-captured]){opacity:0!important;transition:none!important}.p{position:fixed;display:none;width:30px;height:38px;transform:translate3d(-2px,-2px,0) rotate(var(--lean,0deg));transform-origin:3px 2px;filter:drop-shadow(0 0 4px rgba(217,119,87,.9)) drop-shadow(0 0 10px rgba(217,119,87,.45)) drop-shadow(0 0 12px #8f7cff);will-change:left,top,transform}.p.rest{transform:translate3d(-2px,-2px,0) rotate(0deg) scale(.8);opacity:.7}.p svg{position:absolute;inset:0;width:30px;height:38px;overflow:visible}.p .under{fill:#111;stroke:#fff;stroke-width:5}.p .over{fill:#c6613f;stroke:#faf9f5;stroke-width:1.5}.n{position:fixed;display:none;max-width:240px;overflow:hidden;padding:3px 8px;border-radius:3px 10px 10px 10px;background:#b95837;color:#fff;box-shadow:0 1px 3px #0003;font:600 12px/16px system-ui,sans-serif;text-overflow:ellipsis;white-space:nowrap}.n.flip{border-radius:10px 3px 10px 10px}.r{position:fixed;width:28px;height:28px;border:3px solid #c6613f;border-radius:50%;background:#c6613f4d;pointer-events:none;animation:ring 650ms ease-out forwards}.s{position:fixed;left:50%;top:0;display:flex;align-items:center;gap:10px;min-height:30px;padding:7px 10px 8px 12px;border-radius:0 0 14px 14px;background:#b95837;color:#fff;box-shadow:0 3px 12px #0006;font:600 13px system-ui,sans-serif;pointer-events:auto;transform:translateX(-50%)}.s{max-width:calc(100vw - 32px)}.s span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.s button{flex-shrink:0;min-height:32px;border:1px solid #fff;border-radius:7px;padding:5px 10px;background:#2b1711;color:#fff;font:700 13px system-ui,sans-serif;cursor:pointer}.s button:focus-visible{outline:3px solid #fff;outline-offset:2px}.c{display:none;background:#fff!important;color:#2b1711!important}.live{position:fixed;width:1px;height:1px;overflow:hidden;clip:rect(1px,1px,1px,1px)}@keyframes ring{from{opacity:.95;transform:translate(-50%,-50%) scale(.22)}to{opacity:0;transform:translate(-50%,-50%) scale(1)}}@media(prefers-reduced-motion:reduce){.p{transition:none}.r{animation-name:ring-fade}@keyframes ring-fade{from{opacity:.95}to{opacity:0}}}@media(pointer:coarse){.s button{min-height:44px}}@media(forced-colors:active){.p{filter:none}.n,.s{border:2px solid CanvasText;background:Canvas;color:CanvasText;box-shadow:none}.s button{background:ButtonFace;color:ButtonText}}@media(print){:host{display:none!important}}";
+        const pointer = document.createElement("div"); pointer.className = "p rest"; pointer.innerHTML = '<svg viewBox="0 0 30 38" aria-hidden="true"><path class="under" d="M3 2v29l8-8 7 14 7-4-7-13h11z" stroke="#352768" stroke-linejoin="round"/></svg><svg viewBox="0 0 30 38" aria-hidden="true"><path class="over" d="M3 2v29l8-8 7 14 7-4-7-13h11z" stroke-linejoin="round"/></svg>';
         const name = document.createElement("div"); name.className = "n";
         const status = document.createElement("div"); status.className = "s";
         const statusName = document.createElement("span");
+        statusName.setAttribute("role", "status"); statusName.setAttribute("aria-live", "polite");
         statusName.textContent = ${JSON.stringify(bot)}+" controls this tab";
         const stop = document.createElement("button"); stop.type = "button"; stop.textContent = "Stop"; stop.setAttribute("aria-label", "Stop browser control");
         const continueButton = document.createElement("button"); continueButton.type = "button"; continueButton.textContent = "Continue"; continueButton.className = "c"; continueButton.setAttribute("aria-label", "Continue browser control after sensitive input");
-        let finishHandoff, handoffTimer;
+        const live = document.createElement("div"); live.className = "live"; live.setAttribute("role", "status"); live.setAttribute("aria-live", "polite");
+        let finishHandoff, handoffTimer, restTimer, announceTimer, captureTimer, captureUntil=0;
         const stopControl = event => { if (event.isTrusted && (event.type === "click" || event.key === "Escape")) { event.preventDefault(); event.stopImmediatePropagation(); console.debug(${JSON.stringify(stopToken)}); } };
+        const containControl = event => { if (event.type === "mousedown") event.preventDefault(); event.stopPropagation(); };
+        for (const type of ["pointerdown","mousedown","touchstart","click","dblclick","auxclick","contextmenu"]) status.addEventListener(type, containControl);
         stop.addEventListener("click", stopControl);
         document.addEventListener("keydown", stopControl, true);
         continueButton.addEventListener("click", event => { if (event.isTrusted && finishHandoff) { event.preventDefault(); event.stopImmediatePropagation(); const finish = finishHandoff; finishHandoff = null; clearTimeout(handoffTimer); continueButton.style.display = "none"; statusName.textContent = ${JSON.stringify(bot)}+" controls this tab"; finish(true); } });
-        status.append(statusName, continueButton, stop); shadow.append(style, pointer, name, status);
+        status.append(statusName, continueButton, stop); shadow.append(style, pointer, name, status, live);
         const mount = () => {
             const root = document.documentElement;
             if (!root) return;
@@ -479,20 +560,30 @@ function overlaySource(bot, stopToken) {
             if (host.getAttribute("style") !== fixedStyle) host.setAttribute("style", fixedStyle);
             host.removeAttribute("hidden");
             host.removeAttribute("inert");
+            if (host.hasAttribute("data-captured") && Date.now()>captureUntil) host.removeAttribute("data-captured");
             observer.observe(root, { childList: true });
         };
         const observer = new MutationObserver(mount);
         observer.observe(document, { childList: true });
-        observer.observe(host, { attributes: true, attributeFilter: ["style", "hidden", "inert"] });
+        observer.observe(host, { attributes: true, attributeFilter: ["style", "hidden", "inert", "data-captured"] });
         mount();
-        globalThis.__droverPointer = (x,y,label,show) => { pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.display=show?"block":"none"; name.style.top=(y+20)+"px"; name.style.display=show?"block":"none"; name.textContent=label; name.style.left=Math.max(8,Math.min(x+32,innerWidth-name.offsetWidth-8))+"px"; statusName.textContent=label+" controls this tab"; };
+        const announce = text => { clearTimeout(announceTimer); announceTimer=setTimeout(()=>{live.textContent="";requestAnimationFrame(()=>{live.textContent=text;});},300); };
+        const ring = (x,y) => { const element=document.createElement("div"); element.className="r"; element.style.left=x+"px"; element.style.top=y+"px"; shadow.append(element); element.addEventListener("animationend",()=>element.remove(),{once:true}); setTimeout(()=>element.remove(),700); };
+        globalThis.__droverPointer = (x,y,label,show,action,lean) => { clearTimeout(restTimer); pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.setProperty("--lean",Math.max(-9,Math.min(9,Number(lean)||0))+"deg"); pointer.style.display=show?"block":"none"; pointer.classList.toggle("rest",!show); name.textContent=label; name.style.display=show&&label?"block":"none"; name.classList.toggle("flip",x>innerWidth-280); const left=x>innerWidth-280?Math.max(8,x-name.offsetWidth-12):Math.min(x+32,innerWidth-name.offsetWidth-8); name.style.left=Math.max(8,left)+"px"; name.style.top=Math.max(8,Math.min(y+20,innerHeight-name.offsetHeight-8))+"px"; statusName.textContent=label+" controls this tab"; if(action==="press") ring(x,y); if(show){restTimer=setTimeout(()=>{pointer.classList.add("rest");name.style.display="none";},1000);} };
         globalThis.__droverHandoff = (x,y) => { pointer.style.left=x+"px"; pointer.style.top=y+"px"; pointer.style.display="block"; name.style.display="none"; statusName.textContent="Your turn · enter sensitive information"; continueButton.style.display="block"; return new Promise(resolve => { finishHandoff = resolve; handoffTimer=setTimeout(()=>{if(finishHandoff===resolve){finishHandoff=null;continueButton.style.display="none";statusName.textContent=${JSON.stringify(bot)}+" controls this tab";resolve(false);}},${HandoffTimeoutMs}); }); };
-        globalThis.__droverRemove = () => { finishHandoff?.(false); finishHandoff=null; clearTimeout(handoffTimer); observer.disconnect(); stop.removeEventListener("click",stopControl); document.removeEventListener("keydown",stopControl,true); host.remove(); delete globalThis.__droverPointer; delete globalThis.__droverHandoff; delete globalThis.__droverRemove; };
+        globalThis.__droverCapture = hidden => { clearTimeout(captureTimer); if(hidden===true){captureUntil=Date.now()+1500;host.setAttribute("data-captured","");captureTimer=setTimeout(()=>{captureUntil=0;host.removeAttribute("data-captured");},1500);}else{captureUntil=0;host.removeAttribute("data-captured");} };
+        globalThis.__droverHost = host;
+        const lifeTimer=setInterval(mount,5000);
+        let removed = false;
+        const remove = () => { removed = true; finishHandoff?.(false); finishHandoff=null; clearTimeout(handoffTimer); clearTimeout(restTimer); clearTimeout(announceTimer); clearTimeout(captureTimer); clearInterval(lifeTimer); observer.disconnect(); stop.removeEventListener("click",stopControl); document.removeEventListener("keydown",stopControl,true); host.remove(); for(const key of ["__droverPointer","__droverHandoff","__droverCapture","__droverHost","__droverRemove"]) delete globalThis[key]; };
+        addEventListener("pagehide",event=>{if(!event.persisted)remove();}); addEventListener("pageshow",()=>{if(removed)return;globalThis.__droverCapture?.(false);mount();});
+        globalThis.__droverRemove = remove;
+        announce(${JSON.stringify(bot)}+" started controlling this tab");
     })()`;
 }
 
-async function showPointer(tabId, x, y, bot, show = true) {
-    const expression = `globalThis.__droverPointer(${JSON.stringify(x)},${JSON.stringify(y)},${JSON.stringify(bot)},${show})`;
+async function showPointer(tabId, x, y, bot, show = true, action = "move", lean = 0) {
+    const expression = `globalThis.__droverPointer(${JSON.stringify(x)},${JSON.stringify(y)},${JSON.stringify(bot)},${show},${JSON.stringify(action)},${JSON.stringify(lean)})`;
     const result = await evaluateControl(tabId, expression);
     if (result.exceptionDetails) throw new Error("The visible pointer is unavailable. Read the page again.");
 }
@@ -562,35 +653,35 @@ async function group(tabId, owner) {
     if (!owner.managedGroup || !supportsGroups()) {
         return;
     }
+    const targetTab = await chromeApi().tabs.get(tabId);
     const candidates = [...owners]
-        .filter(([, value]) => value.key === owner.key && value.managedGroup)
+        .filter(([id, value]) => id !== tabId && value.key === owner.key && value.managedGroup)
         .map(([id]) => id);
-    const siblings = [];
+    let existingGroupId;
     for (const id of candidates) {
         try {
             const tab = await chromeApi().tabs.get(id);
             const current = owners.get(id);
-            if (id === tabId && !Number.isInteger(current.groupId)) {
-                siblings.push(id);
-            } else if (Number.isInteger(current.groupId) && tab.groupId === current.groupId) {
-                siblings.push(id);
-            } else {
+            if (!Number.isInteger(current.groupId) || tab.groupId !== current.groupId) {
                 await forget(id);
+            } else if (existingGroupId === undefined
+                && (targetTab.windowId === undefined || tab.windowId === targetTab.windowId)) {
+                existingGroupId = current.groupId;
             }
         } catch {
             owners.delete(id);
         }
     }
     checkAbort(activeSignal);
-    const groupId = await chromeApi().tabs.group({ tabIds: siblings.includes(tabId) ? siblings : [...siblings, tabId] });
+    const groupId = await chromeApi().tabs.group({
+        tabIds: [tabId],
+        ...(Number.isInteger(existingGroupId) ? { groupId: existingGroupId } : {}),
+    });
     checkAbort(activeSignal);
-    await chromeApi().tabGroups.update(groupId, { title: `Drover: ${owner.bot}`, color: "purple", collapsed: false });
-    for (const id of siblings) {
-        const current = owners.get(id);
-        if (current) {
-            owners.set(id, { ...current, groupId });
-        }
+    if (!Number.isInteger(existingGroupId)) {
+        await chromeApi().tabGroups.update(groupId, { title: `Drover: ${owner.bot}`, color: "purple", collapsed: false });
     }
+    owners.set(tabId, { ...owner, groupId });
     await save();
 }
 
@@ -600,7 +691,19 @@ async function open(request, owner, signal) {
         throw new Error("url must be an ordinary HTTP or HTTPS page away from the DroverHand server.");
     }
     checkAbort(activeSignal);
-    const created = await chromeApi().tabs.create({ url, active: true });
+    // A person may have switched to a different window since the previous action.
+    // Open alongside a verified group member, without moving any existing tabs.
+    let windowId;
+    for (const [id, current] of owners) {
+        if (current.key !== owner.key || !current.managedGroup || !Number.isInteger(current.groupId)) continue;
+        const member = await chromeApi().tabs.get(id).catch(() => null);
+        if (member?.groupId === current.groupId) {
+            windowId = member.windowId;
+            break;
+        }
+    }
+    checkAbort(signal);
+    const created = await chromeApi().tabs.create({ url, active: false, ...(Number.isInteger(windowId) ? { windowId } : {}) });
     openingTabs.add(created.id);
     try {
         const tab = await waitForCommittedTab(created.id, owner.origin, signal);
@@ -709,12 +812,114 @@ function tabResult(tab) {
     return { tab: tab.id, title: String(tab.title ?? "").slice(0, 512), url: tab.url };
 }
 
-async function read(tabId, request) {
-    const tree = await command(tabId, "Accessibility.getFullAXTree", { depth: 16 });
+// Run in the isolated top document. Only supplement controls that can lack an AX role.
+function customControls() {
+    const found = [];
+    const nodes = document.querySelectorAll('[onclick], [aria-haspopup], [tabindex], [title], [aria-label]');
+    for (const node of nodes) {
+        if (found.length >= 80) break;
+        if (node.matches('a, button, input, textarea, select, [role], [contenteditable]')
+            || node.closest('[hidden], [inert], [aria-hidden="true"]')
+            || !node.getClientRects().length) continue;
+        const style = getComputedStyle(node);
+        if (style.visibility !== "visible" || style.pointerEvents === "none"
+            || !(node.hasAttribute("onclick") || node.hasAttribute("aria-haspopup") || style.cursor === "pointer")) continue;
+        const name = node.getAttribute("aria-label") || node.title || node.querySelector("svg title")?.textContent
+            || (node.childElementCount === 0 && node.textContent) || "Unlabelled control";
+        found.push(node, String(name).trim().slice(0, 512));
+    }
+    return found;
+}
+
+async function pageControls(tabId) {
+    const contextId = controlContexts.get(tabId);
+    const overlay = new Set();
+    const controls = new Map();
+    if (!contextId) throw new Error("The page is changing. Read this tab again once it loads.");
+    const objectGroup = "drover-read";
+    try {
+        const host = await command(tabId, "Runtime.evaluate", {
+            contextId, objectGroup, expression: "globalThis.__droverHost",
+        });
+        if (host.result?.objectId) {
+            const { node } = await command(tabId, "DOM.describeNode", {
+                objectId: host.result.objectId, depth: -1, pierce: true,
+            });
+            const visit = item => {
+                overlay.add(item.backendNodeId);
+                item.shadowRoots?.forEach(visit);
+                item.children?.forEach(visit);
+            };
+            visit(node);
+        }
+        const list = await command(tabId, "Runtime.evaluate", {
+            contextId, objectGroup, expression: `(${customControls})()`,
+        });
+        if (list.result?.objectId) {
+            const { result } = await command(tabId, "Runtime.getProperties", {
+                objectId: list.result.objectId, ownProperties: true,
+            });
+            const items = new Map(result.map(entry => [entry.name, entry.value]));
+            for (let i = 0; i < 160 && items.has(String(i)); i += 2) {
+                const objectId = items.get(String(i)).objectId;
+                const { node } = await command(tabId, "DOM.describeNode", { objectId, depth: 0 });
+                if (node.backendNodeId && !sensitiveField(node)) {
+                    controls.set(node.backendNodeId, items.get(String(i + 1)).value);
+                }
+            }
+        }
+        return { overlay, controls };
+    } finally {
+        await command(tabId, "Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+    }
+}
+
+function linkAddress(node, origin) {
+    const value = node.properties?.find(property => property.name === "url")?.value?.value;
+    if (!value || !safeUrl(value, origin)) return;
+    const url = new URL(value);
+    const href = url.origin + url.pathname;
+    if (href.length <= 512 && redact(href) === href) return href;
+}
+
+async function pageTree(tabId, owner, generation) {
+    for (let attempt = 0; ; attempt++) {
+        await ensureAccess(tabId, owner, generation);
+        const { overlay, controls } = await pageControls(tabId);
+        const tree = await command(tabId, "Accessibility.getFullAXTree");
+        // Inline boxes repeat the parent text and often have no DOM id. Editable
+        // descendants can repeat protected values even when their parent is filtered.
+        const hidden = new Set();
+        const nodes = [];
+        for (const node of tree.nodes ?? []) {
+            if (hidden.has(node.parentId) || overlay.has(node.backendDOMNodeId) || isProtected(node)) {
+                if (node.nodeId) hidden.add(node.nodeId);
+                continue;
+            }
+            if (EditableRoles.has(node.role?.value) && node.nodeId) hidden.add(node.nodeId);
+            if (!node.ignored && node.role?.value !== "InlineTextBox") nodes.push(node);
+        }
+        for (const node of nodes) {
+            if (interactive(node.role?.value)) controls.delete(node.backendDOMNodeId);
+        }
+        for (const [backendDOMNodeId, value] of controls) {
+            nodes.push({ backendDOMNodeId, role: { value: "button" }, name: { value } });
+        }
+        if (nodes.some(node => node.role?.value !== "RootWebArea" &&
+            (interactive(node.role?.value) || clean(node.name?.value)))) return nodes;
+        if (attempt === 3) {
+            throw new Error("No readable page content appeared yet. Wait for the page to load and read this tab again.");
+        }
+        await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
+    }
+}
+
+async function read(tabId, request, owner, generation) {
+    const nodes = await pageTree(tabId, owner, generation);
     const find = typeof request.find === "string" ? request.find.trim().toLocaleLowerCase() : "";
     const offset = Number.isInteger(request.offset) && request.offset >= 0 ? request.offset : 0;
     const entries = [];
-    for (const node of tree.nodes ?? []) {
+    for (const node of nodes) {
         if (node.ignored || isProtected(node)) {
             continue;
         }
@@ -734,12 +939,13 @@ async function read(tabId, request) {
         if (!name && !value && !interactive(role)) {
             continue;
         }
-        const text = [role, name, value].filter(Boolean).join(" ").slice(0, MaxText);
+        const href = role === "link" ? linkAddress(node, owner.origin) : undefined;
+        const text = [role, name, value, href].filter(Boolean).join(" ").slice(0, MaxText);
         if (find && !text.toLocaleLowerCase().includes(find)) {
             continue;
         }
         const element = node.backendDOMNodeId && interactive(role)
-            ? { ref: `e${node.backendDOMNodeId}`, role, name: name.slice(0, 512), value: value.slice(0, 512) }
+            ? { ref: `e${node.backendDOMNodeId}`, role, name: name.slice(0, 512), value: value.slice(0, 512), ...(href ? { href } : {}) }
             : null;
         entries.push({ text, element });
     }
@@ -778,11 +984,11 @@ function clean(value) {
 
 function isProtected(node) {
     return (node.properties ?? []).some(property => property.name === "protected" && property.value?.value === true)
-        || node.role?.value === "spinbutton" && sensitiveLabel(node.name?.value ?? "");
+        || EditableRoles.has(node.role?.value) && sensitiveLabel(node.name?.value ?? "");
 }
 
 function interactive(role) {
-    return ["button", "checkbox", "combobox", "link", "listbox", "menuitem", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox"].includes(role);
+    return ["menuitemcheckbox", "menuitemradio", "treeitem", "option", "DisclosureTriangle", "button", "checkbox", "combobox", "link", "listbox", "menuitem", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox"].includes(role);
 }
 
 function backendId(reference) {
@@ -815,7 +1021,7 @@ async function point(tabId, request) {
     if (!Number.isFinite(value.x) || !Number.isFinite(value.y)) {
         throw new Error("Give an element ref or finite x and y coordinates.");
     }
-    if (!viewport || value.x < 0 || value.y < 0 || value.x > viewport.clientWidth || value.y > viewport.clientHeight) {
+    if (!viewport || value.x < 0 || value.y < 0 || value.x >= viewport.clientWidth || value.y >= viewport.clientHeight) {
         throw new Error("The point is outside the visible page.");
     }
     return value;
@@ -849,17 +1055,31 @@ async function startsAt(tabId) {
 async function move(tabId, from, to, bot, button = "none", signal, generation) {
     const motion = await evaluateControl(tabId, "globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true");
     const reduced = motion.result?.value === true;
-    const steps = reduced ? 1 : Math.max(2, Math.min(30, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 35)));
+    const deltaX = to.x - from.x;
+    const deltaY = to.y - from.y;
+    const distance = Math.hypot(deltaX, deltaY);
+    const steps = reduced ? 1 : 16;
+    const bow = Math.min(distance * 0.1, 30) * (deltaX * 0.8 - deltaY * 0.6 < 0 ? -1 : 1);
+    const perpendicularX = distance > 0 ? -deltaY / distance : 0;
+    const perpendicularY = distance > 0 ? deltaX / distance : 0;
+    let previous = from;
     for (let index = 1; index <= steps; index += 1) {
         checkAbort(signal);
         if ((generations.get(tabId) ?? 0) !== generation) {
             throw new Error("The page changed during pointer movement. Read it again before continuing.");
         }
-        const x = from.x + (to.x - from.x) * index / steps;
-        const y = from.y + (to.y - from.y) * index / steps;
+        const progress = index / steps;
+        const eased = progress * progress * progress * (progress * (progress * 6 - 15) + 10);
+        const curve = Math.sin(Math.PI * eased) * bow;
+        const overshoot = eased > 0.66 ? Math.sin((eased - 0.66) / 0.34 * Math.PI) * Math.min(distance * 0.03, 4) : 0;
+        const x = from.x + deltaX * eased + perpendicularX * curve + (distance > 0 ? deltaX / distance * overshoot : 0);
+        const y = from.y + deltaY * eased + perpendicularY * curve + (distance > 0 ? deltaY / distance * overshoot : 0);
+        const heading = Math.atan2(y - previous.y, x - previous.x) * 180 / Math.PI;
+        const lean = reduced ? 0 : Math.tanh((heading - 45) / 45) * 9;
+        await showPointer(tabId, x, y, bot, true, "move", lean);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button });
-        await showPointer(tabId, x, y, bot);
         pointerPositions.set(tabId, { x, y });
+        previous = { x, y };
         if (!reduced && index < steps) {
             await waitForFrame(signal);
         }
@@ -884,17 +1104,29 @@ async function mouse(tabId, request, owner, signal, generation) {
             throw new Error("drag needs finite toX and toY coordinates.");
         }
         await move(tabId, from, to, owner.bot, "none", signal, generation);
-        await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...to, button, clickCount: 1 });
-        await move(tabId, to, end, owner.bot, button, signal, generation);
+        await ensureAccess(tabId, owner, generation);
+        const landing = await point(tabId, request);
+        if (Math.hypot(landing.x - to.x, landing.y - to.y) > 0.5) {
+            await move(tabId, to, landing, owner.bot, "none", signal, generation);
+        }
+        await showPointer(tabId, landing.x, landing.y, owner.bot, true, "press");
+        await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...landing, button, clickCount: 1 });
+        await move(tabId, landing, end, owner.bot, button, signal, generation);
         await command(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...end, button, clickCount: 1 });
         return { done: true };
     }
     await move(tabId, from, to, owner.bot, "none", signal, generation);
+    await ensureAccess(tabId, owner, generation);
+    const landing = await point(tabId, request);
+    if (Math.hypot(landing.x - to.x, landing.y - to.y) > 0.5) {
+        await move(tabId, to, landing, owner.bot, "none", signal, generation);
+    }
     const count = request.action === "doubleClick" ? 2 : 1;
     for (let clickCount = 1; clickCount <= count; clickCount++) {
         await ensureAccess(tabId, owner, generation);
-        await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...to, button, clickCount });
-        await command(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button, clickCount });
+        await showPointer(tabId, landing.x, landing.y, owner.bot, true, "press");
+        await command(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", ...landing, button, clickCount });
+        await command(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...landing, button, clickCount });
     }
     return { done: true };
 }
@@ -990,7 +1222,7 @@ function selectField(text) {
 }
 
 async function handoff(tabId, request, owner, generation) {
-    const tree = await command(tabId, "Accessibility.getFullAXTree", { depth: 16 });
+    const tree = await command(tabId, "Accessibility.getFullAXTree");
     const find = requiredText(request.find, "find", 512).toLocaleLowerCase();
     let chosen;
     for (const node of tree.nodes ?? []) {
@@ -1176,22 +1408,38 @@ async function scroll(tabId, request, owner, generation) {
 async function select(tabId, request, owner, generation) {
     const backendNodeId = backendId(request.element);
     const text = requiredText(request.text, "text", 512);
-    const resolved = await command(tabId, "DOM.resolveNode", { backendNodeId });
+    const position = await point(tabId, request);
+    await showPointer(tabId, position.x, position.y, owner.bot);
+    const executionContextId = controlContexts.get(tabId);
+    if (!executionContextId) throw new Error("The page changed. Read the list again.");
+    const resolved = await command(tabId, "DOM.resolveNode", { backendNodeId, executionContextId });
     if (!resolved.object?.objectId) {
         throw new Error("That element is no longer available. Read the page again.");
     }
-    await ensureAccess(tabId, owner, generation);
-    const result = await command(tabId, "Runtime.callFunctionOn", {
-        objectId: resolved.object.objectId,
-        functionDeclaration: "function(value){if(!(this instanceof HTMLSelectElement))return false;const option=[...this.options].find(x=>x.value===value||x.text===value);if(!option)return false;this.value=option.value;this.dispatchEvent(new Event('input',{bubbles:true}));this.dispatchEvent(new Event('change',{bubbles:true}));return true}",
-        arguments: [{ value: text }],
-        returnByValue: true,
-    });
-    if (result.result?.value !== true) {
-        throw new Error("That option is not present in the selected list.");
+    const objectId = resolved.object.objectId;
+    try {
+        await ensureAccess(tabId, owner, generation);
+        const result = await command(tabId, "Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: `function(value) {
+                if (!(this instanceof HTMLSelectElement) || !this.isConnected || this.matches(":disabled")) return false;
+                const option = [...this.options].find(item => !item.matches(":disabled")
+                    && (item.value === value || item.text === value));
+                if (!option) return false;
+                this.selectedIndex = option.index;
+                this.dispatchEvent(new Event("input", { bubbles: true }));
+                this.dispatchEvent(new Event("change", { bubbles: true }));
+                return true;
+            }`,
+            arguments: [{ value: text }],
+            returnByValue: true,
+        });
+        if (result.result?.value !== true) {
+            throw new Error("That option is unavailable in the selected list.");
+        }
+    } finally {
+        await command(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
     }
-    const position = await center(tabId, request.element);
-    await showPointer(tabId, position.x, position.y, owner.bot);
     return { done: true };
 }
 
@@ -1207,18 +1455,32 @@ async function screenshot(tabId) {
     }
     const cssWidth = Math.round(viewport.clientWidth);
     const cssHeight = Math.round(viewport.clientHeight);
-    const captured = await command(tabId, "Page.captureScreenshot", {
-        format: "png",
-        fromSurface: true,
-        captureBeyondViewport: false,
-        clip: {
-            x: viewport.pageX ?? 0,
-            y: viewport.pageY ?? 0,
-            width: cssWidth,
-            height: cssHeight,
-            scale: 1 / devicePixelRatio,
-        },
-    });
+    if (!(cssWidth > 0 && cssHeight > 0)) {
+        throw new Error("The tab has no visible viewport. Restore it and try the screenshot again.");
+    }
+    const contextId = controlContexts.get(tabId);
+    let captured;
+    try {
+        await evaluateControl(tabId, "globalThis.__droverCapture(true)");
+        captured = await command(tabId, "Page.captureScreenshot", {
+            format: "png",
+            fromSurface: true,
+            captureBeyondViewport: false,
+            clip: {
+                x: viewport.pageX ?? 0,
+                y: viewport.pageY ?? 0,
+                width: cssWidth,
+                height: cssHeight,
+                scale: 1 / devicePixelRatio,
+            },
+        });
+    } finally {
+        if (contextId && contextId === controlContexts.get(tabId)) {
+            await chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
+                contextId, expression: "globalThis.__droverCapture(false)",
+            });
+        }
+    }
     const padding = captured.data.endsWith("==") ? 2 : captured.data.endsWith("=") ? 1 : 0;
     const bytes = Math.floor(captured.data.length * 3 / 4) - padding;
     if (bytes > 4 * 1024 * 1024) {
@@ -1279,9 +1541,11 @@ async function perform(request, owner, signal) {
     if (request.action === "key") {
         request = { ...request, keys: normalizedKeys(request.keys) };
     }
-    const input = InputActions.has(request.action);
-    // Background tabs can defer pointer events. Show the target in its own window before sending input.
-    if (input && !tab.active) {
+    if (InputActions.has(request.action)) {
+        inputTarget = { owner, generation, origin: new URL(tab.url).origin, sent: 0, held: new Set() };
+    }
+    // Access stays in the background unless the person or the sensitive handoff explicitly needs the page.
+    if (["activate", "handoff"].includes(request.action) && !tab.active) {
         await chromeApi().tabs.update(tab.id, { active: true });
         tab = await ensureAccess(tab.id, owner, generation);
         checkAbort(signal);
@@ -1289,7 +1553,8 @@ async function perform(request, owner, signal) {
             throw new Error("The controlled tab could not be activated. No input was sent.");
         }
     }
-    if (!supportsDebugger() && (input || ["read", "console", "network", "handoff", "screenshot"].includes(request.action))) {
+    if (!supportsDebugger() && (InputActions.has(request.action)
+        || ["read", "console", "network", "handoff", "screenshot"].includes(request.action))) {
         await ensureAccess(tab.id, owner, generation);
         const result = await mobileAction(tab, request, owner, signal);
         if (result?.error) {
@@ -1312,10 +1577,10 @@ async function perform(request, owner, signal) {
         case "back":
         case "forward":
         case "reload": return await history(tab.id, request.action, owner, generation);
-        case "activate": await chromeApi().tabs.update(tab.id, { active: true }); return { done: true };
+        case "activate": return { done: true };
         case "close": await chromeApi().tabs.remove(tab.id); return { done: true };
         case "read": {
-            const result = await read(tab.id, request);
+            const result = await read(tab.id, request, owner, generation);
             await ensureAccess(tab.id, owner, generation);
             return result;
         }
@@ -1364,6 +1629,9 @@ export async function execute(request, caller) {
             checkAbort(signal);
             return result;
         } finally {
+            // Never send key-up or mouse-up to a replacement document.
+            if (inputTarget?.held.size && attached.has(request.tab)) await detach(request.tab);
+            inputTarget = undefined;
             activeSignal = undefined;
         }
     }, signal);
@@ -1400,19 +1668,7 @@ export async function release() {
     openingTabs.clear();
     await Promise.all(pendingTabs.map(tabId => chromeApi().tabs.remove(tabId).catch(() => undefined)));
     attached.clear();
-    await Promise.all(tabs.map(async tabId => {
-        if (supportsDebugger()) {
-            try {
-                const contextId = controlContexts.get(tabId);
-                if (contextId) await chromeApi().debugger.sendCommand(target(tabId), "Runtime.evaluate", {
-                    contextId, expression: "globalThis.__droverRemove?.()",
-                });
-            } catch {
-                // The tab may have navigated or closed while access stopped.
-            }
-        }
-        await detach(tabId);
-    }));
+    await Promise.all(tabs.map(detach));
     // Pending attaches see the cancellation before Page.enable and detach in their catch block.
     await pending;
     pointerPositions.clear();
