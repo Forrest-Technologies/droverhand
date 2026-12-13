@@ -668,3 +668,84 @@ test("a failed screenshot restores the visible control", async () => {
         globalThis.chrome = chrome;
     }
 });
+
+test("a protected background link is refused before any pointer movement", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import("../../src/Drover.Chromium/control.js?early-link");
+        await browser.tabs.update(1, { active: false });
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] === "Runtime.evaluate" && args[2].expression.includes("function linkAtPoint")) {
+                return { result: { value: "https://example.test/?token=private" } };
+            }
+            return send(...args);
+        };
+        await assert.rejects(driver.execute({ ...identity, action: "click", tab: 1, element: "e19" }), /protected address/u);
+        assert.equal(browser.calls.filter(([method]) => method === "Input.dispatchMouseEvent").length, 0);
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a deferred background pointer gets a draw without replaying the click or activating the tab", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import("../../src/Drover.Chromium/control.js?deferred-pointer");
+        await browser.tabs.update(1, { active: false });
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        let draw;
+        browser.debugger.sendCommand = async (...args) => {
+            const result = await send(...args);
+            if (args[1] === "Input.dispatchMouseEvent" && args[2].type === "mouseMoved") {
+                await new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => reject(new Error("No frame requested for deferred input")), 1000);
+                    draw = () => { clearTimeout(timer); resolve(); };
+                });
+            }
+            if (args[1] === "Page.captureScreenshot") {
+                assert.equal(args[0].tabId, 1);
+                draw();
+            }
+            return result;
+        };
+        const result = await driver.execute({ ...identity, action: "click", tab: 1, x: 20, y: 20 });
+        assert.deepEqual(result, { done: true });
+        assert.deepEqual(browser.calls.filter(([method]) => method === "Input.dispatchMouseEvent")
+            .map(([, , params]) => params.type), ["mouseMoved", "mousePressed", "mouseReleased"]);
+        assert.equal((await browser.tabs.get(1)).active, false);
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});
+
+test("a link that becomes protected during hover is checked again before press", async () => {
+    const browser = fakeChrome();
+    globalThis.chrome = browser;
+    try {
+        const driver = await import("../../src/Drover.Chromium/control.js?hover-link");
+        await browser.tabs.update(1, { active: false });
+        await driver.share(1, identity.origin);
+        const send = browser.debugger.sendCommand;
+        let hovered = false;
+        browser.debugger.sendCommand = async (...args) => {
+            if (args[1] === "Runtime.evaluate" && args[2].expression.includes("function linkAtPoint")) {
+                return { result: { value: hovered ? "https://example.test/?token=private" : "https://example.test/" } };
+            }
+            if (args[1] === "Input.dispatchMouseEvent" && args[2].type === "mouseMoved") hovered = true;
+            return send(...args);
+        };
+        await assert.rejects(driver.execute({ ...identity, action: "click", tab: 1, element: "e19" }), /protected address/u);
+        assert.equal(hovered, true);
+        assert(!browser.calls.some(([method, , params]) => method === "Input.dispatchMouseEvent" && params.type === "mousePressed"));
+        await driver.release();
+    } finally {
+        globalThis.chrome = chrome;
+    }
+});

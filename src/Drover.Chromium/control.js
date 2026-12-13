@@ -399,6 +399,26 @@ function linkAtPoint(x, y) {
     return element?.closest("a[href], area[href]")?.href ?? null;
 }
 
+async function checkDestination(tabId, origin, x = null, y = null) {
+    const link = await evaluateControl(tabId, `(${linkAtPoint})(...${JSON.stringify([x, y])})`);
+    if (link.exceptionDetails || link.result?.value != null && !safeUrl(link.result.value, origin)) {
+        throw new Error("This link leads to a protected address. No click or key was sent.");
+    }
+}
+
+// Chromium can defer the acknowledgement of mouse input until a hidden tab draws.
+// Request one frame from that same tab and discard the pixels. Never replay input.
+async function requestInputFrame(tabId, target, signal) {
+    if (signal?.aborted || target !== inputTarget) return;
+    const tab = await ensureAccess(tabId, target.owner, target.generation);
+    if (signal?.aborted || target !== inputTarget || tab.active || tab.pendingUrl
+        || new URL(tab.url).origin !== target.origin) return;
+    await command(tabId, "Page.captureScreenshot", {
+        format: "jpeg", quality: 1, captureBeyondViewport: false, fromSurface: true,
+        clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 },
+    });
+}
+
 async function command(tabId, method, parameters = {}) {
     checkAbort(activeSignal);
     const input = method.startsWith("Input.") || method === "DOM.focus";
@@ -406,11 +426,7 @@ async function command(tabId, method, parameters = {}) {
         const { owner, generation, origin, sent } = inputTarget;
         try {
             if (parameters.type === "mousePressed" || parameters.type === "keyDown" && parameters.key === "Enter") {
-                const point = parameters.type === "mousePressed" ? [parameters.x, parameters.y] : [null, null];
-                const link = await evaluateControl(tabId, `(${linkAtPoint})(...${JSON.stringify(point)})`);
-                if (link.exceptionDetails || link.result?.value != null && !safeUrl(link.result.value, owner.origin)) {
-                    throw new Error("This link leads to a protected address. No click or key was sent.");
-                }
+                await checkDestination(tabId, owner.origin, parameters.x, parameters.y);
             }
             const tab = await ensureAccess(tabId, owner, generation);
             if (tab.pendingUrl || new URL(tab.url).origin !== origin) {
@@ -428,8 +444,16 @@ async function command(tabId, method, parameters = {}) {
     // A deadline must never release the serial queue while an edit is still in flight.
     const bounded = ["Page.captureScreenshot", "Page.getLayoutMetrics", "Accessibility.getFullAXTree"].includes(method);
     let timer;
+    let frameTimer;
     try {
         const pending = chromeApi().debugger.sendCommand(target(tabId), method, parameters);
+        if (method === "Input.dispatchMouseEvent" && inputTarget) {
+            const current = inputTarget;
+            const signal = activeSignal;
+            frameTimer = setTimeout(() => {
+                void requestInputFrame(tabId, current, signal).catch(() => {});
+            }, 100);
+        }
         const result = bounded ? await Promise.race([
             pending,
             new Promise((_, reject) => {
@@ -450,6 +474,7 @@ async function command(tabId, method, parameters = {}) {
         }
         throw error;
     } finally {
+        clearTimeout(frameTimer);
         clearTimeout(timer);
     }
 }
@@ -1054,7 +1079,7 @@ async function startsAt(tabId) {
 
 async function move(tabId, from, to, bot, button = "none", signal, generation) {
     const motion = await evaluateControl(tabId, "globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true");
-    const reduced = motion.result?.value === true;
+    const reduced = motion.result?.value === true || !(await chromeApi().tabs.get(tabId)).active;
     const deltaX = to.x - from.x;
     const deltaY = to.y - from.y;
     const distance = Math.hypot(deltaX, deltaY);
@@ -1098,6 +1123,9 @@ async function mouse(tabId, request, owner, signal, generation) {
         await move(tabId, from, to, owner.bot, "none", signal, generation);
         return { done: true };
     }
+    // Avoid hovering an already protected link. Check again at press time in
+    // case the page changes the target while the pointer travels.
+    await checkDestination(tabId, owner.origin, to.x, to.y);
     if (request.action === "drag") {
         const end = await point(tabId, { x: request.toX, y: request.toY });
         if (!Number.isFinite(end.x) || !Number.isFinite(end.y)) {
