@@ -1401,6 +1401,7 @@ public sealed partial class RunExecutor(
             || session.JudgedRuleReaches(tool)
             || session.MayAskLater(tool),
         DefinedByServer = tool.Builtin is null,
+        Group = tool.Builtin is null ? tool.Connection?.Name : null,
     };
 
     #endregion

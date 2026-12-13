@@ -15,10 +15,10 @@ public sealed class ToolLookup
         {
           "type": "object",
           "properties": {
-            "query": { "type": "string", "minLength": 1, "maxLength": 200, "description": "What you need to do, in a few words." },
-            "limit": { "type": "integer", "minimum": 1, "maximum": 10, "description": "How many tools to return. Default 5." }
-          },
-          "required": ["query"]
+            "query": { "type": "string", "minLength": 1, "maxLength": 200, "description": "What you need to do, in a few words, or a tool's name." },
+            "group": { "type": "string", "description": "One of the groups named above. Alone, it lists every tool in the group; with a query, it searches only that group." },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 10, "description": "How many tools a search returns. Default 5." }
+          }
         }
         """);
 
@@ -34,6 +34,8 @@ public sealed class ToolLookup
         """);
 
     private readonly Dictionary<string, AIFunction> tools;
+
+    private readonly ToolIndex index;
 
     private readonly HashSet<string> listed;
 
@@ -53,6 +55,12 @@ public sealed class ToolLookup
 
     private const int DefaultFindCount = 5;
 
+    private const int MaxGroupListing = 200;
+
+    private const int MaxGroupDescriptionLength = 160;
+
+    private const int MaxFindDescriptionLength = 2_000;
+
     #endregion
 
     #region Constructors
@@ -65,6 +73,7 @@ public sealed class ToolLookup
         this.tools = tools.ToDictionary(tool => tool.Name, StringComparer.Ordinal);
         this.listed = [.. listed];
         this.findLimit = Math.Max(1, findLimit);
+        index = new ToolIndex(this.tools.Values);
         MetaTools = [new Finder(this), new User(this)];
     }
 
@@ -231,42 +240,53 @@ public sealed class ToolLookup
         return null;
     }
 
-    private JsonElement Find(string query, int count)
+    /// <summary>The best matches for a query, each with what the model needs to call it.</summary>
+    private JsonElement Find(string query, string? group, int count) =>
+        MessageParts.ToJson(index.Search(query, group, count).Select(tool => new
+        {
+            name = tool.Name,
+            group = ToolIndex.GroupOf(tool),
+            description = Cut(tool.Description, MaxDescriptionLength),
+            input_schema = tool.JsonSchema,
+            asks = tool.GetService<ApprovalRequiredAIFunction>() is not null,
+        }).ToList());
+
+    /// <summary>
+    /// Every tool of one group, by name and a short description and without schemas, so a large group stays small. The
+    /// model searches by a name to get that tool's schema.
+    /// </summary>
+    private JsonElement Browse(string group)
     {
-        var words = Words(query);
-        var found = tools.Values
-            .Select(tool => (Tool: tool, Score: Score(tool, words)))
-            .Where(match => match.Score > 0)
-            .OrderByDescending(match => match.Score)
-            .ThenBy(match => match.Tool.Name, StringComparer.Ordinal)
-            .Take(count)
-            .Select(match => new
+        var all = index.InGroup(group);
+        return MessageParts.ToJson(new
+        {
+            group,
+            count = all.Count,
+            tools = all.Take(MaxGroupListing).Select(tool => new
             {
-                name = match.Tool.Name,
-                description = Cut(match.Tool.Description),
-                input_schema = match.Tool.JsonSchema,
-                asks = match.Tool.GetService<ApprovalRequiredAIFunction>() is not null,
-            });
-
-        return MessageParts.ToJson(found.ToList());
+                name = tool.Name,
+                description = Cut(tool.Description, MaxGroupDescriptionLength),
+                asks = tool.GetService<ApprovalRequiredAIFunction>() is not null,
+            }),
+            next = "Search with a tool's name as the query to get its input_schema, then call it with tools_use.",
+        });
     }
 
-    /// <summary>A name match counts three times a description match, so a tool named for the task comes first.</summary>
-    private static int Score(AIFunction tool, IReadOnlyList<string> words)
+    /// <summary>
+    /// What tools_find tells the model up front: how many tools it can reach and the groups they are in, each with a
+    /// few of its tool names. It holds while the run's tools do, so a provider's prompt cache holds too.
+    /// </summary>
+    private string Describe()
     {
-        var name = Words(tool.Name);
-        var description = tool.Description.ToLowerInvariant();
-        return words.Sum(word =>
-            (name.Any(part => part.Contains(word, StringComparison.Ordinal)) ? 3 : 0)
-            + (description.Contains(word, StringComparison.Ordinal) ? 1 : 0));
+        var groups = string.Join("; ", index.Groups.Select(group =>
+            $"{group.Name} ({group.Count}: {string.Join(", ", group.Sample)}{(group.Count > group.Sample.Count ? ", ..." : "")})"));
+        return Cut(
+            $"You have {tools.Count} more tools that are not listed here, in these groups: {groups}. Search them by what you need to do, or pass a group to see all of its tools. Call a tool it returns with tools_use.",
+            MaxFindDescriptionLength);
     }
 
-    private static List<string> Words(string text) =>
-        [.. new string([.. text.ToLowerInvariant().Select(static character => char.IsLetterOrDigit(character) ? character : ' ')])
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(word => word.Length > 1).Distinct()];
-
-    private static string Cut(string text) =>
-        text.Length <= MaxDescriptionLength ? text : string.Concat(text.AsSpan(0, MaxDescriptionLength - 1), "…");
+    private static string Cut(string text, int length) =>
+        text.Length <= length ? text : string.Concat(text.AsSpan(0, length - 1), "…");
 
     private static ToolOutcome Refusal(string message) => ToolCallLedger.Error(message);
 
@@ -279,37 +299,60 @@ public sealed class ToolLookup
 
     private sealed class Finder(ToolLookup lookup) : MetaFunction
     {
+        #region Private Fields
+
+        private readonly string description = lookup.Describe();
+
+        #endregion
+
         #region Overrides
 
         public override string Name => FindName;
 
-        public override string Description =>
-            $"You have {Count(lookup.tools.Count)} more tools that are not listed here. Search them by what you need to do. Use a tool it returns with tools_use.";
+        public override string Description => description;
 
         public override JsonElement JsonSchema => findSchema;
 
-        protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
-        {
-            var query = arguments.TryGetValue("query", out var raw) ? Text(raw)?.Trim() : null;
+        protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken) =>
+            ValueTask.FromResult<object?>(Answer(arguments));
 
-            if (string.IsNullOrEmpty(query) || query.Length > MaxQueryLength)
+        #endregion
+
+        #region Private Methods
+
+        private ToolOutcome Answer(AIFunctionArguments arguments)
+        {
+            var query = arguments.TryGetValue("query", out var rawQuery) ? Text(rawQuery)?.Trim() : null;
+            var groupName = arguments.TryGetValue("group", out var rawGroup) ? Text(rawGroup)?.Trim() : null;
+
+            if (string.IsNullOrEmpty(query) && string.IsNullOrEmpty(groupName))
             {
-                return ValueTask.FromResult<object?>(Refusal($"Pass a query of 1 to {MaxQueryLength} characters."));
+                return Refusal("Pass a query, a group, or both.");
+            }
+
+            if (query?.Length > MaxQueryLength)
+            {
+                return Refusal($"Pass a query of 1 to {MaxQueryLength} characters.");
+            }
+
+            string? group = null;
+
+            if (!string.IsNullOrEmpty(groupName) && (group = lookup.index.FindGroup(groupName)) is null)
+            {
+                return Refusal($"There is no group {groupName}. The groups are: {string.Join(", ", lookup.index.Groups.Select(found => found.Name))}.");
+            }
+
+            if (string.IsNullOrEmpty(query))
+            {
+                return new ToolOutcome(lookup.Browse(group!));
             }
 
             var count = arguments.TryGetValue("limit", out var rawLimit) && MessageParts.ToJson(rawLimit) is { ValueKind: JsonValueKind.Number } limit
                 && limit.TryGetInt32(out var asked)
                 ? Math.Clamp(asked, 1, lookup.findLimit)
                 : Math.Min(DefaultFindCount, lookup.findLimit);
-            return ValueTask.FromResult<object?>(new ToolOutcome(lookup.Find(query, count)));
+            return new ToolOutcome(lookup.Find(query, group, count));
         }
-
-        #endregion
-
-        #region Private Methods
-
-        /// <summary>Rounded down to ten, so the description, and a provider's prompt cache, holds while a few tools come and go.</summary>
-        private static string Count(int count) => count < 10 ? "a few" : $"{count / 10 * 10}+";
 
         #endregion
     }
