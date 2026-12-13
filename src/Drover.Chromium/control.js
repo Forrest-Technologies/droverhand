@@ -6,6 +6,12 @@ const SharedStateKey = "drover.chromium.shared.v1";
 const MaxText = 8_000;
 const MaxNodes = 100;
 const HandoffTimeoutMs = 5 * 60 * 1_000;
+const CommandDeadlineMs = 8_000;
+const DrawProbeDeadlineMs = 3_000;
+const NotRespondingMessage = "The browser did not respond. Check for a dialog or sleeping tab and read the page before retrying.";
+const NotDrawnMessage = "The page is not being drawn: the device screen is off or the browser window is hidden. "
+    + "No input was sent. Screenshots, clicks, typing, and scrolling need a drawn page; read, console, and network still work. "
+    + "Ask the person to wake the device or show the browser, then try again.";
 const MaxConsoleEntries = 25;
 const MaxConsoleText = 2_000;
 const ControlWorld = "DroverChromiumControl";
@@ -419,7 +425,19 @@ async function requestInputFrame(tabId, target, signal) {
     });
 }
 
-async function command(tabId, method, parameters = {}) {
+// A hidden page either draws on request (a background tab on a desktop) or not at all
+// (the device screen is off). Input waits for a frame and has no deadline, so ask for one
+// bounded frame first and send nothing when none arrives.
+async function ensureDrawn(tabId) {
+    const visibility = await evaluateControl(tabId, "document.visibilityState");
+    if (visibility.result?.value !== "hidden") return;
+    await command(tabId, "Page.captureScreenshot", {
+        format: "jpeg", quality: 1, captureBeyondViewport: false, fromSurface: true,
+        clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 },
+    }, { deadline: DrawProbeDeadlineMs, late: NotDrawnMessage });
+}
+
+async function command(tabId, method, parameters = {}, { deadline = CommandDeadlineMs, late = NotRespondingMessage } = {}) {
     checkAbort(activeSignal);
     const input = method.startsWith("Input.") || method === "DOM.focus";
     if (input && inputTarget) {
@@ -457,8 +475,7 @@ async function command(tabId, method, parameters = {}) {
         const result = bounded ? await Promise.race([
             pending,
             new Promise((_, reject) => {
-                timer = setTimeout(() => reject(new Error(
-                    "The browser did not respond. Check for a dialog or sleeping tab and read the page before retrying.")), 8_000);
+                timer = setTimeout(() => reject(new Error(late)), deadline);
             }),
         ]) : await pending;
         if (input && inputTarget) {
@@ -1599,6 +1616,9 @@ async function perform(request, owner, signal) {
             };
         }
         return request.action === "read" ? { ...result, url: tab.url, capabilities: capabilities() } : result;
+    }
+    if (request.action === "screenshot" || InputActions.has(request.action)) {
+        await ensureDrawn(tab.id);
     }
     switch (request.action) {
         case "navigate": return await navigate(tab.id, request, owner);
