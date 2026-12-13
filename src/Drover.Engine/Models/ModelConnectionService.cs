@@ -409,6 +409,12 @@ public sealed class ModelConnectionService(
         await using var work = await scope.Begin(cancellationToken);
         var catalog = await connections.ListCatalog(connectionId, cancellationToken);
         await work.Commit(cancellationToken);
+
+        if (call.Credential.SignIn is not null && asked.Value is { Count: 0 } && catalog.Count > 0)
+        {
+            return new ModelRefresh(ModelFailure.Rejected, "The provider returned no models for this sign-in.", catalog);
+        }
+
         return new ModelRefresh(asked.Failure, asked.Value is null ? asked.Message : null, catalog);
     }
 

@@ -82,6 +82,8 @@ public sealed class ScriptedModelProvider(ScriptedModel model, string kind = Scr
     /// <summary>A failure the next model call throws in place of an answer, once.</summary>
     public ModelProviderException? FailNext { get; set; }
 
+    public Func<CancellationToken, Task<IReadOnlyList<ModelInfo>>>? Discover { get; set; }
+
     #endregion
 
     #region Interface Implementations
@@ -95,7 +97,7 @@ public sealed class ScriptedModelProvider(ScriptedModel model, string kind = Scr
     }
 
     public Task<IReadOnlyList<ModelInfo>> ListModels(ModelEndpoint connection, string? apiKey, CancellationToken cancellation) =>
-        Task.FromResult<IReadOnlyList<ModelInfo>>([]);
+        Discover?.Invoke(cancellation) ?? Task.FromResult<IReadOnlyList<ModelInfo>>([]);
 
     public Task<ConnectionTestResult> TestConnection(ModelEndpoint connection, string? apiKey, CancellationToken cancellation) =>
         Task.FromResult(ConnectionTestResult.Ok("Connected."));

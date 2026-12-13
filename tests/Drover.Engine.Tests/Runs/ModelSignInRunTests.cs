@@ -182,6 +182,23 @@ public sealed class ModelSignInRunTests(PostgresServer postgres)
     #region Connection Calls
 
     [Fact]
+    public async Task An_empty_plan_response_does_not_report_saved_models_as_fresh()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var signIn = new FakeModelSignIn(ScriptedModelProvider.ConnectionKind);
+        var host = world.IdleHost(services => services.AddSingleton<IModelSignIn>(signIn));
+        await ModelCredentialsTests.SignIn(world, host, signIn, world.UserId);
+
+        var tenant = host.Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId);
+        ModelRefresh? refresh = null;
+        await tenant.InScope(async services => refresh = await services.GetRequiredService<ModelConnectionService>()
+            .RefreshModels(world.ConnectionId, RunWorld.Token));
+
+        refresh!.Failure.Should().Be(ModelFailure.Rejected);
+        refresh.Catalog.Should().NotBeEmpty();
+    }
+
+    [Fact]
     public async Task A_test_and_a_refresh_with_a_token_that_runs_out_soon_each_renew_it_once_and_succeed_and_a_sign_in_lists_the_models()
     {
         await using var world = await RunWorld.Create(postgres, new ScriptedModel());
@@ -198,10 +215,13 @@ public sealed class ModelSignInRunTests(PostgresServer postgres)
         var tenant = host.Services.GetRequiredService<RunScopes>().For(world.SpaceId, world.UserId);
         await tenant.InScope(async services => test = await services.GetRequiredService<ModelConnectionService>().Test(world.ConnectionId, RunWorld.Token));
         signIn.Refreshes.Should().Be(2);
+        world.Model.Discover = _ => Task.FromResult<IReadOnlyList<ModelInfo>>(
+            [new ModelInfo("gpt-6.3-astra", "Astra", new ModelCapabilities(), [])]);
         await tenant.InScope(async services => refresh = await services.GetRequiredService<ModelConnectionService>().RefreshModels(world.ConnectionId, RunWorld.Token));
 
         test!.Result!.Succeeded.Should().BeTrue(test.Message);
         refresh!.Failure.Should().BeNull(refresh.Message);
+        refresh.Catalog.Should().Contain(entry => entry.Model == "gpt-6.3-astra" && entry.State == AvailabilityState.Available);
         signIn.Refreshes.Should().Be(3, "each call renewed the token once");
     }
 
