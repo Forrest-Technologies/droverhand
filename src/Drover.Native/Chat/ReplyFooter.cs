@@ -47,8 +47,6 @@ public sealed class ReplyFooter : Grid
         Visibility = Visibility.Collapsed,
     };
 
-    // The menu of the reply's actions ends the line.
-    private readonly StackPanel moreSlot = new() { VerticalAlignment = VerticalAlignment.Center };
 
     private readonly UsagePopover popover = new();
 
@@ -82,7 +80,6 @@ public sealed class ReplyFooter : Grid
             line.Children.Add(PartOf(part));
         }
 
-        line.Children.Add(moreSlot);
         Children.Add(line);
     }
 
@@ -109,8 +106,7 @@ public sealed class ReplyFooter : Grid
         || readAloud.Visibility is Visibility.Visible
         || regenerate.Visibility is Visibility.Visible
         || usage.Visibility is Visibility.Visible
-        || versionsSlot.Children.Any(part => part.Visibility is Visibility.Visible)
-        || moreSlot.Children.Any(part => part.Visibility is Visibility.Visible);
+        || versionsSlot.Children.Any(part => part.Visibility is Visibility.Visible);
 
     /// <summary>Asks for another reply. Without it, the line offers none.</summary>
     public Func<Task>? OnRegenerate { get; set; }
@@ -118,15 +114,6 @@ public sealed class ReplyFooter : Grid
     #endregion
 
     #region Public Methods
-
-    /// <summary>Puts the menu of the reply's actions at the end of this line.</summary>
-    public void HoldMore(UIElement more)
-    {
-        if (!moreSlot.Children.Contains(more))
-        {
-            moreSlot.Children.Add(more);
-        }
-    }
 
     /// <summary>Puts the versions' switch on this line.</summary>
     public void Hold(UIElement versions)

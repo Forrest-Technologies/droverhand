@@ -91,6 +91,12 @@ public sealed record ChatMessage(string Key, bool FromPerson, string Text, bool 
     /// <summary>The message may be deleted, with the rest of its reply when it is one.</summary>
     public bool MayDelete { get; init; }
 
+    /// <summary>
+    /// The conversation may be forked here into a side chat: at any stored message that is part of the conversation
+    /// and is not being written now.
+    /// </summary>
+    public bool MayFork { get; init; }
+
     public bool MayEdit { get; init; }
 
     public bool MayRegenerate { get; init; }

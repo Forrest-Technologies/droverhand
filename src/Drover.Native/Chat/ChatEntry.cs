@@ -65,6 +65,9 @@ public sealed record ChatEntryParameters(string BotName, int BotHue)
     /// <summary>Deletes a message, by its id, with the rest of its reply. Without it, no message offers a delete.</summary>
     public Func<Guid, Task>? Delete { get; init; }
 
+    /// <summary>Forks the conversation at a message, by its id, into a side chat. Without it, no message offers that.</summary>
+    public Func<Guid, Task>? Fork { get; init; }
+
     public Func<Guid, Guid, Task>? Steer { get; init; }
 
     public Guid? ActiveRunId { get; init; }
@@ -182,6 +185,9 @@ public sealed class ChatEntry : ContentControl
     private TextBlock? sentBy;
 
     private CopyButton? messageCopy;
+
+    // The way to the message's menu, on the message's own line beside its copy and its time, so it is plain whose it is.
+    private IconButton? messageMore;
 
     private TextSelectionPopover? textSelection;
 
@@ -1142,7 +1148,8 @@ public sealed class ChatEntry : ContentControl
             parameters.Delete is not null,
             parameters.ChangeText is not null,
             parameters.Reply is not null,
-            editing is not Editing.None);
+            editing is not Editing.None,
+            parameters.Fork is not null);
 
         // Work handed to another bot is read-only here: its messages belong to another conversation.
         if (parameters.Compact)
@@ -1161,11 +1168,31 @@ public sealed class ChatEntry : ContentControl
                 || ChatRows.FooterParts(message, parameters.Regenerate is not null,
                     parameters.ShowVersion is not null, parameters.LoadUsage is not null).Count > 0);
         showsMoreButton = inRow && ChatRows.ShowsMoreButton(message, actions);
+        ShowMessageMore(message, parameters);
 
         if (more is not null)
         {
             SyncMoreControl(message, parameters);
         }
+    }
+
+    private void ShowMessageMore(ChatMessage message, ChatEntryParameters parameters)
+    {
+        if (!showsMoreButton || editing is not Editing.None)
+        {
+            messageMore?.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (messageMore is null)
+        {
+            messageMore = new() { Icon = IconName.More, Ink = "DvText3", VerticalAlignment = VerticalAlignment.Center };
+            messageMore.Click += (_, _) => OpenMenu(null);
+            messageTail.Children.Insert(messageCopy is null ? 0 : 1, messageMore);
+        }
+
+        messageMore.Label = ChatRows.MoreName(message, parameters.BotName);
+        messageMore.Visibility = Visibility.Visible;
     }
 
     private void SyncMoreControl(ChatMessage message, ChatEntryParameters parameters)
@@ -1192,7 +1219,6 @@ public sealed class ChatEntry : ContentControl
         }
 
         menu.Label = ChatRows.MoreName(message, parameters.BotName);
-        menu.Visibility = Shown(showsMoreButton);
         SyncReactionBar(message, parameters);
     }
 
@@ -1248,15 +1274,10 @@ public sealed class ChatEntry : ContentControl
         {
             hasFooter = false;
             var needsVersions = message.Versions is not null
-                || (shape is ChatEntryShape.Person && (showsMoreButton || (message.MayEdit && parameters.Edit is not null)))
+                || (shape is ChatEntryShape.Person && message.MayEdit && parameters.Edit is not null)
                 || (shape is not ChatEntryShape.Person && message.MayRegenerate && parameters.Regenerate is not null);
             if (needsVersions || versions is not null)
             {
-                if (shape is ChatEntryShape.Person && showsMoreButton)
-                {
-                    SyncMoreControl(message, parameters);
-                }
-
                 UpdateVersions(message, parameters);
             }
 
@@ -1268,7 +1289,7 @@ public sealed class ChatEntry : ContentControl
             parameters.Regenerate is not null,
             parameters.ShowVersion is not null,
             parameters.LoadUsage is not null);
-        hasFooter = !message.Streaming && (parts.Count > 0 || showsMoreButton);
+        hasFooter = !message.Streaming && parts.Count > 0;
 
         // Older bot replies keep their footer hidden until focused or tapped, so ReplyFooter, MessageVersions, and
         // Menu are deferred until the reply's actions are actually shown.
@@ -1281,15 +1302,6 @@ public sealed class ChatEntry : ContentControl
     private void UpdateFooter(ChatMessage message, ChatEntryParameters parameters, IReadOnlyList<FooterPart>? precomputedParts = null)
     {
         var bar = EnsureFooter();
-        if (showsMoreButton || more is not null)
-        {
-            SyncMoreControl(message, parameters);
-            if (more is not null)
-            {
-                bar.HoldMore(more);
-            }
-        }
-
         var needsVersions = message.Versions is not null || versions is not null;
         if (needsVersions)
         {
@@ -1314,11 +1326,6 @@ public sealed class ChatEntry : ContentControl
     private void UpdateVersions(ChatMessage message, ChatEntryParameters parameters)
     {
         var control = EnsureVersions();
-        if (shape is ChatEntryShape.Person && more is not null)
-        {
-            control.HoldMore(more);
-        }
-
         control.ShowVersion = parameters.ShowVersion;
         control.OffersReplyAction = shape is not (ChatEntryShape.Bot or ChatEntryShape.Continued);
         control.OnAct = (message.FromPerson ? parameters.Edit is not null : parameters.Regenerate is not null) ? () => Act() : null;
@@ -1364,6 +1371,9 @@ public sealed class ChatEntry : ContentControl
                 break;
             case MessageAction.AnotherReply:
                 await (parameters.Regenerate?.Invoke(id) ?? Task.CompletedTask);
+                break;
+            case MessageAction.Fork:
+                await (parameters.Fork?.Invoke(id) ?? Task.CompletedTask);
                 break;
             default:
                 await (parameters.Delete?.Invoke(id) ?? Task.CompletedTask);
@@ -1431,6 +1441,7 @@ public sealed class ChatEntry : ContentControl
         MessageAction.Copy => IconName.Copy,
         MessageAction.EditText or MessageAction.EditResend => IconName.Edit,
         MessageAction.AnotherReply => IconName.Regenerate,
+        MessageAction.Fork => IconName.SideChats,
         _ => IconName.Remove,
     };
 
@@ -1443,7 +1454,17 @@ public sealed class ChatEntry : ContentControl
         }
 
         SyncMoreControl(message, parameters);
-        more!.OpenAtPoint(this, place);
+
+        // Without a place (the button, or the keyboard) the list opens at the message's own button where it shows one.
+        if (place is null && messageMore is { Visibility: Visibility.Visible, IsLoaded: true })
+        {
+            more!.OpenAt(messageMore);
+        }
+        else
+        {
+            more!.OpenAtPoint(this, place);
+        }
+
         return true;
     }
 
@@ -1570,9 +1591,9 @@ public sealed class ChatEntry : ContentControl
 
         editing = Editing.None;
         Describe(message, with);
-        if (more is { IsLoaded: true })
+        if (messageMore is { Visibility: Visibility.Visible })
         {
-            Pieces.FocusWhenShown(more, more.ReturnFocusToTrigger);
+            Pieces.FocusWhenShown(messageMore, messageMore.TakeFocus);
         }
         else if (versions is not null)
         {

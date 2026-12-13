@@ -115,6 +115,7 @@ public static class EngineServiceExtensions
         services.AddSingleton<GitSignIns>();
         services.AddSingleton<GitHostAccess>();
         services.AddScoped<ThreadService>();
+        services.AddScoped<ConversationForks>();
         services.AddScoped<MessageReactionService>();
         services.AddScoped<ProjectService>();
         services.AddScoped<InstructionService>();

@@ -205,6 +205,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         List.OnEdit = (messageId, text) => Rendered(Edit(messageId, text));
         List.OnSteer = (messageId, runId) => Rendered(Steer(messageId, runId));
         List.OnDelete = messageId => Rendered(Delete(messageId));
+        List.OnFork = messageId => Rendered(Fork(messageId));
         List.OnChangeText = (messageId, text) => Rendered(ChangeText(messageId, text));
         List.OnReact = (messageId, key) => Rendered(React(messageId, key));
         List.ComposerFocusRequested += () =>
@@ -294,7 +295,16 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
 
     public string? Problem => problem;
 
-    public string? Notice => reconnecting ?? notice;
+    public string? Notice => reconnecting ?? notice ?? (ContextCleared ? ChatRows.ContextClearedNotice : null);
+
+    /// <summary>True while the bot is given only what came after the person cleared this conversation's context.</summary>
+    public bool ContextCleared => thread?.ContextFromPosition is not null;
+
+    /// <summary>True when this conversation's context can be cleared or put back: it is open, and the person may write in it.</summary>
+    public bool OffersContext => thread is not null && !ReadOnly;
+
+    /// <summary>What the context action is called now: clearing, or putting back what was cleared.</summary>
+    public string ContextLabel => ContextCleared ? ChatRows.RestoreContextLabel : ChatRows.ClearContextLabel;
 
     /// <summary>A bot's side of handed work was asked for by the bot above it, which wrote the task.</summary>
     public string Asker => parameters.Crew.FirstOrDefault(bot => bot.Id == Bot.ParentBotId)?.Name ?? Handover.Unknown;
@@ -354,6 +364,9 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
 
     /// <summary>A new side chat got its thread from its first message.</summary>
     public Func<ThreadSummary, Task>? OnThreadStarted { get; set; }
+
+    /// <summary>The person forked this conversation at a message into a new side chat.</summary>
+    public Func<ThreadSummary, Task>? OnForked { get; set; }
 
     /// <summary>The thread's title, activity, or working run changed.</summary>
     public Func<ThreadSummary, Task>? OnThreadChanged { get; set; }
@@ -1474,6 +1487,40 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
             deleted.UndoUntil is { } until
                 ? new ToastAction(ChatRows.UndoLabel, () => Rendered(PutBack(messageId)), $"{ChatRows.UndoLabel}: {(fromPerson ? ChatRows.MessageDeleted : ChatRows.ReplyDeleted).ToLowerInvariant()}", until)
                 : null);
+    }
+
+    /// <summary>
+    /// Clears this conversation's context, or puts it back when it was cleared. The messages stay; only what the bot is
+    /// given changes, so a conversation a provider refuses to read can go on.
+    /// </summary>
+    public Task ChangeContext() => Rendered(SetContext());
+
+    private async Task SetContext()
+    {
+        var clearing = !ContextCleared;
+        var changed = await Change(
+            current => clearing ? api.ClearConversationContext(SpaceId, current.Id) : api.RestoreConversationContext(SpaceId, current.Id),
+            clearing ? ChatRows.ContextNotCleared : ChatRows.ContextNotRestored,
+            apply: updated => thread = updated);
+
+        if (changed is not null)
+        {
+            toasts.Show(clearing ? ChatRows.ContextCleared : ChatRows.ContextRestored, ToastKind.Success);
+        }
+    }
+
+    // The fork is a new side chat; this conversation stays as it is, so nothing here is read again.
+    private async Task Fork(Guid messageId)
+    {
+        var made = await Change(
+            current => api.ForkConversation(SpaceId, current.Id, messageId),
+            ChatRows.NotForked,
+            apply: _ => { });
+
+        if (made is not null && OnForked is { } forked)
+        {
+            await forked(made);
+        }
     }
 
     private async Task PutBack(Guid messageId) =>

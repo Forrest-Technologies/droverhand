@@ -36,6 +36,7 @@ public enum MessageAction
     Copy,
     EditText,
     EditResend,
+    Fork,
     AnotherReply,
     Delete,
 }
@@ -414,6 +415,27 @@ public static class ChatRows
 
     public const string EditResendLabel = "Edit and resend";
 
+    public const string ForkLabel = "Fork to a side chat";
+
+    public const string NotForked = "The conversation was not forked.";
+
+    /// <summary>The conversation menu's way to stop giving the bot what was said so far. The messages stay.</summary>
+    public const string ClearContextLabel = "Clear context";
+
+    /// <summary>The same place in the menu once the context is cleared: it gives the bot the whole conversation again.</summary>
+    public const string RestoreContextLabel = "Restore context";
+
+    /// <summary>Stays under the conversation while its context is cleared, so nobody wonders why the bot forgot.</summary>
+    public const string ContextClearedNotice = "Context cleared. The bot reads only what you send from here. Restore it from the menu.";
+
+    public const string ContextCleared = "Context cleared";
+
+    public const string ContextRestored = "Context restored";
+
+    public const string ContextNotCleared = "The context was not cleared.";
+
+    public const string ContextNotRestored = "The context was not restored.";
+
     public const string SaveTextLabel = "Save text";
 
     public const string DeleteMessageLabel = "Delete message";
@@ -435,6 +457,7 @@ public static class ChatRows
         MessageAction.Copy => message.FromPerson ? CopyMessageLabel : FooterCopyLabel,
         MessageAction.EditText => EditTextLabel,
         MessageAction.EditResend => EditResendLabel,
+        MessageAction.Fork => ForkLabel,
         MessageAction.AnotherReply => RegenerateLabel,
         _ => message.FromPerson ? DeleteMessageLabel : DeleteReplyLabel,
     };
@@ -443,10 +466,11 @@ public static class ChatRows
 
     /// <summary>
     /// What a message's menu holds, in the order of the alphabet with deleting last. A person's message and a bot's reply have the same set: copy, change the
-    /// words in place, write it again (a person's edits and sends, a reply is answered again), and delete. An action
-    /// that is not allowed now is left out, never shown disabled. A message that still arrives can only be copied.
-    /// The ability to act at all comes from the screen: <paramref name="canResend"/>, <paramref name="canAnother"/>,
-    /// <paramref name="canDelete"/> and <paramref name="canChange"/> say whether it can ask the server.
+    /// words in place, write it again (a person's edits and sends, a reply is answered again), fork the conversation
+    /// here into a side chat, and delete. An action that is not allowed now is left out, never shown disabled. A
+    /// message that still arrives can only be copied. The ability to act at all comes from the screen:
+    /// <paramref name="canResend"/>, <paramref name="canAnother"/>, <paramref name="canDelete"/>,
+    /// <paramref name="canChange"/> and <paramref name="canFork"/> say whether it can ask the server.
     /// </summary>
     public static IReadOnlyList<MessageAction> MessageActions(
         ChatMessage message,
@@ -455,7 +479,8 @@ public static class ChatRows
         bool canDelete,
         bool canChange,
         bool canReply = false,
-        bool editing = false)
+        bool editing = false,
+        bool canFork = false)
     {
         // In the order of the alphabet by the name each has in the menu, so one is found by its name. Deleting
         // removes something and stays last.
@@ -474,6 +499,11 @@ public static class ChatRows
         if (settled && canChange && message.MayChangeText)
         {
             actions.Add(MessageAction.EditText);
+        }
+
+        if (settled && canFork && !editing && message.MayFork)
+        {
+            actions.Add(MessageAction.Fork);
         }
 
         if (settled && canReply && !editing && message.MayReply && !message.Pending)
@@ -502,13 +532,11 @@ public static class ChatRows
         actions.Count > 0 || ReactionKeys(message).Count > 0;
 
     /// <summary>
-    /// The button that opens the menu stands in the line under a message only where the message shows that line:
-    /// under a person's message that is the last one, one with versions, or one still waiting to be sent. Any other
-    /// message opens its menu by a right-click, a long press or Shift+F10.
+    /// The button that opens the menu stands on every message's own line, beside its copy and its time, wherever the
+    /// menu holds more than copying. A right-click, a long press and Shift+F10 open the same menu.
     /// </summary>
     public static bool ShowsMoreButton(ChatMessage message, IReadOnlyList<MessageAction> actions) =>
-        (actions.Any(action => action is not MessageAction.Copy) || ReactionKeys(message).Count > 0)
-        && (!message.FromPerson || message.MayEdit || message.Versions is not null || message.Pending);
+        actions.Any(action => action is not MessageAction.Copy) || ReactionKeys(message).Count > 0;
 
     /// <summary>The field an edit is written in, named for whose message it changes.</summary>
     public static string EditFieldName(string botName) => $"Edit your message to {botName}";
