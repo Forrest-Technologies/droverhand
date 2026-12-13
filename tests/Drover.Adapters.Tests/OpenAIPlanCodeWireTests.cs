@@ -191,9 +191,31 @@ public sealed class OpenAIPlanCodeWireTests
 
         models.Select(model => model.Id).Should().Equal("gpt-test-coder");
         var sent = wire.Sent.Single();
-        sent.RequestUri.Should().Be(new Uri("https://chatgpt.com/backend-api/codex/models?client_version=0.159.3"));
+        sent.RequestUri.Should().Be(new Uri("https://chatgpt.com/backend-api/codex/models?client_version=0.177.4"));
         sent.Headers.GetValues("chatgpt-account-id").Should().Equal("acct-from-the-token");
         sent.Headers.Accept.Select(accept => accept.MediaType).Should().Equal("application/json");
+    }
+
+    [Fact]
+    public async Task Refresh_reads_the_next_catalog_with_the_current_version_without_a_new_sign_in()
+    {
+        var settings = new SettableOptions<OpenAIPlanOptions>(new());
+        settings.CurrentValue.Code.ClientVersion = "0.159.3";
+        var wire = new Wire(
+            new Answer(HttpStatusCode.OK, "application/json", """{"models":[{"slug":"gpt-6.2-astra","visibility":"list"}]}"""),
+            new Answer(HttpStatusCode.OK, "application/json", """{"models":[{"slug":"gpt-6.3-astra","visibility":"list"},{"slug":"future-model","visibility":"list"},{"slug":"gpt-6.2-astra","visibility":"hide"}]}"""));
+        var provider = wire.Provider(settings);
+        var endpoint = ByCode();
+        var token = AccessToken("acct-test");
+
+        var first = await provider.ListModels(endpoint, token, Token);
+        settings.CurrentValue = new OpenAIPlanOptions();
+        var refreshed = await provider.ListModels(endpoint, token, Token);
+
+        first.Select(model => model.Id).Should().Equal("gpt-6.2-astra");
+        refreshed.Select(model => model.Id).Should().Equal("gpt-6.3-astra", "future-model");
+        wire.Sent.Select(request => request.RequestUri!.Query).Should().Equal("?client_version=0.159.3", "?client_version=0.177.4");
+        wire.Sent.Should().AllSatisfy(request => request.Headers.GetValues("chatgpt-account-id").Should().Equal("acct-test"));
     }
 
     [Fact]

@@ -1,6 +1,8 @@
-name: Microsoft AI releases
+name: AI releases
 
 on:
+  push:
+    branches: [develop]
   schedule:
     - cron: "37 10 * * *"
   workflow_dispatch:
@@ -8,12 +10,12 @@ on:
 permissions: {}
 
 concurrency:
-  group: ai-releases
+  group: ai-releases-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   versions:
-    name: Check Microsoft AI packages
+    name: Check model catalog and Microsoft AI packages
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
@@ -23,5 +25,8 @@ jobs:
         with:
           ref: develop
           persist-credentials: false
+      - name: Check the ChatGPT device sign-in catalog
+        run: python3 scripts/check-plan-catalog.py
       - name: Compare develop with listed releases including previews
+        if: ${{ !cancelled() && github.event_name != 'push' }}
         run: python3 scripts/check-ai-releases.py --latest

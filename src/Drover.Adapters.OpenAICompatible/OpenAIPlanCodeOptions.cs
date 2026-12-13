@@ -76,10 +76,10 @@ public sealed class OpenAIPlanCodeOptions
     };
 
     /// <summary>
-    /// The <c>client_version</c> the model list is asked with (confirmed: the query parameter). The value is unconfirmed:
-    /// the list answers the models a tool of that version can use.
+    /// The provider uses <c>client_version</c> to decide which models to list. The daily release check compares
+    /// this default with the minimum versions in the latest stable catalog.
     /// </summary>
-    public string ClientVersion { get; set; } = "0.159.3";
+    public string ClientVersion { get; set; } = "0.177.4";
 
     #endregion
 }
