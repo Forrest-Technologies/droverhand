@@ -47,7 +47,7 @@ public final class CallAudio extends Binder {
     private static final String COMPANION_PACKAGE = ShellIdentity.COMPANION;
     private static final String CALL_AUDIO_INTERCEPTION = "android.permission.CALL_AUDIO_INTERCEPTION";
     private static final int DESTROY = 16_777_115;
-    private static final int FRAME_BYTES = 960;
+    private static final int FRAME_BYTES = Uplink.FRAME_BYTES;
     private static final String SHELL_PACKAGE = ShellIdentity.PACKAGE;
     private static final int CALL_REDIRECT_PSTN = 1;
     private static final int USAGE_CALL_ASSISTANT = 17;
@@ -61,6 +61,31 @@ public final class CallAudio extends Binder {
     private AudioManager audioManager;
     private volatile boolean checked;
     private final ScheduledExecutorService watchdog;
+
+    private final CallRedirect redirect = new CallRedirect();
+    private final CallRedirect.Platform mode = new CallRedirect.Platform() {
+        public boolean inCall() {
+            return audioManager.getMode() == AudioManager.MODE_IN_CALL && audioManager.isMicrophoneMute();
+        }
+
+        public boolean redirected() {
+            return audioManager.getMode() == AudioManager.MODE_CALL_REDIRECT && audioManager.isMicrophoneMute();
+        }
+
+        public void request() { audioManager.setMode(AudioManager.MODE_CALL_REDIRECT); }
+
+        public void withdraw() {
+            // MODE_NORMAL removes only this process's request. Telecom owns the underlying call.
+            long identity = Binder.clearCallingIdentity();
+            try {
+                audioManager.setMode(AudioManager.MODE_NORMAL);
+            } finally {
+                Binder.restoreCallingIdentity(identity);
+            }
+        }
+
+        public void waitForMode() { SystemClock.sleep(10); }
+    };
 
     private AudioRecord capture;
     private AudioTrack injection;
@@ -221,15 +246,23 @@ public final class CallAudio extends Binder {
             failure = CallbackSetup.IDENTITY_FAILED;
             boolean inherited = ShellIdentity.needsOwnSource(Process.SHELL_UID, uid, packageUid,
                     base.getPackageName(), source.getUid(), source.getPackageName(), source.getNext() != null);
-            shellContext = inherited ? new ShellAudioContext(base, uid) : base;
+            shellContext = new ShellAudioContext(base, uid);
+            // Check existing shell grants before dialing. Companion never requests these permissions.
+            failure = CallbackSetup.MODE_DENIED;
+            if (context.checkPermission("android.permission.MODIFY_PHONE_STATE", Process.myPid(), uid)
+                    != PackageManager.PERMISSION_GRANTED
+                    || context.checkPermission("android.permission.MODIFY_AUDIO_SETTINGS", Process.myPid(), uid)
+                    != PackageManager.PERMISSION_GRANTED) return failure;
             failure = CallbackSetup.MANAGER_FAILED;
-            audioManager = shellContext.getSystemService(AudioManager.class);
+            // AudioManager.setMode uses its application context for app-ops attribution.
+            // A service from the loader context may have no Application or name Companion.
+            audioManager = AudioManager.class.getConstructor(Context.class).newInstance(shellContext);
             if (audioManager == null) return failure;
             failure = CallbackSetup.REDIRECT_FAILED;
             checkSupport();
             checked = true;
             return inherited ? CallbackSetup.SUPPORTED_OWN_SOURCE : CallbackSetup.SUPPORTED;
-        } catch (NameNotFoundException | RuntimeException | LinkageError unavailable) {
+        } catch (NameNotFoundException | ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             return failure;
         } finally {
             Binder.restoreCallingIdentity(token);
@@ -246,6 +279,7 @@ public final class CallAudio extends Binder {
             source = new AttributionSource.Builder(uid).setPackageName(SHELL_PACKAGE).build();
         }
 
+        @Override public Context getApplicationContext() { return this; }
         @Override public String getOpPackageName() { return SHELL_PACKAGE; }
         @Override public AttributionSource getAttributionSource() { return source; }
     }
@@ -279,7 +313,6 @@ public final class CallAudio extends Binder {
                 throw new IllegalStateException("Call audio is already active.");
             }
 
-            requirePstnCall();
             int uid = Binder.getCallingUid();
             IBinder.DeathRecipient death = this::stop;
             long identity = Binder.clearCallingIdentity();
@@ -288,6 +321,11 @@ public final class CallAudio extends Binder {
                 client = owner;
                 clientDeath = death;
                 clientUid = uid;
+                if (!owner.isBinderAlive() || !redirect.acquire(mode)) {
+                    stopLocked();
+                    return Uplink.REDIRECT_REFUSED;
+                }
+                requirePstnCall();
                 AudioFormat captureFormat = new AudioFormat.Builder()
                         .setSampleRate(24_000)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -304,12 +342,25 @@ public final class CallAudio extends Binder {
                     return Uplink.NO_PORT;
                 }
                 transmitPort = target.getId();
-                injection = openInjection(injectionFormat, target, true);
-                if (injection == null) {
-                    // Some policies select the in-call playback output only for an explicitly
-                    // routed voice-communication track. It must pass the same silence check.
+                // The recipient may speak while the output track is still being primed.
+                // Keep the opening frames inside AudioRecord until the media handshake.
+                capture = buildCapture(captureFormat);
+                if (capture.getState() != AudioRecord.STATE_INITIALIZED || !owner.isBinderAlive()) {
+                    throw new IllegalStateException("Android could not initialize call capture.");
+                }
+                requirePstnCall();
+                capture.startRecording();
+                if (capture.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw new IllegalStateException("Android did not start call capture.");
+                }
+
+                // Android policy uses explicit voice communication on TELEPHONY_TX
+                // for the in-call playback mixer. A reported port alone can be misleading.
+                injection = openInjection(injectionFormat, target, false);
+                boolean assistant = injection == null;
+                if (assistant) {
                     requirePstnCall();
-                    injection = openInjection(injectionFormat, target, false);
+                    injection = openInjection(injectionFormat, target, true);
                 }
                 if (injection == null) {
                     stopLocked();
@@ -317,17 +368,14 @@ public final class CallAudio extends Binder {
                 }
                 injection.addOnRoutingChangedListener(routeChanged, new Handler(Looper.getMainLooper()));
                 requirePstnCall();
-                capture = buildCapture(captureFormat);
-
-                if (capture.getState() != AudioRecord.STATE_INITIALIZED
+                if (!owner.isBinderAlive()
+                        || capture.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING
                         || injection.getState() != AudioTrack.STATE_INITIALIZED) {
-                    throw new IllegalStateException("Android could not initialize call audio.");
+                    throw new IllegalStateException("Call audio stopped during setup.");
                 }
-
-                capture.startRecording();
                 awaitingFirstFrame = true;
                 lastAccess = SystemClock.elapsedRealtime();
-                return Uplink.READY;
+                return assistant ? Uplink.ASSISTANT_READY : Uplink.READY;
             } catch (RemoteException exception) {
                 stopLocked();
                 throw new IllegalStateException("The Companion process ended before call audio started.", exception);
@@ -418,8 +466,7 @@ public final class CallAudio extends Binder {
     }
 
     private boolean pstnMode() {
-        int mode = audioManager.getMode();
-        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_CALL_REDIRECT;
+        return audioManager.getMode() == AudioManager.MODE_CALL_REDIRECT;
     }
 
     private void requirePstnCall() {
@@ -437,6 +484,7 @@ public final class CallAudio extends Binder {
         invoke(attributes, "setInternalCapturePreset", int.class, VOICE_DOWNLINK);
         AudioRecord.Builder builder = new AudioRecord.Builder()
                 .setContext(shellContext)
+                .setBufferSizeInBytes(Uplink.CAPTURE_BYTES)
                 .setAudioFormat(format);
         invoke(builder, "setAudioAttributes", AudioAttributes.class, attributes.build());
         invoke(builder, "setCallRedirectionMode", int.class, CALL_REDIRECT_PSTN);
@@ -575,6 +623,19 @@ public final class CallAudio extends Binder {
     }
 
     private void stopLocked() {
+        try {
+            releaseAudioLocked();
+        } finally {
+            try {
+                redirect.release(mode);
+            } catch (RuntimeException refused) {
+                // Android also withdraws this isolated UserService's mode on process death.
+                System.exit(1);
+            }
+        }
+    }
+
+    private void releaseAudioLocked() {
         AudioRecord oldCapture = capture;
         AudioTrack oldInjection = injection;
         IBinder oldClient = client;
