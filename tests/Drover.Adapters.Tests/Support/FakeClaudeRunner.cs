@@ -24,6 +24,8 @@ public sealed class FakeClaudeRunner(string secret, Func<JsonObject, int, IReadO
 
     private int turnCount;
 
+    private int modelListings;
+
     #endregion
 
     #region Properties
@@ -37,6 +39,23 @@ public sealed class FakeClaudeRunner(string secret, Func<JsonObject, int, IReadO
 
     /// <summary>When set, starting a sign-in answers 503 with this state (installing, install_failed or busy).</summary>
     public string? SignInState { get; set; }
+
+    /// <summary>The models the runner lists for a profile, as it answers them.</summary>
+    public JsonArray Models { get; set; } = (JsonArray)JsonNode.Parse("""
+        [
+          {"id":"sonnet","name":"Sonnet 5.5","resolved":"claude-sonnet-5-5"},
+          {"id":"opus","name":"Opus 5.5","resolved":"claude-opus-5-5"},
+          {"id":"haiku","name":"Haiku 5.5","resolved":"claude-haiku-5-5"},
+          {"id":"claude-fable-5-2","name":"Fable 5.2","resolved":"claude-fable-5-2"},
+          {"id":"claude-opus-4-8","name":"Opus 4.8","resolved":"claude-opus-4-8"}
+        ]
+        """)!;
+
+    /// <summary>The status listing models answers with instead of <see cref="Models"/>, when set.</summary>
+    public HttpStatusCode? ModelsStatus { get; set; }
+
+    /// <summary>How many times the models were asked for.</summary>
+    public int ModelListings => modelListings;
 
     /// <summary>When true, removing a profile fails as a runner that cannot be reached right now.</summary>
     public bool RemovalFails { get; set; }
@@ -139,6 +158,7 @@ public sealed class FakeClaudeRunner(string secret, Func<JsonObject, int, IReadO
             ("GET", ["v1", "profiles", var profile]) => profiles.TryGetValue(profile, out var signedIn) ? Json(new { signedIn }) : new HttpResponseMessage(HttpStatusCode.NotFound),
             ("DELETE", ["v1", "profiles", var profile]) => Remove(profile),
             ("POST", ["v1", "profiles", var profile, "turns"]) => RunTurn(request, profile, body),
+            ("GET", ["v1", "profiles", var profile, "models"]) => ListModels(profile),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }
@@ -190,6 +210,20 @@ public sealed class FakeClaudeRunner(string secret, Func<JsonObject, int, IReadO
         }
 
         return profiles.TryRemove(profile, out _) ? new HttpResponseMessage(HttpStatusCode.NoContent) : new HttpResponseMessage(HttpStatusCode.NotFound);
+    }
+
+    private HttpResponseMessage ListModels(string profile)
+    {
+        Interlocked.Increment(ref modelListings);
+
+        if (ModelsStatus is { } status)
+        {
+            return new HttpResponseMessage(status);
+        }
+
+        return profiles.ContainsKey(profile)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(new JsonObject { ["models"] = Models.DeepClone() }.ToJsonString(), Encoding.UTF8, "application/json") }
+            : new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 
     private HttpResponseMessage RunTurn(HttpRequestMessage request, string profile, string body)

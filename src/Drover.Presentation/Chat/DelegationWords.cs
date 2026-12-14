@@ -19,6 +19,7 @@ public enum DelegationRefusal
     TooDeep,
     TooManyRuns,
     TooManyHandoffs,
+    AdviceLimit,
     OverBudget,
     TargetPaused,
     TargetRemoved,
@@ -72,6 +73,8 @@ public sealed record DelegationItem(
     /// </summary>
     public bool IsNote { get; init; }
 
+    public bool IsAdvice { get; init; }
+
     /// <summary>The note's answer ended at the stored message limit.</summary>
     public bool AnswerCut { get; init; }
 
@@ -93,10 +96,15 @@ public static partial class DelegationWords
 
     #region Public Methods
 
-    /// <summary>The card's closed line: "Sample lead asked Sample scout: find three sources".</summary>
+    /// <summary>The card's closed title: "Sample lead asked Sample scout".</summary>
     public static string Sentence(DelegationItem item) => item.Phase is DelegationPhase.Refused
         ? $"{item.ParentName} could not hand work to {item.ChildName}"
-        : $"{item.ParentName} asked {item.ChildName}: {FirstLine(item.Task)}";
+        : $"{item.ParentName} asked {item.ChildName}";
+
+    /// <summary>The handoff button's established accessible name, including the task's first line.</summary>
+    public static string AccessibleSentence(DelegationItem item) => item.Phase is DelegationPhase.Refused
+        ? Sentence(item)
+        : $"{Sentence(item)}: {FirstLine(item.Task)}";
 
     public static string State(DelegationPhase phase) => phase switch
     {
@@ -130,7 +138,8 @@ public static partial class DelegationWords
     /// <summary>Why the work was not handed over, as a sentence.</summary>
     public static string Refused(DelegationRefusal refusal, string childName, DelegationLimit? limit = null) => refusal switch
     {
-        DelegationRefusal.Loop => $"{childName} is already part of this work further up, so handing it over would go round in a circle.",
+        DelegationRefusal.Loop => $"{childName} is already in this handoff chain. Asking it again would repeat the same work.",
+        DelegationRefusal.AdviceLimit => "A second opinion was already requested. The bot can now reply with what it learned.",
         DelegationRefusal.TooDeep => "This work has been handed down as many levels as this space allows.",
         DelegationRefusal.TooManyRuns => "This work has started as many runs as this space allows.",
         DelegationRefusal.TooManyHandoffs when limit is not null =>
@@ -172,6 +181,7 @@ public static partial class DelegationWords
 
     private static DelegationRefusal RefusalOf(string reason, string? detail) => (reason, detail) switch
     {
+        ("advice_limit", _) => DelegationRefusal.AdviceLimit,
         ("loop_detected", _) => DelegationRefusal.Loop,
         ("budget_exceeded", "depth") => DelegationRefusal.TooDeep,
         ("budget_exceeded", "runs") => DelegationRefusal.TooManyRuns,

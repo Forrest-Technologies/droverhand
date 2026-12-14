@@ -17,11 +17,11 @@ public sealed class BotSandboxPage : Screen
 
     private readonly ContentControl under = new() { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
 
-    private readonly StackPanel section = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel section = new() { Spacing = Tokens.Number("DvSpace2") };
 
     private readonly ContentControl headingHolder = new() { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
 
-    private readonly TextBlock heading = Styles.Text(null, "DvTextH2");
+    private readonly SandboxGroup power = new("Power", "DvSpace2");
 
     private readonly Badge state = new();
 
@@ -118,15 +118,13 @@ public sealed class BotSandboxPage : Screen
 
     private void BuildHead()
     {
-        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
-        heading.TextWrapping = TextWrapping.Wrap;
-        headingHolder.Content = heading;
+        headingHolder.Content = stateRow;
+        used.VerticalAlignment = VerticalAlignment.Center;
         headingHolder.LostFocus += (_, _) => headingHolder.IsTabStop = false;
 
         stateRow.Children.Add(state);
         stateRow.Children.Add(used);
 
-        var power = new SandboxGroup("Power", "DvSpace2");
         power.Add(pauseOrResume, rebuild, turnOff);
         pauseOrResume.Click += async (_, _) => await (model.OffersResume ? model.Resume() : model.Pause());
         rebuild.Click += (_, _) => model.Rebuilding = true;
@@ -139,9 +137,7 @@ public sealed class BotSandboxPage : Screen
         stopHold.Click += (_, _) => model.StoppingHold = true;
 
         var head = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
-        head.Children.Add(headingHolder);
-        head.Children.Add(stateRow);
-        head.Children.Add(power);
+        head.Children.Add(new WrapRow { Children = { headingHolder, power } });
         head.Children.Add(powerHint);
         head.Children.Add(hold);
 
@@ -200,9 +196,9 @@ public sealed class BotSandboxPage : Screen
         return Task.CompletedTask;
     }
 
-    private static StackPanel Actions(params (string Label, ButtonKind Kind, Func<Task> Act)[] choices)
+    private static FlowPanel Actions(params (string Label, ButtonKind Kind, Func<Task> Act)[] choices)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
+        var row = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         foreach (var (label, kind, act) in choices)
         {
             var button = new Button { Content = label, Kind = kind };
@@ -239,6 +235,7 @@ public sealed class BotSandboxPage : Screen
 
     private void Refresh()
     {
+        header.Title = model.Shows is BotSandboxContent.Sandbox ? model.Heading : "Sandbox";
         header.BackLabel = model.BackLabel;
         header.BackAddress = Addresses.Bot(model.BotId);
         ShowTitle();
@@ -296,18 +293,20 @@ public sealed class BotSandboxPage : Screen
 
     private void ShowSandbox()
     {
-        heading.Text = model.Heading;
+        AutomationProperties.SetName(headingHolder, model.Heading);
         state.Text = model.StateWords;
         state.Kind = model.StateBadge;
         ShowBotWorking(model.Status is { BotWorking: true });
         used.Text = model.LastUsed;
 
         // A paused sandbox offers Resume, the one thing to do with it, where a running one offers Pause.
+        Show(power, model.HasOne);
+        Show(pauseOrResume, model.Status?.State is not "starting");
         pauseOrResume.Content = model.OffersResume ? "Resume" : "Pause";
         pauseOrResume.Kind = model.OffersResume ? ButtonKind.Primary : ButtonKind.Quiet;
         pauseOrResume.IsEnabled = model.OffersResume ? !model.Busy : model.CanPause;
         rebuild.IsEnabled = turnOff.IsEnabled = model.CanReplace;
-        Say(powerHint, model.PowerHint);
+        Say(powerHint, model.View is BotSandboxViewModel.ScreenView ? null : model.PowerHint);
 
         Show(hold, model.HoldWords is not null);
         holdWords.Text = model.HoldWords ?? string.Empty;
@@ -368,7 +367,7 @@ public sealed class BotSandboxPage : Screen
 
         if (screen is null)
         {
-            screen = new() { BotId = model.BotId, BotName = model.Bot?.Name ?? string.Empty, Status = model.Status };
+            screen = new() { HasPowerControls = true, BotId = model.BotId, BotName = model.Bot?.Name ?? string.Empty, Status = model.Status };
             screen.SandboxChanged += async (_, _) => await model.RefreshStatus();
         }
 
@@ -388,6 +387,7 @@ public sealed class BotSandboxPage : Screen
             command.Value = model.Command;
         }
 
+        run.Kind = model.OffersResume ? ButtonKind.Quiet : ButtonKind.Primary;
         run.Content = model.RunLabel;
         run.IsEnabled = model.CanRun;
     }

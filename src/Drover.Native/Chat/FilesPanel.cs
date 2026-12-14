@@ -12,7 +12,7 @@ public sealed class FilesPanel : Grid
 
     private readonly Batch batch;
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace4"), Padding = new(Tokens.Number("DvSpace4")) };
+    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace2"), Padding = new(Tokens.Number("DvSpace3")) };
 
     private readonly TextBlock hint = Styles.Text(null, "DvTextSecondary");
 
@@ -20,7 +20,7 @@ public sealed class FilesPanel : Grid
 
     private readonly SegmentedControl filter = new() { Label = FilesPanelViewModel.FilterName };
 
-    private readonly StackPanel list = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel list = new() { Spacing = Tokens.Number("DvSpace3") };
 
     // Kept by file, so a card that has shown all of its text still has it after the list is drawn again.
     private readonly Dictionary<Guid, FileCard> cards = [];

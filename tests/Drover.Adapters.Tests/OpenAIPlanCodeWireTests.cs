@@ -196,11 +196,30 @@ public sealed class OpenAIPlanCodeWireTests
         sent.Headers.Accept.Select(accept => accept.MediaType).Should().Equal("application/json");
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("invalid")]
+    [InlineData("0.99.9")]
+    [InlineData("0.177.3")]
+    [InlineData("1.0")]
+    [InlineData("1.0.0.1")]
+    [InlineData("1.+2.3")]
+    public async Task A_stale_or_invalid_setting_cannot_reduce_the_catalog_version(string configured)
+    {
+        var settings = new OpenAIPlanOptions();
+        settings.Code.ClientVersion = configured;
+        var wire = new Wire(new Answer(HttpStatusCode.OK, "application/json", """{"models":[]}"""));
+
+        await wire.Provider(new SettableOptions<OpenAIPlanOptions>(settings)).ListModels(ByCode(), AccessToken("acct-test"), Token);
+
+        wire.Sent.Single().RequestUri!.Query.Should().Be("?client_version=0.177.4");
+    }
+
     [Fact]
     public async Task Refresh_reads_the_next_catalog_with_the_current_version_without_a_new_sign_in()
     {
         var settings = new SettableOptions<OpenAIPlanOptions>(new());
-        settings.CurrentValue.Code.ClientVersion = "0.159.3";
+        settings.CurrentValue.Code.ClientVersion = "0.166.0";
         var wire = new Wire(
             new Answer(HttpStatusCode.OK, "application/json", """{"models":[{"slug":"gpt-6.2-astra","visibility":"list"}]}"""),
             new Answer(HttpStatusCode.OK, "application/json", """{"models":[{"slug":"gpt-6.3-astra","visibility":"list"},{"slug":"future-model","visibility":"list"},{"slug":"gpt-6.2-astra","visibility":"hide"}]}"""));
@@ -209,12 +228,13 @@ public sealed class OpenAIPlanCodeWireTests
         var token = AccessToken("acct-test");
 
         var first = await provider.ListModels(endpoint, token, Token);
-        settings.CurrentValue = new OpenAIPlanOptions();
+        settings.CurrentValue = new OpenAIPlanOptions { Code = { ClientVersion = "0.200.1" } };
         var refreshed = await provider.ListModels(endpoint, token, Token);
 
+        wire.Sent.Should().AllSatisfy(request => request.Headers.CacheControl!.NoCache.Should().BeTrue());
         first.Select(model => model.Id).Should().Equal("gpt-6.2-astra");
         refreshed.Select(model => model.Id).Should().Equal("gpt-6.3-astra", "future-model");
-        wire.Sent.Select(request => request.RequestUri!.Query).Should().Equal("?client_version=0.159.3", "?client_version=0.177.4");
+        wire.Sent.Select(request => request.RequestUri!.Query).Should().Equal("?client_version=0.177.4", "?client_version=0.200.1");
         wire.Sent.Should().AllSatisfy(request => request.Headers.GetValues("chatgpt-account-id").Should().Equal("acct-test"));
     }
 

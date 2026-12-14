@@ -49,6 +49,7 @@ public sealed class TextArea : StackPanel
 
         input.TextChanged += (_, _) => Take();
         input.GotFocus += (_, _) => SetFocused(true);
+        input.StaysWherePressed();
         input.LostFocus += (_, _) => SetFocused(false);
         Describe();
         this.WhenShownOrRethemed(Paint);

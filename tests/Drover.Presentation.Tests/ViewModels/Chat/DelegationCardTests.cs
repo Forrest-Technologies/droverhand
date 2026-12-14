@@ -23,7 +23,8 @@ public sealed class DelegationCardTests
     {
         var item = new DelegationItem(Guid.NewGuid(), "Lead", helper, "Helper", "Find sources.\nThree of them.", DelegationPhase.Working, null, DelegationRefusal.None, null, 0);
 
-        DelegationWords.Sentence(item).Should().Be("Lead asked Helper: Find sources.");
+        DelegationWords.Sentence(item).Should().Be("Lead asked Helper");
+        DelegationWords.AccessibleSentence(item).Should().Be("Lead asked Helper: Find sources.");
         DelegationWords.Sentence(item with { Phase = DelegationPhase.Refused }).Should().Be("Lead could not hand work to Helper");
         item.IsOut.Should().BeTrue();
         (item with { Phase = DelegationPhase.Done }).IsOut.Should().BeFalse();
@@ -100,6 +101,25 @@ public sealed class DelegationCardTests
     }
 
     [Fact]
+    public void An_advice_limit_is_not_an_editable_bot_setting()
+    {
+        var call = Delegate("completed", isError: true) with
+        {
+            ToolName = "message_bot",
+            Preview = """{"reason":"advice_limit"}""",
+        };
+        var editor = new Handover("Lead", names.Names, names.WorkAddress, BotId: lead, LimitsAddress: Addresses.BotLimits);
+        var card = Shown(Shown(call, editor).Delegation!);
+
+        card.RefusedLine.Should().Contain("second opinion");
+        card.LimitsHref.Should().BeNull();
+        card.Item.IsAdvice.Should().BeTrue();
+        card.Item = card.Item with { Phase = DelegationPhase.Done, Answer = "No access." };
+        card.State.Should().Be("Replied");
+        card.ClosedPreview.Should().Be("No access.");
+    }
+
+    [Fact]
     public void A_handoff_limit_refusal_names_the_limit_with_numbers_and_links_editors_to_limits()
     {
         var call = Delegate("completed", isError: true) with
@@ -135,7 +155,7 @@ public sealed class DelegationCardTests
     [Theory]
     [InlineData(DelegationPhase.Working, "DvViolet", "Working")]
     [InlineData(DelegationPhase.WaitingForYou, "DvViolet", "Waiting for you")]
-    [InlineData(DelegationPhase.Done, "DvOk", "Done")]
+    [InlineData(DelegationPhase.Done, null, "Done")]
     [InlineData(DelegationPhase.Failed, "DvDanger", "Failed")]
     [InlineData(DelegationPhase.Cancelled, null, "Cancelled")]
     [InlineData(DelegationPhase.Refused, null, "Not handed over")]
@@ -150,6 +170,23 @@ public sealed class DelegationCardTests
 
         card.State.Should().Be(state);
         card.Edge.Should().Be(edge);
+    }
+
+    [Fact]
+    public void A_closed_card_previews_the_task_then_the_answer_without_repeating_either_in_its_title()
+    {
+        var item = new DelegationItem(Guid.NewGuid(), "Lead", helper, "Helper", "Find sources.\nThree of them.", DelegationPhase.Working,
+            null, DelegationRefusal.None, null, 0);
+        var card = Shown(item);
+
+        card.Title.Should().Be("Lead asked Helper");
+        card.ClosedPreview.Should().Be(item.Task);
+
+        card.Item = item with { Phase = DelegationPhase.Done, Answer = "Three current sources found." };
+        card.ParametersSet();
+
+        card.Title.Should().Be("Lead asked Helper");
+        card.ClosedPreview.Should().Be("Three current sources found.");
     }
 
     [Fact]

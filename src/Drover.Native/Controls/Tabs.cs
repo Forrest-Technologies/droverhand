@@ -9,7 +9,7 @@ public sealed class Tabs : StackPanel
 {
     #region Private Fields
 
-    private readonly StackPanel list = new() { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel list = new() { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
 
     private readonly Border rule = new();
 
@@ -21,7 +21,7 @@ public sealed class Tabs : StackPanel
 
     public Tabs()
     {
-        Spacing = Tokens.Number("DvSpace4");
+        Spacing = Tokens.Number("DvSpace2");
         rule.Child = new ScrollViewer
         {
             Content = list,
@@ -99,7 +99,8 @@ public sealed class Tabs : StackPanel
             var tab = new TabButton
             {
                 Content = item.Label,
-                Padding = new(0),
+                Padding = new(Tokens.Number("DvSpace1"), 0, Tokens.Number("DvSpace1"), 0),
+                MinWidth = Targets.Minimum,
                 HoverFill = null,
                 Ink = showing ? "DvText" : "DvText2",
                 Underline = showing ? "DvText" : null,

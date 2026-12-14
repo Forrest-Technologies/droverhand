@@ -19,12 +19,6 @@ public sealed class RuleSuggestionCard : Grid
 
     private readonly StackPanel waiting = new() { Spacing = Tokens.Number("DvSpace2") };
 
-    private readonly StackPanel actions = new()
-    {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace2"),
-    };
-
     private readonly SegmentedControl forWhom = new() { Label = RuleSuggestionCardViewModel.ForLabel };
 
     private bool drawing;
@@ -33,7 +27,7 @@ public sealed class RuleSuggestionCard : Grid
 
     private readonly Button yes = new() { Content = "Yes" };
 
-    private readonly Disclosure line = new() { TitleWeight = "DvWeightLabel" };
+    private readonly Disclosure line = new() { TitleWeight = "DvWeightLabel", Dense = true };
 
     private readonly TextBlock settledSentence = Styles.Text(null);
 
@@ -47,9 +41,9 @@ public sealed class RuleSuggestionCard : Grid
 
     private readonly Button addAfter = new() { Content = "Add it after all", Kind = ButtonKind.Quiet };
 
-    private readonly Link openRules = new();
+    private readonly Link openRules = new() { MinHeight = Targets.Minimum };
 
-    private readonly Link stop = new();
+    private readonly Link stop = new() { MinHeight = Targets.Minimum };
 
     private readonly StackPanel settled = new() { Spacing = Tokens.Number("DvSpace2") };
 
@@ -96,15 +90,9 @@ public sealed class RuleSuggestionCard : Grid
         waiting.Children.Add(forWhom);
         waiting.Children.Add(problem);
         frame.Body.Content = waiting;
-        actions.Children.Add(no);
-        actions.Children.Add(yes);
-        var row = new Grid();
-        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        Grid.SetColumn(actions, 1);
-        row.Children.Add(actions);
-        FlowPanel.SetFullRow(row, true);
-        frame.Actions.Children.Add(row);
+        frame.Actions.HorizontalAlignment = HorizontalAlignment.Right;
+        frame.Actions.Children.Add(no);
+        frame.Actions.Children.Add(yes);
 
         settled.Children.Add(settledSentence);
         settled.Children.Add(settledCaption);

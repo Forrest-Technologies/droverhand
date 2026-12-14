@@ -18,7 +18,7 @@ public sealed record AppGrantContract(
         "pending_upload_deletions" => new(false, ["id", "cleanup_claim_until"], AllowInsert: false),
         "threads" => new(false, ["id", "space_id", "audience_user_id", "bot_id", "project_id", "title", "origin",
             "last_activity_at", "archived_at", "is_main", "summary", "summary_through_position", "summary_updated_at",
-            "model", "model_connection_id", "reasoning_effort", "web_search"]),
+            "model", "model_connection_id", "reasoning_effort", "web_search", "context_from_position"]),
         _ => new(false),
     };
 

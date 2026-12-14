@@ -18,9 +18,11 @@ public sealed record MessageCompleted(MessageResponse Message);
 
 /// <summary>
 /// Data of <c>tool.requested</c>: the model asked for a call. <see cref="Arguments"/> is the redacted arguments as
-/// JSON text. <see cref="Effect"/> is allow or ask.
+/// JSON text. <see cref="Effect"/> is allow or ask. <see cref="Via"/> is <c>tools.use</c> when the bot reached a tool
+/// it was not listed through the lookup, and null for a direct call; the tool, its title and its arguments are the
+/// real tool's either way.
 /// </summary>
-public sealed record ToolRequested(Guid ToolCallId, string ToolName, string Title, string Arguments, string Effect);
+public sealed record ToolRequested(Guid ToolCallId, string ToolName, string Title, string Arguments, string Effect, string? Via = null);
 
 /// <summary>
 /// Data of <c>tool.approval_requested</c>: the call waits for a person. The request id and the model's call id are

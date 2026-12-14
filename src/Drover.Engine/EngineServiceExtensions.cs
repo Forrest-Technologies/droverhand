@@ -76,6 +76,7 @@ public static class EngineServiceExtensions
         services.AddScoped<DecisionConnectionService>();
         services.AddScoped<PhoneConnectionService>();
         services.AddScoped<PhoneCallService>();
+        services.AddSingleton<CellularCalls>();
         services.AddSingleton<RunDispatcher>();
         services.AddScoped<ToolCatalog>();
         services.AddScoped<ToolConnectionService>();
@@ -115,6 +116,7 @@ public static class EngineServiceExtensions
         services.AddSingleton<GitSignIns>();
         services.AddSingleton<GitHostAccess>();
         services.AddScoped<ThreadService>();
+        services.AddScoped<ConversationForks>();
         services.AddScoped<MessageReactionService>();
         services.AddScoped<ProjectService>();
         services.AddScoped<InstructionService>();

@@ -177,28 +177,32 @@ public sealed class SideChatList : Grid
         {
             BotName = chat.BotName,
             Hue = chat.BotHue,
-            Size = 24,
+            Size = (int)Tokens.Number("DvAvatar24"),
             State = chat.Working ? AvatarState.Thinking : AvatarState.Rest,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var title = new TextBlock { Text = chat.Title, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var attention = new AttentionNote { Attention = chat.Attention };
-
-        var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
+        var title = new TextBlock
+        {
+            Text = chat.Title,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var attention = new AttentionNote { Attention = chat.Attention, HorizontalAlignment = HorizontalAlignment.Left };
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, attention } };
+        var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
         content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         content.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        SetColumn(title, 1);
-        SetColumn(attention, 2);
+        SetColumn(words, 1);
         content.Children.Add(avatar);
-        content.Children.Add(title);
-        content.Children.Add(attention);
+        content.Children.Add(words);
 
         var selected = chat.Id == SelectedId;
         link.Content = content;
         link.Address = chat.Href;
-        link.Padding = Tokens.Space("DvSpace3", "DvSpace1");
+        link.Padding = Tokens.Space("DvSpace2", "DvSpace1");
         link.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[selected ? "DvWeightLabel" : "DvWeightBody"];
+        AutomationProperties.SetName(link, AttentionWords.Announce(chat.Title, chat.Attention));
         ArrowKeyZone.SetIsItem(link, true);
         link.ShowCurrent(selected);
         link.Refresh();

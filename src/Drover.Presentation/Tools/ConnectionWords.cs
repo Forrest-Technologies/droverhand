@@ -26,16 +26,16 @@ public static class ConnectionWords
         _ => null,
     };
 
-    /// <summary>How the connection proves who is calling, in a few words.</summary>
+    /// <summary>How the connection proves who is calling.</summary>
     public static string Auth(ToolConnectionSummary connection) => (connection.AuthKind, connection.SignInScope) switch
     {
-        ("header", _) => "a header",
-        ("oauth", "per_user") => "each person signs in",
-        ("oauth", _) => "one sign-in for the space",
-        _ => "no credential",
+        ("header", _) => "Uses a header.",
+        ("oauth", "per_user") => "Each person signs in.",
+        ("oauth", _) => "One sign-in for the space.",
+        _ => "No credential required.",
     };
 
-    /// <summary>The one line of machine facts under a connection's name.</summary>
+    /// <summary>The sign-in method, tools to review and last check under a connection's name.</summary>
     public static string Facts(ToolConnectionSummary connection, IReadOnlyList<ConnectionToolSummary>? tools)
     {
         List<string> facts = [Auth(connection)];
@@ -43,20 +43,17 @@ public static class ConnectionWords
         if (tools is not null)
         {
             var listed = tools.Count(tool => tool.State is "available");
-            facts.Add(listed == 1 ? "1 tool" : $"{listed} tools");
-
-            if (tools.Count(tool => tool.NeedsReview) is > 0 and var waiting)
-            {
-                facts.Add($"{waiting} to review");
-            }
+            var count = listed == 1 ? "1 tool" : $"{listed} tools";
+            var waiting = tools.Count(tool => tool.NeedsReview);
+            facts.Add(waiting > 0 ? $"{count}, {waiting} to review." : $"{count}.");
         }
 
         if (connection.LastListedAt is { } at)
         {
-            facts.Add($"listed {at.ToLocalTime().ToString("d MMM, HH:mm", CultureInfo.CurrentCulture)}");
+            facts.Add($"Listed {at.ToLocalTime():d MMM yyyy, HH:mm}.");
         }
 
-        return string.Join(" · ", facts);
+        return string.Join(" ", facts);
     }
 
     #endregion

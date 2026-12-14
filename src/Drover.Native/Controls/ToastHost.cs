@@ -169,8 +169,8 @@ public sealed class ToastHost : Grid
         surface.WhenShownOrRethemed(() =>
         {
             surface.Background = Tokens.Brush(surface, "DvBg2");
-            surface.BorderBrush = Tokens.Brush(surface, tone);
-            status?.Foreground = surface.BorderBrush;
+            surface.BorderBrush = Tokens.Brush(surface, "DvLine");
+            status?.Foreground = Tokens.Brush(surface, tone);
         });
         SetColumnSpan(surface, row.ColumnDefinitions.Count);
         row.Children.Add(surface);

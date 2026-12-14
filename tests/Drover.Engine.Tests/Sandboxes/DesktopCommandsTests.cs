@@ -113,15 +113,32 @@ public sealed class DesktopCommandsTests
     }
 
     [Fact]
-    public void The_desktop_session_points_its_browser_at_the_login_relay_only_when_the_proxy_has_a_login()
+    public void Every_screen_use_keeps_the_browser_on_the_login_relay_when_the_proxy_has_a_login()
     {
         var script = DesktopCommands.StartDisplay().Arguments[^1];
+        var relay = "export HTTPS_PROXY=http://127.0.0.1:3128";
 
         script.Should().Contain("http://*:*@*)", "a proxy without a login needs no relay")
-            .And.Contain("export HTTPS_PROXY=http://127.0.0.1:3128");
-        script.IndexOf("export HTTPS_PROXY=http://127.0.0.1:3128", StringComparison.Ordinal)
-            .Should().BeLessThan(script.IndexOf("setsid -f startxfce4", StringComparison.Ordinal), "the session and every browser it starts inherit the relay");
+            .And.Contain(relay)
+            .And.NotContain("if (exec 3<>/dev/tcp/127.0.0.1:3128)",
+                "a failed relay must leave Firefox at loopback instead of exposing the upstream login prompt");
+        script.IndexOf(relay, StringComparison.Ordinal)
+            .Should().BeLessThan(script.IndexOf("session_running && exit 0", StringComparison.Ordinal),
+                "a healthy desktop still restarts a relay that died")
+            .And.BeLessThan(script.IndexOf("setsid -f startxfce4", StringComparison.Ordinal),
+                "the session and every browser it starts inherit the relay");
         script.Should().Contain("import asyncio").And.Contain("\nRELAY\n", "the relay's code is passed whole, with nothing a model wrote in it");
+    }
+
+    [Fact]
+    public void The_desktop_image_never_gives_firefox_the_proxy_login()
+    {
+        var dockerfile = File.ReadAllText(Path.Combine(RepositoryRoot(), "sandbox-images", "desktop", "Dockerfile"));
+
+        dockerfile.Should().Contain("'    relay=http://127.0.0.1:3128'")
+            .And.Contain("'    export HTTPS_PROXY=$relay HTTP_PROXY=$relay https_proxy=$relay http_proxy=$relay'")
+            .And.NotContain("'    if (exec 3<>/dev/tcp/127.0.0.1/3128)",
+                "Firefox must fail locally when the relay is down instead of showing Drover's proxy login");
     }
 
     [Fact]
@@ -396,6 +413,18 @@ public sealed class DesktopCommandsTests
     #endregion
 
     #region Private Methods
+
+    private static string RepositoryRoot()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+
+        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "Drover.slnx")))
+        {
+            folder = folder.Parent;
+        }
+
+        return folder?.FullName ?? throw new InvalidOperationException("The repository root was not found above the test binaries.");
+    }
 
     private static int FreePort()
     {

@@ -8,7 +8,7 @@ public sealed class EmptyState : Grid
 {
     #region Private Fields
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace3") };
+    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace2") };
 
     private readonly TextBlock title = Styles.Text(null, "DvTextH3");
 

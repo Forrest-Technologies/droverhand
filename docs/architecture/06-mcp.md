@@ -166,6 +166,8 @@ If the bridge proves fragile, the fallback is for DroverHand to run the interact
 
 Tools are stored in the `tools` table. A run never lists tools from a server while it assembles; it reads the catalog. That keeps run start fast and gives the bot the same definitions a human reviewed.
 
+A large catalog is not sent whole. A run with more granted tools than `RunOptions.DirectToolLimit` lists the built-ins, the server tools it used lately and those the person's message asks for, and the model searches and calls the rest through `tools_find` and `tools_use` ([03-run-lifecycle.md](03-run-lifecycle.md#executing-a-run)). The adapters for OpenAI-compatible providers also send each tool's schema in the plain subset every such provider takes, without `not`, `propertyNames`, conditionals or nullable type lists, so one server's full JSON Schema cannot stop a bot's runs on a stricter provider.
+
 | Event | Action |
 | --- | --- |
 | Connection saved or credential added | List tools, upsert rows |

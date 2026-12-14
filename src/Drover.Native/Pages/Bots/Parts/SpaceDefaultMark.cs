@@ -10,7 +10,7 @@ public sealed class SpaceDefaultMark : Grid
 
     private readonly Badge badge = new();
 
-    private readonly Button useDefault = new() { Content = BotDefaultChoices.UseDefaultLabel, Kind = ButtonKind.Quiet };
+    private readonly Button useDefault = new() { Content = BotDefaultChoices.UseDefaultLabel, Padding = Tokens.Space("DvSpace2", "DvSpace1") };
 
     #endregion
 
@@ -22,7 +22,7 @@ public sealed class SpaceDefaultMark : Grid
         AutomationProperties.SetName(useDefault, $"{BotDefaultChoices.UseDefaultLabel}: {BotDefaultChoices.Title(setting).ToLowerInvariant()}");
         AutomationProperties.SetAutomationId(useDefault, $"UseSpaceDefault-{setting}");
         useDefault.Click += async (_, _) => await editor.UseSpaceDefault(setting);
-        var row = new FlowPanel { Gap = Tokens.Number("DvSpace3") };
+        var row = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         row.Children.Add(badge);
         row.Children.Add(useDefault);
         Children.Add(row);

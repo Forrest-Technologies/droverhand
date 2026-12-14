@@ -13,22 +13,23 @@ public static class SandboxGroups
     #region Public Methods
 
     /// <summary>
-    /// The owner of the group the bot is in. In a <see cref="SandboxPolicy.Subtree"/> share the highest bot on the path
-    /// whose policy is subtree owns it, whatever the bots below it say for themselves; otherwise the bot owns its own.
-    /// A bot in a <see cref="SandboxPolicy.Named"/> share is still the owner of its own sandbox: it reaches the shared
-    /// one only by naming it.
+    /// Only bots set to share with their subtree join the highest subtree owner. Private and named bots
+    /// keep their own sandbox, even when a parent shares. Named access is checked separately by MayEnter.
     /// </summary>
-    public static Guid OwnerOf(Guid botId, IReadOnlyList<SandboxPathEntry> path) =>
-        path
-            .Where(entry => entry.Policy is SandboxPolicy.Subtree)
-            .OrderByDescending(entry => entry.Distance)
-            .Select(entry => entry.BotId)
-            .DefaultIfEmpty(botId)
-            .First();
+    public static Guid OwnerOf(Guid botId, IReadOnlyList<SandboxPathEntry> path)
+    {
+        if (!path.Any(entry => entry.BotId == botId && entry.Policy is SandboxPolicy.Subtree))
+        {
+            return botId;
+        }
+
+        return path.Where(entry => entry.Policy is SandboxPolicy.Subtree)
+            .MaxBy(entry => entry.Distance)!.BotId;
+    }
 
     /// <summary>
-    /// Whether a bot owns a sandbox of its own: it has a sandbox at all, and no bot above it shares one with its whole
-    /// subtree. A live sandbox whose owner no longer owns one is never found again, so it is retired.
+    /// A bot owns its sandbox unless it has disabled it or joined an ancestor's share.
+    /// Retire a live sandbox when its owner would no longer find it.
     /// </summary>
     public static bool StillOwns(Guid botId, SandboxPolicy ownPolicy, IReadOnlyList<SandboxPathEntry> path) =>
         ownPolicy is not SandboxPolicy.None && OwnerOf(botId, path) == botId;

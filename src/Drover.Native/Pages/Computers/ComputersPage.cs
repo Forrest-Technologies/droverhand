@@ -780,9 +780,19 @@ public sealed class ComputersPage : Screen
     {
         var name = PageParts.CardTitle(row.Name);
 
-        var status = Styles.Text(row.StatusText, "DvTextLabel");
-        var statusToken = row.Connected ? "DvOk" : "DvText3";
-        status.WhenShownOrRethemed(() => status.Foreground = Tokens.Brush(status, statusToken));
+        var heading = new FlexPanel
+        {
+            Gap = Tokens.Number("DvSpace2"),
+            RowGap = Tokens.Number("DvSpace1"),
+            Justify = FlexJustify.SpaceBetween,
+        };
+        heading.Children.Add(name);
+        heading.Children.Add(new Badge
+        {
+            Text = row.StatusText,
+            Kind = row.Connected ? BadgeKind.Ok : BadgeKind.Neutral,
+            Wraps = true,
+        });
 
         var folders = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         if (row.Folders.Count == 0)
@@ -799,7 +809,7 @@ public sealed class ComputersPage : Screen
             }
         }
 
-        List<UIElement> parts = [name, status];
+        List<UIElement> parts = [heading];
         if (row.OffersFolders)
         {
             parts.Add(folders);
@@ -819,7 +829,7 @@ public sealed class ComputersPage : Screen
             var tools = Styles.Text(sentence, "DvTextSecondary");
             tools.TextWrapping = TextWrapping.Wrap;
             parts.Add(tools);
-            parts.Add(new Link { Text = ComputersViewModel.OpenBotsWords, Address = ComputersViewModel.BotsAddress });
+            parts.Add(new Link { Text = ComputersViewModel.OpenBotsWords, Address = ComputersViewModel.BotsAddress, MinHeight = Targets.Minimum });
         }
 
         if (row.Allowances.Count > 0)
@@ -833,8 +843,6 @@ public sealed class ComputersPage : Screen
             parts.Add(badges);
         }
 
-        parts.AddRange(BotsParts(row));
-
         var remove = new Button
         {
             Content = ComputersViewModel.RemoveWords,
@@ -844,20 +852,20 @@ public sealed class ComputersPage : Screen
         };
         AutomationProperties.SetName(remove, row.RemoveLabel);
         remove.Click += async (_, _) => await model.Remove(row.Id);
-        parts.Add(remove);
+        parts.AddRange(BotsParts(row, remove));
 
         return PageParts.Card([.. parts]);
     }
 
     // Which bots may use the computer in one line, and the button that changes it.
-    private IEnumerable<UIElement> BotsParts(ComputerRow row)
+    private IEnumerable<UIElement> BotsParts(ComputerRow row, Button? remove = null)
     {
         var words = Styles.Text(row.BotsWords, "DvTextSecondary");
         words.TextWrapping = TextWrapping.Wrap;
         yield return words;
         var choose = QuietAction(ComputersViewModel.ChooseBotsWords, () => _ = model.OpenBots(row.Id));
         AutomationProperties.SetName(choose, row.ChooseBotsLabel);
-        yield return choose;
+        yield return remove is null ? choose : PageParts.Row(choose, remove);
     }
 
     private static Button QuietAction(string label, Action act)

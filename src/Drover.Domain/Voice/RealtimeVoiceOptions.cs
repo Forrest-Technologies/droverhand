@@ -5,6 +5,12 @@ public sealed record RealtimeVoiceOptions(string Model, string Voice, string Ins
 {
     #region Properties
 
+    /// <summary>A live session opening line spoken before listening, with no backend delegation.</summary>
+    public string? OpeningLine { get; init; }
+
+    /// <summary>Hold <see cref="OpeningLine"/> until the participant has answered and the caller starts it.</summary>
+    public bool DeferOpeningLine { get; init; }
+
     /// <summary>A fixed voice sample to speak when this session opens.</summary>
     public string? SampleText { get; init; }
 

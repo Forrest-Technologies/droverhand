@@ -18,7 +18,7 @@ public sealed class ProjectPage : Screen
 
     private readonly StatusNote statusNote = new();
 
-    private readonly StackPanel bodyPanel = new() { Spacing = Tokens.Number("DvSpace5") };
+    private readonly StackPanel bodyPanel = new() { Spacing = Tokens.Number("DvSpace2") };
 
     private readonly ScreenHeader header = new()
     {
@@ -104,11 +104,11 @@ public sealed class ProjectPage : Screen
             model.StartEditing();
             Refresh();
         };
-        moreMenu.Items.Add(PageParts.MenuEntry(ProjectViewModel.RemoveProject, () =>
+        moreMenu.Items.Add(PageParts.MenuEntry(IconName.Remove, ProjectViewModel.RemoveProject, () =>
         {
             model.PrepareRemove();
             Refresh();
-        }));
+        }, removes: true));
         header.Actions.Add(editButton);
         header.Actions.Add(moreMenu);
 
@@ -393,10 +393,10 @@ public sealed class ProjectPage : Screen
         var add = new Menu { Label = "New conversation", TriggerIcon = IconName.Plus, ShowTriggerLabel = false };
         foreach (var bot in model.ActiveBots.OrderBy(bot => bot.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            add.Items.Add(TaskItem(bot.Name, () => model.Start(bot.Id)));
+            add.Items.Add(TaskItem(IconName.Crew, bot.Name, () => model.Start(bot.Id)));
         }
 
-        add.Items.Add(PageParts.MenuEntry(ProjectViewModel.MoveHere, () =>
+        add.Items.Add(PageParts.MenuEntry(IconName.Project, ProjectViewModel.MoveHere, () =>
         {
             model.StartMoving();
             Refresh();
@@ -462,7 +462,13 @@ public sealed class ProjectPage : Screen
             var move = new Button { Content = "Move", IsEnabled = model.Working is null };
             AutomationProperties.SetName(move, ProjectViewModel.MoveToProjectLabel(label));
             move.Click += async (_, _) => await Run(() => model.MoveIn(thread.Id));
-            var row = PageParts.Row(Styles.Text(label));
+            var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+            row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var title = Styles.Text(label);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(move, 1);
+            row.Children.Add(title);
             row.Children.Add(move);
             movableRows.Children.Add(row);
         }
@@ -478,7 +484,6 @@ public sealed class ProjectPage : Screen
         };
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         if (canDownload)
         {
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -497,13 +502,14 @@ public sealed class ProjectPage : Screen
         var size = Styles.Text(Words.Size(file.File.Size), "DvTextCaption");
         size.WhenShownOrRethemed(() => size.Foreground = Tokens.Brush(size, "DvText2"));
         size.VerticalAlignment = VerticalAlignment.Center;
+        var details = BotParts.Column(null, name, size);
+        details.VerticalAlignment = VerticalAlignment.Center;
+        ToolTipService.SetToolTip(name, file.File.Name);
         var column = 0;
         Grid.SetColumn(icon, column++);
-        Grid.SetColumn(name, column++);
-        Grid.SetColumn(size, column++);
+        Grid.SetColumn(details, column++);
         row.Children.Add(icon);
-        row.Children.Add(name);
-        row.Children.Add(size);
+        row.Children.Add(details);
 
         if (canDownload)
         {
@@ -566,18 +572,14 @@ public sealed class ProjectPage : Screen
             TriggerIcon = IconName.More,
             ShowTriggerLabel = false,
         };
-        menu.Items.Add(TaskItem(ProjectViewModel.MoveOutLabel, () => model.MoveOut(threadId)));
+        menu.Items.Add(TaskItem(IconName.Project, ProjectViewModel.MoveOutLabel, () => model.MoveOut(threadId)));
         return menu;
     }
 
-    private MenuItem TaskItem(string label, Func<Task> work)
+    private MenuItem TaskItem(IconName icon, string label, Func<Task> work)
     {
-        var item = new MenuItem
-        {
-            Content = label,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            IsEnabled = model.Working is null,
-        };
+        var item = MenuItem.Marked(icon, label);
+        item.IsEnabled = model.Working is null;
         item.Selected += async (_, _) => await Run(work);
         return item;
     }
@@ -646,10 +648,15 @@ public sealed class ProjectPage : Screen
 
     private static Grid Heading(string title, FrameworkElement? action)
     {
-        var heading = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
+        var heading = new Grid
+        {
+            ColumnSpacing = Tokens.Number("DvSpace2"),
+            Margin = new(0, Tokens.Number("DvSpace2"), 0, 0),
+        };
         heading.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         var name = PageParts.CardTitle(title);
+        name.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(name, 0);
         heading.Children.Add(name);
         if (action is not null)

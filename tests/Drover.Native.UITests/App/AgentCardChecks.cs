@@ -31,6 +31,8 @@ internal sealed partial class ScreenChecks
         await A_required_field_left_empty_says_it_is_needed_and_takes_the_focus();
         await A_card_of_an_unknown_kind_shows_its_fallback_and_no_buttons();
         await Step("shared conversation cards at 360 px", Approval_takeover_file_and_delegation_cards_share_one_frame_at_360);
+        await Step("message actions inside bubbles", MessageActionsInsideBubbles);
+        await Step("reply width follows the conversation pane", DocumentReplyFollowsPaneWidth);
 
         if (requiredWidths is not [0])
         {

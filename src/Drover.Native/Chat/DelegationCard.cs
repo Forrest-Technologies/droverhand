@@ -11,22 +11,22 @@ public sealed class DelegationCard : Grid
 {
     #region Private Fields
 
-    private const int HeadSize = 32;
-
-    private const int HandoffTaskLines = 2;
+    private const int HandoffPreviewLines = 2;
 
     private readonly DelegationCardViewModel model = new();
 
     private readonly Batch batch;
 
     // Neither the head nor the card shows before the card has drawn the work it was given.
-    private readonly Avatar head = new() { Size = HeadSize, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
+    private readonly Avatar head = new() { VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
+
+    private readonly CardFrame frame = new(bare: false);
 
     private readonly Disclosure section;
 
     private readonly Badge state = new() { Wraps = true };
 
-    private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly ContentPresenter work = new();
 
@@ -35,8 +35,6 @@ public sealed class DelegationCard : Grid
     private readonly MarkdownView answer = new();
 
     private readonly UnusableToolRequestCard unusableAnswer = new();
-
-    private bool phone;
 
     private bool nested;
 
@@ -52,22 +50,36 @@ public sealed class DelegationCard : Grid
         workBox.Child = work;
         workBox.BorderThickness = new(Tokens.Number("DvBorder"), 0, 0, 0);
 
-        var frame = new CardFrame(bare: false);
-        section = new Disclosure(frame) { TitleWeight = "DvWeightLabel", Visibility = Visibility.Collapsed };
+        section = new Disclosure(frame)
+        {
+            TitleWeight = "DvWeightLabel",
+            Dense = true,
+            SummaryWraps = true,
+            Visibility = Visibility.Collapsed,
+        };
         section.Status = state;
         section.Body = body;
         section.RegisterPropertyChangedCallback(Disclosure.OpenProperty, (_, _) => model.Open = section.Open);
 
         ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        RowDefinitions.Add(new() { Height = GridLength.Auto });
-        RowDefinitions.Add(new() { Height = GridLength.Auto });
+        SetColumn(section, 1);
         Children.Add(head);
         Children.Add(section);
 
         model.PropertyChanged += (_, _) => batch.Draw();
-        Loaded += (_, _) => nested = IsInsideHandedWork();
-        Pieces.WhenPhoneOrNot(this, Fit);
+        Loaded += (_, _) =>
+        {
+            var inside = IsInsideHandedWork();
+            if (inside != nested)
+            {
+                nested = inside;
+                frame.SetInline(nested);
+            }
+
+            Fit();
+        };
+        SizeChanged += (_, _) => Fit();
         this.WhenShownOrRethemed(batch.Draw);
     }
 
@@ -122,23 +134,16 @@ public sealed class DelegationCard : Grid
         model.ParametersSet();
     }
 
-    // The child's head stands beside its card, the way a bot's head stands beside its replies. On a phone it stands
-    // above the card instead, so each level of work handed further down costs only the card's edge and one set-in
-    // line, and three levels still read at 360.
+    // Each handoff keeps its head and status. Inside a handoff the work line already establishes the
+    // hierarchy, so skip the next frame and give the space back to its text and decisions.
     private void Fit()
     {
-        phone = Pieces.OnPhone(this);
-        SetColumn(section, phone ? 0 : 1);
-        SetColumnSpan(section, phone ? 2 : 1);
-        SetRow(section, phone ? 1 : 0);
-        ColumnSpacing = Tokens.Number("DvSpace2");
-        RowSpacing = phone ? Tokens.Number("DvSpace1") : 0;
-        head.Margin = new(0, phone ? 0 : Tokens.Number("DvSpace1"), 0, 0);
-        workBox.Padding = new(Tokens.Number(phone ? "DvSpace2" : "DvSpace3"), 0, 0, 0);
-
-        // Work handed further down sits inside another card, which already gives it room: on a phone its own card
-        // keeps a narrower inner margin.
-        section.Inset = phone && nested ? "DvSpace3" : "DvSpace4";
+        var narrow = ActualWidth < MessageList.WideEntryWidth;
+        head.Size = (int)Tokens.Number(narrow ? "DvAvatar24" : "DvAvatar32");
+        ColumnSpacing = Tokens.Number(narrow ? "DvSpace1" : "DvSpace2");
+        head.Margin = new(0, Tokens.Number(narrow ? "DvSpace2" : "DvSpace1"), 0, 0);
+        workBox.Padding = new(Tokens.Number(narrow ? "DvSpace1" : "DvSpace2"), 0, 0, 0);
+        section.Inset = nested ? "DvSpace1" : "DvSpace3";
     }
 
     private bool IsInsideHandedWork()
@@ -168,8 +173,9 @@ public sealed class DelegationCard : Grid
         head.ImageUrl = model.Item.ChildPicture;
         head.State = model.Head;
         section.Title = model.Title;
-        section.Summary = model.ClosedTask;
-        section.SummaryLines = model.Item.IsNote ? HandoffTaskLines : 0;
+        section.AccessibleName = model.AccessibleName;
+        section.Summary = model.ClosedPreview;
+        section.SummaryLines = HandoffPreviewLines;
         section.Edge = model.Edge;
         section.Open = model.Open;
         state.Text = model.State;

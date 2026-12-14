@@ -24,6 +24,11 @@ public sealed class VoiceService(
     public const string SpokenReplyInstruction =
         "The person is hearing this reply, not reading it. Answer in short plain sentences. No lists, tables, code or links unless asked.";
 
+    public const string CellularCallInstruction = """
+        You are speaking on a cellular call with a consenting participant. Start by saying that you are an AI voice.
+        Keep the conversation brief. Do not claim to be a person, record the call, or perform actions outside this conversation.
+        """;
+
     public const string BotIsWorking = "The bot is still working in this conversation. Call when it has finished.";
 
     /// <summary>What every note about work still going on starts with, so the voice can tell it from the answer.</summary>
@@ -569,6 +574,137 @@ public sealed class VoiceService(
     #endregion
 
     #region Live Calls
+
+    /// <summary>Check the live provider before granting permission to dial, without opening a session.</summary>
+    public async Task<bool> CanOpenCellular(Guid spaceId, Guid userId, VoiceChoice choice, CancellationToken cancellationToken)
+    {
+        var (call, problem) = await PrepareSlot(VoiceSlot.Live, spaceId, userId, choice, cancellationToken);
+        return problem is null && call is not null
+            && Endpoint(call, callers.FirstOrDefault(candidate => candidate.Kind == call.Candidate.Kind)) is { } ready
+            && ready.Adapter.ListVoices(call.Candidate.Model).Any(candidate => candidate.Id == choice.Voice);
+    }
+
+    /// <summary>Resolves one active bot's available live voice. A requested voice may come from any usable live model.</summary>
+    public Task<VoiceChoice?> ResolveCellular(
+        Guid spaceId,
+        Guid userId,
+        Guid botId,
+        string? voice,
+        CancellationToken cancellationToken) =>
+        scopes.For(spaceId, userId).Transact(
+            async services =>
+            {
+                if (voice is { Length: > MaxVoiceLength } || voice?.Any(char.IsControl) == true
+                    || await services.GetRequiredService<BotRepository>().FindBot(botId, cancellationToken)
+                        is not { Status: BotStatus.Active } bot)
+                {
+                    return null;
+                }
+
+                var loaded = await Load(services, spaceId, cancellationToken);
+                var preferred = VoiceChoices.Resolve(VoiceSlot.Live, loaded.Settings, loaded.Sources, server, bot.Voice);
+                var candidates = VoiceChoices.Candidates(VoiceSlot.Live, loaded.Sources, server)
+                    .Where(candidate => candidate.ConnectionId is { } id
+                        && loaded.Sources.Any(source => source.Connection.Id == id
+                            && source.Connection.Status is not (ConnectionStatus.Failed or ConnectionStatus.Disabled)))
+                    .OrderByDescending(candidate => candidate == preferred?.Candidate)
+                    .ToList();
+
+                foreach (var candidate in candidates)
+                {
+                    if (callers.FirstOrDefault(found => found.Kind == candidate.Kind) is not { } adapter
+                        || adapter.ListVoices(candidate.Model) is not { Count: > 0 } voices)
+                    {
+                        continue;
+                    }
+
+                    var chosen = string.IsNullOrWhiteSpace(voice)
+                        ? candidate == preferred?.Candidate && !string.IsNullOrWhiteSpace(preferred.Voice)
+                            ? voices.FirstOrDefault(found => found.Id == preferred.Voice) ?? voices[0]
+                            : voices[0]
+                        : voices.FirstOrDefault(found => found.Id == voice.Trim());
+
+                    if (chosen is not null && candidate.ConnectionId is { } connectionId)
+                    {
+                        return new VoiceChoice(connectionId, candidate.Model, chosen.Id);
+                    }
+                }
+
+                return null;
+            },
+            cancellationToken);
+
+    /// <summary>
+    /// Opens an explicitly authorized model marked for live voice in this space. The returned provider session
+    /// stays on the server: the handset receives only the audio that the cellular bridge carries. The approved task
+    /// and transcript stay server-side, and no tools are offered to the voice model.
+    /// </summary>
+    public async Task<VoiceOutcome<IRealtimeVoiceSession>> OpenCellular(
+        Guid spaceId,
+        Guid userId,
+        VoiceChoice choice,
+        CancellationToken cancellationToken,
+        PlacePhoneCallRequest? request = null)
+    {
+        if (choice.Voice is not { Length: > 0 and <= MaxVoiceLength } voice
+            || string.IsNullOrWhiteSpace(voice)
+            || voice.Any(char.IsControl))
+        {
+            return new VoiceProblem(VoiceProblemKind.Invalid, "Choose a voice for cellular calls.");
+        }
+
+        var (call, problem) = await PrepareSlot(VoiceSlot.Live, spaceId, userId, choice, cancellationToken);
+        if (problem is not null)
+        {
+            return new VoiceProblem(VoiceProblemKind.Invalid, problem);
+        }
+
+        if (call is null
+            || Endpoint(call, callers.FirstOrDefault(candidate => candidate.Kind == call.Candidate.Kind))
+                is not var (adapter, endpoint))
+        {
+            return call is null
+                ? new VoiceProblem(VoiceProblemKind.NotReady, "The cellular live voice is unavailable.")
+                : NoAdapter(call);
+        }
+
+        if (!adapter.ListVoices(call.Candidate.Model).Any(candidate => candidate.Id == voice))
+        {
+            return new VoiceProblem(
+                VoiceProblemKind.Invalid,
+                "That voice is not offered by the chosen live model.");
+        }
+
+        var transcriber = request is null
+            ? null
+            : await CellularTranscriber(spaceId, userId, call.Candidate.ConnectionId, cancellationToken);
+        var options = new RealtimeVoiceOptions(call.Candidate.Model, voice, CellularInstructions(request))
+        {
+            OpeningLine = "Hello, I am an AI voice calling on someone's behalf. Is it okay to continue?",
+            DeferOpeningLine = request is not null,
+            TranscriptionModel = transcriber,
+        };
+
+        try
+        {
+            using var attempt = OutboundAttempt.Begin(call.Policy);
+            var started = time.GetTimestamp();
+            var session = await adapter.Open(endpoint, call.Key, options, cancellationToken);
+            logger.LogInformation(
+                "Cellular live voice opened through connection {ConnectionId} in {ElapsedMs} ms",
+                call.Candidate.ConnectionId,
+                (long)time.GetElapsedTime(started).TotalMilliseconds);
+            return new VoiceOutcome<IRealtimeVoiceSession>(session, null);
+        }
+        catch (ModelProviderException failure)
+        {
+            logger.LogWarning(
+                "A cellular live voice could not be opened through connection {ConnectionId}: {Failure}",
+                call.Candidate.ConnectionId,
+                failure.Failure);
+            return new VoiceProblem(VoiceProblemKind.Provider, failure.Message);
+        }
+    }
 
     /// <summary>
     /// Everything a live call in a conversation needs, read in one short transaction as the caller: whether the
@@ -1168,6 +1304,44 @@ public sealed class VoiceService(
             IsSwitchedOff(call)
                 ? ModelProviderCatalog.SwitchedOff(call.Candidate.Kind)
                 : "This server has no speech adapter for that connection.");
+
+    private Task<string?> CellularTranscriber(
+        Guid spaceId,
+        Guid userId,
+        Guid? connectionId,
+        CancellationToken cancellationToken) =>
+        scopes.For(spaceId, userId).Transact(
+            async services =>
+            {
+                var loaded = await Load(services, spaceId, cancellationToken);
+                var listener = VoiceChoices.Resolve(VoiceSlot.Listen, loaded.Settings, loaded.Sources, server);
+                if (listener is { Candidate.ConnectionId: { } listening } && listening == connectionId)
+                {
+                    return listener.Candidate.Model;
+                }
+
+                return VoiceChoices.Candidates(VoiceSlot.Listen, loaded.Sources, server)
+                    .FirstOrDefault(candidate => candidate.ConnectionId == connectionId)?.Model;
+            },
+            cancellationToken);
+
+    private static string CellularInstructions(PlacePhoneCallRequest? request)
+    {
+        if (request is null)
+        {
+            return CellularCallInstruction;
+        }
+
+        var firstSentence = string.IsNullOrWhiteSpace(request.FirstSentence)
+            ? string.Empty
+            : $"After the participant consents, begin with this approved sentence: {request.FirstSentence.Trim()}\n";
+        return $"""
+            {CellularCallInstruction}
+            The owner approved this call task:
+            {request.Task.Trim()}
+            {firstSentence}Stay within that task. Do not use tools, record the call, or perform work outside the spoken conversation.
+            """;
+    }
 
     #endregion
 

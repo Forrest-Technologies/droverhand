@@ -132,6 +132,7 @@ public sealed class OpenAIPlanProvider(IHttpClientFactory httpClients, IOptionsM
     private async Task<List<PlanModel>> ReadModels(ModelEndpoint connection, string? apiKey, CancellationToken cancellation)
     {
         using var request = ModelListRequest(connection, apiKey);
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
 
         if (!string.IsNullOrEmpty(apiKey))
         {
@@ -175,7 +176,7 @@ public sealed class OpenAIPlanProvider(IHttpClientFactory httpClients, IOptionsM
         }
 
         var code = options.CurrentValue.Code;
-        var address = new Uri(WithTrailingSlash(code.ApiAddress), $"codex/models?client_version={Uri.EscapeDataString(code.ClientVersion)}");
+        var address = new Uri(WithTrailingSlash(code.ApiAddress), $"codex/models?client_version={code.CatalogClientVersion}");
         var request = new HttpRequestMessage(HttpMethod.Get, address);
 
         foreach (var (name, value) in CodeHeaders(code, connection, apiKey))

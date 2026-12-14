@@ -78,7 +78,7 @@ public sealed class ActivityPanel : Grid
         head.SizeChanged += (_, _) => FitHead();
         timeline.Detail = Detail;
 
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace3"), Padding = new(Tokens.Number("DvSpace4")) };
+        var column = new StackPanel { Spacing = Tokens.Number("DvSpace2"), Padding = new(Tokens.Number("DvSpace3")) };
         column.Children.Add(failed);
         column.Children.Add(loading);
         column.Children.Add(nothing);

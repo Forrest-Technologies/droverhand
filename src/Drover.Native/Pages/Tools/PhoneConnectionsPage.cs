@@ -10,7 +10,7 @@ public sealed class PhoneConnectionsPage : Screen
 
     private readonly WorkLayout layout = new();
 
-    private readonly StackPanel headerContent = new() { Spacing = Tokens.Number("DvSpace3") };
+    private readonly StackPanel headerContent = new() { Spacing = Tokens.Number("DvSpace2") };
 
     private readonly PhoneConnectionViewModel model = Make<PhoneConnectionViewModel>();
 
@@ -253,6 +253,7 @@ public sealed class PhoneConnectionsPage : Screen
             Text = "Read the phone setup guide",
             Address = "https://github.com/Forrest-Technologies/droverhand/blob/develop/docs/phone-calls.md",
             OpensBeside = true,
+            MinHeight = Targets.Minimum,
         });
 
         var dialogOpen = model.Editing || model.Replacing is not null || model.Disconnecting is not null;
@@ -347,7 +348,7 @@ public sealed class PhoneConnectionsPage : Screen
         };
         var keyWords = connection.HasKey ? "Key stored" : "No key stored";
         var facts = connection.TestedAt is { } tested
-            ? $"{keyWords} · Last tested {tested.ToLocalTime():g}"
+            ? $"{keyWords}. Tested {tested.ToLocalTime():d MMM yyyy, HH:mm}."
             : keyWords;
 
         var card = new ListCard
@@ -396,9 +397,9 @@ public sealed class PhoneConnectionsPage : Screen
             TriggerIcon = IconName.More,
             ShowTriggerLabel = false,
         };
-        menu.Items.Add(PageParts.MenuEntry("Replace key", () => _ = Submit(() => model.OpenReplacement(connection)), enabled));
-        menu.Items.Add(PageParts.MenuEntry("Test connection", () => _ = Submit(() => model.Test(connection.Kind)), enabled));
-        menu.Items.Add(PageParts.MenuEntry($"Disconnect {connection.DisplayName}", () => _ = Submit(() => model.OpenDisconnect(connection)), enabled));
+        menu.Items.Add(PageParts.MenuEntry(IconName.Edit, "Replace key", () => _ = Submit(() => model.OpenReplacement(connection)), enabled));
+        menu.Items.Add(PageParts.MenuEntry(IconName.Check, "Test connection", () => _ = Submit(() => model.Test(connection.Kind)), enabled));
+        menu.Items.Add(PageParts.MenuEntry(IconName.Remove, $"Disconnect {connection.DisplayName}", () => _ = Submit(() => model.OpenDisconnect(connection)), enabled, removes: true));
         return menu;
     }
 

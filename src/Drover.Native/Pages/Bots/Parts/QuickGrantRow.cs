@@ -31,7 +31,7 @@ public sealed class QuickGrantRow : Border
         row.Children.Add(BotParts.Column("DvSpace1", label, hint));
         row.Children.Add(grant);
         Child = row;
-        Padding = new(0, Tokens.Number("DvSpace1"), 0, Tokens.Number("DvSpace3"));
+        Padding = new(0, Tokens.Number("DvSpace1"), 0, Tokens.Number("DvSpace2"));
     }
 
     #endregion

@@ -63,6 +63,13 @@ public static class ThreadEndpoints
             .WithName("DeleteSideChat")
             .WithSummary("Permanently deletes a private side chat owned by the caller when no run is active.");
 
+        space.MapPost("/threads/{threadId:guid}/context/clear", ClearContext)
+            .WithName("ClearConversationContext")
+            .WithSummary("Clears the conversation's context: from now on no model is given anything said up to this point. The messages stay in the conversation. Only the conversation's owner may, while no run works on the thread.");
+        space.MapPost("/threads/{threadId:guid}/context/restore", RestoreContext)
+            .WithName("RestoreConversationContext")
+            .WithSummary("Gives the model the whole conversation again after its context was cleared. Only the conversation's owner may, while no run works on the thread.");
+
         space.MapPost("/threads/{threadId:guid}/messages", PostMessage)
             .WithName("PostMessage")
             .WithSummary("Stores the message and returns the run that answers it. While a run is active the message is pending: it steers that run or waits for it to end, as whenBusy says.");
@@ -78,6 +85,9 @@ public static class ThreadEndpoints
         space.MapPost("/threads/{threadId:guid}/messages/{messageId:guid}/show", ShowVersion)
             .WithName("ShowMessageVersion")
             .WithSummary("Shows this version of its place in the conversation, with what followed it, in place of the version shown. The next run reads the version shown.");
+        space.MapPost("/threads/{threadId:guid}/messages/{messageId:guid}/fork", ForkConversation)
+            .WithName("ForkConversation")
+            .WithSummary("Starts a new side chat with the same bot, private to the caller, that holds what was said up to and including this message: each person's words and files and each reply's words, sources and files. Tool calls, their results and reasoning stay in the conversation they were made in, which is not changed. Anyone who can read the conversation may fork it.");
         space.MapDelete("/threads/{threadId:guid}/messages/{messageId:guid}", DeleteMessage)
             .WithName("DeleteMessage")
             .WithSummary("Deletes the caller's message, or a reply written for them with the messages of its run. It leaves the conversation, the model's history, search, and exports, and can be put back for ten minutes. Only while no run works on the thread, except an unsent message, which is unsent and cannot be put back.");
@@ -346,6 +356,48 @@ public static class ThreadEndpoints
     {
         var access = context.GetSpaceAccess();
         return Started(access, await runs.Edit(threadId, messageId, request.Text ?? string.Empty, access.UserId, context.RequestAborted));
+    }
+
+    private static async Task<Results<Ok<ThreadSummary>, NotFound, ForbidHttpResult, ProblemHttpResult>> ClearContext(
+        Guid threadId,
+        HttpContext context,
+        RunService runs) =>
+        ContextAnswer(await runs.ClearContext(threadId, context.GetSpaceAccess().UserId, context.RequestAborted));
+
+    private static async Task<Results<Ok<ThreadSummary>, NotFound, ForbidHttpResult, ProblemHttpResult>> RestoreContext(
+        Guid threadId,
+        HttpContext context,
+        RunService runs) =>
+        ContextAnswer(await runs.RestoreContext(threadId, context.GetSpaceAccess().UserId, context.RequestAborted));
+
+    private static Results<Ok<ThreadSummary>, NotFound, ForbidHttpResult, ProblemHttpResult> ContextAnswer(ContextChange change) =>
+        change.Outcome is MessageChangeOutcome.Done
+            ? TypedResults.Ok(change.Thread!.ToSummary(null))
+            : ChangeRefused<ThreadSummary>(new MessageChange(change.Outcome));
+
+    private static async Task<Results<Created<ThreadSummary>, NotFound, ProblemHttpResult>> ForkConversation(
+        Guid threadId,
+        Guid messageId,
+        HttpContext context,
+        ConversationForks forks)
+    {
+        var access = context.GetSpaceAccess();
+        var fork = await forks.Fork(threadId, messageId, access.UserId, context.RequestAborted);
+        return fork.Outcome switch
+        {
+            ForkOutcome.Forked => TypedResults.Created($"/api/spaces/{access.SpaceId}/threads/{fork.Thread!.Id}", fork.Thread.ToSummary(null)),
+            ForkOutcome.NotFound => TypedResults.NotFound(),
+            ForkOutcome.Busy => TypedResults.Problem(
+                title: "The bot is still writing this reply. Wait for it to finish, or stop it.",
+                statusCode: StatusCodes.Status409Conflict),
+            ForkOutcome.ReadOnly => TypedResults.Problem(title: RunService.HandoffIsReadOnly, statusCode: StatusCodes.Status409Conflict),
+            ForkOutcome.BotUnavailable => TypedResults.Problem(
+                title: "This bot is paused or removed, so it cannot answer.",
+                statusCode: StatusCodes.Status409Conflict),
+            _ => TypedResults.Problem(
+                title: "There are no words or files up to this message to carry into a side chat.",
+                statusCode: StatusCodes.Status400BadRequest),
+        };
     }
 
     private static async Task<Results<Ok<DeletedMessagesResponse>, NotFound, ForbidHttpResult, ProblemHttpResult>> DeleteMessage(

@@ -92,6 +92,56 @@ public sealed class ClaudeCodeWireTests
     }
 
     [Fact]
+    public async Task Only_the_newest_pictures_are_attached_and_the_older_ones_are_counted()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
+        List<ModelChatMessage> messages = [];
+
+        for (var index = 0; index < ClaudeCodeTurn.MaxPictures + 3; index++)
+        {
+            messages.Add(new ModelChatMessage("user", [new ModelText($"Photo {index}."), new ModelData(new byte[] { (byte)index }, "image/jpeg")]));
+            messages.Add(new ModelChatMessage("assistant", [new ModelText("Got it.")]));
+        }
+
+        messages.Add(new ModelChatMessage("user", [new ModelText("Which was first?")]));
+
+        await rig.Subject.CreateChatClient().GetResponse(new ModelChatRequest(messages, new ModelChatOptions()), Token);
+
+        var sent = rig.Runner.Turns.Single();
+        var turns = ClaudeRunnerWire.Transcript(sent)!.Value.GetProperty("turns").EnumerateArray().ToList();
+        turns.Take(6).Where(turn => turn.GetProperty("role").GetString() == "user")
+            .Select(turn => turn.GetProperty("pictures_not_attached").GetInt32()).Should().Equal(1, 1, 1);
+        turns[6].TryGetProperty("pictures_not_attached", out _).Should().BeFalse();
+        turns[6].GetProperty("pictures").EnumerateArray().Select(number => number.GetInt32()).Should().Equal(0);
+        turns[^3].GetProperty("pictures").EnumerateArray().Select(number => number.GetInt32()).Should().Equal(ClaudeCodeTurn.MaxPictures - 1);
+        var content = sent.Json.GetProperty("content").EnumerateArray().ToList();
+        content.Should().HaveCount(2 + ClaudeCodeTurn.MaxPictures);
+        content[2].GetProperty("source").GetProperty("data").GetString().Should().Be(Convert.ToBase64String([3]), "the oldest attached is photo 3");
+    }
+
+    [Fact]
+    public async Task Pictures_past_the_byte_limit_are_left_out_from_the_oldest()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
+        var photo = new byte[ClaudeCodeTurn.MaxPictureBytes / 4]; // each a third of the limit as base64, so two fit
+        var request = new ModelChatRequest(
+            [
+                new ModelChatMessage("user", [new ModelData(photo, "image/jpeg"), new ModelData(photo, "image/jpeg")]),
+                new ModelChatMessage("user", [new ModelText("And these?"), new ModelData(photo, "image/jpeg"), new ModelData(photo, "image/jpeg")]),
+            ],
+            new ModelChatOptions());
+
+        await rig.Subject.CreateChatClient().GetResponse(request, Token);
+
+        var sent = rig.Runner.Turns.Single();
+        var turns = ClaudeRunnerWire.Transcript(sent)!.Value.GetProperty("turns").EnumerateArray().ToList();
+        turns[0].GetProperty("pictures_not_attached").GetInt32().Should().Be(2);
+        turns[0].TryGetProperty("pictures", out _).Should().BeFalse();
+        turns[1].GetProperty("pictures").EnumerateArray().Select(number => number.GetInt32()).Should().Equal(0, 1);
+        sent.Json.GetProperty("content").GetArrayLength().Should().Be(4);
+    }
+
+    [Fact]
     public async Task A_tool_name_the_provider_does_not_take_is_listed_under_another_and_mapped_back()
     {
         var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
@@ -382,18 +432,70 @@ public sealed class ClaudeCodeWireTests
     }
 
     [Fact]
-    public async Task The_models_are_the_operators_list_or_the_tools_own_names_and_listing_them_asks_nothing()
+    public async Task The_models_are_the_plans_own_as_the_tool_lists_them_and_listing_them_runs_no_turn()
     {
         var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
 
-        var defaults = await rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+        var models = await rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+
+        models.Select(model => model.Id).Should().Equal("sonnet", "opus", "haiku", "claude-fable-5-2", "claude-opus-4-8");
+        models.Select(model => model.DisplayName).Should().Equal(
+            "Claude Sonnet 5.5 (always the newest)",
+            "Claude Opus 5.5 (always the newest)",
+            "Claude Haiku 5.5 (always the newest)",
+            "Claude Fable 5.2",
+            "Claude Opus 4.8");
+        models.Should().OnlyContain(model => model.Capabilities.ToolCalling && model.Capabilities.Vision && !model.Capabilities.PdfInput && !model.Capabilities.StructuredOutput);
+        rig.Runner.ModelListings.Should().Be(1);
+        rig.Runner.Turns.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_operators_list_wins_and_the_runner_is_not_asked()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
         rig.Options.CurrentValue = rig.Runner.Options("claude-sonnet-5-5", "opus");
+
         var listed = await rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
 
-        defaults.Select(model => model.Id).Should().Equal("sonnet", "opus", "haiku");
         listed.Select(model => model.Id).Should().Equal("claude-sonnet-5-5", "opus");
-        listed.Should().OnlyContain(model => model.Capabilities.Vision && !model.Capabilities.PdfInput && !model.Capabilities.StructuredOutput);
-        rig.Runner.Turns.Should().BeEmpty();
+        rig.Runner.ModelListings.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_runner_that_does_not_know_the_listing_gives_the_tools_aliases_as_before()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
+        rig.Runner.ModelsStatus = HttpStatusCode.NotFound;
+
+        var models = await rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+
+        models.Select(model => model.Id).Should().Equal("sonnet", "opus", "haiku");
+        models.Select(model => model.DisplayName).Should().Equal("Claude Sonnet", "Claude Opus", "Claude Haiku");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.GatewayTimeout)]
+    public async Task A_runner_that_cannot_list_now_is_a_failure_so_the_catalog_keeps_its_models(HttpStatusCode status)
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
+        rig.Runner.ModelsStatus = status;
+
+        var listing = () => rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+
+        await listing.Should().ThrowAsync<ModelProviderException>();
+    }
+
+    [Fact]
+    public async Task An_answer_with_no_usable_models_is_malformed_not_an_empty_plan()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
+        rig.Runner.Models = (JsonArray)JsonNode.Parse("""[{"name":"no id"},{"id":7}]""")!;
+
+        var listing = () => rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+
+        (await listing.Should().ThrowAsync<ModelProviderException>()).Which.Failure.Should().Be(ModelFailure.Rejected);
     }
 
     [Fact]

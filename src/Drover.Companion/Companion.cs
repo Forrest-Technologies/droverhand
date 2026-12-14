@@ -135,6 +135,7 @@ public sealed class Companion
     /// <summary>The person's "Pair".</summary>
     public async Task Keep(PendingPairing pairing)
     {
+        CellularSession.Reset(app);
         await tokens.Save(pairing.Credential, CancellationToken.None);
         Problem = null;
         await Refresh();
@@ -160,6 +161,7 @@ public sealed class Companion
     /// <summary>"Remove this phone": stops, tells the server, and forgets the pairing.</summary>
     public async Task Unpair()
     {
+        CellularSession.Reset(app);
         Stop();
 
         if (await tokens.Load(CancellationToken.None) is { } credential)
@@ -340,6 +342,7 @@ public sealed class Companion
 
     private void Stop()
     {
+        CellularSession.Stop();
         CancellationTokenSource? stopped;
 
         lock (gate)
@@ -371,7 +374,26 @@ public sealed class Companion
                 using var http = ConnectorHttp.Create(credential.Origin);
                 using var api = new ConnectorApi(http, tokens, TimeProvider.System);
                 using var loop = new ConnectorLoop(api, new ConnectorSettings([], [], Version), new FolderGuard([], null), tokens, log, screen: screen, tree: Folder);
-                await loop.Run(stopping);
+                using var connected = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+                var screenRun = loop.Run(connected.Token);
+                var cellularRun = CellularSession.Poll(app, api, tokens, log, connected.Token);
+                var completed = await Task.WhenAny(screenRun, cellularRun);
+                try
+                {
+                    await completed;
+                }
+                finally
+                {
+                    await connected.CancelAsync();
+                    try
+                    {
+                        await Task.WhenAll(screenRun, cellularRun);
+                    }
+                    catch (OperationCanceledException cancelled) when (connected.IsCancellationRequested)
+                    {
+                        log.LogDebug(cancelled, "The other connector half stopped.");
+                    }
+                }
                 return;
             }
             catch (ConnectorRemovedException removed)
@@ -410,6 +432,7 @@ public sealed class Companion
 
     private void Ended(string problem)
     {
+        CellularSession.Pause(app);
         Problem = problem;
         Stop();
         Show();

@@ -12,13 +12,13 @@ public sealed class RulesPanel : Grid
 
     private readonly Action notify;
 
-    private readonly StackPanel parts = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel parts = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private bool showing;
 
     private readonly TextBlock loading = BotParts.Hint(RulesSectionViewModel.LoadingRules);
 
-    private readonly StackPanel loaded = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel loaded = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly TextBlock intro = BotParts.Hint(RuleWords.Intro);
 
@@ -32,7 +32,7 @@ public sealed class RulesPanel : Grid
 
     private readonly TextBlock replyNote = BotParts.Hint();
 
-    private readonly StackPanel starts = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel starts = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly FlowPanel starters = new() { Gap = Tokens.Number("DvSpace2") };
 
@@ -139,7 +139,7 @@ public sealed class RulesPanel : Grid
         AutomationProperties.SetLiveSetting(result, AutomationLiveSetting.Polite);
         tryIt = new NamedGroup(
             RulesSectionViewModel.TryLegend, "DvSpace3", BotParts.ChoiceLabel(RulesSectionViewModel.TryLegend), tryHint, pair, trySample, tryButton, tryProblem, result);
-        tryFrame = new Border { Child = tryIt, Padding = new(0, Tokens.Number("DvSpace4"), 0, 0), BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0) };
+        tryFrame = new Border { Child = tryIt, Padding = new(0, Tokens.Number("DvSpace3"), 0, 0), BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0) };
         tryFrame.WhenShownOrRethemed(() => tryFrame.BorderBrush = Tokens.Brush(tryFrame, "DvLine"));
 
         foreach (var child in new UIElement[] { intro, patternsOff, sentenceOffer, inherited, own, replyNote, starts, form, tryFrame })

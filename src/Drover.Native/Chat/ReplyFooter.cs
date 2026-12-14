@@ -1,7 +1,7 @@
 namespace Drover.Native.Chat;
 
 /// <summary>
-/// One quiet line of icons under a finished reply: copy the reply, read it aloud, the usage of the reply, ask for
+/// The controls of a finished reply: copy the reply, read it aloud, the usage of the reply, ask for
 /// another, and switch between its versions. Read aloud is there only where something can speak; while the reply is
 /// being read it is Stop. "Usage for this reply" opens a popover of the model that wrote it and what it used
 /// (<see cref="UsagePopover"/>); no model, tokens or cost are written under the reply. What a reply used is read only
@@ -11,15 +11,15 @@ public sealed class ReplyFooter : Grid
 {
     #region Private Fields
 
-    private readonly FlowPanel line = new() { Gap = Tokens.Number("DvSpace1") };
+    private readonly FlowPanel line = new() { Gap = ActionGap };
 
-    private readonly CopyButton copy = new() { Label = CopyLabel, Ink = "DvText3", VerticalAlignment = VerticalAlignment.Center };
+    private readonly CopyButton copy = new() { Label = CopyLabel, Ink = "DvText2", VerticalAlignment = VerticalAlignment.Center };
 
     private readonly IconButton readAloud = new()
     {
         Icon = IconName.Speaker,
         Label = VoiceWords.ReadAloud,
-        Ink = "DvText3",
+        Ink = "DvText2",
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
@@ -30,25 +30,23 @@ public sealed class ReplyFooter : Grid
     {
         Icon = IconName.Regenerate,
         Label = ChatRows.RegenerateLabel,
-        Ink = "DvText3",
+        Ink = "DvText2",
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
 
     // The versions' switch stands here when the message is a reply that has versions.
-    private readonly StackPanel versionsSlot = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel versionsSlot = new() { VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
 
     private readonly IconButton usage = new()
     {
         Icon = IconName.Info,
         Label = ReplyUsageViewModel.Label,
-        Ink = "DvText3",
+        Ink = "DvText2",
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
 
-    // The menu of the reply's actions ends the line.
-    private readonly StackPanel moreSlot = new() { VerticalAlignment = VerticalAlignment.Center };
 
     private readonly UsagePopover popover = new();
 
@@ -82,13 +80,15 @@ public sealed class ReplyFooter : Grid
             line.Children.Add(PartOf(part));
         }
 
-        line.Children.Add(moreSlot);
         Children.Add(line);
     }
 
     #endregion
 
     #region Properties
+
+    // Full touch targets already have room around the mark. Extra gaps can force the time onto a row by itself.
+    internal static double ActionGap => Targets.IsCoarse ? 0 : Tokens.Number("DvSpace1");
 
     /// <summary>What the reply used, and the model that wrote it. Without it the line offers no usage.</summary>
     public ReplyUsageViewModel? Model
@@ -109,8 +109,7 @@ public sealed class ReplyFooter : Grid
         || readAloud.Visibility is Visibility.Visible
         || regenerate.Visibility is Visibility.Visible
         || usage.Visibility is Visibility.Visible
-        || versionsSlot.Children.Any(part => part.Visibility is Visibility.Visible)
-        || moreSlot.Children.Any(part => part.Visibility is Visibility.Visible);
+        || versionsSlot.Children.Any(part => part.Visibility is Visibility.Visible);
 
     /// <summary>Asks for another reply. Without it, the line offers none.</summary>
     public Func<Task>? OnRegenerate { get; set; }
@@ -119,15 +118,6 @@ public sealed class ReplyFooter : Grid
 
     #region Public Methods
 
-    /// <summary>Puts the menu of the reply's actions at the end of this line.</summary>
-    public void HoldMore(UIElement more)
-    {
-        if (!moreSlot.Children.Contains(more))
-        {
-            moreSlot.Children.Add(more);
-        }
-    }
-
     /// <summary>Puts the versions' switch on this line.</summary>
     public void Hold(UIElement versions)
     {
@@ -135,6 +125,8 @@ public sealed class ReplyFooter : Grid
         {
             versionsSlot.Children.Add(versions);
         }
+
+        versionsSlot.Visibility = versions.Visibility;
     }
 
     /// <summary>

@@ -51,11 +51,7 @@ public sealed class LookSectionView : EditorPart
 
     private readonly IconButton remove = new() { Icon = IconName.Remove, Label = "Remove picture" };
 
-    private readonly StackPanel pictureRow = new()
-    {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace2"),
-    };
+    private readonly FlowPanel pictureRow = new() { Gap = Tokens.Number("DvSpace2") };
 
     private readonly TextBlock notAllowed = Styles.Text(BotLookWords.GenerationNotAllowed, "DvTextSecondary");
 
@@ -116,11 +112,7 @@ public sealed class LookSectionView : EditorPart
 
     private readonly Avatar animatedHead = new() { Size = 96 };
 
-    private readonly StackPanel animationActions = new()
-    {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace2"),
-    };
+    private readonly FlowPanel animationActions = new() { Gap = Tokens.Number("DvSpace2") };
 
     private readonly Button makeFromPicture = new() { Content = "Animate this picture" };
 
@@ -266,8 +258,7 @@ public sealed class LookSectionView : EditorPart
         animationActions.Children.Add(makeFromDescription);
 
         states.Body = stateTiles;
-        states.MinWidth = Tokens.Number("DvTooltipWidth");
-        sheetInUse.Children.Add(Row("DvSpace2", animatedHead, removeAnimation));
+        sheetInUse.Children.Add(PageParts.Row(animatedHead, removeAnimation));
         sheetInUse.Children.Add(states);
 
         makingPanel.Children.Add(making);
@@ -278,7 +269,7 @@ public sealed class LookSectionView : EditorPart
         // The choice comes before the thirteen states, so a phone does not scroll past them all to reach it.
         readyPanel.Children.Add(readyTitle);
         readyPanel.Children.Add(readyNote);
-        readyPanel.Children.Add(Row("DvSpace2", discardLook, useLook));
+        readyPanel.Children.Add(PageParts.Row(discardLook, useLook));
         readyPanel.Children.Add(reducedMotion);
         readyPanel.Children.Add(readyTiles);
 
@@ -498,14 +489,7 @@ public sealed class LookSectionView : EditorPart
                 crop.Open = false;
             }
         };
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = Tokens.Number("DvSpace2"),
-        };
-        actions.Children.Add(BotParts.Action("Cancel", () => crop.Open = false));
-        actions.Children.Add(useCrop);
-        crop.Actions = actions;
+        crop.Actions = PageParts.Row(BotParts.Action("Cancel", () => crop.Open = false), useCrop);
         return crop;
     }
 
@@ -582,17 +566,6 @@ public sealed class LookSectionView : EditorPart
     }
 
     private static string ModelValue(BotLookModel model) => $"{model.ConnectionId}/{model.Model}";
-
-    private static StackPanel Row(string gap, params UIElement[] children)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number(gap) };
-        foreach (var child in children)
-        {
-            row.Children.Add(child);
-        }
-
-        return row;
-    }
 
     private static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 

@@ -16,7 +16,7 @@ public sealed class VoicePage : Screen
     // What stands in for the rows: loading, a failed load, or nothing connected.
     private readonly ContentPresenter notice = new();
 
-    private readonly StackPanel rows = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel rows = new() { Spacing = Tokens.Number("DvSpace2") };
 
     private readonly TextBlock membersRead = Styles.Text(VoiceWords.MembersRead, "DvTextSecondary");
 
@@ -42,6 +42,19 @@ public sealed class VoicePage : Screen
         layout.Body.Add(deviceNote);
         layout.Body.Add(notice);
         layout.Body.Add(rows);
+        // A picker and its sample button move together when the voice options load or the
+        // pane changes width. Refresh their browser bounds after the rows have been arranged.
+        if (OperatingSystem.IsBrowser())
+        {
+            rows.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (rows.IsLoaded)
+                {
+                    SemanticTree.PutBack(rows);
+                }
+            });
+        }
+
         layout.Body.Add(saveProblem);
         layout.Body.Add(membersRead);
         simli = new(model.Simli, "Simli", "https://app.simli.com/");
@@ -125,7 +138,7 @@ public sealed class VoicePage : Screen
     private static StackPanel NeedsModel()
     {
         var sentence = Styles.Text(VoiceWords.NeedsModel);
-        var connect = new Link { Text = VoiceWords.ConnectOne, Address = Addresses.Models };
+        var connect = new Link { Text = VoiceWords.ConnectOne, Address = Addresses.Models, MinHeight = Targets.Minimum };
         AutomationProperties.SetAutomationId(sentence, "VoiceNeedsModel");
         AutomationProperties.SetAutomationId(connect, "VoiceConnectOne");
         return PageParts.Column(sentence, connect);
@@ -149,7 +162,7 @@ public sealed class VoicePage : Screen
 
         if (model.CanEdit)
         {
-            body.Children.Add(new Link { Text = VoiceWords.MarkByHand, Address = Addresses.Models });
+            body.Children.Add(new Link { Text = VoiceWords.MarkByHand, Address = Addresses.Models, MinHeight = Targets.Minimum });
         }
 
         advanced.Body = body;

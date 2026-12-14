@@ -64,7 +64,7 @@ public sealed class SessionGate : Grid
                 break;
             case GateState.Unreachable:
                 Children.Clear();
-                var column = new StackPanel();
+                var column = new StackPanel { Spacing = Tokens.Number("DvSpace4") };
                 column.Children.Add(new EmptyState
                 {
                     Title = SessionGateViewModel.UnreachableTitle,
@@ -87,11 +87,19 @@ public sealed class SessionGate : Grid
         }
     }
 
-    private static Border Centered(FrameworkElement content)
+    private static ScrollViewer Centered(FrameworkElement content)
     {
-        content.HorizontalAlignment = HorizontalAlignment.Center;
-        content.VerticalAlignment = VerticalAlignment.Center;
-        return new() { Child = content, Padding = new(Tokens.Number("DvSpace4")) };
+        content.MaxWidth = Tokens.Number("DvMeasure");
+        return new()
+        {
+            Content = content,
+            Padding = new(Tokens.Number("DvSpace4")),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            IsTabStop = false,
+        };
     }
 
     #endregion

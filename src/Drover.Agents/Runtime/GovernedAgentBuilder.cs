@@ -16,15 +16,30 @@ public static class GovernedAgentBuilder
         ILoggerFactory loggerFactory)
     {
         var tools = run.Execution.Tools.Select(definition => ToTool(definition, run)).ToList();
-        RejectDuplicateNames(tools.Select(tool => tool.Name));
+        var split = ListedTools.Split(run.Execution.Tools, run.Execution.DirectToolLimit, run.Execution.LikelyToolCount, Preferred(run.Execution, tools));
+        HashSet<string> unlisted = [.. split.Lookup.Select(definition => definition.Name)];
+        run.NoteUnlisted(unlisted);
+        var lookup = unlisted.Count == 0
+            ? null
+            : new ToolLookup(
+                [.. tools.Where(tool => unlisted.Contains(tool.Name)).OfType<AIFunction>()],
+                tools.Where(tool => !unlisted.Contains(tool.Name)).Select(tool => tool.Name),
+                run.Execution.ToolFindLimit);
+        // A long result of this run's own tools is given shortened, and this reads the rest of it. A run with no tools
+        // has no results to read, and is offered nothing.
+        List<AITool> metaTools =
+            [.. lookup?.MetaTools ?? [], .. run.Execution.ToolResultSpillCharacters > 0 && tools.Count > 0 ? [new ToolResultReader(run)] : Array.Empty<AITool>()];
+        RejectDuplicateNames([.. tools.Select(tool => tool.Name), .. metaTools.Select(tool => tool.Name)]);
 
         options.Id ??= run.Execution.Bot.BotId.ToString("N");
         options.Name ??= run.Execution.Bot.Name;
         options.ChatOptions ??= new ChatOptions();
         options.ChatOptions.Instructions ??= run.Execution.Bot.Instructions;
         options.ChatOptions.ModelId ??= run.Execution.Bot.Model;
-        options.ChatOptions.Tools = tools;
-        List<string> catalogNames = [.. tools.Select(tool => tool.Name)];
+        // Every tool stays in the framework's list, so the function middleware wraps it and each call passes the gate.
+        // Past the run's limit, ToolLookupChatClient leaves the unlisted ones out of what the model is sent.
+        options.ChatOptions.Tools = [.. tools, .. metaTools];
+        List<string> catalogNames = [.. tools.Select(tool => tool.Name), .. metaTools.Select(tool => tool.Name)];
         options.AIContextProviders = [.. (options.AIContextProviders ?? []).Select(provider => new CapabilityGuard(provider, catalogNames))];
 
         var gate = new ToolGate(run, loggerFactory.CreateLogger<ToolGate>());
@@ -32,7 +47,7 @@ public static class GovernedAgentBuilder
         // tool's picture and the bot's notes are added below them, after the framework has handed the call's messages
         // to history, so neither is ever stored.
         var agent = new UnusableToolText(
-            new ReplyRules(new TransientImages(WithContext(chatClient, run), run), run.Governor))
+            new ReplyRules(new TransientImages(WithContext(lookup is null ? chatClient : new ToolLookupChatClient(chatClient, lookup), run), run), run.Governor))
             .AsAIAgent(options, loggerFactory);
 
         // Keep ChatClientAgent's own middleware ordering. In particular, its per-call history decorator must stay
@@ -64,6 +79,29 @@ public static class GovernedAgentBuilder
     #endregion
 
     #region Private Methods
+
+    /// <summary>
+    /// The tool servers' tools most likely needed in this run, best first: those the bot used lately, then those that
+    /// match the person's message best. Only asked for when the run has more tools than it lists.
+    /// </summary>
+    private static List<Guid> Preferred(RunExecution execution, IReadOnlyList<AITool> tools)
+    {
+        if (execution.DirectToolLimit <= 0 || execution.Tools.Count <= execution.DirectToolLimit || execution.LikelyToolCount <= 0)
+        {
+            return [];
+        }
+
+        var server = execution.Tools.Where(tool => tool.DefinedByServer).ToDictionary(tool => tool.Name, StringComparer.Ordinal);
+        List<Guid> preferred = [.. execution.RecentToolIds.Where(id => server.Values.Any(tool => tool.ToolId == id))];
+
+        if (!string.IsNullOrWhiteSpace(execution.ToolQuery))
+        {
+            var index = new ToolIndex(tools.OfType<AIFunction>().Where(tool => server.ContainsKey(tool.Name)));
+            preferred.AddRange(index.Search(execution.ToolQuery, null, execution.LikelyToolCount).Select(tool => server[tool.Name].ToolId));
+        }
+
+        return preferred;
+    }
 
     /// <summary>
     /// The chat client that gives every model call the added instructions and the notes, through the framework's

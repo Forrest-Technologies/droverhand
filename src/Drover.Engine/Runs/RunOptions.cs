@@ -52,6 +52,41 @@ public sealed class RunOptions
     /// </summary>
     public int SummaryKeepsRecentMessages { get; set; } = 6;
 
+    /// <summary>
+    /// The most tools a run shows the model by name. Past it, tool servers' tools that do not fit are found and called
+    /// through <c>tools_find</c> and <c>tools_use</c>, so a bot granted hundreds of tools does not send every
+    /// definition on every model call. Built-in tools are always listed. Zero lists every tool.
+    /// </summary>
+    public int DirectToolLimit { get; set; } = 30;
+
+    /// <summary>The most tools one <c>tools_find</c> search returns.</summary>
+    public int ToolFindLimit { get; set; } = 10;
+
+    /// <summary>
+    /// How many tool servers' tools stay listed past <see cref="DirectToolLimit"/> even when the built-in tools fill it:
+    /// those the bot used within <see cref="RecentToolDays"/>, most recent first, then those that best match the
+    /// person's message. Zero lists none of them past the limit.
+    /// </summary>
+    public int LikelyToolCount { get; set; } = 8;
+
+    /// <summary>How far back a bot's tool calls count as recent use when the likely tools are picked.</summary>
+    public int RecentToolDays { get; set; } = 30;
+
+    /// <summary>
+    /// How long a tool result from an earlier run in the thread may be before the model is given only its opening,
+    /// with a note to call the tool again for the rest. A run's own results are always given whole, so this only stops
+    /// one long result from being sent again on every later model call. Zero gives every result whole.
+    /// </summary>
+    public int EarlierToolResultCharacters { get; set; } = 2_000;
+
+    /// <summary>
+    /// How long a result of a run's own tools may be before the model is given its first 6,000 and last 2,000
+    /// characters, with a note to read the rest through <c>tool_result_read</c> by offset or by searching it. The full
+    /// result stays in the <c>tool_calls</c> row. Without this, one long result is sent again on every later model call
+    /// of its run. Zero gives every result whole and offers no reader.
+    /// </summary>
+    public int ToolResultSpillCharacters { get; set; } = 24_000;
+
     public TimeSpan DeltaFlushInterval { get; set; } = TimeSpan.FromMilliseconds(100);
 
     public int DeltaFlushCharacters { get; set; } = 512;

@@ -200,6 +200,7 @@ public sealed class DelegationTests(PostgresServer postgres)
         var tools = new TestTools().Add("test.write", ToolSensitivity.Write);
         await using var world = await RunWorld.Create(postgres, new ScriptedModel(), tools);
         var peerId = await world.NewBotBeneath(null, "Voice", "Reviews drafts.");
+        await world.NewBotBeneath(null, "Editor");
         await world.GrantTo(peerId, "test.write", GrantEffect.Allow);
         await world.GrantTo(peerId, DelegateTool.Name, GrantEffect.Allow);
         world.Script.Then(
@@ -225,12 +226,44 @@ public sealed class DelegationTests(PostgresServer postgres)
         childThread.OwnerUserId.Should().Be(parentThread.OwnerUserId);
         world.Model.Requests[0].Options.Tools!.Single(tool => tool.Name == DelegateTool.MessageBotName)
             .Description.Should().Contain("Voice").And.Contain("Reviews drafts.");
-        world.Model.ToolsOffered[1].Should().Equal(DelegateTool.MessageBotName);
-        world.Script.Instructions[1].Should().Contain("You are Voice.");
+        world.Model.ToolsOffered[1].Should().Equal(DelegateTool.MessageBotName, LookupTools.ReadResultName);
+        world.Script.Instructions[1].Should().Contain("You are Voice.").And.Contain("advice only");
+        world.Model.Requests[1].Options.Tools!.Single(tool => tool.Name == DelegateTool.MessageBotName)
+            .Description.Should().Contain("Editor").And.NotContain(world.BotId.ToString());
         world.Script.Requests[2].Should().Contain(seen => seen.Role == "tool" && seen.Summary.Contains(RunReasons.LoopDetected, StringComparison.Ordinal));
         world.Script.Requests[3].Should().Contain(new SeenMessage("tool", "m1 = \"Make the opening shorter.\""));
         (await world.ReadToolCalls(rootId)).Should().ContainSingle(call => call.ToolName == DelegateTool.MessageBotName
             && call.ChildRunId == child.Id && call.Status == ToolCallStatus.Completed);
+    }
+
+    [Fact]
+    public async Task Advice_can_get_one_second_opinion_but_cannot_relay_it_or_poll_the_roster()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        var reviewer = await world.NewBotBeneath(null, "Reviewer");
+        var editor = await world.NewBotBeneath(null, "Editor");
+        var another = await world.NewBotBeneath(null, "Another");
+        world.Script.Then(
+            [MessageBot("review", reviewer, "Check the draft.")],
+            [MessageBot("edit", editor, "Check the title.")],
+            [MessageBot("relay", another, "Pass it on.")],
+            [new TextOutput("Use the shorter title.")],
+            [MessageBot("again", another, "Check the title again.")],
+            [new TextOutput("Shorten the title.")],
+            [new TextOutput("Here is the revised draft.")]);
+        world.StartHost();
+
+        var rootId = await world.Post(await world.NewThread(), "Review.");
+        var root = await world.WaitForStatus(rootId, RunStatus.Completed, RunStatus.Failed);
+
+        root.Status.Should().Be(RunStatus.Completed, root.Error?.Message);
+        (await world.ReadTree(rootId)).Should().HaveCount(3);
+        world.Model.ToolsOffered[2].Should().NotContain(DelegateTool.MessageBotName);
+        world.Script.Instructions[2].Should().Contain("advice only");
+        // The model guessed a tool that was removed. The dispatcher rejects it before any handoff starts.
+        world.Script.Requests[3].Should().Contain(item => item.Role == "tool" && item.Summary.Contains("not found", StringComparison.Ordinal));
+        (await world.ReadToolCalls((await world.ReadTree(rootId)).Single(run => run.BotId == editor).Id)).Should().BeEmpty();
+        world.Script.Requests[5].Should().Contain(item => item.Role == "tool" && item.Summary.Contains("advice_limit", StringComparison.Ordinal));
     }
 
     [Fact]

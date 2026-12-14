@@ -74,38 +74,26 @@ internal static class ProtocolFailureMapping
         exception switch
         {
             ClientResultException failure when PlanFailures.Read(failure.GetRawResponse()?.Content) is { } plan => plan,
-            ClientResultException { Status: 400 } failure when ContextLengthExceeded(failure) =>
-                new ModelProviderException(ModelFailure.TooLong, "The provider says this conversation is longer than the model can read."),
-            ClientResultException failure => ModelProviderException.FromStatus(failure.Status, ReadRetryAfter(failure)),
+            ClientResultException { Status: 400 } failure when ProviderRefusalReason.IsContextTooLong(failure.GetRawResponse()?.Content) =>
+                new ModelProviderException(ModelFailure.TooLong, "The provider says this conversation is longer than the model can read.") { HttpStatus = 400 },
+            ClientResultException failure => Refused(failure),
             BrokenCircuitException => ModelProviderException.FromCircuitOpen(),
             TimeoutRejectedException => ModelProviderException.FromTimeout(),
             HttpRequestException or HttpIOException or JsonException => ModelProviderException.FromNetwork(),
             _ => null,
         };
 
-    private static bool ContextLengthExceeded(ClientResultException failure)
+    /// <summary>
+    /// A refusal that is the request's fault (any 4xx but the key, credit and rate answers) carries the provider's
+    /// sanitized reason, so an admin can see which field or setting it objected to without replaying the request.
+    /// </summary>
+    private static ModelProviderException Refused(ClientResultException failure)
     {
-        if (failure.GetRawResponse()?.Content is not { } content || content.ToMemory().Length > 65536)
-        {
-            return false;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(content.ToMemory());
-            return document.RootElement.ValueKind is JsonValueKind.Object && document.RootElement.TryGetProperty("error", out var error)
-                && error.ValueKind is JsonValueKind.Object && error.TryGetProperty("code", out var code)
-                && code.ValueKind is JsonValueKind.String && code.ValueEquals("context_length_exceeded");
-        }
-        // An unrecognized error body keeps the ordinary HTTP 400 mapping; its contents can contain private input.
-#pragma warning disable DRV0005
-        catch (JsonException)
-        {
-            return false;
-        }
+        var mapped = ModelProviderException.FromStatus(failure.Status, ReadRetryAfter(failure));
+        return failure.Status is >= 400 and < 500 and not (401 or 402 or 403 or 429)
+            ? mapped.WithReason(ProviderRefusalReason.Read(failure.GetRawResponse()?.Content))
+            : mapped;
     }
-
-#pragma warning restore DRV0005
 
     private static TimeSpan? ReadRetryAfter(ClientResultException failure) =>
         failure.GetRawResponse()?.Headers.TryGetValue("Retry-After", out var value) == true

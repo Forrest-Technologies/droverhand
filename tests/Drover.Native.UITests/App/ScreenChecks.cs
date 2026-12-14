@@ -96,6 +96,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("projects list", ProjectsList);
                 await Step("project back", ProjectBack);
                 await Step("target sizes", TargetSizes);
+                await Step("responsive controls", ResponsiveControls);
                 await Step("voice page", VoicePage);
 #if !__ANDROID__ && !__IOS__
                 await Step("this computer", ThisComputer);

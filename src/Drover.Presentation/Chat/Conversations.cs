@@ -196,6 +196,7 @@ public static class Conversations
             var mayChangeText = message.Owned && stored && message.Text.Length > 0
                 && (message.FromPerson ? message.Pending : free && endsReply && !message.Streaming && !message.UnusableToolRequest);
             var mayDelete = message.Owned && stored && !message.Streaming && (message.Pending || free);
+            var mayFork = stored && message is { Pending: false, Streaming: false } && (idle || index <= lastAsked);
             var versions = message.Versions is { } existing && existing.Enabled != free ? existing with { Enabled = free } : message.Versions;
             var unchanged = message.MayEdit == mayEdit
                 && message.MayRegenerate == mayRegenerate
@@ -203,6 +204,7 @@ public static class Conversations
                 && message.MayAnother == mayAnother
                 && message.MayChangeText == mayChangeText
                 && message.MayDelete == mayDelete
+                && message.MayFork == mayFork
                 && ReferenceEquals(message.Versions, versions);
             offered.Add(unchanged
                 ? message
@@ -214,6 +216,7 @@ public static class Conversations
                     MayAnother = mayAnother,
                     MayChangeText = mayChangeText,
                     MayDelete = mayDelete,
+                    MayFork = mayFork,
                     Versions = versions,
                 });
 
@@ -622,6 +625,7 @@ public static class Conversations
             call.Delegation is { ChildThreadId: { } thread } ? handover.WorkAddress?.Invoke(child, thread) : null,
             handover.Depth)
         {
+            IsAdvice = call.ToolName == "message_bot",
             RefusalLimit = refusalLimit,
             LimitsHref = limitsHref,
             ChildPicture = handover.PictureOf(child),

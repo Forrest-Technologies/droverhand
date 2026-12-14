@@ -28,7 +28,7 @@ public sealed class OutreachRow : Grid
 
     private readonly TextBlock approvalState = Styles.Text(null, "DvTextLabel");
 
-    private readonly TextBlock approvalArguments = Styles.Text(null, "DvText12");
+    private readonly TextBlock approvalArguments = Styles.Text(null, "DvTextMono");
 
     private readonly TextBlock approvalProblem = Styles.Text(null, "DvTextSecondary");
 
@@ -36,11 +36,7 @@ public sealed class OutreachRow : Grid
 
     private readonly Button deny = new() { Content = "Deny" };
 
-    private readonly StackPanel decisions = new()
-    {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace2"),
-    };
+    private readonly FlowPanel decisions = new() { Gap = Tokens.Number("DvSpace2") };
 
     private readonly FacetLink reviewApproval = new()
     {
@@ -95,7 +91,6 @@ public sealed class OutreachRow : Grid
         chips.Children.Add(notNow);
         chips.Children.Add(stopReminding);
 
-        approvalArguments.FontFamily = Tokens.FontMono;
         approvalArguments.TextWrapping = approvalProblem.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetLiveSetting(approvalState, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(approvalProblem, AutomationLiveSetting.Polite);

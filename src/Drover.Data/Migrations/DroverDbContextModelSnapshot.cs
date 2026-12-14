@@ -18,7 +18,7 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211191126_ConnectorClipboardAndNotificationJobs";
+    public override string LastMigrationId => "20261213215659_RecentToolsByBot";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -3380,9 +3380,6 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("PrincipalUserId")
                     .HasDatabaseName("ix_runs_principal_user_id");
 
-                b.HasIndex("SpaceId", "BotId")
-                    .HasDatabaseName("ix_runs_space_id_bot_id");
-
                 b.HasIndex("SpaceId", "ParentRunId")
                     .HasDatabaseName("ix_runs_space_id_parent_run_id");
 
@@ -3392,6 +3389,9 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("Status", "LeaseExpiresAt")
                     .HasDatabaseName("ix_runs_status_lease_expires_at")
                     .HasFilter("status IN ('queued', 'running', 'waiting')");
+
+                b.HasIndex("SpaceId", "BotId", "StartedAt")
+                    .HasDatabaseName("ix_runs_space_id_bot_id_started_at");
 
                 b.ToTable("runs", t =>
                     {
@@ -4096,6 +4096,10 @@ partial class DroverDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("BotId")
                     .HasColumnType("uuid")
                     .HasColumnName("bot_id");
+
+                b.Property<int?>("ContextFromPosition")
+                    .HasColumnType("integer")
+                    .HasColumnName("context_from_position");
 
                 b.Property<bool>("IsMain")
                     .HasColumnType("boolean")

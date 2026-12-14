@@ -57,6 +57,16 @@ public sealed class ConversationPane : Grid
 #endif
         composer = new(list.Display) { Picker = picker };
         status = new() { Picker = picker };
+        SizeChanged += (_, change) =>
+        {
+            composer.FitHeight(change.NewSize.Height);
+            if (change.PreviousSize.Width != change.NewSize.Width)
+            {
+                FitInsets();
+            }
+        };
+        status.ReadingWidth = composer.MaxWidth;
+        composer.RegisterPropertyChangedCallback(MaxWidthProperty, (_, _) => status.ReadingWidth = composer.MaxWidth);
         statusHost.Child = status;
         list.RunIndicator.StateLabelChanged += UpdateStatusLabel;
         list.RunIndicator.WorkChanged += UpdateStatusLabel;
@@ -81,7 +91,6 @@ public sealed class ConversationPane : Grid
 
         // The messages stand above the composer and move when it grows or shrinks, as when its words wrap onto
         // another line. A browser keeps their accessible boxes where they were until they are built again.
-        SizeChanged += (_, _) => FitInsets();
         composer.SizeChanged += (_, change) =>
         {
             if (change.PreviousSize.Height != change.NewSize.Height)
@@ -173,10 +182,8 @@ public sealed class ConversationPane : Grid
     private void FitInsets()
     {
         var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
-        var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
-        var block = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
-        center.Padding = new(inline);
-        readBox.Padding = new(inline, block, inline, block);
+        var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
+        center.Padding = readBox.Padding = new(inline);
     }
 
     private void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs change)

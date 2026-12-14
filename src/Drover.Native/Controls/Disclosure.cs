@@ -126,6 +126,9 @@ public sealed class Disclosure : Grid
 
     public static readonly DependencyProperty TitleProperty = Dp.Register<Disclosure, string>(nameof(Title), string.Empty, section => section.Show());
 
+    public static readonly DependencyProperty AccessibleNameProperty =
+        Dp.Register<Disclosure, string?>(nameof(AccessibleName), null, section => section.Show());
+
     public static readonly DependencyProperty SummaryProperty = Dp.Register<Disclosure, string?>(nameof(Summary), null, section => section.Show());
 
     public static readonly DependencyProperty StatusProperty = Dp.Register<Disclosure, object?>(nameof(Status), null, section => section.Show());
@@ -145,7 +148,7 @@ public sealed class Disclosure : Grid
     public static readonly DependencyProperty SummaryLinesProperty =
         Dp.Register<Disclosure, int>(nameof(SummaryLines), 0, section => section.Show());
 
-    public static readonly DependencyProperty InsetProperty = Dp.Register<Disclosure, string>(nameof(Inset), "DvSpace4", section => section.Show());
+    public static readonly DependencyProperty InsetProperty = Dp.Register<Disclosure, string>(nameof(Inset), "DvSpace3", section => section.Show());
 
     public static readonly DependencyProperty DenseProperty = Dp.Register<Disclosure, bool>(nameof(Dense), false, section => section.Show());
 
@@ -160,6 +163,15 @@ public sealed class Disclosure : Grid
     {
         get => (string)GetValue(TitleProperty);
         set => SetValue(TitleProperty, value);
+    }
+
+
+    /// <summary>A stable accessible name when it must differ from the compact visible title and summary.</summary>
+    public string? AccessibleName
+
+    {
+        get => (string?)GetValue(AccessibleNameProperty);
+        set => SetValue(AccessibleNameProperty, value);
     }
 
     /// <summary>One line that says what the section is set to, shown while it is closed.</summary>
@@ -305,10 +317,11 @@ public sealed class Disclosure : Grid
         }
 
         var edge = Edge ?? Resting;
-        toggle.Padding = Tokens.Space(Inset, Dense ? "DvSpace2" : "DvSpace3");
+        toggle.Padding = Tokens.Space(Inset, Dense ? "DvSpace1" : "DvSpace2");
         if (frame is not null)
         {
-            body.Padding = new(Tokens.Number(Inset), Tokens.Number(Dense ? "DvSpace1" : "DvSpace2"), Tokens.Number(Inset), Tokens.Number(Dense ? "DvSpace3" : "DvSpace5"));
+            var inset = Tokens.Number(Inset);
+            body.Padding = new(inset, Tokens.Number("DvSpace1"), inset, Tokens.Number(Dense ? "DvSpace2" : "DvSpace3"));
             frame.Role = FacetRole.Frame;
             frame.Edge = Tokens.Brush(this, edge);
             fold.Show(Open);
@@ -318,7 +331,7 @@ public sealed class Disclosure : Grid
             cardFrame!.ShowDisclosure(Title, Open, Inset, edge);
         }
 
-        AutomationProperties.SetName(toggle, !Open && Summary is not null ? $"{Title}, {Summary}" : Title);
+        AutomationProperties.SetName(toggle, AccessibleName ?? (!Open && Summary is not null ? $"{Title}, {Summary}" : Title));
     }
 
     // The words of the line: the title and status over the summary, or all three on one line.

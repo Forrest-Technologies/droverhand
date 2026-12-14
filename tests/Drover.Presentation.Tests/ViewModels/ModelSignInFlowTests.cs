@@ -221,6 +221,34 @@ public sealed class ModelSignInFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task A_phone_resumes_the_same_code_sign_in_after_its_progress_request_was_interrupted()
+    {
+        listener.CanListen = false;
+        var time = new FakeTimeProvider();
+        var path = $"{space}/sign-in/{attemptId}";
+        server.Answer("POST", $"{space}/sign-in",
+            new ModelSignInStarted(attemptId, "https://auth.example.test/device", ModelSignInWaits.Poll, "WXYZ-1234"));
+        server.Fail("GET", path, new TaskCanceledException("Android suspended the request."));
+        var flow = new ModelSignInFlow(server.CreateApi(timeProvider: time), listener, NullLogger.Instance, time);
+        flow.Show(WithPlan().Single(kind => kind.SignIn));
+
+        var running = flow.Start(spaceId, Open);
+        await Until(() => opened.Count == 1);
+        await AdvanceUntil(time, () => server.Sent("GET", path).Count() == 1);
+        flow.Stage.Should().Be(ModelSignInStage.Code, "the server still owns the approved attempt");
+        server.Answer("GET", path, new ModelSignInProgress(ModelSignInStatuses.Done, signedIn));
+        await AdvanceUntil(time, () => server.Sent("GET", path).Count() == 2);
+        await Until(() => flow.Stage is ModelSignInStage.Done);
+        await running;
+
+        server.Sent("POST", $"{space}/sign-in").Should()
+            .ContainSingle("the existing attempt resumes without another authorization");
+        server.Sent("GET", path).Should().HaveCount(2);
+        flow.Stage.Should().Be(ModelSignInStage.Done);
+        flow.Connection.Should().BeEquivalentTo(signedIn);
+    }
+
+    [Fact]
     public async Task Cancelling_a_code_stops_the_servers_poll()
     {
         listener.CanListen = false;
@@ -418,7 +446,8 @@ public sealed class ModelSignInFlowTests : IDisposable
 
         await model.Open();
 
-        model.SignInFacts(signedIn).Should().Be("Using Sample plan · sam@example.test");
+        model.SignInFacts(signedIn).Should().Be("sam@example.test");
+        model.SignInFacts(signedIn with { SignIn = new(ModelSignInStatuses.Active, null) }).Should().Be("Using Sample plan");
         model.SignInActionWords(signedIn).Should().BeNull();
         model.StatusOf(signedIn).Should().Be((BadgeKind.Neutral, "Catalog available"));
         model.SignInKindOf(signedIn)!.UsagePage.Should().Be("https://usage.example.test/");
@@ -491,6 +520,17 @@ public sealed class ModelSignInFlowTests : IDisposable
     {
         for (var tries = 0; tries < 200 && !condition(); tries++)
         {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        condition().Should().BeTrue();
+    }
+
+    private static async Task AdvanceUntil(FakeTimeProvider time, Func<bool> condition)
+    {
+        for (var tries = 0; tries < 10 && !condition(); tries++)
+        {
+            time.Advance(ModelSignInFlow.ReadEvery);
             await Task.Delay(10, TestContext.Current.CancellationToken);
         }
 

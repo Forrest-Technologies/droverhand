@@ -70,6 +70,7 @@ public sealed partial class RunService
 
             asked = found;
             await LeaveVersion(thread, asked.Position!.Value + 1, cancellationToken);
+            KeepContextBefore(thread, asked.Position!.Value);
             queued = await queue.Queue(thread, asked, userId, cancellationToken);
             await work.Commit(cancellationToken);
         }
@@ -129,6 +130,7 @@ public sealed partial class RunService
                 CreatedAt = time.GetUtcNow(),
             };
             await LeaveVersion(thread, position, cancellationToken);
+            KeepContextBefore(thread, position);
             messages.AddVersion(thread, original, edited);
             queued = await queue.Queue(thread, edited, userId, cancellationToken);
             await work.Commit(cancellationToken);

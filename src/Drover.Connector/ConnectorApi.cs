@@ -19,6 +19,10 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
 
     #region Constants
 
+    private const byte CellularAudio = 0;
+
+    private const byte NormalCellularEnd = 5;
+
     /// <summary>How long before its end the access token is renewed.</summary>
     public static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(2);
 
@@ -159,6 +163,199 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         }
     }
 
+    public Task<CellularOffer?> GetCellularOffer(CancellationToken cancellationToken) =>
+        FetchCellular(() => new HttpRequestMessage(HttpMethod.Get, "/api/connector/cellular/v1/offer"), cancellationToken);
+
+    public Task<CellularOffer?> PollCellular(string build, string session, CancellationToken cancellationToken) =>
+        FetchCellular(() => Json(HttpMethod.Post, "/api/connector/cellular/v1/poll", new { build, session, wait = true }), cancellationToken);
+
+    private async Task<CellularOffer?> FetchCellular(Func<HttpRequestMessage> request, CancellationToken cancellationToken)
+    {
+        if (http.BaseAddress?.Scheme != Uri.UriSchemeHttps)
+        {
+            return null;
+        }
+
+        using var response = await Send(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent)
+        {
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(4096, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<CellularOffer>(json, cancellationToken);
+    }
+
+    public async Task RunCellular(CellularOffer offer, Stream device, CancellationToken cancellationToken)
+    {
+        if (http.BaseAddress is not { Scheme: "https" } origin || accessToken is null
+            || time.GetUtcNow() >= offer.ExpiresAt || time.GetUtcNow() >= accessExpiresAt
+            || await store.Load(cancellationToken) is not { } current || current.ConnectorId != offer.ConnectorId
+            || current.Origin != origin)
+        {
+            throw new ConnectorRefusedException("The phone authorization expired. Check the pairing and request a new call.");
+        }
+
+        using var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("Authorization", $"Bearer {accessToken}");
+        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(2);
+        socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(4);
+        using var transport = new HttpMessageInvoker(ConnectorHttp.Handler());
+        var route = offer.FromBot ? "/api/connector/cellular/v1/call" : "/api/connector/cellular/v1/media";
+        var uri = new UriBuilder(origin) { Scheme = "wss", Path = route }.Uri;
+        using var setup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        setup.CancelAfter(TimeSpan.FromSeconds(10));
+        await socket.ConnectAsync(uri, transport, setup.Token);
+        await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(offer, json), WebSocketMessageType.Text, true, setup.Token);
+        await Expect(socket, 2, setup.Token);
+        await device.WriteAsync(new byte[] { 2 }, setup.Token);
+        setup.CancelAfter(TimeSpan.FromSeconds(60));
+        var active = new byte[1];
+        var connected = Expect(socket, 4, setup.Token);
+        var answered = device.ReadExactlyAsync(active, setup.Token).AsTask();
+        if (await Task.WhenAny(connected, answered) == connected)
+        {
+            await connected;
+            throw new InvalidDataException("The server opened media before the call was active.");
+        }
+
+        await answered;
+        if (active[0] != 3)
+        {
+            throw new InvalidDataException("The cellular call never became active.");
+        }
+
+        setup.CancelAfter(TimeSpan.FromSeconds(12));
+        await socket.SendAsync(active, WebSocketMessageType.Binary, true, setup.Token);
+        await connected;
+        await device.WriteAsync(new byte[] { 4 }, setup.Token);
+        await RunCellularMedia(socket, device, cancellationToken);
+    }
+
+    internal static async Task RunCellularMedia(WebSocket socket, Stream device, CancellationToken cancellationToken)
+    {
+        using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var input = FromPhone(socket, device, running.Token);
+        var output = ToPhone(socket, device, running.Token);
+        var first = await Task.WhenAny(input, output);
+        var normalEnd = false;
+        try
+        {
+            normalEnd = ReferenceEquals(first, input) && await input;
+            if (normalEnd)
+            {
+                return;
+            }
+
+            await first;
+            throw new IOException("The cellular media stream ended without a verified remote hangup.");
+        }
+        finally
+        {
+            await running.CancelAsync();
+            if (!normalEnd)
+            {
+                socket.Abort();
+            }
+
+            var other = ReferenceEquals(first, input) ? output : input;
+            _ = await SettleCellularPump(other);
+        }
+    }
+
+    private static async Task Expect(WebSocket socket, byte expected, CancellationToken cancellationToken)
+    {
+        var data = new byte[1];
+        var result = await socket.ReceiveAsync(data.AsMemory(), cancellationToken);
+        if (!result.EndOfMessage || result.Count != 1 || result.MessageType != WebSocketMessageType.Binary || data[0] != expected)
+        {
+            throw new InvalidDataException("The cellular session was refused.");
+        }
+    }
+
+    private static async Task<bool> FromPhone(WebSocket socket, Stream device, CancellationToken cancellationToken)
+    {
+        var frame = new byte[960];
+        while (true)
+        {
+            if (await ReadCellularDeviceRecord(device, frame, cancellationToken) is CellularDeviceRecord.NormalEnd)
+            {
+                using var closing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                closing.CancelAfter(TimeSpan.FromSeconds(1));
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, closing.Token);
+                return true;
+            }
+
+            await socket.SendAsync(frame, WebSocketMessageType.Binary, true, cancellationToken);
+        }
+    }
+
+    internal static async Task<CellularDeviceRecord> ReadCellularDeviceRecord(
+        Stream device,
+        Memory<byte> frame,
+        CancellationToken cancellationToken)
+    {
+        var type = new byte[1];
+        var count = await device.ReadAtLeastAsync(type, type.Length, throwOnEndOfStream: false, cancellationToken);
+        if (count == 0)
+        {
+            throw new IOException("The phone media stream ended without a verified remote hangup.");
+        }
+
+        if (type[0] == NormalCellularEnd)
+        {
+            return CellularDeviceRecord.NormalEnd;
+        }
+
+        if (type[0] != CellularAudio)
+        {
+            throw new InvalidDataException("The phone sent an invalid cellular media record.");
+        }
+
+        await device.ReadExactlyAsync(frame, cancellationToken);
+        return CellularDeviceRecord.Audio;
+    }
+
+    private static async Task<Exception?> SettleCellularPump(Task pump)
+    {
+        try
+        {
+            await pump;
+            return null;
+        }
+        catch (Exception problem)
+        {
+            return problem;
+        }
+    }
+
+    private static async Task ToPhone(WebSocket socket, Stream device, CancellationToken cancellationToken)
+    {
+        var frame = new byte[961];
+        while (true)
+        {
+            var received = await socket.ReceiveAsync(frame.AsMemory(1), cancellationToken);
+            if (!received.EndOfMessage || received.MessageType != WebSocketMessageType.Binary)
+            {
+                throw new InvalidDataException("Unexpected cellular media.");
+            }
+
+            if (received.Count == 1 && frame[1] == 1)
+            {
+                await device.WriteAsync(frame.AsMemory(1, 1), cancellationToken);
+            }
+            else if (received.Count == 960)
+            {
+                await device.WriteAsync(frame, cancellationToken);
+            }
+            else
+            {
+                throw new InvalidDataException("Invalid cellular frame length.");
+            }
+        }
+    }
+
     public void Dispose() => refreshing.Dispose();
 
     #endregion
@@ -234,4 +431,11 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
     }
 
     #endregion
+}
+
+
+internal enum CellularDeviceRecord
+{
+    Audio,
+    NormalEnd,
 }

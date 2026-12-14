@@ -107,6 +107,7 @@ public sealed class UnusableToolRequestsTests
         var handoff = new DelegationCardViewModel { Item = item };
         handoff.ParametersSet();
 
+        handoff.ClosedPreview.Should().Be(UnusableToolRequests.Title(item.ChildName));
         handoff.AnswerUnusable.Should().BeTrue("a handoff answer cut off inside a request is marked too");
     }
 

@@ -53,7 +53,8 @@ public static class RunViews
             activeRunId,
             thread.IsMain,
             attention,
-            thread.ProjectId);
+            thread.ProjectId,
+            thread.ContextFromPosition);
 
     public static ProjectSummary ToSummary(this Project project) =>
         new(project.Id, project.Name, project.Instructions, project.CreatedAt, project.UpdatedAt);
@@ -79,7 +80,7 @@ public static class RunViews
             message.Withheld,
             message.ScheduleId,
             message.ScheduleId is null ? null : scheduleCron,
-            message.RunId is null ? null : runPrincipalUserId,
+            message.RunId is null ? RunService.HolderOfCopiedReply(message) : runPrincipalUserId,
             message.Model,
             versions,
             message.EditedAt is not null,

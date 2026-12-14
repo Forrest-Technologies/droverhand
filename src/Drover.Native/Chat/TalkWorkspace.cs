@@ -70,7 +70,7 @@ internal sealed class TalkWorkspace : Grid
 
     private readonly IconLink back = new() { Icon = IconName.ArrowLeft, Label = "Back to conversations", Address = Addresses.Home };
 
-    private readonly Avatar head = new() { Size = 48, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Avatar head = new() { VerticalAlignment = VerticalAlignment.Center };
 
     private readonly TextBlock title = Styles.Text(null, "DvTextH3");
 
@@ -103,8 +103,6 @@ internal sealed class TalkWorkspace : Grid
     private readonly IconLink railUp = new();
 
     private readonly TextBlock railBot = Styles.Text(null, "DvTextCaption");
-
-    private readonly TextBlock railSlash = Styles.Text("/", "DvTextCaption");
 
     private readonly Menu sideActions = new()
     {
@@ -156,6 +154,8 @@ internal sealed class TalkWorkspace : Grid
     private Guid? menuBot;
 
     private string? menuItems;
+    private MenuItem? sideContextItem;
+    private string? sideContextLabel;
 
     // The menu's ways beside the conversation, by the view each opens, so the one that is open can say so without the
     // menu being made again while it closes from that very choice.
@@ -289,7 +289,7 @@ internal sealed class TalkWorkspace : Grid
         AutomationProperties.SetLandmarkType(crewScroll, AutomationLandmarkType.Navigation);
 
         // The links stand on their own columns and the account on the last, so the two can never overlap.
-        var footer = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
+        var footer = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
         foreach (var _ in footerLinks)
         {
             footer.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -301,7 +301,7 @@ internal sealed class TalkWorkspace : Grid
         footer.RowSpacing = Tokens.Number("DvSpace1");
         foreach (var link in footerLinks)
         {
-            link.Padding = new(Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"), 0);
+            link.Padding = new(Tokens.Number("DvSpace1"), 0, Tokens.Number("DvSpace1"), 0);
             SetColumn(link, footer.Children.Count);
             footer.Children.Add(link);
         }
@@ -309,7 +309,7 @@ internal sealed class TalkWorkspace : Grid
         SetColumn(crewAccount, footerLinks.Length);
         footer.Children.Add(crewAccount);
         listFooter.Child = footer;
-        listFooter.Padding = Tokens.Space("DvSpace4", "DvSpace3");
+        listFooter.Padding = Tokens.Space("DvSpace2", "DvSpace1");
         listFooter.BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0);
 
         var column = new Grid();
@@ -348,14 +348,12 @@ internal sealed class TalkWorkspace : Grid
         botSettings.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         botSettings.Click += (_, _) => model.OpenBotSettings();
 
-        var nameMinimum = Tokens.Number("DvAvatar32");
         GridLength[] widths = [auto, new(1, GridUnitType.Star), auto, auto, auto, auto, auto];
         foreach (var width in widths)
         {
             mainHeaderRow.ColumnDefinitions.Add(new() { Width = width });
         }
 
-        mainHeaderRow.ColumnDefinitions[1].MinWidth = head.Size + bot.ColumnSpacing + nameMinimum;
         mainHeaderRow.RowDefinitions.Add(new() { Height = auto });
         mainHeaderRow.RowDefinitions.Add(new() { Height = auto });
 
@@ -382,6 +380,7 @@ internal sealed class TalkWorkspace : Grid
         var yard = new Yard();
         SetRowSpan(yard, mainBox.RowDefinitions.Count);
         SetRow(callSurface, 1);
+        callSurface.FitTo(mainBox, mainHeader);
         SetRow(mainBody, mainBox.RowDefinitions.Count - 1);
         mainBox.Children.Add(yard);
         mainBox.Children.Add(mainHeader);
@@ -394,10 +393,8 @@ internal sealed class TalkWorkspace : Grid
     {
         railBot.TextTrimming = railTitle.TextTrimming = TextTrimming.CharacterEllipsis;
         railBot.TextWrapping = railTitle.TextWrapping = TextWrapping.NoWrap;
-        railBot.VerticalAlignment = railSlash.VerticalAlignment = railTitle.VerticalAlignment = VerticalAlignment.Center;
         railTitle.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
         AutomationProperties.SetHeadingLevel(railTitle, AutomationHeadingLevel.Level1);
-        AutomationProperties.SetAccessibilityView(railSlash, AccessibilityView.Raw);
         AutomationProperties.SetAutomationId(sideCallButton, "SideChatCall");
         AutomationProperties.SetAutomationId(sideVideoCallButton, "SideChatVideoCall");
         sideCallButton.Click += async (_, _) => await StartSideCall(video: false);
@@ -416,15 +413,15 @@ internal sealed class TalkWorkspace : Grid
             }
         };
 
-        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        // The bot and the title each get the full space between actions, including in a narrow side chat.
+        var heading = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { railBot, railTitle } };
+        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        FrameworkElement[] parts = [railUp, railBot, railSlash, railTitle, sideCallButton, sideVideoCallButton, sideActions];
+        FrameworkElement[] parts = [railUp, heading, sideCallButton, sideVideoCallButton, sideActions];
         foreach (var part in parts)
         {
             SetColumn(part, row.Children.Count);
@@ -432,14 +429,13 @@ internal sealed class TalkWorkspace : Grid
         }
 
         Bar(railHeader, row);
-        // Leave room for the panel title when the bot's name is long and the panel is narrow.
-        railHeader.SizeChanged += (_, args) => railBot.MaxWidth = args.NewSize.Width / 3;
 
         var column = new Grid();
         column.RowDefinitions.Add(new() { Height = GridLength.Auto });
         column.RowDefinitions.Add(new() { Height = GridLength.Auto });
         column.RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
         SetRow(sideCallSurface, 1);
+        sideCallSurface.FitTo(column, railHeader);
         SetRow(railBody, 2);
         column.Children.Add(railHeader);
         column.Children.Add(sideCallSurface);
@@ -454,10 +450,7 @@ internal sealed class TalkWorkspace : Grid
         keep.Click += (_, _) => model.KeepSideChat();
         confirmSideChatDelete.Click += async (_, _) => await model.DeleteSideChat();
         keep.Padding = confirmSideChatDelete.Padding = Tokens.Space("DvSpace2", "DvSpace1");
-        var actions = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
-        actions.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        actions.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        Grid.SetColumn(confirmSideChatDelete, 1);
+        var actions = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         actions.Children.Add(keep);
         actions.Children.Add(confirmSideChatDelete);
         return new Dialog
@@ -474,12 +467,10 @@ internal sealed class TalkWorkspace : Grid
         };
     }
 
-    // One height for all three bars, set by the bot's head in the conversation's header, so their lines meet.
     private static void Bar(Border bar, FrameworkElement content)
     {
         bar.Child = content;
-        bar.MinHeight = Tokens.Number("DvAvatar48") + (2 * Tokens.Number("DvSpace2")) + Tokens.Number("DvBorder");
-        bar.Padding = Tokens.Space("DvSpace4", "DvSpace2");
+        bar.Padding = Tokens.Space("DvSpace3", "DvSpace1");
         bar.BorderThickness = new(0, 0, 0, Tokens.Number("DvBorder"));
         content.VerticalAlignment = VerticalAlignment.Center;
     }
@@ -568,6 +559,23 @@ internal sealed class TalkWorkspace : Grid
         else if (!model.OffersScreen)
         {
             sideActions.Items.Remove(sideScreenItem);
+        }
+
+        // The context action leads the side chat's menu, and is made again when what it does changes.
+        var context = model.Side is SideView.Chat && model.SidePane is { OffersContext: true } pane ? pane.ContextLabel : null;
+        if (context != sideContextLabel)
+        {
+            if (sideContextItem is not null)
+            {
+                sideActions.Items.Remove(sideContextItem);
+            }
+
+            sideContextItem = context is null ? null : ContextItem(context, side: true);
+            sideContextLabel = context;
+            if (sideContextItem is not null)
+            {
+                sideActions.Items.Insert(0, sideContextItem);
+            }
         }
 
         if (model.CanDeleteOpenSideChat && !callUsesSideChat && !sideActions.Items.Contains(deleteSideChatItem))
@@ -748,7 +756,7 @@ internal sealed class TalkWorkspace : Grid
     // way to the side chats says how many there are.
     private void DrawMenu(BotSummary shown)
     {
-        var items = $"{model.OffersScreen}|{model.SideChatsLabel}";
+        var items = $"{model.OffersScreen}|{model.SideChatsLabel}|{model.MainPane?.OffersContext}|{model.MainPane?.ContextLabel}";
         if (menu is not null && menuBot == shown.Id && items == menuItems)
         {
             menu.Bot = shown;
@@ -788,6 +796,9 @@ internal sealed class TalkWorkspace : Grid
             .. wanted.Zip(menuWays, (way, made) => (way.Label, made.Item)),
             (ConversationSaver.MarkdownLabel, SaveItem(ConversationSaver.MarkdownLabel, ExportFormats.Markdown)),
             (ConversationSaver.JsonLabel, SaveItem(ConversationSaver.JsonLabel, ExportFormats.Json)),
+            .. model.MainPane is { OffersContext: true } pane
+                ? [(pane.ContextLabel, ContextItem(pane.ContextLabel, side: false))]
+                : Array.Empty<(string, MenuItem)>(),
         ];
         menu.Items = [.. listed.OrderBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase).Select(item => item.Item)];
         menu.Bot = shown;
@@ -820,6 +831,20 @@ internal sealed class TalkWorkspace : Grid
                 AutomationProperties.SetItemStatus(item, status);
             }
         }
+    }
+
+    // Clearing the context is how a conversation a provider refuses to read goes on; the same place puts it back.
+    private MenuItem ContextItem(string label, bool side)
+    {
+        var item = MenuItem.Marked(label == ChatRows.RestoreContextLabel ? IconName.Regenerate : IconName.Close, label);
+        item.Selected += async (_, _) =>
+        {
+            if ((side ? model.SidePane : model.MainPane) is { } pane)
+            {
+                await pane.ChangeContext();
+            }
+        };
+        return item;
     }
 
     private MenuItem SaveItem(string label, string format, bool side = false)
@@ -1084,7 +1109,6 @@ internal sealed class TalkWorkspace : Grid
 
         fitState = state;
 
-        var phone = width < (double)Styles.Dictionary["DvBreakPhone"];
         var crewBeside = width >= (double)Styles.Dictionary["DvBreakCrew"];
         var railBeside = width >= (double)Styles.Dictionary["DvBreakRail"];
         var rail = model.CanShowRail;
@@ -1118,43 +1142,51 @@ internal sealed class TalkWorkspace : Grid
         railDividerColumn.Width = new(splitRail ? dividerWidth : 0);
         railColumn.Width = !showRail ? new(0) : splitRail ? new(railWidth) : star;
 
-        // The account takes a row of its own under the links when the column is narrower than its default, or when
-        // the links and the account do not fit on one row in the theme in use.
+        // The account takes a row of its own only when the links and the account do not fit in this theme.
         crewAccount.FitLabel((splitCrew ? listWidth : width) - listFooter.Padding.Left - listFooter.Padding.Right);
-        var compactCrew = splitCrew && (listWidth < listDefault || !FooterFitsOneRow(listWidth));
+        var compactCrew = splitCrew && !FooterFitsOneRow(listWidth);
         SetRow(crewAccount, compactCrew ? 1 : 0);
         SetColumn(crewAccount, compactCrew ? 0 : footerLinks.Length);
         SetColumnSpan(crewAccount, compactCrew ? footerLinks.Length + 1 : 1);
         // On its own row the account starts where the links start, so a row of links that fills the column never
         // pushes it past the edge.
         crewAccount.HorizontalAlignment = compactCrew ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        listFooter.Visibility = Shown(!phone);
-        dock.Visibility = Shown(phone);
+        listFooter.Visibility = Shown(crewBeside);
+        dock.Visibility = Shown(!crewBeside);
         back.Visibility = Shown(!crewBeside);
-        // A phone gives the side chats' room to the name: call and video call stay one press away, and the side
-        // chats open from the header's menu, which holds them on every width.
-        sideChats.Visibility = Shown(!phone);
-        SetRow(paused, phone ? 1 : 0);
-        SetColumn(paused, phone ? 1 : 2);
-        SetColumnSpan(paused, phone ? mainHeaderRow.ColumnDefinitions.Count - 1 : 1);
+        // An open sidebar can leave as little room as a phone. Keep call controls one press away
+        // and the side chats in the menu, where they are available at every width.
+        var mainWidth = space - listWidth - railWidth;
+        var narrow = mainWidth < (double)Styles.Dictionary["DvBreakPhone"];
+        sideChats.Visibility = Shown(!narrow);
+        SetRow(paused, narrow ? 1 : 0);
+        SetColumn(paused, narrow ? 1 : 2);
+        SetColumnSpan(paused, narrow ? mainHeaderRow.ColumnDefinitions.Count - 1 : 1);
         crewNotice.Visibility = Shown(!crewBeside);
-        var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
-        var block = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
+        var inline = Tokens.Number(narrow ? "DvSpace2" : "DvSpace3");
+        var block = Tokens.Number("DvSpace1");
+        head.Size = (int)Tokens.Number(narrow ? "DvAvatar32" : "DvAvatar48");
+        var avatarAndGap = head.Size + Tokens.Number("DvSpace2");
+        var nameMinimum = Tokens.Number("DvAvatar32");
+        mainHeaderRow.ColumnDefinitions[1].MinWidth = avatarAndGap + nameMinimum;
+        // Keep the lines under the three bars aligned and leave enough height for a full target.
+        listHeader.MinHeight = mainHeader.MinHeight = railHeader.MinHeight =
+            Math.Max(Targets.Minimum, head.Size) + (2 * block) + Tokens.Number("DvBorder");
         mainHeader.Padding = new(inline, block, inline, block);
         FitMenu();
 
-        // The paused badge has a separate row on phones, so it takes no width from the name.
-        title.MaxWidth = phone
-            ? ChatHeaderLayout.PhoneNameWidth(width, 2 * inline,
+        // The paused badge has a separate row in narrow panes, so it takes no width from the name.
+        title.MaxWidth = narrow
+            ? ChatHeaderLayout.PhoneNameWidth(mainWidth, 2 * inline,
                 (mainHeaderRow.ColumnDefinitions.Count - 1) * mainHeaderRow.ColumnSpacing,
-                head.Size + Tokens.Number("DvSpace2"), Tokens.Number("DvAvatar32"),
+                avatarAndGap, nameMinimum,
                 [VisibleWidth(back), VisibleWidth(callButton), VisibleWidth(videoCallButton), VisibleWidth(more)])
             : double.PositiveInfinity;
     }
 
     private bool FooterFitsOneRow(double listWidth)
     {
-        var gap = Tokens.Number("DvSpace3");
+        var gap = Tokens.Number("DvSpace1");
         var room = listWidth - listFooter.Padding.Left - listFooter.Padding.Right;
         FrameworkElement[] parts = [.. footerLinks, crewAccount];
         var needed = parts.Sum(Wanted) + (gap * (parts.Length - 1));
@@ -1218,7 +1250,6 @@ internal sealed class TalkWorkspace : Grid
         listBox.Background = railBox.Background = Tokens.Brush(this, "DvBg1");
         mainHeader.Background = Tokens.Brush(this, "DvBg0");
         listHeader.BorderBrush = mainHeader.BorderBrush = railHeader.BorderBrush = listFooter.BorderBrush = line;
-        railSlash.Foreground = line;
         railBot.Foreground = Tokens.Brush(this, "DvText3");
         dock.ShowWhere(Addresses.Home);
         foreach (var link in footerLinks)

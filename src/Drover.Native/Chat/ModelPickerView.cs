@@ -44,11 +44,12 @@ internal sealed class ModelPickerView : Grid
     {
         this.model = model;
         this.wide = wide;
-        list = new(model, touch: !wide);
+        var touch = !wide || Targets.IsCoarse;
+        list = new(model, touch);
         rail = new(tiles: wide, key => Jump(key));
         options = new(panel: wide, value => _ = ChooseOption(effort: true, value), value => _ = ChooseOption(effort: false, value));
 
-        search.MinHeight = Tokens.Number(wide ? "DvTargetPointer" : "DvTargetTouch");
+        search.MinHeight = Tokens.Number(touch ? "DvTargetTouch" : "DvTargetPointer");
         matches.Margin = new(Tokens.Number("DvSpace1"), 0, 0, 0);
         matches.Visibility = Visibility.Collapsed;
         Pieces.SayWhenShown(matches);
@@ -120,7 +121,7 @@ internal sealed class ModelPickerView : Grid
 
     private void BuildWide()
     {
-        ColumnDefinitions.Add(new() { Width = new(Tokens.Number("DvPickerRail")) });
+        ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new() { Width = GridLength.Auto });
 
@@ -136,6 +137,8 @@ internal sealed class ModelPickerView : Grid
         SetColumn(body, 1);
 
         railHost.Child = rail;
+        railHost.Width = Math.Max(Tokens.Number("DvPickerRail"),
+            Targets.Minimum + (2 * Tokens.Number("DvSpace2")) + Tokens.Number("DvBorder"));
         railHost.BorderThickness = new(0, 0, Tokens.Number("DvBorder"), 0);
         var scrolling = new ScrollViewer
         {
@@ -166,20 +169,37 @@ internal sealed class ModelPickerView : Grid
     {
         RowDefinitions.Add(new() { Height = GridLength.Auto });
         RowDefinitions.Add(new() { Height = GridLength.Auto });
-        RowDefinitions.Add(new() { Height = GridLength.Auto });
         RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
-        RowSpacing = Tokens.Number("DvSpace2");
+        RowSpacing = Tokens.Number("DvSpace1");
 
         var top = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         top.Children.Add(search);
         top.Children.Add(matches);
-        SetRow(options, 1);
-        SetRow(rail, 2);
-        SetRow(list, 3);
+        // A rich model's effort and search choices may wrap across several rows. Let them scroll
+        // together with the section shortcuts, keeping results reachable above a phone keyboard.
+        var choices = new ScrollViewer
+        {
+            Content = new StackPanel { Spacing = Tokens.Number("DvSpace1"), Children = { options, rail } },
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            IsTabStop = false,
+        };
+        SizeChanged += (_, _) => FitChoices();
+        top.SizeChanged += (_, _) => FitChoices();
+        SetRow(choices, 1);
+        SetRow(list, 2);
         Children.Add(top);
-        Children.Add(options);
-        Children.Add(rail);
+        Children.Add(choices);
         Children.Add(list);
+
+        void FitChoices()
+        {
+            // Keep a section title and one complete result above the keyboard. The match count
+            // appears only during a search, so measure the actual space above the choices.
+            var result = (2 * Tokens.Number("DvTargetTouch")) + Tokens.Number("DvSpace3");
+            var room = ActualHeight - top.ActualHeight - (2 * RowSpacing) - result;
+            choices.MaxHeight = Math.Max(Targets.Minimum, Math.Min(ActualHeight / 2, room));
+        }
     }
 
     private void Paint()
@@ -244,14 +264,9 @@ internal sealed class ModelPickerView : Grid
         var sections = model.Sections.ToDictionary(section => section.Key, section => section);
         list.Draw(reset);
         rail.Show(model.Sections);
-        rail.Visibility = model.State is ModelPickerState.Ready && model.Sections.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // A single section already has a heading and nowhere else to jump.
+        rail.Visibility = model.State is ModelPickerState.Ready && model.Sections.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         railHost.Visibility = rail.Visibility;
-        if (wide)
-        {
-            // With no rail the body takes its room, so a message with no list is not pushed in from the edge.
-            ColumnDefinitions[0].Width = new(rail.Visibility is Visibility.Visible ? Tokens.Number("DvPickerRail") : 0);
-        }
-
         ShowHeight();
         options.Show(model, model.Highlighted is { } entry ? ModelPickerRowView.ConnectionOf(entry, sections) : string.Empty);
         var has = model.HasOptions && model.State is ModelPickerState.Ready;

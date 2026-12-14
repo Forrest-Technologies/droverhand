@@ -17,6 +17,8 @@ public sealed class MainActivity : Activity
 {
     #region Private Fields
 
+    private static readonly CellularQuery cellularQuery = new();
+
     private readonly AndroidLog log = new();
 
     // This standalone Android app has no DI host or IHttpClientFactory. Its fixed GitHub client follows no redirects,
@@ -43,6 +45,16 @@ public sealed class MainActivity : Activity
     private string? pairingProblem;
 
     private PendingPairing? pending;
+
+    private CellularCheck cellularCheck;
+
+    private int cellularGeneration;
+
+    private bool checkingCellular;
+
+    private TextView cellularStatus = null!;
+
+    private Button cellularButton = null!;
 
     private bool busy;
 
@@ -103,6 +115,9 @@ public sealed class MainActivity : Activity
 
     protected override void OnPause()
     {
+        cellularGeneration++;
+        checkingCellular = false;
+        cellularCheck = CellularCheck.Disabled;
         companion.Changed -= OnChanged;
         base.OnPause();
     }
@@ -201,7 +216,77 @@ public sealed class MainActivity : Activity
             Press("Remove this phone", () => _ = Busy(companion.Unpair), danger: true);
         }
 
+        Heading("Cellular AI calling", 17);
+        var supportsCellular = OperatingSystem.IsAndroidVersionAtLeast(36);
+        var cellularEnabled = supportsCellular && CellularSession.Enabled(this);
+        var cellularConfigured = OperatingSystem.IsAndroidVersionAtLeast(33) && CellularSession.Configured(this);
+        cellularStatus = Words(cellularEnabled
+            ? "SIM calling is ready. Bots with the phone-call grant can use the selected SIM."
+            : CellularGuide.Describe(cellularCheck), Resource.Color.dv_text_2);
+        cellularStatus.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
+        cellularButton = Press("Check compatibility", () => _ = CheckCellular());
+        cellularButton.Enabled = !checkingCellular;
+        if (supportsCellular || cellularConfigured)
+        {
+            if (!cellularEnabled)
+            {
+                Words(!supportsCellular
+                    ? "Pause the previous SIM setup on this phone."
+                    : cellularConfigured
+                        ? "SIM calling needs attention. Pause it or run setup again."
+                        : paired is null
+                            ? "Pair this phone before enabling SIM calling."
+                            : "SIM calling is paused.", Resource.Color.dv_text_2);
+            }
+            if (supportsCellular && paired is not null && !cellularEnabled)
+            {
+                Press("Set up SIM calling", () => CellularSession.Setup(this));
+            }
+
+            if (cellularConfigured)
+            {
+                Press("Pause SIM calling", () =>
+                {
+                    CellularSession.Pause(this);
+                    Recreate();
+                });
+            }
+        }
+
         DrawUpdate();
+    }
+
+    private async Task CheckCellular()
+    {
+        if (checkingCellular)
+        {
+            return;
+        }
+
+        checkingCellular = true;
+        cellularButton.Enabled = false;
+        var generation = ++cellularGeneration;
+        var context = ApplicationContext!;
+        var logger = log;
+        try
+        {
+            var result = await cellularQuery.Run(() => CellularProbe.Read(context, logger));
+            if (generation == cellularGeneration && !IsFinishing && !IsDestroyed)
+            {
+                cellularCheck = result;
+                cellularStatus.Text = OperatingSystem.IsAndroidVersionAtLeast(36) && CellularSession.Enabled(this)
+                    ? "SIM calling is ready. Bots with the phone-call grant can use the selected SIM."
+                    : CellularGuide.Describe(result);
+            }
+        }
+        finally
+        {
+            if (generation == cellularGeneration && !IsFinishing && !IsDestroyed)
+            {
+                checkingCellular = false;
+                cellularButton.Enabled = true;
+            }
+        }
     }
 
     private string StatusWords(PhoneReadiness phone) =>

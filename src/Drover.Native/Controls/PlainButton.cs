@@ -51,7 +51,7 @@ public class PlainButton : Pressable
     protected override void Paint()
     {
         var frame = (Border)Frame!;
-        var fill = IsEnabled && (IsHovered || (RingInside && HasKeyboardFocus)) ? HoverFill ?? Fill : Fill;
+        var fill = IsEnabled && (IsHeld || IsHovered || (RingInside && HasKeyboardFocus)) ? HoverFill ?? Fill : Fill;
         var focus = Tokens.Number("DvFocusWidth");
         var offset = RingInside ? 0 : Tokens.Number("DvFocusOffset") + focus;
 

@@ -33,6 +33,12 @@ namespace Drover.Agents.History;
 /// the outgoing copy of history once it reaches the bot's token threshold. It drops whole turns, and a run's own work
 /// counts as one turn however often its person steered it, so steering never drops what the run already did.
 /// </para>
+/// <para>
+/// A tool result from an earlier run that is longer than <see cref="RunExecution.EarlierToolResultCharacters"/> is
+/// given cut to its opening, with a note: see <see cref="EarlierToolResults"/>. One of this run's own results that is
+/// longer than <see cref="RunExecution.ToolResultSpillCharacters"/> is given as its opening and end, the same way on
+/// every call: see <see cref="ToolResultSpill"/>.
+/// </para>
 /// </remarks>
 public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) : ChatHistoryProvider
 {
@@ -131,9 +137,13 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
             : new Dictionary<Guid, FileForModel>();
         List<ChatMessage> steered = [.. steers.Select(message => message.ToChatMessage(files, readableReferences))];
         steering = [.. steered.Select(message => message.MessageId!)];
-        context.RequestMessages = [.. request, .. steered];
+        // This run's long tool results are cut to their opening and end the first time the model sees them, and every time after.
+        context.RequestMessages = [.. request.Select(message => ToolResultSpill.Spill(message, run.Execution.ToolResultSpillCharacters)), .. steered];
 
-        List<ChatMessage> given = [.. shown.Select(message => message.ToChatMessage(files, readableReferences))];
+        // An earlier run's long tool results are cut short for the model: this run's own results are read whole.
+        List<ChatMessage> given = [.. shown.Select(message => message.RunId == run.Execution.RunId
+            ? ToolResultSpill.Spill(message.ToChatMessage(files, readableReferences), run.Execution.ToolResultSpillCharacters)
+            : EarlierToolResults.Shorten(message.ToChatMessage(files, readableReferences), run.Execution.EarlierToolResultCharacters))];
 
         given = await Compact(given, TurnsInRun(shown, given), cancellationToken);
 
@@ -312,7 +322,8 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
     /// </summary>
     private async Task<HistorySummary?> ReadSummary(MessageRepository repository, CancellationToken cancellationToken) =>
         run.Execution.Bot.Compaction is CompactionStrategy.Summarization && run.Thread.IsMain
-            && await repository.GetThread(run.Thread.Id, cancellationToken) is { Summary: { } text, SummaryThroughPosition: { } through }
+            && await repository.GetThread(run.Thread.Id, cancellationToken) is { Summary: { } text, SummaryThroughPosition: { } through } thread
+            && through >= (thread.ContextFromPosition ?? 0)
             ? new HistorySummary(text, through)
             : null;
 
@@ -524,7 +535,9 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
         var history = summary is null
             ? await repository.ListMessages(run.Thread.Id, cancellationToken)
             : await repository.ListMessages(run.Thread.Id, summary.ThroughPosition, cancellationToken);
-        IReadOnlyList<Message> messages = [.. history.Where(message => !message.Withheld)];
+        // Nor anything at or before the place where a person cleared the conversation's context.
+        var cleared = run.Thread.ContextFromPosition ?? 0;
+        IReadOnlyList<Message> messages = [.. history.Where(message => !message.Withheld && message.Position > cleared)];
         var unanswered = FindUnansweredCalls(messages, supplied);
 
         if (unanswered.Count == 0)

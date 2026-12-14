@@ -41,7 +41,7 @@ public sealed class BotListViewModelTests : ViewModelTest
         var row = list.Crew.Should().ContainSingle().Subject;
         row.Bot.Name.Should().Be("Marshal");
         Addresses.Bot(row.Bot.Id).Should().Be(Addresses.Bot(botId));
-        list.Facts(row.Bot).Should().Be("@marshal · sample-default");
+        list.Facts(row.Bot).Should().Be(("@marshal", "sample-default", (string?)null));
         (row.Bot.Status is "paused").Should().BeTrue();
         BotListViewModel.PausedBadge.Should().Be("Paused");
     }
@@ -74,7 +74,7 @@ public sealed class BotListViewModelTests : ViewModelTest
         BotListViewModel.BeneathName(top.Bot).Should().Be("Bots under Marshal");
         var beneath = top.Children.Should().ContainSingle().Subject;
         beneath.Bot.Name.Should().Be("Sample helper");
-        list.Facts(beneath.Bot).Should().Be("@sample-helper · sample-default · made by Marshal");
+        list.Facts(beneath.Bot).Should().Be(("@sample-helper", "sample-default", "Made by Marshal"));
         list.ShowsAddUnder.Should().BeTrue();
         BotSummary[] rows = [top.Bot, beneath.Bot];
         rows.Select(BotListViewModel.AddUnderLabel).Should().Equal("New bot under Marshal", "New bot under Sample helper");

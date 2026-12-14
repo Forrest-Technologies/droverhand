@@ -271,6 +271,25 @@ public sealed partial class DroverApi
         Post<SendMessageResponse>($"{Space(spaceId)}/threads/{threadId}/messages/{messageId}/edit", new EditMessageRequest(text), cancellationToken);
 
     /// <summary>
+    /// Clears the conversation's context: the messages stay, and from now on the bot is given nothing said up to this
+    /// point. Throws <see cref="DroverApiException"/> with 409 while the bot works on the thread.
+    /// </summary>
+    public Task<ThreadSummary> ClearConversationContext(Guid spaceId, Guid threadId, CancellationToken cancellationToken = default) =>
+        Post<ThreadSummary>($"{Space(spaceId)}/threads/{threadId}/context/clear", null, cancellationToken);
+
+    /// <summary>Gives the bot the whole conversation again after its context was cleared.</summary>
+    public Task<ThreadSummary> RestoreConversationContext(Guid spaceId, Guid threadId, CancellationToken cancellationToken = default) =>
+        Post<ThreadSummary>($"{Space(spaceId)}/threads/{threadId}/context/restore", null, cancellationToken);
+
+    /// <summary>
+    /// Starts a side chat with the same bot, private to the caller, that holds what was said up to and including the
+    /// message: the words and files, without the tool work behind a reply. The conversation forked from is unchanged.
+    /// Throws <see cref="DroverApiException"/> with 409 while the reply is still being written.
+    /// </summary>
+    public Task<ThreadSummary> ForkConversation(Guid spaceId, Guid threadId, Guid messageId, CancellationToken cancellationToken = default) =>
+        Post<ThreadSummary>($"{Space(spaceId)}/threads/{threadId}/messages/{messageId}/fork", null, cancellationToken);
+
+    /// <summary>
     /// Deletes a message of the person's, or a reply written for them with the messages of its run. The answer says
     /// until when it can be put back with <see cref="RestoreMessage"/>. Throws <see cref="DroverApiException"/> with
     /// 409 while the bot works on the thread, and 403 for someone else's message.

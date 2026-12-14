@@ -33,10 +33,19 @@ public sealed class MenuItem : PlainButton
     /// </summary>
     public static MenuItem Marked(IconName icon, string label, bool removes = false, bool opensFlyout = false)
     {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace3") };
+        var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        var words = new TextBlock
+        {
+            Text = label,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(words, 1);
         content.Children.Add(new Icon { NameOfIcon = icon, VerticalAlignment = VerticalAlignment.Center });
-        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-        var item = new MenuItem { Content = content, HorizontalContentAlignment = HorizontalAlignment.Left, OpensFlyout = opensFlyout };
+        content.Children.Add(words);
+        var item = new MenuItem { Content = content, OpensFlyout = opensFlyout };
         if (removes)
         {
             (item.Ink, item.HoverInk) = ("DvDanger", "DvDanger");

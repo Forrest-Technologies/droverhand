@@ -10,7 +10,7 @@ public sealed class FailureLine : Grid
 
     private readonly Facet frame = new();
 
-    private readonly TextBlock title = Styles.Text(null);
+    private readonly TextBlock title = Styles.Text(null, "DvTextLabel");
 
     private readonly Button retry = new() { Kind = ButtonKind.Primary, Content = "Try again", HorizontalAlignment = HorizontalAlignment.Left };
 
@@ -21,9 +21,13 @@ public sealed class FailureLine : Grid
         VerticalAlignment = VerticalAlignment.Center,
     };
 
-    private readonly Disclosure report = new() { Title = "What the server reported" };
-
-    private readonly Border reportBox = new();
+    private readonly Disclosure report = new()
+    {
+        Title = "What the server reported",
+        Dense = true,
+        TitleWeight = "DvWeightLabel",
+        Inset = "DvSpace2",
+    };
 
     private readonly TextBlock reported = Styles.Text(null, "DvTextMono");
 
@@ -33,16 +37,11 @@ public sealed class FailureLine : Grid
 
     public FailureLine()
     {
-        title.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
-        title.LineHeight = Tokens.Number("DvText14") * Tokens.Number("DvLeadingHeading");
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level3);
         AutomationProperties.SetLandmarkType(this, AutomationLandmarkType.Custom);
 
         reported.IsTextSelectionEnabled = true;
-        reportBox.Child = reported;
-        reportBox.Padding = new(Tokens.Number("DvSpace3"));
-        reportBox.CornerRadius = new(Tokens.Number("DvRadiusControl"));
-        report.Body = reportBox;
+        report.Body = reported;
 
         // Not disabled while asking: the button keeps focus, says it is busy, and a second press does nothing.
         retry.Click += (_, _) =>
@@ -53,15 +52,20 @@ public sealed class FailureLine : Grid
             }
         };
 
-        var actions = new FlowPanel { Gap = Tokens.Number("DvSpace3") };
+        var actions = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         actions.Children.Add(retry);
         actions.Children.Add(openLimits);
+        actions.Children.Add(report);
+        report.RegisterPropertyChangedCallback(Disclosure.OpenProperty, (_, _) =>
+        {
+            FlowPanel.SetFullRow(report, report.Open);
+            actions.InvalidateMeasure();
+        });
 
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+        var column = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
         column.Children.Add(title);
         column.Children.Add(actions);
-        column.Children.Add(report);
-        frame.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace3"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace4"));
+        frame.Padding = new(Tokens.Number("DvSpace3"));
         frame.Children.Add(column);
         Children.Add(frame);
         this.WhenShownOrRethemed(Paint);
@@ -153,7 +157,6 @@ public sealed class FailureLine : Grid
     private void Paint()
     {
         frame.Edge = Tokens.Brush(this, "DvDanger");
-        reportBox.Background = Tokens.Brush(this, "DvBg2");
         reported.Foreground = Tokens.Brush(this, "DvText2");
     }
 

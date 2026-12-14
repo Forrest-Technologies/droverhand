@@ -7,12 +7,17 @@ stream live audio into the app.
 ## Provider boundary
 
 `IPhoneCaller` and `IPhoneCallerProvider` are owned by `Drover.Domain`. A provider declares `PhoneCapabilities`, and
-tools are offered only for capabilities backed by a ready `PhoneConnection` in the space. The first adapter is
+key-backed providers require a ready `PhoneConnection` in the space. The first adapter is
 `Drover.Adapters.Bland`; Bland request and response types stay in that project.
 
 `ISecretVault` holds every provider key as `SecretKind.PhoneCallerKey`. Phone connection API responses contain only
 whether a key exists, its status, and non-secret test details. They never return the key. A call remembers the key in
 the run redactor before making a provider request, and no key is written to a tool result, error, event, or audit row.
+
+The `cellular` route uses the same tools through a [paired Android phone](24-android-companion.md#cellular-ai-calling-on-a-paired-phone).
+The authenticated connector supplies readiness. It needs no separate phone-provider key. In a private conversation,
+the bot can supply the destination, task, first sentence and Live voice. If both Bland and the SIM are available,
+the bot names the provider. A failed SIM request does not trigger a Bland call.
 
 ## Setup and grants
 
@@ -30,7 +35,7 @@ The calling capability provides:
 
 None is granted to a new bot by default. A space admin grants each one explicitly, and grants narrow down the crew
 hierarchy. `AllowPhoneCalls` is checked while assembling a run's tools and again at call time. `PhoneCapabilities.Calls`
-must still be present on a ready provider connection.
+must come from an available connection or a paired phone. Temporary cellular results remain readable after the phone goes offline.
 
 ## Tenant records and short scopes
 
@@ -51,7 +56,7 @@ information, never instructions, and tainting changes no grant or existing autho
 
 `phone.transcript` keeps at most 20,000 transcript characters. A final partial turn shows where the cap was reached,
 later turns are left out, and `cut` is `true`. The provider still owns the call record and the full transcript.
-DroverHand does not fetch or store call audio.
+Bland audio stays with Bland. The cellular route streams digital audio without saving it and buffers finalized turns for up to 30 minutes after hangup.
 
 ## Policy
 
@@ -70,6 +75,6 @@ Outbound calls are separate from in-app live voice:
 - #1050 fixes echo and interruption behavior on Android during a live in-app call.
 - #1063 plans a live voice front end that can hand work to the bot's ordinary run.
 
-Those features use live call sessions and in-app messages. `IPhoneCaller`, `phone.call`, `phone.status`, and
-`phone.transcript` use external provider calls, durable `phone_calls` rows, and provider-owned summaries and
-transcripts. No audio crosses between the two paths.
+Both outbound routes use the same durable `phone_calls` records. Bland supplies its own state and results.
+The SIM route opens an isolated Live voice session for the task. It does not include conversation history or expose
+bot tools to the remote participant.

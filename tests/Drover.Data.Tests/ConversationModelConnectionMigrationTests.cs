@@ -42,8 +42,11 @@ public sealed class ConversationModelConnectionMigrationTests(PostgresFixture po
         var after = await ThreadFileNode(scratch);
 
         await using var session = await TenantSession.Open(provider, world.SpaceA, world.UserA1);
+        // Only the columns this migration is about: the schema stops here, before later columns exist.
         var thread = await session.Db.Threads.AsNoTracking()
-            .SingleAsync(row => row.Id == threadId, TestContext.Current.CancellationToken);
+            .Where(row => row.Id == threadId)
+            .Select(row => new { row.Model, row.ReasoningEffort, row.WebSearch })
+            .SingleAsync(TestContext.Current.CancellationToken);
         thread.Model.Should().Be("legacy-choice", "the stored choice is untouched");
         thread.ReasoningEffort.Should().BeNull("null follows the bot's effort, as every conversation did before");
         thread.WebSearch.Should().BeNull("null follows the bot's web search, as every conversation did before");

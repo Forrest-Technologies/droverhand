@@ -122,6 +122,51 @@ public sealed class GeminiRealtimeVoiceTests
     }
 
     [Fact]
+    public async Task A_deferred_opening_is_not_sent_until_the_participant_answers_and_starts_only_once()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var listening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using var server = builder.Build();
+        server.UseWebSockets();
+        server.Map(GeminiProvider.LivePath, async context =>
+        {
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            await Receive(socket, "setup", context.RequestAborted);
+            await Send(socket, """{"setupComplete":{}}""", context.RequestAborted);
+            listening.SetResult();
+            var input = await Receive(socket, "realtimeInput", context.RequestAborted);
+            sent.SetResult(input.GetProperty("text").GetString());
+            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, context.RequestAborted);
+        });
+        await server.StartAsync(cancellation);
+        var clients = new ServiceCollection();
+        clients.AddGeminiProvider();
+        clients.AddHttpClient(GeminiProvider.LiveHttpClientName)
+            .AddHttpMessageHandler(() => new FixtureSocketHandler(new Uri(server.Urls.Single())));
+        await using var services = clients.BuildServiceProvider();
+        var adapter = services.GetRequiredService<IRealtimeVoice>();
+        var connection = new ModelEndpoint(GeminiProvider.ConnectionKind, GeminiProvider.BaseAddress);
+        var options = new RealtimeVoiceOptions("sample-live", "Kore", "Speak the disclosure.")
+        {
+            OpeningLine = "Hello, I am an AI voice.",
+            DeferOpeningLine = true,
+        };
+
+        await using var call = await adapter.Open(connection, TestKeys.Generate(), options, cancellation);
+        await listening.Task.WaitAsync(cancellation);
+        var premature = await Task.WhenAny(sent.Task, Task.Delay(TimeSpan.FromMilliseconds(100), cancellation));
+        premature.Should().NotBe(sent.Task);
+        await call.BeginConversation(cancellation);
+        await call.BeginConversation(cancellation);
+
+        (await sent.Task.WaitAsync(cancellation)).Should().Contain("Hello, I am an AI voice.");
+    }
+
+    [Fact]
     public async Task Catalog_marks_only_bidirectional_models_for_calls_and_keeps_the_chat_model()
     {
         var script = new GeminiScript(ScriptedAnswer.Json(new

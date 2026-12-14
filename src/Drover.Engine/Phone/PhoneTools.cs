@@ -11,7 +11,9 @@ public static class PhoneTools
         """
         Places an outbound phone call through a ready phone provider connected to this space. The number must be E.164.
         The task and optional first sentence are the words the caller may speak. Emergency and premium-rate numbers
-        are refused. Omit provider when only one ready provider can place calls; otherwise name its kind.
+        are refused. A paired Companion phone offers provider "cellular" through its SIM. Omit provider when only one
+        ready provider can place calls; otherwise name its kind. On cellular calls, the AI identifies itself and
+        requests consent before the supplied first sentence.
         """;
 
     private const string RecordUnavailableNote =
@@ -64,13 +66,14 @@ public static class PhoneTools
             PlaceCall(
                 provider.GetRequiredService<IOptions<DeploymentPolicyOptions>>()
                     .Value.Rules.MaxPhoneCallMinutes,
-                provider.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(PhoneTools))))
-            .AddSingleton(_ => Status())
-            .AddSingleton(_ => Transcript());
+                provider.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(PhoneTools)),
+                provider.GetRequiredService<CellularCalls>()))
+            .AddSingleton(provider => Status(provider.GetRequiredService<CellularCalls>()))
+            .AddSingleton(provider => Transcript(provider.GetRequiredService<CellularCalls>()));
 
     public static bool IsPhoneTool(string name) => Names.Contains(name, StringComparer.Ordinal);
 
-    public static BuiltinTool PlaceCall(int maxDurationMinutes, ILogger logger) =>
+    public static BuiltinTool PlaceCall(int maxDurationMinutes, ILogger logger, CellularCalls cellular) =>
         new(
             CallName,
             "Place a phone call",
@@ -89,20 +92,46 @@ public static class PhoneTools
                     cancellationToken);
                 var plan = Read(storedArguments, maxDurationMinutes);
                 EnsureCallable(plan.PhoneNumber);
+                var privateConversation = call.AudienceUserId == call.Tenant.UserId;
+                EnsureCellularPrivate(call, plan.Provider);
                 var prepared = await call.Tenant.Transact(
                     services => services.GetRequiredService<PhoneCallService>()
-                        .Prepare(plan.Provider, cancellationToken),
+                        .Prepare(plan.Provider, cancellationToken, privateConversation),
                     cancellationToken);
-                var apiKey = prepared.ApiKey
-                    ?? throw new InvalidOperationException("The phone provider selection did not reveal its key.");
-                call.RememberSecret(apiKey);
+                EnsureCellularPrivate(call, prepared.Kind);
 
                 PlacedPhoneCall placed;
 
                 try
                 {
                     using var outbound = OutboundAttempt.Begin(prepared.Policy);
-                    placed = await prepared.Provider.CreateClient(apiKey).PlaceCall(plan.Request, cancellationToken);
+                    if (prepared.Kind == PhoneCallService.CellularKind)
+                    {
+                        if (call.Approved && plan.CellularDeviceId is null)
+                        {
+                            throw new BuiltinToolException("The approved phone is no longer available. Request a new call.");
+                        }
+
+                        var expectedDevice = plan.CellularDeviceId
+                            ?? cellular.Device(call.Tenant.SpaceId, call.Tenant.UserId);
+                        placed = await cellular.Place(
+                            call.Tenant.SpaceId,
+                            call.Tenant.UserId,
+                            call.BotId,
+                            call.ToolCallId,
+                            plan.Request,
+                            expectedDevice,
+                            call.RunId,
+                            cancellationToken);
+                    }
+                    else
+                    {
+                        var apiKey = prepared.ApiKey
+                            ?? throw new InvalidOperationException("The phone provider selection did not reveal its key.");
+                        call.RememberSecret(apiKey);
+                        placed = await prepared.Provider!.CreateClient(apiKey)
+                            .PlaceCall(plan.Request, cancellationToken);
+                    }
                 }
                 catch (PhoneCallerException exception)
                 {
@@ -119,7 +148,7 @@ public static class PhoneTools
                     AudienceUserId = call.AudienceUserId,
                     RunId = call.RunId,
                     PrincipalUserId = call.Tenant.UserId,
-                    ProviderKind = prepared.Provider.Kind,
+                    ProviderKind = prepared.Kind,
                     ProviderCallId = placed.CallId,
                     PhoneNumber = plan.PhoneNumber,
                     TaskSummary = plan.Task,
@@ -132,8 +161,8 @@ public static class PhoneTools
                 {
                     call_id = placed.CallId,
                     status = Words.Of(placed.Status),
-                    provider = prepared.Provider.Kind,
-                    provider_display_name = prepared.Provider.DisplayName,
+                    provider = prepared.Kind,
+                    provider_display_name = prepared.DisplayName,
                     phone_number = plan.PhoneNumber,
                     task = plan.Task,
                     first_sentence = plan.FirstSentence,
@@ -149,28 +178,38 @@ public static class PhoneTools
             {
                 var plan = Read(call.Arguments, maxDurationMinutes);
                 EnsureCallable(plan.PhoneNumber);
+                var privateConversation = call.AudienceUserId == call.Tenant.UserId;
+                EnsureCellularPrivate(call, plan.Provider);
 
                 try
                 {
                     var selected = await call.Tenant.Transact(
                         services => services.GetRequiredService<PhoneCallService>()
-                            .DescribeProvider(plan.Provider, cancellationToken),
+                            .DescribeProvider(plan.Provider, cancellationToken, privateConversation),
                         cancellationToken);
+                    EnsureCellularPrivate(call, selected.Kind);
+                    var device = selected.Kind == PhoneCallService.CellularKind
+                        ? cellular.Device(call.Tenant.SpaceId, call.Tenant.UserId)
+                            ?? throw new BuiltinToolException("The paired phone became unavailable.")
+                        : (Guid?)null;
                     return new(
-                        WithProvider(call.Arguments, selected.Provider.Kind),
-                        Describe(plan, selected.Provider.DisplayName));
+                        WithProvider(call.Arguments, selected.Kind, device),
+                        Describe(plan, selected.DisplayName));
                 }
                 catch (BuiltinToolException exception)
                 {
                     var refusedProvider = plan.Provider ?? "__unavailable__";
                     return new(
-                        WithProvider(call.Arguments, refusedProvider),
+                        WithProvider(
+                            call.Arguments,
+                            refusedProvider,
+                            refusedProvider == PhoneCallService.CellularKind ? Guid.Empty : null),
                         Describe(plan, exception.Message));
                 }
             },
         };
 
-    public static BuiltinTool Status() =>
+    public static BuiltinTool Status(CellularCalls cellular) =>
         new(
             StatusName,
             "Check a phone call",
@@ -184,7 +223,8 @@ public static class PhoneTools
                     services => services.GetRequiredService<PhoneCallService>()
                         .PrepareRead(callId, cancellationToken),
                     cancellationToken);
-                var details = await GetDetails(call, read, cancellationToken);
+                EnsureCellularPrivate(call, read.Connection.Kind);
+                var details = await GetDetails(call, read, cellular, cancellationToken);
 
                 await call.Tenant.Transact(
                     services => services.GetRequiredService<PhoneCallService>()
@@ -212,7 +252,7 @@ public static class PhoneTools
             IsIdempotent = true,
         };
 
-    public static BuiltinTool Transcript() =>
+    public static BuiltinTool Transcript(CellularCalls cellular) =>
         new(
             TranscriptName,
             "Read a call transcript",
@@ -226,8 +266,12 @@ public static class PhoneTools
                     services => services.GetRequiredService<PhoneCallService>()
                         .PrepareRead(callId, cancellationToken),
                     cancellationToken);
-                var details = await GetDetails(call, read, cancellationToken);
+                EnsureCellularPrivate(call, read.Connection.Kind);
+                var details = await GetDetails(call, read, cellular, cancellationToken);
                 var (turns, cut) = BoundTranscript(details.Transcript);
+                var note = read.Connection.Kind == PhoneCallService.CellularKind
+                    ? $"{TranscriptNote} AI turns show generated speech. They cannot confirm the recipient heard it. Report failures without guessing the cause."
+                    : TranscriptNote;
 
                 await call.Taint();
 
@@ -245,8 +289,8 @@ public static class PhoneTools
                     }),
                     cut,
                     note = cut
-                        ? $"{TranscriptNote} Only the first {MaxTranscriptCharacters} transcript characters are shown."
-                        : TranscriptNote,
+                        ? $"{note} Only the first {MaxTranscriptCharacters} transcript characters are shown."
+                        : note,
                 });
             })
         {
@@ -352,19 +396,25 @@ public static class PhoneTools
 
         var duration = Math.Min(requestedDuration, maxDurationMinutes);
         var provider = Optional(arguments, "provider");
+        var cellularDeviceId = OptionalGuid(arguments, "cellular_connector_id");
         return new(
             phoneNumber,
             task,
             voice,
             firstSentence,
             provider,
+            cellularDeviceId,
             new PlacePhoneCallRequest(phoneNumber, task, voice, duration, firstSentence));
     }
 
-    private static JsonElement WithProvider(JsonElement arguments, string providerKind)
+    private static JsonElement WithProvider(JsonElement arguments, string providerKind, Guid? cellularDeviceId)
     {
         var value = JsonNode.Parse(arguments.GetRawText())!.AsObject();
         value["provider"] = providerKind;
+        if (cellularDeviceId is { } deviceId)
+        {
+            value["cellular_connector_id"] = deviceId;
+        }
         return JsonSerializer.SerializeToElement(value);
     }
 
@@ -394,7 +444,7 @@ public static class PhoneTools
                 "first_sentence": {
                   "type": "string",
                   "maxLength": 300,
-                  "description": "Optional exact first sentence to speak after the call connects."
+                  "description": "Optional exact first sentence. Cellular calls play it after AI disclosure and consent."
                 },
                 "provider": {
                   "type": "string",
@@ -427,8 +477,21 @@ public static class PhoneTools
     private static async Task<PhoneCallDetails> GetDetails(
         BuiltinToolCall call,
         PhoneCallRead read,
+        CellularCalls cellular,
         CancellationToken cancellationToken)
     {
+        if (read.Connection.Kind == PhoneCallService.CellularKind)
+        {
+            try
+            {
+                return cellular.Read(call.Tenant.SpaceId, call.Tenant.UserId, read.ProviderCallId);
+            }
+            catch (PhoneCallerException exception)
+            {
+                throw new BuiltinToolException(call.Redact(exception.Message));
+            }
+        }
+
         var apiKey = read.Connection.ApiKey
             ?? throw new InvalidOperationException("The phone provider selection did not reveal its key.");
         call.RememberSecret(apiKey);
@@ -436,7 +499,7 @@ public static class PhoneTools
         try
         {
             using var outbound = OutboundAttempt.Begin(read.Connection.Policy);
-            return await read.Connection.Provider.CreateClient(apiKey)
+            return await read.Connection.Provider!.CreateClient(apiKey)
                 .GetCall(read.ProviderCallId, cancellationToken);
         }
         catch (PhoneCallerException exception)
@@ -483,6 +546,14 @@ public static class PhoneTools
         }
     }
 
+    private static void EnsureCellularPrivate(BuiltinToolCall call, string? providerKind)
+    {
+        if (providerKind == PhoneCallService.CellularKind && call.AudienceUserId != call.Tenant.UserId)
+        {
+            throw new BuiltinToolException("This phone's SIM is available only in a private conversation with you.");
+        }
+    }
+
     private static string Required(JsonElement arguments, string name)
     {
         if (arguments.ValueKind is JsonValueKind.Object
@@ -523,6 +594,18 @@ public static class PhoneTools
             : throw new BuiltinToolException($"The argument {name} must be an integer.");
     }
 
+    private static Guid? OptionalGuid(JsonElement arguments, string name)
+    {
+        if (arguments.ValueKind is not JsonValueKind.Object || !arguments.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind is JsonValueKind.String && Guid.TryParse(value.GetString(), out var id)
+            ? id
+            : throw new BuiltinToolException($"The argument {name} must be an id.");
+    }
+
     #endregion
 
     #region Nested Types
@@ -533,6 +616,7 @@ public static class PhoneTools
         string? Voice,
         string? FirstSentence,
         string? Provider,
+        Guid? CellularDeviceId,
         PlacePhoneCallRequest Request);
 
     #endregion

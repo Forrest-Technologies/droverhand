@@ -50,7 +50,7 @@ public sealed class HandoffNoteTests
         card.ParametersSet();
 
         card.Title.Should().Be("Atlas asked");
-        card.ClosedTask.Should().Be(item.Task);
+        card.ClosedPreview.Should().Be(item.Task);
         card.State.Should().Be("Done");
         card.TaskTitle.Should().Be("Task");
         card.AnswerTitle.Should().Be("Answer");

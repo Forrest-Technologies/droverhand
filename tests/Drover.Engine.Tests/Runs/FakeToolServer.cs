@@ -35,16 +35,26 @@ public sealed class FakeToolServer : IToolSource
 
     #region Public Methods
 
-    public FakeToolServer Offer(string name, string description, bool readOnly, Func<JsonElement, ToolEndpoint, ToolOutcome> answer)
+    public FakeToolServer Offer(
+        string name,
+        string description,
+        bool readOnly,
+        Func<JsonElement, ToolEndpoint, ToolOutcome> answer,
+        string inputSchema = """{"type":"object","properties":{}}""")
     {
         Tools.RemoveAll(tool => tool.Name == name);
-        Tools.Add(new ListedTool(name, null, description, JsonElement.Parse("""{"type":"object","properties":{}}""")) { ClaimsReadOnly = readOnly });
+        Tools.Add(new ListedTool(name, null, description, JsonElement.Parse(inputSchema)) { ClaimsReadOnly = readOnly });
         answers[name] = answer;
         return this;
     }
 
-    public FakeToolServer Offer(string name, string description, bool readOnly, string resultJson) =>
-        Offer(name, description, readOnly, (_, _) => new ToolOutcome(JsonElement.Parse(resultJson)));
+    public FakeToolServer Offer(
+        string name,
+        string description,
+        bool readOnly,
+        string resultJson,
+        string inputSchema = """{"type":"object","properties":{}}""") =>
+        Offer(name, description, readOnly, (_, _) => new ToolOutcome(JsonElement.Parse(resultJson)), inputSchema);
 
     public int Count(string tool) => calls.Count(call => call.Tool == tool);
 

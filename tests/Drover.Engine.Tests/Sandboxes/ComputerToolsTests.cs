@@ -31,6 +31,7 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
 
         run.Status.Should().Be(RunStatus.Completed);
         run.Tainted.Should().BeFalse("the sandbox cannot reach the network");
+        world.Script.Instructions[0].Should().Contain("Sandbox network is off");
         world.Model.ImagesSeen.Select(images => images.Count).Should().Equal(0, 1, 0);
         var shown = world.Model.ImagesSeen[1].Single();
         shown.MediaType.Should().Be("image/png");
@@ -488,6 +489,7 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
             db.BotAncestors.Add(new BotAncestor { AncestorBotId = owner.Id, DescendantBotId = owner.Id, Distance = 0 });
             db.BotAncestors.Add(new BotAncestor { AncestorBotId = owner.Id, DescendantBotId = world.BotId, Distance = 1 });
             var member = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            member.SandboxPolicy = SandboxPolicy.Subtree;
             member.ParentBotId = owner.Id;
             member.Depth = 1;
             return owner.Id;

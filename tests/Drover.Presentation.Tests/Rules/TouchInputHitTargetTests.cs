@@ -24,11 +24,12 @@ public sealed class TouchInputHitTargetTests
     }
 
     [Fact]
-    public void Conversation_search_clear_refuses_focus_on_a_coarse_pointer()
+    public void Conversation_search_actions_refuse_focus_on_a_coarse_pointer()
     {
         var search = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/ConversationSearch.cs").Text;
 
         search.Should().Contain("Targets.IsCoarse");
+        search.Should().Contain("submit.AllowFocusOnInteraction = false");
         search.Should().Contain("clear.AllowFocusOnInteraction = false");
     }
 
@@ -56,14 +57,38 @@ public sealed class TouchInputHitTargetTests
     }
 
     [Fact]
-    public void Browser_accessibility_adapter_gives_semantic_text_fields_pointer_events()
+    public void Browser_accessibility_adapter_gives_semantic_text_fields_pointer_events_for_a_finger_only()
     {
         var nativeRoot = Path.Combine(Repository.Root, "src", "Drover.Native");
         var adapter = File.ReadAllText(Path.Combine(nativeRoot, "Platforms", "WebAssembly", "WasmScripts", "Accessibility.js"));
 
         adapter.Should().Contain("#uno-semantics-root input, #uno-semantics-root textarea");
-        adapter.Should().Contain("pointer-events: auto !important");
-        adapter.Should().Contain("semanticPointer");
+        adapter.Should().Contain(
+            "@media (pointer: coarse) { ${semanticText} { pointer-events: auto !important; } }",
+            "a tap must reach the field to open the soft keyboard, and a mouse press must reach only the canvas");
+        adapter.Should().NotContain("semanticPointer", "a field that takes a mouse press places its own caret by the browser's layout");
+    }
+
+    [Fact]
+    public void Every_text_input_stays_where_a_mouse_press_focuses_it()
+    {
+        var files = Repository.NativeFiles(".cs").ToDictionary(file => file.Path, file => file.Text);
+
+        foreach (var path in new[] { "Controls/Field.cs", "Controls/TextArea.cs", "Controls/SearchBox.cs", "Chat/Composer.cs", "Chat/SecretInputCall.cs" })
+        {
+            files[path].Should().Contain(".StaysWherePressed();", $"{path} makes a text input, and focus by a press must not scroll it");
+        }
+    }
+
+    [Fact]
+    public void Browser_accessibility_adapter_leaves_a_press_on_a_text_field_to_the_canvas()
+    {
+        var nativeRoot = Path.Combine(Repository.Root, "src", "Drover.Native");
+        var adapter = File.ReadAllText(Path.Combine(nativeRoot, "Platforms", "WebAssembly", "WasmScripts", "Accessibility.js"));
+
+        adapter.Should().Contain("event.target.closest(semanticLink)");
+        adapter.Should().NotContain("event.target.closest(semanticPointer)", "the canvas places the caret, so it must receive the press");
+        adapter.Should().NotContain("event.target.closest(semanticText)", "the canvas places the caret, so it must receive the press");
     }
 
     [Fact]

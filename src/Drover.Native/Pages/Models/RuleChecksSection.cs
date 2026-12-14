@@ -9,7 +9,9 @@ internal sealed class RuleChecksSection : Grid
 
     private readonly TextBlock details = Styles.Text(null, "DvTextSecondary");
 
-    private readonly TextBlock checkedAt = Styles.Text(null, "DvTextSecondary");
+    private readonly StackPanel summary = new();
+
+    private readonly TextBlock checkedAt = Styles.Text(null, "DvTextCaption");
 
     private readonly StatusNote sectionProblem = new() { Kind = NoteKind.Danger };
 
@@ -121,10 +123,10 @@ internal sealed class RuleChecksSection : Grid
         edit = PageParts.Action("Edit connection", StartConfiguration, Refresh);
         test = PageParts.Action("Test", model.Test, Refresh);
         replace = PageParts.Action("Replace key", StartReplacement, Refresh);
-        remove = PageParts.Action("Disconnect", model.OpenDisconnect, Refresh);
+        remove = PageParts.Action("Disconnect", model.OpenDisconnect, Refresh, kind: ButtonKind.Danger);
         actions = PageParts.Row(retry, connect, edit, test, replace, remove);
         Children.Add(PageParts.Card(
-            PageParts.CardTitle("Rule checks"), details, checkedAt, sectionProblem, testResult, busy,
+            PageParts.CardTitle("Rule checks"), details, summary, checkedAt, sectionProblem, testResult, busy,
             actions));
         Children.Add(configure);
         Children.Add(replacement);
@@ -274,7 +276,14 @@ internal sealed class RuleChecksSection : Grid
         var connection = model.State is { JudgedRulesAllowed: true } ? model.Connection : null;
         var dialogOpen = model.Editing || model.Replacing || model.ConfirmingDisconnect;
         SetText(details, StateWords());
-        SetText(checkedAt, connection?.TestedAt is { } date ? $"Last tested {date.ToLocalTime():g}" : null);
+        summary.Children.Clear();
+        if (connection is not null)
+        {
+            ShowConnection(connection);
+        }
+
+        summary.Shown(connection is not null);
+        SetText(checkedAt, connection?.TestedAt is { } date ? $"Last tested {date.ToLocalTime():d MMM yyyy, HH:mm}" : null);
         sectionProblem.Text = model.LoadProblem ?? (dialogOpen ? null : model.Problem ?? connection?.LastError);
         testResult.Text = dialogOpen ? null : model.TestMessage;
         SetText(busy, model.State is null && model.LoadProblem is null
@@ -299,23 +308,32 @@ internal sealed class RuleChecksSection : Grid
         null when model.LoadProblem is not null => "DroverHand could not load rule checks.",
         null => null,
         { JudgedRulesAllowed: false } => "Rule checks are turned off on this server.",
-        { Connection: { } connection } => ConnectionWords(connection),
+        { Connection: not null } => null,
         { Kinds.Count: 0 } => "This server offers no decision model.",
         _ when model.CanEdit => "Rules written as a sentence are checked by a decision model. Connect one to use them.",
         _ => "An owner or admin can connect a decision model to check rules written as a sentence.",
     };
 
-    private static string ConnectionWords(DecisionModelResponse connection)
+    private void ShowConnection(DecisionModelResponse connection)
     {
-        var status = connection.Status switch
+        var (status, kind) = connection.Status switch
         {
-            "ready" => "Connected",
-            "failed" => "Test failed",
-            "disabled" => "Off",
-            _ => "Needs a test",
+            "ready" => ("Connected", BadgeKind.Ok),
+            "failed" => ("Test failed", BadgeKind.Danger),
+            "disabled" => ("Off", BadgeKind.Neutral),
+            _ => ("Needs a test", BadgeKind.Warn),
         };
-        var key = connection.HasKey ? "key stored" : "no key stored";
-        return $"{connection.DisplayName} · {connection.Model} · {key} · {status}";
+        var title = new FlexPanel
+        {
+            Gap = Tokens.Number("DvSpace2"),
+            RowGap = Tokens.Number("DvSpace1"),
+            Justify = FlexJustify.SpaceBetween,
+        };
+        title.Children.Add(Styles.Text(connection.DisplayName, "DvTextLabel").Inked("DvText"));
+        title.Children.Add(new Badge { Text = status, Kind = kind, Wraps = true });
+        summary.Children.Add(title);
+        summary.Children.Add(BotParts.Mono(connection.Model));
+        summary.Children.Add(Styles.Text(connection.HasKey ? "Key stored" : "No key stored", "DvTextCaption"));
     }
 
     private void RefreshConfiguration()

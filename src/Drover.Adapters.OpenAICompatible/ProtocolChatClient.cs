@@ -61,9 +61,10 @@ internal sealed class ProtocolChatClient(HttpClient httpClient, ModelEndpoint en
 
     #region Private Methods
 
-    /// <summary>The bot's settings fill what the call leaves unset.</summary>
+    /// <summary>The bot's settings fill what the call leaves unset, and tool schemas are cut to what every provider takes.</summary>
     internal static ModelChatOptions WithDefaults(ModelChatOptions options, ModelSettings settings) => options with
     {
+        Tools = CompatibleToolSchema.Simplify(options.Tools),
         Temperature = options.Temperature ?? (float?)settings.Temperature,
         MaxOutputTokens = options.MaxOutputTokens ?? settings.MaxOutputTokens,
         ReasoningEffort = options.ReasoningEffort ?? settings.ReasoningEffort,
@@ -112,7 +113,7 @@ internal sealed class ProtocolChatClient(HttpClient httpClient, ModelEndpoint en
     };
 
     internal static ModelProviderException WithHeaders(ModelProviderException failure, IReadOnlyDictionary<string, string> headers) =>
-        new(failure.Failure, failure.Message, failure.RetryAfter) { ResponseHeaders = headers, HttpStatus = failure.HttpStatus };
+        new(failure.Failure, failure.Message, failure.RetryAfter) { ResponseHeaders = headers, HttpStatus = failure.HttpStatus, ProviderReason = failure.ProviderReason };
 
     private static JsonElement ReadData(BinaryData data)
     {

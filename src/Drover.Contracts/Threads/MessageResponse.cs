@@ -6,7 +6,8 @@ namespace Drover.Contracts.Threads;
 /// <see cref="Steers"/> says a pending message joins at the working run's next step, not after it.
 /// <see cref="ScheduleId"/> is set on a message a schedule sent for its author, who did not type it, and
 /// <see cref="ScheduleCron"/> is that schedule's time while the schedule still exists.
-/// <see cref="RunPrincipalUserId"/> is the person the run that wrote the message acts for, when a run wrote it.
+/// <see cref="RunPrincipalUserId"/> is the person the run that wrote the message acts for, when a run wrote it; for a
+/// reply no run wrote, such as a fork's copy, it is the person whose private conversation holds it.
 /// <see cref="Model"/> is the model that wrote a bot's reply, when the server kept it.
 /// <see cref="Versions"/> is set when the message's place in the conversation has more than one version: a person
 /// edited their message, or asked for another reply. It holds the id of every version, oldest first, this one among

@@ -28,7 +28,6 @@ public sealed class CrewList : Grid
     public CrewList()
     {
         Children.Add(new ArrowKeyZone { Items = list });
-        this.WhenShownOrRethemed(Paint);
     }
 
     #endregion
@@ -181,8 +180,6 @@ public sealed class CrewList : Grid
         {
             list.Children.Add(Item(node));
         }
-
-        Paint();
     }
 
     // A bot's row, and under it the bots it manages, beside the connector that runs down from under its head.
@@ -193,46 +190,15 @@ public sealed class CrewList : Grid
             rows[node.Bot.Id] = row = new();
         }
 
-        var item = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
+        var item = new StackPanel();
         item.Children.Add(row.Cell);
 
         if (node.Children.Count > 0)
         {
-            var beneath = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
-            foreach (var child in node.Children)
-            {
-                beneath.Children.Add(Item(child));
-            }
-
-            item.Children.Add(new Border
-            {
-                Tag = nameof(CrewList),
-                Child = beneath,
-                Margin = new(Tokens.Number("DvSpace3") + Tokens.Number("DvSpace4"), 0, 0, 0),
-                Padding = new(Tokens.Number("DvSpace2"), 0, 0, 0),
-                BorderThickness = new(Tokens.Number("DvBorder"), 0, 0, 0),
-            });
+            item.Children.Add(new CrewBranch(node.Children.Select(Item)));
         }
 
         return item;
-    }
-
-    private void Paint() => PaintBranches(list);
-
-    private void PaintBranches(Panel panel)
-    {
-        foreach (var child in panel.Children)
-        {
-            if (child is Border { Tag: nameof(CrewList), Child: Panel beneath } branch)
-            {
-                branch.BorderBrush = Tokens.Brush(this, "DvLine");
-                PaintBranches(beneath);
-            }
-            else if (child is Panel inner)
-            {
-                PaintBranches(inner);
-            }
-        }
     }
 
     #endregion
@@ -271,22 +237,20 @@ public sealed class CrewList : Grid
             var words = new FlowPanel { Gap = Tokens.Number("DvSpace1"), VerticalAlignment = VerticalAlignment.Center };
             words.Children.Add(name);
             words.Children.Add(attention);
+            words.Children.Add(paused);
             AutomationProperties.SetAccessibilityView(name, AccessibilityView.Raw);
 
-            var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
+            var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
             content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             content.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             SetColumn(words, 1);
-            SetColumn(paused, 2);
             paused.VerticalAlignment = VerticalAlignment.Center;
             content.Children.Add(avatar);
             content.Children.Add(words);
-            content.Children.Add(paused);
 
             link.Content = content;
             link.MinHeight = Targets.Row;
-            link.Padding = Tokens.Space("DvSpace3", "DvSpace1");
+            link.Padding = Tokens.Space("DvSpace2", "DvSpace1");
             ArrowKeyZone.SetIsItem(link, true);
             AutomationProperties.SetAutomationId(link, "CrewRow");
 
@@ -335,6 +299,7 @@ public sealed class CrewList : Grid
             avatar.ImageUrl = picture;
             avatar.State = BotLookState.Of(working.Contains(bot.Id), forYou.GetValueOrDefault(bot.Id));
             name.Text = bot.Name;
+            name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[selected ? "DvWeightHeading" : "DvWeightLabel"];
             attention.Attention = forBot;
             paused.Visibility = ChatRows.IsPaused(bot) ? Visibility.Visible : Visibility.Collapsed;
             link.Refresh();

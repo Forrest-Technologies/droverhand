@@ -8,7 +8,7 @@ internal sealed class TimelineNodeButton : Pressable
 {
     #region Private Fields
 
-    private readonly TextBlock label = Styles.Text(null);
+    private readonly TextBlock label = Styles.Text(null, "DvTextLabel");
 
     private readonly TextBlock summary = Styles.Text(null, "DvTextCaption");
 
@@ -38,11 +38,10 @@ internal sealed class TimelineNodeButton : Pressable
         summary.TextWrapping = TextWrapping.NoWrap;
         summary.TextTrimming = TextTrimming.CharacterEllipsis;
 
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
+        var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         column.Children.Add(label);
         column.Children.Add(summary);
-        column.Children.Add(state);
-        layers.Children.Add(column);
+        layers.Children.Add(new StatusRow(column, state));
         Content = layers;
         Node = node;
         Show(node, isOpen, edge);

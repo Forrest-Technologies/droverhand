@@ -16,11 +16,11 @@ internal sealed class GitView : StackPanel
 
     private readonly StatusNote notice = new() { Kind = NoteKind.Ok };
 
-    private readonly StackPanel content = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel content = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly Sheet sheet = new();
 
-    private readonly StackPanel sheetBody = new() { Spacing = Tokens.Number("DvSpace5") };
+    private readonly StackPanel sheetBody = new() { Spacing = Tokens.Number("DvSpace4") };
 
     private readonly StatusNote sheetProblem = new() { Kind = NoteKind.Danger };
 
@@ -253,7 +253,7 @@ internal sealed class GitView : StackPanel
         AutomationProperties.SetName(code, $"{GitViewModel.CodeName}: {model.Code}");
         var copy = new CopyButton { Label = GitViewModel.CopyCodeWords, Text = () => model.Code ?? string.Empty, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetAutomationId(copy, "GitCopyCode");
-        var codeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
+        var codeRow = new FlexPanel { Gap = Tokens.Number("DvSpace2") };
         codeRow.Children.Add(code);
         codeRow.Children.Add(copy);
 
@@ -311,7 +311,7 @@ internal sealed class GitView : StackPanel
 
     private FlowPanel FoundRow(GitSignInAccount account)
     {
-        var login = BotParts.Mono(account.Login);
+        var login = Styles.Text(account.Login, "DvTextLabel").Inked("DvText");
         login.VerticalAlignment = VerticalAlignment.Center;
         var kind = BotParts.Hint(GitViewModel.KindWords(account.Kind));
         kind.VerticalAlignment = VerticalAlignment.Center;
@@ -379,7 +379,6 @@ internal sealed class GitView : StackPanel
     private Facet Account(GitAccountResponse account)
     {
         var login = PageParts.CardTitle(account.Login);
-        login.FontFamily = Tokens.FontMono;
         var lines = PageParts.Column();
         lines.Spacing = Tokens.Number("DvSpace1");
         if (account.Bots.Count == 0)
@@ -404,10 +403,10 @@ internal sealed class GitView : StackPanel
         };
         if (account.UsesPersonalAccess)
         {
-            more.Items.Add(PageParts.MenuEntry(GitViewModel.SeeReachItemWords(account), () => model.SeeReach(account), !model.Busy));
+            more.Items.Add(PageParts.MenuEntry(IconName.Project, GitViewModel.SeeReachItemWords(account), () => model.SeeReach(account), !model.Busy));
         }
 
-        more.Items.Add(PageParts.MenuEntry(GitViewModel.DisconnectItemWords(account), () => model.AskToDisconnect(account), !model.Busy));
+        more.Items.Add(PageParts.MenuEntry(IconName.Remove, GitViewModel.DisconnectItemWords(account), () => model.AskToDisconnect(account), !model.Busy, removes: true));
 
         return PageParts.Card(login, BotParts.Hint(model.Facts(account)), lines, PageParts.Row(choose, more));
     }

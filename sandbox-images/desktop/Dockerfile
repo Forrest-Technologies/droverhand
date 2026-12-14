@@ -206,16 +206,15 @@ RUN apt-get update \
 
 # Firefox reads the proxy address from the environment but not the login inside it, so one started from a bot's
 # command, rather than from the desktop, stops at a proxy sign-in box. The desktop runs a relay on 127.0.0.1:3128
-# that adds the login (DesktopCommands.ProxyLoginRelay); this wrapper points Firefox at it whenever it is up, and
-# otherwise leaves the environment as it is. The 3128 here must match DesktopCommands.RelayPort.
+# that adds the login (DesktopCommands.ProxyLoginRelay). This wrapper points Firefox only at that loopback relay; if
+# the relay is unavailable, Firefox fails locally instead of asking the person for Drover's proxy login. The 3128 here
+# must match DesktopCommands.RelayPort.
 RUN printf '%s\n' \
         '#!/bin/bash' \
         'case "${HTTPS_PROXY:-}" in' \
         '  http://*:*@*)' \
-        '    if (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null; then' \
-        '      relay=http://127.0.0.1:3128' \
-        '      export HTTPS_PROXY=$relay HTTP_PROXY=$relay https_proxy=$relay http_proxy=$relay' \
-        '    fi' \
+        '    relay=http://127.0.0.1:3128' \
+        '    export HTTPS_PROXY=$relay HTTP_PROXY=$relay https_proxy=$relay http_proxy=$relay' \
         '    ;;' \
         'esac' \
         'exec /usr/bin/firefox-esr "$@"' \

@@ -84,7 +84,9 @@ public sealed class SandboxSectionViewModel(BotEditorViewModel editor)
     public string? ProviderNote => editor.SandboxOptions.Available ? null : NoProvider;
 
     /// <summary>How the sandbox is now, with a way to its screen, when the bot has one.</summary>
-    public string? Live => editor.SandboxStatus is { Available: true, HasSandbox: true } live ? SandboxWords.Summary(live, DateTimeOffset.UtcNow) : null;
+    public (string State, BadgeKind Kind, string? LastUsed)? Live => editor.SandboxStatus is { Available: true, HasSandbox: true } live
+        ? (SandboxWords.State(live), SandboxWords.Badge(live.State), live.State is "none" ? null : SandboxWords.LastUsed(live.LastUsedAt, DateTimeOffset.UtcNow))
+        : null;
 
     public string SandboxAddress => Addresses.BotSandbox(editor.BotId);
 
@@ -105,7 +107,7 @@ public sealed class SandboxSectionViewModel(BotEditorViewModel editor)
     public string Meaning => Draft.SandboxPolicy switch
     {
         "private" => "Only this bot uses its sandbox. Nothing another bot does can touch its files.",
-        "subtree" => "This bot and every bot beneath it work in the same files and can change each other's work.",
+        "subtree" => "Bots in this branch set to share use the same desktop and files. Private bots keep their own.",
         "named" => "The bots you choose work in the same files as this one and can change its work.",
         _ => "This bot runs no code and keeps no files of its own.",
     };

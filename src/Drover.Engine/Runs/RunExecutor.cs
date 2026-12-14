@@ -43,6 +43,12 @@ public sealed partial class RunExecutor(
     /// <summary>How long <c>sys.claim_runs</c> and a renewal lease a run for.</summary>
     private static readonly TimeSpan leaseDuration = TimeSpan.FromSeconds(45);
 
+    /// <summary>The most recently used tools read for a run; more than any run lists past its limit.</summary>
+    private const int MaxRecentTools = 50;
+
+    /// <summary>How much of the person's message picks likely tools. The start of a message says what it is about.</summary>
+    private const int MaxToolQueryCharacters = 1_000;
+
     private static readonly string[] toolEventTypes = [RunEventTypes.ToolRequested, RunEventTypes.ToolCompleted];
 
     private static readonly string[] approvalEventTypes = [RunEventTypes.ToolApprovalRequested, RunEventTypes.RunWaiting];
@@ -350,13 +356,28 @@ public sealed partial class RunExecutor(
         var delivered = await services.GetRequiredService<MessageRepository>().ListDeliveredMessages(run.ThreadId, runId, cancellationToken);
 
         var bots = services.GetRequiredService<BotRepository>();
-        var sandboxHasScreen = await SandboxHasScreen(bots, bot, granted, cancellationToken);
+        var sandbox = await WorkingSandbox(bots, bot, granted, cancellationToken);
         var localReach = await LocalReachOf(services, run, granted, cancellationToken);
-        var children = bot is not null && HasHandoffGrant(granted, DelegateTool.Name)
-            ? (await bots.ListChildren(bot.Id, cancellationToken)).FindAll(child => child.AcceptsBotRequests)
+        var canMessage = deployment.Value.Rules.AllowBotMessaging && HasHandoffGrant(granted, DelegateTool.MessageBotName);
+        var canDelegate = HasHandoffGrant(granted, DelegateTool.Name);
+        var chain = run.ParentRunId is not null && (canMessage || canDelegate)
+            ? await services.GetRequiredService<RunRepository>().ListSelfAndAncestors(runId, cancellationToken)
             : [];
-        var recipients = bot is not null && deployment.Value.Rules.AllowBotMessaging && HasHandoffGrant(granted, DelegateTool.MessageBotName)
-            ? (await bots.ListBots(cancellationToken)).FindAll(target => target.Id != bot.Id && target.AcceptsBotRequests)
+
+        if (run.IsBotRequest)
+        {
+            // One second opinion per request. A second opinion answers directly, even after a restart.
+            var remaining = chain.Any(link => link.Id == run.ParentRunId && link.IsBotRequest) ? 0 : 1;
+            limits = limits with { MaxDelegations = Math.Min(limits.MaxDelegations, remaining) };
+        }
+
+        bool Accepts(Bot target) => target.Id != run.BotId && target.AcceptsBotRequests && !chain.Any(link => link.BotId == target.Id);
+
+        var children = bot is not null && canDelegate
+            ? (await bots.ListChildren(bot.Id, cancellationToken)).FindAll(Accepts)
+            : [];
+        var recipients = bot is not null && canMessage && limits.MaxDelegations > 0
+            ? (await bots.ListBots(cancellationToken)).FindAll(Accepts)
             : [];
 
         // The notes the bot keeps about the run's person, read in this transaction, as that person. Whether the run is
@@ -386,13 +407,27 @@ public sealed partial class RunExecutor(
 
         var memoryUnavailableNoted = (await events.ListEventsOfRun(runId, [RunEventTypes.MemoryServiceUnavailable], cancellationToken)).Count > 0;
         var phoneCapabilities = granted.Any(grantedTool => PhoneTools.IsPhoneTool(grantedTool.Tool.Name))
-            ? await services.GetRequiredService<PhoneConnectionService>().ReadyCapabilities(cancellationToken)
+            ? await services.GetRequiredService<PhoneConnectionService>().ReadyCapabilities(
+                thread?.AudienceUserId == run.PrincipalUserId,
+                cancellationToken)
             : PhoneCapabilities.None;
         var latestPersonMessage = bot is { MemorySettings.Enabled: true }
             && thread is { Origin: not ThreadOrigin.Delegation }
             && thread.AudienceUserId == run.PrincipalUserId
             && run.ParentRunId is null
             ? await ReadLatestPersonMessage(services, thread.Id, run.TriggerMessageId, cancellationToken)
+            : null;
+
+        // Past the run's direct limit, the tools the bot used lately and the person's own words pick which tool
+        // servers' tools stay listed, so the model seldom has to look one up.
+        var splits = options.Value.DirectToolLimit > 0 && granted.Count > options.Value.DirectToolLimit && bot is not null;
+        var recentToolIds = splits && options.Value.RecentToolDays > 0
+            ? await services.GetRequiredService<ToolCallRepository>().ListRecentToolIds(
+                run.SpaceId, bot!.Id, time.GetUtcNow().AddDays(-options.Value.RecentToolDays), MaxRecentTools, cancellationToken)
+            : (IReadOnlyList<Guid>)[];
+        var toolQuery = splits && run.TriggerMessageId is { } triggerId
+            && await services.GetRequiredService<MessageRepository>().FindMessage(triggerId, cancellationToken) is { } trigger
+            ? Cut(MemoryFeed.SpokenText(trigger), MaxToolQueryCharacters)
             : null;
 
         Project? project = null;
@@ -434,10 +469,14 @@ public sealed partial class RunExecutor(
             toolModelNames,
             entry?.EffectiveCapabilities,
             phoneCapabilities,
+            thread?.AudienceUserId == run.PrincipalUserId
+                && services.GetRequiredService<CellularCalls>().HasHistory(run.SpaceId, run.PrincipalUserId),
             memory,
             plan,
             memoryUnavailableNoted,
             latestPersonMessage,
+            recentToolIds,
+            string.IsNullOrWhiteSpace(toolQuery) ? null : toolQuery,
             children,
             recipients,
             project,
@@ -447,7 +486,7 @@ public sealed partial class RunExecutor(
             passFeedback,
             added,
             approvalLevel,
-            sandboxHasScreen,
+            sandbox,
             localReach is { Usable.Count: > 0 },
             localReach?.Usable.Any(computer => computer.Connector.Agents.Count > 0) ?? false,
             LocalScreenPlatformsOf(localReach),
@@ -456,23 +495,20 @@ public sealed partial class RunExecutor(
                 : []);
     }
 
-    /// <summary>
-    /// Whether the sandbox the bot works in is set to have a screen. That is the Desktop switch of the sandbox's
-    /// owner: a bot in a <c>subtree</c> share works on its owner's sandbox, made by the owner's settings, so its own
-    /// switch decides nothing. Read only when a computer tool is granted.
-    /// </summary>
-    private static async Task<bool> SandboxHasScreen(
+    /// <summary>In a shared sandbox the owner's desktop and network settings apply to everyone using it.</summary>
+    private static async Task<SandboxSettings?> WorkingSandbox(
         BotRepository bots, Bot? bot, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken)
     {
         if (bot is null or { SandboxPolicy: SandboxPolicy.None }
-            || !granted.Any(tool => ComputerTools.IsComputerTool(tool.Tool.Name)))
+            || !granted.Any(tool => tool.Tool.SourceKind is ToolSourceKind.Builtin
+                && (ComputerTools.IsComputerTool(tool.Tool.Name) || SandboxTools.IsSandboxTool(tool.Tool.Name))))
         {
-            return false;
+            return null;
         }
 
         var ownerId = SandboxGroups.OwnerOf(bot.Id, await bots.ListSandboxPath(bot.Id, cancellationToken));
         var owner = ownerId == bot.Id ? bot : await bots.FindBot(ownerId, cancellationToken);
-        return owner?.SandboxSettings.Desktop ?? false;
+        return owner?.SandboxSettings;
     }
 
     /// <summary>
@@ -530,6 +566,8 @@ public sealed partial class RunExecutor(
 
         return null;
     }
+
+    private static string Cut(string text, int length) => text.Length <= length ? text : text[..length];
 
     private static bool HasHandoffGrant(IReadOnlyList<GrantedTool> grants, string name) =>
         grants.Any(grant => grant.Effect is GrantEffect.Allow or GrantEffect.Ask
@@ -787,7 +825,7 @@ public sealed partial class RunExecutor(
             // would click blind.
             if (ComputerTools.IsComputerTool(granted.Tool.Name)
                 && !(hasSandbox
-                    && loaded.SandboxHasScreen
+                    && loaded.Sandbox?.Desktop is true
                     && deployment.Value.Rules.AllowDesktopSandboxes
                     && sandboxAvailability.OffersDesktop
                     && (modelSeesImages || bot!.SandboxSettings.ScreenReader is not null)))
@@ -843,7 +881,8 @@ public sealed partial class RunExecutor(
 
             if (PhoneTools.IsPhoneTool(granted.Tool.Name)
                 && (!deployment.Value.Rules.AllowPhoneCalls
-                    || !loaded.PhoneCapabilities.HasFlag(PhoneCapabilities.Calls)))
+                    || (!loaded.PhoneCapabilities.HasFlag(PhoneCapabilities.Calls)
+                        && (!loaded.HasCellularHistory || granted.Tool.Name == PhoneTools.CallName))))
             {
                 return null;
             }
@@ -1128,7 +1167,7 @@ public sealed partial class RunExecutor(
                     await session.Delta("reasoning", delta.Text);
                     break;
                 case ToolCallRequested requested:
-                    await session.RequestTool(requested.CallId, requested.ToolName, requested.Arguments);
+                    await session.RequestTool(requested.CallId, requested.ToolName, requested.Arguments, requested.Via);
                     break;
                 // A result the framework made from a stale session for a call that is to be asked again is not the
                 // call's end: the call runs again, and its own result ends it.
@@ -1136,7 +1175,7 @@ public sealed partial class RunExecutor(
                     await session.CompleteTool(finished.CallId, new ToolOutcome(finished.Result, finished.IsError));
                     break;
                 case ApprovalRequested approval:
-                    await session.RequestTool(approval.CallId, approval.ToolName, approval.Arguments);
+                    await session.RequestTool(approval.CallId, approval.ToolName, approval.Arguments, approval.Via);
                     await governor.RuleOnApprovalRequest(approval.CallId, approval.ToolName, approval.Arguments, cancellationToken);
                     if (await session.SecretOfferProblem(approval.ToolName, approval.CallId) is { } secretProblem)
                     {
@@ -1265,6 +1304,13 @@ public sealed partial class RunExecutor(
                 KeepRecentMessages = loaded.Bot.MemorySettings.KeepRecentMessages,
             },
             Tools = tools,
+            DirectToolLimit = session.Options.DirectToolLimit,
+            ToolFindLimit = session.Options.ToolFindLimit,
+            LikelyToolCount = session.Options.LikelyToolCount,
+            RecentToolIds = loaded.RecentToolIds,
+            ToolQuery = loaded.ToolQuery,
+            EarlierToolResultCharacters = session.Options.EarlierToolResultCharacters,
+            ToolResultSpillCharacters = session.Options.ToolResultSpillCharacters,
             Model = model,
             Memory = OfferedMemoryTools(session, loaded) is { Count: > 0 } offered && loaded.Memory is { } memory
                 ? memory with { CanList = offered.Contains("memory.list") }
@@ -1337,7 +1383,34 @@ public sealed partial class RunExecutor(
         var instructions = session.IsQuietRoutine
             ? JoinInstructions(loaded.Bot!.Instructions, QuietRoutine.Instructions)
             : loaded.Bot!.Instructions;
+        if (loaded.Run.IsBotRequest)
+        {
+            var advice = session.OffersBuiltin(DelegateTool.MessageBotName)
+                ? "You may ask for one second opinion on a distinct question if essential."
+                : "Reply directly.";
+            return JoinInstructions(instructions,
+                $"Another bot is waiting for advice only. {advice} Answer briefly from the request and your knowledge. No bot in this exchange can browse, use a computer or take actions. If tools are needed, say what is missing and return immediately. Never forward the task or poll bots for access.");
+        }
+
         instructions = JoinInstructions(instructions, HumanHandoffGuidance);
+
+        if (session.OffersBuiltin(DelegateTool.MessageBotName))
+        {
+            instructions = JoinInstructions(instructions,
+                "Use your own tools for live information and actions. message_bot is advice only. Never relay a tool request or ask around for access. If blocked, tell the person what you tried and what would unblock it.");
+        }
+
+        if (ComputerTools.Names.Any(session.OffersBuiltin) || SandboxTools.Names.Any(session.OffersBuiltin))
+        {
+            if (loaded.Sandbox?.Network is NetworkAccess.Off)
+            {
+                instructions = JoinInstructions(instructions, "Sandbox network is off. Websites cannot load there. Use a separate web tool if available and appropriate, or explain the network setting.");
+            }
+            else if (loaded.Sandbox?.Network is NetworkAccess.Allowlist)
+            {
+                instructions = JoinInstructions(instructions, "The sandbox network allows only named hosts. A blocked site does not mean the desktop is offline.");
+            }
+        }
 
         if (session.OffersBuiltin(LocalBrowser.Name))
         {
@@ -1399,6 +1472,7 @@ public sealed partial class RunExecutor(
             || session.JudgedRuleReaches(tool)
             || session.MayAskLater(tool),
         DefinedByServer = tool.Builtin is null,
+        Group = tool.Builtin is null ? tool.Connection?.Name : null,
     };
 
     #endregion
@@ -1696,7 +1770,13 @@ public sealed partial class RunExecutor(
 
         if (Find<ModelProviderException>(failure) is { } provider)
         {
-            logger.LogWarning("Run {RunId} failed at the model provider: {Failure}", session.RunId, provider.Failure);
+            // The reason is the adapter's sanitized reading of the error body: a code and the fields refused, never the input.
+            logger.LogWarning(
+                "Run {RunId} failed at the model provider: {Failure} (HTTP {Status}) {Reason}",
+                session.RunId,
+                provider.Failure,
+                provider.HttpStatus,
+                provider.ProviderReason);
             return (RunStatus.Failed, null, new RunError(provider.Failure is ModelFailure.TooLong ? "context_too_long" : provider.Failure.ToWireName(), provider.Message));
         }
 
@@ -2094,10 +2174,13 @@ public sealed partial class RunExecutor(
         IReadOnlyDictionary<Guid, string> ToolModelNames,
         ModelCapabilities? Capabilities,
         PhoneCapabilities PhoneCapabilities,
+        bool HasCellularHistory,
         RecalledMemory? Memory,
         RecalledPlan? Plan,
         bool MemoryUnavailableNoted,
         string? LatestPersonMessage,
+        IReadOnlyList<Guid> RecentToolIds,
+        string? ToolQuery,
         IReadOnlyList<Bot> Children,
         IReadOnlyList<Bot> Recipients,
         Project? Project,
@@ -2107,7 +2190,7 @@ public sealed partial class RunExecutor(
         string? PassFeedback,
         AddedInstructions Added,
         ApprovalLevel ApprovalLevel,
-        bool SandboxHasScreen,
+        SandboxSettings? Sandbox,
         bool LocalUsable,
         bool LocalAgentUsable,
         IReadOnlyList<string> LocalScreenPlatforms,

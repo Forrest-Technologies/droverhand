@@ -13,7 +13,7 @@ public sealed class MemoryPanel : Grid
 
     private readonly Batch batch;
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace4"), Padding = new(Tokens.Number("DvSpace4")) };
+    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace2"), Padding = new(Tokens.Number("DvSpace3")) };
 
     private readonly TextBlock loading = Styles.Text(null, "DvTextSecondary");
 
@@ -39,7 +39,7 @@ public sealed class MemoryPanel : Grid
 
     private readonly Dictionary<Guid, IconButton> changeButtons = [];
 
-    private readonly Dictionary<Guid, Button> removeButtons = [];
+    private readonly Dictionary<Guid, IconButton> removeButtons = [];
 
     private TextArea? editField;
 
@@ -262,7 +262,7 @@ public sealed class MemoryPanel : Grid
             {
                 Role = FacetRole.Control,
                 Fill = Tokens.Brush(this, "DvBg2"),
-                Padding = new(Tokens.Number("DvSpace3")),
+                Padding = Tokens.Space("DvSpace3", "DvSpace2"),
             };
             frame.Children.Add(changeable && model.Editing == note.Id ? EditForm(note) : Shown(note, changeable));
             notes.Children.Add(frame);
@@ -285,7 +285,7 @@ public sealed class MemoryPanel : Grid
 
         var form = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
         form.Children.Add(field);
-        form.Children.Add(Actions(save, cancel));
+        form.Children.Add(new FlowPanel { Gap = Tokens.Number("DvSpace2"), Children = { save, cancel } });
         return form;
     }
 
@@ -300,37 +300,22 @@ public sealed class MemoryPanel : Grid
             origin.Inlines.Add(link);
         }
 
-        var remove = new Button { Content = MemoryPanelViewModel.RemoveAction };
-        AutomationProperties.SetName(remove, MemoryPanelViewModel.RemoveName(note));
+        var remove = new IconButton { Icon = IconName.Remove, Label = MemoryPanelViewModel.RemoveName(note) };
         remove.Click += (_, _) => model.RemoveNote(note);
         removeButtons[note.Id] = remove;
 
-        var actions = Actions(remove);
+        IconButton? change = null;
         if (changeable)
         {
-            // Changing a note is known by the edit icon; its name says which note, also as its tooltip.
-            var change = new IconButton { Icon = IconName.Edit, Label = MemoryPanelViewModel.ChangeName(note) };
+            change = new IconButton { Icon = IconName.Edit, Label = MemoryPanelViewModel.ChangeName(note) };
             change.Click += (_, _) => model.Edit(note);
             changeButtons[note.Id] = change;
-            actions.Children.Insert(0, change);
         }
 
-        var shown = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+        var shown = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         shown.Children.Add(Styles.Text(note.Text));
-        shown.Children.Add(origin);
-        shown.Children.Add(actions);
+        shown.Children.Add(new NoteFooter(origin, change, remove));
         return shown;
-    }
-
-    private static FlowPanel Actions(params Button[] buttons)
-    {
-        var row = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
-        foreach (var button in buttons)
-        {
-            row.Children.Add(button);
-        }
-
-        return row;
     }
 
     // Where the focus goes once the panel has drawn: into the field, onto a note's Change button, or to adding.
@@ -347,7 +332,7 @@ public sealed class MemoryPanel : Grid
             case { AddField: true }:
                 Pieces.FocusWhenShown(addField, addField.TakeFocus);
                 break;
-            case { Note: { } id } when (changeButtons.GetValueOrDefault(id) as Pressable ?? removeButtons.GetValueOrDefault(id)) is { } button:
+            case { Note: { } id } when (changeButtons.GetValueOrDefault(id) ?? removeButtons.GetValueOrDefault(id)) is { } button:
                 Pieces.FocusWhenShown(button, button.TakeFocus);
                 break;
         }

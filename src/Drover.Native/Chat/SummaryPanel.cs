@@ -37,7 +37,7 @@ public sealed class SummaryPanel : Grid
         failed.Action += async (_, _) => await model.Load();
         AutomationProperties.SetLiveSetting(hint, AutomationLiveSetting.Polite);
 
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace3"), Padding = new(Tokens.Number("DvSpace4")) };
+        var column = new StackPanel { Spacing = Tokens.Number("DvSpace2"), Padding = new(Tokens.Number("DvSpace3")) };
         column.Children.Add(failed);
         column.Children.Add(hint);
         column.Children.Add(facts);

@@ -17,6 +17,8 @@ public sealed partial class ModelConnectionsViewModel(
 
     private readonly Dictionary<Guid, string> problems = [];
 
+    private long catalogReadGeneration;
+
     private NamedProviders? named;
 
     private ModelConnectionSummary? settingsFor;
@@ -166,12 +168,11 @@ public sealed partial class ModelConnectionsViewModel(
     public string? OffWords(ModelConnectionSummary connection) =>
         IsOff(connection) ? $"The operator of this server switched {KindName(connection)} off." : null;
 
+    /// <summary>The provider and the stored key, separate from the status and when it was checked.</summary>
     public string Facts(ModelConnectionSummary connection)
     {
-        var kindWords = KindName(connection);
-        var key = connection.HasKey ? "key stored" : "no key";
-        var checkedWords = connection.LastCheckedAt is { } at ? $"checked {at.ToLocalTime():g}" : "never checked";
-        return $"{kindWords} · {key} · {checkedWords}";
+        var kind = KindName(connection);
+        return connection.HasKey ? $"{kind} key stored" : $"No key stored for {kind}";
     }
 
     /// <summary>The sign-in kind of a connection, as the server describes it, or null for a key connection.</summary>
@@ -190,7 +191,7 @@ public sealed partial class ModelConnectionsViewModel(
 
         return connection.SignIn?.Status switch
         {
-            ModelSignInStatuses.Active => connection.SignIn.AccountLabel is { Length: > 0 } label ? $"Using {provider} {noun} · {label}" : $"Using {provider} {noun}",
+            ModelSignInStatuses.Active => connection.SignIn.AccountLabel is { Length: > 0 } label ? label : $"Using {provider} {noun}",
             ModelSignInStatuses.NeedsSignIn => $"Your {provider} sign-in has ended.",
             ModelSignInStatuses.SignedOut => $"Signed out of your {provider} {noun}.",
             ModelSignInStatuses.None => $"Sign in with your own {provider} {noun} to use it.",
@@ -248,6 +249,12 @@ public sealed partial class ModelConnectionsViewModel(
         Change(connection, async () =>
         {
             await api.SignOutOfModelConnection(SpaceId, connection.Id);
+
+            if (ShownCatalog == connection.Id)
+            {
+                HideCatalog();
+            }
+
             Connections = [.. await api.ListModelConnections(SpaceId)];
             Say(false, $"Signed out of {connection.Name}.");
         });
@@ -378,9 +385,15 @@ public sealed partial class ModelConnectionsViewModel(
     public Task ShowCatalog(ModelConnectionSummary connection) =>
         Change(connection, async () =>
         {
+            var generation = ++catalogReadGeneration;
             ShownCatalog = connection.Id;
             Catalog = null;
-            Catalog = await api.ListModels(SpaceId, connection.Id);
+            var listed = await api.ListModels(SpaceId, connection.Id);
+
+            if (ShownCatalog == connection.Id && catalogReadGeneration == generation)
+            {
+                Catalog = listed;
+            }
         });
 
     /// <summary>What the catalog says a model does with pictures, wherever that came from: the provider or an admin.</summary>
@@ -414,6 +427,7 @@ public sealed partial class ModelConnectionsViewModel(
         await Mutate(async () =>
         {
             var changed = await api.SetModelSettings(SpaceId, connection.Id, Settings.Request());
+            catalogReadGeneration++;
             Catalog = ReplaceRow(changed);
             EditingSettings = false;
             Say(false, $"{changed.DisplayName} was updated.");
@@ -435,6 +449,7 @@ public sealed partial class ModelConnectionsViewModel(
         await Mutate(async () =>
         {
             await api.ClearModelSettings(SpaceId, connection.Id, entry.Model);
+            catalogReadGeneration++;
             Catalog = [.. await api.ListModels(SpaceId, connection.Id)];
             ConfirmingClear = false;
             EditingSettings = false;
@@ -444,6 +459,7 @@ public sealed partial class ModelConnectionsViewModel(
 
     public void HideCatalog()
     {
+        catalogReadGeneration++;
         ShownCatalog = null;
         Catalog = null;
     }
@@ -451,9 +467,23 @@ public sealed partial class ModelConnectionsViewModel(
     public Task RefreshCatalog(ModelConnectionSummary connection) =>
         Change(connection, async () =>
         {
+            var generation = ++catalogReadGeneration;
             var result = await api.RefreshModels(SpaceId, connection.Id);
-            Catalog = result.Models;
-            Say(!result.Succeeded, result.Message ?? (result.Succeeded ? "Model list refreshed." : "The provider could not refresh the model list."));
+            var message = result.Message ?? (result.Succeeded ? "Model list refreshed." : "The provider could not refresh the model list.");
+
+            if (ShownCatalog == connection.Id && catalogReadGeneration == generation)
+            {
+                Catalog = result.Models;
+
+                if (!result.Succeeded)
+                {
+                    problems[connection.Id] = result.Models.Count > 0
+                        ? $"{message} The saved model list is still shown."
+                        : message;
+                }
+            }
+
+            Say(!result.Succeeded, message);
         });
 
     public Task Test(ModelConnectionSummary connection) =>
@@ -556,10 +586,61 @@ public sealed partial class ModelConnectionsViewModel(
             return;
         }
 
+        var connectionId = SignIn.Connection?.Id;
+        var generation = catalogReadGeneration;
         Adding = false;
         SigningInTo = null;
         await Load();
-        Say(false, SignIn.Sentence ?? string.Empty);
+        var stillCurrent = connectionId is { } id
+            ? await ReloadCatalogAfterSignIn(id, generation)
+            : catalogReadGeneration == generation;
+
+        if (stillCurrent)
+        {
+            Say(false, SignIn.Sentence ?? string.Empty);
+        }
+    }
+
+    /// <summary>
+    /// A completed sign-in has already asked the provider for its catalog. Read those stored rows again when they are
+    /// open, without asking the provider twice. A catalog the person hid or replaced while this read waited stays put.
+    /// </summary>
+    private async Task<bool> ReloadCatalogAfterSignIn(Guid connectionId, long expectedGeneration)
+    {
+        if (catalogReadGeneration != expectedGeneration)
+        {
+            return false;
+        }
+
+        if (ShownCatalog != connectionId)
+        {
+            return true;
+        }
+
+        var generation = ++catalogReadGeneration;
+        Catalog = null;
+        problems.Remove(connectionId);
+
+        try
+        {
+            var listed = await api.ListModels(SpaceId, connectionId);
+
+            if (ShownCatalog == connectionId && catalogReadGeneration == generation)
+            {
+                Catalog = listed;
+            }
+        }
+        catch (Exception exception) when (Failures.IsReportable(exception))
+        {
+            logger.LogWarning(exception, "The model catalog could not be read after sign-in for connection {ConnectionId}", connectionId);
+
+            if (ShownCatalog == connectionId && catalogReadGeneration == generation)
+            {
+                problems[connectionId] = Failures.Sentence(exception, "Check that the server is running.");
+            }
+        }
+
+        return catalogReadGeneration == generation;
     }
 
     private ModelSignInFlow MakeSignIn()

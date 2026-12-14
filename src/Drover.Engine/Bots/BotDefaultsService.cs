@@ -489,7 +489,7 @@ public sealed class BotDefaultsService(
         {
             SandboxPolicy.None => "No sandbox",
             SandboxPolicy.Private => "Own sandbox",
-            SandboxPolicy.Subtree => "Sandbox shared with the bots beneath",
+            SandboxPolicy.Subtree => "Sandbox shared with other sharing bots in this branch",
             _ => "Sandbox shared with named bots",
         };
 

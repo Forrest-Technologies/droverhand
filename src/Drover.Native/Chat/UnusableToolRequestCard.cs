@@ -11,7 +11,7 @@ public sealed class UnusableToolRequestCard : Grid
 
     private readonly Facet frame = new();
 
-    private readonly TextBlock title = Styles.Text(null);
+    private readonly TextBlock title = Styles.Text(null, "DvTextLabel");
 
     private readonly TextBlock detail = Styles.Text(null, "DvTextSecondary");
 
@@ -22,9 +22,13 @@ public sealed class UnusableToolRequestCard : Grid
         HorizontalAlignment = HorizontalAlignment.Left,
     };
 
-    private readonly Disclosure disclosure = new() { Title = UnusableToolRequests.OriginalResponseTitle };
-
-    private readonly Border originalBox = new();
+    private readonly Disclosure disclosure = new()
+    {
+        Title = UnusableToolRequests.OriginalResponseTitle,
+        Dense = true,
+        TitleWeight = "DvWeightLabel",
+        Inset = "DvSpace2",
+    };
 
     private readonly TextBlock original = Styles.Text(null, "DvTextMono");
 
@@ -36,15 +40,10 @@ public sealed class UnusableToolRequestCard : Grid
 
     public UnusableToolRequestCard()
     {
-        title.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
-        title.LineHeight = Tokens.Number("DvText14") * Tokens.Number("DvLeadingHeading");
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level3);
         AutomationProperties.SetLandmarkType(this, AutomationLandmarkType.Custom);
 
         original.IsTextSelectionEnabled = true;
-        originalBox.Child = original;
-        originalBox.Padding = new(Tokens.Number("DvSpace3"));
-        originalBox.CornerRadius = new(Tokens.Number("DvRadiusControl"));
         var response = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         response.Children.Add(new CopyButton
         {
@@ -53,7 +52,7 @@ public sealed class UnusableToolRequestCard : Grid
             HorizontalAlignment = HorizontalAlignment.Right,
             Text = () => OriginalResponse ?? string.Empty,
         });
-        response.Children.Add(originalBox);
+        response.Children.Add(original);
         disclosure.Body = response;
 
         retry.Click += (_, _) =>
@@ -68,12 +67,12 @@ public sealed class UnusableToolRequestCard : Grid
         copy.Children.Add(title);
         copy.Children.Add(detail);
 
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+        var column = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
         column.Children.Add(copy);
         column.Children.Add(retry);
         column.Children.Add(disclosure);
 
-        frame.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace3"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace4"));
+        frame.Padding = new(Tokens.Number("DvSpace3"));
         frame.Children.Add(column);
         Children.Add(frame);
         this.WhenShownOrRethemed(Paint);
@@ -147,8 +146,8 @@ public sealed class UnusableToolRequestCard : Grid
 
     private void Paint()
     {
-        frame.Edge = Tokens.Brush(this, "DvWarn");
-        originalBox.Background = Tokens.Brush(this, "DvBg2");
+        frame.Edge = Tokens.Brush(this, "DvLine");
+        title.Foreground = Tokens.Brush(this, "DvWarn");
         original.Foreground = Tokens.Brush(this, "DvText2");
     }
 

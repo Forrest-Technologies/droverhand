@@ -1089,6 +1089,7 @@ public sealed class TalkViewModel(
             pane =>
             {
                 pane.OnThreadChanged = changed => Heard(() => Remember(changed));
+                pane.OnForked = made => Heard(() => Forked(made));
                 pane.OnBusyChanged = busy => Rendered(MainBusyChanged(busy));
                 pane.OnHandoffsChanged = handoffs => Heard(() => mainHandoffs = handoffs);
                 pane.OnOpenScreen = takeover => Heard(() => ScreenTakenOver(takeover));
@@ -1121,6 +1122,7 @@ public sealed class TalkViewModel(
             {
                 pane.OnThreadStarted = made => Heard(() => SideChatStarted(made, pane));
                 pane.OnThreadChanged = changed => Heard(() => Remember(changed));
+                pane.OnForked = made => Heard(() => Forked(made));
                 pane.OnBusyChanged = busy => Rendered(SideBusyChanged(busy));
                 pane.OnHandoffsChanged = handoffs => Heard(() => sideHandoffs = handoffs);
                 pane.OnOpenScreen = takeover => Heard(() => ScreenTakenOver(takeover));
@@ -1328,6 +1330,16 @@ public sealed class TalkViewModel(
         {
             startedThreadId = made.Id;
             navigator.NavigateTo(Addresses.SideChat(made.BotId, made.Id), replace: true);
+        }
+    }
+
+    // A fork is a side chat of the same bot, opened beside the conversation it was forked from.
+    private void Forked(ThreadSummary made)
+    {
+        Remember(made);
+        if (!gone && Shown?.Id == made.BotId)
+        {
+            navigator.NavigateTo(Addresses.SideChat(made.BotId, made.Id));
         }
     }
 

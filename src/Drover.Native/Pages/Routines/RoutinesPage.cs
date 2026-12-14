@@ -15,15 +15,15 @@ public sealed class RoutinesPage : Screen
 
     private readonly ContentPresenter notice = new();
 
-    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace6") };
+    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace4") };
 
     private readonly TextBlock memberNote = Styles.Text(RoutinesPageViewModel.MemberNote, "DvTextSecondary");
 
     private readonly HiddenStatus announcement = new();
 
-    private readonly StackPanel upcoming = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel upcoming = new() { Spacing = Tokens.Number("DvSpace3") };
 
-    private readonly Disclosure off = new() { Title = RoutinesPageViewModel.TurnedOffTitle };
+    private readonly Disclosure off = new() { Title = RoutinesPageViewModel.TurnedOffTitle, Dense = true, SummaryWraps = false };
 
     private readonly StackPanel offRows = new() { Spacing = Tokens.Number("DvSpace2") };
 
@@ -193,15 +193,7 @@ public sealed class RoutinesPage : Screen
     private UIElement Line(RoutineListRow row)
     {
         var words = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
-        var first = new List<UIElement>();
-
-        if (row.Time is not null)
-        {
-            first.Add(Styles.Text(row.Time, "DvTextLabel"));
-        }
-
-        first.Add(Bot(row));
-        words.Children.Add(PageParts.Row([.. first]));
+        words.Children.Add(Heading(row));
         words.Children.Add(Wrapped(row.Sentence, "DvTextParagraph"));
 
         if (row.Cron is not null)
@@ -230,7 +222,7 @@ public sealed class RoutinesPage : Screen
                 Fill = "DvBg1",
                 HoverFill = "DvBg2",
                 Ink = "DvText",
-                Padding = Tokens.Space("DvSpace4", "DvSpace3"),
+                Padding = Tokens.Space("DvSpace3", "DvSpace2"),
                 MinHeight = Targets.Minimum,
                 Content = words,
             };
@@ -239,7 +231,11 @@ public sealed class RoutinesPage : Screen
             return link;
         }
 
-        words.Children.Add(Controls(row));
+        if (row.CanTurnOff || row.Problem is not null)
+        {
+            words.Children.Add(Controls(row));
+        }
+
         var card = PageParts.Card(words);
         AutomationProperties.SetName(card, row.Name);
         return card;
@@ -267,13 +263,28 @@ public sealed class RoutinesPage : Screen
         return controls;
     }
 
-    private static FlowPanel Bot(RoutineListRow row)
+    private static Grid Heading(RoutineListRow row)
     {
+        var line = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        if (row.Time is not null)
+        {
+            var time = Styles.Text(row.Time, "DvTextLabel");
+            time.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
+            time.VerticalAlignment = VerticalAlignment.Center;
+            line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            line.Children.Add(time);
+        }
+
         var avatar = new Avatar { BotName = row.BotName, Hue = row.Hue, ImageUrl = row.Picture, Size = 24, VerticalAlignment = VerticalAlignment.Center };
-        var name = Styles.Text(row.BotName, "DvTextLabel");
-        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        var name = Trimmed(row.BotName, "DvTextLabel");
         name.VerticalAlignment = VerticalAlignment.Center;
-        return PageParts.Row(avatar, name);
+        Grid.SetColumn(avatar, line.ColumnDefinitions.Count);
+        line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(name, line.ColumnDefinitions.Count);
+        line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        line.Children.Add(avatar);
+        line.Children.Add(name);
+        return line;
     }
 
     private static TextBlock Wrapped(string text, string style)
@@ -309,6 +320,7 @@ public sealed class RoutinesPage : Screen
         }
 
         noticeShown = state;
+        notice.Shown(state is not null);
         notice.Content = model.State switch
         {
             RoutinesPageState.Loading => PageParts.Waiting(RoutinesPageViewModel.Loading),

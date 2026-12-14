@@ -15,7 +15,7 @@ internal sealed class UsagePopover
 
     private readonly IconButton close = new() { Icon = IconName.Close, Label = CloseLabel, Ink = "DvText3" };
 
-    private readonly StackPanel content = new() { Spacing = Tokens.Number("DvSpace2") };
+    private readonly Grid content = new() { RowSpacing = Tokens.Number("DvSpace1") };
 
     private readonly Flyout flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
 
@@ -29,7 +29,7 @@ internal sealed class UsagePopover
 
     public UsagePopover()
     {
-        var title = Styles.Text(ReplyUsageViewModel.Label, "DvTextCaption");
+        var title = Styles.Text(ReplyUsageViewModel.Label, "DvTextLabel");
         title.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level2);
         var head = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
@@ -40,8 +40,20 @@ internal sealed class UsagePopover
         head.Children.Add(close);
         close.Click += (_, _) => flyout.Hide();
 
+        // Model paths and separate totals for delegated work can span several lines. Keep Close in
+        // view above the figures even in landscape or with the keyboard still up.
+        var figures = new ScrollViewer
+        {
+            Content = body,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            IsTabStop = false,
+        };
+        content.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
+        Grid.SetRow(figures, 1);
         content.Children.Add(head);
-        content.Children.Add(body);
+        content.Children.Add(figures);
         AutomationProperties.SetName(content, ReplyUsageViewModel.Label);
         flyout.Content = content;
         flyout.Opened += (_, _) => close.TakeFocus();
@@ -96,6 +108,15 @@ internal sealed class UsagePopover
         presenter.Setters.Add(new Setter(Control.CornerRadiusProperty, corners));
         presenter.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(Tokens.Number("DvSpace3"))));
         presenter.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 0d));
+        presenter.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0d));
+        if (from.XamlRoot is { } root)
+        {
+            var gutter = 2 * Tokens.Number("DvSpace2");
+            var width = Math.Clamp(root.Size.Width - gutter, 0, Tokens.Number("DvDialogWidth"));
+            presenter.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, width));
+            presenter.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, Math.Max(0, root.Size.Height - gutter)));
+        }
+
         presenter.Setters.Add(new Setter(Control.IsTabStopProperty, false));
         flyout.FlyoutPresenterStyle = presenter;
         content.RequestedTheme = from.ActualTheme;
@@ -176,7 +197,7 @@ internal sealed class UsagePopover
 
     private TextBlock Line(string text, AutomationLiveSetting live)
     {
-        var shown = Styles.Text(text, "DvTextCaption");
+        var shown = Styles.Text(text, "DvTextSecondary");
         shown.Foreground = Tokens.Brush(content, "DvText2");
         shown.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetLiveSetting(shown, live);

@@ -24,10 +24,12 @@ public sealed class SandboxGroupsTests
     }
 
     [Fact]
-    public void A_bot_below_a_subtree_bot_works_in_that_bots_sandbox_whatever_it_says_for_itself()
+    public void A_private_bot_keeps_its_sandbox_beneath_a_subtree_share()
     {
-        SandboxGroups.OwnerOf(bottom, Path(SandboxPolicy.Private, SandboxPolicy.Subtree, SandboxPolicy.Private)).Should().Be(middle);
-        SandboxGroups.OwnerOf(bottom, Path(SandboxPolicy.Named, SandboxPolicy.Subtree, SandboxPolicy.None)).Should().Be(middle);
+        SandboxGroups.OwnerOf(bottom, Path(SandboxPolicy.Private, SandboxPolicy.Subtree, SandboxPolicy.Private)).Should().Be(bottom);
+        SandboxGroups.OwnerOf(bottom, Path(SandboxPolicy.Named, SandboxPolicy.Subtree, SandboxPolicy.None)).Should().Be(bottom);
+        SandboxGroups.OwnerOf(bottom, Path(SandboxPolicy.Subtree, SandboxPolicy.Named)).Should().Be(bottom);
+        SandboxGroups.OwnerOf(bottom, Path(SandboxPolicy.Subtree, SandboxPolicy.Subtree)).Should().Be(middle);
     }
 
     [Fact]
@@ -73,9 +75,9 @@ public sealed class SandboxGroupsTests
     }
 
     [Fact]
-    public void A_bot_beneath_a_subtree_share_owns_none_of_its_own()
+    public void A_private_bot_beneath_a_subtree_share_still_owns_its_sandbox()
     {
-        SandboxGroups.StillOwns(bottom, SandboxPolicy.Private, Path(SandboxPolicy.Private, SandboxPolicy.Subtree, SandboxPolicy.Private)).Should().BeFalse();
+        SandboxGroups.StillOwns(bottom, SandboxPolicy.Private, Path(SandboxPolicy.Private, SandboxPolicy.Subtree, SandboxPolicy.Private)).Should().BeTrue();
     }
 
     [Fact]

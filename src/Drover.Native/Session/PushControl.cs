@@ -14,7 +14,7 @@ public sealed class PushControl : StackPanel
 
     private readonly TextBlock sentence = Styles.Text(null, "DvTextSecondary");
 
-    private readonly TextBlock contents = Styles.Text(PushWords.Contents);
+    private readonly TextBlock contents = Styles.Text(PushWords.Contents, "DvTextCaption");
 
     private readonly Button action = new();
 
@@ -32,8 +32,6 @@ public sealed class PushControl : StackPanel
         AutomationProperties.SetName(this, Heading);
         action.HorizontalAlignment = HorizontalAlignment.Left;
         action.Click += (_, _) => Toggle?.Invoke(this, EventArgs.Empty);
-        contents.Loaded += (_, _) => contents.Foreground = Tokens.Brush(contents, "DvText3");
-        contents.ActualThemeChanged += (_, _) => contents.Foreground = Tokens.Brush(contents, "DvText3");
         Children.Add(title);
         Children.Add(sentence);
         Children.Add(contents);

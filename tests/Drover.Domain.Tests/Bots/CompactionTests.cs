@@ -77,6 +77,14 @@ public sealed class CompactionTests
         CompactionThreshold.Tokens(null, null, 128_000, null).Should().Be((128_000 - CompactionThreshold.DefaultReserveTokens) / 2);
     }
 
+    [Fact]
+    public void The_default_share_stops_at_the_ceiling_but_a_chosen_share_or_count_does_not()
+    {
+        CompactionThreshold.Tokens(null, null, 1_000_000, 8_000).Should().Be(CompactionThreshold.DefaultCeilingTokens);
+        CompactionThreshold.Tokens(null, 50, 1_000_000, 8_000).Should().Be(496_000);
+        CompactionThreshold.Tokens(200_000, null, 1_000_000, 8_000).Should().Be(200_000);
+    }
+
     [Theory]
     [InlineData(25, 30_000)]
     [InlineData(50, 60_000)]

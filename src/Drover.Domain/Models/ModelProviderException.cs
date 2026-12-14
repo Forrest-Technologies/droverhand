@@ -18,6 +18,9 @@ public sealed class ModelProviderException(
 
     public IReadOnlyDictionary<string, string> ResponseHeaders { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Why the provider refused, sanitized by the adapter, or null when the body said nothing safe to show.</summary>
+    public string? ProviderReason { get; init; }
+
     #endregion
 
     #region Public Methods
@@ -27,7 +30,22 @@ public sealed class ModelProviderException(
         status > 0 ? Describe(status, retryAfter, inner).WithStatus(status) : Describe(status, retryAfter, inner);
 
     private ModelProviderException WithStatus(int status) =>
-        new(Failure, Message, RetryAfter, InnerException) { HttpStatus = status, ResponseHeaders = ResponseHeaders };
+        new(Failure, Message, RetryAfter, InnerException) { HttpStatus = status, ResponseHeaders = ResponseHeaders, ProviderReason = ProviderReason };
+
+    /// <summary>
+    /// Adds why the provider refused, as the adapter read it from the error body. The reason must already be stripped
+    /// of anything that can repeat the person's input: it is shown to everyone who can read the run and written to the
+    /// server log.
+    /// </summary>
+    public ModelProviderException WithReason(string? reason) =>
+        string.IsNullOrWhiteSpace(reason)
+            ? this
+            : new(Failure, $"{Message.TrimEnd('.')}: {reason}", RetryAfter, InnerException)
+            {
+                HttpStatus = HttpStatus,
+                ResponseHeaders = ResponseHeaders,
+                ProviderReason = reason,
+            };
 
     private static ModelProviderException Describe(int status, TimeSpan? retryAfter, Exception? inner) =>
         status switch

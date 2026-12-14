@@ -64,24 +64,22 @@ public static class DesktopCommands
           for attempt in $(seq 1 20); do pgrep -x xfce4-session >/dev/null || break; sleep 0.25; done
         fi
         session_running() { pgrep -x xfce4-session >/dev/null && pgrep -x xfwm4 >/dev/null && pgrep -x xfdesktop >/dev/null; }
-        session_running && exit 0
-        session_age=$(ps -o etimes= -C xfce4-session 2>/dev/null | sort -n | tail -n 1 | tr -d ' ')
-        [ "${session_age:-0}" -ge 90 ] && exit 0
         case "${HTTPS_PROXY:-}" in
           http://*:*@*)
-            if command -v python3 >/dev/null 2>&1; then
+            if ! (exec 3<>/dev/tcp/127.0.0.1/{{RelayPort}}) 2>/dev/null && command -v python3 >/dev/null 2>&1; then
               proxy_relay=$(cat <<'RELAY'
         {{ProxyLoginRelay}}
         RELAY
               )
               DROVER_UPSTREAM_PROXY="$HTTPS_PROXY" setsid -f python3 -c "$proxy_relay" </dev/null >/dev/null 2>&1
               for attempt in $(seq 1 20); do (exec 3<>/dev/tcp/127.0.0.1/{{RelayPort}}) 2>/dev/null && break; sleep 0.1; done
-              if (exec 3<>/dev/tcp/127.0.0.1/{{RelayPort}}) 2>/dev/null; then
-                export HTTPS_PROXY=http://127.0.0.1:{{RelayPort}} HTTP_PROXY=http://127.0.0.1:{{RelayPort}} https_proxy=http://127.0.0.1:{{RelayPort}} http_proxy=http://127.0.0.1:{{RelayPort}}
-              fi
             fi
+            export HTTPS_PROXY=http://127.0.0.1:{{RelayPort}} HTTP_PROXY=http://127.0.0.1:{{RelayPort}} https_proxy=http://127.0.0.1:{{RelayPort}} http_proxy=http://127.0.0.1:{{RelayPort}}
             ;;
         esac
+        session_running && exit 0
+        session_age=$(ps -o etimes= -C xfce4-session 2>/dev/null | sort -n | tail -n 1 | tr -d ' ')
+        [ "${session_age:-0}" -ge 90 ] && exit 0
         printf '%s' "$desktop_version" > /tmp/.drover-desktop
         pgrep -x xfce4-session >/dev/null || setsid -f startxfce4 </dev/null >/dev/null 2>&1
         for attempt in $(seq 1 120); do session_running && sleep 3 && exit 0; sleep 0.5; done

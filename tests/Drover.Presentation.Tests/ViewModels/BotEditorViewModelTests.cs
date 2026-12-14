@@ -1385,7 +1385,7 @@ public sealed class BotEditorViewModelTests : ViewModelTest
         var editor = await OpenEditor();
         editor.Toggle(Sandbox, true);
 
-        editor.SandboxPart.Live.Should().Be("Paused · used 10 minutes ago");
+        editor.SandboxPart.Live.Should().Be(("Paused", BadgeKind.Neutral, "Used 10 minutes ago"));
         SandboxSectionViewModel.OpenSandbox.Should().Be("Open the sandbox");
         editor.SandboxPart.SandboxAddress.Should().Be(Addresses.BotSandbox(botId));
     }

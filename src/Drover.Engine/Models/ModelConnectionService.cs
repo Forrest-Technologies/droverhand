@@ -395,10 +395,11 @@ public sealed class ModelConnectionService(
         }
 
         var asked = await AskCatalog(call, cancellationToken);
+        var stored = false;
 
         if (asked.Value is { } listed)
         {
-            await StoreCatalog(call, listed, cancellationToken);
+            stored = await StoreCatalog(call, listed, cancellationToken);
             logger.LogInformation("Model connection {ConnectionId} listed {ModelCount} models", connectionId, listed.Count);
         }
         else
@@ -409,6 +410,33 @@ public sealed class ModelConnectionService(
         await using var work = await scope.Begin(cancellationToken);
         var catalog = await connections.ListCatalog(connectionId, cancellationToken);
         await work.Commit(cancellationToken);
+
+        if (asked.Value is not null && !stored)
+        {
+            return new ModelRefresh(ModelFailure.Rejected, "The connection changed during refresh. Refresh again.", catalog);
+        }
+
+        if (call.Credential.SignIn is not null && asked.Value is { Count: 0 } && catalog.Count > 0)
+        {
+            return new ModelRefresh(ModelFailure.Rejected, "The provider returned no models for this sign-in.", catalog);
+        }
+
+        if (asked.Value is { Count: > 0 } response)
+        {
+            var ids = response.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
+
+            if (!ids.SetEquals(catalog.Where(entry => entry.State == AvailabilityState.Available).Select(entry => entry.Model)))
+            {
+                return new ModelRefresh(ModelFailure.Rejected, "The saved model list differs from the provider's response. Refresh again.", catalog);
+            }
+
+            if (call.Credential.SignIn is not null)
+            {
+                var message = ids.Count == 1 ? "Your provider listed one model." : $"Your provider listed {ids.Count} models.";
+                return new ModelRefresh(null, message, catalog);
+            }
+        }
+
         return new ModelRefresh(asked.Failure, asked.Value is null ? asked.Message : null, catalog);
     }
 
@@ -578,14 +606,13 @@ public sealed class ModelConnectionService(
     /// Writes the catalog. Two refreshes of one connection can both find a model missing and both add it; the
     /// second save is refused by the primary key, so it starts again and finds the row the first one added.
     /// </summary>
-    private async Task StoreCatalog(PreparedCall call, IReadOnlyList<ModelInfo> models, CancellationToken cancellationToken)
+    private async Task<bool> StoreCatalog(PreparedCall call, IReadOnlyList<ModelInfo> models, CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                await TryStoreCatalog(call, models, cancellationToken);
-                return;
+                return await TryStoreCatalog(call, models, cancellationToken);
             }
             catch (Exception failure) when (ModelConnectionRepository.IsAlreadyStored(failure) && attempt < MaxStoreAttempts)
             {
@@ -594,14 +621,14 @@ public sealed class ModelConnectionService(
         }
     }
 
-    private async Task TryStoreCatalog(PreparedCall call, IReadOnlyList<ModelInfo> models, CancellationToken cancellationToken)
+    private async Task<bool> TryStoreCatalog(PreparedCall call, IReadOnlyList<ModelInfo> models, CancellationToken cancellationToken)
     {
         await using var work = await scope.Begin(cancellationToken);
         var connection = await connections.FindConnection(call.Snapshot.Id, cancellationToken);
 
         if (connection is null || HasChanged(connection, call.Snapshot))
         {
-            return;
+            return false;
         }
 
         var existing = await connections.GetCatalogForUpdate(connection.Id, cancellationToken);
@@ -612,6 +639,7 @@ public sealed class ModelConnectionService(
         }
 
         await work.Commit(cancellationToken);
+        return true;
     }
 
     private static bool HasChanged(ModelConnection now, ModelConnection before) =>

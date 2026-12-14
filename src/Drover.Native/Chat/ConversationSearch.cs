@@ -11,10 +11,12 @@ public sealed class ConversationSearch : StackPanel
 
     private readonly ConversationSearchViewModel model;
 
-    private readonly Field field = new()
+    private readonly SearchBox field = new() { Label = ConversationSearchViewModel.Label };
+
+    private readonly IconButton submit = new()
     {
-        Label = ConversationSearchViewModel.Label,
-        Placeholder = ConversationSearchViewModel.Placeholder,
+        Icon = IconName.ChevronRight,
+        Label = ConversationSearchViewModel.Placeholder,
     };
 
     private readonly IconButton clear = new()
@@ -64,11 +66,12 @@ public sealed class ConversationSearch : StackPanel
     internal ConversationSearch(ConversationSearchViewModel model)
     {
         this.model = model;
-        Spacing = Tokens.Number("DvSpace2");
-        Padding = new(0, 0, 0, Tokens.Number("DvSpace2"));
+        Spacing = Tokens.Number("DvSpace1");
+        Padding = new(0, 0, 0, Tokens.Number("DvSpace1"));
         if (Targets.IsCoarse)
         {
-            // Keep the search field focused so Clear does not dismiss the keyboard before Click fires.
+            // Both actions share one slot. Dismissing the keyboard on touch-down can move it before the tap lands.
+            submit.AllowFocusOnInteraction = false;
             clear.AllowFocusOnInteraction = false;
         }
 
@@ -76,8 +79,10 @@ public sealed class ConversationSearch : StackPanel
         box.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         box.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         Grid.SetColumn(clear, 1);
+        Grid.SetColumn(submit, 1);
         box.Children.Add(field);
         box.Children.Add(clear);
+        box.Children.Add(submit);
 
         results.Items = list;
         Pieces.SayWhenShown(status);
@@ -89,16 +94,25 @@ public sealed class ConversationSearch : StackPanel
         Children.Add(results);
         Children.Add(older);
 
-        field.RegisterPropertyChangedCallback(Field.ValueProperty, (_, _) => model.Query = field.Value);
-        field.Submitted += async (_, _) => await model.Search();
-        field.KeyDown += (_, key) =>
+        field.ValueChanged += (_, _) =>
         {
-            if (key.Key is VirtualKey.Escape && (model.IsActive || field.Value.Length > 0))
+            model.Query = field.Value;
+            ShowSearchActions();
+        };
+        field.PreviewKeyDown += async (_, key) =>
+        {
+            if (key.Key is VirtualKey.Enter)
+            {
+                key.Handled = true;
+                await SearchFor(field.Value);
+            }
+            else if (key.Key is VirtualKey.Escape && (model.IsActive || field.Value.Length > 0))
             {
                 key.Handled = true;
                 ClearAndStay();
             }
         };
+        submit.Click += async (_, _) => await SearchFor(field.Value);
         clear.Click += (_, _) => ClearAndStay();
         mineOnly.RegisterPropertyChangedCallback(Switch.ValueProperty, async (_, _) =>
         {
@@ -109,6 +123,7 @@ public sealed class ConversationSearch : StackPanel
         });
         failed.Action += async (_, _) => await model.Retry();
         nothing.Action += (_, _) => ClearAndStay();
+        nothing.SizeChanged += (_, _) => RefreshEmptyBounds();
         older.Click += async (_, _) => await model.SearchOlder();
 
         model.PropertyChanged += (_, _) => Draw();
@@ -129,7 +144,7 @@ public sealed class ConversationSearch : StackPanel
 
     #region Public Methods
 
-    /// <summary>Types the words into the box and searches for them, as a person would, for the gallery.</summary>
+    /// <summary>Submit the editor's current value even if its last text change is still queued.</summary>
     internal Task SearchFor(string words)
     {
         field.Value = words;
@@ -159,17 +174,45 @@ public sealed class ConversationSearch : StackPanel
             mineOnly.Value = model.MineOnly;
         }
 
-        clear.Visibility = Shown(screen.ShowsClear);
+        ShowSearchActions();
         failed.Visibility = Shown(screen.ShowsFailed);
         failed.Cause = model.Problem ?? ConversationSearchViewModel.FailedTitle;
+        var showingEmpty = screen.ShowsNothing && nothing.Visibility != Visibility.Visible;
         nothing.Visibility = Shown(screen.ShowsNothing);
         nothing.Title = model.NothingTitle;
         nothing.Cause = model.NothingExplanation;
+        if (showingEmpty)
+        {
+            RefreshEmptyBounds();
+        }
+
         older.Visibility = Shown(model.CanSearchOlder);
         results.Visibility = Shown(screen.ShowsResults);
         Say(model.Status);
         ShowHits(screen.ShowsResults ? model.Hits : []);
         ActiveChanged?.Invoke();
+    }
+
+    // The browser can place Clear before the empty message wraps. Refresh only that panel so the field keeps focus.
+    private void RefreshEmptyBounds()
+    {
+        if (OperatingSystem.IsBrowser() && nothing.Visibility is Visibility.Visible)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () => SemanticTree.PutBack(nothing));
+        }
+    }
+
+    // A quiet search leaves the crew a single field. A changed query can be submitted by touch
+    // as well as with Enter. Once searched, the same space returns the person to the crew.
+    private void ShowSearchActions()
+    {
+        var query = field.Value.Trim();
+        var changed = query.Length > 0 && query != model.Searched;
+        var screen = ConversationSearchScreen.For(model.State, model.IsActive, model.Hits.Count > 0);
+        mineOnly.Visibility = Shown(model.MineOnly || model.IsActive || query.Length > 0);
+        submit.Visibility = Shown(changed);
+        clear.Visibility = Shown(!changed && screen.ShowsClear && !screen.ShowsNothing);
     }
 
     private void Say(string? words)
@@ -199,7 +242,7 @@ public sealed class ConversationSearch : StackPanel
 
     private static void Describe(FacetLink link, SearchHitRow hit)
     {
-        var avatar = new Avatar { BotName = hit.BotName, Hue = hit.BotHue, Size = 24, VerticalAlignment = VerticalAlignment.Center };
+        var avatar = new Avatar { BotName = hit.BotName, Hue = hit.BotHue, Size = (int)Tokens.Number("DvAvatar24"), VerticalAlignment = VerticalAlignment.Center };
         var heading = new TextBlock { Text = hit.Heading, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var top = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
         top.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -215,7 +258,7 @@ public sealed class ConversationSearch : StackPanel
 
         link.Content = column;
         link.Address = hit.Href;
-        link.Padding = Tokens.Space("DvSpace3", "DvSpace2");
+        link.Padding = Tokens.Space("DvSpace2", "DvSpace1");
         link.MinHeight = Targets.Minimum;
         AutomationProperties.SetName(link, hit.AccessibleName);
         ArrowKeyZone.SetIsItem(link, true);

@@ -56,9 +56,9 @@ public sealed class ReplyFooterTests
         var reply = new ChatMessage("a", false, "Here is the plan.") { RunId = Guid.CreateVersion7(), FinishesReply = true, EndsReply = true };
 
         ChatRows.FooterParts(reply, canRegenerate: false, canSwitch: false, canReadUsage: true)
-            .Should().Equal(FooterPart.Copy, FooterPart.Usage);
+            .Should().Equal(FooterPart.Usage);
         ChatRows.FooterParts(reply, canRegenerate: false, canSwitch: false, canReadUsage: false)
-            .Should().Equal(FooterPart.Copy);
+            .Should().BeEmpty("the reply copies from beside its words, so a line holding only a second copy is not drawn");
     }
 
     #endregion
@@ -94,7 +94,7 @@ public sealed class ReplyFooterTests
         };
 
         ChatRows.FooterParts(reply, canRegenerate: true, canSwitch: true, canReadUsage: true)
-            .Should().Equal(FooterPart.Copy, FooterPart.ReadAloud, FooterPart.Usage, FooterPart.Regenerate, FooterPart.Versions);
+            .Should().Equal(FooterPart.ReadAloud, FooterPart.Usage, FooterPart.Regenerate, FooterPart.Versions);
         Enum.GetValues<FooterPart>().Should().Equal(
             [FooterPart.Copy, FooterPart.ReadAloud, FooterPart.Usage, FooterPart.Regenerate, FooterPart.Versions],
             "the line places its parts in this order");
@@ -118,7 +118,7 @@ public sealed class ReplyFooterTests
     {
         var reply = new ChatMessage("a", false, "Here is the plan.") { RunId = Guid.CreateVersion7(), FinishesReply = true };
 
-        ChatRows.FooterParts(reply, canRegenerate: true, canSwitch: true, canReadUsage: true).Should().Equal(FooterPart.Copy);
+        ChatRows.FooterParts(reply, canRegenerate: true, canSwitch: true, canReadUsage: true).Should().BeEmpty();
         ChatRows.FooterParts(reply with { Streaming = true }, canRegenerate: true, canSwitch: true, canReadUsage: true).Should().BeEmpty();
     }
 
@@ -233,7 +233,7 @@ public sealed class ReplyFooterTests
         reply.EndsReply.Should().BeFalse("what another member's reply used is theirs to read");
         ChatRows.OffersCopy(reply).Should().BeTrue("copy stands under every finished reply");
         ChatRows.FooterParts(reply, canRegenerate: false, canSwitch: false, canReadUsage: true)
-            .Should().Equal(FooterPart.Copy, FooterPart.ReadAloud);
+            .Should().Equal(FooterPart.ReadAloud);
     }
 
     [Fact]

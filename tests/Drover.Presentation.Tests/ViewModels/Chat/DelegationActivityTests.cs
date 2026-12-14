@@ -33,7 +33,8 @@ public sealed class DelegationActivityTests
         var working = Card(early.AllTools().Single(tool => tool.Delegation is not null).Delegation!);
         working.State.Should().Be("Working");
         working.Edge.Should().Be("DvViolet", "the edge is violet while the work is out");
-        working.Title.Should().Be("Marshal asked Scout: Find three sources on the topic.");
+        working.Title.Should().Be("Marshal asked Scout");
+        working.AccessibleName.Should().Be("Marshal asked Scout: Find three sources on the topic.");
         working.Head.Should().Be(AvatarState.Thinking, "the child's visor breathes while it works");
 
         var live = Live(log, messages, log[^1].Seq, names);
@@ -43,7 +44,7 @@ public sealed class DelegationActivityTests
         Outline(saved).Should().Equal(Outline(live));
         var outer = Card(saved.AllTools().Single(tool => tool.Delegation is not null).Delegation!, open: true);
         outer.State.Should().Be("Done");
-        outer.Edge.Should().Be("DvOk");
+        outer.Edge.Should().BeNull("finished work returns to the resting card edge");
         outer.Item.Task.Should().Be("Find three sources on the topic.\nKeep each to one line.");
         var scoutsCalls = outer.Item.Work.AllTools().ToList();
         scoutsCalls.Where(tool => tool.Delegation is null).Select(tool => tool.Label).Should().Equal(["test.lookup"], "Scout's own call, with the same card");
@@ -51,7 +52,8 @@ public sealed class DelegationActivityTests
         Titles(outer, scoutsCalls, inner).Should().Equal(
             ["What Scout was asked", "What Scout did", "Result", "What Checker was asked", "What Checker answered", "What Scout answered"],
             "a child's last reply is its answer, shown once, whole, at the end");
-        inner.Title.Should().Be("Scout asked Checker: Check that the second source holds up.");
+        inner.Title.Should().Be("Scout asked Checker");
+        inner.AccessibleName.Should().Be("Scout asked Checker: Check that the second source holds up.");
         inner.LinkHref.Should().StartWith($"/talk/{botId}/work/{checker}/");
         inner.Answer!.Trim().Should().Be("The second source holds up.");
         outer.Answer.Should().StartWith("Three sources");

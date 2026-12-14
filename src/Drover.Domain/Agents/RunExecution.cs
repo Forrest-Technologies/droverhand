@@ -31,6 +31,42 @@ public sealed record RunExecution
     public required IReadOnlyList<ToolDefinition> Tools { get; init; }
 
     /// <summary>
+    /// The most tools the model is shown by name. Past it the built-in tools stay listed with the tool servers' tools
+    /// that fit, and the model finds and calls the rest through <c>tools_find</c> and <c>tools_use</c>. Zero lists
+    /// every tool.
+    /// </summary>
+    public int DirectToolLimit { get; init; }
+
+    /// <summary>The most tools one <c>tools_find</c> search returns.</summary>
+    public int ToolFindLimit { get; init; } = 10;
+
+    /// <summary>
+    /// How many tool servers' tools stay listed when a run is past <see cref="DirectToolLimit"/>, even when the built-in
+    /// tools fill the limit on their own: the ones this bot used most recently, then the ones that best match
+    /// <see cref="ToolQuery"/>. They are the tools the model most likely needs, so most runs need no lookup at all.
+    /// </summary>
+    public int LikelyToolCount { get; init; }
+
+    /// <summary>The tools this bot called lately, most recent first. Built-in tools may be among them.</summary>
+    public IReadOnlyList<Guid> RecentToolIds { get; init; } = [];
+
+    /// <summary>What the person asked for in the message that started the run, to pick likely tools by. Null for none.</summary>
+    public string? ToolQuery { get; init; }
+
+    /// <summary>
+    /// How long a tool result from an earlier run in the thread may be before the model is given only its opening.
+    /// This run's own results are always given whole. Zero gives every result whole.
+    /// </summary>
+    public int EarlierToolResultCharacters { get; init; }
+
+    /// <summary>
+    /// How long a result of this run's own tools may be before the model is given its opening and its end, with a note
+    /// to read the rest through <c>tool_result_read</c>. Decided once per result, so the model sees one version of it on
+    /// every call. Zero gives every result whole and offers no reader.
+    /// </summary>
+    public int ToolResultSpillCharacters { get; init; }
+
+    /// <summary>
     /// The model the bot talks to, already built for the bot's connection. The engine owns it: it counts steps and
     /// records usage around every call, and disposes it when the step ends.
     /// </summary>

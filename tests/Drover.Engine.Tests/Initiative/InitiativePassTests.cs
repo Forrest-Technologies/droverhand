@@ -344,6 +344,7 @@ public sealed class InitiativePassTests(PostgresServer postgres)
                 "routine_list",
                 "rule_list",
                 "time_now",
+                LookupTools.ReadResultName,
             ],
             "suggest offers read tools and the plan, and nothing that changes anything");
     }

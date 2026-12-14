@@ -142,8 +142,14 @@ internal sealed class VeniceChatClient(IModelChatClient inner, string modelId, M
         return links.Count > 0 ? [.. contents, new ModelText(string.Empty) { Citations = links }] : contents;
     }
 
+    /// <summary>Venice's quota reset replaces the wait; the status, headers and refusal reason are kept for the run's failure.</summary>
     private static ModelProviderException WithReset(ModelProviderException failure) =>
-        new(failure.Failure, failure.Message, VeniceHeaders.WaitUntilReset(name => failure.ResponseHeaders.GetValueOrDefault(name), DateTimeOffset.UtcNow) ?? failure.RetryAfter);
+        new(failure.Failure, failure.Message, VeniceHeaders.WaitUntilReset(name => failure.ResponseHeaders.GetValueOrDefault(name), DateTimeOffset.UtcNow) ?? failure.RetryAfter)
+        {
+            HttpStatus = failure.HttpStatus,
+            ResponseHeaders = failure.ResponseHeaders,
+            ProviderReason = failure.ProviderReason,
+        };
 
     internal static bool TryMap(Exception exception, out ModelProviderException mapped)
     {

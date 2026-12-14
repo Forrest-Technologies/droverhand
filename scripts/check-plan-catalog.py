@@ -23,7 +23,7 @@ def check(client, models):
     required = max(version(model["minimal_client_version"]) for model in listed)
     if required > current:
         minimum = ".".join(map(str, required))
-        raise SystemExit(f"Listed models need {minimum} or later. Review OpenAIPlanCodeOptions.ClientVersion ({client}).")
+        raise SystemExit(f"Listed models need {minimum} or later. Review OpenAIPlanCodeOptions.MinimumClientVersion ({client}).")
 
 
 def read(url):
@@ -32,7 +32,7 @@ def read(url):
 
 
 if __name__ == "__main__":
-    client, = re.findall(r'public string ClientVersion \{ get; set; \} = "([^"]+)";', OPTIONS.read_text())
+    client, = re.findall(r'private const string MinimumClientVersion = "([^"]+)";', OPTIONS.read_text())
     tag = read("https://api.github.com/repos/openai/codex/releases/latest")["tag_name"]
     if not re.fullmatch(r"rust-v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise SystemExit("Unexpected release tag")

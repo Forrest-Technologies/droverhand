@@ -9,7 +9,7 @@ public abstract class EditorPart : Grid
 {
     #region Private Fields
 
-    private readonly StackPanel parts = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel parts = new() { Spacing = Tokens.Number("DvSpace3") };
 
     #endregion
 

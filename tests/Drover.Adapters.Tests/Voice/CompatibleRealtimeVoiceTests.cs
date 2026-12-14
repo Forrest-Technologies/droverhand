@@ -31,6 +31,10 @@ public sealed class CompatibleRealtimeVoiceTests : IAsyncLifetime
     // The stand-in asks the client to run a tool and waits for its function_call_output + response.create.
     private bool invokesTool;
 
+    private bool deferredOpening;
+
+    private bool refuseConfiguration;
+
     #endregion
 
     #region Lifetime
@@ -222,6 +226,51 @@ public sealed class CompatibleRealtimeVoiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_deferred_opening_is_validated_then_starts_once_after_the_participant_answers()
+    {
+        deferredOpening = true;
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var session = await Open(
+            null,
+            new RealtimeVoiceOptions("gpt-realtime-2.1", "marin", "Short.")
+            {
+                OpeningLine = "Hello, I am an AI voice.",
+                DeferOpeningLine = true,
+            });
+
+        received.Should().ContainSingle(message => message.GetProperty("type").GetString() == "session.update");
+        await session.BeginConversation(cancellation);
+        await session.BeginConversation(cancellation);
+        await scriptDone.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellation);
+
+        var sent = received.ToArray();
+        sent.Select(message => message.GetProperty("type").GetString()).Should().Equal(
+            "session.update",
+            "conversation.item.create",
+            "response.create");
+        sent[1].GetProperty("item").GetProperty("content")[0].GetProperty("text").GetString().Should()
+            .Contain("Hello, I am an AI voice.");
+    }
+
+    [Fact]
+    public async Task A_deferred_opening_surfaces_a_configuration_error_before_it_can_be_started()
+    {
+        refuseConfiguration = true;
+
+        var open = async () => await Open(
+            null,
+            new RealtimeVoiceOptions("gpt-realtime-2.1", "marin", "Short.")
+            {
+                OpeningLine = "Hello.",
+                DeferOpeningLine = true,
+            });
+
+        var failure = (await open.Should().ThrowAsync<ModelProviderException>()).Which;
+        failure.Failure.Should().Be(ModelFailure.Rejected);
+        failure.Message.Should().NotContain("PROVIDER-TEXT");
+    }
+
+    [Fact]
     public void Offers_the_known_voices_of_a_live_model()
     {
         var provider = new OpenAICompatibleProvider(clients);
@@ -369,6 +418,20 @@ public sealed class CompatibleRealtimeVoiceTests : IAsyncLifetime
 
             if (type == "session.update")
             {
+                if (refuseConfiguration)
+                {
+                    await Say(socket, """{"type":"error","error":{"type":"invalid_request_error","code":"invalid_value","message":"PROVIDER-TEXT"}}""", context.RequestAborted);
+                    scriptDone.TrySetResult();
+                    return;
+                }
+
+                await Say(socket, """{"type":"session.updated","session":{}}""", context.RequestAborted);
+
+                if (deferredOpening)
+                {
+                    continue;
+                }
+
                 if (invokesTool)
                 {
                     await Say(
@@ -387,6 +450,13 @@ public sealed class CompatibleRealtimeVoiceTests : IAsyncLifetime
                 await Say(socket, """{"type":"response.created","response":{"status":"in_progress"}}""", context.RequestAborted);
                 await Say(socket, $$"""{"type":"response.output_audio.delta","item_id":"item_1","delta":"{{Convert.ToBase64String(firstAudio)}}"}""", context.RequestAborted);
                 await Say(socket, """{"type":"response.output_audio_transcript.delta","delta":"Two "}""", context.RequestAborted);
+            }
+
+            if (deferredOpening && type == "response.create")
+            {
+                scriptDone.TrySetResult();
+                await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, null, context.RequestAborted);
+                return;
             }
 
             if (type == "input_audio_buffer.append")

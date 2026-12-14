@@ -89,6 +89,13 @@ public partial class Dialog : Grid
         init => surface.Compact = value;
     }
 
+    /// <summary>The body owns the scrollable region and needs the available height for its own layout.</summary>
+    internal bool BodyScrolls
+    {
+        get => surface.BodyScrolls;
+        init => surface.BodyScrolls = value;
+    }
+
     /// <summary>The control that takes the focus when the surface opens, before its own Close button.</summary>
     public FrameworkElement? InitialFocus { get; init; }
 
