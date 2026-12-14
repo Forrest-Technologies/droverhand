@@ -206,6 +206,17 @@ public sealed class ToolLookupTests
     }
 
     [Fact]
+    public async Task Only_the_two_best_matches_carry_their_schema()
+    {
+        var lookup = new ToolLookup([.. Enumerable.Range(1, 6).Select(index => Function($"crm__record_{index:00}", "Reads a record."))], [], 10);
+        var finder = lookup.MetaTools.Single(tool => tool.Name == ToolLookup.FindName);
+
+        var found = (ToolOutcome)(await finder.InvokeAsync(new() { ["query"] = "record", ["limit"] = 5 }, TestContext.Current.CancellationToken))!;
+
+        found.Result.EnumerateArray().Select(tool => tool.TryGetProperty("input_schema", out var _)).Should().Equal(true, true, false, false, false);
+    }
+
+    [Fact]
     public void Find_names_each_group_with_its_count_and_a_few_of_its_tools()
     {
         var finder = Lookup().MetaTools.Single(tool => tool.Name == ToolLookup.FindName);

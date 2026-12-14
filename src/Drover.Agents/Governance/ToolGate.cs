@@ -52,8 +52,9 @@ public sealed class ToolGate(RunContext run, ILogger logger)
     {
         if (context.Function.GetService<ToolLookup.MetaFunction>() is not null)
         {
-            // tools_find reads the run's own granted tools, and tools_use runs only to say why a call could not be
-            // made. Neither reaches a tool: a valid tools_use call is the real tool's call by the time it gets here.
+            // tools_find reads the run's own granted tools, tools_use runs only to say why a call could not be made, and
+            // tool_result_read reads what this run's tools already returned. None reaches a tool: a valid tools_use
+            // call is the real tool's call by the time it gets here.
             var answer = (ToolOutcome)(await next(context, cancellationToken))!;
             run.RecordOutcome(context.CallContent.CallId, answer.IsError);
             return answer.Result;

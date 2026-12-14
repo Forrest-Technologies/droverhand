@@ -25,7 +25,11 @@ public static class GovernedAgentBuilder
                 [.. tools.Where(tool => unlisted.Contains(tool.Name)).OfType<AIFunction>()],
                 tools.Where(tool => !unlisted.Contains(tool.Name)).Select(tool => tool.Name),
                 run.Execution.ToolFindLimit);
-        RejectDuplicateNames([.. tools.Select(tool => tool.Name), .. (lookup?.MetaTools ?? []).Select(tool => tool.Name)]);
+        // A long result of this run's own tools is given shortened, and this reads the rest of it. A run with no tools
+        // has no results to read, and is offered nothing.
+        List<AITool> metaTools =
+            [.. lookup?.MetaTools ?? [], .. run.Execution.ToolResultSpillCharacters > 0 && tools.Count > 0 ? [new ToolResultReader(run)] : Array.Empty<AITool>()];
+        RejectDuplicateNames([.. tools.Select(tool => tool.Name), .. metaTools.Select(tool => tool.Name)]);
 
         options.Id ??= run.Execution.Bot.BotId.ToString("N");
         options.Name ??= run.Execution.Bot.Name;
@@ -34,8 +38,8 @@ public static class GovernedAgentBuilder
         options.ChatOptions.ModelId ??= run.Execution.Bot.Model;
         // Every tool stays in the framework's list, so the function middleware wraps it and each call passes the gate.
         // Past the run's limit, ToolLookupChatClient leaves the unlisted ones out of what the model is sent.
-        options.ChatOptions.Tools = lookup is null ? tools : [.. tools, .. lookup.MetaTools];
-        List<string> catalogNames = [.. tools.Select(tool => tool.Name), .. (lookup?.MetaTools ?? []).Select(tool => tool.Name)];
+        options.ChatOptions.Tools = [.. tools, .. metaTools];
+        List<string> catalogNames = [.. tools.Select(tool => tool.Name), .. metaTools.Select(tool => tool.Name)];
         options.AIContextProviders = [.. (options.AIContextProviders ?? []).Select(provider => new CapabilityGuard(provider, catalogNames))];
 
         var gate = new ToolGate(run, loggerFactory.CreateLogger<ToolGate>());

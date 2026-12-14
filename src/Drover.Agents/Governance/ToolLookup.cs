@@ -60,6 +60,10 @@ public sealed class ToolLookup
 
     private const int DefaultFindCount = 5;
 
+    // Only the best matches carry their schema: one tool's schema can be thousands of characters, and every result
+    // stays in the run's context. The rest are named and described; tools_use answers a wrong call with the schema.
+    private const int SchemaHits = 2;
+
     private const int MaxGroupListing = 200;
 
     private const int MaxGroupDescriptionLength = 160;
@@ -257,12 +261,12 @@ public sealed class ToolLookup
 
     /// <summary>The best matches for a query, each with what the model needs to call it.</summary>
     private JsonElement Find(string query, string? group, int count) =>
-        MessageParts.ToJson(index.Search(query, group, count).Select(tool => new
+        MessageParts.ToJson(index.Search(query, group, count).Select((tool, rank) => new
         {
             name = tool.Name,
             group = ToolIndex.GroupOf(tool),
             description = Cut(tool.Description, MaxDescriptionLength),
-            input_schema = tool.JsonSchema,
+            input_schema = rank < SchemaHits ? tool.JsonSchema : (JsonElement?)null,
             asks = tool.GetService<ApprovalRequiredAIFunction>() is not null,
         }).ToList());
 
@@ -296,7 +300,7 @@ public sealed class ToolLookup
         var groups = string.Join("; ", index.Groups.Select(group =>
             $"{group.Name} ({group.Count}: {string.Join(", ", group.Sample)}{(group.Count > group.Sample.Count ? ", ..." : "")})"));
         return Cut(
-            $"You have {tools.Count} more tools that are not listed here, in these groups: {groups}. Search them by what you need to do, or pass a group to see all of its tools. A search returns each tool's input_schema. Call a tool with tools_use, by a name a search returned or a group lists.",
+            $"You have {tools.Count} more tools that are not listed here, in these groups: {groups}. Search them by what you need to do, or pass a group to see all of its tools. A search returns the input_schema of its best two matches; search by a tool's name to get that tool's. Call a tool with tools_use, by a name a search returned or a group lists.",
             MaxFindDescriptionLength);
     }
 
@@ -309,7 +313,11 @@ public sealed class ToolLookup
 
     #region Meta Tools
 
-    /// <summary>A lookup tool. The gate lets it through: it reads only this run's own granted tools and calls nothing.</summary>
+    /// <summary>
+    /// A tool outside the catalog that the gate lets through: <c>tools_find</c> and <c>tools_use</c>, which read only
+    /// this run's own granted tools and call nothing, and <see cref="ToolResultReader"/>, which reads only what this
+    /// run's own tools already returned.
+    /// </summary>
     public abstract class MetaFunction : AIFunction;
 
     private sealed class Finder(ToolLookup lookup) : MetaFunction

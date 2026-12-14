@@ -43,7 +43,11 @@ public static class EarlierToolResults
     private static string Note(string text, int kept) =>
         $"[This result is from an earlier turn. It was {text.Length:N0} characters long; only the first {kept:N0} are shown. Call the tool again if you need the rest.]\n{text[..kept]}";
 
-    private static string Text(FunctionResultContent result) => result.Result switch
+    /// <summary>A result as the model reads it: a text result without its quotes, anything else as JSON.</summary>
+    internal static string Text(FunctionResultContent result) => Text(result.Result);
+
+    /// <summary>A stored or given result as the model reads it: a text result without its quotes, anything else as JSON.</summary>
+    internal static string Text(object? result) => result switch
     {
         null => string.Empty,
         string text => text,

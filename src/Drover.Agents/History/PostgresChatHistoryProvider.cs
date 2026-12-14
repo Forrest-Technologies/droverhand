@@ -35,7 +35,9 @@ namespace Drover.Agents.History;
 /// </para>
 /// <para>
 /// A tool result from an earlier run that is longer than <see cref="RunExecution.EarlierToolResultCharacters"/> is
-/// given cut to its opening, with a note: see <see cref="EarlierToolResults"/>. This run's own results are given whole.
+/// given cut to its opening, with a note: see <see cref="EarlierToolResults"/>. One of this run's own results that is
+/// longer than <see cref="RunExecution.ToolResultSpillCharacters"/> is given as its opening and end, the same way on
+/// every call: see <see cref="ToolResultSpill"/>.
 /// </para>
 /// </remarks>
 public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) : ChatHistoryProvider
@@ -135,11 +137,12 @@ public sealed class PostgresChatHistoryProvider(RunContext run, ILogger logger) 
             : new Dictionary<Guid, FileForModel>();
         List<ChatMessage> steered = [.. steers.Select(message => message.ToChatMessage(files, readableReferences))];
         steering = [.. steered.Select(message => message.MessageId!)];
-        context.RequestMessages = [.. request, .. steered];
+        // This run's long tool results are cut to their opening and end the first time the model sees them, and every time after.
+        context.RequestMessages = [.. request.Select(message => ToolResultSpill.Spill(message, run.Execution.ToolResultSpillCharacters)), .. steered];
 
         // An earlier run's long tool results are cut short for the model: this run's own results are read whole.
         List<ChatMessage> given = [.. shown.Select(message => message.RunId == run.Execution.RunId
-            ? message.ToChatMessage(files, readableReferences)
+            ? ToolResultSpill.Spill(message.ToChatMessage(files, readableReferences), run.Execution.ToolResultSpillCharacters)
             : EarlierToolResults.Shorten(message.ToChatMessage(files, readableReferences), run.Execution.EarlierToolResultCharacters))];
 
         given = await Compact(given, TurnsInRun(shown, given), cancellationToken);

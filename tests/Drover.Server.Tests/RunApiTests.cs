@@ -55,7 +55,7 @@ public sealed class RunApiTests(PostgresServer postgres) : ServerTestBase(postgr
             .Select(BuiltinTool.ModelName);
         model!.ToolsOffered[0].Should().BeEquivalentTo(
             ["time_now", "conversation_show", "conversation_reply_to", "crew_list", "crew_add", "crew_change", "crew_remove",
-                "plan_read", "plan_update", "conversation_read", "conversation_search", .. automationTools],
+                "plan_read", "plan_update", "conversation_read", "conversation_search", LookupTools.ReadResultName, .. automationTools],
             "a new bot at the top starts with these");
     }
 
