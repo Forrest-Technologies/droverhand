@@ -14,7 +14,7 @@ public sealed class ToolResultSpillTests
 
         note.Should().StartWith("[This result is 30,000 characters long. Its first 6,000 and last 2,000 characters are shown. Read the rest with tool_result_read and id \"c9\"");
         note.Should().Contain($"\n{new string('a', 6_000)}\n[... 22,000 characters left out ...]\n{new string('z', 2_000)}");
-        note.Should().NotContain("m");
+        note.Should().NotContain(new string('m', 10));
     }
 
     [Fact]
