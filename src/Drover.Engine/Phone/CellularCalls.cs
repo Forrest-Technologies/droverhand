@@ -13,6 +13,7 @@ public sealed class CellularCalls(
     private readonly Lock gate = new();
     private readonly Dictionary<Guid, (Handset Phone, DateTimeOffset Seen)> phones = [];
     private readonly Dictionary<string, Session> calls = [];
+    private readonly Dictionary<Guid, TaskCompletionSource> waiting = [];
 
     #endregion
 
@@ -38,10 +39,21 @@ public sealed class CellularCalls(
         }
     }
 
-    public CellularOffer? Poll(Guid spaceId, Guid userId, Guid connectorId, Guid stamp, string build, Guid session)
+    public async Task<CellularOffer?> WaitForOffer(
+        Guid spaceId,
+        Guid userId,
+        Guid connectorId,
+        Guid stamp,
+        string build,
+        Guid session,
+        bool wait,
+        CancellationToken cancellationToken)
     {
+        var phone = new Handset(spaceId, userId, connectorId, stamp, build, session);
+        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Prune();
             if (!deployment.Value.Rules.AllowPhoneCalls || string.IsNullOrWhiteSpace(build)
                 || session == Guid.Empty || build.Length > 256 || build.Any(char.IsControl))
@@ -49,8 +61,7 @@ public sealed class CellularCalls(
                 return null;
             }
 
-            var phone = new Handset(spaceId, userId, connectorId, stamp, build, session);
-            if (!phones.TryGetValue(connectorId, out var previous) || previous.Phone != phone)
+            if (!phones.TryGetValue(connectorId, out var seen) || seen.Phone != phone)
             {
                 foreach (var active in calls.Values.Where(call => call.Phone.Id == connectorId && call.Phone != phone && !call.Ended))
                 {
@@ -59,7 +70,42 @@ public sealed class CellularCalls(
             }
 
             phones[connectorId] = (phone, time.GetUtcNow());
-            return calls.Values.FirstOrDefault(call => call.Phone == phone && !call.Claimed && !call.Ended)?.Offer;
+
+            if (waiting.Remove(connectorId, out var previous))
+            {
+                previous.TrySetResult();
+            }
+
+            var ready = Queued(phone);
+            if (ready is not null || !wait)
+            {
+                return ready;
+            }
+
+            waiting.Add(connectorId, signal);
+        }
+
+        try
+        {
+            using var timeout = time.CreateTimer(_ => signal.TrySetResult(), null, TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
+            await signal.Task.WaitAsync(cancellationToken);
+            lock (gate)
+            {
+                Prune();
+                return waiting.GetValueOrDefault(connectorId) == signal && deployment.Value.Rules.AllowPhoneCalls
+                    ? Queued(phone)
+                    : null;
+            }
+        }
+        finally
+        {
+            lock (gate)
+            {
+                if (waiting.GetValueOrDefault(connectorId) == signal)
+                {
+                    waiting.Remove(connectorId);
+                }
+            }
         }
     }
 
@@ -124,6 +170,7 @@ public sealed class CellularCalls(
             var id = Id(toolCallId);
             cleanup ??= time.CreateTimer(_ => Sweep(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
             calls.Add(id, new Session(phone, offer, runId, request, now));
+            waiting.GetValueOrDefault(phone.Id)?.TrySetResult();
             return new PlacedPhoneCall(id, PhoneCallStatus.Queued);
         }
     }
@@ -233,13 +280,13 @@ public sealed class CellularCalls(
         }
     }
 
-    public void Finish(CellularOffer offer)
+    public void Finish(CellularOffer offer, bool failed = false)
     {
         lock (gate)
         {
             if (Find(offer) is { Claimed: true, Ended: false } call)
             {
-                call.Finish(time.GetUtcNow());
+                call.Finish(time.GetUtcNow(), failed);
             }
         }
     }
@@ -253,6 +300,9 @@ public sealed class CellularCalls(
     #endregion
 
     #region Private Methods
+
+    private CellularOffer? Queued(Handset phone) =>
+        calls.Values.FirstOrDefault(call => call.Phone == phone && !call.Claimed && !call.Ended)?.Offer;
 
     private void Sweep()
     {
@@ -346,10 +396,10 @@ public sealed class CellularCalls(
 
         #region Public Methods
 
-        public void Finish(DateTimeOffset now)
+        public void Finish(DateTimeOffset now, bool failed = false)
         {
             End = now;
-            Status = Started is null ? PhoneCallStatus.Failed : PhoneCallStatus.Completed;
+            Status = failed || Started is null ? PhoneCallStatus.Failed : PhoneCallStatus.Completed;
         }
 
         #endregion

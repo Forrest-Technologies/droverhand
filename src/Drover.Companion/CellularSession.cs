@@ -111,9 +111,12 @@ internal static class CellularSession
             }
 
             CellularOffer? offer;
+            var started = TimeProvider.System.GetTimestamp();
             try
             {
-                offer = await api.PollCellular(build, session, stopping);
+                using var polling = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+                polling.CancelAfter(TimeSpan.FromSeconds(15));
+                offer = await api.PollCellular(build, session, polling.Token);
             }
             catch (ConnectorRemovedException)
             {
@@ -132,7 +135,11 @@ internal static class CellularSession
             }
             if (offer is null)
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), stopping);
+                // Older servers answer immediately. Avoid a tight retry loop during rolling upgrades.
+                if (TimeProvider.System.GetElapsedTime(started) < TimeSpan.FromSeconds(1))
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), stopping);
+                }
                 continue;
             }
 

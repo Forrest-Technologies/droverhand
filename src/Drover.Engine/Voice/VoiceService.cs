@@ -681,6 +681,7 @@ public sealed class VoiceService(
         var options = new RealtimeVoiceOptions(call.Candidate.Model, voice, CellularInstructions(request))
         {
             OpeningLine = "Hello, I am an AI voice calling on someone's behalf. Is it okay to continue?",
+            DeferOpeningLine = request is not null,
             TranscriptionModel = transcriber,
         };
 

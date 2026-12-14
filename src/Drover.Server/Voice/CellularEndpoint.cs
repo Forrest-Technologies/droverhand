@@ -1,6 +1,6 @@
 namespace Drover.Server.Voice;
 
-internal sealed record CellularPoll(string Build, Guid Session);
+internal sealed record CellularPoll(string Build, Guid Session, bool Wait = false);
 
 /// <summary>The server supplies each bot or diagnostic offer. The phone can only echo its own pending offer.</summary>
 internal sealed class CellularEndpoint(
@@ -26,7 +26,7 @@ internal sealed class CellularEndpoint(
             return endpoint.ForRequest(context) is { } offer ? Results.Ok(offer) : Results.NotFound();
         }).WithName("GetCellularOffer");
 
-        authenticated.MapPost("/cellular/v1/poll", (HttpContext context, CellularPoll body, CellularCalls queue) =>
+        authenticated.MapPost("/cellular/v1/poll", async (HttpContext context, CellularPoll body, CellularCalls queue) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             if (!context.Request.IsHttps || context.Request.Headers.ContainsKey("Origin")
@@ -35,7 +35,13 @@ internal sealed class CellularEndpoint(
                 return Results.Forbid();
             }
 
-            var offer = queue.Poll(identity.SpaceId, identity.UserId, identity.ConnectorId, identity.CredentialStamp, body.Build, body.Session);
+            var offer = await queue.WaitForOffer(identity.SpaceId, identity.UserId, identity.ConnectorId,
+                identity.CredentialStamp, body.Build, body.Session, body.Wait, context.RequestAborted);
+            if (offer is not null && !await ConnectorBearer.IsCurrent(context.User, context))
+            {
+                return Results.Unauthorized();
+            }
+
             return offer is null ? Results.NoContent() : Results.Ok(offer);
         }).WithBodyLimit(RequestLimits.Account).WithName("PollCellularCalls");
 
@@ -181,15 +187,17 @@ internal sealed class CellularEndpoint(
         }
 
         var guard = Watch(context, offer, ending);
+        var failed = true;
         try
         {
             await StreamCall(context, voice, identity, offer, request, socket, setup, token);
+            failed = false;
         }
         finally
         {
             if (offer.FromBot)
             {
-                calls!.Finish(offer);
+                calls!.Finish(offer, failed);
             }
 
             await ending.CancelAsync();
@@ -208,36 +216,63 @@ internal sealed class CellularEndpoint(
         CancellationTokenSource setup,
         CancellationToken token)
     {
+        var choice = new VoiceChoice(offer.ConnectionId, offer.Model, offer.Voice);
+        if (request is not null)
+        {
+            // Set up the Live connection before dialing, but hold the greeting until Telecom confirms answer.
+            var prepared = await voice.OpenCellular(identity.SpaceId, identity.UserId, choice, setup.Token, request);
+            await using var live = prepared.Value;
+            if (live is null || !await calls!.StillAllowed(offer, setup.Token)
+                || !await ConnectorBearer.IsCurrent(context.User, context)
+                || !await Dial(context, offer, socket, setup))
+            {
+                return;
+            }
+
+            var answered = time.GetTimestamp();
+            using var media = CancellationTokenSource.CreateLinkedTokenSource(token);
+            using var firstFrame = new CancellationTokenSource(TimeSpan.FromSeconds(5), time);
+            using var deadline = firstFrame.Token.Register(media.Cancel);
+            await live.BeginConversation(media.Token);
+            await socket.SendAsync(new byte[] { 4 }, WebSocketMessageType.Binary, true, media.Token);
+            calls.Connected(offer);
+            var speaking = false;
+            await CellularMedia.Run(socket, live, media.Token, turn => calls.Append(offer, turn), () =>
+            {
+                speaking = true;
+                firstFrame.CancelAfter(Timeout.InfiniteTimeSpan);
+                logger.LogInformation("Cellular first audio sent {ElapsedMs} ms after active confirmation",
+                    (long)time.GetElapsedTime(answered).TotalMilliseconds);
+            });
+            if (!speaking)
+            {
+                throw new IOException("The Live session ended before sending audio.");
+            }
+
+            return;
+        }
+
+        if (await Dial(context, offer, socket, setup))
+        {
+            var result = await voice.OpenCellular(identity.SpaceId, identity.UserId, choice, setup.Token);
+            await using var session = result.Value;
+            if (session is not null)
+            {
+                await socket.SendAsync(new byte[] { 4 }, WebSocketMessageType.Binary, true, token);
+                await CellularMedia.Run(socket, session, token);
+            }
+        }
+    }
+
+    private async Task<bool> Dial(HttpContext context, CellularOffer offer, WebSocket socket, CancellationTokenSource setup)
+    {
         var buffer = new byte[1];
         await socket.SendAsync(new byte[] { 2 }, WebSocketMessageType.Binary, true, setup.Token);
         setup.CancelAfter(TimeSpan.FromSeconds(60));
         var active = await socket.ReceiveAsync(buffer.AsMemory(), setup.Token);
-        if (!active.EndOfMessage || active.MessageType != WebSocketMessageType.Binary || active.Count != 1 || buffer[0] != 3
-            || !Current(context, offer)
-            || !await ConnectorBearer.IsCurrent(context.User, context))
-        {
-            return;
-        }
-
         setup.CancelAfter(TimeSpan.FromSeconds(10));
-        var result = await voice.OpenCellular(identity.SpaceId, identity.UserId,
-            new VoiceChoice(offer.ConnectionId, offer.Model, offer.Voice), setup.Token, request);
-        if (result.Value is not { } session)
-        {
-            return;
-        }
-
-        await using (session)
-        {
-            setup.CancelAfter(Timeout.InfiniteTimeSpan);
-            await socket.SendAsync(new byte[] { 4 }, WebSocketMessageType.Binary, true, token);
-            if (offer.FromBot)
-            {
-                calls!.Connected(offer);
-            }
-
-            await CellularMedia.Run(socket, session, token, offer.FromBot ? turn => calls!.Append(offer, turn) : null);
-        }
+        return active.EndOfMessage && active.MessageType == WebSocketMessageType.Binary && active.Count == 1
+            && buffer[0] == 3 && Current(context, offer) && await ConnectorBearer.IsCurrent(context.User, context);
     }
 
     private async Task Watch(HttpContext context, CellularOffer offer, CancellationTokenSource ending)

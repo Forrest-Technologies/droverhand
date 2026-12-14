@@ -40,6 +40,8 @@ internal sealed class LiveVoiceSession(VoiceSocket socket, TimeProvider time) : 
 
     private bool preview;
 
+    private RealtimeVoiceOptions? deferredOptions;
+
     private readonly Utterance bot = new();
 
     // Work handed over whose words are still being waited for.
@@ -50,6 +52,15 @@ internal sealed class LiveVoiceSession(VoiceSocket socket, TimeProvider time) : 
     #endregion
 
     #region Interface Implementations
+
+    public async ValueTask BeginConversation(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref deferredOptions, null) is { } options)
+        {
+            await StartSession(options, cancellationToken);
+            await SendAudio(previewSilence, cancellationToken);
+        }
+    }
 
     public ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken) =>
         samples.IsEmpty
@@ -154,10 +165,25 @@ internal sealed class LiveVoiceSession(VoiceSocket socket, TimeProvider time) : 
 
     /// <summary>
     /// Starts the session: the model, the voice, what the model is told, the audio format, and the earlier
-    /// conversation. None of them can change afterwards. Returns once the provider says the session has started; a
-    /// refusal surfaces as <see cref="ModelProviderException"/>.
+    /// conversation. None of them can change afterwards. A deferred opening keeps only the connected socket until
+    /// <see cref="BeginConversation"/>; otherwise this returns once the provider says the session has started.
     /// </summary>
-    public async Task Start(RealtimeVoiceOptions options, CancellationToken cancellationToken)
+    public Task Start(RealtimeVoiceOptions options, CancellationToken cancellationToken)
+    {
+        if (options.DeferOpeningLine && options.OpeningLine is not null)
+        {
+            deferredOptions = options;
+            return Task.CompletedTask;
+        }
+
+        return StartSession(options, cancellationToken);
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private async Task StartSession(RealtimeVoiceOptions options, CancellationToken cancellationToken)
     {
         preview = options.SampleText is not null;
         var input = (options.OpeningLine ?? options.SampleText) is { } sample

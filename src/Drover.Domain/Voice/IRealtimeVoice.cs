@@ -40,6 +40,12 @@ public interface IRealtimeVoice
 /// </summary>
 public interface IRealtimeVoiceSession : IAsyncDisposable
 {
+    /// <summary>
+    /// Starts an opening line that was deliberately held until the participant answered. Sessions without a held
+    /// opening have nothing to start.
+    /// </summary>
+    ValueTask BeginConversation(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
     /// <summary>Sends what the microphone heard. The provider decides when the person has finished speaking.</summary>
     ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken);
 

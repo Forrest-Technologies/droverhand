@@ -118,13 +118,14 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
             ThreadId = seeded.Thread.Id,
             AudienceUserId = owner.UserId,
         };
+        var waiting = phone.PostAsJsonAsync(poll, new { hello.build, hello.session, wait = true }, Token);
         var placed = await tools["phone.call"].Run(command, Token);
         placed.GetProperty("provider").GetString().Should().Be("cellular");
         placed.GetProperty("note").ValueKind.Should().Be(JsonValueKind.Null);
         var callId = placed.GetProperty("call_id").GetString()!;
         var duplicate = () => calls.Place(owner.SpaceId, owner.UserId, seeded.Bot.Id, requestId, request, device, runId, Token);
         await duplicate.Should().ThrowAsync<PhoneCallerException>();
-        var offer = await Read<CellularOffer>(await phone.PostAsJsonAsync(poll, hello, Token));
+        var offer = await Read<CellularOffer>(await waiting.WaitAsync(Patience, Token));
         offer.FromBot.Should().BeTrue();
         offer.ConnectorId.Should().Be(device);
         offer.RequestId.Should().Be(requestId);
@@ -140,10 +141,13 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
         await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(offer, Json), WebSocketMessageType.Text, true, Token);
         (await NextAudio(socket)).Should().Equal(2);
         (await calls.Claim(offer, Token)).Should().BeNull();
-        Speech.Calls.Should().BeEmpty();
+        var live = Speech.Calls.Single();
+        live.Options.DeferOpeningLine.Should().BeTrue();
+        live.ConversationStarted.Should().BeFalse();
+        live.Heard.TryRead(out _).Should().BeFalse();
         await socket.SendAsync(new byte[] { 3 }, WebSocketMessageType.Binary, true, Token);
         (await NextAudio(socket)).Should().Equal(4);
-        var live = Speech.Calls.Single();
+        live.ConversationStarted.Should().BeTrue();
         live.Options.Instructions.Should().Contain(request.Task);
         live.Options.Voice.Should().Be("verse");
         live.Does(new RealtimeBotSaid("When do you open?"));
@@ -166,6 +170,45 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
         Logs.AllText().Should().NotContain(offer.Destination).And.NotContain("At nine.");
         using var refresh = await phone.PostAsJsonAsync(poll, hello, Token);
         refresh.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var rejected = await calls.Place(owner.SpaceId, owner.UserId, seeded.Bot.Id, Guid.CreateVersion7(), request, device, runId, Token);
+        var declined = await Read<CellularOffer>(await phone.PostAsJsonAsync(poll, hello, Token));
+        Speech.Failure = ModelProviderException.FromNetwork();
+        using (var refused = await sockets.ConnectAsync(new Uri("wss://localhost/api/connector/cellular/v1/call"), Token))
+        {
+            await refused.SendAsync(JsonSerializer.SerializeToUtf8Bytes(declined, Json), WebSocketMessageType.Text, true, Token);
+            await WaitFor(() => calls.Read(owner.SpaceId, owner.UserId, rejected.CallId).Status == PhoneCallStatus.Failed);
+            Speech.Calls.Should().HaveCount(1);
+        }
+
+        Speech.Failure = null;
+        var unanswered = await calls.Place(owner.SpaceId, owner.UserId, seeded.Bot.Id, Guid.CreateVersion7(), request, device, runId, Token);
+        var ringing = await Read<CellularOffer>(await phone.PostAsJsonAsync(poll, hello, Token));
+        using (var ringingPhone = await sockets.ConnectAsync(new Uri("wss://localhost/api/connector/cellular/v1/call"), Token))
+        {
+            await ringingPhone.SendAsync(JsonSerializer.SerializeToUtf8Bytes(ringing, Json), WebSocketMessageType.Text, true, Token);
+            (await NextAudio(ringingPhone)).Should().Equal(2);
+            var prepared = Speech.Calls.Last();
+            await ringingPhone.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Token);
+            await WaitFor(() => calls.Read(owner.SpaceId, owner.UserId, unanswered.CallId).Completed);
+            prepared.HungUp.Should().BeTrue();
+            prepared.ConversationStarted.Should().BeFalse();
+        }
+
+        var silent = await calls.Place(owner.SpaceId, owner.UserId, seeded.Bot.Id, Guid.CreateVersion7(), request, device, runId, Token);
+        var stalled = await Read<CellularOffer>(await phone.PostAsJsonAsync(poll, hello, Token));
+        using (var silentPhone = await sockets.ConnectAsync(new Uri("wss://localhost/api/connector/cellular/v1/call"), Token))
+        {
+            await silentPhone.SendAsync(JsonSerializer.SerializeToUtf8Bytes(stalled, Json), WebSocketMessageType.Text, true, Token);
+            (await NextAudio(silentPhone)).Should().Equal(2);
+            await silentPhone.SendAsync(new byte[] { 3 }, WebSocketMessageType.Binary, true, Token);
+            (await NextAudio(silentPhone)).Should().Equal(4);
+            var model = Speech.Calls.Last();
+            Time.Advance(TimeSpan.FromSeconds(6));
+            await WaitFor(() => calls.Read(owner.SpaceId, owner.UserId, silent.CallId).Completed);
+            calls.Read(owner.SpaceId, owner.UserId, silent.CallId).Status.Should().Be(PhoneCallStatus.Failed);
+            model.HungUp.Should().BeTrue();
+        }
+
         var pending = await calls.Place(owner.SpaceId, owner.UserId, seeded.Bot.Id, Guid.CreateVersion7(), request, device, runId, Token);
         using var resumed = await phone.PostAsJsonAsync(poll, new { build = "fixture", session = Guid.NewGuid() }, Token);
         resumed.StatusCode.Should().Be(HttpStatusCode.NoContent);

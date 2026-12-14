@@ -14,13 +14,15 @@ final class CellularPipe {
     private final ParcelFileDescriptor fd;
     private final AudioBridge bridge;
     private final Runnable lost;
+    private final Runnable firstAudio;
     private final DataInputStream input;
     private final FileOutputStream output;
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    CellularPipe(ParcelFileDescriptor fd, AudioBridge bridge, Runnable lost) {
+    CellularPipe(ParcelFileDescriptor fd, AudioBridge bridge, Runnable firstAudio, Runnable lost) {
         this.fd = fd;
         this.bridge = bridge;
+        this.firstAudio = firstAudio;
         this.lost = lost;
         input = new DataInputStream(new FileInputStream(fd.getFileDescriptor()));
         output = new FileOutputStream(fd.getFileDescriptor());
@@ -40,6 +42,7 @@ final class CellularPipe {
                     output.write(samples);
                 }
             });
+            boolean sent = false;
             byte[] frame = new byte[960];
             while (!closed.get()) {
                 int type = input.readUnsignedByte();
@@ -47,7 +50,12 @@ final class CellularPipe {
                     bridge.flush();
                 } else if (type == 0) {
                     input.readFully(frame);
-                    if (!closed.get()) bridge.write(frame);
+                    if (closed.get()) return;
+                    bridge.write(frame);
+                    if (!sent) {
+                        sent = true;
+                        firstAudio.run();
+                    }
                 } else {
                     throw new IOException();
                 }
@@ -55,12 +63,11 @@ final class CellularPipe {
         });
     }
 
-    void start(Runnable started) {
+    void start() {
         run(() -> {
             bridge.start();
             if (closed.get()) return;
             output.write(3);
-            started.run();
         });
     }
 

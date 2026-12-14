@@ -163,7 +163,7 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         FetchCellular(() => new HttpRequestMessage(HttpMethod.Get, "/api/connector/cellular/v1/offer"), cancellationToken);
 
     public Task<CellularOffer?> PollCellular(string build, string session, CancellationToken cancellationToken) =>
-        FetchCellular(() => Json(HttpMethod.Post, "/api/connector/cellular/v1/poll", new { build, session }), cancellationToken);
+        FetchCellular(() => Json(HttpMethod.Post, "/api/connector/cellular/v1/poll", new { build, session, wait = true }), cancellationToken);
 
     private async Task<CellularOffer?> FetchCellular(Func<HttpRequestMessage> request, CancellationToken cancellationToken)
     {
@@ -250,7 +250,15 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         var frame = new byte[960];
         while (true)
         {
-            await device.ReadExactlyAsync(frame, cancellationToken);
+            var count = await device.ReadAtLeastAsync(frame, frame.Length, throwOnEndOfStream: false, cancellationToken);
+            if (count != frame.Length)
+            {
+                using var closing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                closing.CancelAfter(TimeSpan.FromSeconds(1));
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, closing.Token);
+                return;
+            }
+
             await socket.SendAsync(frame, WebSocketMessageType.Binary, true, cancellationToken);
         }
     }

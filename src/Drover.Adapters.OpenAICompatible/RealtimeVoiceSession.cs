@@ -31,9 +31,19 @@ internal sealed class RealtimeVoiceSession(VoiceSocket socket, RealtimeDialect d
 
     private bool preview;
 
+    private string? deferredOpening;
+
     #endregion
 
     #region Interface Implementations
+
+    public async ValueTask BeginConversation(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref deferredOpening, null) is { } opening)
+        {
+            await SendOpening(opening, cancellationToken);
+        }
+    }
 
     public ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken) =>
         samples.IsEmpty
@@ -111,6 +121,7 @@ internal sealed class RealtimeVoiceSession(VoiceSocket socket, RealtimeDialect d
     public async Task Configure(RealtimeVoiceOptions options, CancellationToken cancellationToken)
     {
         preview = options.SampleText is not null;
+        var deferOpening = options.DeferOpeningLine && options.OpeningLine is not null;
         var format = new { type = RealtimeAudio.MediaType, rate = RealtimeAudio.SampleRate };
         Dictionary<string, object?> turns = new()
         {
@@ -170,6 +181,11 @@ internal sealed class RealtimeVoiceSession(VoiceSocket socket, RealtimeDialect d
 
         await socket.Send(new { type = "session.update", session }, cancellationToken);
 
+        if (deferOpening)
+        {
+            await WaitUntilConfigured(cancellationToken);
+        }
+
         foreach (var turn in options.History)
         {
             await socket.Send(
@@ -186,22 +202,59 @@ internal sealed class RealtimeVoiceSession(VoiceSocket socket, RealtimeDialect d
                 cancellationToken);
         }
 
-        if ((options.OpeningLine is { } line ? $"Say this disclosure now, then wait for consent: {line}" : options.SampleText) is { } sample)
+        if ((options.OpeningLine is { } line ? $"Say this disclosure now, then wait for consent: {line}" : options.SampleText) is { } opening)
         {
-            await socket.Send(
-                new
-                {
-                    type = "conversation.item.create",
-                    item = new
-                    {
-                        type = "message",
-                        role = "user",
-                        content = new[] { new { type = "input_text", text = sample } },
-                    },
-                },
-                cancellationToken);
-            await socket.Send(new { type = "response.create" }, cancellationToken);
+            if (deferOpening)
+            {
+                deferredOpening = opening;
+            }
+            else
+            {
+                await SendOpening(opening, cancellationToken);
+            }
         }
+    }
+
+    #endregion
+
+    #region Opening Line
+
+    private async Task SendOpening(string opening, CancellationToken cancellationToken)
+    {
+        await socket.Send(
+            new
+            {
+                type = "conversation.item.create",
+                item = new
+                {
+                    type = "message",
+                    role = "user",
+                    content = new[] { new { type = "input_text", text = opening } },
+                },
+            },
+            cancellationToken);
+        await socket.Send(new { type = "response.create" }, cancellationToken);
+    }
+
+    private async Task WaitUntilConfigured(CancellationToken cancellationToken)
+    {
+        while (await socket.Receive(cancellationToken) is { } message)
+        {
+            using (message)
+            {
+                switch (VoiceSocket.ReadString(message.RootElement, "type"))
+                {
+                    case "session.updated":
+                        return;
+
+                    case "error":
+                        var refused = VoiceSocket.DescribeError(message.RootElement);
+                        throw new ModelProviderException(refused.Failure, refused.Message);
+                }
+            }
+        }
+
+        throw ModelProviderException.FromNetwork();
     }
 
     #endregion

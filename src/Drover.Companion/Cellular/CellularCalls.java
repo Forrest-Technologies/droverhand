@@ -416,6 +416,7 @@ public final class CellularCalls extends InCallService {
         Call call;
         boolean dialing;
         boolean starting;
+        long answeredAt;
         boolean active;
         final Runnable timeout = () -> end("Call setup timed out. Check the phone app.");
         final Call.Callback callback = new Call.Callback() {
@@ -434,7 +435,16 @@ public final class CellularCalls extends InCallService {
             account = selectedAccount(app, telecom);
             if (account == null) throw new SecurityException();
             bridge = new AudioBridge(app);
-            pipe = new CellularPipe(fd, bridge, () -> main.post(() -> end("Cellular connection closed. Check the phone app.")));
+            pipe = new CellularPipe(fd, bridge, () -> main.post(this::firstAudio),
+                () -> main.post(() -> end("Cellular connection closed. Check the phone app.")));
+        }
+
+        void firstAudio() {
+            if (current != this || !active) return;
+            main.removeCallbacks(timeout);
+            long elapsed = android.os.SystemClock.elapsedRealtime() - answeredAt;
+            android.util.Log.i("DroverHand", "SIM answer to first audio write (ms) " + elapsed);
+            notifyOwner("AI speaking");
         }
 
         boolean eligible() {
@@ -510,7 +520,7 @@ public final class CellularCalls extends InCallService {
             try {
                 if (!eligible()) { end("Cellular authorization changed."); return; }
                 if (call != null) check();
-                if (current == this) main.postDelayed(this::guard, 250);
+                if (current == this) main.postDelayed(this::guard, starting && !active ? 25 : 250);
             } catch (RuntimeException denied) {
                 end("Android withdrew access. Check the phone app.");
             }
@@ -529,11 +539,15 @@ public final class CellularCalls extends InCallService {
             AudioManager audio = app.getSystemService(AudioManager.class);
             if (!starting) {
                 starting = true;
+                answeredAt = android.os.SystemClock.elapsedRealtime();
                 if (!audio.isMicrophoneMute()) {
                     service.setMuted(true);
                 }
                 main.removeCallbacks(timeout);
                 main.postDelayed(timeout, 12000);
+                main.postDelayed(() -> {
+                    if (current == this && !active) check();
+                }, 25);
                 return;
             }
             if (!audio.isMicrophoneMute()) {
@@ -542,10 +556,8 @@ public final class CellularCalls extends InCallService {
             }
             if (!active) {
                 active = true;
-                notifyOwner("AI speaking");
-                pipe.start(() -> main.post(() -> {
-                    if (current == this) main.removeCallbacks(timeout);
-                }));
+                notifyOwner("Connecting AI voice");
+                pipe.start();
             }
         }
 

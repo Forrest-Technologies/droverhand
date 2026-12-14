@@ -78,6 +78,35 @@ public sealed class CompatibleLiveVoiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_deferred_call_greeting_waits_for_answer_then_starts_once_with_silence()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var socket = new ClientWebSocket();
+        var callAddress = new UriBuilder(address) { Scheme = "ws", Path = "/v1/live/sessions" };
+        await socket.ConnectAsync(callAddress.Uri, cancellation);
+        await using var session = new LiveVoiceSession(new VoiceSocket(socket), time);
+        await session.Start(
+            new RealtimeVoiceOptions("gpt-live-1.1", "marin", "Speak the disclosure.")
+            {
+                OpeningLine = "Hello, I am an AI voice.",
+                DeferOpeningLine = true,
+            },
+            cancellation);
+
+        received.Should().BeEmpty("the opening and session instructions stay local until the call is answered");
+        await session.BeginConversation(cancellation);
+        await session.BeginConversation(cancellation);
+        await using var events = session.Read(cancellation).GetAsyncEnumerator(cancellation);
+        (await ReadWhileQuiet(events, 1)).Single().Should().BeOfType<RealtimeAudioOut>();
+
+        var frames = received.ToArray();
+        frames.Should().HaveCount(2);
+        frames[0].GetProperty("type").GetString().Should().Be("session.start");
+        frames[1].GetProperty("type").GetString().Should().Be("session.input_audio.append");
+        frames[1].GetProperty("audio").GetBytesFromBase64().Should().OnlyContain(sample => sample == 0);
+    }
+
+    [Fact]
     public async Task A_call_joins_the_words_into_utterances_hands_work_over_after_them_and_reports_what_it_came_to()
     {
         var socket = new System.Net.WebSockets.ClientWebSocket();
