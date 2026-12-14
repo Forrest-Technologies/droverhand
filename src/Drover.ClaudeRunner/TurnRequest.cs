@@ -17,7 +17,7 @@ public sealed partial record TurnRequest(string Model, string? System, JsonArray
         }
 
         var model = Text(root["model"]);
-        if (model is null || !ModelPattern().IsMatch(model))
+        if (!IsModelName(model))
         {
             return (null, "The model is missing or not a model name.");
         }
@@ -39,6 +39,9 @@ public sealed partial record TurnRequest(string Model, string? System, JsonArray
 
         return (new TurnRequest(model, Text(root["system"]), (JsonArray)tools.DeepClone(), (JsonArray)content.DeepClone()), null);
     }
+
+    /// <summary>True for a name the tool could take as a model: an alias, a full name, or either with a suffix such as <c>[1m]</c>.</summary>
+    public static bool IsModelName([NotNullWhen(true)] string? model) => model is not null && ModelPattern().IsMatch(model);
 
     #endregion
 

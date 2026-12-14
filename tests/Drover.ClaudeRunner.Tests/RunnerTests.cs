@@ -228,7 +228,40 @@ public sealed class RunnerTests
         (await client.GetAsync($"/v1/profiles/{profile}", Token)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await client.DeleteAsync($"/v1/profiles/{profile}", Token)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await client.PostAsync($"/v1/profiles/{profile}/turns", new StringContent(Turn, Encoding.UTF8, "application/json"), Token)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.GetAsync($"/v1/profiles/{profile}/models", Token)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         File.Exists(Path.Join(rig.Log, "calls")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_profiles_models_are_the_ones_the_tool_lists_and_asking_sends_no_message()
+    {
+        await using var rig = new RunnerRig();
+        var client = rig.Client();
+        var profile = await rig.SignedIn(client);
+
+        var answer = await client.GetFromJsonAsync<JsonObject>($"/v1/profiles/{profile}/models", Token);
+
+        answer!["models"]!.ToJsonString().Should().Be(
+            """[{"id":"opus","name":"Opus 5.5","resolved":"claude-opus-5-5"},{"id":"claude-fable-5-2","name":"Fable 5.2","resolved":"claude-fable-5-2"},{"id":"claude-haiku-4-5-20251001","name":"Haiku 4.5","resolved":"claude-haiku-4-5-20251001"}]""");
+        var call = rig.Read("calls").Split('\n', StringSplitOptions.RemoveEmptyEntries)[^1];
+        call.Should().StartWith("-p --input-format stream-json --output-format stream-json").And.Contain("--tools  --strict-mcp-config --setting-sources  --no-session-persistence");
+        call.Should().NotContain("--model").And.NotContain("--mcp-config");
+        rig.Read("message").Should().Contain("\"subtype\":\"initialize\"").And.Contain("drover-models");
+        File.Exists(Path.Join(rig.Log, "after-models")).Should().BeFalse("nothing is sent after the opening request");
+        rig.Read("env").Should().NotContain(rig.Secret);
+    }
+
+    [Fact]
+    public async Task A_tool_that_lists_no_models_is_a_bad_gateway()
+    {
+        await using var rig = new RunnerRig();
+        var client = rig.Client();
+        var profile = await rig.SignedIn(client);
+        RunnerRig.WriteScript(rig.StandIn, "if [ \"$1\" = \"--version\" ]; then echo \"2.1.332 (Claude Code)\"; exit 0; fi\nread -r line\necho '{\"type\":\"system\"}'\nexit 0");
+
+        var answer = await client.GetAsync($"/v1/profiles/{profile}/models", Token);
+
+        answer.StatusCode.Should().Be(HttpStatusCode.BadGateway);
     }
 
     [Fact]

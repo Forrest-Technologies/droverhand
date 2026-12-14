@@ -382,18 +382,70 @@ public sealed class ClaudeCodeWireTests
     }
 
     [Fact]
-    public async Task The_models_are_the_operators_list_or_the_tools_own_names_and_listing_them_asks_nothing()
+    public async Task The_models_are_the_plans_own_as_the_tool_lists_them_and_listing_them_runs_no_turn()
     {
         var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
 
-        var defaults = await rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+        var models = await rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+
+        models.Select(model => model.Id).Should().Equal("sonnet", "opus", "haiku", "claude-fable-5-2", "claude-opus-4-8");
+        models.Select(model => model.DisplayName).Should().Equal(
+            "Claude Sonnet 5.5 (always the newest)",
+            "Claude Opus 5.5 (always the newest)",
+            "Claude Haiku 5.5 (always the newest)",
+            "Claude Fable 5.2",
+            "Claude Opus 4.8");
+        models.Should().OnlyContain(model => model.Capabilities.ToolCalling && model.Capabilities.Vision && !model.Capabilities.PdfInput && !model.Capabilities.StructuredOutput);
+        rig.Runner.ModelListings.Should().Be(1);
+        rig.Runner.Turns.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_operators_list_wins_and_the_runner_is_not_asked()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
         rig.Options.CurrentValue = rig.Runner.Options("claude-sonnet-5-5", "opus");
+
         var listed = await rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
 
-        defaults.Select(model => model.Id).Should().Equal("sonnet", "opus", "haiku");
         listed.Select(model => model.Id).Should().Equal("claude-sonnet-5-5", "opus");
-        listed.Should().OnlyContain(model => model.Capabilities.Vision && !model.Capabilities.PdfInput && !model.Capabilities.StructuredOutput);
-        rig.Runner.Turns.Should().BeEmpty();
+        rig.Runner.ModelListings.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_runner_that_does_not_know_the_listing_gives_the_tools_aliases_as_before()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
+        rig.Runner.ModelsStatus = HttpStatusCode.NotFound;
+
+        var models = await rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+
+        models.Select(model => model.Id).Should().Equal("sonnet", "opus", "haiku");
+        models.Select(model => model.DisplayName).Should().Equal("Claude Sonnet", "Claude Opus", "Claude Haiku");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.GatewayTimeout)]
+    public async Task A_runner_that_cannot_list_now_is_a_failure_so_the_catalog_keeps_its_models(HttpStatusCode status)
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
+        rig.Runner.ModelsStatus = status;
+
+        var listing = () => rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+
+        await listing.Should().ThrowAsync<ModelProviderException>();
+    }
+
+    [Fact]
+    public async Task An_answer_with_no_usable_models_is_malformed_not_an_empty_plan()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.ListModels);
+        rig.Runner.Models = (JsonArray)JsonNode.Parse("""[{"name":"no id"},{"id":7}]""")!;
+
+        var listing = () => rig.Provider.ListModels(rig.Subject.Connection, rig.Subject.ApiKey, Token);
+
+        (await listing.Should().ThrowAsync<ModelProviderException>()).Which.Failure.Should().Be(ModelFailure.Rejected);
     }
 
     [Fact]

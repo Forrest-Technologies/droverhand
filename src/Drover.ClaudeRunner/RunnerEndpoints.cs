@@ -41,6 +41,7 @@ public static class RunnerEndpoints
         app.MapPost("/v1/sign-ins", StartSignIn);
         app.MapPost("/v1/sign-ins/{profile}/code", FinishSignIn);
         app.MapGet("/v1/profiles/{profile}", ReadProfile);
+        app.MapGet("/v1/profiles/{profile}/models", ReadModels);
         app.MapDelete("/v1/profiles/{profile}", DeleteProfile);
         app.MapPost("/v1/profiles/{profile}/turns", RunTurn);
     }
@@ -94,6 +95,37 @@ public static class RunnerEndpoints
         {
             context.RequestServices.GetRequiredService<ILogger<ClaudeCli>>().LogWarning("The command line tool could not be started: {Failure}", failure.GetType().Name);
             return NotStarted();
+        }
+    }
+
+    /// <summary>
+    /// The models the profile's plan offers, as the tool lists them. A profile that is not there is not found; a tool
+    /// that gives no list is a bad gateway, so the server keeps the models it had.
+    /// </summary>
+    private static async Task<IResult> ReadModels(string profile, Profiles profiles, ClaudeCli cli, IOptions<RunnerOptions> options, ILoggerFactory logs, HttpContext context)
+    {
+        if (!profiles.Exists(profile))
+        {
+            return Results.NotFound();
+        }
+
+        try
+        {
+            var models = await ModelList.Read(cli, profile, options.Value.WorkPath, options.Value.CommandTimeout, context.RequestAborted);
+
+            return models is null
+                ? Results.Json(new { error = "The command line tool did not list its models." }, statusCode: StatusCodes.Status502BadGateway)
+                : Results.Json(new JsonObject { ["models"] = models });
+        }
+        catch (ToolNotStartedException failure)
+        {
+            logs.CreateLogger(nameof(RunnerEndpoints)).LogWarning("The command line tool could not be started: {Failure}", failure.GetType().Name);
+            return NotStarted();
+        }
+        catch (Exception failure) when (failure is OperationCanceledException or OutputTooLargeException or IOException)
+        {
+            logs.CreateLogger(nameof(RunnerEndpoints)).LogWarning("Listing a profile's models was stopped: {Failure}", failure.GetType().Name);
+            return Results.Json(new { error = "The command line tool did not list its models in time." }, statusCode: StatusCodes.Status504GatewayTimeout);
         }
     }
 
