@@ -246,6 +246,11 @@ public final class CellularCalls extends InCallService {
                     }
                 }));
                 trace.add(CallbackSetup.Event.BIND_RETURNED);
+                main.postDelayed(() -> {
+                    if (live() && attempt == binding && !checking && bridge != null) {
+                        new Thread(bridge::probe, "cellular-setup-probe").start();
+                    }
+                }, 5000);
             } catch (RuntimeException refused) {
                 trace.add(CallbackSetup.Event.BIND_REFUSED);
                 fail("Shizuku could not start cellular setup.");

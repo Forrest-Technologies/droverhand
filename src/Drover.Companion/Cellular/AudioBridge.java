@@ -18,7 +18,8 @@ import rikka.shizuku.Shizuku;
 
 /** App-side owner of one non-daemon Shizuku call-audio service. */
 public final class AudioBridge implements Closeable {
-    private static final int SERVICE_VERSION = 2;
+    private static final int SERVICE_VERSION = 3;
+    private final CallbackSetup.Trace trace;
 
     private final Object stateLock = new Object();
     private final IBinder clientToken = new Binder();
@@ -51,6 +52,7 @@ public final class AudioBridge implements Closeable {
     }
 
     AudioBridge(Context context, CallbackSetup setup) {
+        trace = setup == null ? null : setup.trace;
         Context application = context.getApplicationContext();
         ComponentName component = new ComponentName(
                 application.getPackageName(), CallAudio.class.getName());
@@ -92,8 +94,22 @@ public final class AudioBridge implements Closeable {
         }
     }
 
+    // Peek re-delivers an attached binder. Serialize with removal to avoid re-registering a closed client.
+    synchronized void probe() {
+        synchronized (stateLock) {
+            if (closed || lossSent || service != null || !bound || trace == null) return;
+        }
+        try {
+            int version = Shizuku.peekUserService(serviceArgs, connection);
+            trace.add(version >= 0 ? CallbackSetup.Event.SERVICE_ATTACHED : CallbackSetup.Event.SERVICE_PENDING);
+        } catch (RuntimeException unavailable) {
+            trace.add(CallbackSetup.Event.PROBE_FAILED);
+        }
+    }
+
     public void checkSupport() throws Exception {
-        transact(CallAudio.CHECK, null, null);
+        int status = transact(CallAudio.CHECK, null, Parcel::readInt);
+        CallbackSetup.verifySupport(status, trace);
     }
 
     void allowCallbacks() throws Exception {
@@ -124,7 +140,7 @@ public final class AudioBridge implements Closeable {
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         IBinder held;
         boolean wasBound;
         synchronized (stateLock) {
@@ -170,7 +186,7 @@ public final class AudioBridge implements Closeable {
             IBinder.DeathRecipient death = this::disconnected;
             binder.linkToDeath(death, 0);
             synchronized (stateLock) {
-                if (closed) {
+                if (closed || lossSent || service != null) {
                     binder.unlinkToDeath(death, 0);
                     return;
                 }

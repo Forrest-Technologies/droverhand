@@ -5,6 +5,7 @@ import java.util.Collections;
 
 public final class CellularChecks {
     public static void main(String[] args) {
+        shellChecks();
         setupChecks();
         voiceSimChecks();
         String owned = new String("same number");
@@ -13,6 +14,44 @@ public final class CellularChecks {
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(waiting), true));
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(owned), false));
         require(!CallOwnership.mayDisconnect(null, Collections.singletonList(waiting), true));
+    }
+
+    private static void shellChecks() {
+        String shell = ShellIdentity.PACKAGE;
+        require(!ShellIdentity.needsOwnSource(2000, 2000, 2000, shell, 2000, shell, false));
+        for (String loader : Arrays.asList(ShellIdentity.COMPANION, "android", null)) {
+            require(ShellIdentity.needsOwnSource(2000, 2000, 2000, shell, 2000, loader, false));
+        }
+        reject(() -> ShellIdentity.needsOwnSource(2000, 0, 2000, shell, 2000, shell, false));
+        reject(() -> ShellIdentity.needsOwnSource(2000, 2000, 12345, shell, 2000, shell, false));
+        reject(() -> ShellIdentity.needsOwnSource(2000, 2000, 2000, "other", 2000, shell, false));
+        reject(() -> ShellIdentity.needsOwnSource(2000, 2000, 2000, shell, 12345, shell, false));
+        reject(() -> ShellIdentity.needsOwnSource(2000, 2000, 2000, shell, 2000, "other", false));
+        reject(() -> ShellIdentity.needsOwnSource(2000, 2000, 2000, shell, 2000, shell, true));
+
+        CallbackSetup.Trace trace = new CallbackSetup.Trace();
+        CallbackSetup.verifySupport(CallbackSetup.SUPPORTED, null);
+        CallbackSetup.verifySupport(CallbackSetup.SUPPORTED_OWN_SOURCE, trace);
+        require(trace.report(37).contains("SHELL_SOURCE_SELECTED"));
+        for (int status : new int[] {0, CallbackSetup.CONTEXT_FAILED, CallbackSetup.IDENTITY_FAILED,
+                CallbackSetup.MANAGER_FAILED, CallbackSetup.REDIRECT_FAILED, 99}) {
+            try {
+                CallbackSetup.verifySupport(status, trace);
+                throw new AssertionError();
+            } catch (UnsupportedOperationException expected) { }
+        }
+        String report = trace.report(37);
+        for (String failure : Arrays.asList("SHELL_CONTEXT_FAILED", "SHELL_IDENTITY_FAILED",
+                "AUDIO_MANAGER_FAILED", "CALL_REDIRECT_FAILED", "INVALID_SERVICE_REPLY")) {
+            require(report.contains(failure));
+        }
+    }
+
+    private static void reject(Runnable check) {
+        try {
+            check.run();
+            throw new AssertionError();
+        } catch (SecurityException expected) { }
     }
 
     private static void voiceSimChecks() {
