@@ -92,6 +92,56 @@ public sealed class ClaudeCodeWireTests
     }
 
     [Fact]
+    public async Task Only_the_newest_pictures_are_attached_and_the_older_ones_are_counted()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
+        List<ModelChatMessage> messages = [];
+
+        for (var index = 0; index < ClaudeCodeTurn.MaxPictures + 3; index++)
+        {
+            messages.Add(new ModelChatMessage("user", [new ModelText($"Photo {index}."), new ModelData(new byte[] { (byte)index }, "image/jpeg")]));
+            messages.Add(new ModelChatMessage("assistant", [new ModelText("Got it.")]));
+        }
+
+        messages.Add(new ModelChatMessage("user", [new ModelText("Which was first?")]));
+
+        await rig.Subject.CreateChatClient().GetResponse(new ModelChatRequest(messages, new ModelChatOptions()), Token);
+
+        var sent = rig.Runner.Turns.Single();
+        var turns = ClaudeRunnerWire.Transcript(sent)!.Value.GetProperty("turns").EnumerateArray().ToList();
+        turns.Take(6).Where(turn => turn.GetProperty("role").GetString() == "user")
+            .Select(turn => turn.GetProperty("pictures_not_attached").GetInt32()).Should().Equal(1, 1, 1);
+        turns[6].TryGetProperty("pictures_not_attached", out _).Should().BeFalse();
+        turns[6].GetProperty("pictures").EnumerateArray().Select(number => number.GetInt32()).Should().Equal(0);
+        turns[^3].GetProperty("pictures").EnumerateArray().Select(number => number.GetInt32()).Should().Equal(ClaudeCodeTurn.MaxPictures - 1);
+        var content = sent.Json.GetProperty("content").EnumerateArray().ToList();
+        content.Should().HaveCount(2 + ClaudeCodeTurn.MaxPictures);
+        content[2].GetProperty("source").GetProperty("data").GetString().Should().Be(Convert.ToBase64String([3]), "the oldest attached is photo 3");
+    }
+
+    [Fact]
+    public async Task Pictures_past_the_byte_limit_are_left_out_from_the_oldest()
+    {
+        var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
+        var photo = new byte[ClaudeCodeTurn.MaxPictureBytes / 4]; // each a third of the limit as base64, so two fit
+        var request = new ModelChatRequest(
+            [
+                new ModelChatMessage("user", [new ModelData(photo, "image/jpeg"), new ModelData(photo, "image/jpeg")]),
+                new ModelChatMessage("user", [new ModelText("And these?"), new ModelData(photo, "image/jpeg"), new ModelData(photo, "image/jpeg")]),
+            ],
+            new ModelChatOptions());
+
+        await rig.Subject.CreateChatClient().GetResponse(request, Token);
+
+        var sent = rig.Runner.Turns.Single();
+        var turns = ClaudeRunnerWire.Transcript(sent)!.Value.GetProperty("turns").EnumerateArray().ToList();
+        turns[0].GetProperty("pictures_not_attached").GetInt32().Should().Be(2);
+        turns[0].TryGetProperty("pictures", out _).Should().BeFalse();
+        turns[1].GetProperty("pictures").EnumerateArray().Select(number => number.GetInt32()).Should().Equal(0, 1);
+        sent.Json.GetProperty("content").GetArrayLength().Should().Be(4);
+    }
+
+    [Fact]
     public async Task A_tool_name_the_provider_does_not_take_is_listed_under_another_and_mapped_back()
     {
         var rig = ClaudeCodeRig.Start(ConformanceScenarios.PlainReply);
