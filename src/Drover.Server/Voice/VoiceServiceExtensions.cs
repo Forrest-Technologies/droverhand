@@ -33,6 +33,7 @@ public static class VoiceServiceExtensions
         var server = ReadServerVoice(configuration);
         services.AddSingleton(server);
         services.AddSingleton<VoiceService>();
+        services.AddSingleton<CellularEndpoint>();
         services.AddSingleton<CallAvatars>();
         services.AddSingleton<AvatarKeys>();
         services.AddSingleton<SimliConnection>();

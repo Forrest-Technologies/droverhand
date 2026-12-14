@@ -165,7 +165,7 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
             throw ModelProviderException.FromMalformedResponse();
         }
 
-        if (options.SampleText is { } sample)
+        if ((options.OpeningLine is { } line ? $"Say this disclosure now, then wait for consent: {line}" : options.SampleText) is { } sample)
         {
             await Send(new { realtimeInput = new { text = sample } }, cancellation);
         }

@@ -1,0 +1,443 @@
+package com.forresttechnologies.drover.companion.cellular;
+
+import android.content.AttributionSource;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.pm.PackageManager.NameNotFoundException;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.AudioTrack;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.Process;
+import android.os.RemoteException;
+import android.os.SystemClock;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Shizuku UserService that exposes only fixed-size call PCM operations to this Companion package.
+ * The service runs as shell, refuses every other caller, and cannot execute arbitrary commands.
+ */
+public final class CallAudio extends Binder {
+    public static final String DESCRIPTOR = "com.forresttechnologies.drover.companion.cellular.CallAudio";
+
+    public static final int CHECK = IBinder.FIRST_CALL_TRANSACTION + 5;
+    public static final int START = IBinder.FIRST_CALL_TRANSACTION;
+    public static final int READ = IBinder.FIRST_CALL_TRANSACTION + 1;
+    public static final int WRITE = IBinder.FIRST_CALL_TRANSACTION + 2;
+    public static final int FLUSH = IBinder.FIRST_CALL_TRANSACTION + 3;
+    public static final int STOP = IBinder.FIRST_CALL_TRANSACTION + 4;
+
+    private static final String COMPANION_PACKAGE = "com.forresttechnologies.drover.companion";
+    private static final String CALL_AUDIO_INTERCEPTION = "android.permission.CALL_AUDIO_INTERCEPTION";
+    private static final int DESTROY = 16_777_115;
+    private static final int FRAME_BYTES = 960;
+    private static final String SHELL_PACKAGE = "com.android.shell";
+    private static final int CALL_REDIRECT_PSTN = 1;
+    private static final int USAGE_CALL_ASSISTANT = 17;
+    private static final int VOICE_DOWNLINK = 3;
+    private static final long UNSTARTED_MILLISECONDS = 75_000;
+    private static final long WATCHDOG_MILLISECONDS = 5_000;
+
+    private final Object stateLock = new Object();
+    private final Context context;
+    private final Context shellContext;
+    private final AudioManager audioManager;
+    private final ScheduledExecutorService watchdog;
+
+    private AudioRecord capture;
+    private AudioTrack injection;
+    private IBinder client;
+    private IBinder.DeathRecipient clientDeath;
+    private int clientUid = -1;
+    private long lastAccess;
+    private boolean awaitingFirstFrame;
+
+    public CallAudio(Context context) throws NameNotFoundException {
+        this.context = context;
+        this.shellContext = context.createPackageContext(SHELL_PACKAGE, 0);
+        AttributionSource attribution = shellContext.getAttributionSource();
+        if (Process.myUid() != Process.SHELL_UID
+                || attribution.getUid() != Process.SHELL_UID
+                || !SHELL_PACKAGE.equals(attribution.getPackageName())
+                || context.getPackageManager().getApplicationInfo(SHELL_PACKAGE, 0).uid
+                != Process.SHELL_UID) {
+            throw new SecurityException("Shizuku did not provide the real shell package context.");
+        }
+        this.audioManager = shellContext.getSystemService(AudioManager.class);
+        this.watchdog = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "drover-call-audio-watchdog");
+            thread.setDaemon(true);
+            return thread;
+        });
+        attachInterface(null, DESCRIPTOR);
+        lastAccess = SystemClock.elapsedRealtime();
+        watchdog.scheduleAtFixedRate(this::expire, 1, 1, TimeUnit.SECONDS);
+    }
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+        if (code == INTERFACE_TRANSACTION) {
+            reply.writeString(DESCRIPTOR);
+            return true;
+        }
+
+        data.enforceInterface(DESCRIPTOR);
+        if (code == DESTROY) {
+            if (Binder.getCallingUid() != Process.SHELL_UID) {
+                throw new SecurityException("Only Shizuku may destroy its UserService.");
+            }
+            data.enforceNoDataAvail();
+            destroy();
+            return true;
+        }
+        authorizeCaller();
+
+        switch (code) {
+            case CHECK:
+                data.enforceNoDataAvail();
+                checkSupport();
+                reply.writeNoException();
+                return true;
+            case START:
+                IBinder owner = data.readStrongBinder();
+                data.enforceNoDataAvail();
+                start(owner);
+                reply.writeNoException();
+                return true;
+            case READ:
+                data.enforceNoDataAvail();
+                byte[] frame = readFrame();
+                reply.writeNoException();
+                reply.writeByteArray(frame);
+                return true;
+            case WRITE:
+                byte[] samples = data.createByteArray();
+                data.enforceNoDataAvail();
+                writeFrame(samples);
+                reply.writeNoException();
+                return true;
+            case FLUSH:
+                data.enforceNoDataAvail();
+                flushInjection();
+                reply.writeNoException();
+                return true;
+            case STOP:
+                data.enforceNoDataAvail();
+                stop();
+                reply.writeNoException();
+                return true;
+            default:
+                return super.onTransact(code, data, reply, flags);
+        }
+    }
+
+    /** Called by Shizuku when this non-daemon UserService is removed. */
+    public void destroy() {
+        stop();
+        watchdog.shutdownNow();
+        System.exit(0);
+    }
+
+    private void authorizeCaller() {
+        int uid = Binder.getCallingUid();
+        String[] packages = context.getPackageManager().getPackagesForUid(uid);
+        if (Process.myUid() != Process.SHELL_UID
+                || context.checkPermission(CALL_AUDIO_INTERCEPTION,
+                Process.myPid(), Process.myUid()) != PackageManager.PERMISSION_GRANTED
+                || packages == null
+                || packages.length != 1
+                || !COMPANION_PACKAGE.equals(packages[0])) {
+            throw new SecurityException("Call audio is available only to the installed Companion package through shell Shizuku.");
+        }
+
+        synchronized (stateLock) {
+            if (clientUid != -1 && clientUid != uid) {
+                throw new SecurityException("A different caller owns this call audio session.");
+            }
+        }
+    }
+
+    /** Refuse an unsupported build before the server permits dialing. No audio is opened here. */
+    private void checkSupport() {
+        if (audioManager == null || !callAudio("isPstnCallAudioInterceptable", null, Boolean.class)) {
+            throw new UnsupportedOperationException("Android does not support cellular audio on this device.");
+        }
+        try {
+            AudioAttributes.Builder.class.getMethod("setInternalCapturePreset", int.class);
+            AudioAttributes.Builder.class.getMethod("setSystemUsage", int.class);
+            AudioRecord.Builder.class.getMethod("setContext", Context.class);
+            AudioRecord.Builder.class.getMethod("setAudioAttributes", AudioAttributes.class);
+            AudioRecord.Builder.class.getMethod("setCallRedirectionMode", int.class);
+            AudioTrack.Builder.class.getMethod("setContext", Context.class);
+            AudioTrack.Builder.class.getMethod("setCallRedirectionMode", int.class);
+        } catch (NoSuchMethodException missing) {
+            throw new UnsupportedOperationException("Required call audio methods are unavailable.", missing);
+        }
+    }
+
+    private void start(IBinder owner) {
+        if (owner == null) {
+            throw new SecurityException("A live client token is required.");
+        }
+
+        synchronized (stateLock) {
+            if (capture != null || injection != null) {
+                throw new IllegalStateException("Call audio is already active.");
+            }
+
+            requirePstnCall();
+            int uid = Binder.getCallingUid();
+            IBinder.DeathRecipient death = this::stop;
+            try {
+                owner.linkToDeath(death, 0);
+                client = owner;
+                clientDeath = death;
+                clientUid = uid;
+                AudioFormat captureFormat = new AudioFormat.Builder()
+                        .setSampleRate(24_000)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .build();
+                AudioFormat injectionFormat = new AudioFormat.Builder()
+                        .setSampleRate(24_000)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build();
+                capture = buildCapture(captureFormat);
+                injection = buildInjection(injectionFormat);
+
+                if (capture.getState() != AudioRecord.STATE_INITIALIZED
+                        || injection.getState() != AudioTrack.STATE_INITIALIZED) {
+                    throw new IllegalStateException("Android could not initialize call audio.");
+                }
+
+                capture.startRecording();
+                injection.play();
+                awaitingFirstFrame = true;
+                lastAccess = SystemClock.elapsedRealtime();
+            } catch (RemoteException exception) {
+                stopLocked();
+                throw new IllegalStateException("The Companion process ended before call audio started.", exception);
+            } catch (RuntimeException exception) {
+                stopLocked();
+                throw exception;
+            }
+        }
+    }
+
+    private byte[] readFrame() {
+        AudioRecord source;
+        synchronized (stateLock) {
+            requireActiveCaller();
+            requirePstnCall();
+            awaitingFirstFrame = false;
+            source = capture;
+            lastAccess = SystemClock.elapsedRealtime();
+        }
+
+        byte[] frame = new byte[FRAME_BYTES];
+        int offset = 0;
+        while (offset < frame.length) {
+            int read = source.read(frame, offset, frame.length - offset, AudioRecord.READ_BLOCKING);
+            if (read <= 0) {
+                stop();
+                throw new IllegalStateException("Android stopped call audio capture.");
+            }
+            offset += read;
+        }
+        touch();
+        return frame;
+    }
+
+    private void writeFrame(byte[] frame) {
+        if (frame == null || frame.length != FRAME_BYTES) {
+            throw new IllegalArgumentException("One 20 ms PCM frame is required.");
+        }
+
+        AudioTrack sink;
+        synchronized (stateLock) {
+            requireActiveCaller();
+            requirePstnCall();
+            sink = injection;
+            lastAccess = SystemClock.elapsedRealtime();
+        }
+
+        int offset = 0;
+        while (offset < frame.length) {
+            int written = sink.write(frame, offset, frame.length - offset, AudioTrack.WRITE_BLOCKING);
+            if (written <= 0) {
+                stop();
+                throw new IllegalStateException("Android stopped call audio injection.");
+            }
+            offset += written;
+        }
+        touch();
+    }
+
+    private void flushInjection() {
+        synchronized (stateLock) {
+            requireActiveCaller();
+            requirePstnCall();
+            injection.pause();
+            injection.flush();
+            injection.play();
+            lastAccess = SystemClock.elapsedRealtime();
+        }
+    }
+
+    private void requireActiveCaller() {
+        if (capture == null || injection == null || clientUid != Binder.getCallingUid()) {
+            throw new SecurityException("This caller does not own active call audio.");
+        }
+    }
+
+    private void requirePstnCall() {
+        if (audioManager == null
+                || !audioManager.isMicrophoneMute()
+                || audioManager.getMode() != AudioManager.MODE_IN_CALL
+                || !callAudio("isPstnCallAudioInterceptable", null, Boolean.class)) {
+            stopLocked();
+            throw new IllegalStateException("An interceptable cellular call is not active.");
+        }
+    }
+
+    private AudioRecord buildCapture(AudioFormat format) {
+        AudioAttributes.Builder attributes = new AudioAttributes.Builder();
+        invoke(attributes, "setInternalCapturePreset", int.class, VOICE_DOWNLINK);
+        AudioRecord.Builder builder = new AudioRecord.Builder()
+                .setContext(shellContext)
+                .setAudioFormat(format);
+        invoke(builder, "setAudioAttributes", AudioAttributes.class, attributes.build());
+        invoke(builder, "setCallRedirectionMode", int.class, CALL_REDIRECT_PSTN);
+        return builder.build();
+    }
+
+    private AudioTrack buildInjection(AudioFormat format) {
+        AudioAttributes.Builder attributes = new AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH);
+        invoke(attributes, "setSystemUsage", int.class, USAGE_CALL_ASSISTANT);
+        AudioTrack.Builder builder = new AudioTrack.Builder()
+                .setContext(shellContext)
+                .setAudioAttributes(attributes.build())
+                .setAudioFormat(format);
+        invoke(builder, "setCallRedirectionMode", int.class, CALL_REDIRECT_PSTN);
+        return builder.build();
+    }
+
+    private static void invoke(Object target, String name, Class<?> parameterType, Object argument) {
+        try {
+            Method method = target.getClass().getMethod(name, parameterType);
+            method.invoke(target, argument);
+        } catch (NoSuchMethodException | IllegalAccessException exception) {
+            throw new UnsupportedOperationException(
+                    "This Android build does not expose authorized cellular audio.", exception);
+        } catch (InvocationTargetException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            throw new IllegalStateException("Android refused cellular audio.", cause);
+        }
+    }
+
+    private <T> T callAudio(String name, AudioFormat format, Class<T> resultType) {
+        try {
+            Method method = format == null
+                    ? AudioManager.class.getMethod(name)
+                    : AudioManager.class.getMethod(name, AudioFormat.class);
+            Object result = format == null ? method.invoke(audioManager) : method.invoke(audioManager, format);
+            return resultType.cast(result);
+        } catch (NoSuchMethodException | IllegalAccessException exception) {
+            throw new UnsupportedOperationException("This Android build does not expose authorized cellular audio.", exception);
+        } catch (InvocationTargetException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            throw new IllegalStateException("Android refused cellular audio.", cause);
+        }
+    }
+
+    private void touch() {
+        synchronized (stateLock) {
+            if (capture != null && injection != null) {
+                lastAccess = SystemClock.elapsedRealtime();
+            }
+        }
+    }
+
+    private void expire() {
+        boolean unstarted;
+        synchronized (stateLock) {
+            long elapsed = SystemClock.elapsedRealtime() - lastAccess;
+            unstarted = capture == null && client == null && elapsed > UNSTARTED_MILLISECONDS;
+            if (capture != null) {
+                try {
+                    if (audioManager == null
+                            || !audioManager.isMicrophoneMute()
+                            || audioManager.getMode() != AudioManager.MODE_IN_CALL
+                            || elapsed > (awaitingFirstFrame ? 15_000 : WATCHDOG_MILLISECONDS)
+                            || !callAudio("isPstnCallAudioInterceptable", null, Boolean.class)) {
+                        stopLocked();
+                    }
+                } catch (RuntimeException exception) {
+                    stopLocked();
+                }
+            }
+        }
+        if (unstarted) {
+            watchdog.shutdownNow();
+            System.exit(0);
+        }
+    }
+
+    private void stop() {
+        synchronized (stateLock) {
+            stopLocked();
+        }
+    }
+
+    private void stopLocked() {
+        AudioRecord oldCapture = capture;
+        AudioTrack oldInjection = injection;
+        IBinder oldClient = client;
+        IBinder.DeathRecipient oldDeath = clientDeath;
+        capture = null;
+        injection = null;
+        client = null;
+        clientDeath = null;
+        clientUid = -1;
+        lastAccess = SystemClock.elapsedRealtime();
+
+        if (oldClient != null && oldDeath != null) {
+            oldClient.unlinkToDeath(oldDeath, 0);
+        }
+        if (oldCapture != null) {
+            try {
+                oldCapture.stop();
+            } catch (IllegalStateException ignored) {
+                // Release still tears down an already stopped record.
+            }
+            oldCapture.release();
+        }
+        if (oldInjection != null) {
+            try {
+                oldInjection.pause();
+                oldInjection.flush();
+                oldInjection.stop();
+            } catch (IllegalStateException ignored) {
+                // Release still tears down an already stopped track.
+            }
+            oldInjection.release();
+        }
+    }
+}

@@ -17,6 +17,8 @@ public sealed class MainActivity : Activity
 {
     #region Private Fields
 
+    private static readonly CellularQuery cellularQuery = new();
+
     private readonly AndroidLog log = new();
 
     // This standalone Android app has no DI host or IHttpClientFactory. Its fixed GitHub client follows no redirects,
@@ -43,6 +45,16 @@ public sealed class MainActivity : Activity
     private string? pairingProblem;
 
     private PendingPairing? pending;
+
+    private CellularCheck cellularCheck;
+
+    private int cellularGeneration;
+
+    private bool checkingCellular;
+
+    private TextView cellularStatus = null!;
+
+    private Button cellularButton = null!;
 
     private bool busy;
 
@@ -103,6 +115,9 @@ public sealed class MainActivity : Activity
 
     protected override void OnPause()
     {
+        cellularGeneration++;
+        checkingCellular = false;
+        cellularCheck = CellularCheck.Disabled;
         companion.Changed -= OnChanged;
         base.OnPause();
     }
@@ -201,7 +216,58 @@ public sealed class MainActivity : Activity
             Press("Remove this phone", () => _ = Busy(companion.Unpair), danger: true);
         }
 
+        Heading("Cellular AI calling", 17);
+        cellularStatus = Words(CellularGuide.Describe(cellularCheck), Resource.Color.dv_text_2);
+        cellularStatus.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
+        cellularButton = Press("Check compatibility", () => _ = CheckCellular());
+        cellularButton.Enabled = !checkingCellular;
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            Press("Set up cellular calling", () => CellularSession.Setup(this, true));
+            if (paired is not null)
+            {
+                Press("Review one authorized call", () => _ = companion.ReviewCellular(this));
+            }
+
+            Press("Stop and disable cellular calling", () =>
+            {
+                CellularSession.Stop();
+                CellularSession.Setup(this, false);
+            });
+        }
+
         DrawUpdate();
+    }
+
+    private async Task CheckCellular()
+    {
+        if (checkingCellular)
+        {
+            return;
+        }
+
+        checkingCellular = true;
+        cellularButton.Enabled = false;
+        var generation = ++cellularGeneration;
+        var context = ApplicationContext!;
+        var logger = log;
+        try
+        {
+            var result = await cellularQuery.Run(() => CellularProbe.Read(context, logger));
+            if (generation == cellularGeneration && !IsFinishing && !IsDestroyed)
+            {
+                cellularCheck = result;
+                cellularStatus.Text = CellularGuide.Describe(result);
+            }
+        }
+        finally
+        {
+            if (generation == cellularGeneration && !IsFinishing && !IsDestroyed)
+            {
+                checkingCellular = false;
+                cellularButton.Enabled = true;
+            }
+        }
     }
 
     private string StatusWords(PhoneReadiness phone) =>
