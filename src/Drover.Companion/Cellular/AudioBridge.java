@@ -18,7 +18,8 @@ import rikka.shizuku.Shizuku;
 
 /** App-side owner of one non-daemon Shizuku call-audio service. */
 public final class AudioBridge implements Closeable {
-    private static final int SERVICE_VERSION = 3;
+    private static final int SERVICE_VERSION = 4;
+    private volatile String routeFailure;
     private final CallbackSetup.Trace trace;
 
     private final Object stateLock = new Object();
@@ -117,7 +118,13 @@ public final class AudioBridge implements Closeable {
     }
 
     public void start() throws Exception {
-        transact(CallAudio.START, data -> data.writeStrongBinder(clientToken), null);
+        int result = transact(CallAudio.START, data -> data.writeStrongBinder(clientToken), Parcel::readInt);
+        routeFailure = Uplink.failure(result);
+        if (routeFailure != null) throw new IOException(routeFailure);
+    }
+
+    String routeFailure() {
+        return routeFailure;
     }
 
     public byte[] read() throws Exception {

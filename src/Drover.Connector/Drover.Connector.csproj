@@ -4,6 +4,7 @@
        Drover.Contracts only, so the command line program and the desktop app run the same code and nothing else. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Drover.Connector.Tests" />
+    <InternalsVisibleTo Include="Drover.Server.Tests" />
   </ItemGroup>
 
   <!-- The bundled copy of the ACP agent registry, rebuilt by scripts/update-agent-registry.py. -->

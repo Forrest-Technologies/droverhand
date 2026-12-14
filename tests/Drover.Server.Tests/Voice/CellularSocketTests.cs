@@ -197,12 +197,15 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
         details.Transcript.Select(turn => turn.Text).Should().Equal("When do you open?", "At nine.");
         var other = () => calls.Read(owner.SpaceId, Guid.NewGuid(), callId);
         other.Should().Throw<PhoneCallerException>();
-        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Token);
+        using var handset = new MemoryStream([5]);
+        await Drover.Connector.ConnectorApi.RunCellularMedia(socket, handset, Token).WaitAsync(Patience, Token);
         await WaitFor(() => calls.Read(owner.SpaceId, owner.UserId, callId).Completed);
+        calls.Read(owner.SpaceId, owner.UserId, callId).Status.Should().Be(PhoneCallStatus.Completed);
         var read = command with { Arguments = JsonSerializer.SerializeToElement(new { call_id = callId }) };
         var status = await tools["phone.status"].Run(read, Token);
         status.GetProperty("completed").GetBoolean().Should().BeTrue();
         var transcript = await tools["phone.transcript"].Run(read, Token);
+        transcript.GetProperty("note").GetString().Should().Contain("cannot confirm the recipient heard it");
         transcript.GetProperty("turns")[1].GetProperty("text").GetString().Should().Be("At nine.");
         tainted.Should().BeTrue();
         Logs.AllText().Should().NotContain(offer.Destination).And.NotContain("At nine.");

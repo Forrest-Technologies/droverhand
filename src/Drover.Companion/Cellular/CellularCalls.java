@@ -26,6 +26,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.telecom.Call;
+import android.telecom.DisconnectCause;
 import android.telecom.InCallService;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
@@ -63,8 +64,8 @@ public final class CellularCalls extends InCallService {
     }
 
     public static void enable(Activity activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            show(activity, "SIM calling needs Android 13 or newer.");
+        if (Build.VERSION.SDK_INT < 36) {
+            show(activity, "SIM calling needs Android 16 or newer to verify all voice outputs.");
             return;
         }
         if (current != null || setup != null) {
@@ -393,7 +394,7 @@ public final class CellularCalls extends InCallService {
 
     public static String session(Context context) {
         try {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !permissions(context) || !enabled(context)
+            if (Build.VERSION.SDK_INT < 36 || !permissions(context) || !enabled(context)
                     || !Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
                 return null;
             }
@@ -516,7 +517,7 @@ public final class CellularCalls extends InCallService {
     }
 
     @Override public void onCallRemoved(Call call) {
-        if (current != null && current.call == call) current.end("Call ended.");
+        if (current != null && current.call == call) current.telecomEnded();
     }
 
     @Override public void onDestroy() {
@@ -539,6 +540,8 @@ public final class CellularCalls extends InCallService {
         boolean starting;
         long answeredAt;
         boolean active;
+        boolean audioWritten;
+        boolean disconnecting;
         final Runnable timeout = () -> end("Call setup timed out. Check the phone app.");
         final Call.Callback callback = new Call.Callback() {
             @Override public void onStateChanged(Call c, int state) { check(); }
@@ -557,15 +560,27 @@ public final class CellularCalls extends InCallService {
             if (account == null) throw new SecurityException();
             bridge = new AudioBridge(app);
             pipe = new CellularPipe(fd, bridge, () -> main.post(this::firstAudio),
-                () -> main.post(() -> end("Cellular connection closed. Check the phone app.")));
+                () -> main.post(this::pipeLost));
         }
 
         void firstAudio() {
             if (current != this || !active) return;
+            audioWritten = true;
             main.removeCallbacks(timeout);
             long elapsed = android.os.SystemClock.elapsedRealtime() - answeredAt;
             android.util.Log.i("DroverHand", "SIM answer to first audio write (ms) " + elapsed);
             notifyOwner("AI speaking");
+        }
+
+        void pipeLost() {
+            String route = bridge.routeFailure();
+            if (route != null || !active || !audioWritten) {
+                end(route == null ? "Cellular connection closed. Check the phone app." : route);
+                return;
+            }
+            main.postDelayed(() -> {
+                if (current == this) end("Cellular connection closed. Check the phone app.");
+            }, 250);
         }
 
         boolean eligible() {
@@ -649,10 +664,24 @@ public final class CellularCalls extends InCallService {
 
         void check() {
             if (current != this) return;
-            if (service.getCalls().size() != 1 || !matches(call)) { end("Call ownership changed."); return; }
             int state = call.getDetails().getState();
+            if (state == Call.STATE_DISCONNECTED) {
+                telecomEnded();
+                return;
+            }
+            if (state == Call.STATE_DISCONNECTING) {
+                if (!disconnecting) {
+                    disconnecting = true;
+                    pipe.stopMedia();
+                    main.postDelayed(() -> {
+                        if (current == this) end("Call disconnected without a confirmed cause.");
+                    }, 1500);
+                }
+                return;
+            }
+            if (disconnecting || service.getCalls().size() != 1 || !matches(call)) { end("Call ownership changed."); return; }
             if (state != Call.STATE_ACTIVE) {
-                if (starting || state == Call.STATE_HOLDING || state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING) {
+                if (starting || state == Call.STATE_HOLDING) {
                     end("Call ended or changed.");
                 }
                 return;
@@ -682,11 +711,22 @@ public final class CellularCalls extends InCallService {
             }
         }
 
+        void telecomEnded() {
+            DisconnectCause cause = call == null ? null : call.getDetails().getDisconnectCause();
+            boolean completed = CallOwnership.remoteCompletion(active, audioWritten,
+                cause != null && cause.getCode() == DisconnectCause.REMOTE);
+            end(completed ? "Call completed." : "Call ended or changed.", completed);
+        }
+
         void end(String message) {
+            end(message, false);
+        }
+
+        void end(String message, boolean completed) {
             if (current != this) return;
             current = null;
             main.removeCallbacks(timeout);
-            pipe.close();
+            if (completed) pipe.closeNormally(); else pipe.close();
             notices.cancel(NOTICE);
             if (call != null) {
                 call.unregisterCallback(callback);

@@ -7,12 +7,16 @@ import android.content.ContextWrapper;
 import android.content.pm.PackageManager;
 import android.content.pm.PackageManager.NameNotFoundException;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
+import android.media.AudioRouting;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.os.Binder;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.Parcel;
 import android.os.Process;
 import android.os.RemoteException;
@@ -60,6 +64,12 @@ public final class CallAudio extends Binder {
 
     private AudioRecord capture;
     private AudioTrack injection;
+    private int transmitPort;
+    private final AudioRouting.OnRoutingChangedListener routeChanged = router -> {
+        synchronized (stateLock) {
+            if (router == injection && !onTransmitPort(injection, transmitPort)) stopLocked();
+        }
+    };
     private IBinder client;
     private IBinder.DeathRecipient clientDeath;
     private int clientUid = -1;
@@ -116,8 +126,9 @@ public final class CallAudio extends Binder {
             case START:
                 IBinder owner = data.readStrongBinder();
                 data.enforceNoDataAvail();
-                start(owner);
+                int route = start(owner);
                 reply.writeNoException();
+                reply.writeInt(route);
                 return true;
             case READ:
                 data.enforceNoDataAvail();
@@ -250,6 +261,7 @@ public final class CallAudio extends Binder {
             AudioRecord.Builder.class.getMethod("setContext", Context.class);
             AudioRecord.Builder.class.getMethod("setAudioAttributes", AudioAttributes.class);
             AudioRecord.Builder.class.getMethod("setCallRedirectionMode", int.class);
+            AudioTrack.class.getMethod("getRoutedDevices");
             AudioTrack.Builder.class.getMethod("setContext", Context.class);
             AudioTrack.Builder.class.getMethod("setCallRedirectionMode", int.class);
         } catch (NoSuchMethodException missing) {
@@ -257,7 +269,7 @@ public final class CallAudio extends Binder {
         }
     }
 
-    private void start(IBinder owner) {
+    private int start(IBinder owner) {
         if (owner == null) {
             throw new SecurityException("A live client token is required.");
         }
@@ -270,6 +282,7 @@ public final class CallAudio extends Binder {
             requirePstnCall();
             int uid = Binder.getCallingUid();
             IBinder.DeathRecipient death = this::stop;
+            long identity = Binder.clearCallingIdentity();
             try {
                 owner.linkToDeath(death, 0);
                 client = owner;
@@ -285,8 +298,26 @@ public final class CallAudio extends Binder {
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build();
+                AudioDeviceInfo target = transmitDevice();
+                if (target == null) {
+                    stopLocked();
+                    return Uplink.NO_PORT;
+                }
+                transmitPort = target.getId();
+                injection = openInjection(injectionFormat, target, true);
+                if (injection == null) {
+                    // Some policies select the in-call playback output only for an explicitly
+                    // routed voice-communication track. It must pass the same silence check.
+                    requirePstnCall();
+                    injection = openInjection(injectionFormat, target, false);
+                }
+                if (injection == null) {
+                    stopLocked();
+                    return Uplink.WRONG_ROUTE;
+                }
+                injection.addOnRoutingChangedListener(routeChanged, new Handler(Looper.getMainLooper()));
+                requirePstnCall();
                 capture = buildCapture(captureFormat);
-                injection = buildInjection(injectionFormat);
 
                 if (capture.getState() != AudioRecord.STATE_INITIALIZED
                         || injection.getState() != AudioTrack.STATE_INITIALIZED) {
@@ -294,15 +325,17 @@ public final class CallAudio extends Binder {
                 }
 
                 capture.startRecording();
-                injection.play();
                 awaitingFirstFrame = true;
                 lastAccess = SystemClock.elapsedRealtime();
+                return Uplink.READY;
             } catch (RemoteException exception) {
                 stopLocked();
                 throw new IllegalStateException("The Companion process ended before call audio started.", exception);
             } catch (RuntimeException exception) {
                 stopLocked();
                 throw exception;
+            } finally {
+                Binder.restoreCallingIdentity(identity);
             }
         }
     }
@@ -340,6 +373,13 @@ public final class CallAudio extends Binder {
         synchronized (stateLock) {
             requireActiveCaller();
             requirePstnCall();
+            if (!onTransmitPort(injection, transmitPort)) {
+                if (!prime(injection, transmitPort)) {
+                    stopLocked();
+                    throw new IllegalStateException("Cellular transmit route lost.");
+                }
+                requirePstnCall();
+            }
             sink = injection;
             lastAccess = SystemClock.elapsedRealtime();
         }
@@ -363,6 +403,10 @@ public final class CallAudio extends Binder {
             injection.pause();
             injection.flush();
             injection.play();
+            if (!prime(injection, transmitPort)) {
+                stopLocked();
+                throw new IllegalStateException("Cellular transmit route lost after interruption.");
+            }
             lastAccess = SystemClock.elapsedRealtime();
         }
     }
@@ -399,10 +443,56 @@ public final class CallAudio extends Binder {
         return builder.build();
     }
 
-    private AudioTrack buildInjection(AudioFormat format) {
+    private AudioDeviceInfo transmitDevice() {
+        AudioDeviceInfo target = null;
+        for (AudioDeviceInfo device : audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            if (!device.isSink() || device.getType() != AudioDeviceInfo.TYPE_TELEPHONY) continue;
+            if (target != null) return null;
+            target = device;
+        }
+        return target;
+    }
+
+    private static boolean onTransmitPort(AudioTrack track, int port) {
+        java.util.List<AudioDeviceInfo> routes = track.getRoutedDevices();
+        if (routes.isEmpty()) return false;
+        AudioDeviceInfo output = routes.get(0);
+        return Uplink.matches(port, routes.size(), output.getId(),
+                output.isSink() && output.getType() == AudioDeviceInfo.TYPE_TELEPHONY);
+    }
+
+    private static boolean prime(AudioTrack track, int port) {
+        byte[] silence = new byte[FRAME_BYTES / 2];
+        return Uplink.prime(new Uplink.Probe() {
+            public boolean routed() { return onTransmitPort(track, port); }
+            public boolean writeSilence() {
+                return track.write(silence, 0, silence.length, AudioTrack.WRITE_NON_BLOCKING) >= 0;
+            }
+            public void waitForRoute() { SystemClock.sleep(10); }
+        });
+    }
+
+    private AudioTrack openInjection(AudioFormat format, AudioDeviceInfo target, boolean assistant) {
+        AudioTrack track = null;
+        boolean accepted = false;
+        try {
+            track = buildInjection(format, assistant);
+            if (track.getState() != AudioTrack.STATE_INITIALIZED || !track.setPreferredDevice(target)) return null;
+            track.play();
+            accepted = prime(track, target.getId());
+            return accepted ? track : null;
+        } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException refused) {
+            return null;
+        } finally {
+            if (!accepted && track != null) track.release();
+        }
+    }
+
+    private AudioTrack buildInjection(AudioFormat format, boolean assistant) {
         AudioAttributes.Builder attributes = new AudioAttributes.Builder()
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH);
-        invoke(attributes, "setSystemUsage", int.class, USAGE_CALL_ASSISTANT);
+        if (assistant) invoke(attributes, "setSystemUsage", int.class, USAGE_CALL_ASSISTANT);
+        else attributes.setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION);
         AudioTrack.Builder builder = new AudioTrack.Builder()
                 .setContext(shellContext)
                 .setAudioAttributes(attributes.build())
@@ -499,16 +589,9 @@ public final class CallAudio extends Binder {
         if (oldClient != null && oldDeath != null) {
             oldClient.unlinkToDeath(oldDeath, 0);
         }
-        if (oldCapture != null) {
-            try {
-                oldCapture.stop();
-            } catch (IllegalStateException ignored) {
-                // Release still tears down an already stopped record.
-            }
-            oldCapture.release();
-        }
         if (oldInjection != null) {
             try {
+                oldInjection.removeOnRoutingChangedListener(routeChanged);
                 oldInjection.pause();
                 oldInjection.flush();
                 oldInjection.stop();
@@ -516,6 +599,14 @@ public final class CallAudio extends Binder {
                 // Release still tears down an already stopped track.
             }
             oldInjection.release();
+        }
+        if (oldCapture != null) {
+            try {
+                oldCapture.stop();
+            } catch (IllegalStateException ignored) {
+                // Release still tears down an already stopped record.
+            }
+            oldCapture.release();
         }
     }
 }

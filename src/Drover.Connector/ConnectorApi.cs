@@ -19,6 +19,10 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
 
     #region Constants
 
+    private const byte CellularAudio = 0;
+
+    private const byte NormalCellularEnd = 5;
+
     /// <summary>How long before its end the access token is renewed.</summary>
     public static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(2);
 
@@ -226,13 +230,38 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         await socket.SendAsync(active, WebSocketMessageType.Binary, true, setup.Token);
         await connected;
         await device.WriteAsync(new byte[] { 4 }, setup.Token);
+        await RunCellularMedia(socket, device, cancellationToken);
+    }
+
+    internal static async Task RunCellularMedia(WebSocket socket, Stream device, CancellationToken cancellationToken)
+    {
         using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var input = FromPhone(socket, device, running.Token);
         var output = ToPhone(socket, device, running.Token);
-        await Task.WhenAny(input, output);
-        await running.CancelAsync();
-        socket.Abort();
-        await Task.WhenAll(input, output);
+        var first = await Task.WhenAny(input, output);
+        var normalEnd = false;
+        try
+        {
+            normalEnd = ReferenceEquals(first, input) && await input;
+            if (normalEnd)
+            {
+                return;
+            }
+
+            await first;
+            throw new IOException("The cellular media stream ended without a verified remote hangup.");
+        }
+        finally
+        {
+            await running.CancelAsync();
+            if (!normalEnd)
+            {
+                socket.Abort();
+            }
+
+            var other = ReferenceEquals(first, input) ? output : input;
+            _ = await SettleCellularPump(other);
+        }
     }
 
     private static async Task Expect(WebSocket socket, byte expected, CancellationToken cancellationToken)
@@ -245,21 +274,59 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         }
     }
 
-    private static async Task FromPhone(WebSocket socket, Stream device, CancellationToken cancellationToken)
+    private static async Task<bool> FromPhone(WebSocket socket, Stream device, CancellationToken cancellationToken)
     {
         var frame = new byte[960];
         while (true)
         {
-            var count = await device.ReadAtLeastAsync(frame, frame.Length, throwOnEndOfStream: false, cancellationToken);
-            if (count != frame.Length)
+            if (await ReadCellularDeviceRecord(device, frame, cancellationToken) is CellularDeviceRecord.NormalEnd)
             {
                 using var closing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 closing.CancelAfter(TimeSpan.FromSeconds(1));
                 await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, closing.Token);
-                return;
+                return true;
             }
 
             await socket.SendAsync(frame, WebSocketMessageType.Binary, true, cancellationToken);
+        }
+    }
+
+    internal static async Task<CellularDeviceRecord> ReadCellularDeviceRecord(
+        Stream device,
+        Memory<byte> frame,
+        CancellationToken cancellationToken)
+    {
+        var type = new byte[1];
+        var count = await device.ReadAtLeastAsync(type, type.Length, throwOnEndOfStream: false, cancellationToken);
+        if (count == 0)
+        {
+            throw new IOException("The phone media stream ended without a verified remote hangup.");
+        }
+
+        if (type[0] == NormalCellularEnd)
+        {
+            return CellularDeviceRecord.NormalEnd;
+        }
+
+        if (type[0] != CellularAudio)
+        {
+            throw new InvalidDataException("The phone sent an invalid cellular media record.");
+        }
+
+        await device.ReadExactlyAsync(frame, cancellationToken);
+        return CellularDeviceRecord.Audio;
+    }
+
+    private static async Task<Exception?> SettleCellularPump(Task pump)
+    {
+        try
+        {
+            await pump;
+            return null;
+        }
+        catch (Exception problem)
+        {
+            return problem;
         }
     }
 
@@ -364,4 +431,11 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
     }
 
     #endregion
+}
+
+
+internal enum CellularDeviceRecord
+{
+    Audio,
+    NormalEnd,
 }

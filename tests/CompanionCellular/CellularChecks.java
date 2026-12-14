@@ -5,15 +5,52 @@ import java.util.Collections;
 
 public final class CellularChecks {
     public static void main(String[] args) {
+        uplinkChecks();
         shellChecks();
         setupChecks();
         voiceSimChecks();
         String owned = new String("same number");
+        require(!CallOwnership.mayDisconnect(owned, Collections.emptyList(), true));
+        require(CallOwnership.remoteCompletion(true, true, true));
+        require(!CallOwnership.remoteCompletion(false, true, true));
+        require(!CallOwnership.remoteCompletion(true, false, true));
+        require(!CallOwnership.remoteCompletion(true, true, false));
         String waiting = new String("same number");
         require(CallOwnership.mayDisconnect(owned, Arrays.asList(waiting, owned), true));
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(waiting), true));
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(owned), false));
         require(!CallOwnership.mayDisconnect(null, Collections.singletonList(waiting), true));
+    }
+
+    private static void uplinkChecks() {
+        require(Uplink.matches(12, 1, 12, true));
+        require(!Uplink.matches(12, 1, 12, false));
+        require(!Uplink.matches(12, 1, 13, true));
+        require(!Uplink.matches(12, 2, 12, true));
+        require(!Uplink.matches(12, 0, 12, true));
+        require(!Uplink.matches(0, 1, 0, true));
+        require(Uplink.failure(Uplink.READY) == null);
+        require(Uplink.failure(Uplink.NO_PORT) != null && Uplink.failure(Uplink.WRONG_ROUTE) != null);
+        require(Uplink.failure(0) != null && Uplink.failure(99) != null);
+
+        Route immediate = new Route(0);
+        require(Uplink.prime(immediate) && immediate.writes == 0);
+        Route delayed = new Route(4);
+        require(Uplink.prime(delayed) && delayed.writes == 4);
+        Route local = new Route(Integer.MAX_VALUE);
+        require(!Uplink.prime(local) && local.writes == 30);
+        Route failed = new Route(-1);
+        require(!Uplink.prime(failed) && failed.writes == 1);
+    }
+
+    private static final class Route implements Uplink.Probe {
+        final int readyAfter;
+        int writes;
+
+        Route(int readyAfter) { this.readyAfter = readyAfter; }
+        public boolean routed() { return writes == readyAfter; }
+        public boolean writeSilence() { writes++; return readyAfter >= 0; }
+        public void waitForRoute() { }
     }
 
     private static void shellChecks() {

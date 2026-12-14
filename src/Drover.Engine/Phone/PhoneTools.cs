@@ -12,7 +12,8 @@ public static class PhoneTools
         Places an outbound phone call through a ready phone provider connected to this space. The number must be E.164.
         The task and optional first sentence are the words the caller may speak. Emergency and premium-rate numbers
         are refused. A paired Companion phone offers provider "cellular" through its SIM. Omit provider when only one
-        ready provider can place calls; otherwise name its kind.
+        ready provider can place calls; otherwise name its kind. On cellular calls, the AI identifies itself and
+        requests consent before the supplied first sentence.
         """;
 
     private const string RecordUnavailableNote =
@@ -268,6 +269,9 @@ public static class PhoneTools
                 EnsureCellularPrivate(call, read.Connection.Kind);
                 var details = await GetDetails(call, read, cellular, cancellationToken);
                 var (turns, cut) = BoundTranscript(details.Transcript);
+                var note = read.Connection.Kind == PhoneCallService.CellularKind
+                    ? $"{TranscriptNote} AI turns show generated speech. They cannot confirm the recipient heard it. Report failures without guessing the cause."
+                    : TranscriptNote;
 
                 await call.Taint();
 
@@ -285,8 +289,8 @@ public static class PhoneTools
                     }),
                     cut,
                     note = cut
-                        ? $"{TranscriptNote} Only the first {MaxTranscriptCharacters} transcript characters are shown."
-                        : TranscriptNote,
+                        ? $"{note} Only the first {MaxTranscriptCharacters} transcript characters are shown."
+                        : note,
                 });
             })
         {
@@ -440,7 +444,7 @@ public static class PhoneTools
                 "first_sentence": {
                   "type": "string",
                   "maxLength": 300,
-                  "description": "Optional exact first sentence to speak after the call connects."
+                  "description": "Optional exact first sentence. Cellular calls play it after AI disclosure and consent."
                 },
                 "provider": {
                   "type": "string",

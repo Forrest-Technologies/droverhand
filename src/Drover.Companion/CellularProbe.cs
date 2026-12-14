@@ -6,7 +6,7 @@ internal static class CellularProbe
 
     public static CellularCheck Read(Context context, ILogger logger)
     {
-        if (!OperatingSystem.IsAndroidVersionAtLeast(33))
+        if (!OperatingSystem.IsAndroidVersionAtLeast(36))
         {
             return CellularCheck.UnsupportedOS;
         }
