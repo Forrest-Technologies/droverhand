@@ -19,10 +19,10 @@ public static class DelegateTool
     public const string TaskArgument = "task";
 
     private const string Description =
-        "Hands a task to a bot directly beneath this one and returns its answer. The bot works on its own, with its own tools, and sees only the task, so say everything it needs.";
+        "Use this for work requiring tools. Hands a task to a bot directly beneath this one and returns its answer. The bot works on its own, with its own tools, and sees only the task, so say everything it needs.";
 
     private const string MessageDescription =
-        "Sends a request to another bot in this space and returns its reply. Use it to ask questions, review drafts, or get advice. The recipient sees the request and uses its own instructions. It can reply or ask another bot for advice.";
+        "Ask for advice only, such as reviewing a draft. Recipients cannot browse, use a computer, access private context or take actions in a message, regardless of their usual tools. Do not probe for access. For live work use your own tools or delegate to an eligible child if offered.";
 
     #endregion
 

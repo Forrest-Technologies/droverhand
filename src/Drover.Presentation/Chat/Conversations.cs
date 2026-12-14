@@ -625,6 +625,7 @@ public static class Conversations
             call.Delegation is { ChildThreadId: { } thread } ? handover.WorkAddress?.Invoke(child, thread) : null,
             handover.Depth)
         {
+            IsAdvice = call.ToolName == "message_bot",
             RefusalLimit = refusalLimit,
             LimitsHref = limitsHref,
             ChildPicture = handover.PictureOf(child),

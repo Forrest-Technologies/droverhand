@@ -37,9 +37,15 @@ public sealed class DelegationCardViewModel : ObservableObject
 
     public string Title => Item.IsNote ? $"{Item.ParentName} asked" : DelegationWords.Sentence(Item);
 
-    public string State => Item.IsNote && Item.Phase is DelegationPhase.Cancelled
-        ? "Stopped"
-        : DelegationWords.State(Item.Phase);
+    public string? AccessibleName => Item.IsNote ? null : DelegationWords.AccessibleSentence(Item);
+
+    public string State => Item switch
+    {
+        { IsNote: true, Phase: DelegationPhase.Cancelled } => "Stopped",
+        { IsAdvice: true, Phase: DelegationPhase.Working } => "Asked for advice",
+        { IsAdvice: true, Phase: DelegationPhase.Done } => "Replied",
+        _ => DelegationWords.State(Item.Phase),
+    };
 
     public BadgeKind StateKind => DelegationWords.Kind(Item.Phase);
 
@@ -47,11 +53,10 @@ public sealed class DelegationCardViewModel : ObservableObject
 
     public int Hue => BotIdentity.Hue(Item.ChildId);
 
-    /// <summary>The frame's edge as a color token: violet while the work is out, then the result's color. The usual edge when null.</summary>
+    /// <summary>The frame's edge as a color token: violet while the work is out and danger when it failed. The usual edge when null.</summary>
     public string? Edge => Item.Phase switch
     {
         _ when Item.IsOut => "DvViolet",
-        DelegationPhase.Done => "DvOk",
         DelegationPhase.Failed => "DvDanger",
         _ => null,
     };
@@ -99,7 +104,12 @@ public sealed class DelegationCardViewModel : ObservableObject
 
     public string ChatLinkText => $"Open in {Item.ChildName}'s chat";
 
-    public string? ClosedTask => Item.IsNote ? Item.Task : null;
+    /// <summary>The useful preview while the card is closed: its answer once one exists, otherwise its task.</summary>
+    public string? ClosedPreview => IsRefused
+        ? null
+        : Item.IsNote
+            ? Item.Task
+            : AnswerUnusable ? UnusableToolRequests.Title(Item.ChildName) : Answer ?? Item.Task;
 
     /// <summary>The titles of the parts an open card holds, in order.</summary>
     public IReadOnlyList<string> PartTitles => IsRefused

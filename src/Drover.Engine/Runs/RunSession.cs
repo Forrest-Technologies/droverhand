@@ -145,6 +145,8 @@ public sealed class RunSession(
 
     public ChatThread Thread => thread;
 
+    public bool IsBotRequest => run.IsBotRequest;
+
     public bool IsQuietRoutine => run.Trigger is RunTrigger.Schedule
         && thread.Origin is ThreadOrigin.RoutineCheck or ThreadOrigin.DailyReview;
 

@@ -23,7 +23,7 @@ public sealed class Composer : Grid
 
     private readonly Grid quoteRow = new() { Visibility = Visibility.Collapsed };
 
-    private readonly MenuItem queue = new() { Content = "Queue message" };
+    private readonly MenuItem alternateSend = new();
 
     private const int HoldMilliseconds = 600;
 
@@ -174,7 +174,7 @@ public sealed class Composer : Grid
             pressedAt = null;
             await Send(held);
         };
-        queue.Selected += async (_, _) => await Send(queueOnce: true);
+        alternateSend.Selected += async (_, _) => await Send(alternate: true);
         tray.Remove += async (_, id) => await (model?.Remove(id) ?? Task.CompletedTask);
         microphone.Click += async (_, _) => await voice.Press();
         discard.Click += async (_, _) => await voice.Discard();
@@ -479,20 +479,22 @@ public sealed class Composer : Grid
             options.Items.Remove(pickModel);
         }
 
-        var steer = display?.WhileWorking is BusySend.Steer && model?.Running is true;
-        if (steer && !options.Items.Contains(queue))
+        var running = model?.Running is true;
+        var steer = display?.WhileWorking is BusySend.Steer;
+        alternateSend.Content = steer ? "Queue message" : "Steer now";
+        if (running && !options.Items.Contains(alternateSend))
         {
-            options.Items.Add(queue);
+            options.Items.Add(alternateSend);
         }
-        else if (!steer)
+        else if (!running)
         {
-            options.Items.Remove(queue);
+            options.Items.Remove(alternateSend);
         }
 
-        queue.IsEnabled = steer && model?.CanSend is true;
-        more.IsEnabled = attach.IsEnabled || (offersModel && pickModel.IsEnabled) || queue.IsEnabled;
-        var hint = model?.Running is not true ? SendLabel
-            : steer ? "Steer now. Hold Send to queue." : "Queue message";
+        alternateSend.IsEnabled = running && model?.CanSend is true;
+        more.IsEnabled = attach.IsEnabled || (offersModel && pickModel.IsEnabled) || alternateSend.IsEnabled;
+        var hint = !running ? SendLabel
+            : steer ? "Steer now. Hold Send to queue." : "Queue message. Hold Send to steer now.";
         ToolTipService.SetToolTip(send, hint);
         AutomationProperties.SetHelpText(send, hint);
     }
@@ -590,13 +592,19 @@ public sealed class Composer : Grid
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-    private async Task Send(bool queueOnce = false)
+    private async Task Send(bool alternate = false)
     {
         // The change event for the last letters can still be on its way when Send arrives.
         Typed();
         if (model is not null)
         {
-            await (queueOnce ? model.Queue() : model.Send());
+            if (alternate && model.Running)
+            {
+                await (display?.WhileWorking is BusySend.Steer ? model.Queue() : model.Steer());
+                return;
+            }
+
+            await model.Send();
         }
     }
 

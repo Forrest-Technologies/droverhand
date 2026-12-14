@@ -78,6 +78,8 @@ public sealed partial class ComposerViewModel : ObservableObject
     /// <summary>What the person wrote, trimmed, when they send it. True means the server took the message.</summary>
     public Func<string, Task<bool>>? OnSend { get; set; }
 
+    public Func<string, Task<bool>>? OnSteer { get; set; }
+
     public Func<string, Task<bool>>? OnQueue { get; set; }
 
     /// <summary>Files the person chose, pasted, or dropped.</summary>
@@ -357,6 +359,8 @@ public sealed partial class ComposerViewModel : ObservableObject
     public Task Send() => Submit(OnSend);
 
     public Task Queue() => Submit(OnQueue);
+
+    public Task Steer() => Submit(OnSteer);
 
     private async Task Submit(Func<string, Task<bool>>? send)
     {

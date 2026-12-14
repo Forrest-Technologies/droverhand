@@ -126,6 +126,9 @@ public sealed class Disclosure : Grid
 
     public static readonly DependencyProperty TitleProperty = Dp.Register<Disclosure, string>(nameof(Title), string.Empty, section => section.Show());
 
+    public static readonly DependencyProperty AccessibleNameProperty =
+        Dp.Register<Disclosure, string?>(nameof(AccessibleName), null, section => section.Show());
+
     public static readonly DependencyProperty SummaryProperty = Dp.Register<Disclosure, string?>(nameof(Summary), null, section => section.Show());
 
     public static readonly DependencyProperty StatusProperty = Dp.Register<Disclosure, object?>(nameof(Status), null, section => section.Show());
@@ -160,6 +163,15 @@ public sealed class Disclosure : Grid
     {
         get => (string)GetValue(TitleProperty);
         set => SetValue(TitleProperty, value);
+    }
+
+
+    /// <summary>A stable accessible name when it must differ from the compact visible title and summary.</summary>
+    public string? AccessibleName
+
+    {
+        get => (string?)GetValue(AccessibleNameProperty);
+        set => SetValue(AccessibleNameProperty, value);
     }
 
     /// <summary>One line that says what the section is set to, shown while it is closed.</summary>
@@ -318,7 +330,7 @@ public sealed class Disclosure : Grid
             cardFrame!.ShowDisclosure(Title, Open, Inset, edge);
         }
 
-        AutomationProperties.SetName(toggle, !Open && Summary is not null ? $"{Title}, {Summary}" : Title);
+        AutomationProperties.SetName(toggle, AccessibleName ?? (!Open && Summary is not null ? $"{Title}, {Summary}" : Title));
     }
 
     // The words of the line: the title and status over the summary, or all three on one line.
