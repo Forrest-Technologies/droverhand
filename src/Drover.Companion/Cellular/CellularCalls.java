@@ -45,46 +45,189 @@ public final class CellularCalls extends InCallService {
     private static Session current;
     private static final BindingProof<PhoneAccountHandle> binding = new BindingProof<>();
 
-    private static void components(Activity activity, boolean enabled) {
-        PackageManager pm = activity.getPackageManager();
+    private static Setup setup;
+
+    private static void component(Activity activity, Class<?> type, boolean enabled) {
         int state = enabled ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
-        for (Class<?> component : new Class<?>[] { ShizukuProvider.class, CellularCalls.class }) {
-            pm.setComponentEnabledSetting(new ComponentName(activity, component), state, PackageManager.DONT_KILL_APP);
-        }
+        activity.getPackageManager().setComponentEnabledSetting(new ComponentName(activity, type), state, PackageManager.DONT_KILL_APP);
     }
 
     public static void enable(Activity activity) {
-        new AlertDialog.Builder(activity).setTitle("Set up one-call tests")
-            .setMessage("Enable the Shizuku connection and Android call callbacks? Each outgoing call needs your approval. Incoming calls stay manual.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Enable", (dialog, which) -> {
-                components(activity, true);
-                if (!permissions(activity)) {
-                    activity.requestPermissions(new String[] { Manifest.permission.CALL_PHONE,
-                        Manifest.permission.READ_PHONE_STATE, Manifest.permission.POST_NOTIFICATIONS }, 47);
-                } else if (!Shizuku.pingBinder()) {
-                    show(activity, "Start or restart Shizuku locally, then repeat setup.");
-                } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                    Shizuku.requestPermission(47);
-                } else if (!activity.getSystemService(TelecomManager.class).hasManageOngoingCallsPermission()) {
-                    show(activity, "Android has not granted Telecom companion access. Calls are blocked.");
-                } else {
-                    new AlertDialog.Builder(activity).setTitle("Verify Telecom callbacks")
-                        .setMessage("For the next two minutes, check whether Android reports a manual outgoing test call on your SIM. Use only an authorized test endpoint. Companion will not control the call, read its number or open audio.")
-                        .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Check next call", (d, i) -> {
-                            binding.arm(android.os.SystemClock.elapsedRealtime());
-                            show(activity, "Use the phone app to place and end the authorized test call.");
-                        }).show();
-                }
-            }).show();
+        if (current != null || setup != null) {
+            show(activity, "Finish the current setup or call first.");
+            return;
+        }
+        binding.clear();
+        setup = new Setup(activity);
+        setup.begin();
     }
 
     public static void disable(Activity activity) {
-        stop();
+        if (setup != null) setup.close();
         binding.clear();
-        components(activity, false);
-        show(activity, "Cellular calling is off. You can revoke access in Shizuku and Android settings.");
+        stop();
+        component(activity, CellularCalls.class, false);
+        component(activity, ShizukuProvider.class, false);
+        show(activity, "Cellular calling paused. Android access is saved. Use setup to resume.");
+    }
+
+    private static final class Setup implements CallbackSetup.Platform {
+        final Activity activity;
+        final CancellationSignal auth = new CancellationSignal();
+        final CallbackSetup attempt = new CallbackSetup();
+        final Runnable timeout = () -> fail("Setup timed out. Check Shizuku and try again.");
+        AudioBridge bridge;
+
+        Setup(Activity activity) {
+            this.activity = activity;
+        }
+
+        void begin() {
+            main.postDelayed(timeout, 90000);
+            AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Allow cellular call access?")
+                .setMessage("Shizuku will check two-way audio support and, if needed, allow Companion to manage ongoing calls. Android can send details of all calls while enabled. Only approved outgoing AI calls are controlled. Pausing stops callbacks and keeps the Android setting. Your dialer stays in place.")
+                .setNegativeButton("Cancel", (d, i) -> close())
+                .setOnCancelListener(d -> close())
+                .setPositiveButton("Continue", (d, i) -> prepare()).create();
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            dialog.show();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+        }
+
+        boolean live() {
+            if (setup != this) return false;
+            if (!activity.isDestroyed() && !activity.isFinishing()) return true;
+            close();
+            return false;
+        }
+
+        void prepare() {
+            if (!live()) return;
+            component(activity, ShizukuProvider.class, true);
+            if (!permissions(activity)) {
+                close();
+                activity.requestPermissions(new String[] { Manifest.permission.CALL_PHONE,
+                    Manifest.permission.READ_PHONE_STATE, Manifest.permission.POST_NOTIFICATIONS }, 47);
+                show(activity, "After granting permissions, open cellular setup again.");
+            } else if (!Shizuku.pingBinder()) {
+                fail("Start or restart Shizuku locally, then repeat setup.");
+            } else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                close();
+                Shizuku.requestPermission(47);
+                show(activity, "After granting Shizuku access, open cellular setup again.");
+            } else {
+                new BiometricPrompt.Builder(activity).setTitle("Allow Companion to manage ongoing calls")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                    .build().authenticate(auth, activity.getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                        @Override public void onAuthenticationError(int code, CharSequence message) {
+                            fail("Cellular setup cancelled.");
+                        }
+                        @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                            connect();
+                        }
+                    });
+            }
+        }
+
+        void connect() {
+            if (!live()) return;
+            main.removeCallbacks(timeout);
+            main.postDelayed(timeout, 15000);
+            try {
+                bridge = new AudioBridge(activity, attempt);
+                bridge.bind(() -> main.post(() -> {
+                    if (!live()) return;
+                    new Thread(() -> {
+                        CallbackSetup.Result result = attempt.check(this);
+                        main.post(() -> finish(result));
+                    }, "cellular-setup").start();
+                }), () -> main.post(() -> {
+                    if (bridge != null) fail("Could not reach the Shizuku shell service. Check Shizuku and retry.");
+                }));
+            } catch (RuntimeException refused) {
+                fail("Shizuku could not start cellular setup.");
+            }
+        }
+
+        @Override public void checkAudio() throws Exception {
+            bridge.checkSupport();
+        }
+
+        @Override public boolean hasAccess() {
+            return activity.getSystemService(TelecomManager.class).hasManageOngoingCallsPermission();
+        }
+
+        @Override public void allowCallbacks() throws Exception {
+            if (activity.isDestroyed() || activity.isFinishing() || !permissions(activity) || !Shizuku.pingBinder()
+                    || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) throw new SecurityException();
+            bridge.allowCallbacks();
+        }
+
+        boolean authorized() {
+            try {
+                return permissions(activity) && Shizuku.pingBinder()
+                    && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED && hasAccess();
+            } catch (RuntimeException revoked) {
+                return false;
+            }
+        }
+
+        void finish(CallbackSetup.Result result) {
+            if (!live()) return;
+            if (result == CallbackSetup.Result.AUDIO_UNAVAILABLE) {
+                fail("This Android build or Shizuku service did not report two-way cellular audio support. No call placed.");
+                return;
+            }
+            if (result != CallbackSetup.Result.READY || !authorized()) {
+                fail("Android refused ongoing call access through Shizuku. This phone cannot start AI calls.");
+                return;
+            }
+            main.removeCallbacks(timeout);
+            releaseBridge();
+            main.postDelayed(timeout, 90000);
+            new AlertDialog.Builder(activity).setTitle("Verify Telecom callbacks")
+                .setMessage("Audio support and call access checks passed. Within two minutes, make a manual outgoing call to an authorized test endpoint. Companion will only check the SIM callback. Two-way audio still needs a live test.")
+                .setNegativeButton("Cancel", (d, i) -> close())
+                .setOnCancelListener(d -> close())
+                .setPositiveButton("Check next call", (d, i) -> {
+                    if (!live()) return;
+                    if (!authorized()) {
+                        fail("Call access changed. Repeat setup.");
+                        return;
+                    }
+                    close();
+                    component(activity, CellularCalls.class, true);
+                    binding.arm(android.os.SystemClock.elapsedRealtime());
+                    show(activity, "Use the phone app to place and end the authorized test call.");
+                }).show();
+        }
+
+        void fail(String message) {
+            if (setup != this) return;
+            close();
+            show(activity, message);
+        }
+
+        void close() {
+            if (setup != this) return;
+            setup = null;
+            attempt.cancel();
+            main.removeCallbacks(timeout);
+            auth.cancel();
+            releaseBridge();
+        }
+
+        void releaseBridge() {
+            if (bridge != null) {
+                new Thread(bridge::close, "cellular-setup-release").start();
+                bridge = null;
+            }
+        }
+    }
+
+    private static boolean enabled(Context context) {
+        return context.getPackageManager().getComponentEnabledSetting(new ComponentName(context, CellularCalls.class))
+            == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
     }
 
     private static boolean permissions(Context context) {
@@ -98,7 +241,7 @@ public final class CellularCalls extends InCallService {
     }
 
     public static void confirm(Activity activity, String json, ParcelFileDescriptor fd) throws Exception {
-        if (current != null) return;
+        if (current != null || setup != null) return;
         Session session = new Session(activity, new JSONObject(json), fd);
         current = session;
         try {
@@ -179,8 +322,7 @@ public final class CellularCalls extends InCallService {
         }
 
         boolean eligible() {
-            return permissions(app) && app.getPackageManager().getComponentEnabledSetting(new ComponentName(app, CellularCalls.class))
-                == PackageManager.COMPONENT_ENABLED_STATE_ENABLED && telecom.hasManageOngoingCallsPermission()
+            return permissions(app) && enabled(app) && telecom.hasManageOngoingCallsPermission()
                 && Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
                 && notices.areNotificationsEnabled() && notices.getNotificationChannel(CHANNEL).getImportance() != NotificationManager.IMPORTANCE_NONE;
         }

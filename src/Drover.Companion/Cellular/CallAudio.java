@@ -1,5 +1,6 @@
 package com.forresttechnologies.drover.companion.cellular;
 
+import android.app.AppOpsManager;
 import android.content.AttributionSource;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -23,12 +24,14 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Shizuku UserService that exposes only fixed-size call PCM operations to this Companion package.
+ * Shizuku UserService that exposes fixed-size call PCM and scoped Telecom setup to this Companion package.
  * The service runs as shell, refuses every other caller, and cannot execute arbitrary commands.
  */
 public final class CallAudio extends Binder {
     public static final String DESCRIPTOR = "com.forresttechnologies.drover.companion.cellular.CallAudio";
 
+    static final int ALLOW_CALLBACKS = IBinder.FIRST_CALL_TRANSACTION + 6;
+    static final String CALLBACK_OP = "android:manage_ongoing_calls";
     public static final int CHECK = IBinder.FIRST_CALL_TRANSACTION + 5;
     public static final int START = IBinder.FIRST_CALL_TRANSACTION;
     public static final int READ = IBinder.FIRST_CALL_TRANSACTION + 1;
@@ -100,6 +103,12 @@ public final class CallAudio extends Binder {
             return true;
         }
         authorizeCaller();
+        if (code == ALLOW_CALLBACKS) {
+            data.enforceNoDataAvail();
+            allowCallbacks();
+            reply.writeNoException();
+            return true;
+        }
 
         switch (code) {
             case CHECK:
@@ -163,6 +172,32 @@ public final class CallAudio extends Binder {
             if (clientUid != -1 && clientUid != uid) {
                 throw new SecurityException("A different caller owns this call audio session.");
             }
+        }
+    }
+
+    // Neither the target nor the operation nor a raw mode comes from the parcel.
+    private synchronized void allowCallbacks() {
+        int uid = Binder.getCallingUid();
+        long token = Binder.clearCallingIdentity();
+        try {
+            if (shellContext.getPackageManager().getPackageUid(COMPANION_PACKAGE, 0) != uid) {
+                throw new SecurityException("Companion identity changed.");
+            }
+            AppOpsManager ops = shellContext.getSystemService(AppOpsManager.class);
+            int before = ops.unsafeCheckOpRawNoThrow(CALLBACK_OP, uid, COMPANION_PACKAGE);
+            if (before != AppOpsManager.MODE_DEFAULT) {
+                throw new SecurityException("Existing Telecom policy must be preserved.");
+            }
+            int target = AppOpsManager.MODE_ALLOWED;
+            AppOpsManager.class.getMethod("setMode", String.class, int.class, String.class, int.class)
+                    .invoke(ops, CALLBACK_OP, uid, COMPANION_PACKAGE, target);
+            if (ops.unsafeCheckOpRawNoThrow(CALLBACK_OP, uid, COMPANION_PACKAGE) != target) {
+                throw new SecurityException("Android refused the Telecom change.");
+            }
+        } catch (ReflectiveOperationException | NameNotFoundException denied) {
+            throw new SecurityException("Android refused Telecom setup.", denied);
+        } finally {
+            Binder.restoreCallingIdentity(token);
         }
     }
 
@@ -300,10 +335,15 @@ public final class CallAudio extends Binder {
         }
     }
 
+    private boolean pstnMode() {
+        int mode = audioManager.getMode();
+        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_CALL_REDIRECT;
+    }
+
     private void requirePstnCall() {
         if (audioManager == null
                 || !audioManager.isMicrophoneMute()
-                || audioManager.getMode() != AudioManager.MODE_IN_CALL
+                || !pstnMode()
                 || !callAudio("isPstnCallAudioInterceptable", null, Boolean.class)) {
             stopLocked();
             throw new IllegalStateException("An interceptable cellular call is not active.");
@@ -384,7 +424,7 @@ public final class CallAudio extends Binder {
                 try {
                     if (audioManager == null
                             || !audioManager.isMicrophoneMute()
-                            || audioManager.getMode() != AudioManager.MODE_IN_CALL
+                            || !pstnMode()
                             || elapsed > (awaitingFirstFrame ? 15_000 : WATCHDOG_MILLISECONDS)
                             || !callAudio("isPstnCallAudioInterceptable", null, Boolean.class)) {
                         stopLocked();

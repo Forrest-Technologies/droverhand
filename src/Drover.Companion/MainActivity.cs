@@ -229,7 +229,7 @@ public sealed class MainActivity : Activity
                 Press("Review one authorized call", () => _ = companion.ReviewCellular(this));
             }
 
-            Press("Stop and disable cellular calling", () =>
+            Press("Pause cellular calling", () =>
             {
                 CellularSession.Stop();
                 CellularSession.Setup(this, false);
