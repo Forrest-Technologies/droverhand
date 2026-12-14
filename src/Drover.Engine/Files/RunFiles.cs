@@ -551,7 +551,7 @@ public sealed class RunFiles(
         return new FileForModel(
             file.Id,
             $"[{source} a picture, {file.Name}, {file.Width} by {file.Height} pixels:]",
-            [new ToolImage(copy.ToArray(), file.ContentType)]);
+            [ModelPicture.Fit(new ToolImage(copy.ToArray(), file.ContentType))]);
     }
 
     /// <summary>
