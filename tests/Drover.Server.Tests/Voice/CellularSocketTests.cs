@@ -5,6 +5,44 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
     #region Tests
 
     [Fact]
+    public async Task Cellular_routes_require_a_paired_connector_over_https_without_browser_origin()
+    {
+        var owner = await SeedPerson("cellular-transport");
+        var member = await SignIn(owner.Email, owner.Password);
+        var pairing = await Read<ConnectorPairingResponse>(await member.Post($"{Space(owner.SpaceId)}/connectors/pairing"));
+        using var phone = NewOutsideClient();
+        using var paired = await phone.PostAsJsonAsync("/api/connector/pair",
+            new PairConnectorRequest(pairing.Code, "Personal SIM", "android", "1.0.0"), Token);
+        var credential = await Read<JsonElement>(paired);
+        var calls = Services.GetRequiredService<Drover.Engine.Phone.CellularCalls>();
+        var poll = "/api/connector/cellular/v1/poll";
+        var hello = new { build = "fixture", session = Guid.NewGuid() };
+        using var anonymous = await phone.PostAsJsonAsync(poll, hello, Token);
+        anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        phone.DefaultRequestHeaders.Authorization = new("Bearer", credential.GetProperty("accessToken").GetString());
+        phone.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
+        using var spoofed = await phone.PostAsJsonAsync($"http://localhost{poll}", hello, Token);
+        spoofed.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        phone.DefaultRequestHeaders.Remove("X-Forwarded-Proto");
+        phone.DefaultRequestHeaders.Add("Origin", "https://localhost");
+        using var browser = await phone.PostAsJsonAsync(poll, hello, Token);
+        browser.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        foreach (var route in (string[])["offer", "call", "media"])
+        {
+            using var denied = await phone.GetAsync($"/api/connector/cellular/v1/{route}", Token);
+            denied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        }
+
+        calls.Ready(owner.SpaceId, owner.UserId).Should().BeFalse();
+        phone.DefaultRequestHeaders.Remove("Origin");
+        using var allowed = await phone.PostAsJsonAsync(poll, hello, Token);
+        allowed.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        calls.Device(owner.SpaceId, owner.UserId).Should().Be(credential.GetProperty("connectorId").GetGuid());
+    }
+
+
+    [Fact]
     public async Task One_paired_phone_exchanges_audio_only_after_reservation_and_active_confirmation()
     {
         var owner = await SeedPerson("cellular-call");

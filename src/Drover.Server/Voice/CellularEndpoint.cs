@@ -20,19 +20,26 @@ internal sealed class CellularEndpoint(
 
     public static void Map(RouteGroupBuilder authenticated)
     {
-        authenticated.MapGet("/cellular/v1/offer", (HttpContext context, CellularEndpoint endpoint) =>
+        // The parent route authenticates the paired connector. Apply transport restrictions to every
+        // cellular route before model binding, long polling or WebSocket acceptance.
+        var cellular = authenticated.MapGroup("/cellular/v1")
+            .RequireAuthorization(policy => policy
+                .RequireAuthenticatedUser()
+                .RequireAssertion(access => access.Resource is HttpContext http
+                    && http.Request.IsHttps && !http.Request.Headers.ContainsKey("Origin")));
+
+        cellular.MapGet("/offer", (HttpContext context, CellularEndpoint endpoint) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             return endpoint.ForRequest(context) is { } offer ? Results.Ok(offer) : Results.NotFound();
         }).WithName("GetCellularOffer");
 
-        authenticated.MapPost("/cellular/v1/poll", async (HttpContext context, CellularPoll body, CellularCalls queue) =>
+        cellular.MapPost("/poll", async (HttpContext context, CellularPoll body, CellularCalls queue) =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            if (!context.Request.IsHttps || context.Request.Headers.ContainsKey("Origin")
-                || !context.User.TryReadIdentity(out var identity))
+            if (!context.User.TryReadIdentity(out var identity))
             {
-                return Results.Forbid();
+                return Results.Unauthorized();
             }
 
             var offer = await queue.WaitForOffer(identity.SpaceId, identity.UserId, identity.ConnectorId,
@@ -45,10 +52,10 @@ internal sealed class CellularEndpoint(
             return offer is null ? Results.NoContent() : Results.Ok(offer);
         }).WithBodyLimit(RequestLimits.Account).WithName("PollCellularCalls");
 
-        authenticated.MapGet("/cellular/v1/call", (HttpContext context, CellularEndpoint endpoint, VoiceService voice) =>
+        cellular.MapGet("/call", (HttpContext context, CellularEndpoint endpoint, VoiceService voice) =>
             endpoint.Connect(context, voice, true)).WithName("ConnectBotCellularCall");
 
-        authenticated.MapGet("/cellular/v1/media", (HttpContext context, CellularEndpoint endpoint, VoiceService voice) =>
+        cellular.MapGet("/media", (HttpContext context, CellularEndpoint endpoint, VoiceService voice) =>
             endpoint.Connect(context, voice)).WithName("ConnectCellularMedia");
     }
 
@@ -106,16 +113,14 @@ internal sealed class CellularEndpoint(
     #region Private Methods
 
     private CellularOffer? ForRequest(HttpContext context) =>
-        context.Request.IsHttps && !context.Request.Headers.ContainsKey("Origin")
-        && context.User.TryReadIdentity(out var identity) ? Offer(identity) : null;
+        context.User.TryReadIdentity(out var identity) ? Offer(identity) : null;
 
     private bool Current(HttpContext context, CellularOffer offer) =>
         offer.FromBot ? calls?.Current(offer) == true : ForRequest(context) == offer;
 
     private async Task Connect(HttpContext context, VoiceService voice, bool fromBot = false)
     {
-        if (!context.WebSockets.IsWebSocketRequest || !context.Request.IsHttps || context.Request.Headers.ContainsKey("Origin")
-            || !context.User.TryReadIdentity(out var identity))
+        if (!context.WebSockets.IsWebSocketRequest || !context.User.TryReadIdentity(out var identity))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
