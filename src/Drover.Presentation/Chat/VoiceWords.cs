@@ -131,13 +131,23 @@ public static class VoiceWords
 
     public const string LiveCallsWith = "Live calls with";
 
+    public const string CellularCallsWith = "SIM calls with";
+
     public const string Automatic = "Automatic";
+
+    public const string CellularAutomatic = "Automatic (follows the bot or space Live voice)";
+
+    public const string CellularFollowsLive = "Automatic: follows the bot or space Live voice.";
 
     public const string OnYourNetwork = "On your network";
 
     public const string ThisServer = "This server";
 
     public const string VoiceLabel = "Voice";
+
+    public const string CustomVoiceLabel = "Custom voice ID";
+
+    public const string SaveCustomVoice = "Save voice ID";
 
     public const string PlaySample = "Play a sample";
 
@@ -146,6 +156,10 @@ public static class VoiceWords
     public const string PlayLiveSample = "Play a live voice sample";
 
     public const string StopLiveSample = "Stop the live voice sample";
+
+    public const string PlayCellularSample = "Play a SIM voice sample";
+
+    public const string StopCellularSample = "Stop the SIM voice sample";
 
     public const string SampleText = "This is a sample of this voice.";
 

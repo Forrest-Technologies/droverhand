@@ -3,6 +3,9 @@ namespace Drover.Contracts.Voice;
 /// <summary>The space's choices. A slot left null is chosen by the server.</summary>
 public sealed record VoiceSettingsRequest(VoiceChoiceBody? Listen, VoiceChoiceBody? Speak, VoiceChoiceBody? Live);
 
+/// <summary>Null restores automatic selection for the SIM without changing the other voice settings.</summary>
+public sealed record CellularVoiceRequest(VoiceChoiceBody? Choice);
+
 /// <summary>One model of one connection of the space, and the voice it speaks in. A null voice is the model's first.</summary>
 public sealed record VoiceChoiceBody(Guid ConnectionId, string? Model, string? Voice = null);
 

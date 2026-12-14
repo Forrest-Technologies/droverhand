@@ -17,11 +17,32 @@ internal static class CellularSession
 
     private const string Settings = "cellular-calling";
 
+    private const string PriorConsentSession = "prior-consent-session";
+
     private const string LastRequest = "last-bot-request";
 
     #endregion
 
     #region Public Methods
+
+    public static bool AskBeforeContinuing(Context context) =>
+        Session(context) is not { } session
+        || context.GetSharedPreferences(Settings, FileCreationMode.Private)?.GetString(PriorConsentSession, null) != session;
+
+    public static void SetAskBeforeContinuing(Context context, bool ask)
+    {
+        var editor = context.GetSharedPreferences(Settings, FileCreationMode.Private)?.Edit();
+        if (!ask && Session(context) is { } session)
+        {
+            editor?.PutString(PriorConsentSession, session);
+        }
+        else
+        {
+            editor?.Remove(PriorConsentSession);
+        }
+
+        editor?.Apply();
+    }
 
     public static bool Enabled(Context context) => Session(context) is not null;
 
@@ -243,7 +264,7 @@ internal static class CellularSession
                 && await tokens.Load(ending.Token) is { } paired
                 && paired.ConnectorId == credential.ConnectorId && paired.Origin == credential.Origin)
             {
-                await api.RunCellular(offer, pipe, ending.Token);
+                await api.RunCellular(offer, pipe, ending.Token, AskBeforeContinuing(context));
             }
         }
         finally

@@ -9,6 +9,7 @@ public sealed class CellularCalls(
 {
     #region Private Fields
 
+    private const int MaxGuidanceCharacters = 1_000;
     private ITimer? cleanup;
     private readonly Lock gate = new();
     private readonly Dictionary<Guid, (Handset Phone, DateTimeOffset Seen)> phones = [];
@@ -109,6 +110,26 @@ public sealed class CellularCalls(
         }
     }
 
+    public Task<PlacedPhoneCall> Place(
+        Guid spaceId,
+        Guid userId,
+        Guid botId,
+        Guid toolCallId,
+        PlacePhoneCallRequest request,
+        Guid? expectedDevice,
+        Guid runId,
+        CancellationToken cancellationToken)
+        => Place(
+            spaceId,
+            userId,
+            botId,
+            toolCallId,
+            request,
+            expectedDevice,
+            runId,
+            Guid.Empty,
+            cancellationToken);
+
     public async Task<PlacedPhoneCall> Place(
         Guid spaceId,
         Guid userId,
@@ -117,6 +138,7 @@ public sealed class CellularCalls(
         PlacePhoneCallRequest request,
         Guid? expectedDevice,
         Guid runId,
+        Guid threadId,
         CancellationToken cancellationToken)
     {
         PhoneNumberRules.EnsureCallable(request.PhoneNumber);
@@ -169,7 +191,7 @@ public sealed class CellularCalls(
             };
             var id = Id(toolCallId);
             cleanup ??= time.CreateTimer(_ => Sweep(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
-            calls.Add(id, new Session(phone, offer, runId, request, now));
+            calls.Add(id, new Session(phone, offer, botId, runId, threadId, request, now));
             waiting.GetValueOrDefault(phone.Id)?.TrySetResult();
             return new PlacedPhoneCall(id, PhoneCallStatus.Queued);
         }
@@ -280,6 +302,51 @@ public sealed class CellularCalls(
         }
     }
 
+    public void QueueGuidance(
+        Guid spaceId,
+        Guid userId,
+        Guid botId,
+        Guid threadId,
+        string callId,
+        string guidance)
+    {
+        lock (gate)
+        {
+            Prune();
+            if (!deployment.Value.Rules.AllowPhoneCalls
+                || !calls.TryGetValue(callId, out var call)
+                || !call.Phone.OwnedBy(spaceId, userId)
+                || call.BotId != botId
+                || call.ThreadId != threadId
+                || call.Status is not PhoneCallStatus.InProgress
+                || string.IsNullOrWhiteSpace(guidance)
+                || guidance.Length > MaxGuidanceCharacters
+                || guidance.Any(char.IsControl)
+                || call.Guidance is not null)
+            {
+                throw Refused("This call cannot accept guidance now.");
+            }
+
+            call.Guidance = guidance;
+        }
+    }
+
+    public string? TakeGuidance(CellularOffer offer)
+    {
+        lock (gate)
+        {
+            if (!deployment.Value.Rules.AllowPhoneCalls
+                || Find(offer) is not { Status: PhoneCallStatus.InProgress } call)
+            {
+                return null;
+            }
+
+            var guidance = call.Guidance;
+            call.Guidance = null;
+            return guidance;
+        }
+    }
+
     public void Finish(CellularOffer offer, bool failed = false)
     {
         lock (gate)
@@ -375,13 +442,22 @@ public sealed class CellularCalls(
         public bool OwnedBy(Guid spaceId, Guid userId) => SpaceId == spaceId && UserId == userId;
     }
 
-    private sealed class Session(Handset phone, CellularOffer offer, Guid runId, PlacePhoneCallRequest request, DateTimeOffset created)
+    private sealed class Session(
+        Handset phone,
+        CellularOffer offer,
+        Guid botId,
+        Guid runId,
+        Guid threadId,
+        PlacePhoneCallRequest request,
+        DateTimeOffset created)
     {
         #region Properties
 
         public Handset Phone => phone;
         public CellularOffer Offer => offer;
+        public Guid BotId => botId;
         public Guid RunId => runId;
+        public Guid ThreadId => threadId;
         public PlacePhoneCallRequest Request => request;
         public DateTimeOffset Created => created;
         public bool Claimed { get; set; }
@@ -391,6 +467,7 @@ public sealed class CellularCalls(
         public PhoneCallStatus Status { get; set; } = PhoneCallStatus.Queued;
         public List<PhoneCallTurn> Turns { get; } = [];
         public int Characters { get; set; }
+        public string? Guidance { get; set; }
 
         #endregion
 
@@ -398,6 +475,7 @@ public sealed class CellularCalls(
 
         public void Finish(DateTimeOffset now, bool failed = false)
         {
+            Guidance = null;
             End = now;
             Status = failed || Started is null ? PhoneCallStatus.Failed : PhoneCallStatus.Completed;
         }

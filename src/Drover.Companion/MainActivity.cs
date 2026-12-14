@@ -243,6 +243,13 @@ public sealed class MainActivity : Activity
                 Press("Set up SIM calling", () => CellularSession.Setup(this));
             }
 
+            if (cellularEnabled)
+            {
+                Toggle("Ask before continuing",
+                    "The AI introduces itself once. Turn this off only for people who already agreed to AI calls. Applies to the next call.",
+                    CellularSession.AskBeforeContinuing(this), ask => CellularSession.SetAskBeforeContinuing(this, ask));
+            }
+
             if (cellularConfigured)
             {
                 Press("Pause SIM calling", () =>

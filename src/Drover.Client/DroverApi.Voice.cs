@@ -13,6 +13,9 @@ public sealed partial class DroverApi
     public Task<VoiceOptionsResponse> SaveVoiceSettings(Guid spaceId, VoiceSettingsRequest settings, CancellationToken cancellationToken = default) =>
         Send<VoiceOptionsResponse>(HttpMethod.Put, $"{Space(spaceId)}/voice/settings", settings, cancellationToken);
 
+    public Task<VoiceOptionsResponse> SaveCellularVoice(Guid spaceId, VoiceChoiceBody? choice, CancellationToken cancellationToken = default) =>
+        Send<VoiceOptionsResponse>(HttpMethod.Put, $"{Space(spaceId)}/voice/cellular", new CellularVoiceRequest(choice), cancellationToken);
+
     public Task<SimliSettings> GetSimliSettings(Guid spaceId, CancellationToken cancellationToken = default) =>
         Get<SimliSettings>($"{Space(spaceId)}/voice/simli", cancellationToken);
 

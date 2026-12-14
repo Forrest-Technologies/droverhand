@@ -2,25 +2,55 @@ package com.forresttechnologies.drover.companion.cellular;
 
 import java.util.Arrays;
 import java.util.Collections;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 public final class CellularChecks {
     public static void main(String[] args) {
         redirectChecks();
+        accountSelectionChecks();
         uplinkChecks();
         shellChecks();
         setupChecks();
         voiceSimChecks();
         String owned = new String("same number");
         require(!CallOwnership.mayDisconnect(owned, Collections.emptyList(), true));
-        require(CallOwnership.remoteCompletion(true, true, true));
-        require(!CallOwnership.remoteCompletion(false, true, true));
-        require(!CallOwnership.remoteCompletion(true, false, true));
-        require(!CallOwnership.remoteCompletion(true, true, false));
+        require(CallOwnership.completed(true, true, true, false, false));
+        require(CallOwnership.completed(true, true, false, true, true));
+        require(!CallOwnership.completed(true, true, false, true, false));
+        require(!CallOwnership.completed(true, true, false, false, true));
+        require(!CallOwnership.completed(true, false, false, true, true));
+        require(!CallOwnership.completed(false, true, true, false, false));
+        require(!CallOwnership.completed(true, false, true, false, false));
+        require(!CallOwnership.completed(true, true, false, false, false));
         String waiting = new String("same number");
         require(CallOwnership.mayDisconnect(owned, Arrays.asList(waiting, owned), true));
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(waiting), true));
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(owned), false));
         require(!CallOwnership.mayDisconnect(null, Collections.singletonList(waiting), true));
+    }
+
+    private static void accountSelectionChecks() {
+        String one = accountToken("secret one", "component", "account");
+        String same = accountToken("secret one", "component", "account");
+        require(AccountSelection.matches(one, same));
+        require(!AccountSelection.matches(one, accountToken("secret two", "component", "account")));
+        require(!AccountSelection.matches(one, accountToken("secret one", "component two", "account")));
+        require(!AccountSelection.matches(one, accountToken("secret one", "component", "account two")));
+        require(!accountToken("secret one", "ab", "c").equals(accountToken("secret one", "a", "bc")));
+        require(one.length() == 43 && one.matches("[A-Za-z0-9_-]+"));
+        require(!one.contains("component") && !one.contains("account"));
+        require(!AccountSelection.matches(one, null));
+    }
+
+    private static String accountToken(String key, String component, String id) {
+        try {
+            Mac signer = Mac.getInstance("HmacSHA256");
+            signer.init(new SecretKeySpec(key.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+            return AccountSelection.fingerprint(signer, component, id);
+        } catch (java.security.GeneralSecurityException failure) {
+            throw new AssertionError(failure);
+        }
     }
 
     private static void redirectChecks() {

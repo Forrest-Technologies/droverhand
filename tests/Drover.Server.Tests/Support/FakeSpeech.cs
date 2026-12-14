@@ -107,6 +107,8 @@ public sealed class FakeCall(Uri address, string? key, RealtimeVoiceOptions opti
 
     public bool ConversationStarted { get; private set; }
 
+    public Channel<string> Guidance { get; } = Channel.CreateUnbounded<string>();
+
     public ChannelReader<byte[]> Heard => heard.Reader;
 
     public ChannelReader<int> Interrupts => interrupts.Reader;
@@ -141,6 +143,9 @@ public sealed class FakeCall(Uri address, string? key, RealtimeVoiceOptions opti
         ConversationStarted = true;
         return ValueTask.CompletedTask;
     }
+
+    public ValueTask SendGuidance(string text, CancellationToken cancellationToken) =>
+        Guidance.Writer.WriteAsync(text, cancellationToken);
 
     public ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken) =>
         heard.Writer.WriteAsync(samples.ToArray(), cancellationToken);

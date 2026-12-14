@@ -4,6 +4,98 @@ public sealed class CellularMediaTests
 {
     #region Tests
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConnectorRequiresThePhoneToConfirmAnAgentHangup(bool confirmed)
+    {
+        using var ending = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var socket = new ScriptedSocket();
+        var frame = new byte[CellularMedia.FrameBytes];
+        using var handset = new Handset(confirmed ? [0, .. frame, 5] : [0, .. frame]);
+        socket.Queue([6], true);
+
+        var running = Drover.Connector.ConnectorApi.RunCellularMedia(socket, handset, ending.Token);
+
+        (await handset.Command.Task.WaitAsync(ending.Token)).Should().Equal((byte)6);
+        running.IsCompleted.Should().BeFalse();
+        handset.Respond.TrySetResult();
+        (await socket.Sent.Reader.ReadAsync(ending.Token)).Should().Equal(frame);
+        if (confirmed)
+        {
+            await running;
+            socket.Closed.Should().BeTrue();
+        }
+        else
+        {
+            var finish = () => running;
+            await finish.Should().ThrowAsync<IOException>();
+            socket.Closed.Should().BeFalse();
+        }
+    }
+
+
+    [Fact]
+    public async Task AGoodbyeDrainsBeforeDisconnectAndWaitsForThePhone()
+    {
+        using var ending = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var socket = new ScriptedSocket();
+        var voice = new ScriptedVoice();
+        await voice.Queue(new RealtimeAudioOut(new byte[] { 12, 34 }), ending.Token);
+        await voice.Queue(new RealtimeToolRequested("finish", "end_call", "{ }"), ending.Token);
+
+        var running = CellularMedia.Run(socket, voice, ending.Token, allowDisconnect: true);
+
+        var farewell = await socket.Sent.Reader.ReadAsync(ending.Token);
+        farewell.Should().HaveCount(CellularMedia.FrameBytes);
+        farewell[0].Should().Be(12);
+        (await socket.Sent.Reader.ReadAsync(ending.Token)).Should().Equal((byte)6);
+        running.IsCompleted.Should().BeFalse();
+        socket.CloseInput();
+        await running;
+    }
+
+    [Theory]
+    [InlineData(false, "end_call", "{}")]
+    [InlineData(true, "other_tool", "{}")]
+    [InlineData(true, "end_call", "null")]
+    [InlineData(true, "end_call", "{")]
+    [InlineData(true, "end_call", """{"destination":"another call"}""")]
+    public async Task OnlyAnEmptyDisconnectRequestForTheCurrentBotCallIsAccepted(bool allowed, string name, string arguments)
+    {
+        using var ending = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var socket = new ScriptedSocket();
+        var voice = new ScriptedVoice();
+        await voice.Queue(new RealtimeToolRequested("finish", name, arguments), ending.Token);
+
+        var run = () => CellularMedia.Run(socket, voice, ending.Token, allowDisconnect: allowed);
+
+        await run.Should().ThrowAsync<ModelProviderException>();
+        socket.Sent.Reader.TryRead(out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AdviceReachesTheProviderOnceAndNeverBecomesHandsetAudioOrATranscriptTurn()
+    {
+        using var ending = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var socket = new ScriptedSocket();
+        var voice = new ScriptedVoice();
+        List<PhoneCallTurn> turns = [];
+        Queue<string> notes = new();
+        notes.Enqueue("Ask about Saturday.");
+        socket.Queue(new byte[CellularMedia.FrameBytes], true);
+        socket.Queue(new byte[CellularMedia.FrameBytes], true);
+        socket.CloseInput();
+
+        await CellularMedia.Run(socket, voice, ending.Token, turns.Add,
+            takeGuidance: () => notes.TryDequeue(out var note) ? note : null);
+
+        voice.Guidance.Should().Equal("Ask about Saturday.");
+        turns.Should().BeEmpty();
+        socket.Sent.Reader.TryRead(out _).Should().BeFalse();
+    }
+
+
     [Fact]
     public async Task AFragmentedPcmFrameReachesTheLiveVoiceSession()
     {
@@ -308,6 +400,33 @@ public sealed class CellularMediaTests
 
     #region Test Doubles
 
+    private sealed class Handset(byte[] records) : MemoryStream(records)
+    {
+        #region Properties
+
+        public TaskCompletionSource<byte[]> Command { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Respond { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        #endregion
+
+        #region Overrides
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Respond.Task.WaitAsync(cancellationToken);
+            return await base.ReadAsync(buffer, cancellationToken);
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Command.TrySetResult(buffer.ToArray());
+            return ValueTask.CompletedTask;
+        }
+
+        #endregion
+    }
+
     private sealed class ScriptedSocket : WebSocket
     {
         #region Private Fields
@@ -327,6 +446,8 @@ public sealed class CellularMediaTests
 
         public TaskCompletionSource SendStarted { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool Closed { get; private set; }
 
         public override WebSocketState State => WebSocketState.Open;
 
@@ -374,7 +495,11 @@ public sealed class CellularMediaTests
         public override Task CloseOutputAsync(
             WebSocketCloseStatus closeStatus,
             string? statusDescription,
-            CancellationToken cancellationToken) => Task.CompletedTask;
+            CancellationToken cancellationToken)
+        {
+            Closed = closeStatus == WebSocketCloseStatus.NormalClosure;
+            return Task.CompletedTask;
+        }
 
         public override async Task<WebSocketReceiveResult> ReceiveAsync(
             ArraySegment<byte> buffer,
@@ -424,6 +549,8 @@ public sealed class CellularMediaTests
 
         #region Properties
 
+        public List<string> Guidance { get; } = [];
+
         public Channel<byte[]> Audio { get; } = Channel.CreateUnbounded<byte[]>();
 
         public TaskCompletionSource ReadCancelled { get; } =
@@ -444,6 +571,12 @@ public sealed class CellularMediaTests
 
         public ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken) =>
             Audio.Writer.WriteAsync(samples.ToArray(), cancellationToken);
+
+        public ValueTask SendGuidance(string text, CancellationToken cancellationToken)
+        {
+            Guidance.Add(text);
+            return ValueTask.CompletedTask;
+        }
 
         public ValueTask Interrupt(int heardMilliseconds, CancellationToken cancellationToken) =>
             ValueTask.CompletedTask;

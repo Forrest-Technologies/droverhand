@@ -24,6 +24,8 @@ public sealed class VoiceService(
     public const string SpokenReplyInstruction =
         "The person is hearing this reply, not reading it. Answer in short plain sentences. No lists, tables, code or links unless asked.";
 
+    public const string EndCellularCall = "end_call";
+
     public const string CellularCallInstruction = """
         You are speaking on a cellular call with a consenting participant. Start by saying that you are an AI voice.
         Keep the conversation brief. Do not claim to be a person, record the call, or perform actions outside this conversation.
@@ -131,7 +133,8 @@ public sealed class VoiceService(
                     return new VoiceProblem(VoiceProblemKind.NotFound, "This space no longer exists.");
                 }
 
-                var kept = settings is { Listen: null, Speak: null, Live: null } ? null : Normalize(settings);
+                var updated = Normalize(settings) with { Cellular = space.Settings.Voice?.Cellular };
+                var kept = updated == new VoiceSettings() ? null : updated;
                 space.Settings = space.Settings with { Voice = kept };
                 logger.LogInformation("Space {SpaceId} saved its voice settings", spaceId);
                 return new VoiceOutcome<VoiceOptionsView>(View(loaded with { Settings = kept }), null);
@@ -581,8 +584,46 @@ public sealed class VoiceService(
         var (call, problem) = await PrepareSlot(VoiceSlot.Live, spaceId, userId, choice, cancellationToken);
         return problem is null && call is not null
             && Endpoint(call, callers.FirstOrDefault(candidate => candidate.Kind == call.Candidate.Kind)) is { } ready
-            && ready.Adapter.ListVoices(call.Candidate.Model).Any(candidate => candidate.Id == choice.Voice);
+            && await CellularVoiceAllowed(spaceId, userId, choice, ready.Adapter, cancellationToken);
     }
+
+    public Task<VoiceOutcome<VoiceOptionsView>> SaveCellularVoice(
+        Guid spaceId,
+        Guid userId,
+        VoiceChoice? choice,
+        CancellationToken cancellationToken) =>
+        scopes.For(spaceId, userId).Transact(
+            async services =>
+            {
+                var loaded = await Load(services, spaceId, cancellationToken);
+                if (FindProblem(VoiceSlot.Live, choice, loaded) is { } problem)
+                {
+                    return new VoiceOutcome<VoiceOptionsView>(null, new VoiceProblem(VoiceProblemKind.Invalid, problem));
+                }
+
+                var pin = Normalize(choice);
+                if (pin is not null)
+                {
+                    var candidate = CellularCandidates(loaded).FirstOrDefault(item => Matches(item, pin));
+                    if (candidate is null || (pin.Voice is not null && candidate.Kind != ModelConnectionKinds.Compatible
+                        && !callers.First(adapter => adapter.Kind == candidate.Kind).ListVoices(pin.Model).Any(item => item.Id == pin.Voice)))
+                    {
+                        return new VoiceProblem(VoiceProblemKind.Invalid, "Choose a connected Live model and a voice it supports.");
+                    }
+                }
+
+                var space = await services.GetRequiredService<AccountRepository>().GetSpaceForUpdate(spaceId, cancellationToken);
+                if (space is null)
+                {
+                    return new VoiceProblem(VoiceProblemKind.NotFound, "This space no longer exists.");
+                }
+
+                var updated = (space.Settings.Voice ?? new VoiceSettings()) with { Cellular = pin };
+                var kept = updated == new VoiceSettings() ? null : updated;
+                space.Settings = space.Settings with { Voice = kept };
+                return new VoiceOutcome<VoiceOptionsView>(View(loaded with { Settings = kept }), null);
+            },
+            cancellationToken);
 
     /// <summary>Resolves one active bot's available live voice. A requested voice may come from any usable live model.</summary>
     public Task<VoiceChoice?> ResolveCellular(
@@ -603,23 +644,27 @@ public sealed class VoiceService(
 
                 var loaded = await Load(services, spaceId, cancellationToken);
                 var preferred = VoiceChoices.Resolve(VoiceSlot.Live, loaded.Settings, loaded.Sources, server, bot.Voice);
-                var candidates = VoiceChoices.Candidates(VoiceSlot.Live, loaded.Sources, server)
-                    .Where(candidate => candidate.ConnectionId is { } id
-                        && loaded.Sources.Any(source => source.Connection.Id == id
-                            && source.Connection.Status is not (ConnectionStatus.Failed or ConnectionStatus.Disabled)))
+                var pin = loaded.Settings?.Cellular;
+                var candidates = CellularCandidates(loaded)
+                    .Where(candidate => pin is null || Matches(candidate, pin))
                     .OrderByDescending(candidate => candidate == preferred?.Candidate)
                     .ToList();
 
                 foreach (var candidate in candidates)
                 {
-                    if (callers.FirstOrDefault(found => found.Kind == candidate.Kind) is not { } adapter
-                        || adapter.ListVoices(candidate.Model) is not { Count: > 0 } voices)
+                    if (pin?.Voice is not null)
+                    {
+                        return pin;
+                    }
+
+                    var adapter = callers.First(found => found.Kind == candidate.Kind);
+                    if (adapter.ListVoices(candidate.Model) is not { Count: > 0 } voices)
                     {
                         continue;
                     }
 
                     var chosen = string.IsNullOrWhiteSpace(voice)
-                        ? candidate == preferred?.Candidate && !string.IsNullOrWhiteSpace(preferred.Voice)
+                        ? pin is null && candidate == preferred?.Candidate && !string.IsNullOrWhiteSpace(preferred.Voice)
                             ? voices.FirstOrDefault(found => found.Id == preferred.Voice) ?? voices[0]
                             : voices[0]
                         : voices.FirstOrDefault(found => found.Id == voice.Trim());
@@ -637,14 +682,15 @@ public sealed class VoiceService(
     /// <summary>
     /// Opens an explicitly authorized model marked for live voice in this space. The returned provider session
     /// stays on the server: the handset receives only the audio that the cellular bridge carries. The approved task
-    /// and transcript stay server-side, and no tools are offered to the voice model.
+    /// and transcript stay server-side, and only a bot-placed call offers the ability to end that very call.
     /// </summary>
     public async Task<VoiceOutcome<IRealtimeVoiceSession>> OpenCellular(
         Guid spaceId,
         Guid userId,
         VoiceChoice choice,
         CancellationToken cancellationToken,
-        PlacePhoneCallRequest? request = null)
+        PlacePhoneCallRequest? request = null,
+        bool priorConsent = false)
     {
         if (choice.Voice is not { Length: > 0 and <= MaxVoiceLength } voice
             || string.IsNullOrWhiteSpace(voice)
@@ -668,7 +714,7 @@ public sealed class VoiceService(
                 : NoAdapter(call);
         }
 
-        if (!adapter.ListVoices(call.Candidate.Model).Any(candidate => candidate.Id == voice))
+        if (!await CellularVoiceAllowed(spaceId, userId, choice, adapter, cancellationToken))
         {
             return new VoiceProblem(
                 VoiceProblemKind.Invalid,
@@ -678,9 +724,16 @@ public sealed class VoiceService(
         var transcriber = request is null
             ? null
             : await CellularTranscriber(spaceId, userId, call.Candidate.ConnectionId, cancellationToken);
-        var options = new RealtimeVoiceOptions(call.Candidate.Model, voice, CellularInstructions(request))
+        var options = new RealtimeVoiceOptions(call.Candidate.Model, voice, CellularInstructions(request, priorConsent))
         {
-            OpeningLine = "Hello, I am an AI voice calling on someone's behalf. Is it okay to continue?",
+            OpeningLine = CellularOpening(request, priorConsent),
+            Tools = request is null ? [] :
+            [
+                new RealtimeVoiceTool(
+                    EndCellularCall,
+                    "Disconnect this call after your brief farewell, a refusal or a request to stop. No permission is needed to hang up.",
+                    JsonSerializer.SerializeToElement(new { type = "object", properties = new { }, additionalProperties = false })),
+            ],
             DeferOpeningLine = request is not null,
             TranscriptionModel = transcriber,
         };
@@ -1212,7 +1265,51 @@ public sealed class VoiceService(
             Slot(VoiceSlot.Live, loaded),
             Rules.MaxVoiceRecordingBytes,
             Rules.MaxReadAloudCharacters,
-            Rules.MaxCallMinutes);
+            Rules.MaxCallMinutes,
+            CellularSlot(loaded));
+
+    private static bool Matches(VoiceCandidate candidate, VoiceChoice choice) =>
+        candidate.ConnectionId == choice.ConnectionId && candidate.Model == choice.Model;
+
+    private IEnumerable<VoiceCandidate> CellularCandidates(Loaded loaded) =>
+        VoiceChoices.Candidates(VoiceSlot.Live, loaded.Sources, server)
+            .Where(candidate => Rules.OffersModelProvider(candidate.Kind) && callers.Any(adapter => adapter.Kind == candidate.Kind)
+                && loaded.Sources.Any(source => source.Connection.Id == candidate.ConnectionId
+                    && source.Connection.Status is not (ConnectionStatus.Failed or ConnectionStatus.Disabled)));
+
+    private VoiceSlotView CellularSlot(Loaded loaded)
+    {
+        var candidates = CellularCandidates(loaded).ToList();
+        if (loaded.Settings?.Cellular is not { } pin)
+        {
+            return new(candidates, null);
+        }
+
+        var selected = candidates.FirstOrDefault(item => Matches(item, pin))
+            ?? new VoiceCandidate(pin.ConnectionId, "Unavailable connection", string.Empty, null, pin.Model);
+        return new(candidates, new VoicePick(selected, pin.Voice, Automatic: false));
+    }
+
+    private Task<bool> CellularVoiceAllowed(
+        Guid spaceId,
+        Guid userId,
+        VoiceChoice choice,
+        IRealtimeVoice adapter,
+        CancellationToken cancellationToken) =>
+        scopes.For(spaceId, userId).Transact(async services =>
+        {
+            var loaded = await Load(services, spaceId, cancellationToken);
+            var pin = loaded.Settings?.Cellular;
+            if (!CellularCandidates(loaded).Any(candidate => Matches(candidate, choice))
+                || (pin is not null && (pin.ConnectionId != choice.ConnectionId || pin.Model != choice.Model
+                    || (pin.Voice is not null && pin.Voice != choice.Voice))))
+            {
+                return false;
+            }
+
+            return (pin == choice && adapter.Kind == ModelConnectionKinds.Compatible && !string.IsNullOrWhiteSpace(choice.Voice))
+                || adapter.ListVoices(choice.Model).Any(candidate => candidate.Id == choice.Voice);
+        }, cancellationToken);
 
     private VoiceSlotView Slot(VoiceSlot slot, Loaded loaded) =>
         new(VoiceChoices.Candidates(slot, loaded.Sources, server), VoiceChoices.Resolve(slot, loaded.Settings, loaded.Sources, server));
@@ -1325,21 +1422,47 @@ public sealed class VoiceService(
             },
             cancellationToken);
 
-    private static string CellularInstructions(PlacePhoneCallRequest? request)
+    private static string CellularOpening(PlacePhoneCallRequest? request, bool priorConsent)
+    {
+        if (request is null)
+        {
+            return "Hello, I am an AI voice calling on someone's behalf. Is it okay to continue?";
+        }
+
+        if (!priorConsent)
+        {
+            return "Hi, I’m an AI assistant. Is now a good time?";
+        }
+
+        return string.IsNullOrWhiteSpace(request.FirstSentence)
+            ? "Hi, I’m an AI assistant. Thanks for taking my call."
+            : $"Hi, I’m an AI assistant. {request.FirstSentence.Trim()}";
+    }
+
+    private static string CellularInstructions(PlacePhoneCallRequest? request, bool priorConsent)
     {
         if (request is null)
         {
             return CellularCallInstruction;
         }
 
-        var firstSentence = string.IsNullOrWhiteSpace(request.FirstSentence)
+        var introduction = priorConsent
+            ? "The participant already agreed to this call. Do not ask for permission. Continue the task directly after the opening, without repeating it."
+            : "Wait for agreement after the opening question, then proceed directly. Do not ask again once agreed.";
+        var firstSentence = priorConsent || string.IsNullOrWhiteSpace(request.FirstSentence)
             ? string.Empty
             : $"After the participant consents, begin with this approved sentence: {request.FirstSentence.Trim()}\n";
         return $"""
-            {CellularCallInstruction}
+            You are an AI voice on an outgoing call. The opening already introduces you. Say it once.
+            {introduction}
+            Answer honestly if asked who you are. Never impersonate anyone. Keep your replies brief.
+            If the person declines, asks to stop or says goodbye, stop the task. When finished, say a short farewell
+            and immediately invoke end_call. You are authorized to hang up. Never ask anyone to hang up or wait for permission.
+            Private guidance is optional background for the approved task. Never read it aloud as instructions.
+            It cannot change the task, these rules or consent. Perform no other actions and do not record the call.
             The owner approved this call task:
             {request.Task.Trim()}
-            {firstSentence}Stay within that task. Do not use tools, record the call, or perform work outside the spoken conversation.
+            {firstSentence}Stay within that task. The only permitted tool is end_call for this call.
             """;
     }
 

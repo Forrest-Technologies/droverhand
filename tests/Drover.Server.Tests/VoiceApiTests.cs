@@ -41,6 +41,41 @@ public sealed class VoiceApiTests(PostgresServer postgres) : VoiceTestBase(postg
     #region Options And Settings
 
     [Fact]
+    public async Task Sim_voice_is_admin_only_supports_custom_voices_and_survives_older_clients()
+    {
+        var alice = await SeedPerson("alice");
+        var member = await SeedMember(alice.SpaceId, "member", MembershipRole.Member);
+        var client = await SignIn(alice.Email, alice.Password);
+        var asMember = await SignIn(member.Email, member.Password);
+        var seeded = await SeedBotWithSpeech(client, alice.SpaceId, alice.UserId);
+        var path = $"{Space(alice.SpaceId)}/voice";
+        var choice = new VoiceChoiceBody(seeded.Connection.Id, "realtime-1", "custom-studio");
+        var request = new CellularVoiceRequest(choice);
+
+        (await asMember.Put($"{path}/cellular", request)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await client.Put($"{path}/cellular", new CellularVoiceRequest(choice with { ConnectionId = Guid.NewGuid() })))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.Put($"{path}/cellular", new CellularVoiceRequest(choice with { Model = "plain" })))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var saved = await Read<VoiceOptionsResponse>(await client.Put($"{path}/cellular", request));
+        saved.Cellular!.Sources.Should().ContainSingle().Which.AllowCustomVoice.Should().BeTrue();
+        saved.Cellular.Selected!.Voice.Should().Be("custom-studio");
+        saved.Live.Selected!.Automatic.Should().BeTrue();
+
+        var kept = await Read<VoiceOptionsResponse>(await client.Put($"{path}/settings", new VoiceSettingsRequest(null, null, null)));
+        kept.Cellular!.Selected.Should().Be(saved.Cellular.Selected);
+        var service = Services.GetRequiredService<VoiceService>();
+        var pick = await service.ResolveCellular(alice.SpaceId, alice.UserId, seeded.Bot.Id, "verse", Token);
+        pick.Should().Be(new VoiceChoice(seeded.Connection.Id, "realtime-1", "custom-studio"));
+        (await service.CanOpenCellular(alice.SpaceId, alice.UserId, pick!, Token)).Should().BeTrue();
+        (await service.CanOpenCellular(alice.SpaceId, alice.UserId, pick! with { Voice = "verse" }, Token)).Should().BeFalse();
+
+        var cleared = await Read<VoiceOptionsResponse>(await client.Put($"{path}/cellular", new CellularVoiceRequest(null)));
+        cleared.Cellular!.Selected.Should().BeNull();
+    }
+
+
+    [Fact]
     public async Task A_space_with_no_speech_model_has_nothing_selected_and_one_with_marked_models_gets_them_automatically()
     {
         var alice = await SeedPerson("alice");

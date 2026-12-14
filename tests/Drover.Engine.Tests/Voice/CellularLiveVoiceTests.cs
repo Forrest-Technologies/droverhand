@@ -153,8 +153,27 @@ public sealed class CellularLiveVoiceTests(PostgresServer postgres)
         voice.Options!.Instructions.Should().Contain(request.Task);
         voice.Options.Instructions.Should().Contain(request.FirstSentence);
         voice.Options.Instructions.Should().Contain("AI voice");
-        voice.Options.Tools.Should().BeEmpty();
+        voice.Options.Tools.Should().ContainSingle().Which.Name.Should().Be("end_call");
+        voice.Options.OpeningLine.Should().Contain("AI assistant");
+        voice.Options.Instructions.Should().Contain("Wait for agreement").And.Contain("immediately invoke end_call");
         voice.Options.TranscriptionModel.Should().Be("scripted");
+        voice.Options.OpeningLine.Should().Contain("Is now a good time?");
+
+        var direct = await host.Services.GetRequiredService<VoiceService>().OpenCellular(
+            world.SpaceId, world.UserId, new VoiceChoice(world.ConnectionId, "scripted", "verse"),
+            RunWorld.Token, request, priorConsent: true);
+
+        direct.Problem.Should().BeNull();
+        voice.Options.OpeningLine.Should().Contain("AI assistant").And.Contain(request.FirstSentence).And.NotContain("?");
+        voice.Options.Instructions.Should().Contain("Do not ask for permission").And.NotContain("Wait for agreement");
+        voice.Options.Instructions.Should().Contain("asks to stop");
+
+        var blank = await host.Services.GetRequiredService<VoiceService>().OpenCellular(
+            world.SpaceId, world.UserId, new VoiceChoice(world.ConnectionId, "scripted", "verse"),
+            RunWorld.Token, request with { FirstSentence = "   " }, priorConsent: true);
+
+        blank.Problem.Should().BeNull();
+        voice.Options.OpeningLine.Should().Be("Hi, I’m an AI assistant. Thanks for taking my call.");
     }
 
     #endregion

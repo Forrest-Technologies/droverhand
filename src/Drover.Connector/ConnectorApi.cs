@@ -23,6 +23,8 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
 
     private const byte NormalCellularEnd = 5;
 
+    private const byte RequestCellularDisconnect = 6;
+
     /// <summary>How long before its end the access token is renewed.</summary>
     public static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(2);
 
@@ -187,7 +189,7 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         return await response.Content.ReadFromJsonAsync<CellularOffer>(json, cancellationToken);
     }
 
-    public async Task RunCellular(CellularOffer offer, Stream device, CancellationToken cancellationToken)
+    public async Task RunCellular(CellularOffer offer, Stream device, CancellationToken cancellationToken, bool askBeforeContinuing = true)
     {
         if (http.BaseAddress is not { Scheme: "https" } origin || accessToken is null
             || time.GetUtcNow() >= offer.ExpiresAt || time.GetUtcNow() >= accessExpiresAt
@@ -202,6 +204,11 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(2);
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(4);
         using var transport = new HttpMessageInvoker(ConnectorHttp.Handler());
+        if (offer.FromBot && !askBeforeContinuing)
+        {
+            socket.Options.SetRequestHeader("Drover-Prior-Consent", "confirmed");
+        }
+
         var route = offer.FromBot ? "/api/connector/cellular/v1/call" : "/api/connector/cellular/v1/media";
         var uri = new UriBuilder(origin) { Scheme = "wss", Path = route }.Uri;
         using var setup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -249,7 +256,7 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
             }
 
             await first;
-            throw new IOException("The cellular media stream ended without a verified remote hangup.");
+            throw new IOException("The cellular media stream ended without a verified hangup.");
         }
         finally
         {
@@ -300,7 +307,7 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         var count = await device.ReadAtLeastAsync(type, type.Length, throwOnEndOfStream: false, cancellationToken);
         if (count == 0)
         {
-            throw new IOException("The phone media stream ended without a verified remote hangup.");
+            throw new IOException("The phone media stream ended without a verified hangup.");
         }
 
         if (type[0] == NormalCellularEnd)
@@ -341,9 +348,15 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
                 throw new InvalidDataException("Unexpected cellular media.");
             }
 
-            if (received.Count == 1 && frame[1] == 1)
+            if (received.Count == 1 && frame[1] is 1 or RequestCellularDisconnect)
             {
                 await device.WriteAsync(frame.AsMemory(1, 1), cancellationToken);
+                if (frame[1] == RequestCellularDisconnect)
+                {
+                    // FromPhone owns the terminal record and WebSocket close.
+                    await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                    throw new TimeoutException("The phone did not confirm disconnection.");
+                }
             }
             else if (received.Count == 960)
             {

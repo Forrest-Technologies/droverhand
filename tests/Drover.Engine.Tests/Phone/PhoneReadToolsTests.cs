@@ -174,6 +174,32 @@ public sealed class PhoneReadToolsTests(PostgresServer postgres)
         provider.Reads.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Phone_guide_requires_phone_call_authority_and_an_active_owned_cellular_call()
+    {
+        var provider = new FakePhoneCallerProvider();
+        await using var world = await RunWorld.Create(
+            postgres,
+            new ScriptedModel(),
+            everyHost: EveryHost(provider));
+        await Connect(world, provider);
+        var runId = await QueueCallRun(world);
+        var threadId = await world.Read(async db =>
+            (await db.Runs.AsNoTracking().SingleAsync(run => run.Id == runId, RunWorld.Token)).ThreadId);
+        var host = world.StartHost(options => options.Workers = 0);
+        var guide = Tool(host, PhoneTools.GuideName);
+        var command = DirectCall(world, host, "sim-missing", threadId: threadId, guidance: "Ask about Thursday instead.");
+
+        var withoutCallGrant = async () => await guide.Run(command, RunWorld.Token);
+        (await withoutCallGrant.Should().ThrowAsync<BuiltinToolException>())
+            .Which.Message.Should().Contain("no longer has permission");
+
+        await world.Grant(PhoneTools.CallName, GrantEffect.Allow);
+        var withoutLiveCall = async () => await guide.Run(command, RunWorld.Token);
+        (await withoutLiveCall.Should().ThrowAsync<BuiltinToolException>())
+            .Which.Message.Should().Contain("cannot accept guidance now");
+    }
+
     #endregion
 
     #region Private Methods
@@ -245,9 +271,11 @@ public sealed class PhoneReadToolsTests(PostgresServer postgres)
         string callId,
         Func<Task>? taint = null,
         Guid? spaceId = null,
-        Guid? userId = null) =>
+        Guid? userId = null,
+        Guid? threadId = null,
+        string? guidance = null) =>
         new(
-            JsonSerializer.SerializeToElement(new { call_id = callId }),
+            JsonSerializer.SerializeToElement(new { call_id = callId, guidance }),
             world.BotId,
             Guid.CreateVersion7(),
             Guid.CreateVersion7(),
@@ -256,6 +284,8 @@ public sealed class PhoneReadToolsTests(PostgresServer postgres)
             taint ?? (() => Task.CompletedTask),
             _ => { })
         {
+            ThreadId = threadId,
+            AudienceUserId = userId ?? world.UserId,
             RememberSecret = _ => { },
         };
 

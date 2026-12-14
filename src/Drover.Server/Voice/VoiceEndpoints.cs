@@ -24,6 +24,10 @@ public static class VoiceEndpoints
             .RequireSpaceRole(MembershipRole.Admin)
             .WithName("SaveVoiceSettings")
             .WithSummary("Saves which model listens, speaks and holds live calls. A slot left null is chosen by the server.");
+        voice.MapPut("/cellular", SaveCellularVoice)
+            .RequireSpaceRole(MembershipRole.Admin)
+            .WithName("SaveCellularVoice")
+            .WithSummary("Sets the model and voice for calls placed through a paired SIM.");
         voice.MapGet("/voices", ListVoices)
             .WithName("ListVoices")
             .WithSummary("The voices a speech model offers. Leave connectionId out for the server's own speech service.");
@@ -71,6 +75,16 @@ public static class VoiceEndpoints
         var access = context.GetSpaceAccess();
         var settings = new VoiceSettings { Listen = ToChoice(request.Listen), Speak = ToChoice(request.Speak), Live = ToChoice(request.Live) };
         var saved = await voice.SaveSettings(access.SpaceId, access.UserId, settings, context.RequestAborted);
+        return saved.Value is { } options ? TypedResults.Ok(options.ToResponse()) : saved.Problem!.ToProblem();
+    }
+
+    private static async Task<Results<Ok<VoiceOptionsResponse>, ProblemHttpResult>> SaveCellularVoice(
+        CellularVoiceRequest request,
+        HttpContext context,
+        VoiceService voice)
+    {
+        var access = context.GetSpaceAccess();
+        var saved = await voice.SaveCellularVoice(access.SpaceId, access.UserId, ToChoice(request.Choice), context.RequestAborted);
         return saved.Value is { } options ? TypedResults.Ok(options.ToResponse()) : saved.Problem!.ToProblem();
     }
 
@@ -201,18 +215,20 @@ public static class VoiceEndpoints
             view.Listen.ToResponse(),
             view.Speak.ToResponse(),
             view.Live.ToResponse(),
-            new VoiceLimits(Limit(view.MaxRecordingBytes), Limit(view.MaxReadAloudCharacters), Limit(view.MaxCallMinutes)));
+            new VoiceLimits(Limit(view.MaxRecordingBytes), Limit(view.MaxReadAloudCharacters), Limit(view.MaxCallMinutes)),
+            view.Cellular.ToResponse(cellular: true));
 
     private static int? Limit(int value) => value == int.MaxValue ? null : value;
 
-    private static VoiceSlotResponse ToResponse(this VoiceSlotView slot) =>
+    private static VoiceSlotResponse ToResponse(this VoiceSlotView slot, bool cellular = false) =>
         new(
             [.. slot.Candidates.Select(candidate => new VoiceSourceResponse(
                 candidate.ConnectionId,
                 candidate.ConnectionName,
                 candidate.Model,
                 candidate.IsServer,
-                VoiceChoices.LooksPrivate(candidate.Address)))],
+                VoiceChoices.LooksPrivate(candidate.Address),
+                cellular && candidate.Kind == ModelConnectionKinds.Compatible))],
             slot.Pick is { } pick
                 ? new VoiceSelection(
                     pick.Candidate.ConnectionId,

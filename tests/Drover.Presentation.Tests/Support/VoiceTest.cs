@@ -66,8 +66,13 @@ public abstract class VoiceTest : IDisposable
     protected static VoiceSlotResponse Empty { get; } = new([], null);
 
     /// <summary>The server answers the options route with these slots.</summary>
-    protected void Offer(VoiceSlotResponse? listen = null, VoiceSlotResponse? speak = null, VoiceSlotResponse? live = null) =>
-        Server.Answer("GET", $"{Space}/voice/options", new VoiceOptionsResponse(listen ?? Empty, speak ?? Empty, live ?? Empty, Limits));
+    protected void Offer(
+        VoiceSlotResponse? listen = null,
+        VoiceSlotResponse? speak = null,
+        VoiceSlotResponse? live = null,
+        VoiceSlotResponse? cellular = null) =>
+        Server.Answer("GET", $"{Space}/voice/options",
+            new VoiceOptionsResponse(listen ?? Empty, speak ?? Empty, live ?? Empty, Limits, cellular));
 
     #endregion
 
