@@ -39,6 +39,15 @@ public sealed class RunnerRig : IAsyncDisposable
         esac
         read -r message
         printf '%s\n' "$message" > "$LOG/message"
+        if printf '%s' "$message" | grep -q '"subtype":"initialize"'; then
+          echo '{"type":"system","subtype":"hook_started"}'
+          echo 'not json'
+          echo '{"type":"control_response","response":{"subtype":"success","request_id":"someone-else","response":{"models":[{"value":"wrong"}]}}}'
+          echo '{"type":"control_response","response":{"subtype":"success","request_id":"drover-models","response":{"commands":[],"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5"},{"value":"claude-fable-5-2","resolvedModel":"claude-fable-5-2","displayName":"Fable 5.2"},{"value":"not a model; rm -rf","displayName":"Bad"},{"value":"opus","displayName":"Again"},{"value":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5"}]}}}'
+          if read -r more; then printf '%s\n' "$more" > "$LOG/after-models"; fi
+          touch "$LOG/models-ended"
+          exit 0
+        fi
         rm -rf "$LOG/work"
         cp -R "$PWD" "$LOG/work"
         echo '{"type":"system","subtype":"init","tools":[],"apiKeySource":"none"}'

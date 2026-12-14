@@ -13,7 +13,7 @@ public sealed class ClaudeRunnerOptions
 
     public const string AddressSetting = $"{Section}:Address";
 
-    /// <summary>The models offered when the operator lists none: the tool's own names for the newest of each family.</summary>
+    /// <summary>The models offered when the operator lists none and the runner cannot list the plan's own: the tool's names for the newest of each family.</summary>
     public static IReadOnlyList<string> DefaultModels { get; } = ["sonnet", "opus", "haiku"];
 
     #endregion
@@ -28,7 +28,10 @@ public sealed class ClaudeRunnerOptions
 
     public string? SecretFile { get; set; }
 
-    /// <summary>The model names a Claude plan connection offers, as the tool takes them. Empty means <see cref="DefaultModels"/>.</summary>
+    /// <summary>
+    /// The model names a Claude plan connection offers, as the tool takes them. Empty means the models each person's
+    /// plan offers, as the tool lists them in the runner.
+    /// </summary>
     public List<string> Models { get; set; } = [];
 
     #endregion

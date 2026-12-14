@@ -32,6 +32,6 @@ The person running the server is responsible for their own use of the tool under
 ## Consequences
 
 - Every conversation reaches the tool as a text transcript inside one user message, because the tool takes one new message per turn and reads a message that starts with a slash as one of its own commands. The native turn structure is lost, and so is prompt caching across turns.
-- Structured output, a forced tool choice, PDFs, maximum output tokens and temperature are not passed. The model list is the operator's setting, with the tool's aliases as the default.
+- Structured output, a forced tool choice, PDFs, maximum output tokens and temperature are not passed. The model list is the operator's setting when set, otherwise the models the tool lists for the person's plan in answer to its opening request, which sends no message.
 - The sign-in address the tool prints is opaque, so DroverHand cannot check its state. A sign-in on the desktop uses the same paste flow as any other device.
 - Sign-in conformance for a kind whose sign-in its provider's own client runs is a suite of its own (`ModelSignInByClientConformance`), because the PKCE and state promises of the browser-flow suite belong to the tool.
