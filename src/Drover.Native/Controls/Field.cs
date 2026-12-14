@@ -183,6 +183,7 @@ public sealed class Field : StackPanel
         input.MinHeight = Targets.Minimum;
         input.UseSystemFocusVisuals = false;
         input.GotFocus += (_, _) => SetFocused(true);
+        input.StaysWherePressed();
         input.LostFocus += (_, _) => SetFocused(false);
         input.KeyDown += (_, key) =>
         {

@@ -40,6 +40,7 @@ public sealed class SearchBox : Grid
         input.UseSystemFocusVisuals = false;
         input.IsSpellCheckEnabled = false;
         input.GotFocus += (_, _) => SetFocused(true);
+        input.StaysWherePressed();
         input.LostFocus += (_, _) => SetFocused(false);
         input.TextChanged += (_, _) =>
         {
