@@ -134,9 +134,7 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
           bash scripts/test-cellular-companion.sh
-          dotnet publish src/Drover.Companion -f net11.0-android -c Release -warnaserror -p:AndroidPackageFormats=apk \
-            "-p:ApplicationDisplayVersion=$DISPLAY_VERSION" "-p:ApplicationVersion=$VERSION_CODE" \
-            -o artifacts/android-companion
+          bash scripts/publish-android-package.sh companion
       - name: Check the packaged companion
         if: "!inputs.bundle"
         env:
