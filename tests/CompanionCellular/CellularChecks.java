@@ -5,6 +5,7 @@ import java.util.Collections;
 
 public final class CellularChecks {
     public static void main(String[] args) {
+        redirectChecks();
         uplinkChecks();
         shellChecks();
         setupChecks();
@@ -20,6 +21,56 @@ public final class CellularChecks {
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(waiting), true));
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(owned), false));
         require(!CallOwnership.mayDisconnect(null, Collections.singletonList(waiting), true));
+    }
+
+    private static void redirectChecks() {
+        CallRedirect redirect = new CallRedirect();
+        Mode existing = new Mode(0);
+        existing.call = false;
+        require(!redirect.acquire(existing));
+        redirect.release(existing);
+        require(existing.requests == 0 && existing.withdrawals == 0);
+
+        Mode delayed = new Mode(3);
+        require(redirect.acquire(delayed) && delayed.waits == 3);
+        require(!redirect.acquire(delayed) && delayed.requests == 1);
+        redirect.release(delayed);
+        redirect.release(delayed);
+        require(delayed.withdrawals == 1);
+
+        Mode ignored = new Mode(100);
+        require(!redirect.acquire(ignored));
+        require(ignored.waits == 30 && ignored.withdrawals == 1);
+        Mode hangup = new Mode(100);
+        hangup.loseCall = true;
+        require(!redirect.acquire(hangup) && hangup.waits == 1 && hangup.withdrawals == 1);
+        Mode denied = new Mode(-1);
+        reject(() -> redirect.acquire(denied));
+        require(denied.withdrawals == 1);
+        require(Uplink.failure(Uplink.REDIRECT_REFUSED) != null);
+        require(Uplink.failure(Uplink.ASSISTANT_READY) == null);
+    }
+
+    private static final class Mode implements CallRedirect.Platform {
+        final int readyAfter;
+        int requests;
+        int waits;
+        int withdrawals;
+        boolean call = true;
+        boolean loseCall;
+
+        Mode(int readyAfter) { this.readyAfter = readyAfter; }
+        public boolean inCall() { return call; }
+        public boolean redirected() { return waits >= readyAfter; }
+        public void request() {
+            requests++;
+            if (readyAfter < 0) throw new SecurityException();
+        }
+        public void withdraw() { withdrawals++; }
+        public void waitForMode() {
+            waits++;
+            if (loseCall) call = false;
+        }
     }
 
     private static void uplinkChecks() {
@@ -71,7 +122,7 @@ public final class CellularChecks {
         CallbackSetup.verifySupport(CallbackSetup.SUPPORTED_OWN_SOURCE, trace);
         require(trace.report(37).contains("SHELL_SOURCE_SELECTED"));
         for (int status : new int[] {0, CallbackSetup.CONTEXT_FAILED, CallbackSetup.IDENTITY_FAILED,
-                CallbackSetup.MANAGER_FAILED, CallbackSetup.REDIRECT_FAILED, 99}) {
+                CallbackSetup.MANAGER_FAILED, CallbackSetup.REDIRECT_FAILED, CallbackSetup.MODE_DENIED, 99}) {
             try {
                 CallbackSetup.verifySupport(status, trace);
                 throw new AssertionError();
@@ -79,7 +130,7 @@ public final class CellularChecks {
         }
         String report = trace.report(37);
         for (String failure : Arrays.asList("SHELL_CONTEXT_FAILED", "SHELL_IDENTITY_FAILED",
-                "AUDIO_MANAGER_FAILED", "CALL_REDIRECT_FAILED", "INVALID_SERVICE_REPLY")) {
+                "AUDIO_MANAGER_FAILED", "CALL_REDIRECT_FAILED", "CALL_MODE_DENIED", "INVALID_SERVICE_REPLY")) {
             require(report.contains(failure));
         }
     }

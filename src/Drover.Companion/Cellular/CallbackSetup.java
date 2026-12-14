@@ -14,6 +14,7 @@ final class CallbackSetup {
     static final int IDENTITY_FAILED = 4;
     static final int MANAGER_FAILED = 5;
     static final int REDIRECT_FAILED = 6;
+    static final int MODE_DENIED = 7;
 
     static void verifySupport(int status, Trace trace) {
         if (status == SUPPORTED) return;
@@ -26,6 +27,7 @@ final class CallbackSetup {
                 case CONTEXT_FAILED: trace.add(Event.SHELL_CONTEXT_FAILED); break;
                 case IDENTITY_FAILED: trace.add(Event.SHELL_IDENTITY_FAILED); break;
                 case MANAGER_FAILED: trace.add(Event.AUDIO_MANAGER_FAILED); break;
+                case MODE_DENIED: trace.add(Event.CALL_MODE_DENIED); break;
                 case REDIRECT_FAILED: trace.add(Event.CALL_REDIRECT_FAILED); break;
                 default: trace.add(Event.INVALID_SERVICE_REPLY);
             }
@@ -40,7 +42,7 @@ final class CallbackSetup {
         LIST_ACCOUNTS, MATCH_SUBSCRIPTION, CHECK_ACTIVE_SIM, NO_VOICE_SIM, SIM_SELECTED, RECHECK_SIM,
         AUTHENTICATED, BIND_REQUESTED, BIND_RETURNED, BIND_REFUSED, BINDER_CONNECTED, BINDER_LOST,
         SHELL_SOURCE_SELECTED, SHELL_CONTEXT_FAILED, SHELL_IDENTITY_FAILED, AUDIO_MANAGER_FAILED,
-        CALL_REDIRECT_FAILED, INVALID_SERVICE_REPLY, SERVICE_ATTACHED, SERVICE_PENDING, PROBE_FAILED,
+        CALL_MODE_DENIED, CALL_REDIRECT_FAILED, INVALID_SERVICE_REPLY, SERVICE_ATTACHED, SERVICE_PENDING, PROBE_FAILED,
         AUDIO_CHECK, AUDIO_READY, TELECOM_CHECK, TELECOM_REQUEST, TELECOM_VERIFY, RETRY, TIMEOUT,
         ACCESS_DENIED, UNSUPPORTED, CHECK_FAILED, READY
     }

@@ -18,8 +18,9 @@ import rikka.shizuku.Shizuku;
 
 /** App-side owner of one non-daemon Shizuku call-audio service. */
 public final class AudioBridge implements Closeable {
-    private static final int SERVICE_VERSION = 4;
+    private static final int SERVICE_VERSION = 5;
     private volatile String routeFailure;
+    private volatile boolean assistantRoute;
     private final CallbackSetup.Trace trace;
 
     private final Object stateLock = new Object();
@@ -119,8 +120,13 @@ public final class AudioBridge implements Closeable {
 
     public void start() throws Exception {
         int result = transact(CallAudio.START, data -> data.writeStrongBinder(clientToken), Parcel::readInt);
+        assistantRoute = result == Uplink.ASSISTANT_READY;
         routeFailure = Uplink.failure(result);
         if (routeFailure != null) throw new IOException(routeFailure);
+    }
+
+    String activeRoute() {
+        return assistantRoute ? "Call assistant" : "In-call playback";
     }
 
     String routeFailure() {

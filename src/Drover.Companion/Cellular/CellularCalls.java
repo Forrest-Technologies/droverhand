@@ -569,7 +569,7 @@ public final class CellularCalls extends InCallService {
             main.removeCallbacks(timeout);
             long elapsed = android.os.SystemClock.elapsedRealtime() - answeredAt;
             android.util.Log.i("DroverHand", "SIM answer to first audio write (ms) " + elapsed);
-            notifyOwner("AI speaking");
+            notifyOwner("AI speaking • " + bridge.activeRoute());
         }
 
         void pipeLost() {
