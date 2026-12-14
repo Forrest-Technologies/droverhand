@@ -33,7 +33,9 @@ internal sealed class VoiceRowView : Grid
         voiceRow.Children.Add(voices);
         voiceRow.Children.Add(sample);
         uses.TextWrapping = TextWrapping.Wrap;
-        Children.Add(PageParts.Card(models, uses, voiceRow));
+        voiceRow.VerticalAlignment = VerticalAlignment.Top;
+        var choices = new PairPanel { Children = { BotParts.Column("DvSpace1", models, uses), voiceRow } };
+        Children.Add(PageParts.Card(choices));
 
         AutomationProperties.SetAutomationId(models, $"Voice{slot}Model");
         AutomationProperties.SetAutomationId(voices, $"Voice{slot}Voice");
