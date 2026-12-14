@@ -260,7 +260,7 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         var provider = new FakeSandboxProvider();
         await using var world = await SandboxWorld(provider);
         await GiveSandbox(world, world.BotId, SandboxPolicy.Subtree);
-        var child = await AddBot(world, "child", world.BotId, SandboxPolicy.Private);
+        var child = await AddBot(world, "child", world.BotId, SandboxPolicy.Subtree);
         var grandchild = await AddBot(world, "grandchild", child, SandboxPolicy.Subtree);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
 
@@ -272,6 +272,35 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         fromGrandchild.Content.Should().Be("from the top");
         provider.Created.Should().Be(1);
         (await world.Read(db => db.Sandboxes.AsNoTracking().SingleAsync(RunWorld.Token))).OwnerBotId.Should().Be(world.BotId);
+    }
+
+    [Fact]
+    public async Task Private_children_under_a_sharing_parent_keep_distinct_files_and_cannot_enter_each_other()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Subtree);
+        var first = await AddBot(world, "first", world.BotId, SandboxPolicy.Private);
+        var second = await AddBot(world, "second", world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        Guid[] bots = [world.BotId, first, second];
+
+        foreach (var bot in bots)
+        {
+            await broker.WriteFile(Call(world, bot), null, "/w/owner.txt", bot.ToString(), RunWorld.Token);
+        }
+
+        foreach (var bot in bots)
+        {
+            var stored = await broker.ReadFile(Call(world, bot), null, "/w/owner.txt", RunWorld.Token);
+            stored.Content.Should().Be(bot.ToString());
+        }
+
+        var sibling = () => broker.ReadFile(Call(world, second), "first", "/w/owner.txt", RunWorld.Token);
+        var parent = () => broker.ReadFile(Call(world, world.BotId), "first", "/w/owner.txt", RunWorld.Token);
+        await sibling.Should().ThrowAsync<BuiltinToolException>();
+        await parent.Should().ThrowAsync<BuiltinToolException>();
+        provider.Created.Should().Be(3);
     }
 
     [Fact]
@@ -399,8 +428,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         var provider = ComputerToolsTests.DesktopProvider();
         await using var world = await SandboxWorld(provider);
         await GiveScreenAndPolicy(world, world.BotId, SandboxPolicy.Subtree, desktop: true);
-        var member = await AddBot(world, "member", world.BotId, SandboxPolicy.Private);
-        await GiveScreenAndPolicy(world, member, SandboxPolicy.Private, memberDesktop);
+        var member = await AddBot(world, "member", world.BotId, SandboxPolicy.Subtree);
+        await GiveScreenAndPolicy(world, member, SandboxPolicy.Subtree, memberDesktop);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
 
         var shot = await broker.Screenshot(Call(world, member), RunWorld.Token);
@@ -421,8 +450,8 @@ public sealed class SandboxBrokerTests(PostgresServer postgres)
         var provider = ComputerToolsTests.DesktopProvider();
         await using var world = await SandboxWorld(provider);
         await GiveScreenAndPolicy(world, world.BotId, SandboxPolicy.Subtree, desktop: false);
-        var member = await AddBot(world, "member", world.BotId, SandboxPolicy.Private);
-        await GiveScreenAndPolicy(world, member, SandboxPolicy.Private, memberDesktop);
+        var member = await AddBot(world, "member", world.BotId, SandboxPolicy.Subtree);
+        await GiveScreenAndPolicy(world, member, SandboxPolicy.Subtree, memberDesktop);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
 
         var result = await broker.Run(Call(world, member), null, "echo hi", null, null, RunWorld.Token);

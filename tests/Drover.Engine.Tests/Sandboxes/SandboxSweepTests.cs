@@ -125,8 +125,8 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
         var provider = new FakeSandboxProvider();
         await using var world = await SandboxWorld(provider);
         await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
-        var first = await AddChild(world, "first", world.BotId, SandboxPolicy.Private);
-        var second = await AddChild(world, "second", world.BotId, SandboxPolicy.Private);
+        var first = await AddChild(world, "first", world.BotId, SandboxPolicy.Subtree);
+        var second = await AddChild(world, "second", world.BotId, SandboxPolicy.Subtree);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
 
         foreach (var bot in new[] { world.BotId, first, second })
@@ -150,12 +150,32 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
     }
 
     [Fact]
-    public async Task A_first_sandbox_inserted_during_a_subtree_save_is_retired_paused_and_destroyed()
+    public async Task A_private_child_keeps_its_live_sandbox_until_it_joins_the_parents_share()
     {
         var provider = new FakeSandboxProvider();
         await using var world = await SandboxWorld(provider);
         await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
         var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Private);
+        var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
+        await broker.WriteFile(Call(world, child), null, "/w/own.txt", "mine", RunWorld.Token);
+        await broker.WriteFile(Call(world, world.BotId), null, "/w/own.txt", "ours", RunWorld.Token);
+
+        (await SetPolicy(world, world.BotId, SandboxPolicy.Subtree)).Problem.Should().BeNull();
+        (await ReadSandbox(world, child)).State.Should().Be(SandboxState.Running);
+        (await broker.ReadFile(Call(world, child), null, "/w/own.txt", RunWorld.Token)).Content.Should().Be("mine");
+
+        (await SetPolicy(world, child, SandboxPolicy.Subtree)).Problem.Should().BeNull();
+        (await ReadSandbox(world, child)).State.Should().Be(SandboxState.Retiring);
+        (await broker.ReadFile(Call(world, child), null, "/w/own.txt", RunWorld.Token)).Content.Should().Be("ours");
+    }
+
+    [Fact]
+    public async Task A_first_sandbox_inserted_during_a_subtree_save_is_retired_paused_and_destroyed()
+    {
+        var provider = new FakeSandboxProvider();
+        await using var world = await SandboxWorld(provider);
+        await GiveSandbox(world, world.BotId, SandboxPolicy.Private);
+        var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Subtree);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
         var saveReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allowCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -214,7 +234,7 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
         var provider = new FakeSandboxProvider();
         await using var world = await SandboxWorld(provider);
         await GiveSandbox(world, world.BotId, SandboxPolicy.Subtree);
-        var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Private);
+        var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Subtree);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
         await broker.WriteFile(Call(world, child), null, "/w/shared.txt", "ours", RunWorld.Token);
         var before = await ReadSandbox(world, world.BotId);
@@ -233,7 +253,7 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
         var provider = new FakeSandboxProvider();
         await using var world = await SandboxWorld(provider);
         await GiveSandbox(world, world.BotId, SandboxPolicy.Subtree);
-        var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Private);
+        var child = await AddChild(world, "child", world.BotId, SandboxPolicy.Subtree);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
         await broker.WriteFile(Call(world, child), null, "/w/shared.txt", "ours", RunWorld.Token);
 
@@ -369,12 +389,12 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
     }
 
     [Fact]
-    public async Task A_bot_moved_beneath_a_subtree_share_has_its_sandbox_and_its_branchs_retired()
+    public async Task Moving_a_sharing_bot_retires_its_sandbox_but_keeps_its_private_child_isolated()
     {
         var provider = new FakeSandboxProvider();
         await using var world = await SandboxWorld(provider);
         await GiveSandbox(world, world.BotId, SandboxPolicy.Subtree);
-        var mover = await AddBot(world, "mover", null, SandboxPolicy.Private);
+        var mover = await AddBot(world, "mover", null, SandboxPolicy.Subtree);
         var beneath = await AddChild(world, "beneath", mover, SandboxPolicy.Private);
         var broker = world.StartHost().Services.GetRequiredService<SandboxBroker>();
 
@@ -388,11 +408,12 @@ public sealed class SandboxSweepTests(PostgresServer postgres)
 
         moved.Problem.Should().BeNull();
         (await ReadSandbox(world, mover)).State.Should().Be(SandboxState.Retiring);
-        (await ReadSandbox(world, beneath)).State.Should().Be(SandboxState.Retiring);
+        (await ReadSandbox(world, beneath)).State.Should().Be(SandboxState.Running);
         (await ReadSandbox(world, world.BotId)).State.Should().Be(SandboxState.Running);
-        (await broker.ReadFile(Call(world, beneath), null, "/w/own.txt", RunWorld.Token)).Content.Should().Be(world.BotId.ToString(),
-            "the moved branch now works in the share above it");
-        (await Retired(world, "bot.moved", mover)).Should().BeEquivalentTo([mover, beneath]);
+        (await broker.ReadFile(Call(world, mover), null, "/w/own.txt", RunWorld.Token)).Content.Should().Be(world.BotId.ToString(),
+            "the moving bot opted into sharing");
+        (await broker.ReadFile(Call(world, beneath), null, "/w/own.txt", RunWorld.Token)).Content.Should().Be(beneath.ToString());
+        (await Retired(world, "bot.moved", mover)).Should().Equal(mover);
     }
 
     #endregion

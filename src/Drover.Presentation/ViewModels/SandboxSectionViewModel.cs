@@ -105,7 +105,7 @@ public sealed class SandboxSectionViewModel(BotEditorViewModel editor)
     public string Meaning => Draft.SandboxPolicy switch
     {
         "private" => "Only this bot uses its sandbox. Nothing another bot does can touch its files.",
-        "subtree" => "This bot and every bot beneath it work in the same files and can change each other's work.",
+        "subtree" => "Bots in this branch set to share use the same desktop and files. Private bots keep their own.",
         "named" => "The bots you choose work in the same files as this one and can change its work.",
         _ => "This bot runs no code and keeps no files of its own.",
     };

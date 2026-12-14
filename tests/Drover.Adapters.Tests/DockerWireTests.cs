@@ -15,6 +15,25 @@ public sealed class DockerWireTests
     #region Container Hardening
 
     [Fact]
+    public void Distinct_sandbox_rows_in_one_space_use_distinct_containers_home_volumes_and_networks()
+    {
+        var first = DockerRig.Spec();
+        var second = first with { IdempotencyKey = Guid.NewGuid(), SharingGroupId = Guid.NewGuid() };
+        var firstName = ContainerProfile.NameFor(first.IdempotencyKey);
+        var secondName = ContainerProfile.NameFor(second.IdempotencyKey);
+        var options = new DockerOptions { Image = DockerRig.Image };
+        var firstContainer = ContainerProfile.Build(first, options, firstName, "hash");
+        var secondContainer = ContainerProfile.Build(second, options, secondName, "hash");
+
+        secondName.Should().NotBe(firstName);
+        ContainerProfile.NetworkFor(secondName).Should().NotBe(ContainerProfile.NetworkFor(firstName));
+        firstContainer.HostConfig.Mounts.Single().Source.Should().Be(firstName);
+        secondContainer.HostConfig.Mounts.Single().Source.Should().Be(secondName);
+        ContainerProfile.BuildVolume(second, secondName, secondContainer).Labels[SandboxMetadata.Group]
+            .Should().Be(second.SharingGroupId.ToString("D"));
+    }
+
+    [Fact]
     public async Task Creates_a_container_with_every_hardening_setting()
     {
         var rig = DockerRig.Start("creates_with_metadata");
