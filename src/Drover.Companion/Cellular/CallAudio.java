@@ -3,6 +3,7 @@ package com.forresttechnologies.drover.companion.cellular;
 import android.app.AppOpsManager;
 import android.content.AttributionSource;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.pm.PackageManager;
 import android.content.pm.PackageManager.NameNotFoundException;
 import android.media.AudioAttributes;
@@ -39,11 +40,11 @@ public final class CallAudio extends Binder {
     public static final int FLUSH = IBinder.FIRST_CALL_TRANSACTION + 3;
     public static final int STOP = IBinder.FIRST_CALL_TRANSACTION + 4;
 
-    private static final String COMPANION_PACKAGE = "com.forresttechnologies.drover.companion";
+    private static final String COMPANION_PACKAGE = ShellIdentity.COMPANION;
     private static final String CALL_AUDIO_INTERCEPTION = "android.permission.CALL_AUDIO_INTERCEPTION";
     private static final int DESTROY = 16_777_115;
     private static final int FRAME_BYTES = 960;
-    private static final String SHELL_PACKAGE = "com.android.shell";
+    private static final String SHELL_PACKAGE = ShellIdentity.PACKAGE;
     private static final int CALL_REDIRECT_PSTN = 1;
     private static final int USAGE_CALL_ASSISTANT = 17;
     private static final int VOICE_DOWNLINK = 3;
@@ -52,8 +53,9 @@ public final class CallAudio extends Binder {
 
     private final Object stateLock = new Object();
     private final Context context;
-    private final Context shellContext;
-    private final AudioManager audioManager;
+    private Context shellContext;
+    private AudioManager audioManager;
+    private volatile boolean checked;
     private final ScheduledExecutorService watchdog;
 
     private AudioRecord capture;
@@ -64,18 +66,9 @@ public final class CallAudio extends Binder {
     private long lastAccess;
     private boolean awaitingFirstFrame;
 
-    public CallAudio(Context context) throws NameNotFoundException {
+    // Shizuku cannot report a constructor failure to the client. Defer platform checks to CHECK.
+    public CallAudio(Context context) {
         this.context = context;
-        this.shellContext = context.createPackageContext(SHELL_PACKAGE, 0);
-        AttributionSource attribution = shellContext.getAttributionSource();
-        if (Process.myUid() != Process.SHELL_UID
-                || attribution.getUid() != Process.SHELL_UID
-                || !SHELL_PACKAGE.equals(attribution.getPackageName())
-                || context.getPackageManager().getApplicationInfo(SHELL_PACKAGE, 0).uid
-                != Process.SHELL_UID) {
-            throw new SecurityException("Shizuku did not provide the real shell package context.");
-        }
-        this.audioManager = shellContext.getSystemService(AudioManager.class);
         this.watchdog = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread thread = new Thread(task, "drover-call-audio-watchdog");
             thread.setDaemon(true);
@@ -103,6 +96,9 @@ public final class CallAudio extends Binder {
             return true;
         }
         authorizeCaller();
+        if (!checked && code != CHECK && code != STOP) {
+            throw new SecurityException("Call audio has not passed the support check.");
+        }
         if (code == ALLOW_CALLBACKS) {
             data.enforceNoDataAvail();
             allowCallbacks();
@@ -113,8 +109,9 @@ public final class CallAudio extends Binder {
         switch (code) {
             case CHECK:
                 data.enforceNoDataAvail();
-                checkSupport();
+                int status = prepare();
                 reply.writeNoException();
+                reply.writeInt(status);
                 return true;
             case START:
                 IBinder owner = data.readStrongBinder();
@@ -199,6 +196,47 @@ public final class CallAudio extends Binder {
         } finally {
             Binder.restoreCallingIdentity(token);
         }
+    }
+
+    private synchronized int prepare() {
+        if (checked) return CallbackSetup.SUPPORTED;
+        long token = Binder.clearCallingIdentity();
+        int failure = CallbackSetup.CONTEXT_FAILED;
+        try {
+            Context base = context.createPackageContext(SHELL_PACKAGE, 0);
+            AttributionSource source = base.getAttributionSource();
+            int uid = Process.myUid();
+            int packageUid = context.getPackageManager().getPackageUid(SHELL_PACKAGE, 0);
+            failure = CallbackSetup.IDENTITY_FAILED;
+            boolean inherited = ShellIdentity.needsOwnSource(Process.SHELL_UID, uid, packageUid,
+                    base.getPackageName(), source.getUid(), source.getPackageName(), source.getNext() != null);
+            shellContext = inherited ? new ShellAudioContext(base, uid) : base;
+            failure = CallbackSetup.MANAGER_FAILED;
+            audioManager = shellContext.getSystemService(AudioManager.class);
+            if (audioManager == null) return failure;
+            failure = CallbackSetup.REDIRECT_FAILED;
+            checkSupport();
+            checked = true;
+            return inherited ? CallbackSetup.SUPPORTED_OWN_SOURCE : CallbackSetup.SUPPORTED;
+        } catch (NameNotFoundException | RuntimeException | LinkageError unavailable) {
+            return failure;
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+    }
+
+    // ContextImpl.createPackageContext inherits the loader's op package. Attribute both
+    // PCM builders only to this verified process, without forwarding a caller's chain.
+    private static final class ShellAudioContext extends ContextWrapper {
+        private final AttributionSource source;
+
+        ShellAudioContext(Context base, int uid) {
+            super(base);
+            source = new AttributionSource.Builder(uid).setPackageName(SHELL_PACKAGE).build();
+        }
+
+        @Override public String getOpPackageName() { return SHELL_PACKAGE; }
+        @Override public AttributionSource getAttributionSource() { return source; }
     }
 
     /** Refuse an unsupported build before the server permits dialing. No audio is opened here. */
