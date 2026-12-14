@@ -24,6 +24,11 @@ public sealed class VoiceService(
     public const string SpokenReplyInstruction =
         "The person is hearing this reply, not reading it. Answer in short plain sentences. No lists, tables, code or links unless asked.";
 
+    public const string CellularCallInstruction = """
+        You are speaking on a cellular call with a consenting participant. Start by saying that you are an AI voice.
+        Keep the conversation brief. Do not claim to be a person, record the call, or perform actions outside this conversation.
+        """;
+
     public const string BotIsWorking = "The bot is still working in this conversation. Call when it has finished.";
 
     /// <summary>What every note about work still going on starts with, so the voice can tell it from the answer.</summary>
@@ -569,6 +574,81 @@ public sealed class VoiceService(
     #endregion
 
     #region Live Calls
+
+    /// <summary>Check the live provider before granting permission to dial, without opening a session.</summary>
+    public async Task<bool> CanOpenCellular(Guid spaceId, Guid userId, VoiceChoice choice, CancellationToken cancellationToken)
+    {
+        var (call, problem) = await PrepareSlot(VoiceSlot.Live, spaceId, userId, choice, cancellationToken);
+        return problem is null && call is not null
+            && Endpoint(call, callers.FirstOrDefault(candidate => candidate.Kind == call.Candidate.Kind)) is { } ready
+            && ready.Adapter.ListVoices(call.Candidate.Model).Any(candidate => candidate.Id == choice.Voice);
+    }
+
+    /// <summary>
+    /// Opens an explicitly authorized model marked for live voice in this space. The returned provider session
+    /// stays on the server: the handset receives only the audio that the cellular bridge carries. No conversation
+    /// history, transcription model, tool or bot instruction is added to this session.
+    /// </summary>
+    public async Task<VoiceOutcome<IRealtimeVoiceSession>> OpenCellular(
+        Guid spaceId,
+        Guid userId,
+        VoiceChoice choice,
+        CancellationToken cancellationToken)
+    {
+        if (choice.Voice is not { Length: > 0 and <= MaxVoiceLength } voice
+            || string.IsNullOrWhiteSpace(voice)
+            || voice.Any(char.IsControl))
+        {
+            return new VoiceProblem(VoiceProblemKind.Invalid, "Choose a voice for cellular calls.");
+        }
+
+        var (call, problem) = await PrepareSlot(VoiceSlot.Live, spaceId, userId, choice, cancellationToken);
+        if (problem is not null)
+        {
+            return new VoiceProblem(VoiceProblemKind.Invalid, problem);
+        }
+
+        if (call is null
+            || Endpoint(call, callers.FirstOrDefault(candidate => candidate.Kind == call.Candidate.Kind))
+                is not var (adapter, endpoint))
+        {
+            return call is null
+                ? new VoiceProblem(VoiceProblemKind.NotReady, "The cellular live voice is unavailable.")
+                : NoAdapter(call);
+        }
+
+        if (!adapter.ListVoices(call.Candidate.Model).Any(candidate => candidate.Id == voice))
+        {
+            return new VoiceProblem(
+                VoiceProblemKind.Invalid,
+                "That voice is not offered by the chosen live model.");
+        }
+
+        var options = new RealtimeVoiceOptions(call.Candidate.Model, voice, CellularCallInstruction)
+        {
+            OpeningLine = "Hello, I am an AI voice calling for an authorized test. Is it okay to continue?",
+        };
+
+        try
+        {
+            using var attempt = OutboundAttempt.Begin(call.Policy);
+            var started = time.GetTimestamp();
+            var session = await adapter.Open(endpoint, call.Key, options, cancellationToken);
+            logger.LogInformation(
+                "Cellular live voice opened through connection {ConnectionId} in {ElapsedMs} ms",
+                call.Candidate.ConnectionId,
+                (long)time.GetElapsedTime(started).TotalMilliseconds);
+            return new VoiceOutcome<IRealtimeVoiceSession>(session, null);
+        }
+        catch (ModelProviderException failure)
+        {
+            logger.LogWarning(
+                "A cellular live voice could not be opened through connection {ConnectionId}: {Failure}",
+                call.Candidate.ConnectionId,
+                failure.Failure);
+            return new VoiceProblem(VoiceProblemKind.Provider, failure.Message);
+        }
+    }
 
     /// <summary>
     /// Everything a live call in a conversation needs, read in one short transaction as the caller: whether the

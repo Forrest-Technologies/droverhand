@@ -186,7 +186,7 @@ internal sealed class RealtimeVoiceSession(VoiceSocket socket, RealtimeDialect d
                 cancellationToken);
         }
 
-        if (options.SampleText is { } sample)
+        if ((options.OpeningLine is { } line ? $"Say this disclosure now, then wait for consent: {line}" : options.SampleText) is { } sample)
         {
             await socket.Send(
                 new

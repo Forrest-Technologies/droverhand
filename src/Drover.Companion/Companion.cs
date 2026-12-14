@@ -117,6 +117,8 @@ public sealed class Companion
         return new PhoneReadiness(paired, Notices.Allowed, ServiceOn, Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu);
     }
 
+    public Task ReviewCellular(Activity activity) => CellularSession.Run(activity, tokens, log);
+
     /// <summary>The server and names this phone is paired under, or null.</summary>
     public Task<ConnectorCredential?> Paired() => tokens.Load(CancellationToken.None);
 
@@ -160,6 +162,7 @@ public sealed class Companion
     /// <summary>"Remove this phone": stops, tells the server, and forgets the pairing.</summary>
     public async Task Unpair()
     {
+        CellularSession.Stop();
         Stop();
 
         if (await tokens.Load(CancellationToken.None) is { } credential)
@@ -410,6 +413,7 @@ public sealed class Companion
 
     private void Ended(string problem)
     {
+        CellularSession.Stop();
         Problem = problem;
         Stop();
         Show();

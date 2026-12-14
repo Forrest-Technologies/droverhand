@@ -175,18 +175,40 @@ CI packaged the companion as part of the Android release build for preview 2232.
 - `Drover.Connector.Tests`, `FolderTreeTests` (paths: names below the folder, the folder's own name accepted, `..`, roots, backslashes and control characters refused before the tree is asked; jobs: list, read, write with the folders above, replace, missing, a folder as a file, a file in the way, the mebibyte, binary; no folder offered says where to offer one; a phone has no shell or agent; the loop reports the folder and does a file job in it) and `Companion/PhoneFolderTests` (the kept choice, an unreadable file offers none, the tree's address is never in the words sent).
 - `Live`, by hand on a phone with Android 13 and with Android 15, recorded in the pull request: the four acceptance criteria above.
 
-## Cellular AI calling compatibility
+## Cellular AI calling on a paired test phone
 
-Open Companion and choose **Check compatibility** under **Cellular AI calling is off**. The check runs once on demand. Leaving the activity discards the result. It needs no pairing, accessibility service, Shizuku grant or new Android permission. It makes no call, opens no other app and sends no result through the connector. The result appears on screen, so run it privately if screen sharing is active.
+Calling is off by default. This experimental path covers a single locally approved outgoing SIM call on a validated build. Incoming calls stay with the normal dialer. No bot tool or server job can dial through it. Existing Bland calls and screen pairing continue independently. No database migration is required.
 
-On Android 13 or later the check looks for cellular calling support, airplane mode, a ready SIM in any reported logical slot and a visible Shizuku launcher. Android may hide a package. A ready SIM may have data service only. The check cannot establish voice service, select an account, verify Shizuku service or permission, or prove digital media access. A positive result still requires verification. Calling stays off for both directions, including after upgrades and reboot. There is no server switch, migration, new dependency or persistent setting. To roll back the check, revert the change and rebuild Companion.
+### Compatibility and consent
 
-### Integration boundary
+1. In the sideloaded Companion APK choose **Check compatibility**. The check reads Android calling support, airplane mode, logical SIM state and Shizuku launcher visibility locally. Android 13 is the minimum for the check. Some later builds also lack required methods. A ready SIM or visible package does not establish voice service, audio access or Telecom eligibility.
+2. Use **Set up cellular calling** only on an authorized test device. It enables the protected Shizuku provider and non-UI Telecom service. Allow phone calls, phone state and notifications locally. Start Shizuku using its [official setup guide](https://shizuku.rikka.app/guide/setup/), repeat setup after the grants and authorize Companion in Shizuku. Restart Shizuku when needed after reboot. Only the shell backend is accepted.
+3. Android must separately grant [ongoing call management and companion access](https://developer.android.com/reference/android/telecom/InCallService). A sideload or Shizuku installation alone cannot do this. If Android refuses, stop. Companion does not request the default dialer role, set app operations or use the test-only Telecom override. On ordinary phones without eligible companion access the feature remains blocked.
+4. On an eligible phone choose **Check next call**. Within two minutes, make an independently authorized, manual outgoing test call with the intended SIM and end it normally. This check observes only a Telecom callback and its account. It neither opens media nor controls the manual call. The proof expires in ten minutes, on use, on disable or on process death.
+5. With the one-time operator grant below, choose **Review one authorized call**. Choose the verified SIM, confirm the participant has consented to AI and provider processing, re-enter the exact international number and authenticate with the device credential or a strong biometric. The server checks the selected Live model before dialing. The call notification shows the last four digits, hides lock-screen details and includes **Stop AI call**. The provider is instructed to introduce itself as AI and ask before continuing. This prompt cannot guarantee what the participant actually hears. Prior independent consent is mandatory.
 
-- `src/Drover.Companion/MainActivity.cs` starts `CellularProbe.cs` only from the button. `Phone/CellularCheck.cs` maps local evidence to guidance. One outstanding system query is allowed across activity recreation.
-- Pairing and screen jobs still use `Companion.cs`, `KeystoreTokenStore.cs` and `src/Drover.Connector/ConnectorLoop.cs`. No cellular capability is advertised. Screen access does not authorize calling.
-- `src/Drover.Engine/Phone/PhoneTools.cs` prepares an approved call through `PhoneCallService.cs` in the current space, invokes the selected provider's client and records the result. Status reads resolve the stored call and connection. `src/Drover.Domain/Phone/IPhoneCaller.cs` and `src/Drover.Adapters.Bland/BlandPhoneCaller.cs` remain unchanged. There is no fallback from Companion to a paid call.
-- `src/Drover.Domain/Voice/IRealtimeVoice.cs` defines the server audio boundary. The test-only fixtures in `tests/Drover.Connector.Tests/Cellular*Tests.cs` exercise synthetic ownership, expiry, replay, stop and a five-frame queue with 20 ms mono PCM16 frames at 24 kHz. These fixtures exercise neither a live provider nor a secure transport.
+### One-time operator configuration
+
+For a self-hosted test server, use a private runtime configuration provider. Keep real numbers and identifiers out of tracked files and logs. Configure the following under `Drover:Cellular`. Restrict the ledger and settings to the server account. Do not enable on a shared or replicated deployment without a common durable ledger and coordinated session ownership.
+
+| Key | Required value |
+| --- | --- |
+| `Enabled` | Literal lowercase `true`. Remove or set to `false` to withdraw authorization. Deployment policy must also allow phone calls. |
+| `SpaceId`, `UserId`, `ConnectorId` | Exact GUIDs for the paired phone and its owner in the intended space. |
+| `RequestId`, `ExpiresAt` | Fresh GUID and UTC round-trip timestamp with seven fractional digits and offset, at most ten minutes ahead. Expiry also ends the call. |
+| `Ledger` | Existing absolute private directory on persistent storage. Each accepted attempt creates an exclusive empty request receipt. Keep receipts through expiry across restarts. |
+| `ConnectionId`, `Model`, `Voice` | Exact connection GUID, Live-tagged catalog model and one voice ID listed by its realtime adapter. The space default is unaffected. |
+| `Destination` | One previously authorized E.164 test number. Emergency and known premium ranges are refused. The operator must exclude service, premium and nonconsenting destinations. |
+| `VerifiedBuild` | Exact Android build fingerprint approved for this test after the hardware checks below. It is an operator assertion, not remote device attestation. |
+
+The server accepts only the paired connector bearer over HTTPS and WSS, without a browser origin. `GET /api/connector/cellular/v1/offer` returns the single matching offer. On `/api/connector/cellular/v1/media`, Companion echoes the offer, the server consumes it before granting permission to dial (2), the handset confirms active ownership and digital audio (3), then the server opens the selected provider (4). No reconnect or redial follows an ambiguous result. One socket carries one call. Binary audio messages contain 960 bytes of mono signed PCM16 at 24 kHz, 20 ms each. A one-byte 1 flushes playback on interruption. Credentials, model instructions and provider selection stay server-side. No chat history, action tools, recording or transcript storage is enabled by this path. Providers may process audio and produce transient transcription events under their own terms.
+
+### Implementation and recovery
+
+- `src/Drover.Companion/CellularSession.cs` and `src/Drover.Connector/ConnectorApi.cs` use the existing keystore-backed pairing and a private unnamed socket pair. `Cellular/CellularCalls.java` binds an outgoing call to a fresh nonce, exact account, full number, direction and platform object. If Android strips the nonce or sends no callback, automation cannot safely hang up. **Use the normal dialer to end the call.** Check mute there if another call is waiting.
+- `Cellular/AudioBridge.java` and `CallAudio.java` use a non-daemon Shizuku UserService. It checks the real shell UID, Android attribution, permission, caller, call mode and microphone mute. Unsupported system methods fail closed. No acoustic fallback, arbitrary privileged commands, public listener or accessibility-based audio access is provided. Binder death, timeout and stop release media. Check the dialer after process death.
+- `src/Drover.Server/Voice/CellularEndpoint.cs` periodically rechecks pairing and grant validity. `CellularMedia.cs` bridges the socket to `VoiceService.OpenCellular` and the existing `IRealtimeVoiceSession`. The normal `PhoneTools.cs`, `PhoneCallService.cs`, `IPhoneCaller` and `BlandPhoneCaller.cs` path stays separate. There is no paid fallback.
+- To roll back, disable the server grant and choose **Stop and disable cellular calling**. Revoke Shizuku and Android permissions locally. End any remaining call manually. Reverting the patch and rebuilding removes the feature.
 
 ### Hardware gate for issue #1748
 

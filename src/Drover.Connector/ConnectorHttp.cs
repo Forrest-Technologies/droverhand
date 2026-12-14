@@ -52,13 +52,19 @@ public static class ConnectorHttp
         // server, so the server's outbound policy (IHttpClientFactory, OutboundHttp) does not apply to it.
 #pragma warning disable RS0030
         var client = handler is null
-            ? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+            ? new HttpClient(Handler(useCookies: true))
             : new HttpClient(handler, disposeHandler: false);
 #pragma warning restore RS0030
         client.BaseAddress = checkedOrigin;
         client.Timeout = Timeout.InfiniteTimeSpan;
         return client;
     }
+
+    // Only local connector transports use this handler, always against their checked paired origin.
+#pragma warning disable RS0030
+    internal static SocketsHttpHandler Handler(bool useCookies = false) =>
+        new() { AllowAutoRedirect = false, UseCookies = useCookies, PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
+#pragma warning restore RS0030
 
     #endregion
 }

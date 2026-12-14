@@ -216,11 +216,25 @@ public sealed class MainActivity : Activity
             Press("Remove this phone", () => _ = Busy(companion.Unpair), danger: true);
         }
 
-        Heading("Cellular AI calling is off", 17);
+        Heading("Cellular AI calling", 17);
         cellularStatus = Words(CellularGuide.Describe(cellularCheck), Resource.Color.dv_text_2);
         cellularStatus.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
         cellularButton = Press("Check compatibility", () => _ = CheckCellular());
         cellularButton.Enabled = !checkingCellular;
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            Press("Set up cellular calling", () => CellularSession.Setup(this, true));
+            if (paired is not null)
+            {
+                Press("Review one authorized call", () => _ = companion.ReviewCellular(this));
+            }
+
+            Press("Stop and disable cellular calling", () =>
+            {
+                CellularSession.Stop();
+                CellularSession.Setup(this, false);
+            });
+        }
 
         DrawUpdate();
     }

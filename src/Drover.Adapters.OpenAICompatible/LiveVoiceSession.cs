@@ -160,7 +160,7 @@ internal sealed class LiveVoiceSession(VoiceSocket socket, TimeProvider time) : 
     public async Task Start(RealtimeVoiceOptions options, CancellationToken cancellationToken)
     {
         preview = options.SampleText is not null;
-        var input = options.SampleText is { } sample
+        var input = (options.OpeningLine ?? options.SampleText) is { } sample
             ?
             [
                 new
@@ -186,7 +186,7 @@ internal sealed class LiveVoiceSession(VoiceSocket socket, TimeProvider time) : 
                 session = new
                 {
                     model = options.Model,
-                    instructions = preview ? options.Instructions : LiveText.Instructions(options),
+                    instructions = preview || options.OpeningLine is not null ? options.Instructions : LiveText.Instructions(options),
                     input,
                     audio = new
                     {

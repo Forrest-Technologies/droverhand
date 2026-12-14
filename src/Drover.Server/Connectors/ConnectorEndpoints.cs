@@ -35,6 +35,8 @@ public static class ConnectorEndpoints
         var authenticated = app.MapGroup("/api/connector")
             .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = ConnectorBearer.Scheme });
 
+        CellularEndpoint.Map(authenticated);
+
         authenticated.MapPut("/state", UpdateState)
             .AddEndpointFilter<ConnectorTenantFilter>()
             .WithName("UpdateConnectorState");
