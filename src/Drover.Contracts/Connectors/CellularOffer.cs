@@ -1,6 +1,6 @@
 namespace Drover.Contracts.Connectors;
 
-/// <summary>One operator-approved test call. The receiving device must independently approve the participant.</summary>
+/// <summary>One short-lived call bound to an authorized device and its current build.</summary>
 public sealed record CellularOffer(
     Guid RequestId,
     Guid ConnectorId,
@@ -12,5 +12,7 @@ public sealed record CellularOffer(
     string VerifiedBuild,
     DateTimeOffset ExpiresAt)
 {
+    public bool FromBot { get; init; }
+
     public override string ToString() => nameof(CellularOffer);
 }

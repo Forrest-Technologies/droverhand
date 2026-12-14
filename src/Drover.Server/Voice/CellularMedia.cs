@@ -2,8 +2,8 @@ namespace Drover.Server.Voice;
 
 /// <summary>
 /// Moves one authorized cellular call's PCM audio between its device socket and live voice session. The caller owns
-/// both endpoints and their authorization. This bridge accepts audio only, keeps no transcript, and buffers at most
-/// one 20 ms frame in each direction.
+/// both endpoints and their authorization. This bridge reports finalized transcript turns to its caller and buffers
+/// at most one 20 ms frame in each direction.
 /// </summary>
 public static class CellularMedia
 {
@@ -40,8 +40,9 @@ public static class CellularMedia
     public static Task Run(
         WebSocket socket,
         IRealtimeVoiceSession voice,
-        CancellationToken cancellationToken) =>
-        Run(socket, voice, inputStall, operationStall, cancellationToken);
+        CancellationToken cancellationToken,
+        Action<PhoneCallTurn>? onTurn = null) =>
+        Run(socket, voice, inputStall, operationStall, cancellationToken, onTurn);
 
     #endregion
 
@@ -52,14 +53,15 @@ public static class CellularMedia
         IRealtimeVoiceSession voice,
         TimeSpan receiveStall,
         TimeSpan sendStall,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<PhoneCallTurn>? onTurn = null)
     {
         ArgumentNullException.ThrowIfNull(socket);
         ArgumentNullException.ThrowIfNull(voice);
 
         using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var upstream = Upstream(socket, voice, receiveStall, sendStall, running.Token);
-        var downstream = Downstream(socket, voice, sendStall, running.Token);
+        var downstream = Downstream(socket, voice, sendStall, onTurn, running.Token);
         var first = await Task.WhenAny(upstream, downstream);
 
         try
@@ -127,6 +129,7 @@ public static class CellularMedia
         WebSocket socket,
         IRealtimeVoiceSession voice,
         TimeSpan sendStall,
+        Action<PhoneCallTurn>? onTurn,
         CancellationToken cancellationToken)
     {
         var frame = new byte[FrameBytes];
@@ -142,6 +145,12 @@ public static class CellularMedia
                 case RealtimePersonStartedSpeaking:
                     filled = 0;
                     await Send(socket, flushOutput, sendStall, cancellationToken);
+                    break;
+                case RealtimePersonSaid { Text: { } text } when !string.IsNullOrWhiteSpace(text):
+                    onTurn?.Invoke(new PhoneCallTurn("user", text.Trim()));
+                    break;
+                case RealtimeBotSaid { Text: { } text } when !string.IsNullOrWhiteSpace(text):
+                    onTurn?.Invoke(new PhoneCallTurn("assistant", text.Trim()));
                     break;
                 case RealtimeFailed failed:
                     throw new ModelProviderException(failed.Failure, failed.Message);

@@ -58,6 +58,25 @@ public sealed class CellularMediaTests
         socket.Sent.Reader.TryRead(out _).Should().BeFalse();
     }
 
+    [Fact]
+    public async Task Finalized_provider_turns_are_reported_as_a_phone_transcript()
+    {
+        using var ending = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var socket = new ScriptedSocket();
+        var voice = new ScriptedVoice();
+        List<PhoneCallTurn> turns = [];
+        await voice.Queue(new RealtimePersonSaid("  The repair is ready.  "), ending.Token);
+        await voice.Queue(new RealtimeBotSaying("Thanks"), ending.Token);
+        await voice.Queue(new RealtimeBotSaid("  Thank you.  "), ending.Token);
+        voice.Complete();
+
+        await CellularMedia.Run(socket, voice, ending.Token, turns.Add);
+
+        turns.Should().Equal(
+            new PhoneCallTurn("user", "The repair is ready."),
+            new PhoneCallTurn("assistant", "Thank you."));
+    }
+
     [Theory]
     [InlineData(WebSocketMessageType.Text, CellularMedia.FrameBytes)]
     [InlineData(WebSocketMessageType.Binary, CellularMedia.FrameBytes - 1)]

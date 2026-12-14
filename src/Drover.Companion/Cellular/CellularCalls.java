@@ -10,6 +10,7 @@ import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
@@ -28,10 +29,11 @@ import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
 import android.telephony.TelephonyManager;
 import android.view.WindowManager;
-import android.widget.EditText;
 import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuProvider;
@@ -43,32 +45,55 @@ public final class CellularCalls extends InCallService {
     private static final String CHANNEL = "cellular-test";
     private static final int NOTICE = 47;
     private static Session current;
-    private static final BindingProof<PhoneAccountHandle> binding = new BindingProof<>();
+    private static final String SETTINGS = "cellular-calling";
+    private static final String ACCOUNT_COMPONENT = "account-component";
+    private static final String ACCOUNT_ID = "account-id";
+    private static final String SESSION = "session";
 
     private static Setup setup;
 
-    private static void component(Activity activity, Class<?> type, boolean enabled) {
+    private static void component(Context context, Class<?> type, boolean enabled) {
         int state = enabled ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
-        activity.getPackageManager().setComponentEnabledSetting(new ComponentName(activity, type), state, PackageManager.DONT_KILL_APP);
+        context.getPackageManager().setComponentEnabledSetting(new ComponentName(context, type), state, PackageManager.DONT_KILL_APP);
     }
 
     public static void enable(Activity activity) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            show(activity, "SIM calling needs Android 13 or newer.");
+            return;
+        }
         if (current != null || setup != null) {
             show(activity, "Finish the current setup or call first.");
             return;
         }
-        binding.clear();
+        component(activity, CellularCalls.class, false);
+        stop();
         setup = new Setup(activity);
         setup.begin();
     }
 
-    public static void disable(Activity activity) {
+    public static void disable(Context context) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(() -> disable(context));
+            return;
+        }
         if (setup != null) setup.close();
-        binding.clear();
         stop();
-        component(activity, CellularCalls.class, false);
-        component(activity, ShizukuProvider.class, false);
-        show(activity, "Cellular calling paused. Android access is saved. Use setup to resume.");
+        component(context, CellularCalls.class, false);
+        component(context, ShizukuProvider.class, false);
+        show(context, "SIM calling paused. Android access and your SIM choice are saved.");
+    }
+
+    public static void reset(Context context) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(() -> reset(context));
+            return;
+        }
+        if (setup != null) setup.close();
+        stop();
+        component(context, CellularCalls.class, false);
+        component(context, ShizukuProvider.class, false);
+        context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).edit().clear().apply();
     }
 
     private static final class Setup implements CallbackSetup.Platform {
@@ -85,7 +110,7 @@ public final class CellularCalls extends InCallService {
         void begin() {
             main.postDelayed(timeout, 90000);
             AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Allow cellular call access?")
-                .setMessage("Shizuku will check two-way audio support and, if needed, allow Companion to manage ongoing calls. Android can send details of all calls while enabled. Only approved outgoing AI calls are controlled. Pausing stops callbacks and keeps the Android setting. Your dialer stays in place.")
+                .setMessage("Allow bots with the phone-call grant to place outgoing calls through your selected SIM and return the conversation transcript? Shizuku will check two-way audio support and allow Companion to manage calls. Android can send details of all calls while enabled. Unrelated calls are ignored. Pausing stops callbacks. Your dialer stays in place.")
                 .setNegativeButton("Cancel", (d, i) -> close())
                 .setOnCancelListener(d -> close())
                 .setPositiveButton("Continue", (d, i) -> prepare()).create();
@@ -182,24 +207,51 @@ public final class CellularCalls extends InCallService {
                 fail("Android refused ongoing call access through Shizuku. This phone cannot start AI calls.");
                 return;
             }
+            chooseSim();
+        }
+
+        void chooseSim() {
+            TelecomManager telecom = activity.getSystemService(TelecomManager.class);
+            ArrayList<PhoneAccountHandle> accounts = new ArrayList<>();
+            ArrayList<String> labels = new ArrayList<>();
+            for (PhoneAccountHandle handle : telecom.getCallCapablePhoneAccounts()) {
+                PhoneAccount phone = telecom.getPhoneAccount(handle);
+                if (phone != null && phone.isEnabled()
+                        && phone.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION)) {
+                    accounts.add(handle);
+                    labels.add(phone.getLabel().toString());
+                }
+            }
+            if (accounts.isEmpty()) {
+                fail("No active voice SIM is available.");
+                return;
+            }
             main.removeCallbacks(timeout);
             releaseBridge();
             main.postDelayed(timeout, 90000);
-            new AlertDialog.Builder(activity).setTitle("Verify Telecom callbacks")
-                .setMessage("Audio support and call access checks passed. Within two minutes, make a manual outgoing call to an authorized test endpoint. Companion will only check the SIM callback. Two-way audio still needs a live test.")
-                .setNegativeButton("Cancel", (d, i) -> close())
-                .setOnCancelListener(d -> close())
-                .setPositiveButton("Check next call", (d, i) -> {
-                    if (!live()) return;
-                    if (!authorized()) {
+            new AlertDialog.Builder(activity).setTitle("Choose the SIM for bot calls")
+                .setItems(labels.toArray(new String[0]), (dialog, index) -> {
+                    if (!live() || !authorized()) {
                         fail("Call access changed. Repeat setup.");
+                        return;
+                    }
+                    if (!saveAccount(activity, accounts.get(index))) {
+                        fail("The selected SIM could not be saved.");
+                        return;
+                    }
+                    NotificationManager notices = activity.getSystemService(NotificationManager.class);
+                    notices.createNotificationChannel(new NotificationChannel(CHANNEL, "Cellular AI calls", NotificationManager.IMPORTANCE_DEFAULT));
+                    if (!notices.areNotificationsEnabled()
+                            || notices.getNotificationChannel(CHANNEL).getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                        fail("Allow cellular call notifications, then repeat setup.");
                         return;
                     }
                     close();
                     component(activity, CellularCalls.class, true);
-                    binding.arm(android.os.SystemClock.elapsedRealtime());
-                    show(activity, "Use the phone app to place and end the authorized test call.");
-                }).show();
+                    show(activity, "SIM calling is ready. Bots can use the existing phone-call tool.");
+                    activity.recreate();
+                }).setNegativeButton("Cancel", (dialog, index) -> close())
+                .setOnCancelListener(dialog -> close()).show();
         }
 
         void fail(String message) {
@@ -230,6 +282,55 @@ public final class CellularCalls extends InCallService {
             == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
     }
 
+    public static boolean isEnabled(Context context) {
+        return session(context) != null;
+    }
+
+    public static boolean isConfigured(Context context) {
+        SharedPreferences settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE);
+        return enabled(context) && settings.getString(SESSION, null) != null
+            && settings.getString(ACCOUNT_COMPONENT, null) != null
+            && settings.getString(ACCOUNT_ID, null) != null;
+    }
+
+    public static String session(Context context) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !permissions(context) || !enabled(context)
+                    || !Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                return null;
+            }
+            TelecomManager telecom = context.getSystemService(TelecomManager.class);
+            NotificationManager notices = context.getSystemService(NotificationManager.class);
+            NotificationChannel channel = notices.getNotificationChannel(CHANNEL);
+            if (!telecom.hasManageOngoingCallsPermission() || selectedAccount(context, telecom) == null
+                    || !notices.areNotificationsEnabled() || channel == null
+                    || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                return null;
+            }
+            return context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).getString(SESSION, null);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private static boolean saveAccount(Context context, PhoneAccountHandle account) {
+        return context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).edit()
+            .putString(ACCOUNT_COMPONENT, account.getComponentName().flattenToString())
+            .putString(ACCOUNT_ID, account.getId())
+            .putString(SESSION, UUID.randomUUID().toString()).commit();
+    }
+
+    private static PhoneAccountHandle selectedAccount(Context context, TelecomManager telecom) {
+        SharedPreferences settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE);
+        String component = settings.getString(ACCOUNT_COMPONENT, null);
+        String id = settings.getString(ACCOUNT_ID, null);
+        if (component == null || id == null) return null;
+        ComponentName name = ComponentName.unflattenFromString(component);
+        if (name == null) return null;
+        PhoneAccountHandle selected = new PhoneAccountHandle(name, id);
+        return telecom.getCallCapablePhoneAccounts().contains(selected) ? selected : null;
+    }
+
     private static boolean permissions(Context context) {
         return context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
             && context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
@@ -237,35 +338,51 @@ public final class CellularCalls extends InCallService {
     }
 
     private static void show(Context context, String text) {
-        Toast.makeText(context, text, Toast.LENGTH_LONG).show();
+        main.post(() -> Toast.makeText(context, text, Toast.LENGTH_LONG).show());
     }
 
-    public static void confirm(Activity activity, String json, ParcelFileDescriptor fd) throws Exception {
-        if (current != null || setup != null) return;
-        Session session = new Session(activity, new JSONObject(json), fd);
-        current = session;
-        try {
-            session.choose(activity);
-        } catch (Exception unavailable) {
-            session.end("Android could not verify cellular access.");
+    public static void confirm(Context context, String json, ParcelFileDescriptor fd) throws Exception {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            begin(context, json, fd);
+            return;
+        }
+        CountDownLatch finished = new CountDownLatch(1);
+        Exception[] failure = new Exception[1];
+        main.post(() -> {
+            try {
+                begin(context, json, fd);
+            } catch (Exception unavailable) {
+                failure[0] = unavailable;
+            } finally {
+                finished.countDown();
+            }
+        });
+        if (!finished.await(5, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Android did not start the cellular session.");
+        }
+        if (failure[0] != null) {
+            throw failure[0];
         }
     }
 
+    private static void begin(Context context, String json, ParcelFileDescriptor fd) throws Exception {
+        if (current != null || setup != null) throw new IllegalStateException("A cellular operation is already active.");
+        Session started = new Session(context, new JSONObject(json), fd);
+        current = started;
+        started.start();
+    }
+
     public static void stop() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(CellularCalls::stop);
+            return;
+        }
         if (current != null) current.end("Cellular automation stopped. Check the dialer for any remaining call.");
     }
 
     @Override public void onCallAdded(Call call) {
         Session session = current;
-        if (session == null) {
-            long now = android.os.SystemClock.elapsedRealtime();
-            if (binding.armed(now) && getCalls().size() == 1
-                && call.getDetails().getCallDirection() == Call.Details.DIRECTION_OUTGOING
-                && binding.observe(call.getDetails().getAccountHandle(), now)) {
-                show(this, "Telecom callback verified for this SIM. End the test call in the phone app.");
-            }
-            return;
-        }
+        if (session == null) return;
         if (!session.dialing || session.call != null || getCalls().size() != 1 || !session.matches(call)) {
             session.end("Call ownership is unclear. Use the phone app.");
             return;
@@ -291,9 +408,7 @@ public final class CellularCalls extends InCallService {
         final TelecomManager telecom;
         final NotificationManager notices;
         final String number;
-        final String voice;
         final String nonce = UUID.randomUUID().toString();
-        final CancellationSignal auth = new CancellationSignal();
         final CellularPipe pipe;
         final AudioBridge bridge;
         PhoneAccountHandle account;
@@ -310,13 +425,14 @@ public final class CellularCalls extends InCallService {
             @Override public void onChildrenChanged(Call c, java.util.List<Call> children) { check(); }
         };
 
-        Session(Activity activity, JSONObject offer, ParcelFileDescriptor fd) throws Exception {
-            app = activity.getApplicationContext();
+        Session(Context context, JSONObject offer, ParcelFileDescriptor fd) throws Exception {
+            app = context.getApplicationContext();
             number = offer.getString("destination");
-            voice = offer.getString("voice");
             if (!Build.FINGERPRINT.equals(offer.getString("verifiedBuild"))) throw new SecurityException();
             telecom = app.getSystemService(TelecomManager.class);
             notices = app.getSystemService(NotificationManager.class);
+            account = selectedAccount(app, telecom);
+            if (account == null) throw new SecurityException();
             bridge = new AudioBridge(app);
             pipe = new CellularPipe(fd, bridge, () -> main.post(() -> end("Cellular connection closed. Check the phone app.")));
         }
@@ -327,82 +443,27 @@ public final class CellularCalls extends InCallService {
                 && notices.areNotificationsEnabled() && notices.getNotificationChannel(CHANNEL).getImportance() != NotificationManager.IMPORTANCE_NONE;
         }
 
-        void choose(Activity activity) {
+        void start() {
             main.postDelayed(timeout, 60000);
             notices.createNotificationChannel(new NotificationChannel(CHANNEL, "Cellular AI calls", NotificationManager.IMPORTANCE_DEFAULT));
-            if (!binding.valid(android.os.SystemClock.elapsedRealtime())) {
-                end("Use setup to verify outgoing Telecom callbacks first. No call placed.");
-                return;
-            }
             if (!eligible() || telecom.isInCall() || !number.matches("[+][1-9][0-9]{6,14}")
                 || app.getSystemService(TelephonyManager.class).isEmergencyNumber(number)) {
-                end("Check setup, Telecom companion access and the test number. No call placed.");
+                end("Check SIM setup, Telecom access and the phone number. No call placed.");
                 return;
             }
-            ArrayList<PhoneAccountHandle> accounts = new ArrayList<>();
-            ArrayList<String> labels = new ArrayList<>();
-            for (PhoneAccountHandle handle : telecom.getCallCapablePhoneAccounts()) {
-                PhoneAccount phone = telecom.getPhoneAccount(handle);
-                if (binding.matches(handle, android.os.SystemClock.elapsedRealtime()) && phone != null && phone.isEnabled() && phone.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION)) {
-                    accounts.add(handle);
-                    labels.add(phone.getLabel().toString());
-                }
+            try {
+                bridge.bind(() -> main.post(() -> {
+                    if (current == Session.this) pipe.reserve(() -> main.post(Session.this::dial));
+                }), () -> main.post(() -> end("Shizuku disconnected.")));
+            } catch (RuntimeException refused) {
+                end("Shizuku could not start the call audio service.");
             }
-            if (accounts.isEmpty()) {
-                end("No active voice SIM is available.");
-                return;
-            }
-            new AlertDialog.Builder(activity).setTitle("Choose the SIM for one AI call")
-                .setItems(labels.toArray(new String[0]), (dialog, index) -> {
-                    if (current != this) return;
-                    account = accounts.get(index);
-                    approve(activity, labels.get(index));
-                }).setOnCancelListener(dialog -> end("Cancelled.")).show();
-        }
-
-        void approve(Activity activity, String label) {
-            EditText input = new EditText(activity);
-            input.setHint("Re-enter the authorized number with +");
-            input.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
-            input.setFilterTouchesWhenObscured(true);
-            AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Authorize one AI call")
-                .setMessage("Call " + number + " on " + label + " using " + voice
-                    + "? Confirm the participant agreed to speak with AI and to send call audio to the live voice provider. No recording in Companion.")
-                .setView(input).setNegativeButton("Cancel", (d, i) -> end("Cancelled."))
-                .setOnCancelListener(d -> end("Cancelled."))
-                .setPositiveButton("Confirm consent", (d, i) -> {
-                    if (current != this || !number.contentEquals(input.getText())) {
-                        end("The number did not match. No call placed.");
-                        return;
-                    }
-                    authenticate(activity);
-                }).create();
-            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            dialog.show();
-        }
-
-        void authenticate(Activity activity) {
-            new BiometricPrompt.Builder(activity).setTitle("Approve one AI call to " + number)
-                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-                .build().authenticate(auth, app.getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
-                    @Override public void onAuthenticationError(int code, CharSequence message) { end("Call approval cancelled."); }
-                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                        if (current != Session.this || activity.isDestroyed() || activity.isFinishing()) return;
-                        try {
-                            bridge.bind(() -> main.post(() -> {
-                                if (current == Session.this) pipe.reserve(() -> main.post(Session.this::dial));
-                            }), () -> main.post(() -> end("Shizuku disconnected.")));
-                        } catch (RuntimeException refused) {
-                            end("Shizuku could not start the call audio service.");
-                        }
-                    }
-                });
         }
 
         void dial() {
             if (current != this || dialing || pipe.isClosed()) return;
             try {
-                if (!binding.matches(account, android.os.SystemClock.elapsedRealtime()) || !eligible() || telecom.isInCall() || !telecom.getCallCapablePhoneAccounts().contains(account)
+                if (!eligible() || telecom.isInCall() || !telecom.getCallCapablePhoneAccounts().contains(account)
                     || app.getSystemService(TelephonyManager.class).isEmergencyNumber(number)) {
                     end("Call conditions changed. No call placed.");
                     return;
@@ -413,7 +474,6 @@ public final class CellularCalls extends InCallService {
                 extras.putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, outgoing);
                 extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, account);
                 notifyOwner("Dialing");
-                binding.clear();
                 dialing = true;
                 main.removeCallbacks(timeout);
                 main.postDelayed(timeout, 45000);
@@ -493,7 +553,6 @@ public final class CellularCalls extends InCallService {
             if (current != this) return;
             current = null;
             main.removeCallbacks(timeout);
-            auth.cancel();
             pipe.close();
             notices.cancel(NOTICE);
             if (call != null) {

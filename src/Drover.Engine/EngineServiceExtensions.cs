@@ -76,6 +76,7 @@ public static class EngineServiceExtensions
         services.AddScoped<DecisionConnectionService>();
         services.AddScoped<PhoneConnectionService>();
         services.AddScoped<PhoneCallService>();
+        services.AddSingleton<CellularCalls>();
         services.AddSingleton<RunDispatcher>();
         services.AddScoped<ToolCatalog>();
         services.AddScoped<ToolConnectionService>();

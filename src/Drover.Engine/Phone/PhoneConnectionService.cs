@@ -40,6 +40,7 @@ public sealed class PhoneConnectionService(
     PhoneConnectionRepository connections,
     ISecretVault vault,
     IEnumerable<IPhoneCallerProvider> providers,
+    CellularCalls cellular,
     PolicyService policy,
     AuditLog audit,
     TenantScope scope,
@@ -73,7 +74,12 @@ public sealed class PhoneConnectionService(
     /// Capabilities declared by providers that currently have a ready connection in this space. Tools for a capability
     /// are offered only when this includes it.
     /// </summary>
-    public async Task<PhoneCapabilities> ReadyCapabilities(CancellationToken cancellationToken)
+    public Task<PhoneCapabilities> ReadyCapabilities(CancellationToken cancellationToken) =>
+        ReadyCapabilities(includeCellular: true, cancellationToken);
+
+    public async Task<PhoneCapabilities> ReadyCapabilities(
+        bool includeCellular,
+        CancellationToken cancellationToken)
     {
         if (!policy.Deployment.AllowPhoneCalls)
         {
@@ -82,6 +88,12 @@ public sealed class PhoneConnectionService(
 
         var ready = await connections.ListConnections(cancellationToken);
         var capabilities = PhoneCapabilities.None;
+
+        if (includeCellular && tenant.SpaceId is { } spaceId && tenant.UserId is { } userId
+            && cellular.Ready(spaceId, userId))
+        {
+            capabilities |= PhoneCapabilities.Calls;
+        }
 
         foreach (var connection in ready)
         {

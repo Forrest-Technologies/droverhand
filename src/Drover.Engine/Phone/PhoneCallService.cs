@@ -9,32 +9,67 @@ public sealed class PhoneCallService(
     PhoneCallRepository calls,
     ISecretVault vault,
     IEnumerable<IPhoneCallerProvider> providers,
+    CellularCalls cellular,
     PolicyService policy,
     TenantContext tenant,
     AuditLog audit,
     TimeProvider time,
     ILogger<PhoneCallService> logger)
 {
+    #region Constants
+
+    public const string CellularKind = "cellular";
+
+    public const string CellularDisplayName = "This phone's SIM";
+
+    #endregion
+
     #region Public Methods
 
-    public async Task<PhoneCallConnection> Prepare(string? providerKind, CancellationToken cancellationToken)
+    public async Task<PhoneCallConnection> Prepare(
+        string? providerKind,
+        CancellationToken cancellationToken,
+        bool allowCellular = true)
     {
-        var selected = await Select(providerKind, cancellationToken);
-        var key = selected.Connection.KeySecretId is { } secretId
+        var selected = await Select(providerKind, allowCellular, cancellationToken);
+        if (selected.Kind == CellularKind)
+        {
+            return selected;
+        }
+
+        var key = selected.Connection?.KeySecretId is { } secretId
             ? await vault.Reveal(secretId, cancellationToken)
             : throw new BuiltinToolException(
-                $"The phone provider {selected.Provider.DisplayName} is not ready. Test its connection first.");
+                $"The phone provider {selected.Provider!.DisplayName} is not ready. Test its connection first.");
         return selected with { ApiKey = key };
     }
 
     public Task<PhoneCallConnection> DescribeProvider(
         string? providerKind,
-        CancellationToken cancellationToken) => Select(providerKind, cancellationToken);
+        CancellationToken cancellationToken,
+        bool allowCellular = true) => Select(providerKind, allowCellular, cancellationToken);
 
     public async Task<PhoneCallRead> PrepareRead(string providerCallId, CancellationToken cancellationToken)
     {
         var stored = await calls.FindByProviderCallId(providerCallId, cancellationToken)
             ?? throw new BuiltinToolException("This call was not placed in this space.");
+        if (stored.ProviderKind == CellularKind)
+        {
+            var spaceId = tenant.SpaceId ?? throw new InvalidOperationException("No space is set for this run.");
+            var userId = tenant.UserId ?? throw new InvalidOperationException("No user is set for this run.");
+
+            if (!policy.Deployment.AllowPhoneCalls || !cellular.HasHistory(spaceId, userId))
+            {
+                throw new BuiltinToolException("This phone's cellular call history is no longer available.");
+            }
+
+            var effective = await policy.GetEffective(spaceId, cancellationToken);
+            return new(
+                stored.Id,
+                stored.ProviderCallId,
+                new(CellularKind, CellularDisplayName, effective, null, null, null));
+        }
+
         var connection = await Prepare(stored.ProviderKind, cancellationToken);
         return new(stored.Id, stored.ProviderCallId, connection);
     }
@@ -76,7 +111,10 @@ public sealed class PhoneCallService(
 
     #region Private Methods
 
-    private async Task<PhoneCallConnection> Select(string? requestedKind, CancellationToken cancellationToken)
+    private async Task<PhoneCallConnection> Select(
+        string? requestedKind,
+        bool allowCellular,
+        CancellationToken cancellationToken)
     {
         if (!policy.Deployment.AllowPhoneCalls)
         {
@@ -86,11 +124,20 @@ public sealed class PhoneCallService(
         var ready = await connections.ListConnections(cancellationToken);
         var offered = providers.ToList();
         var spaceId = tenant.SpaceId ?? throw new InvalidOperationException("No space is set for this run.");
+        var userId = tenant.UserId;
         var effective = await policy.GetEffective(spaceId, cancellationToken);
 
         if (!string.IsNullOrWhiteSpace(requestedKind))
         {
             var kind = requestedKind.Trim();
+
+            if (kind == CellularKind)
+            {
+                return allowCellular && userId is { } requestedUser && cellular.Ready(spaceId, requestedUser)
+                    ? new(CellularKind, CellularDisplayName, effective, null, null, null)
+                    : throw new BuiltinToolException(
+                        "This phone's SIM is paused or unavailable. Set up cellular calling in Companion first.");
+            }
 
             if (offered.FirstOrDefault(provider => provider.Kind == kind) is not { } provider)
             {
@@ -109,7 +156,7 @@ public sealed class PhoneCallService(
                     $"The {provider.DisplayName} phone connection is not ready to place calls. Test it first.");
             }
 
-            return new(provider, connection, effective, null);
+            return new(provider.Kind, provider.DisplayName, effective, provider, connection, null);
         }
 
         List<PhoneCallConnection> callable =
@@ -120,8 +167,19 @@ public sealed class PhoneCallService(
                     Connection: connection,
                     Provider: offered.FirstOrDefault(provider => provider.Kind == connection.Kind)))
                 .Where(found => found.Provider?.Capabilities.HasFlag(PhoneCapabilities.Calls) is true)
-                .Select(found => new PhoneCallConnection(found.Provider!, found.Connection, effective, null)),
+                .Select(found => new PhoneCallConnection(
+                    found.Provider!.Kind,
+                    found.Provider.DisplayName,
+                    effective,
+                    found.Provider,
+                    found.Connection,
+                    null)),
         ];
+
+        if (allowCellular && userId is { } person && cellular.Ready(spaceId, person))
+        {
+            callable.Add(new(CellularKind, CellularDisplayName, effective, null, null, null));
+        }
 
         return callable switch
         {
@@ -132,7 +190,7 @@ public sealed class PhoneCallService(
                 $$"""
                 More than one phone provider can place calls. Name one with provider: {{string.Join(
                     ", ",
-                    callable.Select(choice => choice.Provider.DisplayName))}}.
+                    callable.Select(choice => $"{choice.DisplayName} ({choice.Kind})"))}}.
                 """),
         };
     }
@@ -142,9 +200,11 @@ public sealed class PhoneCallService(
 
 /// <summary>A ready provider and connection, plus the secret and outbound policy needed only by the call.</summary>
 public sealed record PhoneCallConnection(
-    IPhoneCallerProvider Provider,
-    PhoneConnection Connection,
+    string Kind,
+    string DisplayName,
     EffectivePolicy Policy,
+    IPhoneCallerProvider? Provider,
+    PhoneConnection? Connection,
     string? ApiKey);
 
 /// <summary>

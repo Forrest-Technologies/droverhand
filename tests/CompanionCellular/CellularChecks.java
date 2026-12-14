@@ -6,22 +6,6 @@ import java.util.Collections;
 public final class CellularChecks {
     public static void main(String[] args) {
         setupChecks();
-        BindingProof<String> binding = new BindingProof<>();
-        require(!binding.observe("SIM 1", 1));
-        binding.arm(100);
-        require(!binding.observe(null, 101));
-        require(!binding.observe("SIM 1", 120100));
-        binding.arm(130000);
-        require(binding.observe("SIM 1", 130001));
-        require(!binding.observe("SIM 2", 130002));
-        require(!binding.matches("SIM 2", 130002));
-        require(binding.matches("SIM 1", 130002));
-        require(!binding.matches("SIM 1", 730001));
-        binding.arm(800000);
-        require(binding.observe("SIM 1", 800001));
-        binding.clear();
-        require(!binding.matches("SIM 1", 800002));
-
         String owned = new String("same number");
         String waiting = new String("same number");
         require(CallOwnership.mayDisconnect(owned, Arrays.asList(waiting, owned), true));
