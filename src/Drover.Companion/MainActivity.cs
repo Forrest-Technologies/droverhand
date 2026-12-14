@@ -217,26 +217,28 @@ public sealed class MainActivity : Activity
         }
 
         Heading("Cellular AI calling", 17);
-        var supportsCellular = OperatingSystem.IsAndroidVersionAtLeast(33);
+        var supportsCellular = OperatingSystem.IsAndroidVersionAtLeast(36);
         var cellularEnabled = supportsCellular && CellularSession.Enabled(this);
-        var cellularConfigured = supportsCellular && CellularSession.Configured(this);
+        var cellularConfigured = OperatingSystem.IsAndroidVersionAtLeast(33) && CellularSession.Configured(this);
         cellularStatus = Words(cellularEnabled
             ? "SIM calling is ready. Bots with the phone-call grant can use the selected SIM."
             : CellularGuide.Describe(cellularCheck), Resource.Color.dv_text_2);
         cellularStatus.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
         cellularButton = Press("Check compatibility", () => _ = CheckCellular());
         cellularButton.Enabled = !checkingCellular;
-        if (supportsCellular)
+        if (supportsCellular || cellularConfigured)
         {
             if (!cellularEnabled)
             {
-                Words(cellularConfigured
-                    ? "SIM calling needs attention. Pause it or run setup again."
-                    : paired is null
-                        ? "Pair this phone before enabling SIM calling."
-                        : "SIM calling is paused.", Resource.Color.dv_text_2);
+                Words(!supportsCellular
+                    ? "Pause the previous SIM setup on this phone."
+                    : cellularConfigured
+                        ? "SIM calling needs attention. Pause it or run setup again."
+                        : paired is null
+                            ? "Pair this phone before enabling SIM calling."
+                            : "SIM calling is paused.", Resource.Color.dv_text_2);
             }
-            if (paired is not null && !cellularEnabled)
+            if (supportsCellular && paired is not null && !cellularEnabled)
             {
                 Press("Set up SIM calling", () => CellularSession.Setup(this));
             }
@@ -272,7 +274,7 @@ public sealed class MainActivity : Activity
             if (generation == cellularGeneration && !IsFinishing && !IsDestroyed)
             {
                 cellularCheck = result;
-                cellularStatus.Text = OperatingSystem.IsAndroidVersionAtLeast(33) && CellularSession.Enabled(this)
+                cellularStatus.Text = OperatingSystem.IsAndroidVersionAtLeast(36) && CellularSession.Enabled(this)
                     ? "SIM calling is ready. Bots with the phone-call grant can use the selected SIM."
                     : CellularGuide.Describe(result);
             }

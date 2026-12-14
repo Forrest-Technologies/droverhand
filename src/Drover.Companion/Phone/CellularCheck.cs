@@ -31,7 +31,7 @@ public static class CellularGuide
     public static string Describe(CellularCheck check) => check switch
     {
         CellularCheck.Disabled => "Check Android, SIM status and Shizuku on this phone. No calls or permission changes.",
-        CellularCheck.UnsupportedOS => "This check requires Android 13 or later.",
+        CellularCheck.UnsupportedOS => "SIM calls need Android 16 or later to check all voice outputs.",
         CellularCheck.UnsupportedHardware => "Android does not report cellular calling support. Check on a voice-capable phone.",
         CellularCheck.AirplaneMode => "Airplane mode is on. Check again when cellular service is available.",
         CellularCheck.SimUnavailable => "Android reports no ready SIM. Check the SIM settings on this phone.",

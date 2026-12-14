@@ -7,6 +7,8 @@ public sealed class CellularMediaTests
     // The realtime boundary carries 20 ms of mono PCM16 at 24 kHz.
     private const int FrameBytes = 24_000 * 2 / 50;
 
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
     #endregion
 
     #region Tests
@@ -44,6 +46,30 @@ public sealed class CellularMediaTests
 
         audio.Overruns.Should().Be(5);
         audio.Read()![0].Should().Be(5);
+    }
+
+    [Fact]
+    public async Task DeviceRecordsSeparateAudioFromVerifiedRemoteHangup()
+    {
+        var frame = Enumerable.Range(0, FrameBytes).Select(value => (byte)value).ToArray();
+        using var device = new MemoryStream([0, .. frame, 5]);
+        var received = new byte[FrameBytes];
+
+        (await ConnectorApi.ReadCellularDeviceRecord(device, received, Token)).Should().Be(CellularDeviceRecord.Audio);
+        received.Should().Equal(frame);
+        (await ConnectorApi.ReadCellularDeviceRecord(device, received, Token)).Should().Be(CellularDeviceRecord.NormalEnd);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { })]
+    [InlineData(new byte[] { 0, 5 })]
+    [InlineData(new byte[] { 9 })]
+    public async Task TruncatedOrUnknownDeviceRecordsAreFailures(byte[] record)
+    {
+        using var device = new MemoryStream(record);
+        var read = () => ConnectorApi.ReadCellularDeviceRecord(device, new byte[FrameBytes], Token);
+
+        await read.Should().ThrowAsync<Exception>();
     }
 
     #endregion
