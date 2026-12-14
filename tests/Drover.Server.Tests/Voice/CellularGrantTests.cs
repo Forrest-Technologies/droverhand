@@ -5,6 +5,39 @@ public sealed class CellularGrantTests
     #region Tests
 
     [Fact]
+    public async Task A_waiting_phone_can_reconnect_cancel_and_time_out_without_stale_delivery()
+    {
+        var time = new FakeTimeProvider();
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var queue = new Drover.Engine.Phone.CellularCalls(time,
+            new RunScopes(services.GetRequiredService<IServiceScopeFactory>()), Options.Create(new DeploymentPolicyOptions()));
+        var space = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var phone = Guid.NewGuid();
+        var stamp = Guid.NewGuid();
+        var session = Guid.NewGuid();
+        using var stopping = new CancellationTokenSource();
+        Task<CellularOffer?> Wait(CancellationToken token) =>
+            queue.WaitForOffer(space, user, phone, stamp, "fixture", session, true, token);
+
+        var first = Wait(TestContext.Current.CancellationToken);
+        first.IsCompleted.Should().BeFalse();
+        var second = Wait(stopping.Token);
+        (await first).Should().BeNull();
+        second.IsCompleted.Should().BeFalse();
+        await stopping.CancelAsync();
+        var canceled = () => second;
+        await canceled.Should().ThrowAsync<OperationCanceledException>();
+        var third = Wait(TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromSeconds(10));
+        (await third).Should().BeNull();
+        queue.Ready(space, user).Should().BeTrue();
+        time.Advance(TimeSpan.FromSeconds(10));
+        queue.Ready(space, user).Should().BeFalse();
+    }
+
+
+    [Fact]
     public void Exact_connector_tenant_and_user_receive_the_configured_offer()
     {
         using var ledger = new PrivateLedger();

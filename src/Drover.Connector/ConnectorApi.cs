@@ -159,15 +159,21 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         }
     }
 
-    public async Task<CellularOffer?> GetCellularOffer(CancellationToken cancellationToken)
+    public Task<CellularOffer?> GetCellularOffer(CancellationToken cancellationToken) =>
+        FetchCellular(() => new HttpRequestMessage(HttpMethod.Get, "/api/connector/cellular/v1/offer"), cancellationToken);
+
+    public Task<CellularOffer?> PollCellular(string build, string session, CancellationToken cancellationToken) =>
+        FetchCellular(() => Json(HttpMethod.Post, "/api/connector/cellular/v1/poll", new { build, session, wait = true }), cancellationToken);
+
+    private async Task<CellularOffer?> FetchCellular(Func<HttpRequestMessage> request, CancellationToken cancellationToken)
     {
         if (http.BaseAddress?.Scheme != Uri.UriSchemeHttps)
         {
             return null;
         }
 
-        using var response = await Send(() => new HttpRequestMessage(HttpMethod.Get, "/api/connector/cellular/v1/offer"), cancellationToken);
-        if (response.StatusCode == HttpStatusCode.NotFound)
+        using var response = await Send(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent)
         {
             return null;
         }
@@ -192,7 +198,8 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(2);
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(4);
         using var transport = new HttpMessageInvoker(ConnectorHttp.Handler());
-        var uri = new UriBuilder(origin) { Scheme = "wss", Path = "/api/connector/cellular/v1/media" }.Uri;
+        var route = offer.FromBot ? "/api/connector/cellular/v1/call" : "/api/connector/cellular/v1/media";
+        var uri = new UriBuilder(origin) { Scheme = "wss", Path = route }.Uri;
         using var setup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         setup.CancelAfter(TimeSpan.FromSeconds(10));
         await socket.ConnectAsync(uri, transport, setup.Token);
@@ -243,7 +250,15 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         var frame = new byte[960];
         while (true)
         {
-            await device.ReadExactlyAsync(frame, cancellationToken);
+            var count = await device.ReadAtLeastAsync(frame, frame.Length, throwOnEndOfStream: false, cancellationToken);
+            if (count != frame.Length)
+            {
+                using var closing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                closing.CancelAfter(TimeSpan.FromSeconds(1));
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, closing.Token);
+                return;
+            }
+
             await socket.SendAsync(frame, WebSocketMessageType.Binary, true, cancellationToken);
         }
     }

@@ -79,6 +79,84 @@ public sealed class CellularLiveVoiceTests(PostgresServer postgres)
         opened.Problem.Should().Be(new VoiceProblem(VoiceProblemKind.Provider, "The voice provider is unavailable."));
     }
 
+    [Fact]
+    public async Task Active_bot_resolves_its_available_live_voice_or_an_available_named_voice()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        await MarkLive(world);
+        await world.Transact(async services =>
+        {
+            var bot = await services.GetRequiredService<BotRepository>().FindBot(world.BotId, RunWorld.Token);
+            bot!.Voice = new BotVoice { Live = new VoiceChoice(world.ConnectionId, "scripted", "alloy") };
+            return true;
+        });
+        var voice = new CellularVoice();
+        var host = world.IdleHost(services => AddVoice(services, voice));
+        var service = host.Services.GetRequiredService<VoiceService>();
+
+        var defaultVoice = await service.ResolveCellular(
+            world.SpaceId,
+            world.UserId,
+            world.BotId,
+            voice: null,
+            RunWorld.Token);
+        var namedVoice = await service.ResolveCellular(
+            world.SpaceId,
+            world.UserId,
+            world.BotId,
+            "verse",
+            RunWorld.Token);
+        var missingVoice = await service.ResolveCellular(
+            world.SpaceId,
+            world.UserId,
+            world.BotId,
+            "missing",
+            RunWorld.Token);
+
+        defaultVoice.Should().Be(new VoiceChoice(world.ConnectionId, "scripted", "alloy"));
+        namedVoice.Should().Be(new VoiceChoice(world.ConnectionId, "scripted", "verse"));
+        missingVoice.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Approved_call_task_and_transcription_are_given_to_the_live_voice()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        await world.Transact(async services =>
+        {
+            var entry = await services.GetRequiredService<DroverDbContext>().ModelCatalog
+                .SingleAsync(model => model.ModelConnectionId == world.ConnectionId && model.Model == "scripted", RunWorld.Token);
+            entry.Capabilities = entry.Capabilities with
+            {
+                RealtimeVoice = true,
+                SpeechToText = true,
+                VoiceSetByOperator = true,
+            };
+            return true;
+        });
+        var voice = new CellularVoice();
+        var host = world.IdleHost(services => AddVoice(services, voice));
+        var request = new PlacePhoneCallRequest(
+            "+12025550100",
+            "Ask whether the repair is ready for pickup.",
+            "verse",
+            FirstSentence: "I am calling about the repair.");
+
+        var opened = await host.Services.GetRequiredService<VoiceService>().OpenCellular(
+            world.SpaceId,
+            world.UserId,
+            new VoiceChoice(world.ConnectionId, "scripted", "verse"),
+            RunWorld.Token,
+            request);
+
+        opened.Problem.Should().BeNull();
+        voice.Options!.Instructions.Should().Contain(request.Task);
+        voice.Options.Instructions.Should().Contain(request.FirstSentence);
+        voice.Options.Instructions.Should().Contain("AI voice");
+        voice.Options.Tools.Should().BeEmpty();
+        voice.Options.TranscriptionModel.Should().Be("scripted");
+    }
+
     #endregion
 
     #region Setup

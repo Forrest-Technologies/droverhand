@@ -1,11 +1,13 @@
 namespace Drover.Companion;
 
-/// <summary>One local, unnamed socket pair connects Android Telecom to the paired connector. No token crosses it.</summary>
+/// <summary>Moves queued bot calls between one locally approved SIM and the paired server.</summary>
 internal static class CellularSession
 {
     #region Private Fields
 
     private static CancellationTokenSource? current;
+
+    private static readonly AndroidLog log = new();
 
     #endregion
 
@@ -13,9 +15,62 @@ internal static class CellularSession
 
     private const string Controller = "com.forresttechnologies.drover.companion.cellular.CellularCalls";
 
+    private const string Settings = "cellular-calling";
+
+    private const string LastRequest = "last-bot-request";
+
     #endregion
 
     #region Public Methods
+
+    public static bool Enabled(Context context) => Session(context) is not null;
+
+    public static bool Configured(Context context)
+    {
+        using var type = Java.Lang.Class.ForName(Controller, true, context.ClassLoader)!;
+        using var method = type.GetMethod("isConfigured", Java.Lang.Class.FromType(typeof(Context)))!;
+        using var configured = method.Invoke(null, context);
+        return configured is Java.Lang.Boolean value && value.BooleanValue();
+    }
+
+    public static string? Session(Context context)
+    {
+        try
+        {
+            using var type = Java.Lang.Class.ForName(Controller, true, context.ClassLoader)!;
+            using var method = type.GetMethod("session", Java.Lang.Class.FromType(typeof(Context)))!;
+            using var session = method.Invoke(null, context);
+            return session?.ToString();
+        }
+        catch (Exception unavailable) when (unavailable is Java.Lang.Exception or TypeLoadException)
+        {
+            log.LogWarning(unavailable, "Cellular readiness could not be read.");
+            return null;
+        }
+    }
+
+    public static void Setup(Activity activity)
+    {
+        using var type = Java.Lang.Class.ForName(Controller, true, activity.ClassLoader)!;
+        using var method = type.GetMethod("enable", Java.Lang.Class.FromType(typeof(Activity)))!;
+        method.Invoke(null, activity);
+    }
+
+    public static void Pause(Context context)
+    {
+        Stop();
+        using var type = Java.Lang.Class.ForName(Controller, true, context.ClassLoader)!;
+        using var method = type.GetMethod("disable", Java.Lang.Class.FromType(typeof(Context)))!;
+        method.Invoke(null, context);
+    }
+
+    public static void Reset(Context context)
+    {
+        Stop();
+        using var type = Java.Lang.Class.ForName(Controller, true, context.ClassLoader)!;
+        using var method = type.GetMethod("reset", Java.Lang.Class.FromType(typeof(Context)))!;
+        method.Invoke(null, context);
+    }
 
     public static void Stop()
     {
@@ -32,81 +87,93 @@ internal static class CellularSession
         }
     }
 
-    public static void Setup(Activity activity, bool enable)
+    public static async Task Poll(
+        Context context,
+        ConnectorApi api,
+        IConnectorTokenStore tokens,
+        ILogger logger,
+        CancellationToken stopping)
     {
-        using var type = Java.Lang.Class.ForName(Controller, true, activity.ClassLoader)!;
-        using var method = type.GetMethod(enable ? "enable" : "disable", Java.Lang.Class.FromType(typeof(Activity)))!;
-        method.Invoke(null, activity);
-    }
-
-    public static async Task Run(Activity activity, IConnectorTokenStore tokens, ILogger logger)
-    {
-        using var ending = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-        if (Interlocked.CompareExchange(ref current, ending, null) is not null)
+        while (!stopping.IsCancellationRequested)
         {
-            return;
-        }
-
-        try
-        {
-            var credential = await tokens.Load(ending.Token);
-            if (credential is null || credential.Origin.Scheme != Uri.UriSchemeHttps)
+            var session = Session(context);
+            if (session is null)
             {
-                Show(activity, "Pair this phone with an HTTPS server first.");
-                return;
+                await Task.Delay(TimeSpan.FromSeconds(5), stopping);
+                continue;
             }
 
-            using var http = ConnectorHttp.Create(credential.Origin);
-            // The screen loop owns persistent refreshes. Never write a stale pairing back during a call.
-            var sessionTokens = new PendingTokenStore();
-            await sessionTokens.Save(credential, ending.Token);
-            using var api = new ConnectorApi(http, sessionTokens, TimeProvider.System);
-            using var loading = CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
-            loading.CancelAfter(TimeSpan.FromSeconds(10));
-            var offer = await api.GetCellularOffer(loading.Token);
-            if (offer is null || offer.ConnectorId != credential.ConnectorId || offer.VerifiedBuild != Build.Fingerprint
-                || offer.ExpiresAt <= DateTimeOffset.UtcNow || offer.ExpiresAt > DateTimeOffset.UtcNow.AddMinutes(10))
+            var build = Build.Fingerprint;
+            if (string.IsNullOrEmpty(build))
             {
-                Show(activity, "No valid test call is authorized for this phone and Android build.");
-                return;
+                await Task.Delay(TimeSpan.FromSeconds(5), stopping);
+                continue;
             }
 
-            if (activity.IsFinishing || activity.IsDestroyed || !activity.HasWindowFocus)
+            CellularOffer? offer;
+            var started = TimeProvider.System.GetTimestamp();
+            try
             {
-                return;
+                using var polling = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+                polling.CancelAfter(TimeSpan.FromSeconds(15));
+                offer = await api.PollCellular(build, session, polling.Token);
+            }
+            catch (ConnectorRemovedException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception problem) when (problem is HttpRequestException or ConnectorRefusedException
+                or JsonException or TimeoutException or OperationCanceledException)
+            {
+                logger.LogWarning(problem, "The SIM call queue could not be checked. Trying again.");
+                await Task.Delay(TimeSpan.FromSeconds(5), stopping);
+                continue;
+            }
+            if (offer is null)
+            {
+                // Older servers answer immediately. Avoid a tight retry loop during rolling upgrades.
+                if (TimeProvider.System.GetElapsedTime(started) < TimeSpan.FromSeconds(1))
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), stopping);
+                }
+                continue;
             }
 
-            var pair = ParcelFileDescriptor.CreateSocketPair()!;
-            using var local = pair[0];
-            using var remote = pair[1];
-            using var handle = new System.Net.Sockets.SafeSocketHandle((IntPtr)local.DetachFd(), ownsHandle: true);
-            using var socket = new System.Net.Sockets.Socket(handle);
-            using var pipe = new System.Net.Sockets.NetworkStream(socket);
-            using var type = Java.Lang.Class.ForName(Controller, true, activity.ClassLoader)!;
-            using var method = type.GetMethod("confirm", Java.Lang.Class.FromType(typeof(Activity)),
-                Java.Lang.Class.FromType(typeof(Java.Lang.String)), Java.Lang.Class.FromType(typeof(ParcelFileDescriptor)))!;
-            using var json = new Java.Lang.String(JsonSerializer.Serialize(offer, JsonSerializerOptions.Web));
-            method.Invoke(null, activity, json, remote);
-            using var approval = CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
-            approval.CancelAfter(TimeSpan.FromMinutes(1));
-            var accepted = new byte[1];
-            await pipe.ReadExactlyAsync(accepted, approval.Token);
-            if (accepted[0] == 1 && await tokens.Load(ending.Token) is { } paired
-                && paired.ConnectorId == credential.ConnectorId && paired.Origin == credential.Origin)
+            if (!offer.FromBot || offer.RequestId == Guid.Empty || Seen(context, offer.RequestId))
             {
-                await api.RunCellular(offer, pipe, ending.Token);
+                await Task.Delay(TimeSpan.FromSeconds(5), stopping);
+                continue;
             }
-        }
-        catch (Exception problem) when (problem is not OutOfMemoryException)
-        {
-            logger.LogInformation(problem, "The cellular session ended.");
-            Show(activity, "Cellular session ended. Check the phone app for any call still connected.");
-        }
-        finally
-        {
-            lock (ending)
+
+            try
             {
-                Interlocked.CompareExchange(ref current, null, ending);
+                Remember(context, offer.RequestId);
+            }
+            catch (IOException problem)
+            {
+                logger.LogWarning(problem, "The SIM call request could not be reserved safely.");
+                await Task.Delay(TimeSpan.FromSeconds(5), stopping);
+                continue;
+            }
+
+            try
+            {
+                await Run(context, api, tokens, offer, session, stopping);
+            }
+            catch (Exception problem) when (problem is ConnectorRefusedException or IOException or TimeoutException
+                or JsonException or System.Net.WebSockets.WebSocketException
+                or System.Net.Sockets.SocketException or ObjectDisposedException
+                or Java.Lang.Exception or TypeLoadException)
+            {
+                logger.LogInformation(problem, "The SIM call ended before normal shutdown.");
+            }
+            catch (OperationCanceledException ended) when (!stopping.IsCancellationRequested)
+            {
+                logger.LogInformation(ended, "The SIM call authorization expired.");
             }
         }
     }
@@ -115,11 +182,76 @@ internal static class CellularSession
 
     #region Private Methods
 
-    private static void Show(Activity activity, string message)
+    private static bool Seen(Context context, Guid requestId) =>
+        context.GetSharedPreferences(Settings, FileCreationMode.Private)?.GetString(LastRequest, null)
+            == requestId.ToString("N");
+
+    private static void Remember(Context context, Guid requestId)
     {
-        if (!activity.IsDestroyed && !activity.IsFinishing)
+        var saved = context.GetSharedPreferences(Settings, FileCreationMode.Private)?.Edit()
+            ?.PutString(LastRequest, requestId.ToString("N"))
+            ?.Commit();
+        if (saved is not true)
         {
-            Toast.MakeText(activity, message, ToastLength.Long)?.Show();
+            throw new IOException("The phone could not remember this call request safely.");
+        }
+    }
+
+    private static async Task Run(
+        Context context,
+        ConnectorApi api,
+        IConnectorTokenStore tokens,
+        CellularOffer offer,
+        string deviceSession,
+        CancellationToken stopping)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!offer.FromBot || offer.VerifiedBuild != Build.Fingerprint || offer.ExpiresAt <= now
+            || offer.ExpiresAt > now.AddMinutes(10)
+            || Session(context) != deviceSession
+            || await tokens.Load(stopping) is not { } credential
+            || offer.ConnectorId != credential.ConnectorId)
+        {
+            throw new ConnectorRefusedException("The SIM call did not match this paired phone.");
+        }
+
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        ending.CancelAfter(offer.ExpiresAt - now);
+        if (Interlocked.CompareExchange(ref current, ending, null) is not null)
+        {
+            throw new ConnectorRefusedException("This phone is already handling a SIM call.");
+        }
+
+        try
+        {
+            var pair = ParcelFileDescriptor.CreateSocketPair()!;
+            using var local = pair[0];
+            using var remote = pair[1];
+            using var handle = new System.Net.Sockets.SafeSocketHandle((IntPtr)local.DetachFd(), ownsHandle: true);
+            using var socket = new System.Net.Sockets.Socket(handle);
+            using var pipe = new System.Net.Sockets.NetworkStream(socket);
+            using var type = Java.Lang.Class.ForName(Controller, true, context.ClassLoader)!;
+            using var method = type.GetMethod("confirm", Java.Lang.Class.FromType(typeof(Context)),
+                Java.Lang.Class.FromType(typeof(Java.Lang.String)), Java.Lang.Class.FromType(typeof(ParcelFileDescriptor)))!;
+            using var json = new Java.Lang.String(JsonSerializer.Serialize(offer, JsonSerializerOptions.Web));
+            method.Invoke(null, context, json, remote);
+            using var connecting = CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
+            connecting.CancelAfter(TimeSpan.FromMinutes(1));
+            var accepted = new byte[1];
+            await pipe.ReadExactlyAsync(accepted, connecting.Token);
+            if (accepted[0] == 1 && Session(context) == deviceSession
+                && await tokens.Load(ending.Token) is { } paired
+                && paired.ConnectorId == credential.ConnectorId && paired.Origin == credential.Origin)
+            {
+                await api.RunCellular(offer, pipe, ending.Token);
+            }
+        }
+        finally
+        {
+            lock (ending)
+            {
+                Interlocked.CompareExchange(ref current, null, ending);
+            }
         }
     }
 

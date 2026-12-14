@@ -407,7 +407,9 @@ public sealed partial class RunExecutor(
 
         var memoryUnavailableNoted = (await events.ListEventsOfRun(runId, [RunEventTypes.MemoryServiceUnavailable], cancellationToken)).Count > 0;
         var phoneCapabilities = granted.Any(grantedTool => PhoneTools.IsPhoneTool(grantedTool.Tool.Name))
-            ? await services.GetRequiredService<PhoneConnectionService>().ReadyCapabilities(cancellationToken)
+            ? await services.GetRequiredService<PhoneConnectionService>().ReadyCapabilities(
+                thread?.AudienceUserId == run.PrincipalUserId,
+                cancellationToken)
             : PhoneCapabilities.None;
         var latestPersonMessage = bot is { MemorySettings.Enabled: true }
             && thread is { Origin: not ThreadOrigin.Delegation }
@@ -467,6 +469,8 @@ public sealed partial class RunExecutor(
             toolModelNames,
             entry?.EffectiveCapabilities,
             phoneCapabilities,
+            thread?.AudienceUserId == run.PrincipalUserId
+                && services.GetRequiredService<CellularCalls>().HasHistory(run.SpaceId, run.PrincipalUserId),
             memory,
             plan,
             memoryUnavailableNoted,
@@ -877,7 +881,8 @@ public sealed partial class RunExecutor(
 
             if (PhoneTools.IsPhoneTool(granted.Tool.Name)
                 && (!deployment.Value.Rules.AllowPhoneCalls
-                    || !loaded.PhoneCapabilities.HasFlag(PhoneCapabilities.Calls)))
+                    || (!loaded.PhoneCapabilities.HasFlag(PhoneCapabilities.Calls)
+                        && (!loaded.HasCellularHistory || granted.Tool.Name == PhoneTools.CallName))))
             {
                 return null;
             }
@@ -2169,6 +2174,7 @@ public sealed partial class RunExecutor(
         IReadOnlyDictionary<Guid, string> ToolModelNames,
         ModelCapabilities? Capabilities,
         PhoneCapabilities PhoneCapabilities,
+        bool HasCellularHistory,
         RecalledMemory? Memory,
         RecalledPlan? Plan,
         bool MemoryUnavailableNoted,

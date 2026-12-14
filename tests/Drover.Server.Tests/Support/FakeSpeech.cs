@@ -105,6 +105,8 @@ public sealed class FakeCall(Uri address, string? key, RealtimeVoiceOptions opti
 
     public bool HungUp { get; private set; }
 
+    public bool ConversationStarted { get; private set; }
+
     public ChannelReader<byte[]> Heard => heard.Reader;
 
     public ChannelReader<int> Interrupts => interrupts.Reader;
@@ -132,6 +134,13 @@ public sealed class FakeCall(Uri address, string? key, RealtimeVoiceOptions opti
     #endregion
 
     #region Interface Implementations
+
+    public ValueTask BeginConversation(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ConversationStarted = true;
+        return ValueTask.CompletedTask;
+    }
 
     public ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken) =>
         heard.Writer.WriteAsync(samples.ToArray(), cancellationToken);

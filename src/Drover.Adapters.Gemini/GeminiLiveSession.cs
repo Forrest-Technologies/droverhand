@@ -25,6 +25,8 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
 
     private byte[]? receiveBuffer;
 
+    private string? deferredOpening;
+
     #endregion
 
     #region Public Methods
@@ -59,6 +61,14 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
     #endregion
 
     #region Interface Implementations
+
+    public async ValueTask BeginConversation(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref deferredOpening, null) is { } opening)
+        {
+            await Send(new { realtimeInput = new { text = opening } }, cancellationToken);
+        }
+    }
 
     public async ValueTask SendAudio(ReadOnlyMemory<byte> samples, CancellationToken cancellationToken)
     {
@@ -136,6 +146,7 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
 
     private async Task Configure(RealtimeVoiceOptions options, CancellationToken cancellation)
     {
+        var deferOpening = options.DeferOpeningLine && options.OpeningLine is not null;
         await Send(new
         {
             setup = new
@@ -165,9 +176,16 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
             throw ModelProviderException.FromMalformedResponse();
         }
 
-        if ((options.OpeningLine is { } line ? $"Say this disclosure now, then wait for consent: {line}" : options.SampleText) is { } sample)
+        if ((options.OpeningLine is { } line ? $"Say this disclosure now, then wait for consent: {line}" : options.SampleText) is { } opening)
         {
-            await Send(new { realtimeInput = new { text = sample } }, cancellation);
+            if (deferOpening)
+            {
+                deferredOpening = opening;
+            }
+            else
+            {
+                await Send(new { realtimeInput = new { text = opening } }, cancellation);
+            }
         }
 
         if (options.History.Count > 0)

@@ -2,8 +2,8 @@ namespace Drover.Server.Voice;
 
 /// <summary>
 /// Moves one authorized cellular call's PCM audio between its device socket and live voice session. The caller owns
-/// both endpoints and their authorization. This bridge accepts audio only, keeps no transcript, and buffers at most
-/// one 20 ms frame in each direction.
+/// both endpoints and their authorization. This bridge reports finalized transcript turns to its caller, paces audio
+/// to the handset and retains at most 30 seconds of provider output while preserving immediate barge-in.
 /// </summary>
 public static class CellularMedia
 {
@@ -14,6 +14,8 @@ public static class CellularMedia
     private static readonly TimeSpan operationStall = TimeSpan.FromSeconds(10);
 
     private static readonly byte[] flushOutput = [FlushOutput];
+
+    private static readonly TimeSpan frameDuration = TimeSpan.FromMilliseconds(FrameMilliseconds);
 
     #endregion
 
@@ -29,6 +31,10 @@ public static class CellularMedia
 
     private const byte FlushOutput = 1;
 
+    private const int MaxBufferedFrames = 30_000 / FrameMilliseconds;
+
+    private const int MaxCatchupFrames = 2;
+
     #endregion
 
     #region Public Methods
@@ -40,8 +46,10 @@ public static class CellularMedia
     public static Task Run(
         WebSocket socket,
         IRealtimeVoiceSession voice,
-        CancellationToken cancellationToken) =>
-        Run(socket, voice, inputStall, operationStall, cancellationToken);
+        CancellationToken cancellationToken,
+        Action<PhoneCallTurn>? onTurn = null,
+        Action? onFirstAudio = null) =>
+        Run(socket, voice, inputStall, operationStall, TimeProvider.System, cancellationToken, onTurn, onFirstAudio);
 
     #endregion
 
@@ -52,14 +60,33 @@ public static class CellularMedia
         IRealtimeVoiceSession voice,
         TimeSpan receiveStall,
         TimeSpan sendStall,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<PhoneCallTurn>? onTurn = null) =>
+        await Run(
+            socket,
+            voice,
+            receiveStall,
+            sendStall,
+            TimeProvider.System,
+            cancellationToken,
+            onTurn);
+
+    internal static async Task Run(
+        WebSocket socket,
+        IRealtimeVoiceSession voice,
+        TimeSpan receiveStall,
+        TimeSpan sendStall,
+        TimeProvider time,
+        CancellationToken cancellationToken,
+        Action<PhoneCallTurn>? onTurn = null,
+        Action? onFirstAudio = null)
     {
         ArgumentNullException.ThrowIfNull(socket);
         ArgumentNullException.ThrowIfNull(voice);
 
         using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var upstream = Upstream(socket, voice, receiveStall, sendStall, running.Token);
-        var downstream = Downstream(socket, voice, sendStall, running.Token);
+        var downstream = Downstream(socket, voice, sendStall, time, onTurn, onFirstAudio, running.Token);
         var first = await Task.WhenAny(upstream, downstream);
 
         try
@@ -127,43 +154,64 @@ public static class CellularMedia
         WebSocket socket,
         IRealtimeVoiceSession voice,
         TimeSpan sendStall,
+        TimeProvider time,
+        Action<PhoneCallTurn>? onTurn,
+        Action? onFirstAudio,
         CancellationToken cancellationToken)
     {
         var frame = new byte[FrameBytes];
         var filled = 0;
+        using var playback = new Playback(socket, sendStall, time, onFirstAudio, cancellationToken);
 
-        await foreach (var happened in voice.Read(cancellationToken))
+        try
         {
-            switch (happened)
+            await foreach (var happened in voice.Read(playback.Token))
             {
-                case RealtimeAudioOut audio:
-                    filled = await SendAudio(socket, audio.Samples, frame, sendStall, filled, cancellationToken);
-                    break;
-                case RealtimePersonStartedSpeaking:
-                    filled = 0;
-                    await Send(socket, flushOutput, sendStall, cancellationToken);
-                    break;
-                case RealtimeFailed failed:
-                    throw new ModelProviderException(failed.Failure, failed.Message);
-                case RealtimeToolRequested or RealtimeWorkHandedOver:
-                    throw ModelProviderException.FromRefusal(
-                        "The live voice model requested work that a cellular audio session does not permit.");
+                switch (happened)
+                {
+                    case RealtimeAudioOut audio:
+                        filled = QueueAudio(playback, audio.Samples, frame, filled);
+                        break;
+                    case RealtimePersonStartedSpeaking:
+                        filled = 0;
+                        playback.Interrupt();
+                        break;
+                    case RealtimePersonSaid { Text: { } text } when !string.IsNullOrWhiteSpace(text):
+                        onTurn?.Invoke(new PhoneCallTurn("user", text.Trim()));
+                        break;
+                    case RealtimeBotSaid { Text: { } text } when !string.IsNullOrWhiteSpace(text):
+                        filled = QueuePartial(playback, frame, filled);
+                        onTurn?.Invoke(new PhoneCallTurn("assistant", text.Trim()));
+                        break;
+                    case RealtimeFailed failed:
+                        throw new ModelProviderException(failed.Failure, failed.Message);
+                    case RealtimeToolRequested or RealtimeWorkHandedOver:
+                        throw ModelProviderException.FromRefusal(
+                            "The live voice model requested work that a cellular audio session does not permit.");
+                }
             }
-        }
 
-        if (filled != 0)
+            _ = QueuePartial(playback, frame, filled);
+            await playback.Complete();
+        }
+        catch (Exception problem)
         {
-            throw new InvalidDataException("The live voice provider ended with an incomplete PCM frame.");
+            var playbackProblem = await playback.Stop();
+            if (problem is OperationCanceledException && !cancellationToken.IsCancellationRequested
+                && playbackProblem is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(playbackProblem).Throw();
+            }
+
+            throw;
         }
     }
 
-    private static async Task<int> SendAudio(
-        WebSocket socket,
+    private static int QueueAudio(
+        Playback playback,
         ReadOnlyMemory<byte> samples,
         byte[] frame,
-        TimeSpan sendStall,
-        int filled,
-        CancellationToken cancellationToken)
+        int filled)
     {
         while (!samples.IsEmpty)
         {
@@ -174,12 +222,24 @@ public static class CellularMedia
 
             if (filled == frame.Length)
             {
-                await Send(socket, frame, sendStall, cancellationToken);
+                playback.Queue(frame);
                 filled = 0;
             }
         }
 
         return filled;
+    }
+
+    private static int QueuePartial(Playback playback, byte[] frame, int filled)
+    {
+        if (filled == 0)
+        {
+            return 0;
+        }
+
+        Array.Clear(frame, filled, frame.Length - filled);
+        playback.Queue(frame);
+        return 0;
     }
 
     #endregion
@@ -254,6 +314,246 @@ public static class CellularMedia
             return problem;
         }
     }
+
+    #endregion
+
+    #region Playback
+
+    private sealed class Playback : IDisposable
+    {
+        #region Private Fields
+
+        private readonly Lock gate = new();
+        private readonly Queue<PlaybackFrame> frames = [];
+        private readonly CancellationTokenSource ending;
+        private readonly WebSocket socket;
+        private readonly TimeSpan sendStall;
+        private readonly TimeProvider time;
+        private readonly Action? onFirstAudio;
+        private readonly Task worker;
+        private TaskCompletionSource available = Signal();
+        private TaskCompletionSource interrupted = Signal();
+        private bool completed;
+        private bool pendingFlush;
+        private bool sentAudio;
+        private Exception? failure;
+        private int generation;
+
+        #endregion
+
+        #region Constructors
+
+        public Playback(
+            WebSocket socket,
+            TimeSpan sendStall,
+            TimeProvider time,
+            Action? onFirstAudio,
+            CancellationToken cancellationToken)
+        {
+            this.socket = socket;
+            this.sendStall = sendStall;
+            this.time = time;
+            this.onFirstAudio = onFirstAudio;
+            ending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            worker = RunFrames(ending.Token);
+        }
+
+        #endregion
+
+        #region Properties
+
+        public CancellationToken Token => ending.Token;
+
+        #endregion
+
+        #region Public Methods
+
+        public void Queue(byte[] frame)
+        {
+            lock (gate)
+            {
+                if (completed)
+                {
+                    return;
+                }
+
+                if (frames.Count >= MaxBufferedFrames)
+                {
+                    throw new InvalidDataException(
+                        "The live voice provider produced more than 30 seconds of audio ahead of playback.");
+                }
+
+                frames.Enqueue(new([.. frame], generation));
+                Wake(ref available);
+            }
+        }
+
+        public void Interrupt()
+        {
+            lock (gate)
+            {
+                generation++;
+                frames.Clear();
+                pendingFlush = true;
+                Wake(ref interrupted);
+                Wake(ref available);
+            }
+        }
+
+        public async Task Complete()
+        {
+            lock (gate)
+            {
+                completed = true;
+                Wake(ref available);
+            }
+
+            await worker;
+        }
+
+        public async Task<Exception?> Stop()
+        {
+            await ending.CancelAsync();
+            lock (gate)
+            {
+                completed = true;
+                Wake(ref interrupted);
+                Wake(ref available);
+            }
+
+            _ = await Settle(worker, Task.CompletedTask);
+            return failure;
+        }
+
+        #endregion
+
+        #region Interface Implementations
+
+        public void Dispose() => ending.Dispose();
+
+        #endregion
+
+        #region Private Methods
+
+        private async Task SendFrames(CancellationToken cancellationToken)
+        {
+            var nextFrame = time.GetUtcNow();
+
+            while (await Take(cancellationToken) is { } next)
+            {
+                if (next.Flush)
+                {
+                    await Send(socket, flushOutput, sendStall, cancellationToken);
+                    nextFrame = time.GetUtcNow();
+                    continue;
+                }
+
+                if (next.Frame is not { } frame || next.Generation != Volatile.Read(ref generation))
+                {
+                    continue;
+                }
+
+                var remaining = nextFrame - time.GetUtcNow();
+                if (remaining > TimeSpan.Zero)
+                {
+                    var changed = Interrupted();
+                    var delay = Task.Delay(remaining, time, cancellationToken);
+                    if (await Task.WhenAny(delay, changed) != delay)
+                    {
+                        continue;
+                    }
+
+                    await delay;
+                }
+
+                if (next.Generation != Volatile.Read(ref generation))
+                {
+                    continue;
+                }
+
+                await Send(socket, frame, sendStall, cancellationToken);
+                if (!sentAudio)
+                {
+                    sentAudio = true;
+                    onFirstAudio?.Invoke();
+                }
+
+                var nextTarget = nextFrame + frameDuration;
+                var catchupFloor = time.GetUtcNow() - (frameDuration * MaxCatchupFrames);
+                nextFrame = nextTarget > catchupFloor ? nextTarget : catchupFloor;
+            }
+        }
+
+        private async Task RunFrames(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await SendFrames(cancellationToken);
+            }
+            catch (Exception problem) when (!cancellationToken.IsCancellationRequested)
+            {
+                failure = problem;
+                await ending.CancelAsync();
+                throw;
+            }
+        }
+
+        private async Task<PlaybackItem?> Take(CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                Task waiting;
+                lock (gate)
+                {
+                    if (pendingFlush)
+                    {
+                        pendingFlush = false;
+                        return new(null, generation, Flush: true);
+                    }
+
+                    if (frames.TryDequeue(out var frame))
+                    {
+                        return new(frame.Bytes, frame.Generation, Flush: false);
+                    }
+
+                    if (completed)
+                    {
+                        return null;
+                    }
+
+                    waiting = available.Task;
+                }
+
+                await waiting.WaitAsync(cancellationToken);
+            }
+        }
+
+        private Task Interrupted()
+        {
+            lock (gate)
+            {
+                return interrupted.Task;
+            }
+        }
+
+        private static TaskCompletionSource Signal() =>
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private static void Wake(ref TaskCompletionSource signal)
+        {
+            var waiting = signal;
+            signal = Signal();
+            waiting.TrySetResult();
+        }
+
+        #endregion
+    }
+
+
+    private sealed record PlaybackFrame(byte[] Bytes, int Generation);
+
+
+    private sealed record PlaybackItem(byte[]? Frame, int Generation, bool Flush);
 
     #endregion
 }
