@@ -174,3 +174,32 @@ CI packaged the companion as part of the Android release build for preview 2232.
 - `Drover.Connector.Tests`, `Companion/`: `PhoneTreeTests` (a password's text is never written, an id and a point on every line, the point in the picture's pixels and back, the limits), `PhoneSwipeTests`, `PhoneAppsTests`, `PhoneKeysTests`, `PhonePictureTests` (scaling, a point mapped back, a point another window covers), `PhoneTouchTests`, `PhoneSettingsTests` (safe defaults, a file that cannot be read, the two switches as `ScreenChoices`), `PairingTextTests`, `PhoneGuideTests` (the steps in order, and Android's description of the service equal to the companion's).
 - `Drover.Connector.Tests`, `FolderTreeTests` (paths: names below the folder, the folder's own name accepted, `..`, roots, backslashes and control characters refused before the tree is asked; jobs: list, read, write with the folders above, replace, missing, a folder as a file, a file in the way, the mebibyte, binary; no folder offered says where to offer one; a phone has no shell or agent; the loop reports the folder and does a file job in it) and `Companion/PhoneFolderTests` (the kept choice, an unreadable file offers none, the tree's address is never in the words sent).
 - `Live`, by hand on a phone with Android 13 and with Android 15, recorded in the pull request: the four acceptance criteria above.
+
+## Cellular AI calling compatibility
+
+Open Companion and choose **Check compatibility** under **Cellular AI calling is off**. The check runs once on demand. Leaving the activity discards the result. It needs no pairing, accessibility service, Shizuku grant or new Android permission. It makes no call, opens no other app and sends no result through the connector. The result appears on screen, so run it privately if screen sharing is active.
+
+On Android 13 or later the check looks for cellular calling support, airplane mode, a ready SIM in any reported logical slot and a visible Shizuku launcher. Android may hide a package. A ready SIM may have data service only. The check cannot establish voice service, select an account, verify Shizuku service or permission, or prove digital media access. A positive result still requires verification. Calling stays off for both directions, including after upgrades and reboot. There is no server switch, migration, new dependency or persistent setting. To roll back the check, revert the change and rebuild Companion.
+
+### Integration boundary
+
+- `src/Drover.Companion/MainActivity.cs` starts `CellularProbe.cs` only from the button. `Phone/CellularCheck.cs` maps local evidence to guidance. One outstanding system query is allowed across activity recreation.
+- Pairing and screen jobs still use `Companion.cs`, `KeystoreTokenStore.cs` and `src/Drover.Connector/ConnectorLoop.cs`. No cellular capability is advertised. Screen access does not authorize calling.
+- `src/Drover.Engine/Phone/PhoneTools.cs` prepares an approved call through `PhoneCallService.cs` in the current space, invokes the selected provider's client and records the result. Status reads resolve the stored call and connection. `src/Drover.Domain/Phone/IPhoneCaller.cs` and `src/Drover.Adapters.Bland/BlandPhoneCaller.cs` remain unchanged. There is no fallback from Companion to a paid call.
+- `src/Drover.Domain/Voice/IRealtimeVoice.cs` defines the server audio boundary. The test-only fixtures in `tests/Drover.Connector.Tests/Cellular*Tests.cs` exercise synthetic ownership, expiry, replay, stop and a five-frame queue with 20 ms mono PCM16 frames at 24 kHz. These fixtures exercise neither a live provider nor a secure transport.
+
+### Hardware gate for issue #1748
+
+| Target | Local check | Ordinary dialer and call ownership | Two-way media and latency |
+| --- | --- | --- | --- |
+| OnePlus 15 | Untested | Untested | Unmeasured |
+| Pixel and another OEM | Untested | Untested | Unmeasured |
+
+No SIM handset or consenting second endpoint was available for this change. Before enabling any provider, obtain separate test authorization and use only consenting participants and allowlisted test endpoints. Record sanitized build, API level, modem count, selected voice account alias, Shizuku version and backend. Recheck after reboot or OS changes. Keep numbers, identifiers, credentials, recordings and transcripts out of reports.
+
+1. Verify the ordinary dialer remains in control. Confirm documented eligibility, exact platform identity, direction and account. Reject ambiguous, manual, waiting, conference, emergency and service calls. Stop if access requires bypassing restrictions or replacing the dialer.
+2. Verify separate inbound and outbound consent, disclosure, local stop, private lock-screen notification, server and device policy, stale heartbeat, replay and tenant isolation. Confirm revocation, unpair, binder death, process death and network loss release only owned resources with no redial.
+3. Independently identify different digital signals at each endpoint with handset audio isolated. Check answer, DTMF, interruption, disconnect and route restoration. Frame counters alone cannot prove delivery. Measure p50 and p95 transit, first audio and turn latency over 15 and 30 minutes with packet loss and network transitions.
+4. Block release until recovery, distribution, carrier, privacy and consent reviews pass. Keep recording off. No acoustic fallback, accessibility workaround or remote privilege grants.
+
+Android 13 baseline references are [PackageManager and TelephonyManager](https://android.googlesource.com/platform/frameworks/base/+/0d3ff311e6e80dee7fe88a2a2cfa272ce231c3c6/), [audio policy](https://android.googlesource.com/platform/frameworks/av/+/d722067c74786ab5683405e6caef1ca25543ac7f/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp) and [Telecom](https://android.googlesource.com/platform/packages/services/Telecomm/+/3f4456d1b27cc019b4bc4f79fda8273d4506ea95/src/com/android/server/telecom/InCallController.java). Verify the actual OEM build before drawing conclusions about call control or media access.
