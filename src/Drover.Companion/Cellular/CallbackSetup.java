@@ -12,6 +12,7 @@ final class CallbackSetup {
 
     // Only fixed event names and relative timings may leave this attempt.
     enum Event {
+        LIST_ACCOUNTS, MATCH_SUBSCRIPTION, CHECK_ACTIVE_SIM, NO_VOICE_SIM, SIM_SELECTED, RECHECK_SIM,
         AUTHENTICATED, BIND_REQUESTED, BIND_RETURNED, BIND_REFUSED, BINDER_CONNECTED, BINDER_LOST,
         AUDIO_CHECK, AUDIO_READY, TELECOM_CHECK, TELECOM_REQUEST, TELECOM_VERIFY, RETRY, TIMEOUT,
         ACCESS_DENIED, UNSUPPORTED, CHECK_FAILED, READY
@@ -42,7 +43,7 @@ final class CallbackSetup {
         this.trace = trace;
     }
 
-    private void failure(Exception problem) {
+    void failure(Exception problem) {
         trace.add(problem instanceof SecurityException ? Event.ACCESS_DENIED
             : problem instanceof UnsupportedOperationException ? Event.UNSUPPORTED : Event.CHECK_FAILED);
     }

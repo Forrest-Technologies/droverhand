@@ -27,13 +27,14 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.telecom.Call;
 import android.telecom.InCallService;
-import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
+import android.telephony.SubscriptionInfo;
+import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
 import android.view.WindowManager;
 import android.widget.Toast;
-import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -51,6 +52,7 @@ public final class CellularCalls extends InCallService {
     private static final String SETTINGS = "cellular-calling";
     private static final String ACCOUNT_COMPONENT = "account-component";
     private static final String ACCOUNT_ID = "account-id";
+    private static final String SUBSCRIPTION = "subscription-id";
     private static final String SESSION = "session";
 
     private static Setup setup;
@@ -105,7 +107,7 @@ public final class CellularCalls extends InCallService {
         final CallbackSetup.Trace trace = new CallbackSetup.Trace();
         CallbackSetup attempt = new CallbackSetup(trace);
         final Runnable timeout = this::timedOut;
-        PhoneAccountHandle selected;
+        VoiceSim<PhoneAccountHandle> selected;
         AlertDialog dialog;
         AudioBridge bridge;
         boolean retried;
@@ -165,28 +167,26 @@ public final class CellularCalls extends InCallService {
         }
 
         void chooseSim() {
-            TelecomManager telecom = activity.getSystemService(TelecomManager.class);
-            ArrayList<PhoneAccountHandle> accounts = new ArrayList<>();
-            ArrayList<String> labels = new ArrayList<>();
+            List<VoiceSim<PhoneAccountHandle>> accounts;
             try {
-                for (PhoneAccountHandle handle : telecom.getCallCapablePhoneAccounts()) {
-                    PhoneAccount phone = telecom.getPhoneAccount(handle);
-                    if (isVoiceSim(phone)) {
-                        accounts.add(handle);
-                        labels.add(phone.getLabel().toString());
-                    }
-                }
-            } catch (RuntimeException denied) {
-                fail("Android could not list voice SIMs. Check the phone permission and try again.");
+                accounts = voiceSims(activity, trace);
+            } catch (RuntimeException problem) {
+                attempt.failure(problem);
+                fail(permissions(activity)
+                    ? "Android could not match calling accounts to active SIMs. Copy diagnostics to identify the failed step."
+                    : "Allow phone access for Companion in Android settings and try again.");
                 return;
             }
             if (accounts.isEmpty()) {
-                fail("No active voice SIM is available.");
+                trace.add(CallbackSetup.Event.NO_VOICE_SIM);
+                fail("No enabled calling account matches an active SIM. Check that your SIM can make voice calls.");
             } else if (accounts.size() == 1) {
-                authenticate(accounts.get(0), labels.get(0));
+                authenticate(accounts.get(0));
             } else {
+                String[] labels = new String[accounts.size()];
+                for (int i = 0; i < labels.length; i++) labels[i] = accounts.get(i).label;
                 dialog = new AlertDialog.Builder(activity).setTitle("Choose the SIM for bot calls")
-                    .setItems(labels.toArray(new String[0]), (d, index) -> authenticate(accounts.get(index), labels.get(index)))
+                    .setItems(labels, (d, index) -> authenticate(accounts.get(index)))
                     .setNegativeButton("Cancel", (d, i) -> close())
                     .setOnCancelListener(d -> close()).create();
                 dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -195,15 +195,12 @@ public final class CellularCalls extends InCallService {
             }
         }
 
-        boolean isVoiceSim(PhoneAccount phone) {
-            return phone != null && phone.isEnabled() && phone.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION);
-        }
-
-        void authenticate(PhoneAccountHandle account, String label) {
+        void authenticate(VoiceSim<PhoneAccountHandle> account) {
             if (!live()) return;
             selected = account;
+            trace.add(CallbackSetup.Event.SIM_SELECTED);
             new BiometricPrompt.Builder(activity).setTitle("Allow bot calls with this SIM?")
-                    .setSubtitle(label)
+                    .setSubtitle(account.label)
                     .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                     .build().authenticate(auth, activity.getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
                         @Override public void onAuthenticationError(int code, CharSequence message) {
@@ -313,8 +310,8 @@ public final class CellularCalls extends InCallService {
                 return;
             }
             try {
-                TelecomManager telecom = activity.getSystemService(TelecomManager.class);
-                if (!telecom.getCallCapablePhoneAccounts().contains(selected) || !isVoiceSim(telecom.getPhoneAccount(selected))) {
+                trace.add(CallbackSetup.Event.RECHECK_SIM);
+                if (voiceSims(activity, trace).stream().noneMatch(sim -> sim.matches(selected.handle, selected.subscription))) {
                     fail("The selected voice SIM changed. Start setup again.");
                     return;
                 }
@@ -331,6 +328,7 @@ public final class CellularCalls extends InCallService {
                 }
                 component(activity, CellularCalls.class, true);
             } catch (RuntimeException unavailable) {
+                attempt.failure(unavailable);
                 fail("Android could not enable the selected SIM. Check phone access and try again.");
                 return;
             }
@@ -408,10 +406,29 @@ public final class CellularCalls extends InCallService {
         }
     }
 
-    private static boolean saveAccount(Context context, PhoneAccountHandle account) {
+    // Full PhoneAccount records require phone-number access. Resolve enabled handles with phone state only.
+    private static List<VoiceSim<PhoneAccountHandle>> voiceSims(Context context, CallbackSetup.Trace trace) {
+        trace.add(CallbackSetup.Event.LIST_ACCOUNTS);
+        TelecomManager telecom = context.getSystemService(TelecomManager.class);
+        TelephonyManager phones = context.getSystemService(TelephonyManager.class);
+        SubscriptionManager subscriptions = context.getSystemService(SubscriptionManager.class);
+        return VoiceSim.available(telecom.getCallCapablePhoneAccounts(), handle -> {
+            trace.add(CallbackSetup.Event.MATCH_SUBSCRIPTION);
+            return phones.getSubscriptionId(handle);
+        }, id -> {
+            trace.add(CallbackSetup.Event.CHECK_ACTIVE_SIM);
+            SubscriptionInfo info = subscriptions.getActiveSubscriptionInfo(id);
+            if (info == null || info.getSubscriptionId() != id) return null;
+            return VoiceSim.label(info.getSimSlotIndex(), info.getDisplayName());
+        });
+    }
+
+    private static boolean saveAccount(Context context, VoiceSim<PhoneAccountHandle> sim) {
+        PhoneAccountHandle account = sim.handle;
         return context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).edit()
             .putString(ACCOUNT_COMPONENT, account.getComponentName().flattenToString())
             .putString(ACCOUNT_ID, account.getId())
+            .putInt(SUBSCRIPTION, sim.subscription)
             .putString(SESSION, UUID.randomUUID().toString()).commit();
     }
 
@@ -423,7 +440,11 @@ public final class CellularCalls extends InCallService {
         ComponentName name = ComponentName.unflattenFromString(component);
         if (name == null) return null;
         PhoneAccountHandle selected = new PhoneAccountHandle(name, id);
-        return telecom.getCallCapablePhoneAccounts().contains(selected) ? selected : null;
+        if (!telecom.getCallCapablePhoneAccounts().contains(selected)) return null;
+        int idNow = context.getSystemService(TelephonyManager.class).getSubscriptionId(selected);
+        if (!SubscriptionManager.isValidSubscriptionId(idNow) || idNow == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                || settings.getInt(SUBSCRIPTION, idNow) != idNow) return null;
+        return context.getSystemService(SubscriptionManager.class).isActiveSubscriptionId(idNow) ? selected : null;
     }
 
     private static boolean permissions(Context context) {
@@ -568,7 +589,7 @@ public final class CellularCalls extends InCallService {
         void dial() {
             if (current != this || dialing || pipe.isClosed()) return;
             try {
-                if (!eligible() || telecom.isInCall() || !telecom.getCallCapablePhoneAccounts().contains(account)
+                if (!eligible() || telecom.isInCall() || !account.equals(selectedAccount(app, telecom))
                     || app.getSystemService(TelephonyManager.class).isEmergencyNumber(number)) {
                     end("Call conditions changed. No call placed.");
                     return;

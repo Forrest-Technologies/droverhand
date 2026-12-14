@@ -6,12 +6,44 @@ import java.util.Collections;
 public final class CellularChecks {
     public static void main(String[] args) {
         setupChecks();
+        voiceSimChecks();
         String owned = new String("same number");
         String waiting = new String("same number");
         require(CallOwnership.mayDisconnect(owned, Arrays.asList(waiting, owned), true));
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(waiting), true));
         require(!CallOwnership.mayDisconnect(owned, Collections.singletonList(owned), false));
         require(!CallOwnership.mayDisconnect(null, Collections.singletonList(waiting), true));
+    }
+
+    private static void voiceSimChecks() {
+        java.util.List<VoiceSim<String>> sims = VoiceSim.available(
+            Arrays.asList("voip", "default", "inactive", "personal", "work"),
+            handle -> {
+                switch (handle) {
+                    case "voip": return -1;
+                    case "default": return Integer.MAX_VALUE;
+                    case "inactive": return 6;
+                    case "personal": return 12;
+                    default: return 18;
+                }
+            },
+            id -> {
+                require(id == 6 || id == 12 || id == 18);
+                if (id == 6) return null;
+                return VoiceSim.label(id == 12 ? 0 : 1, "Carrier");
+            });
+        require(sims.size() == 2);
+        require(sims.get(0).label.equals("SIM 1 • Carrier"));
+        require(sims.get(1).label.equals("SIM 2 • Carrier"));
+        require(sims.get(0).matches("personal", 12));
+        require(!sims.get(0).matches("personal", 18));
+        require(!sims.get(0).matches("work", 12));
+        require(VoiceSim.label(0, null).equals("SIM 1"));
+        require(VoiceSim.label(1, "  ").equals("SIM 2"));
+        require(VoiceSim.available(Collections.singletonList("voice"), ignored -> 7,
+            ignored -> VoiceSim.label(0, null)).size() == 1);
+        require(VoiceSim.available(Collections.singletonList("no sim"), ignored -> -1,
+            ignored -> "unused").isEmpty());
     }
 
     private static void setupChecks() {
