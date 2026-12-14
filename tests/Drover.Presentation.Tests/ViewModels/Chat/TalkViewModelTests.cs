@@ -2060,6 +2060,31 @@ public sealed class TalkViewModelTests : WorkspaceTest
     }
 
     [Fact]
+    public async Task Steer_once_leaves_queueing_selected_and_preserves_the_draft_on_refusal()
+    {
+        Display.WhileWorking = BusySend.Queue;
+        var events = RunStarts();
+        await Go($"/talk/{botId}");
+        await Until(() => MainPane.Messages.Should().HaveCount(2));
+        await Send(() => MainPane, "Another sample question");
+        await events.Send(Event(1, RunEventTypes.RunStarted, new RunStatusChanged("running", null, null, 1, null)));
+        await Until(() => MainPane.Composer.ShowsStop.Should().BeTrue());
+        var path = $"{Space}/threads/{threadId}/messages";
+        Server.Refuse("POST", path, HttpStatusCode.Conflict, "Try again.");
+        await Do(() =>
+        {
+            MainPane.Composer.Text = "Now";
+            return MainPane.Composer.Steer();
+        });
+
+        Server.Sent("POST", path).Last().Should().Contain("\"whenBusy\":\"steer\"");
+        MainPane.Composer.Text.Should().Be("Now");
+        Display.WhileWorking.Should().Be(BusySend.Queue);
+        await Do(() => MainPane.Composer.Send());
+        Server.Sent("POST", path).Last().Should().Contain("\"whenBusy\":\"queue\"");
+    }
+
+    [Fact]
     public async Task Queue_once_leaves_steering_selected_and_preserves_the_draft_on_refusal()
     {
         Display.WhileWorking = BusySend.Steer;

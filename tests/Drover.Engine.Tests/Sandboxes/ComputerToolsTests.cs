@@ -31,6 +31,7 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
 
         run.Status.Should().Be(RunStatus.Completed);
         run.Tainted.Should().BeFalse("the sandbox cannot reach the network");
+        world.Script.Instructions[0].Should().Contain("Sandbox network is off");
         world.Model.ImagesSeen.Select(images => images.Count).Should().Equal(0, 1, 0);
         var shown = world.Model.ImagesSeen[1].Single();
         shown.MediaType.Should().Be("image/png");

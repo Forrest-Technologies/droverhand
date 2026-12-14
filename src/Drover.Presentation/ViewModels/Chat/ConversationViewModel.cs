@@ -183,6 +183,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
             : [];
         seenThreadRevision = pendingThreadRevision = parameters.ThreadRevision;
         Composer.OnSend = text => Rendered(Send(text, display?.WhileWorking ?? BusySend.Queue));
+        Composer.OnSteer = text => Rendered(Send(text, BusySend.Steer));
         Composer.OnQueue = text => Rendered(Send(text, BusySend.Queue));
         Composer.OnCancel = () => Rendered(Stop());
         Composer.OnFiles = files => Rendered(Attach(files));

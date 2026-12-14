@@ -125,6 +125,11 @@ public sealed partial class RunExecutor
 
         // The tree's own budget is asked first, so a tree that is full says so; this is the bot's own count within it.
         var handoffs = await runs.CountChildren(parent.RunId, cancellationToken);
+        if (parent.IsBotRequest && (handoffs >= 1 || parent.Limits.MaxDelegations == 0))
+        {
+            return Refused(request, "advice_limit", "This conversation allows no further requests. Reply now with what you know and any blocker.");
+        }
+
         if (handoffs + 1 > parent.Limits.MaxDelegations)
         {
             return OverBudget(

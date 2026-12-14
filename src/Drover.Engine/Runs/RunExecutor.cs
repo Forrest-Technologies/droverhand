@@ -356,13 +356,28 @@ public sealed partial class RunExecutor(
         var delivered = await services.GetRequiredService<MessageRepository>().ListDeliveredMessages(run.ThreadId, runId, cancellationToken);
 
         var bots = services.GetRequiredService<BotRepository>();
-        var sandboxHasScreen = await SandboxHasScreen(bots, bot, granted, cancellationToken);
+        var sandbox = await WorkingSandbox(bots, bot, granted, cancellationToken);
         var localReach = await LocalReachOf(services, run, granted, cancellationToken);
-        var children = bot is not null && HasHandoffGrant(granted, DelegateTool.Name)
-            ? (await bots.ListChildren(bot.Id, cancellationToken)).FindAll(child => child.AcceptsBotRequests)
+        var canMessage = deployment.Value.Rules.AllowBotMessaging && HasHandoffGrant(granted, DelegateTool.MessageBotName);
+        var canDelegate = HasHandoffGrant(granted, DelegateTool.Name);
+        var chain = run.ParentRunId is not null && (canMessage || canDelegate)
+            ? await services.GetRequiredService<RunRepository>().ListSelfAndAncestors(runId, cancellationToken)
             : [];
-        var recipients = bot is not null && deployment.Value.Rules.AllowBotMessaging && HasHandoffGrant(granted, DelegateTool.MessageBotName)
-            ? (await bots.ListBots(cancellationToken)).FindAll(target => target.Id != bot.Id && target.AcceptsBotRequests)
+
+        if (run.IsBotRequest)
+        {
+            // One second opinion per request. A second opinion answers directly, even after a restart.
+            var remaining = chain.Any(link => link.Id == run.ParentRunId && link.IsBotRequest) ? 0 : 1;
+            limits = limits with { MaxDelegations = Math.Min(limits.MaxDelegations, remaining) };
+        }
+
+        bool Accepts(Bot target) => target.Id != run.BotId && target.AcceptsBotRequests && !chain.Any(link => link.BotId == target.Id);
+
+        var children = bot is not null && canDelegate
+            ? (await bots.ListChildren(bot.Id, cancellationToken)).FindAll(Accepts)
+            : [];
+        var recipients = bot is not null && canMessage && limits.MaxDelegations > 0
+            ? (await bots.ListBots(cancellationToken)).FindAll(Accepts)
             : [];
 
         // The notes the bot keeps about the run's person, read in this transaction, as that person. Whether the run is
@@ -467,7 +482,7 @@ public sealed partial class RunExecutor(
             passFeedback,
             added,
             approvalLevel,
-            sandboxHasScreen,
+            sandbox,
             localReach is { Usable.Count: > 0 },
             localReach?.Usable.Any(computer => computer.Connector.Agents.Count > 0) ?? false,
             LocalScreenPlatformsOf(localReach),
@@ -476,23 +491,20 @@ public sealed partial class RunExecutor(
                 : []);
     }
 
-    /// <summary>
-    /// Whether the sandbox the bot works in is set to have a screen. That is the Desktop switch of the sandbox's
-    /// owner: a bot in a <c>subtree</c> share works on its owner's sandbox, made by the owner's settings, so its own
-    /// switch decides nothing. Read only when a computer tool is granted.
-    /// </summary>
-    private static async Task<bool> SandboxHasScreen(
+    /// <summary>In a shared sandbox the owner's desktop and network settings apply to everyone using it.</summary>
+    private static async Task<SandboxSettings?> WorkingSandbox(
         BotRepository bots, Bot? bot, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken)
     {
         if (bot is null or { SandboxPolicy: SandboxPolicy.None }
-            || !granted.Any(tool => ComputerTools.IsComputerTool(tool.Tool.Name)))
+            || !granted.Any(tool => tool.Tool.SourceKind is ToolSourceKind.Builtin
+                && (ComputerTools.IsComputerTool(tool.Tool.Name) || SandboxTools.IsSandboxTool(tool.Tool.Name))))
         {
-            return false;
+            return null;
         }
 
         var ownerId = SandboxGroups.OwnerOf(bot.Id, await bots.ListSandboxPath(bot.Id, cancellationToken));
         var owner = ownerId == bot.Id ? bot : await bots.FindBot(ownerId, cancellationToken);
-        return owner?.SandboxSettings.Desktop ?? false;
+        return owner?.SandboxSettings;
     }
 
     /// <summary>
@@ -809,7 +821,7 @@ public sealed partial class RunExecutor(
             // would click blind.
             if (ComputerTools.IsComputerTool(granted.Tool.Name)
                 && !(hasSandbox
-                    && loaded.SandboxHasScreen
+                    && loaded.Sandbox?.Desktop is true
                     && deployment.Value.Rules.AllowDesktopSandboxes
                     && sandboxAvailability.OffersDesktop
                     && (modelSeesImages || bot!.SandboxSettings.ScreenReader is not null)))
@@ -1366,7 +1378,34 @@ public sealed partial class RunExecutor(
         var instructions = session.IsQuietRoutine
             ? JoinInstructions(loaded.Bot!.Instructions, QuietRoutine.Instructions)
             : loaded.Bot!.Instructions;
+        if (loaded.Run.IsBotRequest)
+        {
+            var advice = session.OffersBuiltin(DelegateTool.MessageBotName)
+                ? "You may ask for one second opinion on a distinct question if essential."
+                : "Reply directly.";
+            return JoinInstructions(instructions,
+                $"Another bot is waiting for advice only. {advice} Answer briefly from the request and your knowledge. No bot in this exchange can browse, use a computer or take actions. If tools are needed, say what is missing and return immediately. Never forward the task or poll bots for access.");
+        }
+
         instructions = JoinInstructions(instructions, HumanHandoffGuidance);
+
+        if (session.OffersBuiltin(DelegateTool.MessageBotName))
+        {
+            instructions = JoinInstructions(instructions,
+                "Use your own tools for live information and actions. message_bot is advice only. Never relay a tool request or ask around for access. If blocked, tell the person what you tried and what would unblock it.");
+        }
+
+        if (ComputerTools.Names.Any(session.OffersBuiltin) || SandboxTools.Names.Any(session.OffersBuiltin))
+        {
+            if (loaded.Sandbox?.Network is NetworkAccess.Off)
+            {
+                instructions = JoinInstructions(instructions, "Sandbox network is off. Websites cannot load there. Use a separate web tool if available and appropriate, or explain the network setting.");
+            }
+            else if (loaded.Sandbox?.Network is NetworkAccess.Allowlist)
+            {
+                instructions = JoinInstructions(instructions, "The sandbox network allows only named hosts. A blocked site does not mean the desktop is offline.");
+            }
+        }
 
         if (session.OffersBuiltin(LocalBrowser.Name))
         {
@@ -2145,7 +2184,7 @@ public sealed partial class RunExecutor(
         string? PassFeedback,
         AddedInstructions Added,
         ApprovalLevel ApprovalLevel,
-        bool SandboxHasScreen,
+        SandboxSettings? Sandbox,
         bool LocalUsable,
         bool LocalAgentUsable,
         IReadOnlyList<string> LocalScreenPlatforms,

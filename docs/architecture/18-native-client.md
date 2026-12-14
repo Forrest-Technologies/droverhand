@@ -118,8 +118,8 @@ does not send or overwrite them. If storage is unavailable, changes last for the
   in view until the reader scrolls up. Jump to latest returns to the end in either mode.
 - **While the bot works** defaults to Queue messages for each signed-in user on this device. A queued message shows **Steer now** beneath it.
   This asks the current run to read that same message at its next step. It never cancels the run or resends the text.
-  Choose Steer now to steer with Send or the keyboard shortcut. Hold Send for 600 ms and release, or choose
-  Queue message in More options, to queue just that message. An idle conversation starts normally in either mode.
+  Choose Steer now to steer with Send or the keyboard shortcut. Hold Send for 600 ms and release to use the other action once.
+  More options offers the same choice, Steer now in queue mode or Queue message in steer mode. An idle conversation starts normally in either mode.
 - **Send shortcut** on a keyboard defaults to Enter. Choose Ctrl+Enter or Cmd+Enter to use Enter for a new line,
   or Send button only to disable the shortcut. Shift+Enter always breaks the line. On touch devices the
   shortcut choice is hidden and Enter still breaks the line.

@@ -13,7 +13,9 @@ public sealed class DelegationCard : Grid
 
     private const int HeadSize = 32;
 
-    private const int HandoffTaskLines = 2;
+    private const int PhoneHeadSize = 24;
+
+    private const int HandoffPreviewLines = 2;
 
     private readonly DelegationCardViewModel model = new();
 
@@ -53,7 +55,12 @@ public sealed class DelegationCard : Grid
         workBox.BorderThickness = new(Tokens.Number("DvBorder"), 0, 0, 0);
 
         var frame = new CardFrame(bare: false);
-        section = new Disclosure(frame) { TitleWeight = "DvWeightLabel", Visibility = Visibility.Collapsed };
+        section = new Disclosure(frame)
+        {
+            TitleWeight = "DvWeightLabel",
+            SummaryWraps = true,
+            Visibility = Visibility.Collapsed,
+        };
         section.Status = state;
         section.Body = body;
         section.RegisterPropertyChangedCallback(Disclosure.OpenProperty, (_, _) => model.Open = section.Open);
@@ -122,18 +129,18 @@ public sealed class DelegationCard : Grid
         model.ParametersSet();
     }
 
-    // The child's head stands beside its card, the way a bot's head stands beside its replies. On a phone it stands
-    // above the card instead, so each level of work handed further down costs only the card's edge and one set-in
-    // line, and three levels still read at 360.
+    // The child's head stands beside its card, the way a bot's head stands beside its replies. It becomes smaller on
+    // a phone, so the title keeps its first row and nested work still reads at 360.
     private void Fit()
     {
         phone = Pieces.OnPhone(this);
-        SetColumn(section, phone ? 0 : 1);
-        SetColumnSpan(section, phone ? 2 : 1);
-        SetRow(section, phone ? 1 : 0);
+        head.Size = phone ? PhoneHeadSize : HeadSize;
+        SetColumn(section, 1);
+        SetColumnSpan(section, 1);
+        SetRow(section, 0);
         ColumnSpacing = Tokens.Number("DvSpace2");
-        RowSpacing = phone ? Tokens.Number("DvSpace1") : 0;
-        head.Margin = new(0, phone ? 0 : Tokens.Number("DvSpace1"), 0, 0);
+        RowSpacing = 0;
+        head.Margin = new(0, Tokens.Number(phone ? "DvSpace2" : "DvSpace1"), 0, 0);
         workBox.Padding = new(Tokens.Number(phone ? "DvSpace2" : "DvSpace3"), 0, 0, 0);
 
         // Work handed further down sits inside another card, which already gives it room: on a phone its own card
@@ -168,8 +175,9 @@ public sealed class DelegationCard : Grid
         head.ImageUrl = model.Item.ChildPicture;
         head.State = model.Head;
         section.Title = model.Title;
-        section.Summary = model.ClosedTask;
-        section.SummaryLines = model.Item.IsNote ? HandoffTaskLines : 0;
+        section.AccessibleName = model.AccessibleName;
+        section.Summary = model.ClosedPreview;
+        section.SummaryLines = HandoffPreviewLines;
         section.Edge = model.Edge;
         section.Open = model.Open;
         state.Text = model.State;
