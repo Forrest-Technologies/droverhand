@@ -15,7 +15,7 @@ public sealed class BotDefaultsPage : Screen
 
     private readonly ContentPresenter notice = new();
 
-    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace3") };
+    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace6") };
 
     private readonly TextBlock memberNote = Styles.Text(BotDefaultsViewModel.MemberNote, "DvTextSecondary");
 
@@ -98,10 +98,10 @@ public sealed class BotDefaultsPage : Screen
 
         ready.Children.Add(memberNote);
         ready.Children.Add(Card(BotDefaultChoices.Model, modelChoice));
-        ready.Children.Add(Card(BotDefaultChoices.Memory, Pair(memory, memoryChangeable)));
-        ready.Children.Add(Card(BotDefaultChoices.Voice, Pair(speak, live)));
-        ready.Children.Add(Card(BotDefaultChoices.Sandbox, Pair(sandbox, network), Pair(desktop, sandboxChangeable)));
-        ready.Children.Add(Card(BotDefaultChoices.Limits, Pair(steps, tokens, handoffs), limitsChangeable));
+        ready.Children.Add(Card(BotDefaultChoices.Memory, memory, memoryChangeable));
+        ready.Children.Add(Card(BotDefaultChoices.Voice, speak, live));
+        ready.Children.Add(Card(BotDefaultChoices.Sandbox, sandbox, network, desktop, sandboxChangeable));
+        ready.Children.Add(Card(BotDefaultChoices.Limits, PageParts.Column(steps, tokens, handoffs), limitsChangeable));
         ready.Children.Add(problem);
         ready.Children.Add(saved);
         ready.Children.Add(applyHint);
@@ -125,19 +125,12 @@ public sealed class BotDefaultsPage : Screen
 
     protected override Task Opened(RouteMatch<Type> route) => model.Open();
 
-    private static PairPanel Pair(params UIElement[] controls)
-    {
-        var panel = new PairPanel();
-        panel.Fill(controls);
-        return panel;
-    }
-
     private static Switch Changeable() => new() { Label = BotDefaultsViewModel.ChangeableLabel, About = BotDefaultsViewModel.ChangeableAbout };
 
     // The bots a save brings down to a locked default, shown in place of the save until the person confirms or cancels.
     private StackPanel LockList()
     {
-        var list = new StackPanel { Spacing = Tokens.Number("DvSpace2"), Visibility = Visibility.Collapsed };
+        var list = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
         lists[BotDefaultChoices.Lock] = list;
         return list;
     }
@@ -151,7 +144,7 @@ public sealed class BotDefaultsPage : Screen
         apply.Click += async (_, _) => await model.ListChanges(setting);
         applyButtons[setting] = apply;
 
-        var list = new StackPanel { Spacing = Tokens.Number("DvSpace2"), Visibility = Visibility.Collapsed };
+        var list = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
         lists[setting] = list;
 
         return PageParts.Card([PageParts.CardTitle(BotDefaultChoices.Title(setting)), .. controls, apply, list]);
@@ -240,7 +233,6 @@ public sealed class BotDefaultsPage : Screen
         foreach (var list in lists.Values)
         {
             list.Children.Clear();
-            list.Shown(false);
         }
 
         if (preview is null || !lists.TryGetValue(preview.Setting, out var host))
@@ -248,7 +240,6 @@ public sealed class BotDefaultsPage : Screen
             return;
         }
 
-        host.Shown(true);
         if (model.PreviewNote is { } note)
         {
             host.Children.Add(new StatusNote { Kind = NoteKind.Info, Text = note });
@@ -267,11 +258,10 @@ public sealed class BotDefaultsPage : Screen
         var name = preview.Setting == BotDefaultChoices.Lock
             ? BotDefaultsViewModel.LockListName
             : $"{BotDefaultsViewModel.ApplyLabel}: {BotDefaultChoices.Title(preview.Setting)}";
-        var rows = new NamedGroup(name, "DvSpace2") { Role = AutomationControlType.List };
+        var rows = new NamedGroup(name, "DvSpace3") { Role = AutomationControlType.List };
         foreach (var change in preview.Changes)
         {
-            rows.Children.Add(BotParts.Column(
-                "DvSpace1",
+            rows.Children.Add(PageParts.Column(
                 Styles.Text(change.BotName, "DvTextLabel"),
                 Styles.Text(BotDefaultChoices.Now(change), "DvTextSecondary"),
                 Styles.Text(BotDefaultChoices.After(change), "DvTextSecondary")));
@@ -310,7 +300,6 @@ public sealed class BotDefaultsPage : Screen
         }
 
         noticeShown = state;
-        notice.Shown(state is not null);
         notice.Content = state switch
         {
             null => null,

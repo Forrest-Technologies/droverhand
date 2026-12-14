@@ -13,7 +13,7 @@ public sealed class UsagePage : Screen
     // period control; only what follows them is drawn again.
     private readonly SegmentedControl period = new() { Label = "Period", Options = UsagePageViewModel.Periods };
 
-    private readonly StackPanel content = new() { Spacing = Tokens.Number("DvSpace3") };
+    private readonly StackPanel content = new() { Spacing = Tokens.Number("DvSpace5") };
 
     private FocusLine? runsTitle;
 
@@ -132,9 +132,9 @@ public sealed class UsagePage : Screen
 
             foreach (var run in runs.Runs)
             {
-                var row = BotParts.Column("DvSpace1",
+                var row = PageParts.Column(
                     Styles.Text(Drover.Ui.Usage.UsageWords.Cost(run.Usage, runs.Currency)),
-                    new Link { Text = Drover.Ui.Usage.UsageWords.RunPlace(run), Address = UsagePageViewModel.ConversationOf(run), MinHeight = Targets.Minimum },
+                    new Link { Text = Drover.Ui.Usage.UsageWords.RunPlace(run), Address = UsagePageViewModel.ConversationOf(run) },
                     Styles.Text($"{Drover.Ui.Usage.UsageWords.Tokens(run.Usage.InputTokens)} tokens in, {Drover.Ui.Usage.UsageWords.Tokens(run.Usage.OutputTokens)} out", "DvTextCaption"));
                 if (Drover.Ui.Usage.UsageWords.LeftOut(run.Usage) is { } leftOut)
                 {

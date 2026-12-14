@@ -14,9 +14,9 @@ internal sealed class ImportForm : Grid
 
     private readonly Func<object, IEnumerable<UIElement>> review;
 
-    private readonly Facet frame = new() { Role = FacetRole.Frame, Padding = new(Tokens.Number("DvSpace3")) };
+    private readonly Facet frame = new() { Role = FacetRole.Frame, Padding = new(Tokens.Number("DvSpace4")) };
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace3") };
+    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace4") };
 
     private readonly TextBlock title = Parts.Heading(null, "DvTextH3", AutomationHeadingLevel.Level2);
 
@@ -74,7 +74,7 @@ internal sealed class ImportForm : Grid
         this.WhenShownOrRethemed(() =>
         {
             frame.Fill = Tokens.Brush(this, "DvBg1");
-            frame.Edge = Tokens.Brush(this, "DvLine");
+            frame.Edge = Tokens.Brush(this, "DvEdge");
         });
     }
 
@@ -145,7 +145,7 @@ internal sealed class ImportForm : Grid
         picker.Click += async (_, _) => await ChooseFile();
 
         var file = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
-        var line = new FlexPanel { Gap = Tokens.Number("DvSpace2"), RowGap = Tokens.Number("DvSpace1") };
+        var line = new FlexPanel { Gap = Tokens.Number("DvSpace3"), RowGap = Tokens.Number("DvSpace2") };
         (chosen.Parent as Panel)?.Children.Remove(chosen);
         line.Children.Add(picker);
         line.Children.Add(chosen);
@@ -207,7 +207,7 @@ internal sealed class ImportForm : Grid
 
     private FlexPanel Actions(params Button[] buttons)
     {
-        actions ??= new FlexPanel { Gap = Tokens.Number("DvSpace2"), RowGap = Tokens.Number("DvSpace1"), Justify = FlexJustify.End };
+        actions ??= new FlexPanel { Gap = Tokens.Number("DvSpace3"), RowGap = Tokens.Number("DvSpace2"), Justify = FlexJustify.End };
         actions.Children.Clear();
         foreach (var button in buttons)
         {

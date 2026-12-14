@@ -59,14 +59,19 @@ public sealed class InstructionBlockRow : Grid
         editing.Children.Add(text);
         editing.Children.Add(PageParts.Row(enabled, actions));
 
-        var heading = new FlexPanel { Gap = Tokens.Number("DvSpace2"), RowGap = Tokens.Number("DvSpace1") };
+        var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
         off.VerticalAlignment = VerticalAlignment.Center;
         heading.Children.Add(title);
         heading.Children.Add(off);
         reading.Children.Add(heading);
         reading.Children.Add(words);
 
-        Children.Add(PageParts.Card(editing, reading));
+        var card = new Facet { Padding = new(Tokens.Number("DvSpace4")) };
+        var column = new StackPanel();
+        column.Children.Add(editing);
+        column.Children.Add(reading);
+        card.Children.Add(column);
+        Children.Add(card);
     }
 
     #endregion

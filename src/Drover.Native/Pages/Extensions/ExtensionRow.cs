@@ -2,7 +2,7 @@ namespace Drover.Native.Pages;
 
 /// <summary>
 /// One installed extension on the extensions screen: the card holds its name and what it holds in one line. Beneath
-/// it stand the steps of its tool server and the themes and rules it offers.
+/// it stand the steps of its tool server, the themes and rules it offers, and the way to remove it, in words.
 /// </summary>
 internal sealed class ExtensionRow : Grid
 {
@@ -12,7 +12,7 @@ internal sealed class ExtensionRow : Grid
 
     private readonly ListCard card = new();
 
-    private readonly StackPanel beneath = new() { Spacing = Tokens.Number("DvSpace2") };
+    private readonly StackPanel beneath = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private ExtensionServerSteps? steps;
 
@@ -66,18 +66,10 @@ internal sealed class ExtensionRow : Grid
 
         if (model.CanEdit)
         {
-            var remove = new IconButton
-            {
-                Label = $"Remove {extension.Name}",
-                Icon = IconName.Remove,
-                HoverInk = "DvDanger",
-            };
-            remove.Click += (_, _) => model.AskToRemove(extension);
-            card.Trailing = remove;
-        }
-        else
-        {
-            card.Trailing = null;
+            var remove = BotParts.Action(ExtensionsViewModel.RemoveAction, () => model.AskToRemove(extension));
+            remove.HorizontalAlignment = HorizontalAlignment.Left;
+            AutomationProperties.SetName(remove, $"Remove {extension.Name}");
+            beneath.Children.Add(remove);
         }
 
         card.Beneath = beneath.Children.Count > 0 ? beneath : null;

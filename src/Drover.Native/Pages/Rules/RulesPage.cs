@@ -15,7 +15,7 @@ public sealed class RulesPage : Screen
 
     private readonly ContentPresenter notice = new();
 
-    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace3") };
+    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace4") };
 
     private readonly TextBlock memberNote = Styles.Text(RulesViewModel.MemberNote, "DvTextSecondary");
 

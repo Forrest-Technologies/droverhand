@@ -16,7 +16,7 @@ public sealed class VoicePage : Screen
     // What stands in for the rows: loading, a failed load, or nothing connected.
     private readonly ContentPresenter notice = new();
 
-    private readonly StackPanel rows = new() { Spacing = Tokens.Number("DvSpace2") };
+    private readonly StackPanel rows = new() { Spacing = Tokens.Number("DvSpace4") };
 
     private readonly TextBlock membersRead = Styles.Text(VoiceWords.MembersRead, "DvTextSecondary");
 
@@ -125,7 +125,7 @@ public sealed class VoicePage : Screen
     private static StackPanel NeedsModel()
     {
         var sentence = Styles.Text(VoiceWords.NeedsModel);
-        var connect = new Link { Text = VoiceWords.ConnectOne, Address = Addresses.Models, MinHeight = Targets.Minimum };
+        var connect = new Link { Text = VoiceWords.ConnectOne, Address = Addresses.Models };
         AutomationProperties.SetAutomationId(sentence, "VoiceNeedsModel");
         AutomationProperties.SetAutomationId(connect, "VoiceConnectOne");
         return PageParts.Column(sentence, connect);
@@ -149,7 +149,7 @@ public sealed class VoicePage : Screen
 
         if (model.CanEdit)
         {
-            body.Children.Add(new Link { Text = VoiceWords.MarkByHand, Address = Addresses.Models, MinHeight = Targets.Minimum });
+            body.Children.Add(new Link { Text = VoiceWords.MarkByHand, Address = Addresses.Models });
         }
 
         advanced.Body = body;

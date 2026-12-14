@@ -10,7 +10,7 @@ public sealed class UsageTable : Grid
 {
     #region Private Fields
 
-    // The bot and model columns share the most space. Long values and column names can wrap.
+    // The columns share the width as the web's table does: the bot's column gets the room, a figure is never broken.
     private static readonly double[] shares = [28, 22, 14, 14, 22];
 
     private readonly StackPanel column = new();
@@ -88,7 +88,7 @@ public sealed class UsageTable : Grid
         var grid = Columns();
         for (var index = 0; index < UsagePageViewModel.Columns.Count; index++)
         {
-            var heading = Styles.Text(UsagePageViewModel.Columns[index], "DvTextLabel");
+            var heading = Words(UsagePageViewModel.Columns[index], "DvTextLabel", noWrap: true);
             heading.Foreground = Tokens.Brush(this, "DvText2");
             AutomationProperties.SetAccessibilityView(heading, AccessibilityView.Raw);
             Place(grid, index, heading);
@@ -110,9 +110,9 @@ public sealed class UsageTable : Grid
 
     private static void Place(Grid grid, int index, FrameworkElement cell)
     {
-        var inset = new Border { Child = cell, Padding = Tokens.Space("DvSpace2", "DvSpace1") };
-        SetColumn(inset, index);
-        grid.Children.Add(inset);
+        cell.Margin = Tokens.Space("DvSpace3", "DvSpace2");
+        SetColumn(cell, index);
+        grid.Children.Add(cell);
     }
 
     #endregion
@@ -122,12 +122,8 @@ public sealed class UsageTable : Grid
     // One block for each bot, each figure with its column's name before it.
     private Border Block(UsageTableRow row)
     {
-        var block = new StackPanel
-        {
-            Padding = new(0, Tokens.Number("DvSpace1"), 0, Tokens.Number("DvSpace2")),
-            Spacing = Tokens.Number("DvSpace1"),
-        };
-        block.Children.Add(BotCell(row));
+        var block = new StackPanel { Padding = new(0, Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2")) };
+        block.Children.Add(Inset(BotCell(row)));
         block.Children.Add(Labeled(1, CostLines(row)));
         block.Children.Add(Labeled(2, FigureLines(2, row.TokensInOwnWords, row.TokensInBeneathWords, row.TokensInOwnWords, row.TokensInBeneathWords)));
         block.Children.Add(Labeled(3, FigureLines(3, row.TokensOutOwnWords, row.TokensOutBeneathWords, row.TokensOutOwnWords, row.TokensOutBeneathWords)));
@@ -135,15 +131,18 @@ public sealed class UsageTable : Grid
         return Ruled(block);
     }
 
-    // The label is drawn for the eye; the figures already say it to assistive technology.
-    private static Grid Labeled(int index, FrameworkElement figures)
+    private static FrameworkElement Inset(FrameworkElement cell)
     {
-        var line = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
-        line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        line.ColumnDefinitions.Add(new() { Width = new(2, GridUnitType.Star) });
-        var label = Styles.Text(UsagePageViewModel.Columns[index], "DvTextCaption");
+        cell.Margin = Tokens.Space("DvSpace3", "DvSpace1");
+        return cell;
+    }
+
+    // The label is drawn for the eye; the figures already say it to assistive technology.
+    private static StackPanel Labeled(int index, FrameworkElement figures)
+    {
+        var line = new StackPanel { Margin = Tokens.Space("DvSpace3", "DvSpace1") };
+        var label = Words($"{UsagePageViewModel.Columns[index]}:", "DvTextCaption");
         AutomationProperties.SetAccessibilityView(label, AccessibilityView.Raw);
-        SetColumn(figures, 1);
         line.Children.Add(label);
         line.Children.Add(figures);
         return line;
@@ -153,15 +152,14 @@ public sealed class UsageTable : Grid
 
     #region Cells
 
-    private Grid BotCell(UsageTableRow row)
+    private StackPanel BotCell(UsageTableRow row)
     {
-        var cell = new Grid
+        var cell = new StackPanel
         {
-            ColumnSpacing = Tokens.Number("DvSpace2"),
-            Padding = new(Math.Min(row.Depth, 4) * Tokens.Number("DvSpace2"), 0, 0, 0),
+            Orientation = Orientation.Horizontal,
+            Spacing = Tokens.Number("DvSpace2"),
+            Padding = new(row.Depth * Tokens.Number("DvSpace4"), 0, 0, 0),
         };
-        cell.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        cell.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         var avatar = new Avatar { BotName = row.BotName, Hue = row.Hue, Size = 24, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetAccessibilityView(avatar, AccessibilityView.Raw);
 
@@ -170,7 +168,8 @@ public sealed class UsageTable : Grid
         {
             Text = row.BotName,
             Address = row.Address,
-            MinHeight = Targets.Minimum,
+            Ink = "DvText",
+            HoverInk = "DvText",
             VerticalAlignment = VerticalAlignment.Center,
             FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[row.Chosen ? "DvWeightHeading" : "DvWeightLabel"],
         };
@@ -178,16 +177,14 @@ public sealed class UsageTable : Grid
         AutomationProperties.SetItemStatus(name, row.Chosen ? "Current" : string.Empty);
 
         cell.Children.Add(avatar);
-        var details = BotParts.Column(null, name);
-        SetColumn(details, 1);
-        cell.Children.Add(details);
+        cell.Children.Add(name);
         if (row.Removed)
         {
             // A removed bot's figures still count, so it stays in the crew and says it is gone.
-            var gone = Styles.Text("Removed", "DvTextCaption");
+            var gone = Words("removed", "DvTextCaption");
             gone.VerticalAlignment = VerticalAlignment.Center;
             AutomationProperties.SetAccessibilityView(gone, AccessibilityView.Raw);
-            details.Children.Add(gone);
+            cell.Children.Add(gone);
         }
 
         return cell;
@@ -196,15 +193,15 @@ public sealed class UsageTable : Grid
     private static StackPanel CostLines(UsageTableRow row)
     {
         var lines = new StackPanel();
-        lines.Children.Add(Figure(Styles.Text(row.CostOwn, "DvTextLabel").Inked("DvText"), row.CostOwn));
+        lines.Children.Add(Figure(Words(row.CostOwn, "DvTextBody", noWrap: true), row.CostOwn));
         if (row.CostBeneath is { } beneath)
         {
-            lines.Children.Add(Figure(BotParts.Hint(beneath), beneath));
+            lines.Children.Add(Figure(Words(beneath, "DvTextSecondary"), beneath));
         }
 
         if (row.LeftOut is { } leftOut)
         {
-            lines.Children.Add(Figure(BotParts.Hint(leftOut), leftOut));
+            lines.Children.Add(Figure(Words(leftOut, "DvTextSecondary"), leftOut));
         }
 
         return lines;
@@ -220,13 +217,11 @@ public sealed class UsageTable : Grid
     private StackPanel FigureLines(int index, string own, string? beneath, string ownWords, string? beneathWords)
     {
         var lines = new StackPanel();
-        var first = Styles.Text(own, "DvTextLabel").Inked("DvText");
-        AutomationProperties.SetName(first, Named(index, ownWords));
-        lines.Children.Add(first);
+        lines.Children.Add(Mono(own, Named(index, ownWords)));
         if (beneath is not null)
         {
-            var second = BotParts.Hint(beneath);
-            AutomationProperties.SetName(second, Named(index, beneathWords ?? beneath));
+            var second = Mono(beneath, Named(index, beneathWords ?? beneath));
+            second.Foreground = Tokens.Brush(this, "DvText2");
             lines.Children.Add(second);
         }
 
@@ -235,15 +230,29 @@ public sealed class UsageTable : Grid
 
     private TextBlock Mono(string text, string name)
     {
-        var mono = BotParts.Mono(text);
-        mono.MaxLines = 2;
-        mono.TextTrimming = TextTrimming.CharacterEllipsis;
-        ToolTipService.SetToolTip(mono, text);
+        var mono = new TextBlock
+        {
+            Text = text,
+            Style = (Style)Styles.Dictionary["DvTextCode"],
+            FontSize = Tokens.Number("DvText12"),
+            LineHeight = Tokens.Number("DvLine12"),
+            Foreground = Tokens.Brush(this, "DvText"),
+            TextWrapping = TextWrapping.Wrap,
+        };
         AutomationProperties.SetName(mono, name);
         return mono;
     }
 
     private static string Named(int index, string words) => $"{UsagePageViewModel.Columns[index]}: {words}";
+
+    private static TextBlock Words(string text, string style, bool noWrap = false)
+    {
+        var words = Styles.Text(text, style);
+        words.FontSize = Tokens.Number("DvText13");
+        words.LineHeight = Tokens.Number("DvLine13");
+        words.TextWrapping = noWrap ? TextWrapping.NoWrap : TextWrapping.Wrap;
+        return words;
+    }
 
     // A row's line below it, as the table draws one under each row.
     private Border Ruled(UIElement content) => new()

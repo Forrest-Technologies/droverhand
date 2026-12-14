@@ -9,7 +9,7 @@ internal sealed class AvatarConnectionView : Grid
 
     private readonly string provider;
 
-    private readonly Disclosure disclosure = new() { Dense = true };
+    private readonly Disclosure disclosure = new();
 
     private readonly Field key = new()
     {
@@ -22,9 +22,9 @@ internal sealed class AvatarConnectionView : Grid
 
     private readonly Button save = new();
 
-    private readonly Button disconnect = new() { Kind = ButtonKind.Danger };
+    private readonly Button disconnect = new();
 
-    private readonly Button retry = new() { HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Button retry = new();
 
     private readonly StatusNote loading = new();
 
@@ -54,9 +54,8 @@ internal sealed class AvatarConnectionView : Grid
             Text = $"Open {provider} dashboard for your API key",
             Address = dashboardUrl,
             OpensBeside = true,
-            MinHeight = Targets.Minimum,
         });
-        disclosure.Body = PageParts.Column(setup, key, PageParts.Row(save, disconnect), loading, problem, retry);
+        disclosure.Body = PageParts.Column(setup, key, save, disconnect, loading, problem, retry);
         Children.Add(disclosure);
         disclosure.RegisterPropertyChangedCallback(Disclosure.OpenProperty, async (_, _) =>
         {

@@ -147,21 +147,21 @@ public sealed class StatusPage : Screen
         };
         var name = Styles.Text(row.Name);
         name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
-        var head = new FlexPanel { Gap = Tokens.Number("DvSpace2"), RowGap = Tokens.Number("DvSpace1"), Justify = FlexJustify.SpaceBetween };
+        var head = new FlexPanel { Gap = Tokens.Number("DvSpace3"), RowGap = Tokens.Number("DvSpace2"), Justify = FlexJustify.SpaceBetween };
         head.Children.Add(name);
-        head.Children.Add(new Badge { Kind = kind, Text = word, Wraps = true });
-        var entry = new StackPanel();
+        head.Children.Add(new Badge { Kind = kind, Text = word });
+        var entry = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         entry.Children.Add(head);
-        entry.Children.Add(BotParts.Hint(row.Summary));
+        entry.Children.Add(Styles.Text(row.Summary, "DvTextSecondary"));
         if (row.CheckedAt is { } at)
         {
-            entry.Children.Add(Styles.Text($"Checked {at.ToLocalTime():d MMM yyyy, HH:mm}", "DvTextCaption"));
+            entry.Children.Add(Styles.Text($"checked {at.ToLocalTime():d MMM, HH:mm}", "DvTextCaption"));
         }
 
         var line = new Border
         {
             Child = entry,
-            Padding = new(0, Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2")),
+            Padding = new(0, Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3")),
             BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0),
         };
         line.WhenShownOrRethemed(() => line.BorderBrush = Tokens.Brush(line, "DvLine"));

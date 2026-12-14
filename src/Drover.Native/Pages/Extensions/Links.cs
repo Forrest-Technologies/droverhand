@@ -1,6 +1,6 @@
 namespace Drover.Native.Pages;
 
-/// <summary>The links of the extensions screens, as tall as a control.</summary>
+/// <summary>The links of the extensions screens: the main text color, underlined, as tall as a control.</summary>
 internal static class Links
 {
     #region Public Methods
@@ -9,6 +9,8 @@ internal static class Links
     {
         Text = text,
         Address = address,
+        Ink = "DvText",
+        HoverInk = "DvText",
         MinHeight = Targets.Minimum,
         VerticalContentAlignment = VerticalAlignment.Center,
     };
