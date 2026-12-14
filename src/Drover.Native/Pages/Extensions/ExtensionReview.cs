@@ -89,7 +89,7 @@ internal static class ExtensionReview
 
     private static StackPanel Block(string heading)
     {
-        var block = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+        var block = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
         block.Children.Add(Parts.Title(heading, AutomationHeadingLevel.Level3));
         return block;
     }
@@ -99,7 +99,7 @@ internal static class ExtensionReview
         var server = Block("Tool server");
         server.Children.Add(Parts.Machine(connection.Host, "DvText20", "DvText"));
 
-        var facts = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+        var facts = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
         facts.Children.Add(Parts.Fact("Called", Parts.Body(connection.Name)));
         facts.Children.Add(Parts.Fact("Full address", Parts.Machine(connection.Url, "DvText12", "DvText3")));
         facts.Children.Add(Parts.Fact(
@@ -155,20 +155,14 @@ internal static class ExtensionReview
         return server;
     }
 
-    /// <summary>A name and what is said of it, one pair a line.</summary>
+    /// <summary>A name and the description beneath it. Both can wrap in narrow sheets.</summary>
     public static StackPanel Lines(IEnumerable<(string Name, string About)> pairs, bool machine = false)
     {
         var lines = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         foreach (var (name, about) in pairs)
         {
-            var line = new Grid();
-            line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            var said = Parts.Body(string.IsNullOrWhiteSpace(about) ? null : $": {about}");
-            Grid.SetColumn(said, 1);
-            line.Children.Add(machine ? Parts.Machine(name, "DvText12", "DvText3") : Parts.Body(name));
-            line.Children.Add(said);
-            lines.Children.Add(line);
+            var title = machine ? Parts.Machine(name, "DvText12", "DvText2") : Parts.Body(name);
+            lines.Children.Add(string.IsNullOrWhiteSpace(about) ? title : BotParts.Column(null, title, Parts.Small(about)));
         }
 
         return lines;

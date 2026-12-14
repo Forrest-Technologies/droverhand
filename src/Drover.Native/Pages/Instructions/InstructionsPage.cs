@@ -15,7 +15,7 @@ public sealed class InstructionsPage : Screen
 
     private readonly ContentPresenter notice = new();
 
-    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace6") };
+    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace4") };
 
     private readonly TextArea style = new()
     {
@@ -25,9 +25,13 @@ public sealed class InstructionsPage : Screen
         MaxLength = FieldLimits.OutputStyle,
     };
 
-    private readonly Button clearStyle = new() { Content = InstructionsViewModel.ClearStyleLabel };
+    private readonly Button clearStyle = new()
+    {
+        Content = InstructionsViewModel.ClearStyleLabel,
+        HorizontalAlignment = HorizontalAlignment.Left,
+    };
 
-    private readonly StackPanel blocks = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel blocks = new() { Spacing = Tokens.Number("DvSpace2") };
 
     private readonly TextBlock noBlocks = Styles.Text(InstructionsViewModel.NoBlocks, "DvTextSecondary");
 

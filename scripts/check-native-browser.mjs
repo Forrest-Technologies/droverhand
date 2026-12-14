@@ -2274,7 +2274,7 @@ try {
                     || name === 'conversation-picker' || name === 'conversation-quick-replies'
                     || name === 'conversation-reactions' || name === 'conversation-outreach' || name === 'conversation-card-answer-quote' || name === 'conversation-reply'
                     || name === 'conversation-picker-answered-elsewhere' || sharedCardScenes.includes(name) || formScenes.includes(name)
-                    || Object.hasOwn(displayCalls, name)) {
+                    || page.url() === 'about:blank' || Object.hasOwn(displayCalls, name)) {
                     // A fresh runtime, so the conversation reads from the start and meets the failed answer.
                     await page.goto(`${origin}${target}`);
                     await page.locator('.uno-loader').waitFor({ state: 'hidden', timeout: 60000 });
@@ -3281,7 +3281,12 @@ try {
                     await checkLeavingNewBot(page, titleBefore, () => botCreates);
                 }
                 if (name === 'usage') {
-                    await page.getByRole('link', { name: 'Sample bot', exact: true }).dispatchEvent('click');
+                    const usageBot = page.getByRole('link', { name: 'Sample bot', exact: true });
+                    const bounds = await settledCanvasBounds(page, usageBot);
+                    assert(bounds.x >= 0 && bounds.x + bounds.width <= width + 1 && bounds.height >= 32,
+                        'The bot link fits the usage row and keeps a full pointer target.');
+                    if (width === 360) await clickOnCanvas(page, usageBot);
+                    else await usageBot.press('Enter');
                     await page.waitForURL(url => url.searchParams.get('bot') === botId);
                     await page.getByText("Sample bot's most expensive runs in the last 30 days", { exact: true })
                         .waitFor({ state: 'attached' });
