@@ -3730,6 +3730,7 @@ public sealed class SandboxControlTests(PostgresServer postgres)
             db.Bots.Add(group);
             db.BotAncestors.Add(new BotAncestor { AncestorBotId = group.Id, DescendantBotId = group.Id, Distance = 0 });
             var bot = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            bot.SandboxPolicy = SandboxPolicy.Subtree;
             bot.ParentBotId = group.Id;
             bot.Depth = 1;
             db.BotAncestors.Add(new BotAncestor { AncestorBotId = group.Id, DescendantBotId = bot.Id, Distance = 1 });

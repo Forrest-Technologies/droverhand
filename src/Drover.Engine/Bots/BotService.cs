@@ -701,8 +701,8 @@ public sealed class BotService(
     }
 
     /// <summary>
-    /// Retires the sandboxes a change of a bot's policy takes from their owners. Only a subtree share above them
-    /// decides for the bots beneath, so they are looked at only when the old or the new policy is subtree. The caller
+    /// Retires the sandboxes a change of a bot's policy takes from their owners. Only a change to or from subtree
+    /// can affect descendants that also share. The caller
     /// holds the tree lock, so no other change to the tree moves an owner while this works it out.
     /// </summary>
     private async Task<List<Guid>> RetireForPolicy(Guid botId, SandboxPolicy former, SandboxPolicy policy, CancellationToken cancellationToken)
@@ -721,7 +721,7 @@ public sealed class BotService(
     }
 
     /// <summary>
-    /// Retires the sandboxes a move takes from their owners: a bot of the moved branch that comes beneath a subtree
+    /// Retires the sandboxes a move takes from their owners: a sharing bot of the moved branch that joins a subtree
     /// share no longer owns its own. Worked out before the move, from the branch's own path and the new parent's.
     /// </summary>
     private async Task<List<Guid>> RetireForMove(Bot bot, Bot? parent, CancellationToken cancellationToken)
@@ -1200,7 +1200,7 @@ public sealed class BotService(
 
         if (defaults.SandboxPolicy is SandboxPolicy.Named)
         {
-            return "A new bot's sandbox is none, private, or shared with the bots beneath it.";
+            return "A new bot's sandbox is none, private, or shared with other bots set to share in its branch.";
         }
 
         if (defaults.SandboxNetwork is NetworkAccess.Allowlist)

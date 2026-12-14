@@ -203,7 +203,7 @@ Not built yet: `sandbox.enter`, and the terminal view in the activity screen. Th
 | Policy | Who shares one environment |
 | --- | --- |
 | `private` (default) | The bot alone |
-| `subtree` | The bot and all its descendants |
+| `subtree` | The bot and descendants also set to `subtree` |
 | `named` | The bot and the bots listed in `bot_sandbox_shares` |
 
 A **sharing group** is the set of bots that share one environment. Each group has an id; a private bot is a group of one.
@@ -227,7 +227,7 @@ Provider accounts: on a self-hosted server each space uses the operator's key. O
 
 ### Working in another bot's environment
 
-`sandbox.run` and the file tools take an optional `environment` argument: the handle of another bot. The broker resolves that bot's sharing group and allows the call when the caller is in that group, or the group's owner shares by name and lists the caller. A `named` member's own sandbox is its own; it reaches the shared one only by naming the owner. In a `subtree` share the highest bot on the path whose policy is `subtree` owns the sandbox, whatever the bots below it say for themselves. Siblings cannot reach each other's sandboxes, and neither can a parent reach a child's: the `sandbox.enter` grant that would let an ancestor direct a child's work there is not built yet (it waits for delegation).
+`sandbox.run` and the file tools take an optional `environment` argument: the handle of another bot. The broker resolves that bot's sharing group and allows the call when the caller is in that group, or the group's owner shares by name and lists the caller. A `named` member's own sandbox is its own; it reaches the shared one only by naming the owner. In a `subtree` share the highest bot on the path whose policy is `subtree` owns the sandbox, for bots set to `subtree`. Private and named bots use their own desktop, files and network settings even beneath that owner. Existing shared files remain with their owner. They are never copied to a newly isolated bot. Siblings cannot reach each other's sandboxes, and neither can a parent reach a child's: the `sandbox.enter` grant that would let an ancestor direct a child's work there is not built yet (it waits for delegation).
 
 ### When a bot is removed
 
@@ -256,14 +256,14 @@ A change of policy can take a sandbox from its owner, and nothing would use or c
 | Change | What happens |
 | --- | --- |
 | A bot set to `none` | Its own sandbox is retired. A `subtree` owner set to `none` loses the share too, and each bot beneath it gets its own sandbox on its next use. |
-| A bot set to `subtree` | Each bot beneath it that owned a sandbox now works in this bot's, so each of their sandboxes is retired. This bot keeps its own. |
+| A bot set to `subtree` | Only bots set to `subtree` join the highest subtree owner. Retire a sandbox only if its bot loses ownership. |
 | A `subtree` owner set to `private` or `named` | It keeps its sandbox. The bots beneath it get their own on their next use. |
 | `private` and `named`, either way | Nothing is retired. |
 
 As built:
 
 - `BotService.Update`, when the edit changes the policy, takes the tree lock before it locks any sandbox row (the order `Remove` and `Move` keep, so they cannot deadlock), reads the bot's stored policy again under the lock to decide whether it changed, then looks at the bot and, when the old or the new policy is `subtree`, every bot beneath it that is not removed. For each one with a live sandbox (`SandboxRepository.ListLiveOwners`) it works out the path as it will be after the edit (the stored path with the edited bot's entry carrying the new policy) and asks `SandboxGroups.StillOwns`; a bot that no longer owns its sandbox has it retired (`RetireLiveForOwner`, due after the retention period). A save that does not change the policy takes no tree lock and retires nothing. A change of the Desktop switch still retires the bot's sandbox due now, and runs first.
-- `BotService.Move` does the same for the moved bot and every bot beneath it, from their paths as they will be beneath the new parent, so a bot moved beneath a `subtree` share has its own sandbox retired.
+- `BotService.Move` does the same for the moved bot and every bot beneath it, from their paths as they will be beneath the new parent, so only bots joining a different owner have their sandboxes retired.
 - The `bot.updated` or `bot.moved` audit row names the bots whose sandbox was retired (`retired_sandbox_owner_ids`).
 - After the provider creates a sandbox, the broker locks the space and tree and then checks the owner's current policy and path before locking the sandbox row. If the bot no longer owns a sandbox, the row is retired for the usual retention period. This covers a first row inserted after a policy save had already looked for live rows.
 - A sandbox retired while the provider was still making it stays retiring when the making ends: the broker records the provider's id and token on the row and leaves its state, so the sweep pauses and destroys what was made. A row the sweep had already cleared as a creation left behind is retired again, due now.
@@ -271,7 +271,7 @@ As built:
 - A sandbox kept for its retention is not being replaced: the state reads `replacing` only while a retired sandbox of the owner is due. A bot set to `none` and back reads `none` and makes a new sandbox on its next use.
 - The migration `RetireStrandedSandboxes` retired, once, every live sandbox left behind before this: one whose owner has policy `none` or was removed, or sits beneath a `subtree` bot that is not removed. It kept each for seven days.
 
-Proof, in `SandboxSweepTests`: `A_bot_set_to_no_sandbox_has_its_sandbox_retired_paused_and_destroyed_after_its_retention`, `A_parent_that_starts_sharing_with_its_subtree_retires_the_sandboxes_of_the_bots_beneath_it`, `A_subtree_owner_set_to_private_keeps_its_sandbox`, `A_subtree_owner_set_to_no_sandbox_has_its_sandbox_retired`, `A_private_bot_set_to_share_by_name_keeps_its_sandbox`, `A_save_with_no_policy_change_retires_nothing_and_does_not_wait_for_the_tree` and `A_bot_moved_beneath_a_subtree_share_has_its_sandbox_and_its_branchs_retired`; in `SandboxControlTests`: `A_sandbox_kept_for_its_retention_does_not_read_as_being_replaced`; in `RetireStrandedSandboxesMigrationTests`: `A_stranded_sandbox_of_each_shape_is_retired_in_every_space_and_a_correctly_owned_one_is_left_alone`.
+Proof, in `SandboxSweepTests`: `A_bot_set_to_no_sandbox_has_its_sandbox_retired_paused_and_destroyed_after_its_retention`, `A_parent_that_starts_sharing_with_its_subtree_retires_the_sandboxes_of_the_bots_beneath_it`, `A_subtree_owner_set_to_private_keeps_its_sandbox`, `A_subtree_owner_set_to_no_sandbox_has_its_sandbox_retired`, `A_private_bot_set_to_share_by_name_keeps_its_sandbox`, `A_save_with_no_policy_change_retires_nothing_and_does_not_wait_for_the_tree` and `Moving_a_sharing_bot_retires_its_sandbox_but_keeps_its_private_child_isolated`; in `SandboxControlTests`: `A_sandbox_kept_for_its_retention_does_not_read_as_being_replaced`; in `RetireStrandedSandboxesMigrationTests`: `A_stranded_sandbox_of_each_shape_is_retired_in_every_space_and_a_correctly_owned_one_is_left_alone`.
 
 ### Retiring and the sweep
 

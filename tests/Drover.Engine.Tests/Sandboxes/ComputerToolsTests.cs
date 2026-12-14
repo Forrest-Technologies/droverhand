@@ -488,6 +488,7 @@ public sealed class ComputerToolsTests(PostgresServer postgres)
             db.BotAncestors.Add(new BotAncestor { AncestorBotId = owner.Id, DescendantBotId = owner.Id, Distance = 0 });
             db.BotAncestors.Add(new BotAncestor { AncestorBotId = owner.Id, DescendantBotId = world.BotId, Distance = 1 });
             var member = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
+            member.SandboxPolicy = SandboxPolicy.Subtree;
             member.ParentBotId = owner.Id;
             member.Depth = 1;
             return owner.Id;

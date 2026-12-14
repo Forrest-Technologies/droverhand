@@ -161,7 +161,7 @@ public sealed partial class BotDefaultsViewModel(DroverApi api, SessionState ses
     [
         new("none", "No sandbox"),
         new("private", "Its own sandbox"),
-        new("subtree", "Shared with the bots beneath it"),
+        new("subtree", "Shared with bots in this branch that also opt in"),
     ];
 
     /// <summary>Off always; open where this server lets a sandbox reach the internet.</summary>

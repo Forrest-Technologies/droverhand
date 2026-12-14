@@ -231,7 +231,7 @@ public sealed class DockerComputerLiveTests(PostgresServer postgres)
             var owner = await db.Bots.SingleAsync(found => found.Id == world.BotId, RunWorld.Token);
             owner.SandboxPolicy = SandboxPolicy.Subtree;
             owner.SandboxSettings = new SandboxSettings { Network = NetworkAccess.Off, IdleTimeoutMinutes = 5, Desktop = true };
-            var member = LiveBot(world, "member", SandboxPolicy.Private, desktop: false, owner.Id);
+            var member = LiveBot(world, "member", SandboxPolicy.Subtree, desktop: false, owner.Id);
             var lender = LiveBot(world, "lender", SandboxPolicy.Named, desktop: false, parentId: null);
             var borrower = LiveBot(world, "borrower", SandboxPolicy.Private, desktop: true, parentId: null);
             db.Bots.AddRange(member, lender, borrower);
