@@ -42,6 +42,19 @@ public sealed class VoicePage : Screen
         layout.Body.Add(deviceNote);
         layout.Body.Add(notice);
         layout.Body.Add(rows);
+        // A picker and its sample button move together when the voice options load or the
+        // pane changes width. Refresh their browser bounds after the rows have been arranged.
+        if (OperatingSystem.IsBrowser())
+        {
+            rows.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (rows.IsLoaded)
+                {
+                    SemanticTree.PutBack(rows);
+                }
+            });
+        }
+
         layout.Body.Add(saveProblem);
         layout.Body.Add(membersRead);
         simli = new(model.Simli, "Simli", "https://app.simli.com/");

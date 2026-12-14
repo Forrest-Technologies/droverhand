@@ -475,8 +475,11 @@ public sealed class Composer : Grid
         AutomationProperties.SetName(microphone, voice.ButtonLabel);
         ToolTipService.SetToolTip(microphone, voice.ButtonLabel);
         discard.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        voiceStatus.Visibility = listens && recording ? Visibility.Visible : Visibility.Collapsed;
+        // The browser builds a text node when the timer becomes visible. Wait for the first
+        // reading so a pending microphone permission cannot leave a permanently empty node.
         voiceStatus.Text = voice.Elapsed;
+        AutomationProperties.SetName(voiceStatus, voice.Elapsed);
+        voiceStatus.Visibility = listens && recording && voice.Elapsed.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         writing.Visibility = listens && voice.Phase is VoicePhase.Writing ? Visibility.Visible : Visibility.Collapsed;
         var bottomMargin = (Targets.Minimum - voiceStatus.LineHeight) / 2;
         voiceStatus.Margin = new(voiceStatus.Margin.Left, 0, 0, bottomMargin);

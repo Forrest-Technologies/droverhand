@@ -348,7 +348,12 @@ public sealed class CallSurface : Grid
         }
 
         var aspect = (double)liveAvatar.PixelWidth / liveAvatar.PixelHeight;
-        var maxHeight = Math.Min(3 * Tokens.Number("DvAvatar96"), MaxHeight / 2);
+        // Keep the full picture when the two control rows fit beneath it. In a very short
+        // window keep part of the call for video and let the controls scroll.
+        var controls = Math.Max(Targets.Minimum, state.DesiredSize.Height)
+            + Math.Max(Targets.Minimum, actions.DesiredSize.Height)
+            + box.Padding.Top + box.Padding.Bottom + (2 * layout.RowSpacing) + Tokens.Number("DvBorder");
+        var maxHeight = Math.Min(3 * Tokens.Number("DvAvatar96"), Math.Max(MaxHeight / 3, MaxHeight - controls));
         var maxWidth = Math.Min(layout.ActualWidth, Tokens.Number("DvImageWidth"));
         var nextWidth = Math.Min(maxWidth, maxHeight * aspect);
         var nextHeight = nextWidth / aspect;
