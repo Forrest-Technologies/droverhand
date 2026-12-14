@@ -79,7 +79,7 @@ public sealed class ReactionChips : Grid
 
         private readonly Icon icon = new() { Size = 16, VerticalAlignment = VerticalAlignment.Center };
 
-        private readonly TextBlock number = Styles.Text(null, "DvText12");
+        private readonly TextBlock number = Styles.Text(null, "DvTextCaption");
 
         private string? key;
 
@@ -104,9 +104,9 @@ public sealed class ReactionChips : Grid
             HoverFill = "DvBg3";
             Line = "DvLine";
             Ink = "DvText2";
-            Radius = "DvRadiusFull";
+            Radius = "DvRadiusControl";
             RingInside = true;
-            MinHeight = Targets.Minimum;
+            MinWidth = MinHeight = Targets.Minimum;
             Padding = new(Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"), 0);
             Click += async (_, _) =>
             {
@@ -150,6 +150,7 @@ public sealed class ReactionChips : Grid
         {
             base.Paint();
             icon.Foreground = Pressed ? Tokens.Brush(this, "DvEmber") : CurrentInk;
+            number.Foreground = CurrentInk;
         }
 
         private void SetPressed(bool pressed)

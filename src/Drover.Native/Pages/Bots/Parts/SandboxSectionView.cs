@@ -11,15 +11,17 @@ public sealed class SandboxSectionView : EditorPart
 
     private readonly StatusNote provider = new();
 
-    private readonly FlowPanel live = new() { Gap = Tokens.Number("DvSpace4") };
+    private readonly FlowPanel live = new() { Gap = Tokens.Number("DvSpace2") };
 
-    private readonly TextBlock liveWords = Styles.Text(null).Inked("DvText2");
+    private readonly Badge liveState = new() { Wraps = true };
+
+    private readonly TextBlock lastUsed = Styles.Text(null, "DvTextCaption");
 
     private readonly Link openSandbox = new() { Text = SandboxSectionViewModel.OpenSandbox };
 
-    private readonly FlowPanel git = new() { Gap = Tokens.Number("DvSpace4") };
+    private readonly FlowPanel git = new() { Gap = Tokens.Number("DvSpace2") };
 
-    private readonly TextBlock gitWords = Styles.Text(null).Inked("DvText2");
+    private readonly TextBlock gitWords = BotParts.Hint();
 
     private readonly Link manageGit = new() { Text = SandboxSectionViewModel.ManageGit, Address = SandboxSectionViewModel.GitAddress };
 
@@ -33,7 +35,7 @@ public sealed class SandboxSectionView : EditorPart
 
     private readonly StackPanel shareBoxes = new();
 
-    private readonly StackPanel settings = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel settings = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly SegmentedControl network;
 
@@ -44,6 +46,8 @@ public sealed class SandboxSectionView : EditorPart
     private readonly TextArea hosts;
 
     private readonly Field idle;
+
+    private readonly StackPanel desktopOptions;
 
     private readonly Switch desktop;
 
@@ -81,9 +85,12 @@ public sealed class SandboxSectionView : EditorPart
         defaultMark = new SpaceDefaultMark(editor, BotDefaultChoices.Sandbox);
         Parts.Add(defaultMark);
         var part = editor.SandboxPart;
-        liveWords.VerticalAlignment = VerticalAlignment.Center;
+        openSandbox.FontSize = manageGit.FontSize = Tokens.Number("DvText13");
+        lastUsed.VerticalAlignment = VerticalAlignment.Center;
+        lastUsed.TextWrapping = TextWrapping.Wrap;
         openSandbox.MinHeight = Targets.Minimum;
-        live.Children.Add(liveWords);
+        live.Children.Add(liveState);
+        live.Children.Add(lastUsed);
         live.Children.Add(openSandbox);
         gitWords.VerticalAlignment = VerticalAlignment.Center;
         gitWords.TextWrapping = TextWrapping.Wrap;
@@ -111,16 +118,18 @@ public sealed class SandboxSectionView : EditorPart
             new StatusNote { Text = SandboxSectionViewModel.CannotSee },
             OpenSection(SandboxSectionViewModel.OpenModel, BotEditorViewModel.ModelSection));
 
+        var access = BotParts.Column("DvSpace1", BotParts.ChoiceLabel(SandboxSectionViewModel.NetworkWord), network, noOpenNetwork, openNetworkWarning, hosts);
+        desktopOptions = BotParts.Column("DvSpace1", desktop, desktopHint);
+        var choices = new PairPanel { Children = { access, idle } };
         foreach (var child in new UIElement[]
         {
-            BotParts.Column("DvSpace1", BotParts.ChoiceLabel(SandboxSectionViewModel.NetworkWord), network), noOpenNetwork, openNetworkWarning, hosts, idle, desktop, desktopHint,
-            readBy, noDesktop, sandboxGrant, screenGrant, cannotSee,
+            choices, desktopOptions, readBy, noDesktop, sandboxGrant, screenGrant, cannotSee,
         })
         {
             settings.Children.Add(child);
         }
 
-        foreach (var child in new UIElement[] { provider, live, git, policy, meaning, noOtherBots, share, settings })
+        foreach (var child in new UIElement[] { provider, live, git, BotParts.Column("DvSpace1", policy, meaning), noOtherBots, share, settings })
         {
             Parts.Add(child);
         }
@@ -135,9 +144,16 @@ public sealed class SandboxSectionView : EditorPart
         defaultMark.Show(Editor.FollowsDefault(BotDefaultChoices.Sandbox));
         var part = Editor.SandboxPart;
         provider.Show(part.ProviderNote);
-        live.Shown(part.Live is not null);
-        liveWords.Show(part.Live);
-        openSandbox.Address = part.SandboxAddress;
+        var status = part.Live;
+        live.Shown(status is not null);
+        if (status is { } current)
+        {
+            liveState.Text = current.State;
+            liveState.Kind = current.Kind;
+            lastUsed.Shown(current.LastUsed is not null).Show(current.LastUsed);
+            openSandbox.Address = part.SandboxAddress;
+        }
+
         git.Shown(part.GitLine is not null);
         gitWords.Show(part.GitLine);
         manageGit.Shown(part.ManagesGit);
@@ -153,8 +169,8 @@ public sealed class SandboxSectionView : EditorPart
         hosts.Shown(part.HostsShown).Show(Draft.AllowedHosts);
         idle.Placeholder = part.IdlePlaceholder;
         idle.Show(Draft.IdleTimeoutMinutes);
-        desktop.Shown(part.DesktopShown).Show(Draft.Desktop);
-        desktopHint.Shown(part.DesktopShown);
+        desktopOptions.Shown(part.DesktopShown);
+        desktop.Show(Draft.Desktop);
         readBy.Shown(part.ReadByShown);
 
         if (part.ReadByShown)
@@ -165,10 +181,12 @@ public sealed class SandboxSectionView : EditorPart
         noDesktop.Shown(part.NoDesktopShown);
         sandboxGrant.Shown(part.SandboxGrantShown);
         sandboxGrantWords.Show(part.SandboxGrantWords);
-        ShowAction(sandboxGrantAction, part.SandboxStanding, part.SandboxGrantAction);
+        var sameLink = part.ScreenGrantShown && part.ScreenGrantAction == SandboxSectionViewModel.OpenTools
+            && part.SandboxGrantAction == part.ScreenGrantAction;
+        ShowAction(sandboxGrantAction, sameLink ? null : part.SandboxGrantAction);
         screenGrant.Shown(part.ScreenGrantShown);
         screenGrantWords.Show(part.ScreenGrantWords);
-        ShowAction(screenGrantAction, part.ScreenStanding, part.ScreenGrantAction);
+        ShowAction(screenGrantAction, part.ScreenGrantAction);
         cannotSee.Shown(part.CannotSeeShown);
     }
 
@@ -195,12 +213,10 @@ public sealed class SandboxSectionView : EditorPart
         }
     }
 
-    // Allowing is the primary action; once allowed, the button only leads to the Tools section.
-    private static void ShowAction(Button button, ToolStanding standing, string? label)
+    private static void ShowAction(Button button, string? label)
     {
         button.Shown(label is not null);
         button.Content = label;
-        button.Kind = SandboxSectionViewModel.Allows(standing) ? ButtonKind.Primary : ButtonKind.Quiet;
     }
 
     private void Act(ToolStanding standing, Action allow)

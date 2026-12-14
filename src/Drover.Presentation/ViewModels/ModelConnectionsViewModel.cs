@@ -168,12 +168,11 @@ public sealed partial class ModelConnectionsViewModel(
     public string? OffWords(ModelConnectionSummary connection) =>
         IsOff(connection) ? $"The operator of this server switched {KindName(connection)} off." : null;
 
+    /// <summary>The provider and the stored key, separate from the status and when it was checked.</summary>
     public string Facts(ModelConnectionSummary connection)
     {
-        var kindWords = KindName(connection);
-        var key = connection.HasKey ? "key stored" : "no key";
-        var checkedWords = connection.LastCheckedAt is { } at ? $"checked {at.ToLocalTime():g}" : "never checked";
-        return $"{kindWords} · {key} · {checkedWords}";
+        var kind = KindName(connection);
+        return connection.HasKey ? $"{kind} key stored" : $"No key stored for {kind}";
     }
 
     /// <summary>The sign-in kind of a connection, as the server describes it, or null for a key connection.</summary>
@@ -192,7 +191,7 @@ public sealed partial class ModelConnectionsViewModel(
 
         return connection.SignIn?.Status switch
         {
-            ModelSignInStatuses.Active => connection.SignIn.AccountLabel is { Length: > 0 } label ? $"Using {provider} {noun} · {label}" : $"Using {provider} {noun}",
+            ModelSignInStatuses.Active => connection.SignIn.AccountLabel is { Length: > 0 } label ? label : $"Using {provider} {noun}",
             ModelSignInStatuses.NeedsSignIn => $"Your {provider} sign-in has ended.",
             ModelSignInStatuses.SignedOut => $"Signed out of your {provider} {noun}.",
             ModelSignInStatuses.None => $"Sign in with your own {provider} {noun} to use it.",

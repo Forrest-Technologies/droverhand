@@ -16,6 +16,8 @@ internal sealed class ModelTrigger : StackPanel
         FontFamily = Tokens.FontUi,
         FontSize = Tokens.Number("DvText14"),
         TextWrapping = TextWrapping.Wrap,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        MaxLines = 2,
         VerticalAlignment = VerticalAlignment.Center,
     };
 
@@ -44,6 +46,8 @@ internal sealed class ModelTrigger : StackPanel
         // they follow it when the section opens and moves it, which they would not if they were placed from the section.
         AutomationProperties.SetName(this, $"{ModelSectionViewModel.ModelLabel} choice");
         connection.Margin = new(0);
+        connection.TextWrapping = TextWrapping.NoWrap;
+        connection.TextTrimming = TextTrimming.CharacterEllipsis;
         connection.VerticalAlignment = VerticalAlignment.Center;
 
         var words = new FlowPanel { Gap = Tokens.Number("DvSpace2"), VerticalAlignment = VerticalAlignment.Center };

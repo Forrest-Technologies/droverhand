@@ -26,7 +26,7 @@
     <TextBlock x:Name="Loading" Style="{StaticResource DvTextParagraph}" Foreground="{ThemeResource DvText2Brush}" AutomationProperties.LiveSetting="Polite" />
     <TextBlock x:Name="NoBotForMember" Style="{StaticResource DvTextParagraph}" Foreground="{ThemeResource DvText2Brush}" />
     <TextBlock x:Name="MemberHint" Style="{StaticResource DvTextParagraph}" Foreground="{ThemeResource DvText2Brush}" />
-    <pages:NamedGroup x:Name="Crew" Spacing="{StaticResource DvSpace3}" Role="List" />
+    <pages:NamedGroup x:Name="Crew" Spacing="{StaticResource DvSpace2}" Role="List" />
   </layouts:WorkLayout>
 
 </shell:Screen>

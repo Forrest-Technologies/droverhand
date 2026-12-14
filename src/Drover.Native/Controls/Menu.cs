@@ -71,7 +71,7 @@ public sealed class Menu : Grid
         Dp.Register<Menu, IconName?>(nameof(TriggerIcon), null, menu => menu.Describe());
 
     public static readonly DependencyProperty ShowTriggerLabelProperty =
-        Dp.Register<Menu, bool>(nameof(ShowTriggerLabel), true, menu => menu.Describe());
+        Dp.Register<Menu, bool>(nameof(ShowTriggerLabel), true, menu => menu.ShapeTrigger());
 
     public static readonly DependencyProperty HeaderProperty =
         Dp.Register<Menu, UIElement?>(nameof(Header), null, menu => menu.MarkListDirty());
@@ -211,6 +211,14 @@ public sealed class Menu : Grid
     #endregion
 
     #region Private Methods
+
+    private void ShapeTrigger()
+    {
+        var inset = ShowTriggerLabel ? Tokens.Number("DvSpace3") : 0;
+        trigger.Padding = new(inset, 0, inset, 0);
+        trigger.MinWidth = ShowTriggerLabel ? 0 : Targets.Minimum;
+        Describe();
+    }
 
     private void Describe()
     {

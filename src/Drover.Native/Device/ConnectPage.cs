@@ -11,7 +11,7 @@ public sealed class ConnectPage : Screen
 
     private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
 
-    private readonly Button connect = new() { Kind = ButtonKind.Primary, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Button connect = new() { Kind = ButtonKind.Primary, HorizontalAlignment = HorizontalAlignment.Stretch };
 
     #endregion
 
@@ -21,7 +21,7 @@ public sealed class ConnectPage : Screen
     {
         var heading = Styles.Text("Connect to DroverHand", "DvTextH2");
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level1);
-        var form = new StackPanel { Spacing = Tokens.Number("DvSpace4") };
+        var form = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
         form.Children.Add(address);
         form.Children.Add(problem);
         form.Children.Add(connect);

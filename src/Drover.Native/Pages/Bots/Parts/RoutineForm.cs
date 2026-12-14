@@ -57,9 +57,8 @@ public sealed class RoutineForm : NamedGroup
         });
         cancel = BotParts.Action(RoutinesSectionViewModel.Cancel, part.CancelForm);
         save = BotParts.Action(string.Empty, () => _ = part.Save(), ButtonKind.Primary);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2"), HorizontalAlignment = HorizontalAlignment.Right };
-        actions.Children.Add(cancel);
-        actions.Children.Add(save);
+        var actions = PageParts.Row(cancel, save);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
 
         foreach (var child in new UIElement[]
         {

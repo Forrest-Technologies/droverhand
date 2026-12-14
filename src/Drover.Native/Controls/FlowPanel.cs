@@ -6,12 +6,26 @@ namespace Drover.Native.Controls;
 /// </summary>
 public sealed class FlowPanel : Panel
 {
+    #region Private Fields
+
+    // Preserve line breaks chosen by Measure. Pixel rounding in Arrange can otherwise add a
+    // line after the parent has already reserved the height of this group.
+    private readonly List<(int First, int End, double Top, double Height)> rows = [];
+
+    #endregion
+
     #region Properties
 
     public static readonly DependencyProperty GapProperty = Dp.Register<FlowPanel, double>(nameof(Gap), 0, panel => panel.InvalidateMeasure());
 
     public static readonly DependencyProperty FullRowProperty =
-        DependencyProperty.RegisterAttached("FullRow", typeof(bool), typeof(FlowPanel), new PropertyMetadata(false));
+        DependencyProperty.RegisterAttached("FullRow", typeof(bool), typeof(FlowPanel), new PropertyMetadata(false, (child, _) =>
+        {
+            if (VisualTreeHelper.GetParent(child) is FlowPanel panel)
+            {
+                panel.InvalidateMeasure();
+            }
+        }));
 
     /// <summary>The space between items and between rows: a spacing token.</summary>
     public double Gap
@@ -30,61 +44,77 @@ public sealed class FlowPanel : Panel
 
     #endregion
 
-    #region Private Methods
+    #region Overrides
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        foreach (var child in Children)
+        rows.Clear();
+        var width = availableSize.Width;
+        var (rowWidth, y, rowHeight, widest) = (0d, 0d, 0d, 0d);
+        var first = 0;
+        var full = false;
+        for (var index = 0; index < Children.Count; index++)
         {
-            child.Measure(new(availableSize.Width, double.PositiveInfinity));
-        }
-
-        return Place(availableSize.Width, arrange: false);
-    }
-
-    protected override Size ArrangeOverride(Size finalSize)
-    {
-        Place(finalSize.Width, arrange: true);
-        return finalSize;
-    }
-
-    private Size Place(double width, bool arrange)
-    {
-        var (x, y, rowHeight, widest) = (0d, 0d, 0d, 0d);
-
-        foreach (var child in Children)
-        {
+            var child = Children[index];
+            child.Measure(new(width, double.PositiveInfinity));
             if (child.Visibility is Visibility.Collapsed)
             {
                 continue;
             }
 
-            var size = child.DesiredSize;
-            var full = GetFullRow(child);
-            var itemWidth = full && !double.IsInfinity(width) ? width : Math.Min(size.Width, double.IsInfinity(width) ? size.Width : width);
-
-            if (x > 0 && (full || x + itemWidth > width))
+            var itemWidth = WidthOf(child, width);
+            if (rowHeight > 0 && (full || GetFullRow(child) || rowWidth + Gap + itemWidth > width))
             {
-                (x, y, rowHeight) = (0, y + rowHeight + Gap, 0);
+                rows.Add((first, index, y, rowHeight));
+                (first, y, rowWidth, rowHeight) = (index, y + rowHeight + Gap, 0, 0);
             }
 
-            if (arrange)
-            {
-                child.Arrange(new(x, y, itemWidth, size.Height));
-            }
-
-            rowHeight = Math.Max(rowHeight, size.Height);
-            widest = Math.Max(widest, x + itemWidth);
-            x += itemWidth + Gap;
-
-            if (full)
-            {
-                (x, y, rowHeight) = (0, y + rowHeight + Gap, 0);
-            }
+            full = GetFullRow(child);
+            rowWidth += itemWidth + (rowWidth > 0 ? Gap : 0);
+            rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);
+            widest = Math.Max(widest, rowWidth);
         }
 
-        return new(double.IsInfinity(width) ? widest : Math.Min(widest, width), y + rowHeight - (rowHeight == 0 && y > 0 ? Gap : 0));
+        rows.Add((first, Children.Count, y, rowHeight));
+        return new(widest, y + rowHeight);
     }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        foreach (var row in rows)
+        {
+            ArrangeRow(row.First, row.End, row.Top, row.Height, finalSize.Width);
+        }
+
+        return finalSize;
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    // A status, a timestamp and an icon can have very different heights. Center each in its own
+    // target so a short child never stretches to the height of a wrapped neighbor.
+    private void ArrangeRow(int first, int end, double y, double height, double width)
+    {
+        var x = 0d;
+        for (var index = first; index < end; index++)
+        {
+            var child = Children[index];
+            if (child.Visibility is Visibility.Collapsed)
+            {
+                continue;
+            }
+
+            var itemWidth = WidthOf(child, width);
+            var itemHeight = child.DesiredSize.Height;
+            child.Arrange(new(x, y + ((height - itemHeight) / 2), itemWidth, itemHeight));
+            x += itemWidth + Gap;
+        }
+    }
+
+    private static double WidthOf(UIElement child, double width) =>
+        GetFullRow(child) && double.IsFinite(width) ? width : Math.Min(width, child.DesiredSize.Width);
 
     #endregion
 }

@@ -12,7 +12,7 @@ public sealed class MessageVersions : Grid
     // The switch and the action share a row, and the action wraps under the switch where the row is too narrow.
     private readonly FlowPanel line = new() { Gap = Tokens.Number("DvSpace2") };
 
-    private readonly StackPanel switcher = new() { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace1") };
+    private readonly Grid switcher = new() { ColumnSpacing = Tokens.Number("DvSpace1") };
 
     private readonly IconButton previous = new() { Icon = IconName.ChevronLeft, Label = ChatRows.PreviousVersion };
 
@@ -32,7 +32,13 @@ public sealed class MessageVersions : Grid
     public MessageVersions()
     {
         place.VerticalAlignment = VerticalAlignment.Center;
+        place.TextAlignment = TextAlignment.Center;
         AutomationProperties.SetAccessibilityView(place, AccessibilityView.Raw);
+        switcher.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        switcher.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        switcher.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        SetColumn(place, 1);
+        SetColumn(next, 2);
         switcher.Children.Add(previous);
         switcher.Children.Add(place);
         switcher.Children.Add(next);

@@ -29,7 +29,7 @@ internal sealed class ChoiceRow : PlainButton
         Content = content;
         HorizontalAlignment = HorizontalAlignment.Stretch;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        Padding = Tokens.Space("DvSpace3", "DvSpace2");
+        Padding = Tokens.Space("DvSpace2", "DvSpace1");
         RingInside = true;
         AutomationProperties.SetName(this, label);
         AutomationProperties.SetAccessibilityView(mark, AccessibilityView.Raw);

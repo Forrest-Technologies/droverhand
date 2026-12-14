@@ -39,7 +39,7 @@ public sealed class FileCard : Grid
 
     private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
 
-    private readonly TextBlock inlineName = Styles.Text(null);
+    private readonly TextBlock inlineName = Styles.Text(null, "DvTextLabel");
 
     private readonly TextBlock facts = Styles.Text(null, "DvTextCaption");
 
@@ -179,23 +179,33 @@ public sealed class FileCard : Grid
             }
         });
 
-        var body = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+        var body = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         body.Children.Add(picture);
         body.Children.Add(preview);
         body.Children.Add(cut);
-        inlineName.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
         inlineName.MaxLines = 1;
         inlineName.TextWrapping = TextWrapping.NoWrap;
         inlineName.TextTrimming = TextTrimming.CharacterEllipsis;
-        body.Children.Add(inlineName);
-        body.Children.Add(facts);
+        var identity = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        identity.Children.Add(inlineName);
+        identity.Children.Add(facts);
+
+        // The filename yields to the file's actions, which keep their full touch targets beside the details.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        actions.Children.Add(save);
+        actions.Children.Add(share);
+        actions.Children.Add(download);
+        var details = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        details.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        details.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        SetColumn(actions, 1);
+        details.Children.Add(identity);
+        details.Children.Add(actions);
+        body.Children.Add(details);
         body.Children.Add(caption);
         card.Body.Content = body;
 
         card.Actions.Children.Add(showAll);
-        card.Actions.Children.Add(save);
-        card.Actions.Children.Add(share);
-        card.Actions.Children.Add(download);
         card.Actions.Children.Add(openPreview);
         card.Actions.Children.Add(playMedia);
         FlowPanel.SetFullRow(nativePreview, true);
@@ -222,13 +232,13 @@ public sealed class FileCard : Grid
         this.WhenShownOrRethemed(batch.Draw);
         if (OperatingSystem.IsBrowser())
         {
-            // Uno can leave the download link at the top of the card, over the picture, when the
-            // body settles. Reposition the link once the actions have moved below the body.
+            // The browser can retain a stale download hit area over the picture as the body settles.
+            // Move it with the file details.
             card.Body.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (card.IsLoaded && download.Visibility is Visibility.Visible)
                 {
-                    SemanticTree.PutBack(card.Actions);
+                    SemanticTree.PutBack(actions);
                 }
             });
         }
@@ -341,6 +351,9 @@ public sealed class FileCard : Grid
             ? Visibility.Visible
             : Visibility.Collapsed;
         AutomationProperties.SetName(playMedia, $"Play {model.File.Name}");
+        card.Actions.Visibility = card.Actions.Children.Any(action => action.Visibility is Visibility.Visible)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         DrawMedia();
         ShowPreview();
     }

@@ -148,7 +148,7 @@ public sealed class Disclosure : Grid
     public static readonly DependencyProperty SummaryLinesProperty =
         Dp.Register<Disclosure, int>(nameof(SummaryLines), 0, section => section.Show());
 
-    public static readonly DependencyProperty InsetProperty = Dp.Register<Disclosure, string>(nameof(Inset), "DvSpace4", section => section.Show());
+    public static readonly DependencyProperty InsetProperty = Dp.Register<Disclosure, string>(nameof(Inset), "DvSpace3", section => section.Show());
 
     public static readonly DependencyProperty DenseProperty = Dp.Register<Disclosure, bool>(nameof(Dense), false, section => section.Show());
 
@@ -317,10 +317,11 @@ public sealed class Disclosure : Grid
         }
 
         var edge = Edge ?? Resting;
-        toggle.Padding = Tokens.Space(Inset, Dense ? "DvSpace2" : "DvSpace3");
+        toggle.Padding = Tokens.Space(Inset, Dense ? "DvSpace1" : "DvSpace2");
         if (frame is not null)
         {
-            body.Padding = new(Tokens.Number(Inset), Tokens.Number(Dense ? "DvSpace1" : "DvSpace2"), Tokens.Number(Inset), Tokens.Number(Dense ? "DvSpace3" : "DvSpace5"));
+            var inset = Tokens.Number(Inset);
+            body.Padding = new(inset, Tokens.Number("DvSpace1"), inset, Tokens.Number(Dense ? "DvSpace2" : "DvSpace3"));
             frame.Role = FacetRole.Frame;
             frame.Edge = Tokens.Brush(this, edge);
             fold.Show(Open);

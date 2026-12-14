@@ -16,13 +16,13 @@ public sealed class QuoteAbove : Grid
         Line = null,
         Radius = null,
         RingInside = true,
-        Padding = new(0, Tokens.Number(Targets.IsCoarse ? "DvSpace2" : "DvSpace1")),
+        Padding = new(0),
         MinHeight = Targets.Minimum,
         HorizontalAlignment = HorizontalAlignment.Stretch,
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
     };
 
-    private readonly StackPanel lines = new() { Spacing = Tokens.Number("DvSpace1") };
+    private readonly StackPanel lines = new();
 
     private readonly TextBlock author = Styles.Text(null, "DvTextCaption");
 

@@ -13,7 +13,7 @@ internal sealed class ModelPicker : Grid
 
     private readonly Flyout flyout = new();
 
-    private readonly Sheet sheet = new();
+    private readonly Sheet sheet = new() { BodyScrolls = true };
 
     private Control? anchor;
 
@@ -83,9 +83,7 @@ internal sealed class ModelPicker : Grid
             return;
         }
 
-        // The sheet holds the picker under its own header and inside its padding, and the picker takes what is left.
-        var chrome = (4 * Tokens.Number("DvSpace4")) + Targets.Minimum + Tokens.Number("DvBorder") + Tokens.Number("DvSpace7");
-        view.Height = Math.Max(0, root.Size.Height - chrome);
+        // The sheet measures the picker against the actual space above the keyboard.
         sheet.Title = title;
         sheet.Body = view;
         sheet.Open = true;

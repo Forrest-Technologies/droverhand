@@ -18,7 +18,7 @@ public sealed class RoutinesSectionView : EditorPart
 
     private readonly ContentControl form = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
 
-    private readonly StackPanel addArea = new();
+    private readonly FlowPanel addArea = new() { Gap = Tokens.Number("DvSpace2") };
 
     private readonly Button add;
 
@@ -79,7 +79,6 @@ public sealed class RoutinesSectionView : EditorPart
         AutomationProperties.SetLiveSetting(loading, AutomationLiveSetting.Polite);
         add = BotParts.IconAction(IconName.Plus, RoutinesSectionViewModel.AddRoutine, part.Add);
         addReview = BotParts.Action(RoutinesSectionViewModel.AddReviewLabel, part.AddReview);
-        addArea.Spacing = Tokens.Number("DvSpace2");
         addArea.Children.Add(add);
         addArea.Children.Add(addReview);
         runConfirm = BotParts.Action(RoutinesSectionViewModel.RunConfirm, () => _ = part.RunConfirmed(), ButtonKind.Primary);
@@ -87,12 +86,12 @@ public sealed class RoutinesSectionView : EditorPart
         var promptBox = new Border { Child = runPrompt, Padding = new(Tokens.Number("DvSpace3")), BorderThickness = new(Tokens.Number("DvBorder")) };
         promptBox.WhenShownOrRethemed(() => promptBox.BorderBrush = Tokens.Brush(promptBox, "DvLine"));
         runDialog.Body = BotParts.Column("DvSpace3", runWords, promptBox);
-        runDialog.Actions = Actions(BotParts.Action(RoutinesSectionViewModel.DoNotRun, () => part.SetConfirmingRun(false)), runConfirm);
+        runDialog.Actions = PageParts.Row(BotParts.Action(RoutinesSectionViewModel.DoNotRun, () => part.SetConfirmingRun(false)), runConfirm);
         removeDialog.Body = BotParts.Column("DvSpace3", removingWords, Styles.Text(RoutinesSectionViewModel.RemoveWords, "DvTextParagraph"));
-        removeDialog.Actions = Actions(BotParts.Action(RoutinesSectionViewModel.KeepRoutine, () => part.SetConfirming(false)), removeConfirm);
+        removeDialog.Actions = PageParts.Row(BotParts.Action(RoutinesSectionViewModel.KeepRoutine, () => part.SetConfirming(false)), removeConfirm);
         replaceConfirm = BotParts.Action(RoutinesSectionViewModel.ReplaceConfirm, () => _ = part.ReplaceSecret(), ButtonKind.Danger);
         replaceDialog.Body = BotParts.Column("DvSpace3", replacingWords, Styles.Text(RoutinesSectionViewModel.ReplaceWords, "DvTextParagraph"));
-        replaceDialog.Actions = Actions(BotParts.Action(RoutinesSectionViewModel.Cancel, () => part.SetConfirmingReplace(false)), replaceConfirm);
+        replaceDialog.Actions = PageParts.Row(BotParts.Action(RoutinesSectionViewModel.Cancel, () => part.SetConfirmingReplace(false)), replaceConfirm);
         replaceDialog.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) => Closed(replaceDialog, part.SetConfirmingReplace));
         var copyAddress = new CopyButton { Label = RoutinesSectionViewModel.CopyAddress, Ink = "DvText2", VerticalAlignment = VerticalAlignment.Top };
         copyAddress.Text = () => part.Revealed?.Address ?? string.Empty;
@@ -103,9 +102,9 @@ public sealed class RoutinesSectionView : EditorPart
             Styles.Text(RoutinesSectionViewModel.SecretWords, "DvTextParagraph"),
             Copyable(RoutinesSectionViewModel.AddressLabel, secretAddress, copyAddress),
             Copyable(RoutinesSectionViewModel.SecretLabel, secretText, copySecret));
-        secretActions = Actions(BotParts.Action(RoutinesSectionViewModel.SecretDone, () => part.CloseSecret(), ButtonKind.Primary));
+        secretActions = PageParts.Row(BotParts.Action(RoutinesSectionViewModel.SecretDone, () => part.CloseSecret(), ButtonKind.Primary));
         goBack = BotParts.Action(RoutinesSectionViewModel.GoBack, part.BackToSecret);
-        leaveActions = Actions(
+        leaveActions = PageParts.Row(
             goBack,
             BotParts.Action(RoutinesSectionViewModel.LeaveWithoutCopying, part.LeaveSecret, ButtonKind.Danger));
         secretDialog = new Dialog
@@ -285,17 +284,6 @@ public sealed class RoutinesSectionView : EditorPart
         {
             close(false);
         }
-    }
-
-    private static StackPanel Actions(params UIElement[] buttons)
-    {
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
-        foreach (var button in buttons)
-        {
-            actions.Children.Add(button);
-        }
-
-        return actions;
     }
 
     #endregion

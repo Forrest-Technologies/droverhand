@@ -93,11 +93,11 @@ internal sealed class CodeViewer
         top.Children.Add(title);
         top.Children.Add(actions);
         header.Child = top;
-        header.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace1"), Tokens.Number("DvSpace2"), Tokens.Number("DvSpace1"));
+        header.Padding = new(Tokens.Number("DvSpace3"), Tokens.Number("DvSpace1"), Tokens.Number("DvSpace2"), Tokens.Number("DvSpace1"));
         header.BorderThickness = new(0, 0, 0, Tokens.Number("DvBorder"));
 
-        heading.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace3"), Tokens.Number("DvSpace4"), 0);
-        scroll.Padding = new(Tokens.Number("DvSpace4"));
+        heading.Padding = new(Tokens.Number("DvSpace3"), Tokens.Number("DvSpace2"), Tokens.Number("DvSpace3"), 0);
+        scroll.Padding = new(Tokens.Number("DvSpace3"));
         scroll.FocusVisualPrimaryThickness = new(Tokens.Number("DvFocusWidth"));
         scroll.FocusVisualSecondaryThickness = new(0);
         scroll.ViewChanged += (_, _) => heading.ChangeView(scroll.HorizontalOffset, null, null, disableAnimation: true);

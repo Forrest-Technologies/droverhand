@@ -9,7 +9,7 @@ public sealed class WrapRow : Panel
 {
     #region Properties
 
-    private static double Gap => Tokens.Number("DvSpace3");
+    private static double Gap => Tokens.Number("DvSpace2");
 
     #endregion
 

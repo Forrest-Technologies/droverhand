@@ -8,7 +8,7 @@ public sealed class AttachmentTray : StackPanel
 {
     #region Private Fields
 
-    private readonly FlowPanel chips = new() { Gap = Tokens.Number("DvSpace2") };
+    private readonly FlowPanel chips = new() { Gap = Tokens.Number("DvSpace1") };
 
     private readonly SpokenWords spoken = new();
 
@@ -90,8 +90,8 @@ public sealed class AttachmentTray : StackPanel
         {
             Tag = item.Id,
             Role = FacetRole.Control,
-            Padding = new(Tokens.Number("DvSpace3"), Tokens.Number("DvSpace1"), Tokens.Number("DvSpace1"), Tokens.Number("DvSpace1")),
-            ColumnSpacing = Tokens.Number("DvSpace2"),
+            Padding = new(Tokens.Number("DvSpace2"), 0, 0, 0),
+            ColumnSpacing = Tokens.Number("DvSpace1"),
         };
         chip.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         chip.ColumnDefinitions.Add(new() { Width = GridLength.Auto });

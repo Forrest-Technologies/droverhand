@@ -289,6 +289,12 @@ public sealed class ShellView : Grid
         for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
         {
             var child = VisualTreeHelper.GetChild(parent, index);
+            // After a resize the old bar's trigger can still have its last measured width.
+            if (child is UIElement { Visibility: Visibility.Collapsed })
+            {
+                continue;
+            }
+
             if (child is AccountMenu menu)
             {
                 yield return menu;

@@ -49,7 +49,7 @@ public sealed class PairPanel : Panel
         return finalSize;
     }
 
-    private static double Gap => Tokens.Number("DvSpace4");
+    private static double Gap => Tokens.Number("DvSpace3");
 
     private (int Columns, double Width) Columns(double available)
     {

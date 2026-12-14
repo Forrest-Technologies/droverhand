@@ -57,7 +57,7 @@ public sealed class SentenceRuleForm : StackPanel
         save = BotParts.Action(RulesSectionViewModel.SaveSentence, Save, ButtonKind.Primary);
         AutomationProperties.SetAutomationId(this, "SentenceRulePreview");
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace1") };
+        var actions = new FlowPanel { Gap = Tokens.Number("DvSpace1") };
         actions.Children.Add(cancel);
         actions.Children.Add(save);
 

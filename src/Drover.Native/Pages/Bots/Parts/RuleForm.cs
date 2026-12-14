@@ -18,7 +18,7 @@ public sealed class RuleForm : NamedGroup
 
     private readonly StackPanel conditions = new() { Spacing = Tokens.Number("DvSpace3") };
 
-    private readonly TextBlock addConditionWords = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock addConditionWords = new();
 
     private readonly Button addCondition;
 
@@ -49,13 +49,13 @@ public sealed class RuleForm : NamedGroup
     {
         (this.part, this.draft) = (part, draft);
         when = new Select { Label = RulesSectionViewModel.WhenLabel }.OnChanged(() => showing, part.MoveTo);
-        addCondition = AddConditionButton();
+        addCondition = BotParts.IconAction(IconName.Plus, addConditionWords, () => part.AddCondition());
         then = new Select { Label = RulesSectionViewModel.ThenLabel }.OnChanged(() => showing, value => part.Change(() => draft.Effect = value));
         name = new Field { Label = RulesSectionViewModel.NameLabel, Hint = RulesSectionViewModel.NameHint }.OnChanged(() => showing, value => part.Change(() => draft.Name = value));
         on = new Switch { Label = RulesSectionViewModel.SwitchLabel }.OnChanged(() => showing, value => part.Change(() => draft.Enabled = value));
         cancel = BotParts.Action(RulesSectionViewModel.Cancel, part.CancelDraft);
         save = BotParts.Action(string.Empty, () => _ = part.Save(), ButtonKind.Primary);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace1") };
+        var actions = new FlowPanel { Gap = Tokens.Number("DvSpace1") };
         actions.Children.Add(cancel);
         actions.Children.Add(save);
 
@@ -115,18 +115,6 @@ public sealed class RuleForm : NamedGroup
         }
 
         conditions.Shown(shown.Count > 0);
-    }
-
-    private Button AddConditionButton()
-    {
-        var mark = new Icon { NameOfIcon = IconName.Plus, VerticalAlignment = VerticalAlignment.Center };
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
-        content.Children.Add(mark);
-        content.Children.Add(addConditionWords);
-        var button = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Left };
-        button.RegisterPropertyChangedCallback(Control.ForegroundProperty, (_, _) => mark.Foreground = button.Foreground);
-        button.Click += (_, _) => part.AddCondition();
-        return button;
     }
 
     // "Reads as", in the quieter style of a name and on a line of its own, then the whole rule as one sentence.

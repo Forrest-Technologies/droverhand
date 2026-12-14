@@ -160,12 +160,23 @@ public static class BotParts
     /// <summary>A button whose words start with an icon, as "Write conditions" and "Add a routine" do.</summary>
     public static Button IconAction(IconName icon, string label, Action act)
     {
-        var mark = new Icon { NameOfIcon = icon, VerticalAlignment = VerticalAlignment.Center };
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
-        content.Children.Add(mark);
-        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-        var button = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Left };
+        var button = IconAction(icon, new TextBlock { Text = label }, act);
         AutomationProperties.SetName(button, label);
+        return button;
+    }
+
+    internal static Button IconAction(IconName icon, TextBlock words, Action act)
+    {
+        var mark = new Icon { NameOfIcon = icon, VerticalAlignment = VerticalAlignment.Center };
+        words.VerticalAlignment = VerticalAlignment.Center;
+        words.TextWrapping = TextWrapping.Wrap;
+        var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        Grid.SetColumn(words, 1);
+        content.Children.Add(mark);
+        content.Children.Add(words);
+        var button = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Left };
         button.RegisterPropertyChangedCallback(Control.ForegroundProperty, (_, _) => mark.Foreground = button.Foreground);
         button.Click += (_, _) => act();
         return button;

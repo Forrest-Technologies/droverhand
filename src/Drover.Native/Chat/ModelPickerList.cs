@@ -339,7 +339,7 @@ internal sealed class ModelPickerList : Grid
         switch (element)
         {
             case ModelPickerRowView row:
-                row.Show(entry, ModelPickerRowView.ConnectionOf(entry, sections), entry.Key == highlighted);
+                row.Show(entry, sections, entry.Key == highlighted);
                 break;
             case TextBlock header:
                 header.Text = entry.Label;

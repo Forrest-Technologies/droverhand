@@ -42,12 +42,19 @@ public sealed class PhoneNav : Grid
         cells.Children.Add(account);
 
         bar.Child = cells;
-        bar.Padding = new(Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"), 0);
         bar.BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0);
         Children.Add(bar);
         LayoutUpdated += (_, _) => TellWhereItStands();
         this.WhenShownOrRethemed(Paint);
     }
+
+    #endregion
+
+    #region Properties
+
+    // The icon and caption each keep a clear strip above, between and below them.
+    internal static double CellHeight => Math.Max(Targets.Minimum,
+        Tokens.Number("DvIcon20") + Tokens.Number("DvLine12") + 3 * Tokens.Number("DvSpace1"));
 
     #endregion
 

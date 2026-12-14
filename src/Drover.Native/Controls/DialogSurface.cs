@@ -27,11 +27,13 @@ internal sealed partial class DialogSurface
 
     private readonly TextBlock title = Styles.Text(null, "DvTextH3");
 
-    private readonly PlainButton close = new() { Content = "Close", Line = "DvEdge" };
+    private readonly IconButton close = new() { Icon = IconName.Close, Label = "Close", RingInside = true };
 
     private readonly Border header = new();
 
     private readonly ContentPresenter body = new();
+
+    private readonly ScrollViewer scroll = new();
 
     private readonly Border footer = new();
 
@@ -53,8 +55,6 @@ internal sealed partial class DialogSurface
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level2);
         title.VerticalAlignment = VerticalAlignment.Center;
         title.TextWrapping = TextWrapping.Wrap;
-        close.Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0);
-        close.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
         close.Click += (_, _) =>
             Close(close.FocusState is FocusState.Pointer ? FocusState.Pointer : FocusState.Keyboard);
 
@@ -65,19 +65,17 @@ internal sealed partial class DialogSurface
         top.Children.Add(title);
         top.Children.Add(close);
         header.Child = top;
-        header.Padding = new(Tokens.Number("DvSpace4"));
+        header.Padding = Tokens.Space("DvSpace3", "DvSpace1");
         header.BorderThickness = new(0, 0, 0, Tokens.Number("DvBorder"));
 
-        var scroll = new ScrollViewer
-        {
-            Content = body,
-            Padding = new(Tokens.Number("DvSpace4")),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            IsTabStop = false,
-        };
+        scroll.Content = body;
+        scroll.Padding = new(Tokens.Number("DvSpace3"));
+        scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        scroll.HorizontalScrollMode = ScrollMode.Disabled;
+        scroll.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        scroll.IsTabStop = false;
         footer.Child = actions;
-        footer.Padding = new(Tokens.Number("DvSpace4"));
+        footer.Padding = Tokens.Space("DvSpace3", "DvSpace2");
         footer.BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0);
 
         var column = new Grid();
@@ -147,6 +145,18 @@ internal sealed partial class DialogSurface
             {
                 Place(root.Size);
             }
+        }
+    }
+
+    public bool BodyScrolls
+    {
+        get => scroll.VerticalScrollMode is ScrollMode.Disabled;
+        set
+        {
+            scroll.VerticalScrollBarVisibility = value ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+            scroll.VerticalScrollMode = value ? ScrollMode.Disabled : ScrollMode.Auto;
+            scroll.VerticalContentAlignment = value ? VerticalAlignment.Stretch : VerticalAlignment.Top;
+            body.VerticalContentAlignment = value ? VerticalAlignment.Stretch : VerticalAlignment.Top;
         }
     }
 
@@ -314,10 +324,12 @@ internal sealed partial class DialogSurface
     // A dialog sits in the middle. A sheet takes the trailing edge, and on a narrow window comes up from the bottom.
     private void Place(Size window)
     {
-        var (border, card, sheet) = (Tokens.Number("DvBorder"), Tokens.Number("DvRadiusCard"), Tokens.Number("DvRadiusSheet"));
+        var (border, sheet) = (Tokens.Number("DvBorder"), Tokens.Number("DvRadiusSheet"));
         layer.Width = window.Width;
         layer.Height = window.Height;
         var available = SafeSize(window);
+        var gutter = Tokens.Number(Math.Min(available.Width, available.Height) < (double)Styles.Dictionary["DvBreakPhone"]
+            ? "DvSpace4" : "DvSpace6");
 
         if (!atEdge)
         {
@@ -326,18 +338,19 @@ internal sealed partial class DialogSurface
                 : Tokens.Number("DvDialogWidth");
             var widest = double.IsNaN(bodyWidth)
                 ? minimum
-                : Math.Max(minimum, bodyWidth + (2 * Tokens.Number("DvSpace4")) + (2 * border));
-            panel.Width = Math.Clamp(available.Width - Tokens.Number("DvSpace6"), 0, widest);
-            panel.MaxHeight = Math.Max(0, available.Height - Tokens.Number("DvSpace6"));
+                : Math.Max(minimum, bodyWidth + scroll.Padding.Left + scroll.Padding.Right + (2 * border));
+            panel.Width = Math.Clamp(available.Width - gutter, 0, widest);
+            panel.MaxHeight = Math.Max(0, available.Height - gutter);
             panel.Height = double.NaN;
             (panel.HorizontalAlignment, panel.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
-            (panel.BorderThickness, panel.CornerRadius) = (new(border), new(card));
+            (panel.BorderThickness, panel.CornerRadius) = (new(border), new(sheet));
         }
         else if (ComesFromBelow(available.Width))
         {
             panel.Width = available.Width;
-            panel.MaxHeight = Math.Max(0, available.Height - Tokens.Number("DvSpace7"));
-            panel.Height = double.NaN;
+            panel.MaxHeight = Math.Max(0, available.Height - gutter);
+            // Keep search in place as the list of matches grows and shrinks under it.
+            panel.Height = BodyScrolls ? panel.MaxHeight : double.NaN;
             (panel.HorizontalAlignment, panel.VerticalAlignment) = (HorizontalAlignment.Stretch, VerticalAlignment.Bottom);
             (panel.BorderThickness, panel.CornerRadius) = (new(0, border, 0, 0), new(sheet, sheet, 0, 0));
         }

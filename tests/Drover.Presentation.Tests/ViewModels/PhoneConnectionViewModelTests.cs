@@ -47,6 +47,7 @@ public sealed class PhoneConnectionViewModelTests : IDisposable
         server.Answer("DELETE", $"{path}/bland", HttpStatusCode.NoContent);
 
         await model.Load();
+        model.SummaryFacts().Should().Be("Place and check calls");
         model.OpenConnect();
         model.Kind.Should().Be("bland");
         model.Key = key;
@@ -119,6 +120,7 @@ public sealed class PhoneConnectionViewModelTests : IDisposable
 
         model.OfferedTools.Should().BeEmpty("tools are not offered before a connection passes its test");
         model.ToolsFor(pending).Should().BeEmpty();
+        model.SummaryFacts().Should().Be("Bland");
         model.AvailableKinds.Select(kind => kind.Kind).Should().Equal("other");
 
         var ready = Ready();
@@ -128,6 +130,7 @@ public sealed class PhoneConnectionViewModelTests : IDisposable
         model.OfferedTools.Should().Equal("Place a phone call", "Check a phone call", "Read a call transcript");
         model.ToolsFor(model.Connections[0]).Should().Equal("Place a phone call", "Check a phone call", "Read a call transcript");
         model.ToolsForKind("bland").Should().Equal("Place a phone call", "Check a phone call", "Read a call transcript");
+        model.SummaryFacts().Should().Be("Bland (3 tools)");
     }
 
     [Fact]
@@ -137,6 +140,7 @@ public sealed class PhoneConnectionViewModelTests : IDisposable
         await model.Load();
 
         model.PhoneCallsAllowed.Should().BeFalse();
+        model.SummaryFacts().Should().Be("Disabled by the server");
         model.OfferedTools.Should().BeEmpty();
         model.CanEdit.Should().BeFalse();
         model.CanConnect.Should().BeFalse();

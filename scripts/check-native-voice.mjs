@@ -355,32 +355,40 @@ async function checkVoice(theme, width, avatarOnly = false) {
         await snap('avatar-connecting');
         // A solid-color JPEG sample checks that an actual frame survives the call socket and image path.
         const jpeg = '/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABNAAEBAAAAAAAAAAAAAAAAAAAABgEBAQEAAAAAAAAAAAAAAAAAAAUHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAWgCgAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AmQFZn4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/9k=';
-        call.line.send(JSON.stringify({ type: 'avatar_frame', jpeg }));
         const face = page.locator('[xamlautomationid="CallLiveAvatar"]');
-        await face.waitFor({ state: 'visible' });
-        await page.getByRole('heading', { name: 'Connecting', exact: true }).waitFor({ state: 'attached' });
-        assert.equal(call.audioBytes, 0, 'The microphone waits while the call is connecting.');
-        call.line.send(JSON.stringify({ type: 'ready', model: 'sample-realtime', voice: 'sample-voice' }));
-        await page.getByRole('heading', { name: 'Listening', exact: true }).waitFor({ state: 'attached' });
-        await snap('avatar-live');
-        const picture = await face.boundingBox();
-        const surface = await page.locator('[xamlautomationid="CallSurface"]').boundingBox();
-        const shrink = await page.getByRole('button', { name: 'Shrink the call' }).boundingBox();
-        assert(picture.width >= Math.min(surface.width - 40, 479), 'The face uses the available call width.');
-        assert(Math.abs(picture.width / picture.height - 16 / 9) < 0.02, 'The face keeps its aspect ratio.');
-        assert(shrink.y >= picture.y + picture.height, 'The shrink button stays outside the video.');
-        await press('Shrink the call');
-        await face.waitFor({ state: 'hidden' });
-        await press('Expand the call');
-        await face.waitFor({ state: 'visible' });
-        // Video switches off and back on without hanging up, and the server hears each switch.
-        await press('Turn video off');
-        await face.waitFor({ state: 'hidden' });
-        await until(() => call.frames.some(frame => frame.type === 'video_off'), 'the call to ask for no video');
+        // A single still goes stale while a slow browser captures the layout. Keep sending
+        // video like a connected call until the client asks the server to turn it off.
+        const sendFrame = () => call.line.send(JSON.stringify({ type: 'avatar_frame', jpeg }));
+        const feed = setInterval(sendFrame, 1000);
+        try {
+            sendFrame();
+            await face.waitFor({ state: 'visible' });
+            await page.getByRole('heading', { name: 'Connecting', exact: true }).waitFor({ state: 'attached' });
+            assert.equal(call.audioBytes, 0, 'The microphone waits while the call is connecting.');
+            call.line.send(JSON.stringify({ type: 'ready', model: 'sample-realtime', voice: 'sample-voice' }));
+            await page.getByRole('heading', { name: 'Listening', exact: true }).waitFor({ state: 'attached' });
+            await snap('avatar-live');
+            const picture = await face.boundingBox();
+            const surface = await page.locator('[xamlautomationid="CallSurface"]').boundingBox();
+            const shrink = await page.getByRole('button', { name: 'Shrink the call' }).boundingBox();
+            assert(picture.width >= Math.min(surface.width - 40, 479), 'The face uses the available call width.');
+            assert(Math.abs(picture.width / picture.height - 16 / 9) < 0.02, 'The face keeps its aspect ratio.');
+            assert(shrink.y >= picture.y + picture.height, 'The shrink button stays outside the video.');
+            await press('Shrink the call');
+            await face.waitFor({ state: 'hidden' });
+            await press('Expand the call');
+            await face.waitFor({ state: 'visible' });
+            // Video switches off and back on without hanging up, and the server hears each switch.
+            await press('Turn video off');
+            await face.waitFor({ state: 'hidden' });
+            await until(() => call.frames.some(frame => frame.type === 'video_off'), 'the call to ask for no video');
+        } finally {
+            clearInterval(feed);
+        }
         await page.getByRole('heading', { name: 'Listening', exact: true }).waitFor({ state: 'attached' });
         await press('Turn video on');
         await until(() => call.frames.some(frame => frame.type === 'video_on'), 'the call to ask for video again');
-        call.line.send(JSON.stringify({ type: 'avatar_frame', jpeg }));
+        sendFrame();
         await face.waitFor({ state: 'visible' });
         call.line.send(JSON.stringify({ type: 'avatar_unavailable' }));
         await face.waitFor({ state: 'hidden' });

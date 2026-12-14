@@ -166,26 +166,78 @@ The design notes behind this table are in [docs/architecture](docs/architecture/
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/readme/crew-dark.png" alt="The Bots screen shows Sample captain with Sample research and Sample writer beneath it. Sample fact check reports to Sample research." />
-      <p>The bot tree. A bot can manage only the bots below it.</p>
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/crew-light.png" />
+        <img src="docs/images/readme/crew-dark.png" alt="Sample captain with Sample research and Sample writer beneath it. Sample fact check reports to Sample research." />
+      </picture>
+      <p>The bot tree. Each bot can manage the bots below it.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/readme/rules-dark.png" alt="The Rules section shows a sample approval rule, starter rules, and a form for testing a tool call." />
-      <p>Rules in the bot editor, with the starter rules and the limits this bot runs under.</p>
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/bot-editor-light.png" />
+        <img src="docs/images/readme/bot-editor-dark.png" alt="Settings for the sample bot, grouped by task." />
+      </picture>
+      <p>The bot editor. Choose a section to change how the bot works.</p>
     </td>
   </tr>
   <tr>
-    <td colspan="2" valign="top">
+    <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/tool-grants-light.png" />
-        <img src="docs/images/readme/tool-grants-dark.png" width="600" alt="The Tools section shows the approval policy and Off, Ask, and Allow controls for each built-in tool." />
+        <img src="docs/images/readme/tool-grants-dark.png" alt="Built-in tools with Off, Ask, and Allow controls." />
       </picture>
-      <p>Tool grants. Each tool is Off, Ask, or Allow for this bot, and the editor tells you when the parent bot's setting is the limit.</p>
+      <p>Tool grants. See which tools the bot can use and where it needs approval.</p>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/rules-light.png" />
+        <img src="docs/images/readme/rules-dark.png" alt="The sample approval rule and the controls to test a tool call." />
+      </picture>
+      <p>Rules. Check how the bot would handle a tool call.</p>
     </td>
   </tr>
 </table>
 
-These are from the web app built from `main`, running on a laptop with a test account.
+<details>
+<summary>On a phone</summary>
+
+<table>
+  <tr>
+    <td width="20%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/conversation-phone-light.png" />
+        <img src="docs/images/readme/conversation-phone-dark.png" alt="A conversation with a sample bot at work." />
+      </picture>
+    </td>
+    <td width="20%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/crew-phone-light.png" />
+        <img src="docs/images/readme/crew-phone-dark.png" alt="Sample captain with Sample research and Sample writer beneath it. Sample fact check reports to Sample research." />
+      </picture>
+    </td>
+    <td width="20%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/bot-editor-phone-light.png" />
+        <img src="docs/images/readme/bot-editor-phone-dark.png" alt="Settings for the sample bot, grouped by task." />
+      </picture>
+    </td>
+    <td width="20%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/tool-grants-phone-light.png" />
+        <img src="docs/images/readme/tool-grants-phone-dark.png" alt="Built-in tools with Off, Ask, and Allow controls." />
+      </picture>
+    </td>
+    <td width="20%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/rules-phone-light.png" />
+        <img src="docs/images/readme/rules-phone-dark.png" alt="The sample approval rule and the controls to test a tool call." />
+      </picture>
+    </td>
+  </tr>
+</table>
+</details>
+
+These screenshots show the web app at 1280 and 360 pixels wide with a sample account.
 
 ## Quick start
 

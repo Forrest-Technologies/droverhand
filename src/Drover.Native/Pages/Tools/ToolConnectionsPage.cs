@@ -540,17 +540,26 @@ public sealed class ToolConnectionsPage : Screen
                 : Styles.Text("A space owner or admin signs in for everyone.", "DvTextSecondary"));
         }
 
-        beneath.Children.Add(Styles.Text(Drover.Ui.Tools.ConnectionWords.Facts(connection, tools), "DvTextLabel"));
+        beneath.Children.Add(Styles.Text(Drover.Ui.Tools.ConnectionWords.Facts(connection, tools), "DvTextSecondary"));
 
         if (tools is { Count: > 0 })
         {
             var entries = PageParts.Column();
             foreach (var tool in tools)
             {
-                var entry = PageParts.Column(
-                    Styles.Text(string.IsNullOrWhiteSpace(tool.Title) ? tool.Name : tool.Title, "DvTextH3"),
-                    Styles.Text(tool.Name, "DvTextMono"),
-                    Styles.Text(tool.Description, "DvTextSecondary"));
+                var entry = BotParts.Column("DvSpace1");
+                var review = tool.NeedsReview ? tool.Reviewed : null;
+                if (!string.IsNullOrWhiteSpace(tool.Title) && tool.Name != tool.Title && (review is null || review.Title == tool.Title))
+                {
+                    entry.Children.Add(Styles.Text(tool.Title, "DvTextLabel").Inked("DvText"));
+                }
+
+                entry.Children.Add(BotParts.Mono(tool.Name));
+                if (review is null || review.Description == tool.Description)
+                {
+                    entry.Children.Add(Styles.Text(tool.Description, "DvTextSecondary"));
+                }
+
                 if (tool.State is "missing")
                 {
                     entry.Children.Add(Styles.Text(
@@ -572,7 +581,7 @@ public sealed class ToolConnectionsPage : Screen
                 entries.Children.Add(entry);
             }
 
-            beneath.Children.Add(new Disclosure { Title = "Tools", Open = tools.Any(tool => tool.NeedsReview), Body = entries });
+            beneath.Children.Add(new Disclosure { Title = "Tools", Dense = true, Open = tools.Any(tool => tool.NeedsReview), Body = entries });
         }
         else if (tools is { Count: 0 } && connection.Status is "ready")
         {
@@ -598,16 +607,32 @@ public sealed class ToolConnectionsPage : Screen
             "DvTextSecondary"));
         if (tool.Reviewed is { } reviewed)
         {
-            entry.Children.Add(Styles.Text("Reviewed", "DvTextLabel"));
-            entry.Children.Add(Styles.Text($"{(string.IsNullOrWhiteSpace(reviewed.Title) ? tool.Name : reviewed.Title)}\n{reviewed.Description}"));
-            entry.Children.Add(Styles.Text("Now", "DvTextLabel"));
-            entry.Children.Add(Styles.Text($"{(string.IsNullOrWhiteSpace(tool.Title) ? tool.Name : tool.Title)}\n{tool.Description}"));
-            if (reviewed.Title == tool.Title && reviewed.Description == tool.Description)
+            var titleChanged = reviewed.Title != tool.Title;
+            var descriptionChanged = reviewed.Description != tool.Description;
+            if (!titleChanged && !descriptionChanged)
             {
                 entry.Children.Add(Styles.Text(
                     "The description is the same. The tool's input changed.",
                     "DvTextSecondary"));
+                return;
             }
+
+            void Version(string heading, string? title, string? description)
+            {
+                entry.Children.Add(Styles.Text(heading, "DvTextLabel"));
+                if (titleChanged)
+                {
+                    entry.Children.Add(Styles.Text(string.IsNullOrWhiteSpace(title) ? tool.Name : title));
+                }
+
+                if (descriptionChanged)
+                {
+                    entry.Children.Add(Styles.Text(string.IsNullOrWhiteSpace(description) ? "No description" : description));
+                }
+            }
+
+            Version("Reviewed", reviewed.Title, reviewed.Description);
+            Version("Now", tool.Title, tool.Description);
         }
     }
 
@@ -624,22 +649,22 @@ public sealed class ToolConnectionsPage : Screen
 
         if (model.CanEdit)
         {
-            menu.Items.Add(PageParts.MenuEntry("Check and list tools", () => Run(() => model.Refresh(connection)), enabled));
+            menu.Items.Add(PageParts.MenuEntry(IconName.Regenerate, "Check and list tools", () => Run(() => model.Refresh(connection)), enabled));
             if (connection.AuthKind is "header")
             {
-                menu.Items.Add(PageParts.MenuEntry("Replace header", () => OpenReplace(connection), enabled));
+                menu.Items.Add(PageParts.MenuEntry(IconName.Edit, "Replace header", () => OpenReplace(connection), enabled));
             }
         }
 
         var maySignIn = connection.SignInScope is "per_user" || model.CanEdit;
         if (connection.SignIn is "signed_in" && maySignIn)
         {
-            menu.Items.Add(PageParts.MenuEntry($"Sign out of {connection.Name}", () => Run(() => model.SignOut(connection)), enabled));
+            menu.Items.Add(PageParts.MenuEntry(IconName.Account, $"Sign out of {connection.Name}", () => Run(() => model.SignOut(connection)), enabled, removes: true));
         }
 
         if (model.CanEdit)
         {
-            menu.Items.Add(PageParts.MenuEntry($"Remove {connection.Name}", () => OpenRemove(connection), enabled));
+            menu.Items.Add(PageParts.MenuEntry(IconName.Remove, $"Remove {connection.Name}", () => OpenRemove(connection), enabled, removes: true));
         }
 
         return menu.Items.Count == 0 ? null : menu;

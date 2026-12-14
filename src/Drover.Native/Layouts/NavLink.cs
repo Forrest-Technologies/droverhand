@@ -29,13 +29,17 @@ internal sealed class NavLink : PlainButton
         (Ink, HoverInk) = ("DvText2", "DvText");
         words.Text = label;
         AutomationProperties.SetName(this, label);
-        MinHeight = Tokens.Number("DvTargetTouch");
 
         if (icon is { } name)
         {
             // The dock of a phone: the icon over the word, the whole cell pressable, a line across the top when here.
             this.icon = new() { NameOfIcon = name, Size = 20, HorizontalAlignment = HorizontalAlignment.Center };
-            var column = new StackPanel { Spacing = Tokens.Number("DvSpace1"), VerticalAlignment = VerticalAlignment.Center };
+            var column = new StackPanel
+            {
+                Spacing = Tokens.Number("DvSpace1"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new(0, Tokens.Number("DvFocusWidth"), 0, Tokens.Number("DvFocusWidth")),
+            };
             column.Children.Add(this.icon);
             column.Children.Add(words);
             var cell = new Grid();
@@ -46,8 +50,8 @@ internal sealed class NavLink : PlainButton
             cell.Children.Add(column);
             cell.Children.Add(mark);
             Content = cell;
-            (HoverFill, Radius, RingInside) = (null, null, true);
-            MinHeight = Tokens.Number("DvTargetTouch") + Tokens.Number("DvSpace3");
+            (Radius, RingInside) = (null, true);
+            MinHeight = PhoneNav.CellHeight;
             Padding = new(0);
             FontSize = Tokens.Number("DvText12");
             HorizontalAlignment = HorizontalAlignment.Stretch;

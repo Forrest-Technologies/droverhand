@@ -86,8 +86,8 @@ public sealed class SandboxScreen : StackPanel
         this.model = model;
         picture = new(model);
         typeForm = new(typed, type);
-        Spacing = Tokens.Number("DvSpace3");
-        Padding = new(0, Tokens.Number("DvSpace3"), 0, 0);
+        Spacing = Tokens.Number("DvSpace2");
+        Padding = new(0, Tokens.Number("DvSpace2"), 0, 0);
 
         BuildControlBar();
         BuildZoom();
@@ -128,6 +128,9 @@ public sealed class SandboxScreen : StackPanel
 
     public static readonly DependencyProperty BotNameProperty =
         Dp.Register<SandboxScreen, string>(nameof(BotName), string.Empty, screen => screen.model.BotName = screen.BotName);
+
+    /// <summary>The standalone page owns Resume. An embedded screen must supply it itself.</summary>
+    internal bool HasPowerControls { get; init; }
 
     public static readonly DependencyProperty StatusProperty =
         Dp.Register<SandboxScreen, BotSandboxStatus?>(nameof(Status), null, screen => screen.model.Status = screen.Status);
@@ -294,7 +297,7 @@ public sealed class SandboxScreen : StackPanel
         Show(working, model.WorkingNote is not null);
         Say(screenNote, model.ScreenNote);
         wake.Content = model.WakeLabel;
-        Show(wake, model.WakeLabel is not null);
+        Show(wake, model.WakeLabel is not null && !(HasPowerControls && Status?.State is "paused"));
 
         Show(zoom, ready);
         zoomOut.IsEnabled = fit.IsEnabled = !model.Zoom.IsFit;
@@ -385,8 +388,8 @@ public sealed class SandboxScreen : StackPanel
     private void FitToWidth()
     {
         // A narrow window or a finger gets tighter zoom buttons, so the four stay on one row.
-        var narrow = Targets.IsCoarse || (XamlRoot?.Size.Width ?? ActualWidth) < (double)Styles.Dictionary["DvBreakPhone"];
-        var side = Tokens.Number(narrow ? "DvSpace2" : "DvSpace4");
+        var narrow = Targets.IsCoarse || ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
+        var side = Tokens.Number(narrow ? "DvSpace2" : "DvSpace3");
         zoomOut.Padding = zoomIn.Padding = fit.Padding = new(side, 0, side, 0);
         if (Targets.IsCoarse)
         {

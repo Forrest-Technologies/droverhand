@@ -1,30 +1,32 @@
 namespace Drover.Native.Layouts;
 
 /// <summary>
-/// A screen of the workspace that is not the conversation: one column on the yard, under a plain bar. The bar names
-/// the person, so nothing of it is drawn until it is known who is signed in. A narrow window drops the bar's links
-/// and its account menu into a dock at the bottom, and the column scrolls between the two.
+/// A workspace page with one scrolling column. Wide windows put navigation in the top bar. The dock takes
+/// over when that bar would crowd the account name, leaving the top of the screen to the page's own heading.
 /// </summary>
 [Microsoft.UI.Xaml.Markup.ContentProperty(Name = nameof(Body))]
 public sealed class WorkLayout : Grid
 {
     #region Private Fields
 
-    private readonly Border header = new();
+    private readonly Border header = new() { Visibility = Visibility.Collapsed };
 
     private double barWidth;
+
+    private double workspaceWidth;
 
     private readonly StackPanel nav = new() { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace1") };
 
     private readonly AccountMenu account = new() { VerticalAlignment = VerticalAlignment.Center };
 
-    private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace5") };
+    private readonly StackPanel body = new();
 
-    private readonly PhoneNav dock = new();
+    private readonly PhoneNav dock = new() { Visibility = Visibility.Collapsed };
 
     private readonly ScrollViewer scroller = new()
     {
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollMode = ScrollMode.Disabled,
         IsTabStop = false,
     };
 
@@ -70,8 +72,7 @@ public sealed class WorkLayout : Grid
         bar.Children.Add(nav);
         bar.Children.Add(account);
         header.Child = bar;
-        header.MinHeight = Tokens.Number("DvTargetTouch") + Tokens.Number("DvSpace3");
-        header.Padding = Tokens.Space("DvSpace4", "DvSpace2");
+        header.Padding = Tokens.Space("DvSpace4", "DvSpace1");
         header.BorderThickness = new(0, 0, 0, Tokens.Number("DvBorder"));
 
         body.MaxWidth = Tokens.Number("DvWorkWidth");
@@ -104,11 +105,9 @@ public sealed class WorkLayout : Grid
 
         nav.SizeChanged += (_, _) => MeasureBar();
         home.SizeChanged += (_, _) => MeasureBar();
-        SizeChanged += (_, _) => Fit();
         Loaded += (_, _) => Watch();
         Unloaded += (_, _) => navigator.Navigated -= ShowWhere;
         this.WhenShownOrRethemed(Paint);
-        Fit();
     }
 
     #endregion
@@ -119,6 +118,23 @@ public sealed class WorkLayout : Grid
     public UIElementCollection Body => body.Children;
 
     public ScrollViewer Scroller => scroller;
+
+    #endregion
+
+    #region Overrides
+
+    // Pick the navigation before arranging the first focusable control. Hiding a temporary top bar
+    // after layout moves the page up but can leave the keyboard ring at the old position.
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (availableSize.Width > 0 && availableSize.Width != workspaceWidth)
+        {
+            workspaceWidth = availableSize.Width;
+            Fit();
+        }
+
+        return base.MeasureOverride(availableSize);
+    }
 
     #endregion
 
@@ -134,7 +150,7 @@ public sealed class WorkLayout : Grid
         content.Children.Add(new DroverMark { VerticalAlignment = VerticalAlignment.Center });
         content.Children.Add(word);
 
-        var home = new PlainButton { Content = content, HoverFill = null, Padding = new(0), MinHeight = Tokens.Number("DvTargetTouch") };
+        var home = new PlainButton { Content = content, HoverFill = null, Padding = new(0) };
         AutomationProperties.SetName(home, "DroverHand");
         home.Click += (_, _) => navigator.NavigateTo(Addresses.Home);
         return home;
@@ -159,18 +175,18 @@ public sealed class WorkLayout : Grid
 
     private void Fit()
     {
-        var phone = ActualWidth > 0 && ActualWidth < Math.Max(barWidth, (double)Styles.Dictionary["DvBreakCrew"]);
-        var side = Tokens.Number("DvSpace4");
-        var top = Tokens.Number(phone ? "DvSpace4" : "DvSpace6");
-        body.Padding = new(side, top, side, Tokens.Number("DvSpace7"));
-        body.Spacing = Tokens.Number(phone ? "DvSpace4" : "DvSpace5");
-        if (!phone && barWidth > 0)
+        var useDock = workspaceWidth < Math.Max(barWidth, (double)Styles.Dictionary["DvBreakCrew"]);
+        var side = Tokens.Number(useDock ? "DvSpace3" : "DvSpace4");
+        var gap = Tokens.Number(useDock ? "DvSpace2" : "DvSpace4");
+        body.Padding = new(side, gap, side, Tokens.Number("DvSpace5"));
+        body.Spacing = gap;
+        if (!useDock && barWidth > 0 && double.IsFinite(workspaceWidth))
         {
-            account.FitLabel(ActualWidth - barWidth + Tokens.Number("DvEntryWidth") / 3);
+            account.FitLabel(workspaceWidth - barWidth + Tokens.Number("DvEntryWidth") / 3);
         }
 
-        nav.Visibility = account.Visibility = phone ? Visibility.Collapsed : Visibility.Visible;
-        dock.Visibility = phone ? Visibility.Visible : Visibility.Collapsed;
+        header.Visibility = useDock ? Visibility.Collapsed : Visibility.Visible;
+        dock.Visibility = useDock ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void Paint()

@@ -119,15 +119,16 @@ public sealed class Switch : ToggleButton
     private void Paint()
     {
         var on = IsChecked is true;
-        var travel = Tokens.Number("DvSwitchWidth") - Tokens.Number("DvSwitchThumb") - Tokens.Number("DvSpace2");
+        var travel = track.Width - thumb.Width - track.BorderThickness.Left - track.BorderThickness.Right
+            - track.Padding.Left - track.Padding.Right;
 
         ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(
             IsEnabled ? Microsoft.UI.Input.InputSystemCursorShape.Hand : Microsoft.UI.Input.InputSystemCursorShape.UniversalNo);
-        track.Background = Tokens.Brush(this, "DvBg1");
+        track.Background = Tokens.Brush(this, IsEnabled && on ? "DvEmber" : "DvBg1");
         track.BorderBrush = Tokens.Brush(this, !IsEnabled ? "DvLine" : on ? "DvEmber" : "DvEdge");
-        thumb.Background = Tokens.Brush(this, on ? "DvEmber" : "DvText3");
+        thumb.Background = Tokens.Brush(this, IsEnabled && on ? "DvOnAccent" : "DvText3");
         slide.X = on ? travel : 0;
-        words.Foreground = Tokens.Brush(this, "DvText");
+        words.Foreground = Tokens.Brush(this, IsEnabled ? "DvText" : "DvText3");
 
         // The ring goes around the drawn switch, two wide with a gap of two, and only for the keyboard.
         var ringed = (Border)((Grid)Content).Children[0];

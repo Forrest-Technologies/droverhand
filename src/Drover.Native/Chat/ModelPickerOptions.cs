@@ -30,8 +30,8 @@ internal sealed class ModelPickerOptions : StackPanel
         this.panel = panel;
         this.chooseEffort = chooseEffort;
         this.chooseWebSearch = chooseWebSearch;
-        Spacing = Tokens.Number(panel ? "DvSpace3" : "DvSpace2");
-        Padding = panel ? new(Tokens.Number("DvSpace3")) : new(0, Tokens.Number("DvSpace1"), 0, Tokens.Number("DvSpace2"));
+        Spacing = Tokens.Number(panel ? "DvSpace2" : "DvSpace1");
+        Padding = panel ? new(Tokens.Number("DvSpace3")) : new(0);
 
         // Named, so that it is a node of its own in the page's tree. The nodes of the groups inside are placed from it and
         // follow it when the line of matches above it comes and goes, which they would not if they were placed from the list.
@@ -98,6 +98,9 @@ internal sealed class ModelPickerOptions : StackPanel
     {
         var name = Styles.Text(model, "DvTextLabel");
         name.FontSize = Tokens.Number("DvText14");
+        name.MaxLines = panel ? 2 : 1;
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTipService.SetToolTip(name, model);
         name.Margin = new(0);
         AutomationProperties.SetHeadingLevel(name, AutomationHeadingLevel.Level3);
         if (!panel || connection.Length == 0)
@@ -106,6 +109,9 @@ internal sealed class ModelPickerOptions : StackPanel
         }
 
         var caption = Styles.Text(connection, "DvTextCaption");
+        caption.TextWrapping = TextWrapping.NoWrap;
+        caption.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTipService.SetToolTip(caption, connection);
         caption.Margin = new(0);
         return new StackPanel { Spacing = Tokens.Number("DvSpace1"), Children = { name, caption } };
     }
@@ -179,7 +185,8 @@ internal sealed class ModelPickerOptions : StackPanel
             Content = content;
             HorizontalAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
             HorizontalContentAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
-            Padding = Tokens.Space("DvSpace3", "DvSpace1");
+            Padding = Tokens.Space("DvSpace2", "DvSpace1");
+            MinWidth = Targets.Minimum;
             RingInside = true;
             Radius = wide ? null : "DvRadiusControl";
             Line = wide ? null : "DvLine";
@@ -212,6 +219,7 @@ internal sealed class ModelPickerOptions : StackPanel
         {
             mark.Visibility = taken ? Visibility.Visible : Visibility.Collapsed;
             Fill = taken ? "DvBg3" : null;
+            Ink = taken ? "DvText" : "DvText2";
             if (!wide)
             {
                 Line = taken ? "DvEdge" : "DvLine";

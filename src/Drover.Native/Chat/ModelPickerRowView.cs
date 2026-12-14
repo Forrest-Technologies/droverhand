@@ -39,14 +39,16 @@ internal sealed class ModelPickerRowView : Grid
         provider.FontSize = Tokens.Number("DvText12");
         provider.LineHeight = Tokens.Number("DvLine12");
         provider.VerticalAlignment = VerticalAlignment.Center;
+        provider.TextTrimming = TextTrimming.CharacterEllipsis;
+        provider.TextWrapping = TextWrapping.NoWrap;
         provider.Margin = new(0);
         name.Margin = new(0);
 
-        var words = new FlowPanel { Gap = Tokens.Number("DvSpace2"), VerticalAlignment = VerticalAlignment.Center };
+        var words = new FlowPanel { Gap = Tokens.Number("DvSpace1"), VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(name);
         words.Children.Add(provider);
 
-        var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        var content = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
         content.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         content.ColumnDefinitions.Add(new() { Width = new(Tokens.Number("DvIcon16")) });
         SetColumn(check, 1);
@@ -59,7 +61,7 @@ internal sealed class ModelPickerRowView : Grid
             MinHeight = height,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = Tokens.Space("DvSpace3", "DvSpace1"),
+            Padding = Tokens.Space("DvSpace2", "DvSpace1"),
             RingInside = true,
             Radius = null,
         };
@@ -107,15 +109,17 @@ internal sealed class ModelPickerRowView : Grid
             : entry.Provider ?? string.Empty;
 
     /// <summary>
-    /// Shows the entry: <paramref name="connection"/> is the connection's name, which the provider label is not in the
-    /// connection's own section, and <paramref name="highlighted"/> is the line the keyboard stands on.
+    /// Shows the entry. A search narrowed to one connection already names it above the results.
+    /// Always keep it in the accessible name, and on the line when there are several connections.
     /// </summary>
-    public void Show(ModelPickerEntry entry, string connection, bool highlighted)
+    public void Show(ModelPickerEntry entry, IReadOnlyDictionary<string, ModelPickerSection> sections, bool highlighted)
     {
+        var connection = ConnectionOf(entry, sections);
         Entry = entry;
         name.Text = entry.Label;
         provider.Text = entry.Provider ?? string.Empty;
-        provider.Visibility = string.IsNullOrEmpty(entry.Provider) ? Visibility.Collapsed : Visibility.Visible;
+        var repeated = sections.Count == 1 && entry.Provider == connection;
+        provider.Visibility = repeated || string.IsNullOrEmpty(entry.Provider) ? Visibility.Collapsed : Visibility.Visible;
         check.Visibility = entry.Current ? Visibility.Visible : Visibility.Collapsed;
         choose.Raise(highlighted);
         choose.IsTabStop = highlighted;

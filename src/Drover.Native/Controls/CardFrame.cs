@@ -9,7 +9,7 @@ internal sealed class CardFrame : Grid
 
     private readonly Facet frame = new() { Role = FacetRole.Frame };
 
-    private readonly StackPanel parts = new() { Spacing = Tokens.Number("DvSpace3") };
+    private readonly StackPanel parts = new() { Spacing = Tokens.Number("DvSpace2") };
 
     private readonly FlowPanel header = new() { Gap = Tokens.Number("DvSpace2") };
 
@@ -61,12 +61,11 @@ internal sealed class CardFrame : Grid
         if (bare)
         {
             header.Visibility = detail.Visibility = Body.Visibility = Visibility.Collapsed;
-            parts.Spacing = Tokens.Number("DvSpace2");
             Children.Add(parts);
         }
         else
         {
-            SetInset("DvSpace4");
+            SetInset("DvSpace3");
             frame.Children.Add(parts);
             Children.Add(frame);
             this.WhenShownOrRethemed(Paint);
@@ -166,7 +165,7 @@ internal sealed class CardFrame : Grid
     public void SetInline(bool value)
     {
         inline = value;
-        SetInset("DvSpace4");
+        SetInset("DvSpace3");
     }
 
     public void SetEdgeBrush(Brush brush) => frame.Edge = brush;
@@ -180,9 +179,9 @@ internal sealed class CardFrame : Grid
     private void SetInset(string token)
     {
         var inset = Tokens.Number(token);
-        var bottom = Tokens.Number("DvSpace4");
+        var bottom = Tokens.Number("DvSpace3");
         frame.Padding = disclosure || inline ? new(0) : new(inset, Tokens.Number("DvSpace3"), inset, bottom);
-        parts.Margin = disclosure ? new(inset, Tokens.Number("DvSpace2"), inset, bottom) : new(0);
+        parts.Margin = disclosure ? new(inset, Tokens.Number("DvSpace1"), inset, bottom) : new(0);
     }
 
     private void Paint()

@@ -33,7 +33,7 @@ public sealed class StatusNote : Grid
         row.Children.Add(words);
 
         box.Child = row;
-        box.Padding = new(Tokens.Number("DvSpace3"));
+        box.Padding = Tokens.Space("DvSpace3", "DvSpace2");
         box.BorderThickness = new(Tokens.Number("DvBorder"));
         box.CornerRadius = new(Tokens.Number("DvRadiusControl"));
         Children.Add(box);

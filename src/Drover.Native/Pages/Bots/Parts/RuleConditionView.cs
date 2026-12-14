@@ -111,7 +111,7 @@ public sealed class RuleConditionView : Border
 
     private IEnumerable<UIElement> TimeIs()
     {
-        var days = new FlowPanel { Gap = Tokens.Number("DvSpace4") };
+        var days = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         foreach (var weekday in RuleWords.Weekdays)
         {
             days.Children.Add(Check(weekday, Condition.Weekdays, machine: false));

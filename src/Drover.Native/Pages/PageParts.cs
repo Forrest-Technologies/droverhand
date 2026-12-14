@@ -26,7 +26,7 @@ internal static class PageParts
 
     public static StackPanel Column(params UIElement[] children)
     {
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+        var column = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
         foreach (var child in children)
         {
             column.Children.Add(child);
@@ -37,7 +37,7 @@ internal static class PageParts
 
     public static FlowPanel Row(params UIElement[] children)
     {
-        var row = new FlowPanel { Gap = Tokens.Number("DvSpace3") };
+        var row = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         foreach (var child in children)
         {
             row.Children.Add(child);
@@ -48,7 +48,7 @@ internal static class PageParts
 
     public static Facet Card(params UIElement[] children)
     {
-        var card = new Facet { Padding = new(Tokens.Number("DvSpace4")) };
+        var card = new Facet { Padding = new(Tokens.Number("DvSpace3")) };
         card.Children.Add(Column(children));
         return card;
     }
@@ -56,7 +56,7 @@ internal static class PageParts
     /// <summary>The column inside a sheet, spaced from the sheet's own token.</summary>
     public static StackPanel SheetBody(params UIElement[] children)
     {
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace4") };
+        var column = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
         foreach (var child in children)
         {
             column.Children.Add(child);
@@ -66,9 +66,10 @@ internal static class PageParts
     }
 
     /// <summary>One action of an icon menu, with the name a person reads and the state it can be taken in.</summary>
-    public static MenuItem MenuEntry(string label, Action choose, bool enabled = true)
+    public static MenuItem MenuEntry(IconName icon, string label, Action choose, bool enabled = true, bool removes = false)
     {
-        var item = new MenuItem { Content = label, HorizontalContentAlignment = HorizontalAlignment.Left, IsEnabled = enabled };
+        var item = MenuItem.Marked(icon, label, removes);
+        item.IsEnabled = enabled;
         item.Selected += (_, _) => choose();
         return item;
     }

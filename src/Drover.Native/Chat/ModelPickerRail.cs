@@ -108,12 +108,12 @@ internal sealed class ModelPickerRail : ScrollViewer
             Edge = "DvLine",
             HoverEdge = "DvLine",
             HorizontalAlignment = tiles ? HorizontalAlignment.Center : HorizontalAlignment.Left,
-            Padding = tiles ? new(0) : Tokens.Space("DvSpace3", "DvSpace1"),
-            MinHeight = tiles ? Tokens.Number("DvTargetPointer") : Targets.Minimum,
+            Padding = tiles ? new(0) : Tokens.Space("DvSpace2", "DvSpace1"),
+            MinHeight = Targets.Minimum,
         };
         if (tiles)
         {
-            link.Width = Tokens.Number("DvTargetPointer");
+            link.Width = Targets.Minimum;
         }
 
         ArrowKeyZone.SetIsItem(link, true);
@@ -165,6 +165,8 @@ internal sealed class ModelPickerRail : ScrollViewer
             FontSize = Tokens.Number("DvText12"),
             FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"],
             TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = Tokens.Number("DvMenuWidth"),
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
         };

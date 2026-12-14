@@ -148,7 +148,8 @@ public sealed class ModelConnectionsViewModelTests : IDisposable
         await model.RetryProviders();
         model.IsOff(kept).Should().BeFalse();
         model.StatusOf(kept).Should().Be((BadgeKind.Ok, "Working"));
-        model.Facts(kept).Should().StartWith("Venice · key stored");
+        model.Facts(kept).Should().Be("Venice key stored");
+        model.Facts(kept with { HasKey = false }).Should().Be("No key stored for Venice");
     }
 
     [Fact]

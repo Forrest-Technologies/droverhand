@@ -12,9 +12,11 @@ public sealed class OpenableGroup : StackPanel
 
     private readonly TextBlock name = Styles.Text(null);
 
-    private readonly TextBlock fact = BotParts.Mono();
+    private readonly TextBlock fact = Styles.Text(null, "DvTextCaption");
 
-    private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace2") };
+    private readonly Icon chevron = new() { VerticalAlignment = VerticalAlignment.Center };
+
+    private readonly StackPanel body = new();
 
     private bool open;
 
@@ -24,14 +26,18 @@ public sealed class OpenableGroup : StackPanel
 
     public OpenableGroup(bool open, bool ruled = true)
     {
-        var line = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
+        var line = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
         line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
+        line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        name.TextWrapping = TextWrapping.Wrap;
+        name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
         name.VerticalAlignment = fact.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(fact, 1);
+        Grid.SetColumn(chevron, 2);
         line.Children.Add(name);
         line.Children.Add(fact);
+        line.Children.Add(chevron);
         summary.Content = line;
         summary.MinHeight = Targets.Minimum;
         summary.Padding = new(0);
@@ -63,6 +69,7 @@ public sealed class OpenableGroup : StackPanel
         set
         {
             open = value;
+            chevron.NameOfIcon = open ? IconName.ChevronDown : IconName.ChevronRight;
             body.Shown(open);
             Describe();
         }

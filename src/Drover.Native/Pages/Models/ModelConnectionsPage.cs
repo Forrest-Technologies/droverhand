@@ -9,7 +9,11 @@ public sealed class ModelConnectionsPage : Screen
 
     private readonly WorkLayout layout = new();
 
-    private readonly StackPanel headerContent = new() { Spacing = Tokens.Number("DvSpace3") };
+    private readonly StackPanel headerContent = new() { Spacing = Tokens.Number("DvSpace2") };
+
+    private Dictionary<Guid, ListCard> cards = [];
+
+    private ModelCatalogList? catalogList;
 
     private readonly ModelConnectionsViewModel model = Make<ModelConnectionsViewModel>();
 
@@ -61,6 +65,8 @@ public sealed class ModelConnectionsPage : Screen
 
     private readonly Dialog clearDialog;
 
+    private readonly TextBlock modelId = BotParts.Mono();
+
     private readonly TextBlock settingsIntro = Styles.Text(string.Empty, "DvTextSecondary");
 
     private readonly TextBlock clearBody = Styles.Text(string.Empty);
@@ -81,7 +87,7 @@ public sealed class ModelConnectionsPage : Screen
 
     private readonly Dictionary<string, Switch> effortSwitches = ModelSettingsForm.EffortLevels.ToDictionary(level => level, level => new Switch { Label = level });
 
-    private readonly StackPanel efforts = PageParts.Column();
+    private readonly FlexPanel efforts;
 
     private readonly Field contextField;
 
@@ -208,27 +214,25 @@ public sealed class ModelConnectionsPage : Screen
         foreach (var (level, toggle) in effortSwitches)
         {
             BindSwitch(toggle, on => _ = on ? model.Settings.Efforts.Add(level) : model.Settings.Efforts.Remove(level));
-            efforts.Children.Add(toggle);
         }
 
-        foreach (var price in (Field[])[inputPriceField, outputPriceField, cachedPriceField, currencyField])
-        {
-            price.MinWidth = Tokens.Number("DvSpace7") * 3;
-        }
-
-        var prices = PageParts.Row(inputPriceField, outputPriceField, cachedPriceField, currencyField);
+        efforts = SettingsRow([.. effortSwitches.Values]);
+        var limits = SettingsRow(contextField, outputField);
+        var prices = SettingsRow(inputPriceField, outputPriceField, cachedPriceField, currencyField);
         useProvidersValues = PageParts.Action("Use the provider's values", () => { model.AskUseProvidersValues(); return Task.CompletedTask; }, Refresh);
         saveSettings = PageParts.Action("Save", model.SaveSettings, Refresh, kind: ButtonKind.Primary);
         settingsSheet.Body = PageParts.SheetBody(
-            settingsIntro, contextField, outputField, toolsSwitch, visionSwitch, reasoningSwitch, effortsLabel, efforts,
-            structuredSwitch, imageSwitch, priceHeading, prices, settingsProblem, settingsBusy);
+            BotParts.Column("DvSpace1", modelId, settingsIntro), limits,
+            BotParts.Column("DvSpace1", toolsSwitch, visionSwitch, reasoningSwitch, effortsLabel, efforts, structuredSwitch, imageSwitch),
+            priceHeading, prices, settingsProblem, settingsBusy);
         settingsSheet.Actions = PageParts.Row(useProvidersValues, saveSettings);
         settingsSheet.RegisterPropertyChangedCallback(Dialog.OpenProperty, (_, _) =>
         {
             if (!settingsSheet.Open && model.EditingSettings)
             {
+                // Leave the list intact so closing the sheet can restore focus to this model's edit button.
                 model.CancelSettings();
-                Refresh();
+                UpdateSettingsForm();
             }
         });
 
@@ -283,6 +287,23 @@ public sealed class ModelConnectionsPage : Screen
 
     private void Refresh()
     {
+        // Keep the search and page when the editor closes, but never carry them to another connection.
+        if (catalogList?.Parent is Panel old)
+        {
+            old.Children.Remove(catalogList);
+        }
+
+        if (model.Catalog is null)
+        {
+            catalogList = null;
+        }
+
+        // A menu action returns focus to its trigger before refreshing. Keep that same trigger across
+        // the loading state and the result, so the keyboard ring never points at a discarded card.
+        var previous = cards;
+        var focused = previous.Values.Select(card => card.Trailing).OfType<Menu>()
+            .FirstOrDefault(menu => menu.Trigger.FocusState is FocusState.Keyboard);
+        cards = [];
         headerContent.Children.Clear();
         cardSignIn = null;
 
@@ -330,8 +351,21 @@ public sealed class ModelConnectionsPage : Screen
         {
             foreach (var connection in model.Connections)
             {
-                headerContent.Children.Add(Connection(connection));
+                var card = Connection(connection, previous.GetValueOrDefault(connection.Id) ?? new());
+                cards[connection.Id] = card;
+                headerContent.Children.Add(card);
             }
+        }
+
+        if (focused is not null)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (focused.IsLoaded && !focused.IsOpen)
+                {
+                    focused.ReturnFocusToTrigger();
+                }
+            });
         }
 
         UpdateAddForm();
@@ -343,6 +377,20 @@ public sealed class ModelConnectionsPage : Screen
         clearDialog.Open = model.ConfirmingClear;
     }
 
+    // A sheet is narrower than a pair of full form columns. Short values can still share a row.
+    private static FlexPanel SettingsRow(params UIElement[] controls)
+    {
+        var row = new FlexPanel { Gap = Tokens.Number("DvSpace2"), CenterItems = false };
+        foreach (var control in controls)
+        {
+            FlexPanel.SetBasis(control, Tokens.Number("DvSpace7") * 3);
+            FlexPanel.SetGrow(control, 1);
+            row.Children.Add(control);
+        }
+
+        return row;
+    }
+
     private static void BindSwitch(Switch toggle, Action<bool> changed) =>
         toggle.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) => changed(toggle.Value));
 
@@ -350,6 +398,8 @@ public sealed class ModelConnectionsPage : Screen
     {
         model.OpenSettings(connection, entry);
         settingsSheet.Title = entry.DisplayName;
+        modelId.Text = entry.Model;
+        modelId.Shown(entry.DisplayName != entry.Model);
         UpdateSettingsForm();
         settingsSheet.Open = true;
         settingsSheet.DispatcherQueue.TryEnqueue(() => contextField.TakeFocus());
@@ -627,16 +677,16 @@ public sealed class ModelConnectionsPage : Screen
         replaceDialog.DispatcherQueue.TryEnqueue(() => newKeyField.TakeFocus());
     }
 
-    private ListCard Connection(Drover.Contracts.Models.ModelConnectionSummary connection)
+    private ListCard Connection(Drover.Contracts.Models.ModelConnectionSummary connection, ListCard card)
     {
         var status = model.StatusOf(connection);
-        var card = new ListCard
-        {
-            Title = connection.Name,
-            Facts = model.SignInFacts(connection) ?? model.Facts(connection),
-            Status = new Badge { Text = status.Words, Kind = status.Kind },
-            Trailing = CardMenu(connection),
-        };
+        var badge = new Badge { Text = status.Words, Kind = status.Kind, Wraps = true };
+        card.Title = connection.Name;
+        card.Facts = model.SignInFacts(connection) ?? model.Facts(connection);
+        card.Status = connection.LastCheckedAt is { } at
+            ? PageParts.Row(badge, Styles.Text($"Checked {at.ToLocalTime():d MMM yyyy, HH:mm}", "DvTextCaption"))
+            : badge;
+        card.Trailing = CardMenu(connection, card.Trailing as Menu);
 
         var beneath = PageParts.Column();
         if (model.OffWords(connection) is { } off)
@@ -651,18 +701,24 @@ public sealed class ModelConnectionsPage : Screen
 
         AddSignIn(beneath, connection);
 
-        if (model.ShownCatalog == connection.Id && model.Catalog is { } catalog)
+        if (model.ShownCatalog == connection.Id)
         {
-            if (catalog.Count == 0)
+            if (model.Catalog is { Count: > 0 } catalog)
+            {
+                catalogList ??= new();
+                catalogList.Show(catalog, model.CanEdit ? entry => OpenSettings(connection, entry) : null,
+                    model.ChangePending);
+                beneath.Children.Add(catalogList);
+            }
+            else if (model.Catalog is not null)
             {
                 beneath.Children.Add(Styles.Text(
                     "This connection does not list any models. Enter a model ID in the bot's Model section.",
                     "DvTextSecondary"));
             }
-
-            foreach (var entry in catalog)
+            else if (model.Busy == connection.Id)
             {
-                beneath.Children.Add(CatalogRow(connection, entry));
+                beneath.Children.Add(PageParts.Waiting("Loading models."));
             }
         }
 
@@ -684,7 +740,7 @@ public sealed class ModelConnectionsPage : Screen
         if (own.Status == Drover.Contracts.Models.ModelSignInStatuses.Active && model.SignInKindOf(connection)?.UsagePage is { } page
             && Uri.TryCreate(page, UriKind.Absolute, out var address) && address.Scheme == Uri.UriSchemeHttps)
         {
-            beneath.Children.Add(new Link { Text = "Manage usage", Address = page });
+            beneath.Children.Add(new Link { Text = "Manage usage", Address = page, MinHeight = Targets.Minimum });
         }
 
         if (model.SigningInTo == connection.Id)
@@ -700,19 +756,20 @@ public sealed class ModelConnectionsPage : Screen
         }
     }
 
-    private Menu? CardMenu(Drover.Contracts.Models.ModelConnectionSummary connection)
+    private Menu CardMenu(Drover.Contracts.Models.ModelConnectionSummary connection, Menu? previous)
     {
-        var menu = new Menu
+        var menu = previous ?? new Menu
         {
             Label = "More",
-            AccessibleLabel = $"More for {connection.Name}",
             TriggerIcon = IconName.More,
             ShowTriggerLabel = false,
         };
+        menu.AccessibleLabel = $"More for {connection.Name}";
+        menu.Items.Clear();
         var enabled = !model.ChangePending;
         var shown = model.ShownCatalog == connection.Id;
 
-        var catalog = PageParts.MenuEntry(shown ? "Hide models" : "View models", () =>
+        var catalog = PageParts.MenuEntry(shown ? IconName.ChevronUp : IconName.Model, shown ? "Hide models" : "View models", () =>
         {
             if (shown)
             {
@@ -730,24 +787,24 @@ public sealed class ModelConnectionsPage : Screen
             menu.Items.Add(catalog);
             if (model.CanEdit)
             {
-                menu.Items.Add(PageParts.MenuEntry("Refresh models", () => Run(() => model.RefreshCatalog(connection)), enabled));
+                menu.Items.Add(PageParts.MenuEntry(IconName.Regenerate, "Refresh models", () => Run(() => model.RefreshCatalog(connection)), enabled));
             }
         }
 
         if (model.CanEdit && connection.SignIn is null)
         {
-            menu.Items.Add(PageParts.MenuEntry("Replace key", () => OpenReplace(connection), enabled));
+            menu.Items.Add(PageParts.MenuEntry(IconName.Edit, "Replace key", () => OpenReplace(connection), enabled));
         }
 
         if (connection.SignIn is { Status: Drover.Contracts.Models.ModelSignInStatuses.Active }
             && model.SignInKindOf(connection) is not null && !model.IsOff(connection))
         {
-            menu.Items.Add(PageParts.MenuEntry("Sign in again", () => Run(() => model.SignInAgain(connection, ModelSignInPanel.OpenApprovalPage)), enabled));
+            menu.Items.Add(PageParts.MenuEntry(IconName.Account, "Sign in again", () => Run(() => model.SignInAgain(connection, ModelSignInPanel.OpenApprovalPage)), enabled));
         }
 
         if (model.CanEdit)
         {
-            menu.Items.Add(PageParts.MenuEntry("Test connection", () => Run(() => model.Test(connection)), enabled));
+            menu.Items.Add(PageParts.MenuEntry(IconName.Check, "Test connection", () => Run(() => model.Test(connection)), enabled));
         }
 
         if (!shown)
@@ -755,52 +812,19 @@ public sealed class ModelConnectionsPage : Screen
             menu.Items.Add(catalog);
         }
 
-        // Rare, so it is a text item here: it removes the caller's own sign-in and asks nothing.
+        // Signing out removes the caller's own sign-in and asks nothing.
         if (connection.SignIn is { Status: not Drover.Contracts.Models.ModelSignInStatuses.None })
         {
-            menu.Items.Add(PageParts.MenuEntry("Sign out", () => Run(() => model.SignOut(connection)), enabled));
+            menu.Items.Add(PageParts.MenuEntry(IconName.Account, "Sign out", () => Run(() => model.SignOut(connection)), enabled, removes: true));
         }
 
-        return menu.Items.Count == 0 ? null : menu;
+        return menu;
     }
 
     private void HideCatalog()
     {
         model.HideCatalog();
         Refresh();
-    }
-
-    private UIElement CatalogRow(
-        Drover.Contracts.Models.ModelConnectionSummary connection,
-        Drover.Contracts.Models.ModelCatalogResponse entry)
-    {
-        var state = entry.State is "available" ? string.Empty : $" ({entry.State})";
-        var words = ModelConnectionsViewModel.VisionWords(entry) is { } vision ? $" · {vision}" : string.Empty;
-        var line = Styles.Text($"{entry.DisplayName} · {entry.Model}{state}{words}");
-        line.TextWrapping = TextWrapping.Wrap;
-
-        if (!model.CanEdit)
-        {
-            return line;
-        }
-
-        var menu = new Menu
-        {
-            Label = "More",
-            AccessibleLabel = $"More for {entry.DisplayName}",
-            TriggerIcon = IconName.More,
-            ShowTriggerLabel = false,
-        };
-        menu.Items.Add(PageParts.MenuEntry("Edit what this model can do", () => OpenSettings(connection, entry), !model.ChangePending));
-
-        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
-        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        line.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(menu, 1);
-        row.Children.Add(line);
-        row.Children.Add(menu);
-        return row;
     }
 
     private void Run(Func<Task> work)

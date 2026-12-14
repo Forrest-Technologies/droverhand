@@ -33,7 +33,7 @@ internal static class Pieces
     /// <summary>One part of a card: its title over what it holds.</summary>
     public static StackPanel Part(string title, params UIElement[] content)
     {
-        var part = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+        var part = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         part.Children.Add(PartTitle(title));
         foreach (var element in content)
         {
@@ -55,7 +55,7 @@ internal static class Pieces
     /// <summary>What a call would do, one named fact to a row. A long value, such as instructions, keeps its lines.</summary>
     public static StackPanel Facts(IEnumerable<ToolFact> facts)
     {
-        var list = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+        var list = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
         foreach (var fact in facts)
         {
             var name = Styles.Text(fact.Name, "DvTextLabel");

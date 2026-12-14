@@ -29,15 +29,6 @@ public sealed partial class NativeInterfaceRuleTests
         ["Tools"] = "Tool",
     };
 
-    // Bars keep a finger's height because they are not controls; the two chat files move in #735.
-    private static readonly (string Path, string Reason)[] touchHeightExceptions =
-    [
-        ("Layouts/WorkLayout.cs", "the top bar and its home link are a bar, not a control"),
-        ("Layouts/NavLink.cs", "the links of the top bar are a bar, not controls"),
-        ("Session/AccountMenu.cs", "the account menu trigger belongs to the top bar"),
-        ("Chat/NativeFilePreviewControl.cs", "conversation previews move to Targets.Minimum in #735"),
-    ];
-
     // Only forms, editors and the screen's one decision may carry a primary button.
     private static readonly (string Path, string Reason)[] primaryFiles =
     [
@@ -450,7 +441,6 @@ public sealed partial class NativeInterfaceRuleTests
     {
         var found = from file in Repository.NativeFiles(".cs", ".xaml")
                     where !file.Path.StartsWith("Pages/Dev/", StringComparison.Ordinal)
-                        && AllowedReason(touchHeightExceptions, file.Path) is null
                     from match in TouchHeight().Matches(file.Text).Cast<Match>()
                     select $"{file.Path}: {match.Value.Trim()}";
 
