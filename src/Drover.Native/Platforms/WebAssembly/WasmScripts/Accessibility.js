@@ -23,20 +23,22 @@
     }
 
     // Uno also sends pointer presses caught at the body to the canvas. Route primary presses on a semantic
-    // link or text field through the DOM element so the canvas cannot activate or focus it a second time.
-    const fieldPointers = new Set();
+    // link through its DOM click handler so the canvas cannot activate the same link a second time. A press on
+    // a text field is not routed away: the field takes the focus a soft keyboard needs, and the canvas, which
+    // draws the text, still receives the press and puts the caret where it landed.
+    const linkPointers = new Set();
     document.addEventListener('pointerdown', event => {
-        if (event.button === 0 && event.target instanceof Element && event.target.closest(semanticPointer)) {
-            fieldPointers.add(event.pointerId);
+        if (event.button === 0 && event.target instanceof Element && event.target.closest(semanticLink)) {
+            linkPointers.add(event.pointerId);
             event.stopPropagation();
         }
     }, true);
     document.addEventListener('pointerup', event => {
-        if (fieldPointers.delete(event.pointerId)) {
+        if (linkPointers.delete(event.pointerId)) {
             event.stopPropagation();
         }
     }, true);
-    document.addEventListener('pointercancel', event => fieldPointers.delete(event.pointerId), true);
+    document.addEventListener('pointercancel', event => linkPointers.delete(event.pointerId), true);
 
     function stopActivationKey(event) {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -98,6 +100,33 @@
             && left.direction === right.direction;
     }
 
+    // A press on a semantic field also moves the field's own caret, by the browser's layout of the mirrored text,
+    // which is not the layout the canvas draws. The canvas placed the caret for that press, so from the press until
+    // the next key the field's own choice is put back to the selection the canvas last sent and is never forwarded.
+    const pointerPlaced = new WeakSet();
+    function keepManagedSelection(input) {
+        const managed = managedSelections.get(input);
+        if (managed && !selectionsMatch(readSelection(input), managed)) {
+            input.setSelectionRange(managed.start, managed.end, managed.direction);
+        }
+    }
+
+    document.addEventListener('pointerdown', event => {
+        if (isSemanticTextInput(event.target)) {
+            pointerPlaced.add(event.target);
+        }
+    }, true);
+    document.addEventListener('click', event => {
+        if (pointerPlaced.has(event.target)) {
+            keepManagedSelection(event.target);
+        }
+    }, true);
+    document.addEventListener('keydown', event => {
+        if (event.target instanceof Element) {
+            pointerPlaced.delete(event.target);
+        }
+    }, true);
+
     function wrapSemanticUpdates() {
         if (semanticUpdatesWrapped) {
             return;
@@ -152,6 +181,12 @@
             const selection = readSelection(input);
             const managed = managedSelections.get(input);
             if (managed && selectionsMatch(selection, managed)) {
+                return;
+            }
+
+            if (pointerPlaced.has(input)) {
+                event.stopPropagation();
+                keepManagedSelection(input);
                 return;
             }
 

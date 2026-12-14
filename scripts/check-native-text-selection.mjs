@@ -20,6 +20,10 @@ function makeEnvironment(bridgeReady = true, semanticReady = true) {
             return false;
         }
 
+        closest() {
+            return null;
+        }
+
         querySelectorAll() {
             return [];
         }
@@ -170,6 +174,24 @@ function runSelectionChange(environment, receiver = environment.document, event 
     return environment.document.onselectionchange.call(receiver, event);
 }
 
+function dispatch(environment, type, target) {
+    const event = {
+        type,
+        target,
+        button: 0,
+        pointerId: 1,
+        stopped: false,
+        stopPropagation() {
+            this.stopped = true;
+        },
+    };
+    for (const { listener } of environment.listeners.get(type) ?? []) {
+        listener.call(environment.document, event);
+    }
+
+    return event;
+}
+
 function runSelect(environment, target) {
     const event = { type: 'select', target };
     for (const { listener } of environment.listeners.get('select') ?? []) {
@@ -182,6 +204,58 @@ const tests = [
         assert.match(adapter, /#uno-semantics-root input, #uno-semantics-root textarea/);
         assert.match(adapter, /semanticPointer/);
         assert.match(adapter, /pointer-events: auto !important/);
+    }],
+    ['a press on a semantic text field still reaches the canvas, which places the caret', () => {
+        const environment = makeEnvironment();
+        const input = semanticTextarea(environment, 0);
+        environment.focus(input);
+
+        assert.equal(dispatch(environment, 'pointerdown', input).stopped, false);
+        assert.equal(dispatch(environment, 'pointerup', input).stopped, false);
+    }],
+    ['the caret a press leaves in the field itself is put back to the one the canvas sent', () => {
+        const environment = makeEnvironment();
+        const input = semanticTextarea(environment, 0);
+        environment.focus(input);
+        environment.runtime.SemanticElements.updateTextBoxValue(7001, input.value, 3, 3, false);
+
+        dispatch(environment, 'pointerdown', input);
+        input.setSelectionRange(9, 9, 'none');
+        dispatch(environment, 'click', input);
+
+        assert.equal(input.selectionStart, 3);
+        assert.equal(input.selectionEnd, 3);
+        assert.deepEqual(environment.forwarded, []);
+    }],
+    ['a range a press drags out in the field itself is put back and not forwarded', () => {
+        const environment = makeEnvironment();
+        const input = semanticTextarea(environment, 0);
+        environment.focus(input);
+        environment.runtime.SemanticElements.updateTextBoxValue(7001, input.value, 3, 7, false);
+
+        dispatch(environment, 'pointerdown', input);
+        input.setSelectionRange(4, 12, 'forward');
+        const select = dispatch(environment, 'select', input);
+
+        assert.equal(select.stopped, true);
+        assert.equal(input.selectionStart, 3);
+        assert.equal(input.selectionEnd, 7);
+        assert.deepEqual(environment.forwarded, []);
+    }],
+    ['a selection made after the next key is forwarded again', () => {
+        const environment = makeEnvironment();
+        const input = semanticTextarea(environment, 0);
+        environment.focus(input);
+        environment.runtime.SemanticElements.updateTextBoxValue(7001, input.value, 3, 3, false);
+        dispatch(environment, 'pointerdown', input);
+        dispatch(environment, 'click', input);
+
+        dispatch(environment, 'keydown', input);
+        input.setSelectionRange(4, 9, 'forward');
+        const select = dispatch(environment, 'select', input);
+
+        assert.equal(select.stopped, false);
+        assert.deepEqual(environment.forwarded, [[4, 5]]);
     }],
     ['document selection ignores a stale shared-input restore for a semantic field', () => {
         const environment = makeEnvironment();
