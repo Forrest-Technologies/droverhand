@@ -9,16 +9,18 @@
     // click and a keypress take the same invoke path, and the app still decides which addresses may be opened.
     // The same transparency blocks iOS Safari's soft keyboard: a tap on the canvas only focuses the mirrored
     // input programmatically, and Safari refuses to raise the keyboard without a real user-gesture focus on the
-    // input itself. Give text and password fields pointer input back for the same reason.
+    // input itself. Give text and password fields pointer input back for the same reason, but only where the main
+    // pointer is a finger. The mirrored field lays its words out as the browser does, not as the canvas draws them,
+    // so with a mouse it stays transparent and the canvas alone takes the press.
     const link = 'a:not([href]):not([role])';
     const semanticLink = '#uno-semantics-root a[role="link"]:not([href])';
     const semanticText = '#uno-semantics-root input, #uno-semantics-root textarea';
-    const semanticPointer = `${semanticLink}, ${semanticText}`;
     // The text-selection checks load this script with a document that has no createElement. The style is only a
     // browser concern, so a stub without it simply runs the rest of the adapter as before.
     if (typeof document.createElement === 'function') {
         const styles = document.createElement('style');
-        styles.textContent = `${semanticPointer} { pointer-events: auto !important; }`;
+        styles.textContent = `${semanticLink} { pointer-events: auto !important; }`
+            + ` @media (pointer: coarse) { ${semanticText} { pointer-events: auto !important; } }`;
         document.head.appendChild(styles);
     }
 

@@ -51,6 +51,7 @@ public sealed class SecretInputCall : Grid
     public SecretInputCall()
     {
         batch = new(this, Apply, Draw);
+        input.StaysWherePressed();
         window.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
         picture.TargetChanged += (x, y) =>
         {

@@ -3194,6 +3194,7 @@ try {
                     await checkBotSectionState(page);
                     await checkPointerPlacesCaret(page, page.getByRole('textbox', { name: 'Name', exact: true }));
                     await checkPointerPlacesCaret(page, page.getByRole('textbox', { name: 'Instructions', exact: true }));
+                    await checkPointerPlacesCaretInTallField(page);
                     await checkLeavingWithEdits(page, address);
                 }
                 if (name === 'bot-editor-limits') {
@@ -4410,6 +4411,46 @@ async function checkPointerPlacesCaret(page, field) {
     await page.keyboard.press('ControlOrMeta+A');
     await page.keyboard.type(held);
     await holds(held, 'the field takes back what it held.');
+}
+
+// A field taller than the window is only partly in view. The press that gives it the focus must not move the page
+// under the pointer: the words typed next go into the line that was pressed. The field grows with its lines, so a
+// line's height is the field's height over its count, and the line is allowed to be one off.
+async function checkPointerPlacesCaretInTallField(page) {
+    const field = page.getByRole('textbox', { name: 'Instructions', exact: true });
+    const held = await field.inputValue();
+    const count = 60;
+    await fillInto(page, field, Array.from({ length: count }, (_, index) => `Line ${index + 1}.`).join('\n'));
+    await page.getByRole('textbox', { name: 'Name', exact: true }).focus();
+    await focusSettled(page);
+
+    const viewport = page.viewportSize();
+    let box = await settledCanvasBounds(page, field);
+    for (let attempt = 0; attempt < 12 && (box.y < 120 || box.y > viewport.height - 260); attempt++) {
+        await page.mouse.move(viewport.width / 2, viewport.height / 2);
+        await page.mouse.wheel(0, box.y < 120 ? -150 : 150);
+        await page.waitForTimeout(300);
+        box = await settledCanvasBounds(page, field);
+    }
+    assert(box.y >= 120 && box.y <= viewport.height - 260 && box.y + box.height > viewport.height,
+        `The tall field was not left partly in view: ${JSON.stringify(box)}.`);
+
+    const lineHeight = box.height / count;
+    const pressed = Math.floor((viewport.height - 80 - box.y) / lineHeight) - 1;
+    await page.mouse.click(box.x + box.width - 12, box.y + (pressed + 0.5) * lineHeight);
+    await focusSettled(page);
+    await page.keyboard.type('|');
+    const deadline = Date.now() + 10000;
+    while (!(await field.inputValue()).includes('|') && Date.now() < deadline) {
+        await page.waitForTimeout(100);
+    }
+    const typedIn = (await field.inputValue()).split('\n').findIndex(line => line.includes('|'));
+    assert(Math.abs(typedIn - pressed) <= 1,
+        `A press on line ${pressed + 1} of a tall field put the typed words on line ${typedIn + 1}.`);
+
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(held);
+    assert.equal(await field.inputValue(), held, 'The tall field takes back what it held.');
 }
 
 // A new bot opens as a draft: nothing is stored until it is saved, so leaving it asks first and creates no bot.

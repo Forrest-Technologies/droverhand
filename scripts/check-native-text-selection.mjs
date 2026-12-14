@@ -200,10 +200,11 @@ function runSelect(environment, target) {
 }
 
 const tests = [
-    ['semantic text fields share pointer-events with links so a mobile browser can open its keyboard', () => {
+    ['semantic text fields take pointer input only where the main pointer is a finger', () => {
         assert.match(adapter, /#uno-semantics-root input, #uno-semantics-root textarea/);
-        assert.match(adapter, /semanticPointer/);
-        assert.match(adapter, /pointer-events: auto !important/);
+        assert.match(adapter, /`\$\{semanticLink\} \{ pointer-events: auto !important; \}`/);
+        assert.match(adapter, /@media \(pointer: coarse\) \{ \$\{semanticText\} \{ pointer-events: auto !important; \} \}/);
+        assert.doesNotMatch(adapter, /semanticPointer/);
     }],
     ['a press on a semantic text field still reaches the canvas, which places the caret', () => {
         const environment = makeEnvironment();

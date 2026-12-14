@@ -318,6 +318,7 @@ public sealed class Composer : Grid
         field.Paste += async (_, pasted) => await Pasted(pasted);
         field.Loaded += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FocusField);
         field.GotFocus += (_, _) => SetFieldFocused(true);
+        field.StaysWherePressed();
         field.LostFocus += (_, _) => SetFieldFocused(false);
 
         placeholder.Margin = inside;
