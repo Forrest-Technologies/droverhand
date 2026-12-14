@@ -3192,6 +3192,8 @@ try {
                     await close.press('Enter');
                     await parentDialog.waitFor({ state: 'detached', timeout: 10000 });
                     await checkBotSectionState(page);
+                    await checkPointerPlacesCaret(page, page.getByRole('textbox', { name: 'Name', exact: true }));
+                    await checkPointerPlacesCaret(page, page.getByRole('textbox', { name: 'Instructions', exact: true }));
                     await checkLeavingWithEdits(page, address);
                 }
                 if (name === 'bot-editor-limits') {
@@ -4356,6 +4358,58 @@ async function checkLeavingWithEdits(page, address) {
     await page.waitForFunction(() => document.title.startsWith('Bots'), null, { timeout: 15000 });
     page.off('dialog', count);
     assert.equal(prompts, 0, 'With nothing unsaved, reloading asks nothing.');
+}
+
+// A press with the pointer puts the caret where it landed, so the words typed next go in there and not where the
+// caret stood before. The field holds one line: a press past its last word is its end, a press at its left edge its
+// start, and a press a few letters in is inside its first word. The field is left holding what it held.
+async function checkPointerPlacesCaret(page, field) {
+    const name = await field.getAttribute('aria-label');
+    const held = await field.inputValue();
+    const multiline = await field.evaluate(element => element instanceof HTMLTextAreaElement);
+    const holds = async (expected, what) => {
+        const deadline = Date.now() + 10000;
+        let value = await field.inputValue();
+        while (value !== expected && Date.now() < deadline) {
+            await page.waitForTimeout(100);
+            value = await field.inputValue();
+        }
+        assert.equal(value, expected, `${name}: ${what}`);
+    };
+    const pressAt = async fromLeft => {
+        const box = await showOnCanvas(page, field);
+        const x = fromLeft === null ? box.x + box.width - 12 : box.x + fromLeft;
+        await page.mouse.click(x, multiline ? box.y + 18 : box.y + box.height / 2);
+        await focusSettled(page);
+    };
+
+    await pressAt(null);
+    await page.keyboard.type('End');
+    await holds(`${held}End`, 'a press past the last word puts the caret at the end.');
+    await pressAt(4);
+    await page.keyboard.type('Start');
+    await holds(`Start${held}End`, 'a press at the left edge moves the caret to the start.');
+    await pressAt(null);
+    await page.keyboard.type('Last');
+    await holds(`Start${held}EndLast`, 'a second press past the last word moves the caret back to the end.');
+
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(held);
+    await holds(held, 'the field takes back what it held.');
+    await pressAt(32);
+    await page.keyboard.type('|');
+    const deadline = Date.now() + 10000;
+    while (!(await field.inputValue()).includes('|') && Date.now() < deadline) {
+        await page.waitForTimeout(100);
+    }
+    const inside = (await field.inputValue()).indexOf('|');
+    const firstWord = held.search(/\s|$/);
+    assert(inside > 0 && inside < firstWord,
+        `${name}: a press inside the first word puts the caret there. The field held ${JSON.stringify(await field.inputValue())}.`);
+
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(held);
+    await holds(held, 'the field takes back what it held.');
 }
 
 // A new bot opens as a draft: nothing is stored until it is saved, so leaving it asks first and creates no bot.

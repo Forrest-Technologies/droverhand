@@ -41,6 +41,17 @@ public sealed class TouchInputHitTargetTests
     }
 
     [Fact]
+    public void Browser_accessibility_adapter_leaves_a_press_on_a_text_field_to_the_canvas()
+    {
+        var nativeRoot = Path.Combine(Repository.Root, "src", "Drover.Native");
+        var adapter = File.ReadAllText(Path.Combine(nativeRoot, "Platforms", "WebAssembly", "WasmScripts", "Accessibility.js"));
+
+        adapter.Should().Contain("event.target.closest(semanticLink)");
+        adapter.Should().NotContain("event.target.closest(semanticPointer)", "the canvas places the caret, so it must receive the press");
+        adapter.Should().NotContain("event.target.closest(semanticText)", "the canvas places the caret, so it must receive the press");
+    }
+
+    [Fact]
     public void Ios_safe_area_can_avoid_the_soft_keyboard_like_android()
     {
         var ios = Repository.NativeFiles(".cs").Single(file => file.Path == "Platforms/iOS/SafeArea.cs").Text;
