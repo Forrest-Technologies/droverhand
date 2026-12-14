@@ -8,6 +8,11 @@ final class Uplink {
     static final int REDIRECT_REFUSED = 4;
     static final int ASSISTANT_READY = 5;
 
+    static final int FRAME_BYTES = 960; // 20 ms of 24 kHz mono PCM16
+    // Both route probes plus the 12-second media handshake, rounded up.
+    // This is capacity only. Reads still request one frame at a time.
+    static final int CAPTURE_BYTES = 13 * 50 * FRAME_BYTES;
+
     interface Probe {
         boolean routed();
         boolean writeSilence();

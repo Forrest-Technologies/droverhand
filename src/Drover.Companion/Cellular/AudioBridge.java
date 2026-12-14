@@ -18,7 +18,7 @@ import rikka.shizuku.Shizuku;
 
 /** App-side owner of one non-daemon Shizuku call-audio service. */
 public final class AudioBridge implements Closeable {
-    private static final int SERVICE_VERSION = 5;
+    private static final int SERVICE_VERSION = 6;
     private volatile String routeFailure;
     private volatile boolean assistantRoute;
     private final CallbackSetup.Trace trace;

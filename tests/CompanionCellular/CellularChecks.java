@@ -90,6 +90,10 @@ public final class CellularChecks {
         require(Uplink.prime(delayed) && delayed.writes == 4);
         Route local = new Route(Integer.MAX_VALUE);
         require(!Uplink.prime(local) && local.writes == 30);
+        int startupMillis = 12_000 + 2 * local.writes * 10;
+        require(Uplink.CAPTURE_BYTES >= startupMillis * 24 * 2);
+        require(Uplink.CAPTURE_BYTES <= 13 * 24_000 * 2);
+        require(Uplink.CAPTURE_BYTES % 960 == 0);
         Route failed = new Route(-1);
         require(!Uplink.prime(failed) && failed.writes == 1);
     }

@@ -695,10 +695,12 @@ public final class CellularCalls extends InCallService {
                 }
                 main.removeCallbacks(timeout);
                 main.postDelayed(timeout, 12000);
-                main.postDelayed(() -> {
-                    if (current == this && !active) check();
-                }, 25);
-                return;
+                if (!audio.isMicrophoneMute()) {
+                    main.postDelayed(() -> {
+                        if (current == this && !active) check();
+                    }, 25);
+                    return;
+                }
             }
             if (!audio.isMicrophoneMute()) {
                 if (active) end("Handset microphone isolation lost.");

@@ -47,7 +47,7 @@ public final class CallAudio extends Binder {
     private static final String COMPANION_PACKAGE = ShellIdentity.COMPANION;
     private static final String CALL_AUDIO_INTERCEPTION = "android.permission.CALL_AUDIO_INTERCEPTION";
     private static final int DESTROY = 16_777_115;
-    private static final int FRAME_BYTES = 960;
+    private static final int FRAME_BYTES = Uplink.FRAME_BYTES;
     private static final String SHELL_PACKAGE = ShellIdentity.PACKAGE;
     private static final int CALL_REDIRECT_PSTN = 1;
     private static final int USAGE_CALL_ASSISTANT = 17;
@@ -342,6 +342,18 @@ public final class CallAudio extends Binder {
                     return Uplink.NO_PORT;
                 }
                 transmitPort = target.getId();
+                // The recipient may speak while the output track is still being primed.
+                // Keep the opening frames inside AudioRecord until the media handshake.
+                capture = buildCapture(captureFormat);
+                if (capture.getState() != AudioRecord.STATE_INITIALIZED || !owner.isBinderAlive()) {
+                    throw new IllegalStateException("Android could not initialize call capture.");
+                }
+                requirePstnCall();
+                capture.startRecording();
+                if (capture.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw new IllegalStateException("Android did not start call capture.");
+                }
+
                 // Android policy uses explicit voice communication on TELEPHONY_TX
                 // for the in-call playback mixer. A reported port alone can be misleading.
                 injection = openInjection(injectionFormat, target, false);
@@ -356,16 +368,11 @@ public final class CallAudio extends Binder {
                 }
                 injection.addOnRoutingChangedListener(routeChanged, new Handler(Looper.getMainLooper()));
                 requirePstnCall();
-                capture = buildCapture(captureFormat);
-
-                if (capture.getState() != AudioRecord.STATE_INITIALIZED
+                if (!owner.isBinderAlive()
+                        || capture.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING
                         || injection.getState() != AudioTrack.STATE_INITIALIZED) {
-                    throw new IllegalStateException("Android could not initialize call audio.");
+                    throw new IllegalStateException("Call audio stopped during setup.");
                 }
-
-                if (!owner.isBinderAlive()) throw new IllegalStateException("Call owner disconnected.");
-                requirePstnCall();
-                capture.startRecording();
                 awaitingFirstFrame = true;
                 lastAccess = SystemClock.elapsedRealtime();
                 return assistant ? Uplink.ASSISTANT_READY : Uplink.READY;
@@ -477,6 +484,7 @@ public final class CallAudio extends Binder {
         invoke(attributes, "setInternalCapturePreset", int.class, VOICE_DOWNLINK);
         AudioRecord.Builder builder = new AudioRecord.Builder()
                 .setContext(shellContext)
+                .setBufferSizeInBytes(Uplink.CAPTURE_BYTES)
                 .setAudioFormat(format);
         invoke(builder, "setAudioAttributes", AudioAttributes.class, attributes.build());
         invoke(builder, "setCallRedirectionMode", int.class, CALL_REDIRECT_PSTN);
