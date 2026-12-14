@@ -36,7 +36,7 @@ public sealed class CallSurface : Grid
 
     private readonly TextBlock botWords = Styles.Text(null, "DvTextSecondary");
 
-    private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2"), VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace1"), VerticalAlignment = VerticalAlignment.Center };
 
     private readonly IconButton mute = new() { Icon = IconName.Microphone, Label = VoiceWords.Mute };
 
@@ -71,6 +71,7 @@ public sealed class CallSurface : Grid
     {
         this.model = model;
         word.TextWrapping = clock.TextWrapping = TextWrapping.NoWrap;
+        word.TextTrimming = clock.TextTrimming = TextTrimming.CharacterEllipsis;
         avatarNote.TextWrapping = problem.TextWrapping = personWords.TextWrapping = botWords.TextWrapping = TextWrapping.Wrap;
         state.Children.Add(word);
         state.Children.Add(clock);
@@ -90,7 +91,13 @@ public sealed class CallSurface : Grid
 
         layout.SizeChanged += (_, _) => SizeAvatar();
         liveAvatar.FrameReady += OnAvatarFrameReady;
-        box.Child = layout;
+        box.Child = new ScrollViewer
+        {
+            Content = layout,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            IsTabStop = false,
+        };
         box.BorderThickness = new(0, 0, 0, Tokens.Number("DvBorder"));
         Children.Add(box);
         Children.Add(spoken);
@@ -146,6 +153,31 @@ public sealed class CallSurface : Grid
         {
             threadId = value;
             Show();
+        }
+    }
+
+    #endregion
+
+    #region Public Methods
+
+    // Leave space for the conversation and its composer while a transcript grows. Each call follows
+    // its own pane, since the main conversation and the side chat can have different header heights.
+    internal void FitTo(Grid pane, Border header)
+    {
+        pane.SizeChanged += (_, _) => Fit();
+        header.SizeChanged += (_, _) => Fit();
+
+        void Fit()
+        {
+            var available = pane.ActualHeight - header.ActualHeight;
+            var composer = (2 * Targets.Minimum) + Tokens.Number("DvSpace3");
+            var bar = Targets.Minimum + (2 * Tokens.Number("DvSpace1")) + Tokens.Number("DvBorder");
+            MaxHeight = Math.Max(bar, Math.Min(available - composer, available * 2 / 3));
+            if (IsLoaded && Visibility is Visibility.Visible)
+            {
+                SizeAvatar();
+                Place(model.Shrunk && model.InCall);
+            }
         }
     }
 
@@ -316,7 +348,7 @@ public sealed class CallSurface : Grid
         }
 
         var aspect = (double)liveAvatar.PixelWidth / liveAvatar.PixelHeight;
-        var maxHeight = 3 * Tokens.Number("DvAvatar96");
+        var maxHeight = Math.Min(3 * Tokens.Number("DvAvatar96"), MaxHeight / 2);
         var maxWidth = Math.Min(layout.ActualWidth, Tokens.Number("DvImageWidth"));
         var nextWidth = Math.Min(maxWidth, maxHeight * aspect);
         var nextHeight = nextWidth / aspect;
@@ -342,8 +374,9 @@ public sealed class CallSurface : Grid
     // head, state, the actions.
     private void Place(bool bar)
     {
-        FrameworkElement[] stacked = [head, liveAvatar, state, avatarNote, problem, connect, actions, said];
-        var placed = $"{bar}:{string.Concat(stacked.Select(part => part.Visibility is Visibility.Visible ? '1' : '0'))}";
+        var compact = MaxHeight < 3 * Tokens.Number("DvAvatar96");
+        FrameworkElement[] stacked = [head, liveAvatar, state, actions, avatarNote, problem, connect, said];
+        var placed = $"{bar}:{compact}:{string.Concat(stacked.Select(part => part.Visibility is Visibility.Visible ? '1' : '0'))}";
 
         if (placed == placedAs)
         {
@@ -368,12 +401,11 @@ public sealed class CallSurface : Grid
                 SetColumnSpan(part, 1);
             }
 
-            layout.ColumnSpacing = Tokens.Number("DvSpace2");
+            layout.ColumnSpacing = Tokens.Number("DvSpace1");
             layout.RowSpacing = 0;
-            box.Padding = Tokens.Space("DvSpace2", "DvSpace2");
+            box.Padding = Tokens.Space("DvSpace2", "DvSpace1");
             head.Size = (int)Tokens.Number("DvAvatar32");
-            state.Orientation = Orientation.Horizontal;
-            state.Spacing = Tokens.Number("DvSpace2");
+            state.Spacing = 0;
             state.HorizontalAlignment = word.HorizontalAlignment = clock.HorizontalAlignment = HorizontalAlignment.Left;
             actions.HorizontalAlignment = HorizontalAlignment.Right;
             shrink.VerticalAlignment = clock.VerticalAlignment = VerticalAlignment.Center;
@@ -383,12 +415,11 @@ public sealed class CallSurface : Grid
             layout.ColumnDefinitions.Add(new() { Width = star });
             layout.ColumnDefinitions.Add(new() { Width = auto });
             layout.ColumnSpacing = 0;
-            layout.RowSpacing = Tokens.Number("DvSpace3");
-            box.Padding = Tokens.Space("DvSpace4", "DvSpace4");
-            head.Size = (int)Tokens.Number("DvAvatar96");
+            layout.RowSpacing = Tokens.Number(compact ? "DvSpace1" : "DvSpace2");
+            box.Padding = Tokens.Space("DvSpace3", compact ? "DvSpace1" : "DvSpace2");
+            head.Size = (int)Tokens.Number(compact ? "DvAvatar48" : "DvAvatar96");
             avatarNote.HorizontalAlignment = HorizontalAlignment.Center;
             avatarNote.TextAlignment = TextAlignment.Center;
-            state.Orientation = Orientation.Vertical;
             state.Spacing = Tokens.Number("DvSpace1");
             state.HorizontalAlignment = word.HorizontalAlignment = clock.HorizontalAlignment = HorizontalAlignment.Center;
             problem.HorizontalAlignment = connect.HorizontalAlignment = actions.HorizontalAlignment = HorizontalAlignment.Center;
@@ -411,7 +442,7 @@ public sealed class CallSurface : Grid
 
                 SetRow(part, row);
                 SetColumn(part, 0);
-                SetColumnSpan(part, layout.ColumnDefinitions.Count);
+                SetColumnSpan(part, showingVideo && part == state ? 1 : layout.ColumnDefinitions.Count);
             }
 
             foreach (var corner in (FrameworkElement[])[shrink, close])

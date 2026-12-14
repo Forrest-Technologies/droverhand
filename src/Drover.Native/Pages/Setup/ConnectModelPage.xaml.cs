@@ -89,7 +89,7 @@ public sealed partial class ConnectModelPage : Screen
 
         var list = providers.UsesList || (providers.ShowsChoice && Form.ActualWidth > 0 && ProviderSegments.MinimumWidth > Form.ActualWidth);
         Provider.Visibility = providers.ShowsChoice && list ? Visibility.Visible : Visibility.Collapsed;
-        ProviderSegments.Visibility = providers.ShowsChoice && !list ? Visibility.Visible : Visibility.Collapsed;
+        ProviderGroup.Visibility = providers.ShowsChoice && !list ? Visibility.Visible : Visibility.Collapsed;
         OnlyKind.Text = providers.OnlyKindWords ?? string.Empty;
         OnlyKind.Visibility = providers.OnlyKindWords is null ? Visibility.Collapsed : Visibility.Visible;
         Address.Hint = providers.AddressHint;
@@ -122,9 +122,8 @@ public sealed partial class ConnectModelPage : Screen
         Outcome.Kind = Model.Passed ? NoteKind.Ok : NoteKind.Danger;
         Outcome.Visibility = Model.Busy || Model.ShowsSignIn ? Visibility.Collapsed : Visibility.Visible;
         Testing.Visibility = Model.Busy ? Visibility.Visible : Visibility.Collapsed;
-        Continue.Visibility = Visibility.Visible;
-        ArrangeActions();
         RefreshSignIn();
+        KeyNote.Visibility = Key.Visibility;
         Continue.IsEnabled = Test.IsEnabled = !Model.Busy;
         Test.Content = Model.Busy ? "Testing" : Model.Passed ? "Test again" : "Test connection";
     }
@@ -138,35 +137,19 @@ public sealed partial class ConnectModelPage : Screen
         var flow = Model.SignIn;
         SignInPanel.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
         Test.Visibility = shown ? Visibility.Collapsed : Visibility.Visible;
+        // A plan needs no separate test. Continue gets the whole row once sign-in succeeds.
+        Actions.Visibility = !shown || Model.Passed ? Visibility.Visible : Visibility.Collapsed;
+        FlowPanel.SetFullRow(Continue, shown);
 
         if (!shown)
         {
             return;
         }
 
-        // Continue moves on once the person is signed in; there is nothing to save untested.
-        Continue.Visibility = Model.Passed ? Visibility.Visible : Visibility.Collapsed;
-
         Blank.Visibility = Key.Visibility = Address.Visibility = KeyLink.Visibility = ChangeAddress.Visibility = Visibility.Collapsed;
         PlanLine.Text = flow.PlanLine;
         PlanLine.Visibility = flow.Stage is ModelSignInStage.Ready ? Visibility.Visible : Visibility.Collapsed;
         signInState.Refresh(shown: true, takeFocus: true);
-    }
-
-    private bool IsPhone() => XamlRoot is { Size.Width: > 0 } root && root.Size.Width < (double)Styles.Dictionary["DvBreakPhone"];
-
-    // Test connection is Quiet and Continue is Primary, side by side with a gap. Below the phone width the two stack,
-    // Continue first.
-    private void ArrangeActions()
-    {
-        var phone = IsPhone();
-        Actions.ColumnSpacing = phone ? 0 : Tokens.Number("DvSpace2");
-        Actions.RowSpacing = phone ? Tokens.Number("DvSpace2") : 0;
-        Actions.ColumnDefinitions[1].Width = phone ? new(0) : new(1, GridUnitType.Star);
-        Grid.SetRow(Continue, 0);
-        Grid.SetColumn(Continue, phone ? 0 : 1);
-        Grid.SetRow(Test, phone ? 1 : 0);
-        Grid.SetColumn(Test, 0);
     }
 
     private void Submit(object? sender, EventArgs args)

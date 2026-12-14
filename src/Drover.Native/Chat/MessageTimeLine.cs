@@ -1,47 +1,53 @@
 namespace Drover.Native.Chat;
 
-/// <summary>Fits a timestamp beside short messages and below longer messages at their trailing edge.</summary>
+/// <summary>Fits the actions and time beside short messages and below longer messages at their trailing edge.</summary>
 internal sealed class MessageTimeLine : Panel
 {
-    #region Private Methods
+    #region Private Fields
+
+    // Keep the row chosen in Measure. Rounding its desired width during Arrange must not create an extra row
+    // after the bubble has already reserved its height.
+    private bool inline;
+
+    #endregion
+
+    #region Overrides
 
     protected override Size MeasureOverride(Size availableSize)
-    {
-        var width = availableSize.Width;
-        foreach (var child in Children)
-        {
-            child.Measure(new(width, double.PositiveInfinity));
-        }
-
-        return Place(width, arrange: false);
-    }
-
-    protected override Size ArrangeOverride(Size finalSize)
-    {
-        Place(finalSize.Width, arrange: true);
-        return finalSize;
-    }
-
-    private Size Place(double width, bool arrange)
     {
         if (Children.Count != 2)
         {
             return new(0, 0);
         }
 
+        var room = new Size(availableSize.Width, double.PositiveInfinity);
+        Children[0].Measure(room);
+        Children[1].Measure(room);
         var text = Children[0].DesiredSize;
-        var time = Children[1].DesiredSize;
-        var gap = text.Width > 0 && time.Width > 0 ? Tokens.Number("DvSpace2") : 0;
-        var inline = text.Width + gap + time.Width <= width;
-        var height = inline ? Math.Max(text.Height, time.Height) : text.Height + time.Height;
-        if (arrange)
+        var tail = Children[1].DesiredSize;
+        var gap = text.Width > 0 && tail.Width > 0 ? Tokens.Number("DvSpace2") : 0;
+        var together = text.Width + gap + tail.Width;
+        inline = together <= room.Width && text.Height <= tail.Height;
+        return inline
+            ? new(together, Math.Max(text.Height, tail.Height))
+            : new(Math.Max(text.Width, tail.Width), text.Height + tail.Height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (Children.Count != 2)
         {
-            Children[0].Arrange(new(0, 0, Math.Min(width, text.Width), text.Height));
-            Children[1].Arrange(new(Math.Max(0, width - time.Width), height - time.Height,
-                Math.Min(width, time.Width), time.Height));
+            return finalSize;
         }
 
-        return new(inline ? text.Width + gap + time.Width : Math.Max(text.Width, time.Width), height);
+        var text = Children[0].DesiredSize;
+        var tail = Children[1].DesiredSize;
+        var textTop = inline ? Math.Max(0, (tail.Height - text.Height) / 2) : 0;
+        var tailTop = inline ? Math.Max(0, (text.Height - tail.Height) / 2) : text.Height;
+        var tailLeft = Math.Max(0, finalSize.Width - tail.Width);
+        Children[0].Arrange(new(0, textTop, Math.Min(finalSize.Width, text.Width), text.Height));
+        Children[1].Arrange(new(tailLeft, tailTop, finalSize.Width - tailLeft, tail.Height));
+        return finalSize;
     }
 
     #endregion

@@ -12,9 +12,9 @@ public sealed class BotChoiceButton : Pressable
         : base("DvFacetTemplate")
     {
         HorizontalAlignment = HorizontalAlignment.Stretch;
-        HorizontalContentAlignment = HorizontalAlignment.Left;
-        Padding = Tokens.Space("DvSpace3", "DvSpace2");
-        MinHeight = Tokens.Number("DvSpace7");
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        Padding = Tokens.Space("DvSpace2", "DvSpace1");
+        MinHeight = Targets.Minimum;
     }
 
     #endregion

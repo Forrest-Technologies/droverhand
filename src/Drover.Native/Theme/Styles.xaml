@@ -140,19 +140,26 @@
     </Grid>
   </ControlTemplate>
 
+  <DataTemplate x:Key="DvButtonWords">
+    <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center" />
+  </DataTemplate>
+
   <!-- A pressable control on a faceted frame. The control sets the frame's colors for its state. -->
   <ControlTemplate x:Key="DvFacetTemplate" TargetType="ButtonBase">
-    <dv:Facet x:Name="Frame">
-      <ContentPresenter x:Name="Content"
-                        Content="{TemplateBinding Content}"
-                        Foreground="{TemplateBinding Foreground}"
-                        FontFamily="{TemplateBinding FontFamily}"
-                        FontSize="{TemplateBinding FontSize}"
-                        FontWeight="{TemplateBinding FontWeight}"
-                        Margin="{TemplateBinding Padding}"
-                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-    </dv:Facet>
+    <Grid Background="Transparent">
+      <dv:Facet x:Name="Frame">
+        <ContentPresenter x:Name="Content"
+                          Content="{TemplateBinding Content}"
+                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                          Foreground="{TemplateBinding Foreground}"
+                          FontFamily="{TemplateBinding FontFamily}"
+                          FontSize="{TemplateBinding FontSize}"
+                          FontWeight="{TemplateBinding FontWeight}"
+                          Margin="{TemplateBinding Padding}"
+                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+      </dv:Facet>
+    </Grid>
   </ControlTemplate>
 
   <!-- A pressable control on a plain surface: an icon button, a menu item, a tab. -->

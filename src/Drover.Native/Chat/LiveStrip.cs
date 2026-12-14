@@ -16,12 +16,6 @@ public sealed class LiveStrip : Border
 
     private readonly ThemeModel theme = ((App)Application.Current).Services.GetRequiredService<ThemeModel>();
 
-    private readonly StackPanel statusLine = new()
-    {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace2"),
-    };
-
     private readonly StackPanel trailLine = new()
     {
         Orientation = Orientation.Horizontal,
@@ -58,8 +52,7 @@ public sealed class LiveStrip : Border
 
     public LiveStrip()
     {
-        Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0);
-        Margin = new(0, 0, 0, Tokens.Number("DvSpace2"));
+        Margin = new(0, 0, 0, Tokens.Number("DvSpace1"));
         CornerRadius = new(Tokens.Number("DvRadiusControl"));
         AutomationProperties.SetAutomationId(this, "LiveStrip");
 
@@ -79,12 +72,12 @@ public sealed class LiveStrip : Border
 
         ticker.MaxWidth = chipWords.MaxWidth = Tokens.Number("DvTooltipWidth");
         ticker.TextTrimming = chipWords.TextTrimming = TextTrimming.CharacterEllipsis;
-        statusLine.Children.Add(ticker);
+        ticker.TextWrapping = chipWords.TextWrapping = TextWrapping.NoWrap;
         trailLine.Children.Add(earlier);
         trailLine.Children.Add(trail);
         var parts = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         parts.Children.Add(trailLine);
-        parts.Children.Add(statusLine);
+        parts.Children.Add(ticker);
         parts.Children.Add(edge);
         parts.Children.Add(elapsed);
         Child = parts;

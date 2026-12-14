@@ -14,7 +14,7 @@ internal sealed class ExtensionServerSteps : Grid
 
     private readonly Border rule = new();
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace3") };
+    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace2") };
 
     // Each input of the connect form, as the way to hold it still while the connection is being made.
     private readonly List<Action<bool>> held = [];
@@ -82,7 +82,7 @@ internal sealed class ExtensionServerSteps : Grid
 
         AutomationProperties.SetName(rule, model.Heading);
         column.Children.Add(Parts.Title(model.Heading, AutomationHeadingLevel.Level3));
-        column.Children.Add(Parts.Machine(model.Connection.Host, "DvText20", "DvText"));
+        column.Children.Add(Parts.Machine(model.Connection.Host, "DvText14", "DvText"));
 
         switch (model.Shows)
         {
@@ -177,7 +177,7 @@ internal sealed class ExtensionServerSteps : Grid
 
     private void AddConnected()
     {
-        var state = new FlexPanel { Gap = Tokens.Number("DvSpace3"), RowGap = Tokens.Number("DvSpace2") };
+        var state = new FlexPanel { Gap = Tokens.Number("DvSpace2"), RowGap = Tokens.Number("DvSpace1") };
         state.Children.Add(new Badge { Text = model.StatusText, Kind = model.StatusIsReady ? BadgeKind.Ok : BadgeKind.Warn });
         state.Children.Add(Links.Plain(model.LinkText, Addresses.Tools));
         column.Children.Add(state);

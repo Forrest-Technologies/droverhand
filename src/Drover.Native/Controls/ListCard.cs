@@ -13,13 +13,14 @@ public sealed class ListCard : StackPanel
     {
         Role = FacetRole.Frame,
         Cut = Tokens.Number("DvCut"),
-        MinHeight = Targets.Minimum,
-        Padding = Tokens.Space("DvSpace4", "DvSpace3"),
+        MinHeight = Targets.Row,
+        Background = Tokens.Transparent,
+        Padding = Tokens.Space("DvSpace3", "DvSpace2"),
     };
 
-    private readonly Grid line = new() { ColumnSpacing = Tokens.Number("DvSpace3") };
+    private readonly Grid line = new();
 
-    private readonly StackPanel text = new() { Spacing = Tokens.Number("DvSpace1") };
+    private StatusRow? details;
 
     private UIElement? beneath;
 
@@ -37,10 +38,9 @@ public sealed class ListCard : StackPanel
 
     public ListCard()
     {
-        Spacing = Tokens.Number("DvSpace3");
+        Spacing = Tokens.Number("DvSpace2");
         line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         frame.Children.Add(line);
         Children.Add(frame);
@@ -143,8 +143,10 @@ public sealed class ListCard : StackPanel
 
     private void Apply()
     {
+        details?.Children.Clear();
+        details = null;
         line.Children.Clear();
-        text.Children.Clear();
+        var text = new StackPanel();
         link = null;
         hovered = false;
         focused = false;
@@ -160,14 +162,25 @@ public sealed class ListCard : StackPanel
         AutomationProperties.SetHeadingLevel(name, AutomationHeadingLevel.None);
         name.HorizontalAlignment = HorizontalAlignment.Stretch;
         name.VerticalAlignment = VerticalAlignment.Center;
-        name.TextWrapping = TextWrapping.NoWrap;
+        name.MaxLines = 2;
         name.TextTrimming = TextTrimming.CharacterEllipsis;
+        text.Children.Add(name);
 
+        if (Facts is { Length: > 0 } facts)
+        {
+            var lineOfFacts = Styles.Text(facts, "DvTextLabel");
+            lineOfFacts.TextWrapping = TextWrapping.NoWrap;
+            lineOfFacts.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTipService.SetToolTip(lineOfFacts, facts);
+            text.Children.Add(lineOfFacts);
+        }
+
+        FrameworkElement content = text;
         if (opened is not null)
         {
             var button = new RowLink
             {
-                Content = name,
+                Content = text,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -184,36 +197,26 @@ public sealed class ListCard : StackPanel
                 focused = value;
                 Paint();
             };
+            AutomationProperties.SetHelpText(button, Facts ?? string.Empty);
             link = button;
-            text.Children.Add(button);
-        }
-        else
-        {
-            text.Children.Add(name);
+            content = button;
         }
 
-        if (Facts is { Length: > 0 } facts)
-        {
-            var lineOfFacts = Styles.Text(facts, "DvTextLabel");
-            lineOfFacts.HorizontalAlignment = HorizontalAlignment.Stretch;
-            lineOfFacts.TextWrapping = TextWrapping.NoWrap;
-            lineOfFacts.TextTrimming = TextTrimming.CharacterEllipsis;
-            text.Children.Add(lineOfFacts);
-        }
-
-        text.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(text, 1);
-        line.Children.Add(text);
-
+        var gap = Tokens.Number("DvSpace2");
         if (Status is { } status)
         {
-            status.SetValue(Grid.ColumnProperty, 2);
-            line.Children.Add(status);
+            details = new StatusRow(content, status);
+            content = details;
         }
+
+        content.VerticalAlignment = VerticalAlignment.Center;
+        content.Margin = new(Leading is null ? 0 : gap, 0, Trailing is null ? 0 : gap, 0);
+        Grid.SetColumn(content, 1);
+        line.Children.Add(content);
 
         if (Trailing is { } trailing)
         {
-            trailing.SetValue(Grid.ColumnProperty, 3);
+            trailing.SetValue(Grid.ColumnProperty, 2);
             line.Children.Add(trailing);
         }
 

@@ -95,7 +95,7 @@ public sealed record ChatEntryParameters(string BotName, int BotHue)
 /// One message of a conversation: a person's words and files, or a bot's words and the tool calls it made with
 /// them. A call that handed work to another bot is that work's card, with the other bot's own messages inside it,
 /// shown by this same control. A bot speaks from its head. Where a theme sets a conversation as a document, the
-/// character stands on a plate beside its words, and the plate's edge takes the live color while the bot is writing,
+/// character stands on a plate beside its words or above them in a narrow pane. Its edge is live while the bot is writing,
 /// and only then. Where a theme sets it as bubbles, the head stands small before the bot's name over the first
 /// bubble of its turn, and both sides speak in bubbles with no line around them. A reply's actions (its footer and
 /// the way to what happened) stay in view on the newest reply. An older reply shows them while the keyboard's focus
@@ -112,27 +112,28 @@ public sealed class ChatEntry : ContentControl
         Text,
     }
 
-    private const double BubbleShare = 0.85;
+    private const double BubbleShare = 0.9;
 
     private readonly Border ring = new();
 
     private readonly MessageTimeLine messageLine = new();
 
-    private readonly StackPanel messageTail = new()
+    private readonly FlowPanel messageTail = new()
     {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace1"),
-        VerticalAlignment = VerticalAlignment.Bottom,
+        Gap = ReplyFooter.ActionGap,
+        VerticalAlignment = VerticalAlignment.Center,
     };
+
+    private readonly TextBlock timeLabel = new() { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right };
 
     private readonly PlainButton timestamp = new()
     {
-        Ink = "DvText3",
+        Ink = "DvText2",
         FontSize = Tokens.Number("DvText12"),
         MinWidth = Targets.Minimum,
         HoverFill = null,
         Padding = new(0),
-        VerticalAlignment = VerticalAlignment.Bottom,
+        VerticalAlignment = VerticalAlignment.Center,
         RingInside = true,
     };
 
@@ -199,6 +200,8 @@ public sealed class ChatEntry : ContentControl
 
     private TextBlock? pending;
 
+    private FlowPanel? queueRow;
+
     private Button? steer;
 
     private Flyout? timestampDetail;
@@ -228,6 +231,8 @@ public sealed class ChatEntry : ContentControl
     private StackPanel? answerColumn;
 
     private Grid? fromGrid;
+
+    private FlowPanel? byline;
 
     private IReadOnlyList<MessageAction> menuActions = [];
 
@@ -298,10 +303,7 @@ public sealed class ChatEntry : ContentControl
         // The focus is read once it has settled: on its way from one part of a reply to the next it is nowhere.
         GotFocus += (_, _) => ShowFocus();
         LostFocus += (_, _) => DispatcherQueue.TryEnqueue(ShowFocus);
-        // Keep the press area taller than its caption without setting the line height.
-        var timeInset = (Targets.Minimum - Tokens.Number("DvSpace4")) / 2;
-        timestamp.Margin = new(0, -timeInset, 0, -timeInset);
-        timestamp.HorizontalAlignment = HorizontalAlignment.Right;
+        timestamp.Content = timeLabel;
         messageTail.Children.Add(timestamp);
         AutomationProperties.SetAutomationId(timestamp, "MessageTimestamp");
         timestamp.Click += (_, _) => ShowTimestampDetail();
@@ -369,7 +371,7 @@ public sealed class ChatEntry : ContentControl
         IsTabStop = isMoment || reveals || menuActions.Count > 0 || ChatRows.ReactionKeys(message).Count > 0;
 
         // Words further on in a turn hang close under the message above; one with nothing left to show takes no room.
-        Margin = shape is ChatEntryShape.Continued ? new(0, Tokens.Number("DvSpace2") - Tokens.Number("DvSpace5"), 0, 0) : new(0);
+        Margin = shape is ChatEntryShape.Continued ? new(0, Tokens.Number("DvSpace2") - MessageList.EntryGap, 0, 0) : new(0);
         Visibility = Shown(shape is not ChatEntryShape.Continued || HasAnyShown());
         Fit();
         Paint();
@@ -476,23 +478,22 @@ public sealed class ChatEntry : ContentControl
     private FrameworkElement Lay(ChatEntryShape wanted, bool bubbles, bool hasOutreach)
     {
         Detach(words, unusableReply, reasoning, ledger, ledgerAfter, sources, tools, files, reactions, footer, versions, editor, quoteAbove);
-        Detach(bubble, suggestion, outreach, reply, sentBy, received, pending, steer, plate, head, name, run,
+        Detach(bubble, suggestion, outreach, reply, sentBy, received, queueRow, plate, head, name, run,
             messageTail, messageLine, said);
         fromGrid = null;
+        byline = null;
         answerColumn = null;
         bodyColumn = null;
         words?.HorizontalAlignment = HorizontalAlignment.Stretch;
 
-        var layout = wanted switch
+        return wanted switch
         {
-            ChatEntryShape.Person => (FrameworkElement)PersonColumn(),
+            ChatEntryShape.Person => PersonColumn(),
             ChatEntryShape.Tools => ToolsColumn(),
             ChatEntryShape.Compact => CompactColumn(),
             ChatEntryShape.Continued => Continued(bubbles || hasOutreach),
             _ => bubbles ? SpokenInBubbles() : Spoken(hasOutreach),
         };
-        timestamp.HorizontalAlignment = HorizontalAlignment.Right;
-        return layout;
     }
 
     private StackPanel PersonColumn()
@@ -535,8 +536,7 @@ public sealed class ChatEntry : ContentControl
         return bodyColumn;
     }
 
-    // Who speaks, on one line: the bot's head where the theme sets it there, its name, and, at the line's end, the way
-    // to what happened. What the bot is doing is said at the live edge of the conversation.
+    // Keep the activity link with the name. The head keeps its place if the link wraps under a long name.
     private Grid From(bool withHead)
     {
         // A surface no one sees, so a press between the name and the link is a press on this line.
@@ -545,22 +545,22 @@ public sealed class ChatEntry : ContentControl
             ColumnSpacing = Tokens.Number("DvSpace2"),
             Background = Tokens.Transparent,
         };
-        var botName = EnsureName();
-        FrameworkElement[] parts = withHead ? [EnsureHead(), botName] : [botName];
-        foreach (var part in parts)
+        if (withHead)
         {
             from.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            Grid.SetColumn(part, from.Children.Count);
-            from.Children.Add(part);
+            from.Children.Add(EnsureHead());
         }
 
+        byline = new() { Gap = Tokens.Number("DvSpace2"), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(byline, from.ColumnDefinitions.Count);
         from.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        byline.Children.Add(EnsureName());
         if (run is not null)
         {
-            Grid.SetColumn(run, from.ColumnDefinitions.Count - 1);
-            from.Children.Add(run);
+            byline.Children.Add(run);
         }
 
+        from.Children.Add(byline);
         fromGrid = from;
         return from;
     }
@@ -599,8 +599,8 @@ public sealed class ChatEntry : ContentControl
     }
 
     // A bot's words where both sides speak in bubbles: its head, small, before its name over the turn's first bubble,
-    // then what it reasoned or the work before its words, the words in their bubble, the work after them, and under it
-    // at the full width the sources, the calls that stay cards, the files, and the footer.
+    // then what it reasoned or the work before its words, the words and actions in their bubble, and under it
+    // at the full width the remaining work, sources, calls that stay cards and files.
     private StackPanel SpokenInBubbles()
     {
         var avatar = EnsureHead();
@@ -613,8 +613,7 @@ public sealed class ChatEntry : ContentControl
         return bodyColumn;
     }
 
-    // A bot's words beside its head: the plate, then who speaks, what it reasoned or, for a turn, its work as one list,
-    // the words and the sources they cite, the calls that stay cards, and what the reply used.
+    // The plate and name share the first row. Fit moves the words below both in a narrow pane.
     private Grid Spoken(bool hasOutreach)
     {
         var avatar = EnsureHead();
@@ -625,20 +624,24 @@ public sealed class ChatEntry : ContentControl
             avatarPlate.Children.Add(avatar);
         }
 
-        From(withHead: false);
+        var from = From(withHead: false);
         if (hasOutreach)
         {
             PrepareBubble(includeOutreach: true);
         }
 
-        bodyColumn = new() { Spacing = Tokens.Number("DvSpace2"), Padding = new(0, Tokens.Number("DvSpace1"), 0, 0) };
+        bodyColumn = new() { Spacing = Tokens.Number("DvSpace2") };
         SyncBotChildren(inBubble: hasOutreach);
 
-        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
+        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace2"), RowSpacing = Tokens.Number("DvSpace1") };
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        Grid.SetColumn(bodyColumn, 1);
+        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        Grid.SetColumn(from, 1);
+        Grid.SetRow(bodyColumn, 1);
         row.Children.Add(avatarPlate);
+        row.Children.Add(from);
         row.Children.Add(bodyColumn);
         return row;
     }
@@ -681,7 +684,7 @@ public sealed class ChatEntry : ContentControl
         SyncChildren(answerColumn, HorizontalAlignment.Right, quoteAbove, bubble, suggestion, editor);
         suggestion?.HorizontalAlignment = HorizontalAlignment.Stretch;
 
-        SyncChildren(bodyColumn, HorizontalAlignment.Right, answerColumn, reactions, sentBy, received, files, pending, steer, versions);
+        SyncChildren(bodyColumn, HorizontalAlignment.Right, answerColumn, reactions, sentBy, received, files, queueRow, versions);
     }
 
     private void SyncToolsChildren() =>
@@ -719,7 +722,7 @@ public sealed class ChatEntry : ContentControl
             sources,
             tools,
             files,
-            footer);
+            FooterBelow());
         if (inBubble && reply is not null)
         {
             reply.HorizontalAlignment = HorizontalAlignment.Left;
@@ -732,7 +735,7 @@ public sealed class ChatEntry : ContentControl
         SyncChildren(
             bodyColumn!,
             HorizontalAlignment.Stretch,
-            fromGrid,
+            laidStyle is ConversationStyle.Document ? null : fromGrid,
             reasoning,
             ledger,
             quoteAbove,
@@ -744,11 +747,29 @@ public sealed class ChatEntry : ContentControl
             sources,
             tools,
             files,
-            footer);
+            FooterBelow());
         if (inBubble && reply is not null)
         {
             reply.HorizontalAlignment = HorizontalAlignment.Left;
         }
+    }
+
+    // A reply's actions sit between copy and more on the same wrapping line as its time. A turn without
+    // visible words (such as an unusable response) still needs those actions below its cards.
+    private ReplyFooter? FooterBelow()
+    {
+        if (footer is null || words?.Visibility is not Visibility.Visible || messageLine.Visibility is not Visibility.Visible)
+        {
+            return footer;
+        }
+
+        if (!ReferenceEquals(footer.Parent, messageTail))
+        {
+            Detach(footer);
+            messageTail.Children.Insert(messageCopy is null ? 0 : 1, footer);
+        }
+
+        return null;
     }
 
     private static void SyncChildren(StackPanel panel, HorizontalAlignment side, params FrameworkElement?[] ordered)
@@ -808,7 +829,7 @@ public sealed class ChatEntry : ContentControl
             return;
         }
 
-        var most = Math.Floor(ActualWidth * BubbleShare);
+        var most = Math.Floor(with.Compact ? ActualWidth : ActualWidth * BubbleShare);
         if (quoteAbove is not null && quoteAbove.MaxWidth != most)
         {
             quoteAbove.MaxWidth = most;
@@ -839,12 +860,21 @@ public sealed class ChatEntry : ContentControl
             reactions.MaxWidth = most;
         }
 
-        // Where both sides speak in bubbles no plate stands beside the words, so nothing is set in to clear one.
-        var wide = XamlRoot is { } root && root.Size.Width >= (double)Styles.Dictionary["DvBreakPhone"];
+        // In a side chat the pane can be narrow even on a desktop. Keep the head with the name above the
+        // document in that case, so the gutter takes no space from the words or cards below it.
+        var wide = ActualWidth >= MessageList.WideEntryWidth;
+        if (laidStyle is ConversationStyle.Document && shape is ChatEntryShape.Bot
+            && head is not null && plate is not null && bodyColumn is not null)
+        {
+            head.Size = (int)Tokens.Number(wide ? "DvAvatar48" : "DvAvatar32");
+            Grid.SetRowSpan(plate, wide ? 2 : 1);
+            Grid.SetColumn(bodyColumn, wide ? 1 : 0);
+            Grid.SetColumnSpan(bodyColumn, wide ? 1 : 2);
+        }
+
         var under = laidStyle is ConversationStyle.Bubbles
             ? 0
-            : Tokens.Number("DvAvatar48") + (2 * Tokens.Number("DvSpace1")) + (2 * Tokens.Number("DvBorder"))
-                + Tokens.Number("DvSpace3");
+            : Tokens.Number("DvAvatar48") + (2 * Tokens.Number("DvSpace1")) + Tokens.Number("DvSpace2");
         var isHandoffNote = shown?.Tools.Any(tool => tool.Delegation is { IsNote: true }) is true;
         var inset = shape is ChatEntryShape.Tools && !with.Compact && !isHandoffNote && wide ? under : 0;
 
@@ -954,6 +984,8 @@ public sealed class ChatEntry : ContentControl
             {
                 steer?.Visibility = Visibility.Collapsed;
             }
+
+            queueRow?.Visibility = Shown(message.Pending || steer?.Visibility is Visibility.Visible);
         }
         else
         {
@@ -1186,9 +1218,9 @@ public sealed class ChatEntry : ContentControl
 
         if (messageMore is null)
         {
-            messageMore = new() { Icon = IconName.More, Ink = "DvText3", VerticalAlignment = VerticalAlignment.Center };
+            messageMore = new() { Icon = IconName.More, Ink = "DvText2", VerticalAlignment = VerticalAlignment.Center };
             messageMore.Click += (_, _) => OpenMenu(null);
-            messageTail.Children.Insert(messageCopy is null ? 0 : 1, messageMore);
+            messageTail.Children.Insert(messageTail.Children.Count - 1, messageMore);
         }
 
         messageMore.Label = ChatRows.MoreName(message, parameters.BotName);
@@ -1727,14 +1759,14 @@ public sealed class ChatEntry : ContentControl
         var format = with?.TimeFormat ?? MessageTimeFormat.TwelveHour;
         var label = MessageTimes.Label(sent, DateTimeOffset.UtcNow, zone, format);
         var full = MessageTimes.Full(sent, zone, format);
-        if (timestamp.Content is string shownLabel && shownLabel == label && timestampFull == full)
+        if (timeLabel.Text == label && timestampFull == full)
         {
             return;
         }
 
         timestampFull = full;
         timestamp.Tag = full;
-        timestamp.Content = label;
+        timeLabel.Text = label;
         ToolTipService.SetToolTip(timestamp, full);
         AutomationProperties.SetName(timestamp, full);
         if (timestampDetail is { Content: TextBlock detail })
@@ -1805,7 +1837,7 @@ public sealed class ChatEntry : ContentControl
             reply.Edge = replyBrush;
         }
 
-        name?.Foreground = Tokens.Brush(this, "DvText3");
+        name?.Foreground = Tokens.Brush(this, "DvText2");
     }
 
     // A conversation is worked out anew each time it changes, so a message that did not change comes as a new
@@ -1931,8 +1963,9 @@ public sealed class ChatEntry : ContentControl
     {
         if (name is null)
         {
-            name = Styles.Text(null, "DvTextCaption");
-            name.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightBody"];
+            name = Styles.Text(null, "DvTextLabel");
+            name.MaxLines = 2;
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
             name.VerticalAlignment = VerticalAlignment.Center;
             AutomationProperties.SetAccessibilityView(name, AccessibilityView.Raw);
         }
@@ -1947,15 +1980,11 @@ public sealed class ChatEntry : ContentControl
             run = new()
             {
                 Text = "Show activity",
+                FontSize = Tokens.Number("DvText13"),
                 MinHeight = Targets.Minimum,
                 FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightBody"],
-                HorizontalAlignment = HorizontalAlignment.Right,
             };
-            if (fromGrid is not null)
-            {
-                Grid.SetColumn(run, fromGrid.ColumnDefinitions.Count - 1);
-                fromGrid.Children.Add(run);
-            }
+            byline?.Children.Add(run);
         }
 
         return run;
@@ -1976,7 +2005,7 @@ public sealed class ChatEntry : ContentControl
     {
         if (messageCopy is null)
         {
-            messageCopy = new() { Ink = "DvText3", VerticalAlignment = VerticalAlignment.Center };
+            messageCopy = new() { Ink = "DvText2", VerticalAlignment = VerticalAlignment.Center };
             messageCopy.Text = () => shown?.Text ?? string.Empty;
             messageTail.Children.Insert(0, messageCopy);
         }
@@ -2019,7 +2048,7 @@ public sealed class ChatEntry : ContentControl
     private Facet EnsureBubble() =>
         bubble ??= new()
         {
-            Padding = Tokens.Space("DvSpace4", "DvSpace2"),
+            Padding = Tokens.Space("DvSpace3", "DvSpace1"),
             HorizontalAlignment = HorizontalAlignment.Right,
         };
 
@@ -2028,7 +2057,7 @@ public sealed class ChatEntry : ContentControl
         if (reply is null)
         {
             replyBody = new() { Spacing = Tokens.Number("DvSpace2") };
-            reply = new() { Padding = Tokens.Space("DvSpace4", "DvSpace2") };
+            reply = new() { Padding = Tokens.Space("DvSpace3", "DvSpace1") };
             reply.Children.Add(replyBody);
         }
 
@@ -2074,6 +2103,7 @@ public sealed class ChatEntry : ContentControl
         if (steer is null)
         {
             steer = new() { Content = "Steer now", HorizontalAlignment = HorizontalAlignment.Right };
+            EnsureQueue().Children.Add(steer);
             AutomationProperties.SetName(steer, "Steer now");
             steer.Click += async (_, _) =>
             {
@@ -2094,10 +2124,13 @@ public sealed class ChatEntry : ContentControl
         {
             pending = Styles.Text(null, "DvTextCaption");
             pending.HorizontalAlignment = HorizontalAlignment.Right;
+            EnsureQueue().Children.Insert(0, pending);
         }
 
         return pending;
     }
+
+    private FlowPanel EnsureQueue() => queueRow ??= new() { Gap = Tokens.Number("DvSpace2") };
 
     private QuoteAbove EnsureQuoteAbove()
     {
@@ -2144,10 +2177,9 @@ public sealed class ChatEntry : ContentControl
         edit = new() { Rows = 3 };
         sendEdit = new() { Kind = ButtonKind.Primary, Content = ChatRows.SendEditLabel };
         cancelEdit = new() { Kind = ButtonKind.Quiet, Content = ChatRows.CancelEditLabel };
-        var buttons = new StackPanel
+        var buttons = new FlowPanel
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = Tokens.Number("DvSpace2"),
+            Gap = Tokens.Number("DvSpace2"),
             HorizontalAlignment = HorizontalAlignment.Right,
         };
         buttons.Children.Add(cancelEdit);

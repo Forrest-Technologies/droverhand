@@ -76,6 +76,8 @@ public sealed class ReplySources : StackPanel
         AutomationProperties.SetAccessibilityView(title, AccessibilityView.Raw);
 
         var site = Styles.Text(source.Site, "DvTextCaption");
+        site.TextWrapping = TextWrapping.NoWrap;
+        site.TextTrimming = TextTrimming.CharacterEllipsis;
         AutomationProperties.SetAccessibilityView(site, AccessibilityView.Raw);
 
         // A source without a title is named by its site already, so the site is not said twice.

@@ -22,16 +22,21 @@ public sealed class CrewRow : StackPanel
             BotName = bot.Name,
             Hue = BotListViewModel.Hue(bot),
             ImageUrl = list.PictureOf(bot),
-            Size = 48,
+            Size = 32,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        var facts = list.Facts(bot);
         card.Title = bot.Name;
-        card.Facts = list.Facts(bot);
+        card.Facts = facts.Handle;
 
+        var details = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         if (bot.Status is "paused")
         {
-            card.Status = new Badge { Text = BotListViewModel.PausedBadge, Kind = BadgeKind.Warn };
+            details.Children.Add(new Badge { Text = BotListViewModel.PausedBadge, Kind = BadgeKind.Warn });
         }
+
+        details.Children.Add(ModelName(facts.Model));
+        card.Status = facts.Maker is null ? details : BotParts.Column("DvSpace1", details, BotParts.Hint(facts.Maker));
 
         if (list.ShowsAddUnder)
         {
@@ -45,36 +50,32 @@ public sealed class CrewRow : StackPanel
             card.Opened += () => open(Addresses.Bot(bot.Id));
         }
 
+        Children.Add(card);
+
         if (node.Children.Count > 0)
         {
-            card.Beneath = Beneath(list, node, open);
+            var children = node.Children.Select(child => new CrewRow(list, child, open));
+            Children.Add(new CrewBranch(children, BotListViewModel.BeneathName(bot)));
         }
-
-        Children.Add(card);
     }
 
     #endregion
 
     #region Private Methods
 
-    // The bots a bot manages sit in beneath it, joined by the same thin connector the crew list uses.
-    private static Border Beneath(BotListViewModel list, CrewNode node, Action<string> open)
+    private static Grid ModelName(string model)
     {
-        var beneath = new NamedGroup(BotListViewModel.BeneathName(node.Bot), "DvSpace3") { Role = AutomationControlType.List };
-        foreach (var child in node.Children)
-        {
-            beneath.Children.Add(new CrewRow(list, child, open));
-        }
-
-        var connector = new Border
-        {
-            Child = beneath,
-            Margin = new(Tokens.Number("DvSpace4"), 0, 0, 0),
-            Padding = new(Tokens.Number("DvSpace4"), 0, 0, 0),
-            BorderThickness = new(Tokens.Number("DvBorder"), 0, 0, 0),
-        };
-        connector.WhenShownOrRethemed(() => connector.BorderBrush = Tokens.Brush(connector, "DvLine"));
-        return connector;
+        var row = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        var name = Styles.Text(model, "DvTextCaption");
+        name.TextWrapping = TextWrapping.NoWrap;
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTipService.SetToolTip(name, model);
+        Grid.SetColumn(name, 1);
+        row.Children.Add(new Icon { NameOfIcon = IconName.Model, Size = 16, ColorToken = "DvText3", VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(name);
+        return row;
     }
 
     #endregion

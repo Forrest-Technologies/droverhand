@@ -10,8 +10,6 @@ public sealed class RoutineRowView : Grid
 
     private readonly RoutinesSectionViewModel part;
 
-    private readonly Facet frame = new();
-
     private readonly TextBlock sentence = Styles.Text(null);
 
     private readonly TextBlock cron = BotParts.Mono();
@@ -32,7 +30,7 @@ public sealed class RoutineRowView : Grid
 
     private readonly Grid callsLine;
 
-    private readonly Disclosure howToCall = new() { Title = RoutineRowViewModel.HowToCallTitle, Inset = "DvSpace3" };
+    private readonly Disclosure howToCall = new() { Title = RoutineRowViewModel.HowToCallTitle, Inset = "DvSpace3", Dense = true };
 
     private readonly CodeBlock command = new() { CodeLanguage = "sh", CopyLabel = "Copy command" };
 
@@ -73,10 +71,10 @@ public sealed class RoutineRowView : Grid
     public RoutineRowView(RoutinesSectionViewModel part, BotScheduleResponse schedule)
     {
         (this.part, this.schedule) = (part, schedule);
-        frame.Role = FacetRole.Frame;
-        frame.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace3"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace4"));
-        this.WhenShownOrRethemed(() => (frame.Fill, frame.Edge) = (Tokens.Brush(this, "DvBg2"), Tokens.Brush(this, "DvLine")));
-        Children.Add(frame);
+        BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0);
+        Padding = new(0, Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"));
+        this.WhenShownOrRethemed(() => BorderBrush = Tokens.Brush(this, "DvLine"));
+        sentence.TextWrapping = cron.TextWrapping = TextWrapping.Wrap;
         sentence.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"];
         AutomationProperties.SetHeadingLevel(sentence, AutomationHeadingLevel.Level3);
         var head = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
@@ -120,7 +118,7 @@ public sealed class RoutineRowView : Grid
         howToCall.Body = BotParts.Column("DvSpace2", BotParts.Hint(RoutineRowViewModel.HowToCallHint), command);
         var facts = BotParts.Column(
             "DvSpace1", addressLine, Line(RoutineRowViewModel.NextTerm, next), callsLine, Line(RoutineRowViewModel.LastTerm, lastLine));
-        frame.Children.Add(BotParts.Column("DvSpace2", head, prompt, readWhole, facts, howToCall, started, actions, onlyTheMaker, problem));
+        Children.Add(BotParts.Column("DvSpace2", head, prompt, readWhole, facts, howToCall, started, actions, onlyTheMaker, problem));
     }
 
     #endregion

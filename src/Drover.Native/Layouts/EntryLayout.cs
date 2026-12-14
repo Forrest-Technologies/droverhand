@@ -9,11 +9,11 @@ public sealed class EntryLayout : Grid
 {
     #region Private Fields
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace5") };
+    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly Facet panel = new();
 
-    private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly TextBlock word = Styles.Text("DroverHand", "DvTextH3");
 
@@ -34,11 +34,17 @@ public sealed class EntryLayout : Grid
         wordmark.Margin = new(Tokens.Number("DvSpace1"), 0, 0, 0);
         column.Children.Add(wordmark);
         column.Children.Add(panel);
-        column.MaxWidth = Tokens.Number("DvEntryWidth");
+        column.MaxWidth = Tokens.Number("DvDialogWidth");
         column.HorizontalAlignment = HorizontalAlignment.Stretch;
 
         Children.Add(new Yard());
-        Children.Add(new ScrollViewer { Content = column, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsTabStop = false });
+        Children.Add(new ScrollViewer
+        {
+            Content = column,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            IsTabStop = false,
+        });
         SizeChanged += (_, _) => Fit();
         Fit();
     }
@@ -54,16 +60,15 @@ public sealed class EntryLayout : Grid
 
     #region Private Methods
 
-    // A wider window gives the column more room above and the panel more room inside.
+    // Keep the first field in reach when the keyboard leaves only a short strip of the window.
     private void Fit()
     {
         var wide = ActualWidth >= (double)Styles.Dictionary["DvBreakEntry"];
-        var side = Tokens.Number("DvSpace4");
-
-        var top = wide ? Math.Clamp(ActualHeight / 8, Tokens.Number("DvSpace5"), 3 * Tokens.Number("DvSpace7"))
-            : Tokens.Number("DvSpace5");
-        column.Padding = new(side, top, side, Tokens.Number("DvSpace7"));
-        panel.Padding = wide ? Tokens.Space("DvSpace5", "DvSpace6") : Tokens.Space("DvSpace4", "DvSpace5");
+        var side = Tokens.Number(wide ? "DvSpace4" : "DvSpace3");
+        var top = wide && ActualHeight >= (double)Styles.Dictionary["DvBreakEntry"]
+            ? Math.Min(ActualHeight / 10, 2 * Tokens.Number("DvSpace7")) : side;
+        column.Padding = new(side, top, side, Tokens.Number("DvSpace5"));
+        panel.Padding = wide ? new(Tokens.Number("DvSpace5")) : Tokens.Space("DvSpace3", "DvSpace4");
     }
 
     #endregion

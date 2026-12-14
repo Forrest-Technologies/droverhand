@@ -11,7 +11,11 @@ public sealed class Button : Pressable
     public Button()
         : base("DvFacetTemplate")
     {
-        Padding = new(Tokens.Number("DvSpace4"), 0, Tokens.Number("DvSpace4"), 0);
+        MinWidth = Targets.Minimum;
+        FontSize = Tokens.Number("DvText13");
+        Padding = Tokens.Space("DvSpace3", "DvSpace1");
+        RegisterPropertyChangedCallback(ContentProperty, (_, _) =>
+            ContentTemplate = Content is string ? (DataTemplate)Styles.Dictionary["DvButtonWords"] : null);
     }
 
     #endregion
@@ -36,6 +40,9 @@ public sealed class Button : Pressable
         var (fill, edge, ink) = Colors();
         var frame = (Facet)Frame!;
 
+        // The hit surface includes the clear space above and below a touch button.
+        var inset = Targets.IsCoarse ? Tokens.Number("DvSpace1") : 0;
+        frame.Margin = new(0, inset, 0, inset);
         frame.Role = FacetRole.Control;
         frame.Fill = Tokens.Brush(this, fill);
         frame.Edge = Tokens.Brush(this, edge);
@@ -46,7 +53,7 @@ public sealed class Button : Pressable
 
     // Fill, edge, and text for the kind and the state. Nothing is lit at rest: the primary action takes its color
     // only when it can be taken.
-    private (string Fill, string Edge, string Ink) Colors() => (Kind, IsEnabled, IsHovered) switch
+    private (string Fill, string Edge, string Ink) Colors() => (Kind, IsEnabled, IsHovered || IsHeld) switch
     {
         (ButtonKind.Primary, false, _) => ("DvBg2", "DvLine", "DvText3"),
         (ButtonKind.Primary, true, true) => ("DvEmber", "DvText", "DvOnAccent"),

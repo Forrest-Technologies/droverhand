@@ -125,34 +125,32 @@ public sealed class PhoneConnectionViewModel(DroverApi api, SessionState session
     public IReadOnlyList<string> ToolsForKind(string kind) =>
         Kinds.FirstOrDefault(option => option.Kind == kind)?.Tools ?? [];
 
-    /// <summary>One-line summary for the Phone app entry on the tool connections page.</summary>
+    /// <summary>The Phone card names the provider. The connection itself lists each tool.</summary>
     public string SummaryFacts()
     {
-        if (State is null)
+        if (State is not null && !PhoneCallsAllowed)
         {
-            return "Connect a phone provider so bots can place and check calls.";
+            return "Disabled by the server";
         }
 
-        if (!PhoneCallsAllowed)
+        if (Connections.Count == 0)
         {
-            return "Phone calls are turned off on this server.";
+            return "Place and check calls";
         }
 
         var ready = Connections.Where(connection => connection.Status is "ready").ToList();
-        if (ready.Count > 0)
+        if (ready.Count == 0)
         {
-            var names = string.Join(", ", ready.Select(connection => connection.DisplayName));
-            var tools = OfferedTools;
-            return tools.Count > 0 ? $"{names} · {string.Join(", ", tools)}" : names;
+            return string.Join(", ", Connections.Select(connection => connection.DisplayName));
         }
 
-        if (Connections.Count > 0)
+        var names = string.Join(", ", ready.Select(connection => connection.DisplayName));
+        return OfferedTools.Count switch
         {
-            var names = string.Join(", ", Connections.Select(connection => connection.DisplayName));
-            return $"{names} · Test the connection to offer phone tools.";
-        }
-
-        return "Connect a phone provider so bots can place and check calls.";
+            0 => names,
+            1 => $"{names} (1 tool)",
+            var count => $"{names} ({count} tools)",
+        };
     }
 
     public void OpenConnect()

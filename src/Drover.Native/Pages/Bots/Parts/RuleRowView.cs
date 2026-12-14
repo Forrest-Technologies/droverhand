@@ -31,7 +31,7 @@ public sealed class RuleRowView : Border
 
     private readonly RulesSectionViewModel part;
 
-    private readonly StackPanel actions;
+    private readonly FlowPanel actions;
 
     private BotRuleResponse rule;
 
@@ -56,16 +56,12 @@ public sealed class RuleRowView : Border
         locked.OnChanged(() => showing, value => _ = part.SwitchLock(this.rule, value));
         change.Click += (_, _) => part.Edit(this.rule);
         remove.Click += (_, _) => _ = part.Remove(this.rule);
-        actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
-        actions.Children.Add(on);
-        actions.Children.Add(locked);
-        actions.Children.Add(change);
-        actions.Children.Add(remove);
+        actions = PageParts.Row(on, locked, change, remove);
         row.Children.Add(actions);
         row.Children.Add(forBot);
 
         Child = row;
-        Padding = new(0, Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"));
+        Padding = new(0, Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"));
         BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0);
         this.WhenShownOrRethemed(() => BorderBrush = Tokens.Brush(this, "DvLine"));
     }

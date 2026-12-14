@@ -74,7 +74,7 @@ public sealed class WorkLedger : Grid
         toggle.Content = line;
         toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
         toggle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        toggle.Padding = Tokens.Space("DvSpace3", "DvSpace2");
+        toggle.Padding = Tokens.Space("DvSpace2", "DvSpace1");
         toggle.Click += (_, _) => Toggle();
         divider.Height = Tokens.Number("DvBorder");
 
@@ -194,7 +194,6 @@ public sealed class WorkLedger : Grid
         narrow = useNarrow;
         line.ColumnDefinitions.Clear();
         line.RowDefinitions.Clear();
-        line.RowSpacing = useNarrow ? Tokens.Number("DvSpace1") : 0;
         SetRow(gist, 0);
         SetColumn(gist, 0);
         SetColumnSpan(gist, 1);

@@ -20,10 +20,9 @@ internal sealed class NativeFilePreviewControl : StackPanel
 
     private readonly StackPanel pdfPanel = new() { Spacing = Tokens.Number("DvSpace2"), Visibility = Visibility.Collapsed };
 
-    private readonly StackPanel pdfHeader = new()
+    private readonly Grid pdfHeader = new()
     {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace2"),
+        ColumnSpacing = Tokens.Number("DvSpace1"),
     };
 
     // The page arrows stand around "Page 2 of 5", known by their icons and named in words.
@@ -44,7 +43,7 @@ internal sealed class NativeFilePreviewControl : StackPanel
 
     private readonly Image pdfPicture = new() { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
 
-    private readonly TextBlock pdfText = Styles.Text(null, "DvText14");
+    private readonly TextBlock pdfText = Styles.Text(null);
 
     private readonly StackPanel diagramHost = new() { Spacing = Tokens.Number("DvSpace2"), Visibility = Visibility.Collapsed };
 
@@ -61,13 +60,18 @@ internal sealed class NativeFilePreviewControl : StackPanel
         Spacing = Tokens.Number("DvSpace2");
         model.ReadPreview = (target, cancellationToken) => api.ReadNativePreview(target.Href, cancellationToken);
 
-        toggle.MinHeight = Tokens.Number("DvTargetTouch");
         toggle.Click += async (_, _) => await model.Toggle();
 
         previousPage.Click += (_, _) => model.PreviousPage();
         nextPage.Click += (_, _) => model.NextPage();
 
         pageCaption.VerticalAlignment = VerticalAlignment.Center;
+        pageCaption.TextAlignment = TextAlignment.Center;
+        pdfHeader.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        pdfHeader.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        pdfHeader.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(pageCaption, 1);
+        Grid.SetColumn(nextPage, 2);
         pdfHeader.Children.Add(previousPage);
         pdfHeader.Children.Add(pageCaption);
         pdfHeader.Children.Add(nextPage);

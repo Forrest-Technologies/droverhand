@@ -122,7 +122,7 @@ public sealed class RoutineWhenView : StackPanel
 
     private NamedGroup Days(RoutineWhen when)
     {
-        var days = new FlowPanel { Gap = Tokens.Number("DvSpace4") };
+        var days = new FlowPanel { Gap = Tokens.Number("DvSpace2") };
         foreach (var day in RoutineWords.Week)
         {
             var box = new CheckItem(day.ToString());

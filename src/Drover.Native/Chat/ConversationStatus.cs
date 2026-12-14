@@ -9,6 +9,8 @@ public sealed class ConversationStatus : Border
 
     private const string FallbackChip = "Model";
 
+    private readonly Grid chrome = new();
+
     private readonly TextBlock current = Text();
 
     private readonly TextBlock modelWords = Text();
@@ -32,6 +34,8 @@ public sealed class ConversationStatus : Border
 
     private readonly StackPanel figures = new() { Orientation = Orientation.Horizontal };
 
+    private readonly TextBlock usageLabel = Text();
+
     private readonly UsagePopover popover = new();
 
     private ConversationStatusViewModel? model;
@@ -53,37 +57,36 @@ public sealed class ConversationStatus : Border
         AutomationProperties.SetAutomationId(this, "ConversationStatus");
         AutomationProperties.SetAutomationId(modelButton, "ConversationModel");
 
-        var chrome = new Grid();
         chrome.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         chrome.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         chrome.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         chrome.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
 
-        // The model's name is what gives way on a narrow line. The effort after it keeps its room.
+        // The name gives way first. The arrow stays with the words, even on a wide screen.
         var name = new Grid();
+        name.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         name.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         name.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        name.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        modelEffort.TextTrimming = TextTrimming.None;
+        modelEffort.Margin = new(Tokens.Number("DvSpace2"), 0, 0, 0);
+        modelWords.FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"];
         Grid.SetColumn(modelEffort, 1);
         Grid.SetColumn(expand, 2);
         name.Children.Add(modelWords);
         name.Children.Add(modelEffort);
         expand.Margin = new(Tokens.Number("DvSpace1"), 0, 0, 0);
         name.Children.Add(expand);
-        modelButton.Padding = Tokens.Space("DvSpace2", "DvSpace1");
         modelButton.Content = name;
 
         current.Margin = Tokens.Space("DvSpace3", "DvSpace1");
         activity.Margin = Tokens.Space("DvSpace2", "DvSpace1");
         took.Margin = Tokens.Space("DvSpace2", "DvSpace1");
-        took.TextTrimming = TextTrimming.None;
         AutomationProperties.SetAutomationId(took, "ConversationRunTime");
         Grid.SetColumn(activity, 1);
         Grid.SetColumn(took, 2);
         Grid.SetColumn(usageButton, 3);
-        usageButton.Padding = new(0);
-        usageButton.Content = figures;
+        usageButton.Padding = Tokens.Space("DvSpace2", "DvSpace1");
+        usageButton.MinWidth = Targets.Minimum;
+        usageLabel.Text = "Usage";
         chrome.Children.Add(current);
         chrome.Children.Add(modelButton);
         chrome.Children.Add(activity);
@@ -91,8 +94,8 @@ public sealed class ConversationStatus : Border
         chrome.Children.Add(usageButton);
         Child = chrome;
 
-        modelButton.SizeChanged += (_, _) => FitName();
-        modelEffort.SizeChanged += (_, _) => FitName();
+        modelButton.SizeChanged += (_, args) => modelEffort.MaxWidth = args.NewSize.Width / 3;
+        chrome.SizeChanged += (_, _) => Fit();
         modelButton.Click += (_, _) =>
         {
             if (composer is { } shown)
@@ -111,6 +114,11 @@ public sealed class ConversationStatus : Border
     #region Properties
 
     internal ModelPicker? Picker { get; init; }
+
+    internal double ReadingWidth
+    {
+        set => chrome.MaxWidth = value;
+    }
 
     internal string? LiveStateLabel
     {
@@ -197,12 +205,25 @@ public sealed class ConversationStatus : Border
         }
     }
 
-    // The name of the model takes what the effort and the arrow leave, so a long name is cut short and the effort never is.
-    private void FitName()
+    // The footer belongs to the pane, which can be narrow even on a desktop. Never let a long cost
+    // or token count crowd out the model picker. The same button still names and opens all the figures.
+    private void Fit()
     {
-        var room = modelButton.ActualWidth - modelButton.Padding.Left - modelButton.Padding.Right
-            - modelEffort.ActualWidth - expand.Width - expand.Margin.Left;
-        modelWords.MaxWidth = Math.Max(0, room);
+        if (chrome.ActualWidth <= 0)
+        {
+            return;
+        }
+
+        var third = chrome.ActualWidth / 3;
+        activity.MaxWidth = took.MaxWidth = third;
+        if (usageButton.Visibility is Visibility.Visible)
+        {
+            figures.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            var available = chrome.ActualWidth / 2;
+            usageButton.MaxWidth = available;
+            usageButton.Content = figures.DesiredSize.Width + usageButton.Padding.Left + usageButton.Padding.Right <= available
+                ? figures : usageLabel;
+        }
     }
 
     private void Show()
@@ -231,10 +252,10 @@ public sealed class ConversationStatus : Border
 
         activity.Text = state ?? string.Empty;
         activity.Visibility = state is null ? Visibility.Collapsed : Visibility.Visible;
-        activity.MaxWidth = Tokens.Number("DvMenuWidth") / 2;
         ToolTipService.SetToolTip(activity, state);
         ShowTook();
         PaintFigures(parts.Where(part => part.IsNumber), visible ? model?.Usage : null);
+        Fit();
         Background = Tokens.Brush(this, "DvBg1");
         BorderBrush = Tokens.Brush(this, "DvLine");
         current.Foreground = Tokens.Brush(this, "DvText2");
@@ -255,20 +276,23 @@ public sealed class ConversationStatus : Border
 
         var clock = Words.Clock(time);
         var completed = string.Equals(ended.State, "completed", StringComparison.OrdinalIgnoreCase);
-        took.Text = completed || ended.State is null ? clock : $"{ended.State} {clock}";
+        took.Text = !completed && ended.State is { Length: > 0 } state
+            ? $"{char.ToUpperInvariant(state[0])}{state[1..]} {clock}"
+            : clock;
         var words = $"{ended.State ?? "Finished"}, took {Words.Duration(time)}";
         AutomationProperties.SetName(took, words);
         ToolTipService.SetToolTip(took, words);
-        took.Foreground = Tokens.Brush(this, "DvText2");
+        var failed = string.Equals(ended.State, "failed", StringComparison.OrdinalIgnoreCase);
+        took.Foreground = Tokens.Brush(this, failed ? "DvDanger" : "DvText2");
     }
 
-    // The button reads as the picker's chip label: the model, then the effort after a dot. The name is the model and the
-    // effort in words, which the chip's own text does not give a screen reader.
+    // The picker separates model and effort with a dot. Here the name has more weight and the
+    // optional effort has its own column. Both parts are spoken in full even when the name trims.
     private void ShowChip(ComposerViewModel shown)
     {
         var label = shown.ChipLabel.Length > 0 ? shown.ChipLabel : FallbackChip;
         var dot = label.LastIndexOf(EffortSeparator, StringComparison.Ordinal);
-        var (words, effort) = dot > 0 ? (label[..dot], label[dot..]) : (label, string.Empty);
+        var (words, effort) = dot > 0 ? (label[..dot], label[(dot + EffortSeparator.Length)..]) : (label, string.Empty);
         modelWords.Text = Short(words);
         modelEffort.Text = effort;
         modelEffort.Visibility = effort.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -278,9 +302,8 @@ public sealed class ConversationStatus : Border
             modelButton,
             effort.Length == 0
                 ? $"{ComposerViewModel.ModelLabel}: {words}"
-                : $"{ComposerViewModel.ModelLabel}: {words}, reasoning effort {effort[EffortSeparator.Length..]}");
+                : $"{ComposerViewModel.ModelLabel}: {words}, reasoning effort {effort}");
         ToolTipService.SetToolTip(modelButton, label);
-        FitName();
     }
 
     // A model named by a path (maker, then model) shows the model alone on this one line. The tooltip and the

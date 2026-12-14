@@ -17,7 +17,7 @@ public sealed class ScreenPanel : Grid
 
     private readonly TextBlock hint = Styles.Text(null, "DvTextSecondary");
 
-    private readonly Grid stateRow = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
+    private readonly FlowPanel stateRow = new() { Gap = Tokens.Number("DvSpace2") };
 
     private readonly Badge sandbox = new();
 
@@ -65,17 +65,11 @@ public sealed class ScreenPanel : Grid
         empty.Action += async (_, _) => await this.model.Load();
 
         terminal.FontSize = Tokens.Number("DvText13");
-        terminal.HorizontalAlignment = HorizontalAlignment.Right;
-        stateRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        stateRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        stateRow.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        SetColumn(working, 1);
-        SetColumn(terminal, 2);
         stateRow.Children.Add(sandbox);
         stateRow.Children.Add(working);
         stateRow.Children.Add(terminal);
 
-        var column = new StackPanel { Spacing = Tokens.Number("DvSpace2"), Padding = new(Tokens.Number("DvSpace4")) };
+        var column = new StackPanel { Spacing = Tokens.Number("DvSpace2"), Padding = new(Tokens.Number("DvSpace3")) };
         // The request the person holds sits under the screen, so on a phone the picture and its text field are on the
         // screen first and "I'm done" follows what the person did.
         column.Children.Add(empty);

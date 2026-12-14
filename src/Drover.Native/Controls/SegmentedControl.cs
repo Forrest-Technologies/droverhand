@@ -1,7 +1,7 @@
 namespace Drover.Native.Controls;
 
 /// <summary>
-/// A few choices side by side, one of them taken. The chosen one is marked by surface and by weight; one that
+/// A few choices side by side, one of them taken. A line and a heavier label mark the choice; one that
 /// cannot be taken is dimmed and struck through. One tab stop: the arrow keys move the choice.
 /// </summary>
 public sealed class SegmentedControl : Grid
@@ -10,7 +10,7 @@ public sealed class SegmentedControl : Grid
 
     private readonly Border box = new();
 
-    private readonly Grid row = new();
+    private readonly Choices row = new();
 
     #endregion
 
@@ -20,6 +20,7 @@ public sealed class SegmentedControl : Grid
     {
         HorizontalAlignment = HorizontalAlignment.Left;
         box.Child = row;
+        box.Padding = new(Tokens.Number("DvFocusOffset"));
         box.BorderThickness = new(Tokens.Number("DvBorder"));
         box.CornerRadius = new(Tokens.Number("DvRadiusControl"));
         Children.Add(box);
@@ -73,8 +74,7 @@ public sealed class SegmentedControl : Grid
     }
 
     /// <summary>
-    /// Spans the width it is given, each choice the same width unless one needs more room for its widest word, which it
-    /// then gets, so a label wraps between words and never inside one.
+    /// Spans the width it is given. Choices share the space equally unless a longer label needs more room.
     /// </summary>
     public bool Fills
     {
@@ -82,20 +82,25 @@ public sealed class SegmentedControl : Grid
         set => SetValue(FillsProperty, value);
     }
 
+    /// <summary>Width for one strip of choices with up to two lines of whole words per label, including the frame.</summary>
+    public double MinimumWidth => row.Children.Cast<SegmentButton>().Sum(item => item.Least)
+        + 2 * (box.BorderThickness.Left + box.Padding.Left);
+
     #endregion
 
     #region Private Methods
 
     private void Show()
     {
-        var hadFocus = row.Children.OfType<Border>().Select(cell => cell.Child).OfType<PlainButton>().Any(segment => segment.FocusState is not FocusState.Unfocused);
-        var tabStop = Options.FirstOrDefault(option => option.Value == Value) ?? Options.FirstOrDefault(option => !option.Disabled);
+        var hadFocus = row.Children.OfType<SegmentButton>().Any(segment => segment.FocusState is not FocusState.Unfocused);
+        var tabStop = Options.FirstOrDefault(option => option.Value == Value && !option.Disabled) ?? Options.FirstOrDefault(option => !option.Disabled);
 
         HorizontalAlignment = Fills ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         box.BorderBrush = Tokens.Brush(this, "DvEdge");
         AutomationProperties.SetName(row, Label);
         row.Children.Clear();
-        row.ColumnDefinitions.Clear();
+        row.Fills = Fills;
+        box.Background = Tokens.Brush(this, "DvBg0");
 
         foreach (var option in Options)
         {
@@ -104,13 +109,16 @@ public sealed class SegmentedControl : Grid
             {
                 Content = Words(option, chosen),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0),
+                FontSize = Tokens.Number("DvText13"),
+                Padding = Tokens.Space("DvSpace2", "DvSpace1"),
+                Least = LeastWidth(option),
+                MinWidth = Targets.Minimum,
                 Fill = chosen ? "DvBg3" : null,
-                HoverFill = chosen ? "DvBg3" : null,
+                Underline = chosen ? "DvText2" : null,
+                HoverFill = "DvBg3",
                 Ink = chosen ? "DvText" : "DvText2",
-                HoverInk = chosen ? "DvText" : "DvText2",
+                HoverInk = "DvText",
                 RingInside = true,
-                Radius = null,
                 IsEnabled = !Disabled && !option.Disabled,
                 IsTabStop = option == tabStop,
                 FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[chosen ? "DvWeightHeading" : "DvWeightLabel"],
@@ -120,21 +128,7 @@ public sealed class SegmentedControl : Grid
             segment.Click += (_, _) => Value = option.Value;
             segment.KeyDown += (_, key) => Move(option, key);
 
-            var index = row.Children.Count;
-            row.ColumnDefinitions.Add(new() { Width = Fills ? new(1, GridUnitType.Star) : GridLength.Auto });
-            var cell = new Border
-            {
-                Child = segment,
-                BorderBrush = Tokens.Brush(this, "DvLine"),
-                BorderThickness = new(row.Children.Count == 0 ? 0 : Tokens.Number("DvBorder"), 0, 0, 0),
-            };
-            Grid.SetColumn(cell, index);
-            row.Children.Add(cell);
-
-            if (Fills)
-            {
-                segment.Loaded += (_, _) => KeepWordsWhole(index, option, segment);
-            }
+            row.Children.Add(segment);
 
             if (chosen && hadFocus)
             {
@@ -143,43 +137,39 @@ public sealed class SegmentedControl : Grid
         }
     }
 
-    /// <summary>
-    /// The width the choices need side by side with no word broken: each column as wide as its widest word, plus its
-    /// padding and divider. A screen that has less room than this draws the choice some other way.
-    /// </summary>
-    public double MinimumWidth => Options.Sum(option => Math.Ceiling(WidestWord(option.Label, Tokens.FontUi, Tokens.Number("DvText14")))
-        + (Tokens.Number("DvSpace3") * 2) + Tokens.Number("DvBorder"));
-
-    // Equal columns can be narrower than a long word, which would then break inside the word. A column is never
-    // narrower than its widest word, at the heavier weight a chosen segment uses, so a label wraps between words only.
-    private void KeepWordsWhole(int index, SegmentOption<string> option, PlainButton segment)
+    // Measure in the chosen weight so selecting another option cannot rearrange the strip. Long names
+    // can break at a space. Once the first line is longer, moving more words to it can only need more room.
+    private static double LeastWidth(SegmentOption<string> option)
     {
-        if (index >= row.ColumnDefinitions.Count)
+        var probe = new TextBlock
         {
-            return;
-        }
+            FontFamily = Tokens.FontUi,
+            FontSize = Tokens.Number("DvText13"),
+            FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"],
+        };
 
-        var widest = WidestWord(option.Label, segment.FontFamily, segment.FontSize);
-
-        row.ColumnDefinitions[index].MinWidth = Math.Ceiling(widest) + segment.Padding.Left + segment.Padding.Right + Tokens.Number("DvBorder");
-    }
-
-    private static double WidestWord(string label, FontFamily family, double size) => label
-        .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-        .Select(word =>
+        double WidthOf(string line)
         {
-            var probe = new TextBlock
-            {
-                Text = word,
-                FontFamily = family,
-                FontSize = size,
-                FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightHeading"],
-            };
+            probe.Text = line;
             probe.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
             return probe.DesiredSize.Width;
-        })
-        .DefaultIfEmpty(0)
-        .Max();
+        }
+
+        var label = option.Label;
+        var width = WidthOf(label);
+        for (var split = label.IndexOf(' '); split >= 0; split = label.IndexOf(' ', split + 1))
+        {
+            var first = WidthOf(label[..split]);
+            var second = WidthOf(label[(split + 1)..]);
+            width = Math.Min(width, Math.Max(first, second));
+            if (first >= second)
+            {
+                break;
+            }
+        }
+
+        return Math.Max(Targets.Minimum, Math.Ceiling(width) + 2 * Tokens.Number("DvSpace2"));
+    }
 
     // A choice that cannot be taken is struck through, so it is not told by color alone.
     private static TextBlock Words(SegmentOption<string> option, bool chosen)
@@ -213,9 +203,104 @@ public sealed class SegmentedControl : Grid
         }
     }
 
+    #endregion
+
+    #region Nested Types
+
+    // Keep a single radio group and tab stop when the parent shrinks. A strip that would wrap
+    // a label onto a third line becomes a vertical list in the same order.
+    private sealed class Choices : Panel
+    {
+        #region Private Fields
+
+        private bool stacked;
+
+        #endregion
+
+        #region Properties
+
+        public bool Fills { get; set; }
+
+        #endregion
+
+        #region Overrides
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var natural = 0d;
+            var minimum = 0d;
+            foreach (SegmentButton item in Children)
+            {
+                item.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+                item.Span = Math.Max(item.Least, item.DesiredSize.Width);
+                natural += item.Span;
+                minimum += item.Least;
+            }
+
+            var width = Fills && double.IsFinite(availableSize.Width)
+                ? availableSize.Width : Math.Min(natural, availableSize.Width);
+            stacked = width < minimum;
+            if (!stacked && (Fills || width < natural))
+            {
+                // Give long labels their space first. The remaining choices share what is left equally.
+                var left = width;
+                var count = Children.Count;
+                foreach (var item in Children.Cast<SegmentButton>().OrderByDescending(item => item.Least))
+                {
+                    item.Span = Math.Max(item.Least, left / count);
+                    left -= item.Span;
+                    count--;
+                }
+            }
+
+            var height = 0d;
+            foreach (SegmentButton item in Children)
+            {
+                item.Measure(new(stacked ? width : item.Span, double.PositiveInfinity));
+                height = stacked ? height + item.DesiredSize.Height : Math.Max(height, item.DesiredSize.Height);
+            }
+
+            return new(width, height);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            var offset = 0d;
+            foreach (SegmentButton item in Children)
+            {
+                if (stacked)
+                {
+                    item.Arrange(new(0, offset, finalSize.Width, item.DesiredSize.Height));
+                    offset += item.DesiredSize.Height;
+                }
+                else
+                {
+                    item.Arrange(new(offset, 0, item.Span, finalSize.Height));
+                    offset += item.Span;
+                }
+            }
+
+            return finalSize;
+        }
+
+        #endregion
+    }
+
     private sealed class SegmentButton : PlainButton
     {
+        #region Properties
+
+        public double Least { get; init; }
+
+        public double Span { get; set; }
+
+        #endregion
+
+        #region Overrides
+
         protected override AutomationPeer OnCreateAutomationPeer() => new RoleButtonPeer(this, AutomationControlType.RadioButton);
+
+        #endregion
     }
 
     #endregion

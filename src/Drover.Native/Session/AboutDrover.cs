@@ -19,7 +19,7 @@ public sealed class AboutDrover : StackPanel
 
     public AboutDrover()
     {
-        Spacing = Tokens.Number("DvSpace3");
+        Spacing = Tokens.Number("DvSpace2");
         AutomationProperties.SetLiveSetting(notice, AutomationLiveSetting.Polite);
 
         Children.Add(Fact("Version", model.Version));
@@ -42,12 +42,18 @@ public sealed class AboutDrover : StackPanel
 
     #region Private Methods
 
-    private static StackPanel Fact(string label, string value)
+    private static Grid Fact(string label, string value)
     {
-        var fact = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
-        fact.Children.Add(Styles.Text(label, "DvTextLabel"));
-        var text = Styles.Text(value, "DvTextMono");
-        text.TextWrapping = TextWrapping.Wrap;
+        var fact = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+        fact.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        fact.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        var title = Styles.Text(label, "DvTextLabel");
+        title.VerticalAlignment = VerticalAlignment.Center;
+        fact.Children.Add(title);
+        var text = Styles.Text(value);
+        text.TextAlignment = TextAlignment.Right;
+        text.IsTextSelectionEnabled = true;
+        Grid.SetColumn(text, 1);
         fact.Children.Add(text);
         return fact;
     }

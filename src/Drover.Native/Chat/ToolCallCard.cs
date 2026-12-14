@@ -16,11 +16,19 @@ public sealed class ToolCallCard : Grid
     // The card that opens. Neither form shows before the card has drawn what it was given.
     private readonly StackPanel card = new() { Visibility = Visibility.Collapsed };
 
-    private readonly Disclosure section = new() { TitleWeight = "DvWeightLabel", SummaryWraps = false, Dense = true, CopyLabel = TurnLedger.CopyStep };
+    private readonly Disclosure section = new()
+    {
+        TitleWeight = "DvWeightLabel",
+        Inset = "DvSpace2",
+        SummaryWraps = false,
+        SummaryLines = 1,
+        Dense = true,
+        CopyLabel = TurnLedger.CopyStep,
+    };
 
     private readonly TextBlock state = Styles.Text(null, "DvTextCaption");
 
-    private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel body = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly OutputBox output = new() { Label = ToolCallCardViewModel.OutputTitle, FollowsEnd = true, CopyLabel = OutputWords.CopyOutput };
 
@@ -65,6 +73,7 @@ public sealed class ToolCallCard : Grid
         Children.Add(card);
         Children.Add(ask);
         model.PropertyChanged += (_, _) => batch.Draw();
+        SizeChanged += (_, _) => section.SummaryWraps = ActualWidth < Tokens.Number("DvEntryWidth");
         this.WhenShownOrRethemed(batch.Draw);
     }
 

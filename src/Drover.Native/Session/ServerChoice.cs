@@ -14,17 +14,17 @@ public sealed class ServerChoice : StackPanel
             return;
         }
 
-        Spacing = Tokens.Number("DvSpace3");
-        Margin = new(0, Tokens.Number("DvSpace5"), 0, 0);
-
-        var sentence = Styles.Text(null, "DvTextSecondary");
-        sentence.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "This app is connected to " });
-        sentence.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = choice.Host, FontFamily = Tokens.FontMono, FontSize = Tokens.Number("DvText12") });
-        sentence.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "." });
+        Spacing = Tokens.Number("DvSpace1");
+        var host = Styles.Text(choice.Host, "DvTextMono");
+        host.TextWrapping = TextWrapping.NoWrap;
+        host.TextTrimming = TextTrimming.CharacterEllipsis;
+        host.IsTextSelectionEnabled = true;
+        ToolTipService.SetToolTip(host, choice.Host);
 
         var change = new Button { Content = "Use another server", HorizontalAlignment = HorizontalAlignment.Left };
         change.Click += async (_, _) => await choice.Change();
-        Children.Add(sentence);
+        Children.Add(Styles.Text("Server", "DvTextLabel"));
+        Children.Add(host);
         Children.Add(change);
     }
 }

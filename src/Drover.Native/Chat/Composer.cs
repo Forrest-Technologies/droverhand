@@ -13,7 +13,15 @@ public sealed class Composer : Grid
 
     private readonly ConversationDisplaySettings? display;
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace2") };
+    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace1") };
+
+    private readonly ScrollViewer extras = new()
+    {
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollMode = ScrollMode.Disabled,
+        IsTabStop = false,
+        Visibility = Visibility.Collapsed,
+    };
 
     private readonly AttachmentTray tray = new();
 
@@ -23,24 +31,23 @@ public sealed class Composer : Grid
 
     private readonly Grid quoteRow = new() { Visibility = Visibility.Collapsed };
 
-    private readonly MenuItem alternateSend = new();
+    private readonly MenuItem queue = MenuItem.Marked(IconName.Conversation, "Queue message");
+
+    private readonly MenuItem steer = MenuItem.Marked(IconName.Send, "Steer now");
 
     private const int HoldMilliseconds = 600;
 
     private long? pressedAt;
 
-    private readonly MenuItem attach = new();
+    private readonly MenuItem attach = MenuItem.Marked(IconName.Attach, "Attach file");
 
-    private readonly MenuItem media = new();
+    private readonly MenuItem media = MenuItem.Marked(IconName.Camera, "Add photo or video");
 
-    private readonly MenuItem pickModel = new() { Content = ComposerViewModel.ModelLabel, OpensFlyout = true };
+    private readonly MenuItem pickModel = MenuItem.Marked(IconName.Model, ComposerViewModel.ModelLabel, opensFlyout: true);
 
     private readonly Facet frame = new();
 
     private readonly Grid row = new();
-
-    private readonly FrameworkElement[] actions;
-
 
     private readonly IconButton more = new()
     {
@@ -73,12 +80,14 @@ public sealed class Composer : Grid
     private readonly Button send = new() { Kind = ButtonKind.Primary, VerticalAlignment = VerticalAlignment.Bottom };
 
     // Saying a message: the microphone, which is Stop while it records, the way to throw the recording away, and
-    // beside them the time recorded or that the words are being written down.
+    // beside them the time recorded. While the recording is being written down, say so above the draft.
     private readonly PlainButton microphone = new() { VerticalAlignment = VerticalAlignment.Bottom };
 
     private readonly PlainButton discard = new() { VerticalAlignment = VerticalAlignment.Bottom };
 
     private readonly TextBlock voiceStatus = Styles.Text(null, "DvTextLabel");
+
+    private readonly TextBlock writing = Styles.Text(VoiceWords.WritingItDown, "DvTextCaption");
 
     private readonly SpokenWords spoken = new();
 
@@ -108,8 +117,6 @@ public sealed class Composer : Grid
         ApplyWidth();
 
         voice = Pieces.Make<VoiceComposerViewModel>(this);
-        Labelled(attach, IconName.Attach, "Attach file");
-        Labelled(media, IconName.Camera, "Add photo or video");
         options.Items.Add(media);
         options.Items.Add(attach);
         IconOnly(stop, IconName.Stop, StopLabel);
@@ -135,7 +142,6 @@ public sealed class Composer : Grid
         AutomationProperties.SetAutomationId(media, "ComposerMedia");
         AutomationProperties.SetAutomationId(more, "ComposerMore");
 
-        actions = [discard, voiceStatus, microphone, stop, send];
         BuildField();
         BuildRow();
 
@@ -146,12 +152,18 @@ public sealed class Composer : Grid
         quoteRow.Children.Add(quote);
         quoteRow.Children.Add(removeQuote);
         removeQuote.Click += (_, _) => model?.RemoveQuote();
-        column.Children.Add(quoteRow);
-        column.Children.Add(tray);
+        extras.Content = new StackPanel
+        {
+            Spacing = Tokens.Number("DvSpace1"),
+            Children = { quoteRow, tray },
+        };
+        column.Children.Add(extras);
+        writing.Visibility = Visibility.Collapsed;
+        column.Children.Add(writing);
         column.Children.Add(frame);
         column.Children.Add(dropNote);
-        column.Children.Add(spoken);
         Children.Add(column);
+        Children.Add(spoken);
 
         more.Click += (_, _) => options.OpenAt(more);
         attach.Selected += async (_, _) => await Pick(PickedFiles.Choose);
@@ -174,7 +186,8 @@ public sealed class Composer : Grid
             pressedAt = null;
             await Send(held);
         };
-        alternateSend.Selected += async (_, _) => await Send(alternate: true);
+        steer.Selected += async (_, _) => await Send(alternate: true);
+        queue.Selected += async (_, _) => await Send(alternate: true);
         tray.Remove += async (_, id) => await (model?.Remove(id) ?? Task.CompletedTask);
         microphone.Click += async (_, _) => await voice.Press();
         discard.Click += async (_, _) => await voice.Discard();
@@ -262,6 +275,16 @@ public sealed class Composer : Grid
 
     #region Public Methods
 
+    // The pane already accounts for the keyboard, a call, and the window's safe area. Keep Send beside
+    // the draft as that space shrinks. A long draft and a long set of attachments scroll independently.
+    internal void FitHeight(double height)
+    {
+        var line = field.FontSize * Tokens.Number("DvLeadingText");
+        var limit = (Tokens.Number("DvComposerLines") * line) + field.Padding.Top + field.Padding.Bottom;
+        field.MaxHeight = Math.Clamp(height / 3, Targets.Minimum, limit);
+        extras.MaxHeight = Math.Max(Targets.Minimum, height / 4);
+    }
+
     /// <summary>Puts the cursor in the message field. It waits its turn, so it comes after whatever moved the focus just now.</summary>
     public void TakeFocus()
     {
@@ -302,16 +325,15 @@ public sealed class Composer : Grid
     private void BuildField()
     {
         var size = Tokens.Number("DvText14");
-        var line = size * Tokens.Number("DvLeadingText");
-        var block = Tokens.Number("DvSpace2");
-        var inline = Tokens.Number(Targets.IsCoarse ? "DvSpace2" : "DvSpace3");
+        var block = Tokens.Number(Targets.IsCoarse ? "DvSpace2" : "DvSpace1");
+        var inline = Tokens.Number("DvSpace2");
         var inside = new Thickness(inline, block, inline, block);
 
         field.Padding = inside;
         field.FontFamily = Tokens.FontUi;
         field.FontSize = placeholder.FontSize = size;
         field.MinHeight = Targets.Minimum;
-        field.MaxHeight = (Tokens.Number("DvComposerLines") * line) + (2 * block);
+        FitHeight(double.PositiveInfinity);
         ScrollViewer.SetVerticalScrollBarVisibility(field, ScrollBarVisibility.Auto);
         field.TextChanged += (_, _) => Typed();
         field.PreviewKeyDown += Pressed;
@@ -338,13 +360,15 @@ public sealed class Composer : Grid
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
 
-        // One line at every width: the plus, the field, then discard, the time recorded, the microphone, Stop, Send.
+        // Give all the space between visible actions to the draft. Empty grid columns still carry spacing.
+        FrameworkElement[] actions = [discard, voiceStatus, microphone, stop, send];
         SetColumn(fieldBox, 1);
         row.Children.Add(more);
         row.Children.Add(fieldBox);
         for (var index = 0; index < actions.Length; index++)
         {
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            actions[index].Margin = new(Tokens.Number("DvSpace1"), 0, 0, 0);
             SetColumn(actions[index], index + 2);
             row.Children.Add(actions[index]);
         }
@@ -358,30 +382,23 @@ public sealed class Composer : Grid
         frame.Children.Add(row);
     }
 
-    // An icon and the word for what the button does. The icon takes the color the button's words have.
-    // Send and Stop are known by their icons. Each keeps its name in words, as its accessible name and its tooltip, and
-    // a full touch target whatever the pointer, since it is the composer's main action.
+    // The icon takes the color of the button's words. Its label is its accessible name and its tooltip.
     private static Icon IconOnly(Pressable button, IconName icon, string label)
     {
-        var mark = new Icon { NameOfIcon = icon, Size = 20, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        var mark = new Icon
+        {
+            NameOfIcon = icon,
+            Size = (int)Tokens.Number("DvIcon20"),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
         button.Content = mark;
         button.Padding = new(0);
-        button.Width = button.Height = Tokens.Number("DvTargetTouch");
+        button.Width = button.Height = Targets.Minimum;
         AutomationProperties.SetName(button, label);
         ToolTipService.SetToolTip(button, label);
         button.RegisterPropertyChangedCallback(Control.ForegroundProperty, (_, _) => mark.Foreground = button.Foreground);
         return mark;
-    }
-
-    private static void Labelled(MenuItem button, IconName icon, string label)
-    {
-        var mark = new Icon { NameOfIcon = icon, VerticalAlignment = VerticalAlignment.Center };
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
-        content.Children.Add(mark);
-        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-        button.Content = content;
-        AutomationProperties.SetName(button, label);
-        button.RegisterPropertyChangedCallback(Control.ForegroundProperty, (_, _) => mark.Foreground = button.Foreground);
     }
 
     #endregion
@@ -401,7 +418,7 @@ public sealed class Composer : Grid
     }
 
     private void ApplyWidth() =>
-        MaxWidth = ConversationMeasure.For(display?.Width ?? ChatWidth.Standard) + Tokens.Number("DvSpace6");
+        MaxWidth = ConversationMeasure.For(display?.Width ?? ChatWidth.Standard);
 
     private void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs change) => Show();
 
@@ -435,6 +452,8 @@ public sealed class Composer : Grid
 
         tray.BotName = shown.BotName;
         tray.Items = shown.Attachments;
+        extras.Visibility = shown.Quote is null && shown.Attachments.Count == 0
+            ? Visibility.Collapsed : Visibility.Visible;
         stop.Visibility = shown.ShowsStop ? Visibility.Visible : Visibility.Collapsed;
         send.Visibility = shown.ShowsSend && voice.Phase is VoicePhase.Idle ? Visibility.Visible : Visibility.Collapsed;
         send.IsEnabled = shown.CanSend;
@@ -456,10 +475,10 @@ public sealed class Composer : Grid
         AutomationProperties.SetName(microphone, voice.ButtonLabel);
         ToolTipService.SetToolTip(microphone, voice.ButtonLabel);
         discard.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        voiceStatus.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        voiceStatus.Text = recording ? voice.Elapsed : VoiceWords.WritingItDown;
-        voiceStatus.FontFamily = recording ? Tokens.FontMono : Tokens.FontUi;
-        var bottomMargin = (Tokens.Number("DvTargetTouch") - voiceStatus.LineHeight) / 2;
+        voiceStatus.Visibility = listens && recording ? Visibility.Visible : Visibility.Collapsed;
+        voiceStatus.Text = voice.Elapsed;
+        writing.Visibility = listens && voice.Phase is VoicePhase.Writing ? Visibility.Visible : Visibility.Collapsed;
+        var bottomMargin = (Targets.Minimum - voiceStatus.LineHeight) / 2;
         voiceStatus.Margin = new(voiceStatus.Margin.Left, 0, 0, bottomMargin);
         spoken.Say(listens ? voice.Announcement : null);
     }
@@ -480,8 +499,9 @@ public sealed class Composer : Grid
         }
 
         var running = model?.Running is true;
-        var steer = display?.WhileWorking is BusySend.Steer;
-        alternateSend.Content = steer ? "Queue message" : "Steer now";
+        var steerFirst = display?.WhileWorking is BusySend.Steer;
+        var alternateSend = steerFirst ? queue : steer;
+        options.Items.Remove(steerFirst ? steer : queue);
         if (running && !options.Items.Contains(alternateSend))
         {
             options.Items.Add(alternateSend);
@@ -494,7 +514,7 @@ public sealed class Composer : Grid
         alternateSend.IsEnabled = running && model?.CanSend is true;
         more.IsEnabled = attach.IsEnabled || (offersModel && pickModel.IsEnabled) || alternateSend.IsEnabled;
         var hint = !running ? SendLabel
-            : steer ? "Steer now. Hold Send to queue." : "Queue message. Hold Send to steer now.";
+            : steerFirst ? "Steer now. Hold Send to queue." : "Queue message. Hold Send to steer now.";
         ToolTipService.SetToolTip(send, hint);
         AutomationProperties.SetHelpText(send, hint);
     }
@@ -503,31 +523,15 @@ public sealed class Composer : Grid
     private void Fit()
     {
         var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
-        var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace4");
-        var block = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
+        var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
+        var block = Tokens.Number("DvSpace1");
         column.Padding = new(inline, block, inline, block);
-
-        // Grid column spacing stays even when an action is collapsed. A margin takes space only while its action shows.
-        var spacing = Tokens.Number(phone ? "DvSpace1" : "DvSpace2");
-        var compactTouch = phone && Targets.IsCoarse;
-        row.ColumnSpacing = compactTouch ? 0 : spacing;
-        var gap = compactTouch ? spacing : 0;
-        if (gap == more.Margin.Right)
-        {
-            return;
-        }
-
-        more.Margin = new(0, 0, gap, 0);
-        foreach (var action in actions)
-        {
-            action.Margin = new(gap, 0, 0, action.Margin.Bottom);
-        }
     }
 
     private void Paint()
     {
         frame.Fill = Tokens.Brush(this, "DvBg1");
-        frame.Edge = Tokens.Brush(this, model?.Dropping is true ? Tokens.Focus : focusWithin ? "DvEdge" : "DvLine");
+        frame.Edge = Tokens.Brush(this, model?.Dropping is true || focusWithin ? Tokens.Focus : "DvEdge");
         field.Foreground = Tokens.Brush(this, model?.Disabled is true ? "DvText3" : "DvText");
         placeholder.Foreground = Tokens.Brush(this, "DvText3");
         dropNote.Foreground = voiceStatus.Foreground = Tokens.Brush(this, "DvText2");

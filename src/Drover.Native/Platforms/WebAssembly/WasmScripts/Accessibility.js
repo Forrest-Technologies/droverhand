@@ -19,7 +19,10 @@
     // browser concern, so a stub without it simply runs the rest of the adapter as before.
     if (typeof document.createElement === 'function') {
         const styles = document.createElement('style');
+        // Uno assigns the full painted field bounds to the mirrored input. Include the browser's
+        // border and padding in that box so a tap beside it reaches Send or another adjacent action.
         styles.textContent = `${semanticLink} { pointer-events: auto !important; }`
+            + ` ${semanticText} { box-sizing: border-box; }`
             + ` @media (pointer: coarse) { ${semanticText} { pointer-events: auto !important; } }`;
         document.head.appendChild(styles);
     }

@@ -28,6 +28,7 @@ public sealed partial class MeetBotPage : Screen
 
     private void Refresh()
     {
+        Heading.Text = Model.Bot is null ? Title : "Your bot is ready";
         Form.Visibility = Model.Loaded && Model.LoadProblem is null && Model.Bot is null && Model.Connection is not null
             ? Visibility.Visible : Visibility.Collapsed;
         Models.Visibility = Model.Models.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -37,6 +38,7 @@ public sealed partial class MeetBotPage : Screen
         Create.IsEnabled = !Model.Busy;
         Create.Content = Model.Busy ? $"Creating {Model.ShownName}" : $"Create {Model.ShownName}";
         State.Content = ContentState();
+        State.Visibility = State.Content is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private UIElement? ContentState()
@@ -55,12 +57,36 @@ public sealed partial class MeetBotPage : Screen
 
         if (Model.Bot is { } bot)
         {
-            var result = new StackPanel { Spacing = Tokens.Number("DvSpace4") };
-            result.Children.Add(new Avatar { BotName = bot.Name, Hue = BotIdentity.Hue(bot.Id), Size = (int)Tokens.Number("DvAvatar96") });
-            result.Children.Add(Styles.Text(bot.Name, "DvTextH2"));
-            result.Children.Add(Styles.Text(bot.Model, "DvTextCaption"));
-            result.Children.Add(Styles.Text($"{bot.Name} is ready. It is at the top of your crew. Bots it makes, and bots you add, work beneath it."));
-            result.Children.Add(new Link { Text = $"Talk to {bot.Name}", Address = Addresses.Talk(bot.Id) });
+            var summary = new Grid { ColumnSpacing = Tokens.Number("DvSpace3") };
+            summary.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            summary.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            summary.Children.Add(new Avatar
+            {
+                BotName = bot.Name,
+                Hue = BotIdentity.Hue(bot.Id),
+                Size = (int)Tokens.Number("DvAvatar48"),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+
+            var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var model = Styles.Text(bot.Model, "DvTextMono");
+            model.TextWrapping = TextWrapping.NoWrap;
+            model.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTipService.SetToolTip(model, bot.Model);
+            details.Children.Add(Styles.Text(bot.Name, "DvTextH2"));
+            details.Children.Add(model);
+            Grid.SetColumn(details, 1);
+            summary.Children.Add(details);
+
+            var result = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
+            result.Children.Add(summary);
+            result.Children.Add(Styles.Text("Bots you add and bots it creates work beneath it.", "DvTextSecondary"));
+            result.Children.Add(new Link
+            {
+                Text = $"Talk to {bot.Name}",
+                Address = Addresses.Talk(bot.Id),
+                MinHeight = Targets.Minimum,
+            });
             return result;
         }
 

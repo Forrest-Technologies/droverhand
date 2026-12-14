@@ -24,7 +24,7 @@ public sealed class ProjectListPage : Screen
     private readonly StackPanel listPanel = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly NamedGroup projects =
-        new(ProjectListViewModel.Heading, "DvSpace3") { Role = AutomationControlType.List };
+        new(ProjectListViewModel.Heading, "DvSpace2") { Role = AutomationControlType.List };
 
     private readonly Field newProjectName = new() { Label = "Name", MaxLength = FieldLimits.ProjectName };
 

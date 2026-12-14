@@ -11,7 +11,7 @@ public sealed class InitiativeRail : Grid
 
     private readonly StackPanel column = new()
     {
-        Spacing = Tokens.Number("DvSpace4"),
+        Spacing = Tokens.Number("DvSpace3"),
     };
 
     private readonly TextBlock loading = Styles.Text("Loading initiative.", "DvTextSecondary");
@@ -213,15 +213,11 @@ public sealed class InitiativeRail : Grid
         column.Children.Add(brief);
         column.Children.Add(level);
         column.Children.Add(afterUntrusted);
-        column.Children.Add(conversations);
-        column.Children.Add(notes);
-        column.Children.Add(toolReads);
+        column.Children.Add(new FlowPanel { Gap = Tokens.Number("DvSpace2"), Children = { conversations, notes, toolReads } });
         column.Children.Add(feeds);
         column.Children.Add(quiet);
-        column.Children.Add(timeZone);
-        column.Children.Add(briefTime);
-        column.Children.Add(budgetMode);
-        column.Children.Add(budget);
+        column.Children.Add(new PairPanel { Children = { timeZone, briefTime } });
+        column.Children.Add(new PairPanel { Children = { budgetMode, budget } });
         column.Children.Add(spend);
         column.Children.Add(budgetSpent);
         column.Children.Add(saveProblem);
@@ -338,7 +334,7 @@ public sealed class InitiativeRail : Grid
         planEntries.Children.Clear();
         foreach (var entry in model.ShownPlan)
         {
-            var row = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+            var row = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
             if (editing == entry.Id)
             {
                 var field = new TextArea { Label = "Plan entry", Rows = 3, Value = entry.Text };
@@ -360,24 +356,23 @@ public sealed class InitiativeRail : Grid
             else
             {
                 row.Children.Add(Styles.Text(entry.Text));
-                row.Children.Add(Styles.Text($"{entry.List} · {entry.Source}", "DvTextCaption"));
+                var source = Styles.Text($"{entry.List} · {entry.Source}", "DvTextCaption");
                 var change = new IconButton { Icon = IconName.Edit, Label = $"Change plan entry: {entry.Text}" };
                 change.Click += (_, _) =>
                 {
                     editing = entry.Id;
                     DrawPlan();
                 };
-                var remove = new Button { Content = "Remove" };
-                AutomationProperties.SetName(remove, $"Remove plan entry: {entry.Text}");
+                var remove = new IconButton { Icon = IconName.Remove, Label = $"Remove plan entry: {entry.Text}" };
                 remove.Click += async (_, _) => await model.Remove(entry);
-                row.Children.Add(new FlowPanel { Gap = Tokens.Number("DvSpace2"), Children = { change, remove } });
+                row.Children.Add(new NoteFooter(source, change, remove));
             }
 
             planEntries.Children.Add(new Facet
             {
                 Role = FacetRole.Control,
                 Fill = Tokens.Brush(this, "DvBg2"),
-                Padding = new(Tokens.Number("DvSpace3")),
+                Padding = Tokens.Space("DvSpace3", "DvSpace2"),
                 Children = { row },
             });
         }

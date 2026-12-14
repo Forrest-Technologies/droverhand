@@ -838,16 +838,7 @@ public sealed class MarkdownView : StackPanel
     {
         if (!loadedImages.Contains(image.Source))
         {
-            var load = new PlainButton
-            {
-                Content = PlaceholderLabel(image),
-                Fill = "DvBg2",
-                Line = "DvEdge",
-                Padding = Tokens.Space("DvSpace3", "DvSpace1"),
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary["DvWeightLabel"],
-            };
-            load.HorizontalAlignment = HorizontalAlignment.Left;
+            var load = new Button { Content = PlaceholderLabel(image), HorizontalAlignment = HorizontalAlignment.Left };
             load.Click += (_, _) =>
             {
                 loadedImages.Add(image.Source);

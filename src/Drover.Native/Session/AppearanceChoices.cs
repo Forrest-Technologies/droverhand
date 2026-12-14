@@ -41,7 +41,7 @@ public sealed class AppearanceChoices : StackPanel
     public AppearanceChoices(AppearanceViewModel model, ConversationDisplaySettings conversation)
     {
         this.model = model;
-        body.Spacing = Tokens.Number("DvSpace5");
+        body.Spacing = Tokens.Number("DvSpace4");
         // Uno positions the semantic groups before their parent stacks have been arranged. Refresh the
         // whole section after reflow so each group, including the ones below the grid, moves with its rows.
         if (OperatingSystem.IsBrowser())
@@ -81,42 +81,46 @@ public sealed class AppearanceChoices : StackPanel
 
     #region Private Methods
 
-    private static StackPanel ChatChoices(ConversationDisplaySettings chat)
+    private StackPanel ChatChoices(ConversationDisplaySettings chat)
     {
         var group = new StackPanel
         {
-            Spacing = Tokens.Number("DvSpace3"),
-            Margin = new(0, Tokens.Number("DvSpace5"), 0, 0),
+            Spacing = Tokens.Number("DvSpace2"),
+            Margin = new(0, Tokens.Number("DvSpace4"), 0, 0),
         };
         var title = Styles.Text("Chat on this device", "DvTextLabel");
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level3);
         group.Children.Add(title);
-        group.Children.Add(Choice("Message layout", chat.Layout, value => chat.Layout = value,
+
+        List<UIElement> fields = [];
+        fields.Add(Choice("Message layout", chat.Layout, value => chat.Layout = value,
             (ChatLayout.Theme, "Follow theme"),
             (ChatLayout.Bubbles, "Bubbles"),
             (ChatLayout.Document, "Document")));
-        group.Children.Add(Choice("Chat width", chat.Width, value => chat.Width = value,
+        fields.Add(Choice("Chat width", chat.Width, value => chat.Width = value,
             (ChatWidth.Standard, "Standard"),
             (ChatWidth.Wide, "Wide"),
             (ChatWidth.Full, "Full width")));
-        group.Children.Add(Choice("Long replies", chat.Scrolling, value => chat.Scrolling = value,
+        fields.Add(Choice("Long replies", chat.Scrolling, value => chat.Scrolling = value,
             (ReplyScroll.PauseAtStart, "Pause at the first line"),
             (ReplyScroll.FollowLatest, "Follow the latest words")));
         if (!Targets.IsCoarse)
         {
-            group.Children.Add(Choice("Send shortcut", chat.SendShortcut, value => chat.SendShortcut = value,
+            fields.Add(Choice("Send shortcut", chat.SendShortcut, value => chat.SendShortcut = value,
                 (SendShortcut.Enter, "Enter"),
                 (SendShortcut.ModifiedEnter, "Ctrl+Enter or Cmd+Enter"),
                 (SendShortcut.ButtonOnly, "Send button only")));
         }
 
-        group.Children.Add(Choice("While the bot works", chat.WhileWorking, value => chat.WhileWorking = value,
+        fields.Add(Choice("While the bot works", chat.WhileWorking, value => chat.WhileWorking = value,
             (BusySend.Queue, "Queue messages (hold Send to steer)"),
             (BusySend.Steer, "Steer now (hold Send to queue)")));
-        group.Children.Add(Choice("Message timestamps", chat.MessageTimes, value => chat.MessageTimes = value,
+        fields.Add(Choice("Message timestamps", chat.MessageTimes, value => chat.MessageTimes = value,
             (MessageTimeFormat.TwelveHour, "12-hour (9:40 PM)"),
             (MessageTimeFormat.TwentyFourHour, "24-hour (21:40)"),
             (MessageTimeFormat.Relative, "Relative (2m ago)")));
+        group.Children.Add(ChoiceGrid(fields, rowGap: "DvSpace2"));
+
         var status = new Switch { Label = ConversationDisplaySettings.StatusBarLabel, Value = chat.ShowStatusBar };
         status.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) => chat.ShowStatusBar = status.Value);
         group.Children.Add(status);
@@ -180,19 +184,13 @@ public sealed class AppearanceChoices : StackPanel
         retryButton = null;
         body.Children.Clear();
 
-        var modeOptions = new FlowPanel { Gap = Tokens.Number("DvSpace1") };
-        foreach (var mode in modes)
-        {
-            modeOptions.Children.Add(ModeRow(mode));
-        }
-
-        body.Children.Add(Group("Mode", modeOptions));
-        body.Children.Add(Group("Theme", LookGrid()));
+        body.Children.Add(Group("Mode", ChoiceGrid(modes.Select(ModeRow), phoneColumns: 2)));
+        body.Children.Add(Group("Theme", ChoiceGrid(looks.Select(LookRow))));
 
         // A space with no extension that offers a theme has nothing more to list.
         if (offered.Count > 0)
         {
-            body.Children.Add(Group(AppearanceViewModel.OfferedLegend, Rows(offered.Select(LookRow))));
+            body.Children.Add(Group(AppearanceViewModel.OfferedLegend, ChoiceGrid(offered.Select(LookRow))));
         }
 
         // A theme with no accent but its own has nothing to choose here.
@@ -208,7 +206,7 @@ public sealed class AppearanceChoices : StackPanel
         }
 
         body.Children.Add(BackgroundChoices());
-        body.Children.Add(Group("While a bot works", Rows(livenesses.Select(LivenessRow))));
+        body.Children.Add(Group("While a bot works", ChoiceGrid(livenesses.Select(LivenessRow))));
 
         // Said last, so the options do not move under the pointer when it appears.
         if (note is not null)
@@ -261,17 +259,19 @@ public sealed class AppearanceChoices : StackPanel
         return group;
     }
 
-    private Grid LookGrid()
+    // Reflow the same options on resize so focus, reading order and chat choices stay put.
+    private Grid ChoiceGrid(IEnumerable<UIElement> choices, int phoneColumns = 1, string rowGap = "DvSpace1")
     {
-        var grid = new Grid { RowSpacing = Tokens.Number("DvSpace1"), ColumnSpacing = Tokens.Number("DvSpace2") };
-        foreach (var look in looks)
+        var grid = new Grid { RowSpacing = Tokens.Number(rowGap), ColumnSpacing = Tokens.Number("DvSpace2") };
+        foreach (var choice in choices)
         {
-            grid.Children.Add(LookRow(look));
+            grid.Children.Add(choice);
         }
 
         void Fit(double width)
         {
-            var columns = width >= (double)Styles.Dictionary["DvBreakPhone"] ? 2 : 1;
+            var wide = width >= (double)Styles.Dictionary["DvBreakPhone"];
+            var columns = wide ? 2 * phoneColumns : phoneColumns;
             if (grid.ColumnDefinitions.Count == columns)
             {
                 return;
@@ -307,21 +307,10 @@ public sealed class AppearanceChoices : StackPanel
         var title = Styles.Text(heading, "DvTextLabel");
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level3);
 
-        var group = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+        var group = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
         group.Children.Add(title);
         group.Children.Add(new ArrowKeyZone { Label = heading, Items = choices });
         return group;
-    }
-
-    private static StackPanel Rows(IEnumerable<AppearanceOption> rows)
-    {
-        var list = new StackPanel { Spacing = Tokens.Number("DvSpace1") };
-        foreach (var row in rows)
-        {
-            list.Children.Add(row);
-        }
-
-        return list;
     }
 
     private StackPanel SyncFailure(string sentence)
@@ -418,14 +407,7 @@ public sealed class AppearanceChoices : StackPanel
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
-        content.Children.Add(swatch);
-        content.Children.Add(new TextBlock { Text = accent.Name, VerticalAlignment = VerticalAlignment.Center });
-        if (accent.InUse)
-        {
-            content.Children.Add(Tick());
-        }
-
+        var content = Row(accent.Name, null, accent.InUse, swatch);
         var option = Option(
             $"accent:{accent.Id}", content, accent.InUse, accent.AccessibleName, () => model.ChooseAccent(accent.Id));
         option.Line = "DvEdge";
@@ -439,11 +421,7 @@ public sealed class AppearanceChoices : StackPanel
     // not the tick is there so the words do not move when the choice does.
     private static Grid Row(string name, string? detail, bool inUse, Border? preview = null)
     {
-        var words = new StackPanel
-        {
-            Spacing = Tokens.Number("DvSpace1"),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap });
         if (detail is not null)
         {
@@ -484,7 +462,7 @@ public sealed class AppearanceChoices : StackPanel
             RingInside = true,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = Tokens.Space("DvSpace3", "DvSpace2"),
+            Padding = Tokens.Space("DvSpace2", "DvSpace1"),
             Fill = inUse ? "DvBg3" : null,
             FontWeight = (Windows.UI.Text.FontWeight)Tokens.Dictionary[inUse ? "DvWeightHeading" : "DvWeightLabel"],
         };

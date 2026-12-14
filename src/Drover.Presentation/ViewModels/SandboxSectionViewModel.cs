@@ -84,7 +84,9 @@ public sealed class SandboxSectionViewModel(BotEditorViewModel editor)
     public string? ProviderNote => editor.SandboxOptions.Available ? null : NoProvider;
 
     /// <summary>How the sandbox is now, with a way to its screen, when the bot has one.</summary>
-    public string? Live => editor.SandboxStatus is { Available: true, HasSandbox: true } live ? SandboxWords.Summary(live, DateTimeOffset.UtcNow) : null;
+    public (string State, BadgeKind Kind, string? LastUsed)? Live => editor.SandboxStatus is { Available: true, HasSandbox: true } live
+        ? (SandboxWords.State(live), SandboxWords.Badge(live.State), live.State is "none" ? null : SandboxWords.LastUsed(live.LastUsedAt, DateTimeOffset.UtcNow))
+        : null;
 
     public string SandboxAddress => Addresses.BotSandbox(editor.BotId);
 

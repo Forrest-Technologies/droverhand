@@ -15,7 +15,7 @@ public sealed class ApprovalsPage : Screen
 
     private readonly ContentPresenter notice = new();
 
-    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace6") };
+    private readonly StackPanel ready = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly Select level = new() { Label = ApprovalsViewModel.LevelLabel };
 

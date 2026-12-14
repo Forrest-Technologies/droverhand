@@ -23,7 +23,7 @@ public sealed class MessageList : Grid
         IsTabStop = true,
     };
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace5"), VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly StackPanel column = new() { Spacing = EntryGap, VerticalAlignment = VerticalAlignment.Bottom };
 
     private readonly Grid floor = new();
 
@@ -45,23 +45,23 @@ public sealed class MessageList : Grid
         Visibility = Visibility.Collapsed,
     };
 
-    private readonly Grid thinking = new() { ColumnSpacing = Tokens.Number("DvSpace3") };
+    private readonly Grid thinking = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
 
     private readonly Facet thinkingPlate = new();
 
     private readonly Avatar thinkingHead = new() { Size = 48, State = AvatarState.Thinking };
 
-    private readonly TextBlock thinkingName = Styles.Text(null, "DvTextCaption");
+    private readonly TextBlock thinkingName = Styles.Text(null, "DvTextLabel");
 
     private readonly LiveStrip live = new();
 
     private readonly ConversationDisplaySettings display =
         ((App)Application.Current).Services.GetRequiredService<ConversationDisplaySettings>();
 
-    private readonly TextBlock day = Styles.Text(null, "DvTextCaption");
-
-    private readonly Border dayPill = new()
+    private readonly Badge day = new()
     {
+        Wraps = true,
+        Margin = new(0, Tokens.Number("DvSpace1"), 0, Tokens.Number("DvSpace1")),
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Top,
         Visibility = Visibility.Collapsed,
@@ -70,12 +70,6 @@ public sealed class MessageList : Grid
 
     // The run strip has its own row below the scrollable messages.
     private readonly Grid liveEdge = new() { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Stretch };
-
-    private readonly StackPanel thinkingFrom = new()
-    {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace2"),
-    };
 
     private ConversationStyle? thinkingStyle;
 
@@ -167,7 +161,7 @@ public sealed class MessageList : Grid
         failure.Retry += async (_, _) => await (model?.Retry() ?? Task.CompletedTask);
 
         ApplyWidth();
-        column.Padding = new(Tokens.Number("DvSpace4"), Tokens.Number("DvSpace5"), Tokens.Number("DvSpace4"), Tokens.Number("DvSpace4"));
+        column.Padding = new(Tokens.Number("DvSpace3"));
         AutomationProperties.SetAutomationId(earlier, "MessageListEarlier");
         AutomationProperties.SetAutomationId(newest, "MessageListNewest");
         earlier.Click += (_, _) => ShowEarlier();
@@ -213,7 +207,7 @@ public sealed class MessageList : Grid
             ShowDay();
         };
 
-        liveEdge.Padding = new(Tokens.Number("DvSpace4"), 0, Tokens.Number("DvSpace4"), 0);
+        liveEdge.Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0);
         live.HorizontalAlignment = HorizontalAlignment.Left;
         live.VerticalAlignment = VerticalAlignment.Bottom;
         liveEdge.Children.Add(live);
@@ -227,20 +221,12 @@ public sealed class MessageList : Grid
         SetRow(newestRow, 2);
         SetRow(liveEdge, 3);
         Children.Add(scroller);
-        newestRow.Padding = new(
-            Tokens.Number("DvSpace4"),
-            Tokens.Number("DvSpace2"),
-            Tokens.Number("DvSpace4"),
-            Tokens.Number("DvSpace2"));
+        newestRow.Padding = Tokens.Space("DvSpace3", "DvSpace1");
         newestRow.Children.Add(newest);
         newestRow.SizeChanged += (_, _) => RefreshJumpBounds();
         Children.Add(newestRow);
         Children.Add(liveEdge);
-        dayPill.Child = day;
-        dayPill.Padding = Tokens.Space("DvSpace3", "DvSpace1");
-        dayPill.Margin = new(0, Tokens.Number("DvSpace2"), 0, 0);
-        dayPill.CornerRadius = new(Tokens.Number("DvSpace4"));
-        Children.Add(dayPill);
+        Children.Add(day);
         Children.Add(spoken);
         this.WhenShownOrRethemed(Paint);
         Loaded += (_, _) =>
@@ -264,6 +250,12 @@ public sealed class MessageList : Grid
     #endregion
 
     #region Properties
+
+    internal static double EntryGap => Tokens.Number("DvSpace4");
+
+    // Entries receive the width inside the column's padding. At the normal reading measure the head fits
+    // beside the reply, even though that inner width alone is less than the phone breakpoint.
+    internal static double WideEntryWidth => (double)Styles.Dictionary["DvBreakPhone"] - (2 * Tokens.Number("DvSpace3"));
 
     internal LiveStrip RunIndicator => live;
 
@@ -293,7 +285,7 @@ public sealed class MessageList : Grid
                 replyRun = null;
                 shownFailure = null;
                 shownDay = null;
-                dayPill.Visibility = Visibility.Collapsed;
+                day.Visibility = Visibility.Collapsed;
             }
 
             model = value;
@@ -371,16 +363,29 @@ public sealed class MessageList : Grid
     private void BuildThinking()
     {
         thinkingPlate.VerticalAlignment = VerticalAlignment.Top;
-        thinkingFrom.Children.Add(thinkingName);
+        thinkingPlate.HorizontalAlignment = HorizontalAlignment.Left;
+        thinkingPlate.Role = FacetRole.Control;
+        thinkingPlate.Children.Add(thinkingHead);
+        thinkingHead.VerticalAlignment = VerticalAlignment.Center;
+        SetColumn(thinkingName, 1);
+        thinkingName.MaxLines = 2;
+        thinkingName.TextTrimming = TextTrimming.CharacterEllipsis;
         thinkingName.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetAccessibilityView(thinkingName, AccessibilityView.Raw);
         thinking.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         thinking.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        thinking.SizeChanged += (_, _) => FitThinkingHead();
         LayThinking();
     }
 
-    // The bot thinking before any of its words: its head on a plate with the words beside it where a conversation is
-    // set as a document, and one small pill holding the head and the words where both sides speak in bubbles.
+    // Match the head and name of the reply that will take this place, even in a narrow pane on a large screen.
+    private void FitThinkingHead()
+    {
+        var wide = thinking.ActualWidth >= WideEntryWidth;
+        thinkingHead.Size = (int)Tokens.Number(thinkingStyle is ConversationStyle.Bubbles ? "DvAvatar24"
+            : wide ? "DvAvatar48" : "DvAvatar32");
+    }
+
     private bool LayThinking()
     {
         var style = display.StyleFor(ThemeTokens.Current.Surfaces.Conversation);
@@ -392,35 +397,25 @@ public sealed class MessageList : Grid
         thinkingStyle = style;
         var bubbles = style is ConversationStyle.Bubbles;
         thinking.Children.Clear();
-        thinkingPlate.Children.Remove(thinkingHead);
-        thinkingPlate.Children.Remove(thinkingFrom);
-        thinkingPlate.Role = FacetRole.Control;
-        thinkingHead.Size = (int)Tokens.Number(bubbles ? "DvAvatar24" : "DvAvatar48");
-        thinkingHead.VerticalAlignment = VerticalAlignment.Center;
-        thinkingPlate.Children.Add(thinkingHead);
+        thinkingPlate.Children.Remove(thinkingName);
+        thinkingPlate.ColumnDefinitions.Clear();
+        SetColumnSpan(thinkingPlate, bubbles ? 2 : 1);
+        thinking.Children.Add(thinkingPlate);
+        FitThinkingHead();
 
         if (bubbles)
         {
             thinkingPlate.Padding = Tokens.Space("DvSpace3", "DvSpace1");
             thinkingPlate.ColumnSpacing = Tokens.Number("DvSpace2");
             thinkingPlate.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            thinkingPlate.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            thinkingFrom.Padding = new(0);
-            thinkingFrom.VerticalAlignment = VerticalAlignment.Center;
-            SetColumn(thinkingFrom, 1);
-            thinkingPlate.Children.Add(thinkingFrom);
-            thinking.Children.Add(thinkingPlate);
+            thinkingPlate.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            thinkingPlate.Children.Add(thinkingName);
             return true;
         }
 
         thinkingPlate.Padding = new(Tokens.Number("DvSpace1"));
         thinkingPlate.ColumnSpacing = 0;
-        thinkingPlate.ColumnDefinitions.Clear();
-        thinkingFrom.Padding = new(0, Tokens.Number("DvSpace1"), 0, 0);
-        thinkingFrom.VerticalAlignment = VerticalAlignment.Top;
-        SetColumn(thinkingFrom, 1);
-        thinking.Children.Add(thinkingPlate);
-        thinking.Children.Add(thinkingFrom);
+        thinking.Children.Add(thinkingName);
         return true;
     }
 
@@ -733,8 +728,6 @@ public sealed class MessageList : Grid
 
     private void Paint()
     {
-        dayPill.Background = Tokens.Brush(this, "DvBg2");
-        day.Foreground = Tokens.Brush(this, "DvText2");
         startHint.Foreground = Tokens.Brush(this, "DvText2");
         var bubbles = thinkingStyle is ConversationStyle.Bubbles;
         thinkingPlate.Fill = bubbles ? Tokens.Brush(this, "DvBg2") : null;
@@ -970,13 +963,13 @@ public sealed class MessageList : Grid
             {
                 shownDay = stamp;
                 day.Text = local.ToString(local.Year == year ? "ddd, MMM d" : "MMM d, yyyy", culture);
-                dayPill.Visibility = Visibility.Visible;
+                day.Visibility = Visibility.Visible;
             }
         }
         else if (shownDay is not null)
         {
             shownDay = null;
-            dayPill.Visibility = Visibility.Collapsed;
+            day.Visibility = Visibility.Collapsed;
         }
     }
 

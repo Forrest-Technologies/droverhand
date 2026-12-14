@@ -1,7 +1,7 @@
 namespace Drover.Native.Chat;
 
 /// <summary>
-/// The reaction bar at the top of a message's menu: one row of six icon buttons, in reaction key order, each named and
+/// The reaction bar at the top of a message's menu: six wrapping icon buttons, in reaction key order, each named and
 /// described by its key. Left and Right move through them and Home and End jump, as an <see cref="ArrowKeyZone"/>
 /// does. Down leaves the bar for the menu's first action; the menu sends Up back to the first button. A reaction the
 /// person already chose stands on <c>DvBg3</c> with its icon in <c>DvEmber</c> and its toggle state exposed.
@@ -12,10 +12,9 @@ public sealed class ReactionBar : Grid
 
     private readonly ArrowKeyZone zone = new() { Label = ChatRows.ReactionsLabel, MovesVertically = false };
 
-    private readonly StackPanel row = new()
+    private readonly FlowPanel row = new()
     {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace1"),
+        Gap = Tokens.Number("DvSpace1"),
         HorizontalAlignment = HorizontalAlignment.Left,
     };
 

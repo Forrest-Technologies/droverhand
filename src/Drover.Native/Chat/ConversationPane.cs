@@ -57,6 +57,9 @@ public sealed class ConversationPane : Grid
 #endif
         composer = new(list.Display) { Picker = picker };
         status = new() { Picker = picker };
+        SizeChanged += (_, change) => composer.FitHeight(change.NewSize.Height);
+        status.ReadingWidth = composer.MaxWidth;
+        composer.RegisterPropertyChangedCallback(MaxWidthProperty, (_, _) => status.ReadingWidth = composer.MaxWidth);
         statusHost.Child = status;
         list.RunIndicator.StateLabelChanged += UpdateStatusLabel;
         list.RunIndicator.WorkChanged += UpdateStatusLabel;

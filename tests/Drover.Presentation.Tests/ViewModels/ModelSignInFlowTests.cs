@@ -446,7 +446,8 @@ public sealed class ModelSignInFlowTests : IDisposable
 
         await model.Open();
 
-        model.SignInFacts(signedIn).Should().Be("Using Sample plan · sam@example.test");
+        model.SignInFacts(signedIn).Should().Be("sam@example.test");
+        model.SignInFacts(signedIn with { SignIn = new(ModelSignInStatuses.Active, null) }).Should().Be("Using Sample plan");
         model.SignInActionWords(signedIn).Should().BeNull();
         model.StatusOf(signedIn).Should().Be((BadgeKind.Neutral, "Catalog available"));
         model.SignInKindOf(signedIn)!.UsagePage.Should().Be("https://usage.example.test/");

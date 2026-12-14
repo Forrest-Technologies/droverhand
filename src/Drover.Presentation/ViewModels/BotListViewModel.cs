@@ -193,8 +193,12 @@ public sealed partial class BotListViewModel(
             navigator.NavigateTo(Addresses.Bot(added.Id));
         });
 
-    /// <summary>The line under a bot's name: its handle, its model, and the bot that made it, when that bot is still here.</summary>
-    public string Facts(BotSummary bot) => $"@{bot.Handle} · {bot.Model}{MadeBy(bot)}";
+    /// <summary>Identity and model share a row when there is room. The maker is shown only while still in the crew.</summary>
+    public (string Handle, string Model, string? Maker) Facts(BotSummary bot)
+    {
+        var maker = bot.MadeByBotId is { } id ? Bots?.FirstOrDefault(candidate => candidate.Id == id) : null;
+        return ($"@{bot.Handle}", bot.Model, maker is null ? null : $"Made by {maker.Name}");
+    }
 
     public static string AddUnderLabel(BotSummary bot) => $"New bot under {bot.Name}";
 
@@ -233,12 +237,6 @@ public sealed partial class BotListViewModel(
             ImportBusy = false;
         }
     }
-
-    // A bot that another bot made says which one, when that bot is still here.
-    private string MadeBy(BotSummary bot) =>
-        bot.MadeByBotId is { } maker && Bots!.FirstOrDefault(candidate => candidate.Id == maker) is { } made
-            ? $" · made by {made.Name}"
-            : string.Empty;
 
     #endregion
 }

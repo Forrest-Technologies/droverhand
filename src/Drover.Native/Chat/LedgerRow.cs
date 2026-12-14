@@ -39,10 +39,9 @@ internal sealed class LedgerRow : StackPanel
 
     private readonly Grid line = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
 
-    private readonly StackPanel metrics = new()
+    private readonly FlowPanel metrics = new()
     {
-        Orientation = Orientation.Horizontal,
-        Spacing = Tokens.Number("DvSpace2"),
+        Gap = Tokens.Number("DvSpace1"),
         VerticalAlignment = VerticalAlignment.Center,
     };
 
@@ -115,7 +114,7 @@ internal sealed class LedgerRow : StackPanel
         toggle.Content = words;
         toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
         toggle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        toggle.Padding = Tokens.Space("DvSpace3", "DvSpace2");
+        toggle.Padding = Tokens.Space("DvSpace2", "DvSpace1");
         toggle.Click += (_, _) => Toggle();
         ArrowKeyZone.SetIsItem(toggle, true);
         ToolTipService.SetToolTip(state, null);
@@ -225,16 +224,9 @@ internal sealed class LedgerRow : StackPanel
     // name can therefore be read instead of being squeezed between its icon, duration, state, disclosure, and copy.
     private void LayLine()
     {
-        if (step?.Calls is [{ Tool: "local.browser" }] && ActualWidth > 0)
-        {
-            label.MaxWidth = ActualWidth / 2;
-        }
-        else
-        {
-            label.MaxWidth = double.PositiveInfinity;
-        }
-
         var useNarrow = ActualWidth > 0 && ActualWidth < Tokens.Number("DvEntryWidth");
+        label.MaxWidth = ActualWidth > 0 && !useNarrow ? ActualWidth / 2 : double.PositiveInfinity;
+        metrics.MaxWidth = ActualWidth > 0 ? ActualWidth / 2 : double.PositiveInfinity;
         if (narrow == useNarrow)
         {
             return;
@@ -243,11 +235,10 @@ internal sealed class LedgerRow : StackPanel
         narrow = useNarrow;
         line.ColumnDefinitions.Clear();
         line.RowDefinitions.Clear();
-        line.RowSpacing = useNarrow ? Tokens.Number("DvSpace1") : 0;
 
         if (useNarrow)
         {
-            GridLength[] widths = [GridLength.Auto, new(1, GridUnitType.Star), GridLength.Auto];
+            GridLength[] widths = [GridLength.Auto, new(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto];
             foreach (var width in widths)
             {
                 line.ColumnDefinitions.Add(new() { Width = width });
@@ -257,9 +248,11 @@ internal sealed class LedgerRow : StackPanel
             line.RowDefinitions.Add(new() { Height = GridLength.Auto });
             Place(kind, 0, 0, rowSpan: 2);
             Place(label, 1, 0);
-            Place(mark, 2, 0);
+            Grid.SetColumnSpan(label, 2);
+            Place(mark, 3, 0);
             Place(summary, 1, 1);
             Place(metrics, 2, 1);
+            Grid.SetColumnSpan(metrics, 2);
         }
         else
         {
@@ -272,8 +265,10 @@ internal sealed class LedgerRow : StackPanel
 
             Place(kind, 0, 0);
             Place(label, 1, 0);
+            Grid.SetColumnSpan(label, 1);
             Place(summary, 2, 0);
             Place(metrics, 3, 0);
+            Grid.SetColumnSpan(metrics, 1);
             Place(mark, 4, 0);
         }
 

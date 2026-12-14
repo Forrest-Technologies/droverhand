@@ -193,14 +193,11 @@ public sealed class AccountMenu : Grid
             checkUpdate.Click += (_, _) => _ = model.CheckUpdates();
             installUpdate.Click += (_, _) => _ = model.InstallUpdate();
 
-            var updateBody = new StackPanel { Spacing = Tokens.Number("DvSpace4") };
+            var updateBody = new StackPanel { Spacing = Tokens.Number("DvSpace3") };
             updateBody.Children.Add(updateDetail);
             updateBody.Children.Add(updateChecks);
-            var updateActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
-            updateActions.Children.Add(checkUpdate);
-            updateActions.Children.Add(installUpdate);
             updates.Body = updateBody;
-            updates.Actions = updateActions;
+            updates.Actions = PageParts.Row(checkUpdate, installUpdate);
             Children.Add(updates);
         }
 
@@ -244,13 +241,13 @@ public sealed class AccountMenu : Grid
         }
     }
 
-    // In the dock the menu's button is one of four equal cells: no surface, no line, the icon over the word.
+    // In the dock the menu's button is one of five equal cells, with the icon over the word.
     private void ShapeForDock()
     {
         var trigger = menu.Trigger;
         (trigger.Fill, trigger.HoverFill, trigger.Line, trigger.Ink, trigger.Radius, trigger.RingInside) =
-            (null, null, null, "DvText2", null, true);
-        trigger.MinHeight = Tokens.Number("DvTargetTouch") + Tokens.Number("DvSpace3");
+            (null, "DvBg3", null, "DvText2", null, true);
+        trigger.MinHeight = PhoneNav.CellHeight;
 
         // The cell is the button, as for the links beside it: padding at its sides would cut the word short.
         trigger.Padding = new(0);
@@ -264,6 +261,10 @@ public sealed class AccountMenu : Grid
             foreach (var part in content.Children.OfType<FrameworkElement>())
             {
                 part.HorizontalAlignment = HorizontalAlignment.Center;
+                if (part is TextBlock label)
+                {
+                    label.TextTrimming = TextTrimming.CharacterEllipsis;
+                }
             }
         }
     }

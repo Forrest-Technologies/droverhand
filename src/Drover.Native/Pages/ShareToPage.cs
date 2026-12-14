@@ -10,7 +10,7 @@ public sealed class ShareToPage : Screen
 
     private readonly WorkLayout layout = new();
 
-    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace4") };
+    private readonly StackPanel column = new() { Spacing = Tokens.Number("DvSpace3") };
 
     private readonly ShareToViewModel model = Make<ShareToViewModel>();
 
@@ -20,7 +20,7 @@ public sealed class ShareToPage : Screen
 
     public ShareToPage()
     {
-        column.MaxWidth = Tokens.Number("DvEntryWidth");
+        column.MaxWidth = Tokens.Number("DvMeasure");
         column.HorizontalAlignment = HorizontalAlignment.Left;
         layout.Body.Add(new ScreenHeader { Title = ShareToViewModel.Heading });
         layout.Body.Add(column);
@@ -86,7 +86,7 @@ public sealed class ShareToPage : Screen
         else
         {
             parts.Add(Styles.Text(ShareToViewModel.Ask, "DvTextH2"));
-            parts.Add(Styles.Text(ShareToViewModel.Note, "DvTextSecondary"));
+            parts.Add(Styles.Text(ShareToViewModel.Note, "DvTextLabel"));
             parts.Add(Choices());
         }
 
@@ -97,8 +97,8 @@ public sealed class ShareToPage : Screen
 
     private Facet WhatWasShared()
     {
-        var frame = new Facet { Padding = new(Tokens.Number("DvSpace4")) };
-        var what = new NamedGroup(ShareToViewModel.WhatYouSharedLabel, "DvSpace3");
+        var frame = new Facet { Padding = new(Tokens.Number("DvSpace3")) };
+        var what = new NamedGroup(ShareToViewModel.WhatYouSharedLabel, "DvSpace2");
         if (model.HasText)
         {
             var text = Styles.Text(model.Excerpt, "DvTextParagraph");
@@ -111,11 +111,20 @@ public sealed class ShareToPage : Screen
             var files = new NamedGroup(string.Empty, "DvSpace2") { Role = AutomationControlType.List };
             foreach (var (name, size) in model.Files)
             {
-                var line = new FlowPanel { Gap = Tokens.Number("DvSpace1") };
-                line.Children.Add(Styles.Text(name));
+                var line = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+                line.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+                var file = Styles.Text(name);
+                file.MaxLines = 2;
+                file.TextTrimming = TextTrimming.CharacterEllipsis;
+                ToolTipService.SetToolTip(file, name);
+                line.Children.Add(file);
                 if (size.Length > 0)
                 {
-                    line.Children.Add(Styles.Text(size, "DvTextCaption"));
+                    line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                    var detail = Styles.Text(size, "DvTextCaption");
+                    detail.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(detail, 1);
+                    line.Children.Add(detail);
                 }
 
                 files.Children.Add(line);
@@ -130,14 +139,25 @@ public sealed class ShareToPage : Screen
 
     private NamedGroup Choices()
     {
-        var list = new NamedGroup(ShareToViewModel.Ask, "DvSpace2") { Role = AutomationControlType.List };
+        var list = new NamedGroup(ShareToViewModel.Ask, "DvSpace1") { Role = AutomationControlType.List };
         foreach (var choice in model.Choices)
         {
-            var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace3") };
-            var avatar = new Avatar { BotName = choice.Name, Hue = choice.Hue, Size = 32 };
+            var face = new Grid { ColumnSpacing = Tokens.Number("DvSpace2") };
+            face.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            face.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            var avatar = new Avatar
+            {
+                BotName = choice.Name,
+                Hue = choice.Hue,
+                Size = (int)Tokens.Number("DvAvatar32"),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
             AutomationProperties.SetAccessibilityView(avatar, AccessibilityView.Raw);
             face.Children.Add(avatar);
-            face.Children.Add(new TextBlock { Text = choice.Name, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            var name = Styles.Text(choice.Name);
+            name.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(name, 1);
+            face.Children.Add(name);
             var button = new BotChoiceButton { Content = face, Command = choice.ChooseCommand };
             AutomationProperties.SetName(button, choice.Name);
             list.Children.Add(button);
