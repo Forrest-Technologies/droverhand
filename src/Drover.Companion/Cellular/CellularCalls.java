@@ -3,10 +3,13 @@ package com.forresttechnologies.drover.companion.cellular;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Application;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -96,21 +99,37 @@ public final class CellularCalls extends InCallService {
         context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).edit().clear().apply();
     }
 
-    private static final class Setup implements CallbackSetup.Platform {
+    private static final class Setup implements CallbackSetup.Platform, Application.ActivityLifecycleCallbacks {
         final Activity activity;
         final CancellationSignal auth = new CancellationSignal();
-        final CallbackSetup attempt = new CallbackSetup();
-        final Runnable timeout = () -> fail("Setup timed out. Check Shizuku and try again.");
+        final CallbackSetup.Trace trace = new CallbackSetup.Trace();
+        CallbackSetup attempt = new CallbackSetup(trace);
+        final Runnable timeout = this::timedOut;
+        PhoneAccountHandle selected;
+        AlertDialog dialog;
         AudioBridge bridge;
+        boolean retried;
+        boolean checking;
 
         Setup(Activity activity) {
             this.activity = activity;
         }
 
+        @Override public void onActivityDestroyed(Activity owner) {
+            if (owner == activity) close();
+        }
+
+        @Override public void onActivityCreated(Activity owner, Bundle state) {}
+        @Override public void onActivityStarted(Activity owner) {}
+        @Override public void onActivityResumed(Activity owner) {}
+        @Override public void onActivityPaused(Activity owner) {}
+        @Override public void onActivityStopped(Activity owner) {}
+        @Override public void onActivitySaveInstanceState(Activity owner, Bundle state) {}
+
         void begin() {
-            main.postDelayed(timeout, 90000);
-            AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Allow cellular call access?")
-                .setMessage("Allow bots with the phone-call grant to place outgoing calls through your selected SIM and return the conversation transcript? Shizuku will check two-way audio support and allow Companion to manage calls. Android can send details of all calls while enabled. Unrelated calls are ignored. Pausing stops callbacks. Your dialer stays in place.")
+            activity.registerActivityLifecycleCallbacks(this);
+            dialog = new AlertDialog.Builder(activity).setTitle("Allow cellular call access?")
+                .setMessage("Allow bots with the phone-call grant to place outgoing calls through your SIM and return the conversation transcript? If there is only one active voice SIM, Companion will use it. Shizuku will check two-way audio support and allow Companion to manage calls. Android can send details of all calls while enabled. Unrelated calls are ignored. Pausing stops callbacks. Your dialer stays in place.")
                 .setNegativeButton("Cancel", (d, i) -> close())
                 .setOnCancelListener(d -> close())
                 .setPositiveButton("Continue", (d, i) -> prepare()).create();
@@ -141,7 +160,50 @@ public final class CellularCalls extends InCallService {
                 Shizuku.requestPermission(47);
                 show(activity, "After granting Shizuku access, open cellular setup again.");
             } else {
-                new BiometricPrompt.Builder(activity).setTitle("Allow Companion to manage ongoing calls")
+                chooseSim();
+            }
+        }
+
+        void chooseSim() {
+            TelecomManager telecom = activity.getSystemService(TelecomManager.class);
+            ArrayList<PhoneAccountHandle> accounts = new ArrayList<>();
+            ArrayList<String> labels = new ArrayList<>();
+            try {
+                for (PhoneAccountHandle handle : telecom.getCallCapablePhoneAccounts()) {
+                    PhoneAccount phone = telecom.getPhoneAccount(handle);
+                    if (isVoiceSim(phone)) {
+                        accounts.add(handle);
+                        labels.add(phone.getLabel().toString());
+                    }
+                }
+            } catch (RuntimeException denied) {
+                fail("Android could not list voice SIMs. Check the phone permission and try again.");
+                return;
+            }
+            if (accounts.isEmpty()) {
+                fail("No active voice SIM is available.");
+            } else if (accounts.size() == 1) {
+                authenticate(accounts.get(0), labels.get(0));
+            } else {
+                dialog = new AlertDialog.Builder(activity).setTitle("Choose the SIM for bot calls")
+                    .setItems(labels.toArray(new String[0]), (d, index) -> authenticate(accounts.get(index), labels.get(index)))
+                    .setNegativeButton("Cancel", (d, i) -> close())
+                    .setOnCancelListener(d -> close()).create();
+                dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                dialog.show();
+                dialog.getListView().setFilterTouchesWhenObscured(true);
+            }
+        }
+
+        boolean isVoiceSim(PhoneAccount phone) {
+            return phone != null && phone.isEnabled() && phone.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION);
+        }
+
+        void authenticate(PhoneAccountHandle account, String label) {
+            if (!live()) return;
+            selected = account;
+            new BiometricPrompt.Builder(activity).setTitle("Allow bot calls with this SIM?")
+                    .setSubtitle(label)
                     .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                     .build().authenticate(auth, activity.getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
                         @Override public void onAuthenticationError(int code, CharSequence message) {
@@ -151,31 +213,74 @@ public final class CellularCalls extends InCallService {
                             connect();
                         }
                     });
-            }
         }
 
         void connect() {
             if (!live()) return;
-            main.removeCallbacks(timeout);
+            trace.add(CallbackSetup.Event.AUTHENTICATED);
+            dialog = new AlertDialog.Builder(activity).setTitle("Setting up SIM calling")
+                .setMessage(attempt.stage().progress + "\nNo more approvals are needed.")
+                .setNegativeButton("Cancel", (d, i) -> close())
+                .setOnCancelListener(d -> close()).create();
+            dialog.setCanceledOnTouchOutside(false);
+            dialog.show();
+            bind();
+        }
+
+        void bind() {
+            CallbackSetup binding = attempt;
             main.postDelayed(timeout, 15000);
             try {
-                bridge = new AudioBridge(activity, attempt);
+                bridge = new AudioBridge(activity, binding);
+                trace.add(CallbackSetup.Event.BIND_REQUESTED);
                 bridge.bind(() -> main.post(() -> {
-                    if (!live()) return;
+                    if (!live() || attempt != binding || checking) return;
+                    trace.add(CallbackSetup.Event.BINDER_CONNECTED);
+                    checking = true;
+                    progress(CallbackSetup.Stage.AUDIO);
                     new Thread(() -> {
-                        CallbackSetup.Result result = attempt.check(this);
+                        CallbackSetup.Result result = binding.check(this);
                         main.post(() -> finish(result));
                     }, "cellular-setup").start();
                 }), () -> main.post(() -> {
-                    if (bridge != null) fail("Could not reach the Shizuku shell service. Check Shizuku and retry.");
+                    if (setup == this && attempt == binding && bridge != null) {
+                        trace.add(CallbackSetup.Event.BINDER_LOST);
+                        fail("The Shizuku shell service disconnected. Restart Shizuku and try again.");
+                    }
                 }));
+                trace.add(CallbackSetup.Event.BIND_RETURNED);
             } catch (RuntimeException refused) {
+                trace.add(CallbackSetup.Event.BIND_REFUSED);
                 fail("Shizuku could not start cellular setup.");
             }
         }
 
+        void progress(CallbackSetup.Stage stage) {
+            if (!live()) return;
+            main.removeCallbacks(timeout);
+            dialog.setMessage(stage.progress + "\nNo more approvals are needed.");
+            main.postDelayed(timeout, 15000);
+        }
+
+        void timedOut() {
+            if (!live()) return;
+            if (!checking && attempt.mayRetry(retried)) {
+                retried = true;
+                attempt.cancel();
+                releaseBridge();
+                trace.add(CallbackSetup.Event.RETRY);
+                attempt = new CallbackSetup(trace);
+                dialog.setMessage("Shizuku has not connected. Trying once more…");
+                bind();
+                return;
+            }
+            trace.add(CallbackSetup.Event.TIMEOUT);
+            fail(attempt.stage().timeout);
+        }
+
         @Override public void checkAudio() throws Exception {
             bridge.checkSupport();
+            main.post(() -> progress(CallbackSetup.Stage.TELECOM));
         }
 
         @Override public boolean hasAccess() {
@@ -207,62 +312,52 @@ public final class CellularCalls extends InCallService {
                 fail("Android refused ongoing call access through Shizuku. This phone cannot start AI calls.");
                 return;
             }
-            chooseSim();
-        }
-
-        void chooseSim() {
-            TelecomManager telecom = activity.getSystemService(TelecomManager.class);
-            ArrayList<PhoneAccountHandle> accounts = new ArrayList<>();
-            ArrayList<String> labels = new ArrayList<>();
-            for (PhoneAccountHandle handle : telecom.getCallCapablePhoneAccounts()) {
-                PhoneAccount phone = telecom.getPhoneAccount(handle);
-                if (phone != null && phone.isEnabled()
-                        && phone.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION)) {
-                    accounts.add(handle);
-                    labels.add(phone.getLabel().toString());
+            try {
+                TelecomManager telecom = activity.getSystemService(TelecomManager.class);
+                if (!telecom.getCallCapablePhoneAccounts().contains(selected) || !isVoiceSim(telecom.getPhoneAccount(selected))) {
+                    fail("The selected voice SIM changed. Start setup again.");
+                    return;
                 }
-            }
-            if (accounts.isEmpty()) {
-                fail("No active voice SIM is available.");
+                NotificationManager notices = activity.getSystemService(NotificationManager.class);
+                notices.createNotificationChannel(new NotificationChannel(CHANNEL, "Cellular AI calls", NotificationManager.IMPORTANCE_DEFAULT));
+                if (!notices.areNotificationsEnabled()
+                        || notices.getNotificationChannel(CHANNEL).getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                    fail("Allow cellular call notifications, then repeat setup.");
+                    return;
+                }
+                if (!saveAccount(activity, selected)) {
+                    fail("The selected SIM could not be saved.");
+                    return;
+                }
+                component(activity, CellularCalls.class, true);
+            } catch (RuntimeException unavailable) {
+                fail("Android could not enable the selected SIM. Check phone access and try again.");
                 return;
             }
-            main.removeCallbacks(timeout);
-            releaseBridge();
-            main.postDelayed(timeout, 90000);
-            new AlertDialog.Builder(activity).setTitle("Choose the SIM for bot calls")
-                .setItems(labels.toArray(new String[0]), (dialog, index) -> {
-                    if (!live() || !authorized()) {
-                        fail("Call access changed. Repeat setup.");
-                        return;
-                    }
-                    if (!saveAccount(activity, accounts.get(index))) {
-                        fail("The selected SIM could not be saved.");
-                        return;
-                    }
-                    NotificationManager notices = activity.getSystemService(NotificationManager.class);
-                    notices.createNotificationChannel(new NotificationChannel(CHANNEL, "Cellular AI calls", NotificationManager.IMPORTANCE_DEFAULT));
-                    if (!notices.areNotificationsEnabled()
-                            || notices.getNotificationChannel(CHANNEL).getImportance() == NotificationManager.IMPORTANCE_NONE) {
-                        fail("Allow cellular call notifications, then repeat setup.");
-                        return;
-                    }
-                    close();
-                    component(activity, CellularCalls.class, true);
-                    show(activity, "SIM calling is ready. Bots can use the existing phone-call tool.");
-                    activity.recreate();
-                }).setNegativeButton("Cancel", (dialog, index) -> close())
-                .setOnCancelListener(dialog -> close()).show();
+            close();
+            trace.add(CallbackSetup.Event.READY);
+            show(activity, "SIM calling is ready. Bots can use the existing phone-call tool.");
+            activity.recreate();
         }
 
         void fail(String message) {
-            if (setup != this) return;
+            if (!live()) return;
             close();
-            show(activity, message);
+            String report = trace.report(Build.VERSION.SDK_INT) + message;
+            new AlertDialog.Builder(activity).setTitle("SIM calling is still paused")
+                .setMessage(message + "\n\nCopy diagnostics to share setup steps and timings. No phone numbers or account details are included.")
+                .setNeutralButton("Copy diagnostics", (d, i) -> {
+                    ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Companion SIM setup", report));
+                })
+                .setPositiveButton("OK", null).show();
         }
 
         void close() {
             if (setup != this) return;
             setup = null;
+            activity.unregisterActivityLifecycleCallbacks(this);
+            if (dialog != null && dialog.isShowing()) dialog.dismiss();
             attempt.cancel();
             main.removeCallbacks(timeout);
             auth.cancel();
