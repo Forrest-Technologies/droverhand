@@ -3,5 +3,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
-javac --release 11 -d "$classes" src/Drover.Companion/Cellular/{BindingProof,CallOwnership}.java tests/CompanionCellular/CellularChecks.java
+javac --release 11 -d "$classes" src/Drover.Companion/Cellular/{BindingProof,CallbackSetup,CallOwnership}.java tests/CompanionCellular/CellularChecks.java
 java -cp "$classes" com.forresttechnologies.drover.companion.cellular.CellularChecks

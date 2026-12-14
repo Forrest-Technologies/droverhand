@@ -18,7 +18,7 @@ import rikka.shizuku.Shizuku;
 
 /** App-side owner of one non-daemon Shizuku call-audio service. */
 public final class AudioBridge implements Closeable {
-    private static final int SERVICE_VERSION = 1;
+    private static final int SERVICE_VERSION = 2;
 
     private final Object stateLock = new Object();
     private final IBinder clientToken = new Binder();
@@ -47,14 +47,19 @@ public final class AudioBridge implements Closeable {
     private final Shizuku.OnBinderDeadListener shizukuDeath = this::disconnected;
 
     public AudioBridge(Context context) {
+        this(context, null);
+    }
+
+    AudioBridge(Context context, CallbackSetup setup) {
         Context application = context.getApplicationContext();
         ComponentName component = new ComponentName(
                 application.getPackageName(), CallAudio.class.getName());
         this.serviceArgs = new Shizuku.UserServiceArgs(component)
                 .daemon(false)
-                .processNameSuffix("cellular_audio")
+                .processNameSuffix(setup != null ? "cellular_setup" : "cellular_audio")
                 .debuggable(false)
                 .version(SERVICE_VERSION);
+        if (setup != null) serviceArgs.tag(setup.serviceTag);
     }
 
     /** Binds only after the user has granted this APK access in Shizuku. */
@@ -89,6 +94,10 @@ public final class AudioBridge implements Closeable {
 
     public void checkSupport() throws Exception {
         transact(CallAudio.CHECK, null, null);
+    }
+
+    void allowCallbacks() throws Exception {
+        transact(CallAudio.ALLOW_CALLBACKS, null, null);
     }
 
     public void start() throws Exception {
