@@ -189,7 +189,12 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         return await response.Content.ReadFromJsonAsync<CellularOffer>(json, cancellationToken);
     }
 
-    public async Task RunCellular(CellularOffer offer, Stream device, CancellationToken cancellationToken, bool askBeforeContinuing = true)
+    public async Task RunCellular(
+        CellularOffer offer,
+        Stream device,
+        CancellationToken cancellationToken,
+        bool askBeforeContinuing = true,
+        bool announceAsAi = true)
     {
         if (http.BaseAddress is not { Scheme: "https" } origin || accessToken is null
             || time.GetUtcNow() >= offer.ExpiresAt || time.GetUtcNow() >= accessExpiresAt
@@ -207,6 +212,11 @@ public sealed class ConnectorApi(HttpClient http, IConnectorTokenStore store, Ti
         if (offer.FromBot && !askBeforeContinuing)
         {
             socket.Options.SetRequestHeader("Drover-Prior-Consent", "confirmed");
+        }
+
+        if (!announceAsAi)
+        {
+            socket.Options.SetRequestHeader("Drover-Announce-As-Ai", "off");
         }
 
         var route = offer.FromBot ? "/api/connector/cellular/v1/call" : "/api/connector/cellular/v1/media";

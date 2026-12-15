@@ -28,6 +28,14 @@ public sealed class CellularLiveVoiceTests(PostgresServer postgres)
         voice.Options.TranscriptionModel.Should().BeNull();
         voice.Options.SampleText.Should().BeNull();
         voice.Options.OpeningLine.Should().Contain("AI voice");
+
+        var quiet = await host.Services.GetRequiredService<VoiceService>()
+            .OpenCellular(world.SpaceId, world.UserId, choice, RunWorld.Token, announceAsAi: false);
+
+        quiet.Problem.Should().BeNull();
+        voice.Options.Instructions.Should().Be(VoiceService.CellularCallInstructionWithoutAnnouncement);
+        voice.Options.Instructions.Should().NotContain("Start by saying");
+        voice.Options.OpeningLine.Should().Be("Hello, I am calling on someone's behalf. Is it okay to continue?");
     }
 
     [Fact]
@@ -174,6 +182,24 @@ public sealed class CellularLiveVoiceTests(PostgresServer postgres)
 
         blank.Problem.Should().BeNull();
         voice.Options.OpeningLine.Should().Be("Hi, I’m an AI assistant. Thanks for taking my call.");
+
+        var quiet = await host.Services.GetRequiredService<VoiceService>().OpenCellular(
+            world.SpaceId, world.UserId, new VoiceChoice(world.ConnectionId, "scripted", "verse"),
+            RunWorld.Token, request, announceAsAi: false);
+
+        quiet.Problem.Should().BeNull();
+        voice.Options.OpeningLine.Should().Be("Hi. Is now a good time?");
+        voice.Options.Instructions.Should().Contain(request.Task).And.Contain(request.FirstSentence)
+            .And.Contain("Answer honestly").And.Contain("Wait for agreement")
+            .And.NotContain("introduces you");
+
+        var quietDirect = await host.Services.GetRequiredService<VoiceService>().OpenCellular(
+            world.SpaceId, world.UserId, new VoiceChoice(world.ConnectionId, "scripted", "verse"),
+            RunWorld.Token, request, priorConsent: true, announceAsAi: false);
+
+        quietDirect.Problem.Should().BeNull();
+        voice.Options.OpeningLine.Should().Be($"Hi. {request.FirstSentence}");
+        voice.Options.Instructions.Should().Contain("Do not ask for permission").And.NotContain("introduces you");
     }
 
     #endregion
