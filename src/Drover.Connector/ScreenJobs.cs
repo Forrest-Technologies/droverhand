@@ -124,6 +124,10 @@ public sealed class ScreenJobs(
 
     public const string FailedSentence = "The screen could not do that.";
 
+    public const string QueueTimeSentence = "The steps took too long together, so the rest were not done.";
+
+    public const string LockedQueueSentence = "The computer was locked, so the rest of the steps were not done.";
+
     /// <summary>What a bot is called when a screen job carries no name for it, as from an older server.</summary>
     public const string UnnamedBot = "A bot";
 
@@ -681,12 +685,15 @@ public sealed class ScreenJobs(
         bool action,
         CancellationToken cancellationToken)
     {
+        var queued = kind is ConnectorJobKinds.ScreenQueue;
+        LocalJobOutcome Answer(string sentence, string? code = null) => queued ? Unqueued(sentence, code) : Refused(action, sentence, code);
+
         try
         {
             // The person may have paused the screen while this job waited its turn.
             if (WhilePaused(asking, caller, action) is { } stopped)
             {
-                return Refused(action, stopped, ConnectorRefusalCodes.Paused);
+                return Answer(stopped, ConnectorRefusalCodes.Paused);
             }
 
             var job = kind switch
@@ -710,17 +717,17 @@ public sealed class ScreenJobs(
             // Everything above read the job only. The screen is first touched below, by a job that passed.
             if (job.Refusal is not null || job.Work is null)
             {
-                return Refused(action, job.Refusal ?? IncompleteSentence);
+                return Answer(job.Refusal ?? IncompleteSentence);
             }
 
             if (await screen.Locked(cancellationToken))
             {
-                return Refused(action, LockedSentence(caller.Computer), ConnectorRefusalCodes.NeedsPerson);
+                return Answer(LockedSentence(caller.Computer), ConnectorRefusalCodes.NeedsPerson);
             }
 
             if (job.App is { } app && await Unanswered(asking, bot, caller, app, cancellationToken) is { } unanswered)
             {
-                return Refused(action, unanswered.Sentence, unanswered.Code);
+                return Answer(unanswered.Sentence, unanswered.Code);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -728,13 +735,13 @@ public sealed class ScreenJobs(
         }
         catch (ConnectorRefusedException refusal)
         {
-            return Refused(action, refusal.Message);
+            return Answer(refusal.Message);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // The message may quote what was typed or what the screen showed, so only the kind of failure is kept.
             logger.LogWarning("A screen job failed: {Failure}", exception.GetType().Name);
-            return Error(FailedSentence);
+            return queued ? Unqueued(FailedSentence) : Error(FailedSentence);
         }
     }
 
@@ -1272,6 +1279,16 @@ public sealed class ScreenJobs(
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            if (time.GetElapsedTime(started) >= MaxQueueTime)
+            {
+                return await Ended(job, ran, new(ScreenQueueStops.Timeout, QueueTimeSentence), cancellationToken);
+            }
+
+            if (ran > 0 && await Locked(cancellationToken))
+            {
+                return await Ended(job, ran, new(ScreenQueueStops.Refused, LockedQueueSentence, ConnectorRefusalCodes.NeedsPerson), cancellationToken);
+            }
+
             if (await Step(job, step, ran + 1, started, cancellationToken) is { } ended)
             {
                 return await Ended(job, ran, ended, cancellationToken);
@@ -1305,6 +1322,27 @@ public sealed class ScreenJobs(
         {
             // The steps before this one stay done, so the refusal ends the queue here and does not replace its result.
             return new(ScreenQueueStops.Refused, refusal.Message);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // A failure here must not hide the steps already done: the server would do them again. The message may
+            // quote what was typed or shown, so only the kind of failure is kept.
+            logger.LogWarning("A step of a screen queue failed: {Failure}", exception.GetType().Name);
+            return new(ScreenQueueStops.Refused, FailedSentence);
+        }
+    }
+
+    /// <summary>The lock is read again between steps, as it is before every single job. A screen that cannot say is not locked.</summary>
+    private async Task<bool> Locked(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await screen.Locked(cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("The lock could not be read between steps: {Failure}", exception.GetType().Name);
+            return false;
         }
     }
 
@@ -1466,6 +1504,11 @@ public sealed class ScreenJobs(
             return Ok(new LocalScreenQueueResult(ran, end.Stop, end.Note, end.Reason));
         }
 
+        if (end.Reason is null && ran > 0 && await Locked(cancellationToken))
+        {
+            return Ok(new LocalScreenQueueResult(ran, end.Stop, end.Note, end.Reason));
+        }
+
         if (ran > 0 && job.SettleMs is > 0 and var settle)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(settle, MaxSettleMs)), time, cancellationToken);
@@ -1514,6 +1557,11 @@ public sealed class ScreenJobs(
         {
             // What was done stays done: the result says how far the queue got, and why the screen could not be read.
             return Ok(new LocalScreenQueueResult(ran, end.Stop, end.Note ?? unread.Message, end.Reason));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("The screen could not be read after a queue: {Failure}", exception.GetType().Name);
+            return Ok(new LocalScreenQueueResult(ran, end.Stop, end.Note ?? FailedSentence, end.Reason));
         }
     }
 
@@ -2143,6 +2191,13 @@ public sealed class ScreenJobs(
 
     private static LocalJobOutcome Refused(bool action, string sentence, string? code = null) =>
         action ? NotDone(sentence, code) : Error(sentence, code);
+
+    /// <summary>
+    /// A queue that ran nothing answers in a queue's own shape, so the server can tell this computer, which knows the
+    /// job and did nothing, from an older one that does not know it.
+    /// </summary>
+    private static LocalJobOutcome Unqueued(string sentence, string? code = null) =>
+        Ok(new LocalScreenQueueResult(0, ScreenQueueStops.Refused, sentence, code));
 
     #endregion
 

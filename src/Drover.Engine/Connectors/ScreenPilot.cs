@@ -231,7 +231,9 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         }
 
         flight.Allowed = flight.Context.Offered();
-        flight.StepActions = 0;
+
+        // An action sent ahead for this step was already taken on it.
+        flight.StepActions = flight.SentAhead.GetValueOrDefault(flight.Index);
         return flight.Allowed.Count == 0 ? End(flight, PilotEnd.NeedsPlanner, NothingAllowedSentence) : null;
     }
 
@@ -288,6 +290,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         }
 
         var left = Math.Min(ConnectorLimits.MaxQueueSteps, flight.MaxActions - flight.Actions);
+        var milliseconds = TimeSpan.FromSeconds(flight.MaxSeconds).TotalMilliseconds - time.GetElapsedTime(flight.Started).TotalMilliseconds;
 
         for (var index = flight.Index; index < flight.Steps.Count && run.Count < left; index++)
         {
@@ -303,6 +306,14 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             if (run.Count > 0
                 && (PilotMoves.UsesAPoint(wire) && run.Any(sent => PilotMoves.Watches(sent.Wire))
                     || PilotMoves.Watches(wire) && run.Any(sent => PilotMoves.UsesAPoint(sent.Wire))))
+            {
+                break;
+            }
+
+            // What the step may take at most counts against the plan's seconds, so a batch cannot outlast them.
+            milliseconds -= PilotMoves.Longest(wire);
+
+            if (run.Count > 0 && milliseconds < 0)
             {
                 break;
             }
@@ -372,6 +383,15 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         Carry(flight, answer.Screen);
         flight.LastSignature = null;
 
+        // Each step counts as one model call of the run, as a step the decision model picks for does.
+        for (var counted = 0; counted < ran; counted++)
+        {
+            if (await flight.Context.Spend() is { } overspent)
+            {
+                return End(flight, PilotEnd.Budget, overspent);
+            }
+        }
+
         if (answer.Stop == ScreenQueueStops.Done && ran == run.Count)
         {
             StartWatching(flight);
@@ -391,6 +411,14 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         return null;
     }
+
+    /// <summary>
+    /// A step the bot's model wrote exactly and gave no expectation has nothing on the screen that says it is done,
+    /// so only an action ends it: a decision model asked "has this been done" about a tap that never landed could
+    /// say yes and skip it.
+    /// </summary>
+    private static bool CanBeSeenDone(Flight flight) =>
+        flight.Step.Move is null || flight.Step.Stated || flight.StepActions > 0;
 
     /// <summary>Keeps the screen a batch brought back, so the next tick reads it and not the computer again.</summary>
     private static void Carry(Flight flight, PilotAnswer screen)
@@ -428,7 +456,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                 return trouble;
             }
 
-            if (Yes(answer, DoneQuestion) >= options.Done)
+            if (Yes(answer, DoneQuestion) >= options.Done && CanBeSeenDone(flight))
             {
                 if (await Advance(flight, cancellationToken) is { } finished)
                 {
@@ -553,7 +581,8 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                 break;
             }
 
-            var on = quoted.Groups[1].Value;
+            // With its quotes, so the computer takes only a control named exactly this and never one whose name holds it.
+            var on = quoted.Value;
             LocalScreenQueueStep? wire = verb switch
             {
                 PilotVerb.Click => new(ScreenQueueActions.Click) { On = on, Button = "left" },
@@ -567,13 +596,13 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                 break;
             }
 
-            ahead.Add((step, wire with { WaitMs = AheadWaitMs }, $"{step.Id}: {name} \"{on}\""));
+            ahead.Add((step, wire with { WaitMs = AheadWaitMs }, $"{step.Id}: {name} {on}"));
         }
 
         return ahead;
     }
 
-    [GeneratedRegex("\"([^\"\\[\\]]{2,120})\"", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("\"([^\"\\[\\]]{2,118})\"", RegexOptions.CultureInvariant)]
     private static partial Regex QuotedName();
 
     #endregion
@@ -621,7 +650,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                 return trouble;
             }
 
-            if (Yes(answer, DoneQuestion) >= options.Done)
+            if (Yes(answer, DoneQuestion) >= options.Done && CanBeSeenDone(flight))
             {
                 if (await Advance(flight, cancellationToken) is { } finished)
                 {
@@ -1006,10 +1035,18 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         await Say(flight, line);
 
-        foreach (var sent in batched.Ahead)
+        for (var sent = 0; sent < batched.Ahead.Count; sent++)
         {
             flight.Actions++;
-            await Say(flight, sent);
+            flight.SentAhead[flight.Index + sent + 1] = 1;
+            await Say(flight, batched.Ahead[sent]);
+        }
+
+        if (flight.Stopped is { } stopped)
+        {
+            // The person paused the screen, or the computer needs them, at a later step of the same job.
+            flight.Stopped = null;
+            return Refused(flight, stopped);
         }
 
         if (batched.Acted is null)
@@ -1070,9 +1107,10 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             return (new(false, answer.Screen.Refusal, answer.Screen.Code), null, []);
         }
 
+        flight.Stopped = answer.Screen.Code is ConnectorRefusalCodes.Paused or ConnectorRefusalCodes.NeedsPerson ? answer.Screen : null;
         Carry(flight, answer.Screen);
         flight.Looked |= answer.Screen.Picture is not null;
-        return (new(true), null, [.. lines.Take(answer.Ran - 1)]);
+        return (new(true), null, [.. lines.Take(Math.Clamp(answer.Ran - 1, 0, lines.Count))]);
     }
 
     private static LocalScreenQueueStep WireOf(PilotAction action) =>
@@ -1307,6 +1345,12 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
 
         /// <summary>The exact step the computer could not carry out by itself, which the decision model picks for once.</summary>
         public int Judged { get; set; } = -1;
+
+        /// <summary>The steps an action was already sent for, with the step before them, and how many.</summary>
+        public Dictionary<int, int> SentAhead { get; } = [];
+
+        /// <summary>The computer's stop at a later step of a job whose first action was done: paused, or its person is needed.</summary>
+        public PilotAnswer? Stopped { get; set; }
 
         public (Task<PilotCorrection?> Answer, int Index, int Version)? Watching { get; set; }
 

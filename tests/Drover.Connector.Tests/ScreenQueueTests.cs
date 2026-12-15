@@ -124,6 +124,63 @@ public sealed class ScreenQueueTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failure_at_a_later_step_does_not_hide_the_steps_already_done()
+    {
+        await Listed();
+        var clicks = 0;
+        screen.OnAction = _ => ++clicks == 2 ? throw new InvalidOperationException("typed text (sample)") : Task.CompletedTask;
+
+        var result = await Queue(
+            new LocalScreenQueueStep(ScreenQueueActions.Click) { Element = "e12" },
+            new LocalScreenQueueStep(ScreenQueueActions.Click) { Element = "e13" },
+            new LocalScreenQueueStep(ScreenQueueActions.Click) { Element = "e12" });
+
+        result.Ran.Should().Be(1, "the server would do the first step again if it were not told");
+        result.Stop.Should().Be(ScreenQueueStops.Refused);
+        result.Note.Should().Be(ScreenJobs.FailedSentence, "the failure's own words may quote the screen");
+    }
+
+    [Fact]
+    public async Task Steps_that_together_take_too_long_end_the_queue()
+    {
+        await Listed();
+        var pause = new LocalScreenQueueStep(ScreenQueueActions.Wait) { Ms = ConnectorLimits.MaxQueueWaitMs };
+
+        var running = Queue(pause, pause, pause, pause);
+
+        for (var second = 0; second < 400 && !running.IsCompleted; second++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(1, Token);
+        }
+
+        var result = await running;
+
+        result.Stop.Should().Be(ScreenQueueStops.Timeout);
+        result.Ran.Should().Be(ConnectorLimits.MaxQueueMs / ConnectorLimits.MaxQueueWaitMs);
+        result.Note.Should().Be(ScreenJobs.QueueTimeSentence);
+    }
+
+    [Fact]
+    public async Task A_quoted_name_takes_only_the_control_named_exactly_that()
+    {
+        await Listed();
+        screen.OnTree = _ => "button \"Save and send\" [e1]";
+
+        var other = await Queue(new LocalScreenQueueStep(ScreenQueueActions.Click) { On = "\"Save\"", WaitMs = 0 });
+
+        other.Stop.Should().Be(ScreenQueueStops.Timeout, "a control whose name only holds the words is another control");
+        screen.Actions.Should().BeEmpty();
+
+        screen.OnTree = _ => "button \"Save and send\" [e1]\nbutton \"Save\" [e2]";
+
+        var exact = await Queue(new LocalScreenQueueStep(ScreenQueueActions.Click) { On = "\"Save\"", WaitMs = 0 });
+
+        exact.Stop.Should().Be(ScreenQueueStops.Done);
+        screen.Actions.Should().ContainSingle().Which.Detail.Should().Contain("e2");
+    }
+
+    [Fact]
     public async Task Text_that_fits_more_than_one_control_is_not_guessed_at()
     {
         await Listed();
@@ -211,7 +268,7 @@ public sealed class ScreenQueueTests : IDisposable
             laptop,
             Token);
 
-        outcome.Result.GetProperty("done").GetBoolean().Should().BeFalse();
+        Unqueued(outcome);
         screen.Actions.Should().BeEmpty();
     }
 
@@ -221,8 +278,8 @@ public sealed class ScreenQueueTests : IDisposable
         await Listed();
         var many = Enumerable.Repeat(new LocalScreenQueueStep(ScreenQueueActions.Click) { Element = "e12" }, ConnectorLimits.MaxQueueSteps + 1).ToArray();
 
-        (await jobs.Do(ConnectorJobKinds.ScreenQueue, Json(Job()), laptop, Token)).Result.GetProperty("done").GetBoolean().Should().BeFalse();
-        (await jobs.Do(ConnectorJobKinds.ScreenQueue, Json(Job(many)), laptop, Token)).Result.GetProperty("done").GetBoolean().Should().BeFalse();
+        Unqueued(await jobs.Do(ConnectorJobKinds.ScreenQueue, Json(Job()), laptop, Token));
+        Unqueued(await jobs.Do(ConnectorJobKinds.ScreenQueue, Json(Job(many)), laptop, Token));
         screen.Actions.Should().BeEmpty();
     }
 
@@ -369,6 +426,13 @@ public sealed class ScreenQueueTests : IDisposable
     private static JsonElement Json<T>(T request) => JsonSerializer.SerializeToElement(request);
 
     private static LocalScreenQueueJob Job(params LocalScreenQueueStep[] steps) => new(run, talk, FakeScreen.Mail, steps);
+
+    /// <summary>A queue that did nothing still answers as a queue, so the server knows this computer knows the job.</summary>
+    private static void Unqueued(LocalJobOutcome outcome)
+    {
+        outcome.Result.GetProperty("stop").GetString().Should().Be(ScreenQueueStops.Refused);
+        outcome.Result.GetProperty("ran").GetInt32().Should().Be(0);
+    }
 
     private async Task Listed() =>
         (await jobs.Do(ConnectorJobKinds.ScreenWindows, Json(new LocalScreenJob(run, talk)), laptop, Token)).IsError.Should().BeFalse();

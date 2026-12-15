@@ -19,6 +19,12 @@ public sealed record PilotStep(
     #region Properties
 
     /// <summary>
+    /// False when the bot's model gave no expectation, which only a step with an exact action may leave out. Nothing
+    /// on the screen then says the step is done, so it is done when its action was taken.
+    /// </summary>
+    public bool Stated { get; init; } = true;
+
+    /// <summary>
     /// The exact action the bot's model wrote for the step, when it wrote one. The computer carries it out by itself,
     /// as soon as it sees what the action watches for, and the decision model is asked only when it cannot.
     /// </summary>
@@ -161,7 +167,8 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
             ?? throw new BuiltinToolException($"Step {number} needs intent: what to do, in one sentence.");
         var inputs = ReadInputs(item, number);
         var move = PilotMoves.Read(item, number, inputs);
-        var expect = Line(item, "expect", MaxStepCharacters)
+        var stated = Line(item, "expect", MaxStepCharacters);
+        var expect = stated
             ?? (move is null
                 ? throw new BuiltinToolException($"Step {number} needs expect: what the screen shows once it is done.")
                 : $"This has been done: {intent}");
@@ -176,6 +183,7 @@ public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotSt
             Line(item, "hint", MaxStepCharacters))
         {
             Move = move,
+            Stated = stated is not null,
         };
     }
 

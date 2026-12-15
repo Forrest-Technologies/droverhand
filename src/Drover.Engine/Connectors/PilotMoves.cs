@@ -40,6 +40,8 @@ public static class PilotMoves
     /// <summary>How long a step waits for what it watches for when the plan names no time, in milliseconds.</summary>
     public const int DefaultWaitMs = 2000;
 
+    public const string MixSentence = "a step that uses a point (x and y) cannot also wait for words (see, gone, on, toOn). Use two steps.";
+
     private const int LongPressMs = 650;
 
     private const int SwipeMs = 250;
@@ -94,8 +96,24 @@ public static class PilotMoves
             Fingers = Fingers(step, number),
         };
 
-        return Problem(move) is { } problem ? throw new BuiltinToolException($"Step {number}: {problem}") : move;
+        if (Problem(move) is { } problem)
+        {
+            throw new BuiltinToolException($"Step {number}: {problem}");
+        }
+
+        var wire = Wire(move);
+
+        // The computer drops a picture's geometry when it reads the tree, so one step cannot use both.
+        return UsesAPoint(wire) && Watches(wire)
+            ? throw new BuiltinToolException($"Step {number}: {MixSentence}")
+            : move;
     }
+
+    /// <summary>The longest a step may take on the computer, in milliseconds: its wait, then its touch or its pause.</summary>
+    public static int Longest(LocalScreenQueueStep step) =>
+        (step.WaitMs ?? 0)
+        + (step.Ms ?? 0)
+        + (step.Strokes ?? []).Select(stroke => stroke.StartMs + stroke.HoldMs + stroke.Ms).DefaultIfEmpty(0).Max();
 
     /// <summary>The move as the step of a queue the computer carries out.</summary>
     public static LocalScreenQueueStep Wire(PilotMove move)

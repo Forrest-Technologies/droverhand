@@ -235,6 +235,18 @@ public sealed class LocalPilot(
         arguments.Remove("do");
         arguments.Remove("waitMs");
         arguments["window"] = window;
+
+        // A rule on a click reads element, x and y. A touch is asked as a click, so where it starts is under those
+        // names too, beside every point of every finger in strokes.
+        if (step.Do is ScreenQueueActions.Touch && step.Strokes is [{ Points: [var first, ..] }, ..])
+        {
+            arguments["gesture"] = "touch";
+            arguments["element"] = first.Element;
+            arguments["on"] = first.On;
+            arguments["x"] = first.X;
+            arguments["y"] = first.Y;
+        }
+
         return await Held(seat, tool, arguments, cancellationToken);
     }
 
@@ -297,16 +309,19 @@ public sealed class LocalPilot(
             ? await broker.RunScreenJob(seat.Call, seat.Computer.Id, ConnectorJobKind.ScreenClick, payload, cancellationToken)
             : await broker.RunJob(seat.Call, seat.Computer.Id, ConnectorJobKind.ScreenClick, payload, cancellationToken);
 
+        // A computer that knows the job always answers in its shape, with a stop word, whatever happened. Any other
+        // answer is from one that does not know it, which refused the job whole and did none of it.
         if (outcome.IsError)
         {
-            var refused = Refusal(outcome);
-            return new(refused.Code is not null, 0, ScreenQueueStops.Refused, refused);
+            return new(false, 0, ScreenQueueStops.Refused, Refusal(outcome));
         }
 
-        if (!outcome.Result.TryGetProperty("stop", out _) || Read<LocalScreenQueueResult>(outcome) is not { } result)
+        if (outcome.Result.ValueKind is not JsonValueKind.Object
+            || !outcome.Result.TryGetProperty("stop", out _)
+            || Read<LocalScreenQueueResult>(outcome) is not { } result)
         {
             var other = Read<LocalScreenActionResult>(outcome);
-            return new(other?.Reason is not null, 0, ScreenQueueStops.Refused, new(false, other?.Note, other?.Reason));
+            return new(false, 0, ScreenQueueStops.Refused, new(false, other?.Note, other?.Reason));
         }
 
         var screen = new PilotAnswer(result.Stop == ScreenQueueStops.Done, string.IsNullOrWhiteSpace(result.Note) ? null : result.Note, result.Reason)

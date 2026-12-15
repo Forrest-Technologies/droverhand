@@ -774,6 +774,24 @@ public sealed class ScreenPilotTests
     }
 
     [Fact]
+    public async Task An_exact_step_with_no_expectation_is_not_called_done_before_it_was_acted_on()
+    {
+        var rig = new Rig { Tree = PhoneTree };
+        rig.Device.OnQueue = batch => rig.Device.Batches.Count == 1
+            ? new(true, 0, ScreenQueueStops.Timeout, new PilotAnswer(false, "Step 1 waited.") { Tree = PhoneTree })
+            : Ran(batch, batch.Steps.Count);
+
+        // The decision model says "done" from the start, which nothing on the screen can show for such a step.
+        rig.Judge = request => Answers(request, done: 0.97, target: "c2", verb: "click");
+
+        var outcome = await rig.Fly(Plan(Exact("Leave the game", new("tap") { On = "Exit" }) with { Stated = false }));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Device.Batches.Should().HaveCount(2, "the step was acted on before it was counted done");
+        outcome.Actions.Should().Be(1);
+    }
+
+    [Fact]
     public async Task One_picked_action_is_one_trip_that_brings_the_screen_back()
     {
         var rig = new Rig();
@@ -820,8 +838,8 @@ public sealed class ScreenPilotTests
         outcome.Actions.Should().Be(3);
         var sent = rig.Device.Batches.Should().ContainSingle().Which.Steps;
         sent[0].Should().BeEquivalentTo(new LocalScreenQueueStep("type") { Element = "e1", Text = "Ada" });
-        sent[1].Should().BeEquivalentTo(new LocalScreenQueueStep("type") { On = "City", Text = "Paris", WaitMs = 800 });
-        sent[2].Should().BeEquivalentTo(new LocalScreenQueueStep("click") { On = "Next", Button = "left", WaitMs = 800 });
+        sent[1].Should().BeEquivalentTo(new LocalScreenQueueStep("type") { On = "\"City\"", Text = "Paris", WaitMs = 800 });
+        sent[2].Should().BeEquivalentTo(new LocalScreenQueueStep("click") { On = "\"Next\"", Button = "left", WaitMs = 800 });
         rig.Device.Reads.Should().Be(1);
     }
 
@@ -979,6 +997,8 @@ public sealed class ScreenPilotTests
     [InlineData("""{ "intent": "x", "do": "wait" }""", "a wait needs ms")]
     [InlineData("""{ "intent": "x", "do": "hold", "on": "Gas", "ms": 999999 }""", "ms is a whole number")]
     [InlineData("""{ "intent": "x", "do": "touch", "fingers": [ { "points": [], "ms": 5 } ] }""", "fingers is 1 to")]
+    [InlineData("""{ "intent": "x", "do": "tap", "x": 1, "y": 1, "see": "Go" }""", "cannot also wait for words")]
+    [InlineData("""{ "intent": "x", "do": "drag", "x": 1, "y": 1, "toOn": "Bin" }""", "cannot also wait for words")]
     [InlineData("""{ "intent": "x" }""", "needs expect")]
     public void A_move_that_cannot_be_carried_out_is_refused_in_words(string step, string says)
     {
