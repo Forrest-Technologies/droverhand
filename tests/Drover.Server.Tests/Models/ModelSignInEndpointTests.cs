@@ -388,6 +388,28 @@ public sealed class ModelSignInEndpointTests(PostgresServer postgres) : ServerTe
     }
 
     [Fact]
+    public async Task Removing_a_plan_protects_other_members_and_allows_a_fresh_sign_in()
+    {
+        var owner = await SeedPerson("owner");
+        var member = await SeedMember(owner.SpaceId, "member", MembershipRole.Member);
+        var client = await SignedIn(owner.Email, owner.Password);
+        var other = await SignedIn(member.Email, member.Password);
+        var connection = await SignInThrough(client, owner.SpaceId);
+        await SignInThrough(other, owner.SpaceId);
+        var path = $"{Path(owner.SpaceId)}/{connection.Id}";
+
+        (await client.Delete(path)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ReadCredentialCount(owner.SpaceId, owner.UserId)).Should().Be(1);
+        (await ReadCredentialCount(owner.SpaceId, member.UserId)).Should().Be(1);
+        (await other.Delete($"{path}/sign-in")).EnsureSuccessStatusCode();
+        (await other.Delete($"{path}/sign-in")).EnsureSuccessStatusCode();
+
+        (await client.Delete(path)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await ReadCredentialCount(owner.SpaceId, owner.UserId)).Should().Be(0);
+        (await SignInThrough(client, owner.SpaceId)).Id.Should().NotBe(connection.Id);
+    }
+
+    [Fact]
     public async Task Signing_out_tells_the_provider_keeps_only_what_it_registered_and_a_second_sign_out_removes_everything()
     {
         var owner = await SeedPerson("owner");

@@ -21,6 +21,16 @@ public sealed class ModelConnectionsPage : Screen
 
     private readonly Sheet addSheet = new() { Title = "Add a model connection" };
 
+    private readonly Dialog removeDialog;
+
+    private readonly TextBlock removeBody = Styles.Text(string.Empty);
+
+    private readonly StatusNote removeProblem = new() { Kind = NoteKind.Danger };
+
+    private readonly Button confirmRemove;
+
+    private Drover.Contracts.Models.ModelConnectionSummary? removing;
+
     private readonly Dialog replaceDialog = new();
 
     private readonly Select provider = new() { Label = "Provider" };
@@ -183,6 +193,13 @@ public sealed class ModelConnectionsPage : Screen
 
         cancelReplace = PageParts.Action("Cancel", CancelReplace, Refresh);
         saveKey = PageParts.Action("Save key", ReplaceKey, Refresh, kind: ButtonKind.Primary);
+        var cancelRemove = PageParts.Action("Cancel", CancelRemoval, Refresh);
+        confirmRemove = PageParts.Action("Remove", RemoveConnection, Refresh);
+        confirmRemove.Kind = ButtonKind.Danger;
+        removeDialog = new Dialog { InitialFocus = cancelRemove };
+        removeDialog.Body = PageParts.SheetBody(removeBody, removeProblem);
+        removeDialog.Actions = PageParts.Row(cancelRemove, confirmRemove);
+
         replaceDialog.Body = PageParts.SheetBody(newKeyField, replaceProblem, replaceBusy);
         replaceDialog.Actions = PageParts.Row(cancelReplace, saveKey);
         newKeyField.Loaded += (_, _) => { if (replaceDialog.Open) { newKeyField.TakeFocus(); } };
@@ -254,6 +271,7 @@ public sealed class ModelConnectionsPage : Screen
         layout.Body.Add(headerContent);
         layout.Body.Add(ruleChecks);
         layout.Body.Add(addSheet);
+        layout.Body.Add(removeDialog);
         layout.Body.Add(replaceDialog);
         layout.Body.Add(settingsSheet);
         layout.Body.Add(clearDialog);
@@ -382,6 +400,7 @@ public sealed class ModelConnectionsPage : Screen
         UpdateReplaceForm();
         UpdateSettingsForm();
         addSheet.Open = model.Adding;
+        confirmRemove.IsEnabled = !model.ChangePending;
         replaceDialog.Open = model.Replacing is not null;
         settingsSheet.Open = model.EditingSettings;
         clearDialog.Open = model.ConfirmingClear;
@@ -820,7 +839,45 @@ public sealed class ModelConnectionsPage : Screen
             menu.Items.Add(PageParts.MenuEntry(IconName.Account, "Sign out", () => Run(() => model.SignOut(connection)), enabled, removes: true));
         }
 
+        if (model.CanEdit)
+        {
+            menu.Items.Add(PageParts.MenuEntry(IconName.Remove, "Remove", () =>
+            {
+                removing = connection;
+                removeDialog.Title = $"Remove {connection.Name}?";
+                removeBody.Text = connection.SignIn is not null
+                    ? "This removes the connection from the space and deletes your saved sign-in from this server."
+                    : connection.HasKey ? "Its key is deleted from this server." : "This removes the connection from the space.";
+                removeProblem.Text = null;
+                removeDialog.Open = true;
+            }, enabled, removes: true));
+        }
+
         return menu.Items.Count > 0 ? menu : null;
+    }
+
+    private Task CancelRemoval()
+    {
+        removeDialog.Open = false;
+        return Task.CompletedTask;
+    }
+
+    private async Task RemoveConnection()
+    {
+        if (removing is not { } connection || model.ChangePending)
+        {
+            return;
+        }
+
+        await model.Remove(connection);
+        if (model.Problems.TryGetValue(connection.Id, out var problem))
+        {
+            removeProblem.Text = problem;
+            return;
+        }
+
+        removeDialog.Open = false;
+        removing = null;
     }
 
     private void HideCatalog()

@@ -425,6 +425,43 @@ public sealed class ModelConnectionsViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Removing_a_connection_in_use_says_how_many_bots_use_it()
+    {
+        const string Problem = "2 bots use this connection. Choose another model for them first.";
+        var (_, active) = SignInConnections();
+        server.Answer("GET", PresetsPath, SignInProviders());
+        server.Answer("GET", connectionsPath, (ModelConnectionSummary[])[active]);
+        server.Refuse("DELETE", $"{connectionsPath}/{active.Id}", HttpStatusCode.Conflict, Problem);
+        var model = Models();
+        await model.Open();
+
+        await model.Remove(active);
+
+        model.Problems[active.Id].Should().Be(Problem);
+        model.Connections.Should().ContainSingle().Which.Id.Should().Be(active.Id);
+    }
+
+    [Fact]
+    public async Task Removing_a_plan_closes_its_catalog_and_removes_only_that_card()
+    {
+        var (_, active) = SignInConnections();
+        var other = active with { Id = Guid.NewGuid() };
+        server.Answer("GET", PresetsPath, SignInProviders());
+        server.Answer("GET", connectionsPath, (ModelConnectionSummary[])[other, active]);
+        server.Answer("GET", $"{connectionsPath}/{active.Id}/models", (ModelCatalogResponse[])[CatalogEntry("old")]);
+        server.Answer("DELETE", $"{connectionsPath}/{active.Id}", HttpStatusCode.NoContent);
+        var model = Models();
+        await model.Open();
+        await model.ShowCatalog(active);
+
+        await model.Remove(active);
+
+        model.ShownCatalog.Should().BeNull();
+        model.Catalog.Should().BeNull();
+        model.Connections.Should().ContainSingle().Which.Should().BeEquivalentTo(other);
+    }
+
+    [Fact]
     public async Task Signing_out_closes_that_connections_open_catalog()
     {
         var (_, active) = SignInConnections();
