@@ -17,7 +17,7 @@ internal sealed class UsagePopover
 
     private readonly Grid content = new() { RowSpacing = Tokens.Number("DvSpace1") };
 
-    private readonly Flyout flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+    private readonly Flyout flyout = new() { Placement = FlyoutPlacementMode.Bottom };
 
     private ReplyUsageViewModel? model;
 
@@ -103,16 +103,19 @@ internal sealed class UsagePopover
         var presenter = new Style(typeof(FlyoutPresenter));
         presenter.Setters.Add(new Setter(Control.BackgroundProperty, Tokens.Brush(from, "DvBg2")));
         presenter.Setters.Add(new Setter(Control.BorderBrushProperty, Tokens.Brush(from, "DvLine")));
-        presenter.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(Tokens.Number("DvBorder"))));
+        var border = Tokens.Number("DvBorder");
+        var padding = Tokens.Number("DvSpace3");
+        presenter.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(border)));
         var corners = new CornerRadius(Tokens.Number("DvRadiusCard"));
         presenter.Setters.Add(new Setter(Control.CornerRadiusProperty, corners));
-        presenter.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(Tokens.Number("DvSpace3"))));
+        presenter.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(padding)));
         presenter.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 0d));
         presenter.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0d));
         if (from.XamlRoot is { } root)
         {
-            var gutter = 2 * Tokens.Number("DvSpace2");
+            var gutter = 2 * Tokens.Number("DvSpace4");
             var width = Math.Clamp(root.Size.Width - gutter, 0, Tokens.Number("DvDialogWidth"));
+            content.MaxWidth = Math.Max(0, width - (2 * (padding + border)));
             presenter.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, width));
             presenter.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, Math.Max(0, root.Size.Height - gutter)));
         }
@@ -198,6 +201,7 @@ internal sealed class UsagePopover
     private TextBlock Line(string text, AutomationLiveSetting live)
     {
         var shown = Styles.Text(text, "DvTextSecondary");
+        shown.FontSize = Tokens.Number("DvText13");
         shown.Foreground = Tokens.Brush(content, "DvText2");
         shown.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetLiveSetting(shown, live);
