@@ -61,6 +61,8 @@ public sealed class ConversationStatusViewModel : ObservableObject
         set => SetProperty(ref enabled, value);
     }
 
+    public bool MetricsOnReplies { get; set; }
+
     /// <summary>What the newest finished reply used, when this person may read it: the line then opens it.</summary>
     public ReplyUsageViewModel? Usage => working ? null : read;
 
@@ -87,7 +89,7 @@ public sealed class ConversationStatusViewModel : ObservableObject
     {
         working = facts.Working;
         var reply = Enabled ? ChatRows.NewestFinished(facts.Messages) : null;
-        Follow(reply is not null && ChatRows.OffersUsage(reply, load is not null) ? reply : null, load, logger);
+        Follow(!MetricsOnReplies && reply is not null && ChatRows.OffersUsage(reply, load is not null) ? reply : null, load, logger);
         Parts = !Enabled ? [] : working ? WorkingParts(facts) : RestParts(reply, facts);
         OnPropertyChanged(string.Empty);
     }

@@ -2529,7 +2529,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
 
     private void DisplayChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
     {
-        if (change.PropertyName is nameof(ConversationDisplaySettings.ShowStatusBar))
+        if (change.PropertyName is nameof(ConversationDisplaySettings.ShowStatusBar) or nameof(ConversationDisplaySettings.ShowReplyMetrics))
         {
             ShowList();
             OnPropertyChanged(string.Empty);
@@ -2554,6 +2554,7 @@ public sealed class ConversationViewModel : ObservableObject, IDisposable
         List.ModelIsChosen = Composer.ChosenModel != ComposerViewModel.BotsOwnModel;
         List.Model = Composer.ActiveModelName ?? (List.ModelIsChosen ? Composer.ChosenModel : Bot.Model);
         List.Status.Enabled = display?.ShowStatusBar ?? true;
+        List.Status.MetricsOnReplies = display?.ShowReplyMetrics ?? false;
         List.Asker = ReadOnly ? Asker : null;
         List.Problem = problem;
         List.Notice = Notice;

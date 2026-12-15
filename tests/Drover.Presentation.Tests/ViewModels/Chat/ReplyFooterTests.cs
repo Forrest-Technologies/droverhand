@@ -9,6 +9,34 @@ public sealed class ReplyFooterTests
     #region Usage
 
     [Fact]
+    public void Inline_metrics_use_the_same_totals_and_never_invent_a_price()
+    {
+        var detail = new RunUsageDetail(Guid.CreateVersion7(), "USD", new UsageFigure(null, 10, 5), null);
+        ReplyUsageViewModel.Metrics(detail).Should().Be("In\u00a010   Out\u00a05");
+        var team = new RunUsageDetail(detail.RunId, "USD", detail.Own, new UsageFigure(0.02m, 1_040, 200));
+        ReplyUsageViewModel.Metrics(team).Should().Be("In\u00a01,040   Out\u00a0200   USD 0.02");
+    }
+
+    [Fact]
+    public async Task Inline_metrics_and_the_detail_action_share_a_pending_read()
+    {
+        var reads = 0;
+        var waiting = new TaskCompletionSource<RunUsageDetail>();
+        var id = Guid.CreateVersion7();
+        var usage = new ReplyUsageViewModel(id, _ =>
+        {
+            reads++;
+            return waiting.Task;
+        }, NullLogger.Instance);
+        var inline = usage.Read();
+        var opening = usage.Toggle();
+        waiting.SetResult(new RunUsageDetail(id, "USD", new UsageFigure(0.004m, 10, 5), null));
+        await Task.WhenAll(inline, opening);
+        reads.Should().Be(1);
+        ReplyUsageViewModel.Metrics(usage.Detail!).Should().Contain("under USD 0.01");
+    }
+
+    [Fact]
     public async Task A_replys_usage_is_read_when_asked_for_and_titled_as_its_action_is_named()
     {
         var detail = new RunUsageDetail(Guid.CreateVersion7(), "USD", new UsageFigure(0.02m, 1_000, 200), null);

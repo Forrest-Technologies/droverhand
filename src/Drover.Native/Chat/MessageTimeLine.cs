@@ -11,6 +11,13 @@ internal sealed class MessageTimeLine : Panel
 
     #endregion
 
+    #region Properties
+
+    /// <summary>With an optional usage caption the tail always belongs below the message.</summary>
+    internal bool Below { get; set; }
+
+    #endregion
+
     #region Overrides
 
     protected override Size MeasureOverride(Size availableSize)
@@ -27,7 +34,7 @@ internal sealed class MessageTimeLine : Panel
         var tail = Children[1].DesiredSize;
         var gap = text.Width > 0 && tail.Width > 0 ? Tokens.Number("DvSpace2") : 0;
         var together = text.Width + gap + tail.Width;
-        inline = together <= room.Width && text.Height <= tail.Height;
+        inline = !Below && together <= room.Width && text.Height <= tail.Height;
         return inline
             ? new(together, Math.Max(text.Height, tail.Height))
             : new(Math.Max(text.Width, tail.Width), text.Height + tail.Height);

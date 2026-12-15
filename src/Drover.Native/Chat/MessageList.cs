@@ -585,7 +585,8 @@ public sealed class MessageList : Grid
     private void DisplayChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName is nameof(ConversationDisplaySettings.Width)
-            or nameof(ConversationDisplaySettings.Layout))
+            or nameof(ConversationDisplaySettings.Layout)
+            or nameof(ConversationDisplaySettings.ShowReplyMetrics))
         {
             QueueDraw();
         }
@@ -677,6 +678,7 @@ public sealed class MessageList : Grid
             BotSheet = list.BotSheet,
             Asker = list.Asker,
             TimeFormat = display.MessageTimes,
+            ShowReplyMetrics = display.ShowReplyMetrics,
             Style = display.StyleFor(ThemeTokens.Current.Surfaces.Conversation),
             RunAddress = list.RunAddress,
             Decide = list.Decide is null ? null : decide,
@@ -962,6 +964,25 @@ public sealed class MessageList : Grid
     {
         var offset = scroller.VerticalOffset;
         var bottom = offset + scroller.ViewportHeight;
+        if (display.ShowReplyMetrics && bottom > offset)
+        {
+            var end = column.Children.Count - EntriesTail;
+            for (var i = FirstVisibleIndexAtOrAfter(offset, end); i < end; i++)
+            {
+                if (column.Children[i] is not ChatEntry entry || entry.ActualHeight <= 0)
+                {
+                    continue;
+                }
+
+                if (Top(entry) >= bottom)
+                {
+                    break;
+                }
+
+                entry.ShowMetrics();
+            }
+        }
+
         var first = atFoot ? null : FirstVisibleDatedEntry(offset, bottom);
 
         if (first?.Timestamp is { } at)
