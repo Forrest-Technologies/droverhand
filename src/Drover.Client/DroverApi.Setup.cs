@@ -214,6 +214,9 @@ public sealed partial class DroverApi
     public Task CancelModelSignIn(Guid spaceId, Guid attemptId, CancellationToken cancellationToken = default) =>
         SendForNothing(HttpMethod.Delete, $"api/spaces/{spaceId}/model-connections/sign-in/{attemptId}", cancellationToken);
 
+    public Task DeleteModelConnection(Guid spaceId, Guid connectionId, CancellationToken cancellationToken = default) =>
+        SendForNothing(HttpMethod.Delete, $"api/spaces/{spaceId}/model-connections/{connectionId}", cancellationToken);
+
     /// <summary>Signs the caller out of their own sign-in to a connection.</summary>
     public async Task SignOutOfModelConnection(Guid spaceId, Guid connectionId, CancellationToken cancellationToken = default)
     {

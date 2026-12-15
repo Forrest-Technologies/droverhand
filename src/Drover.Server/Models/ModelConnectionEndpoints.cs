@@ -22,6 +22,8 @@ public static class ModelConnectionEndpoints
         scoped.MapDelete("/{connectionId:guid}/model-settings", ClearModelSettings).RequireSpaceRole(MembershipRole.Admin).WithName("ClearModelSettings");
 
         var calling = space.MapGroup("/model-connections");
+        calling.MapDelete("/{connectionId:guid}", DeleteConnection)
+            .RequireSpaceRole(MembershipRole.Admin).WithName("DeleteModelConnection");
         calling.MapPost("/{connectionId:guid}/test", TestConnection).RequireSpaceRole(MembershipRole.Admin).WithName("TestModelConnection");
         calling.MapPost("/{connectionId:guid}/models/refresh", RefreshModels).RequireSpaceRole(MembershipRole.Admin).WithName("RefreshModels");
 
@@ -63,6 +65,18 @@ public static class ModelConnectionEndpoints
         return change.Connection is { } connection
             ? TypedResults.Created($"/api/spaces/{connection.SpaceId}/model-connections", connection.ToSummary())
             : TypedResults.Problem(title: change.Problem, statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    private static async Task<Results<NoContent, NotFound, ProblemHttpResult>> DeleteConnection(
+        Guid connectionId, HttpContext context, ModelConnectionService models)
+    {
+        var change = await models.Delete(connectionId, context.GetSpaceAccess().UserId, context.RequestAborted);
+        if (change.Problem is { } problem)
+        {
+            return TypedResults.Problem(title: problem, statusCode: StatusCodes.Status409Conflict);
+        }
+
+        return change.Connection is null ? TypedResults.NotFound() : TypedResults.NoContent();
     }
 
     private static async Task<Results<Ok<ModelConnectionSummary>, NotFound, ProblemHttpResult>> ReplaceKey(

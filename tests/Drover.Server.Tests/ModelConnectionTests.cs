@@ -53,6 +53,53 @@ public sealed class ModelConnectionTests(PostgresServer postgres) : ServerTestBa
     }
 
     [Fact]
+    public async Task Delete_removes_unused_connection_and_its_vault_key()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var connection = await CreateScripted(client, owner, NewKey());
+        var path = $"{Path(owner.SpaceId)}/{connection.Id}";
+        Scripted.OnList = _ => Task.FromResult<IReadOnlyList<ModelInfo>>([Model("sample", 1m)]);
+        (await client.Post($"{path}/models/refresh")).EnsureSuccessStatusCode();
+
+        (await client.Delete(path)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await ReadConnections(client, owner.SpaceId)).Should().BeEmpty();
+        (await ReadSecretKinds(owner)).Should().BeEmpty();
+        (await client.Delete(path)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await CreateScripted(client, owner, NewKey())).Id.Should().NotBe(connection.Id);
+    }
+
+    [Fact]
+    public async Task Delete_refuses_connection_in_use_and_names_bot_count()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var key = NewKey();
+        var connection = await CreateScripted(client, owner, key);
+        await using var scope = Services.CreateAsyncScope();
+        var provider = scope.ServiceProvider;
+        provider.GetRequiredService<TenantContext>().Set(owner.SpaceId, owner.UserId);
+        await using (var work = await provider.GetRequiredService<TenantScope>().Begin(Token))
+        {
+            provider.GetRequiredService<DroverDbContext>().Bots.Add(new Bot
+            {
+                Name = "Sample",
+                Handle = "sample",
+                Model = "sample",
+                ModelConnectionId = connection.Id,
+            });
+            await work.Commit(Token);
+        }
+
+        var response = await client.Delete($"{Path(owner.SpaceId)}/{connection.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync(Token)).Should().Contain("1 bot uses this connection");
+        (await RevealStoredKey(owner, connection.Id)).Should().Be(key);
+    }
+
+    [Fact]
     public async Task Replacing_the_key_replaces_the_stored_secret_and_returns_the_connection_to_pending()
     {
         var alice = await SeedPerson("alice");
@@ -189,6 +236,7 @@ public sealed class ModelConnectionTests(PostgresServer postgres) : ServerTestBa
         (await asMember.Get($"{path}/models")).StatusCode.Should().Be(HttpStatusCode.OK);
         (await asMember.Post(Path(alice.SpaceId), new CreateModelConnectionRequest(ScriptedProvider.ConnectionKind, "x", null, null, null)))
             .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await asMember.Delete(path)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await asMember.Put($"{path}/key", new UpdateModelKeyRequest(NewKey()))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await asMember.Post($"{path}/test")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await asMember.Post($"{path}/models/refresh")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -212,6 +260,7 @@ public sealed class ModelConnectionTests(PostgresServer postgres) : ServerTestBa
         Scripted.OnList = _ => Task.FromResult<IReadOnlyList<ModelInfo>>([Model("intruder", 1m)]);
 
         (await aliceClient.Get($"{path}/models")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await aliceClient.Delete(path)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await aliceClient.Put($"{path}/key", new UpdateModelKeyRequest(NewKey()))).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await aliceClient.Post($"{path}/test")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await aliceClient.Post($"{path}/models/refresh")).StatusCode.Should().Be(HttpStatusCode.NotFound);

@@ -1407,6 +1407,11 @@ try {
                     decisionConnection = { ...readyDecision, status: 'pending', testedAt: null };
                     body = decisionConnection;
                 }
+                else if (current === 'model-catalog' && method === 'DELETE'
+                    && address.endsWith(`/model-connections/${connectionId}`)) {
+                    await route.fulfill({ status: 204 });
+                    return;
+                }
                 else if (address.endsWith('/model-connections')) {
                     body = current === 'meet-bot-empty' ? []
                         : current === 'bot-editor-model-picker'
@@ -4863,6 +4868,21 @@ async function checkModelCatalog(page, width, theme) {
     await fillInto(page, search, 'Sample batch 002');
     await button('Edit Sample batch 002').waitFor({ state: 'attached' });
     assert.equal(await last.count(), 0, 'Search matches the displayed name and the full model ID.');
+
+    const more = button('More for Sample connection');
+    const remove = page.getByRole('menuitem', { name: 'Remove', exact: true });
+    await more.press('Enter');
+    await remove.press('Enter');
+    await waitForShown(page, 'Its key is deleted from this server.');
+    await page.screenshot({ path: path.join(pictures, `model-remove-${width}-${theme}.png`) });
+    await page.keyboard.press('Escape');
+    await button('Cancel').waitFor({ state: 'detached' });
+    await clickOnCanvas(page, more);
+    await clickOnCanvas(page, remove);
+    await clickOnCanvas(page, button('Remove'));
+    await waitForShown(page, 'Removed Sample connection.');
+    assert.equal(await provider.count(), 0, 'Removing the connection removes its card.');
+    assert.equal(await search.count(), 0, 'Removing the connection closes its catalog.');
 }
 
 async function checkDecisionSummary(page) {

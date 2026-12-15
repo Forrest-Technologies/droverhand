@@ -42,6 +42,7 @@ A connection is created and managed under `/api/spaces/{spaceId}/model-connectio
 | --- | --- | --- |
 | `GET /` | member | The space's connections. A connection says `hasKey`; the key is never returned. |
 | `POST /` | admin | Create. `kind` is a registered provider kind that the deployment offers ([Provider kinds](#provider-kinds)); any other is refused with a sentence that names it. A fixed-address kind (Venice) takes no address; a compatible endpoint needs an `http`/`https` address with no credentials, query, or fragment. The key is optional and goes to `ISecretVault` as a `model_key`. |
+| `DELETE /{id}` | admin | Remove the connection, catalog, favorites, stored key and caller's saved sign-in. Keep usage totals and reset conversation choices to the bot's model. Bots, space defaults and other members' saved sign-ins block removal with 409. |
 | `PUT /{id}/key` | admin | Store a new key as a new secret and delete the old one, then return the connection to `pending`. |
 | `POST /{id}/test` | admin | Ask the provider whether the connection works. Records `ready` or `failed`, the time, and any balances. A rate-limit answer leaves the status alone. A passing test makes a second provider call to list models and refreshes the stored catalog as `POST /{id}/models/refresh` does. A failed listing leaves both the catalog and the test result alone. |
 | `GET /{id}/models` | member | The stored catalog (`model_catalog`), in DroverHand's own shape, with the effective capabilities and prices and `operatorSet`. |

@@ -104,6 +104,12 @@ public static class PhoneNumberRules
             }
         }
 
+        // In North America, 976 can be the exchange immediately after the area code.
+        if (digits.Length == 11 && digits[0] == '1' && digits.AsSpan(4, 3).SequenceEqual("976"))
+        {
+            return true;
+        }
+
         foreach (var (countryCode, prefixes) in premiumRateRanges)
         {
             if (digits.StartsWith(countryCode, StringComparison.Ordinal)
