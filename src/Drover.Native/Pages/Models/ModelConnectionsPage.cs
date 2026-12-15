@@ -23,6 +23,8 @@ public sealed class ModelConnectionsPage : Screen
 
     private readonly Dialog removeDialog;
 
+    private readonly ContentControl removalWarning = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+
     private readonly TextBlock removeBody = Styles.Text(string.Empty);
 
     private readonly StatusNote removeProblem = new() { Kind = NoteKind.Danger };
@@ -196,8 +198,11 @@ public sealed class ModelConnectionsPage : Screen
         var cancelRemove = PageParts.Action("Cancel", CancelRemoval, Refresh);
         confirmRemove = PageParts.Action("Remove", RemoveConnection, Refresh);
         confirmRemove.Kind = ButtonKind.Danger;
-        removeDialog = new Dialog { InitialFocus = cancelRemove };
-        removeDialog.Body = PageParts.SheetBody(removeBody, removeProblem);
+        // A key released after opening the dialog would otherwise activate Cancel.
+        removalWarning.Content = removeBody;
+        removalWarning.LostFocus += (_, _) => removalWarning.IsTabStop = false;
+        removeDialog = new Dialog { InitialFocus = removalWarning };
+        removeDialog.Body = PageParts.SheetBody(removalWarning, removeProblem);
         removeDialog.Actions = PageParts.Row(cancelRemove, confirmRemove);
 
         replaceDialog.Body = PageParts.SheetBody(newKeyField, replaceProblem, replaceBusy);
@@ -848,6 +853,8 @@ public sealed class ModelConnectionsPage : Screen
                 removeBody.Text = connection.SignIn is not null
                     ? "This removes the connection from the space and deletes your saved sign-in from this server."
                     : connection.HasKey ? "Its key is deleted from this server." : "This removes the connection from the space.";
+                AutomationProperties.SetName(removalWarning, removeBody.Text);
+                removalWarning.IsTabStop = true;
                 removeProblem.Text = null;
                 removeDialog.Open = true;
             }, enabled, removes: true));

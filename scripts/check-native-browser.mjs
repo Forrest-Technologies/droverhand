@@ -4821,7 +4821,8 @@ async function checkModelCatalog(page, width, theme) {
     const button = name => page.getByRole('button', { name, exact: true });
     const provider = button('Models for Sample connection');
     const search = page.getByRole('textbox', { name: 'Search models', exact: true });
-    await clickOnCanvas(page, provider);
+    await focusWhenSettled(page, provider, 'Models for Sample connection');
+    await page.keyboard.press('Enter');
     await search.waitFor({ state: 'attached', timeout: 10000 });
     await button('More for Sample connection').press('Enter');
     await page.getByRole('menuitem', { name: 'Refresh models', exact: true }).waitFor({ state: 'visible' });
@@ -4830,7 +4831,8 @@ async function checkModelCatalog(page, width, theme) {
     await page.getByRole('menuitem', { name: 'Refresh models', exact: true }).waitFor({ state: 'detached' });
     await clickOnCanvas(page, provider);
     await search.waitFor({ state: 'detached', timeout: 10000 });
-    await provider.press('Enter');
+    await focusWhenSettled(page, provider, 'Models for Sample connection');
+    await page.keyboard.press('Enter');
     await search.waitFor({ state: 'attached', timeout: 10000 });
     const first = button(`Edit ${longModelName}`);
     const next = button('Next models');
@@ -4872,7 +4874,12 @@ async function checkModelCatalog(page, width, theme) {
     const more = button('More for Sample connection');
     const remove = page.getByRole('menuitem', { name: 'Remove', exact: true });
     await more.press('Enter');
-    await remove.press('Enter');
+    await remove.waitFor({ state: 'visible' });
+    await focusSettled(page);
+    await page.keyboard.press('ArrowUp');
+    await focusSettled(page);
+    assert(await remove.evaluate(item => item === document.activeElement), 'Up wraps to Remove.');
+    await page.keyboard.press('Enter');
     await waitForShown(page, 'Its key is deleted from this server.');
     await page.screenshot({ path: path.join(pictures, `model-remove-${width}-${theme}.png`) });
     await page.keyboard.press('Escape');
