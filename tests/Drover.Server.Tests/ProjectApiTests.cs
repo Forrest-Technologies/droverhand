@@ -101,6 +101,46 @@ public sealed class ProjectApiTests(PostgresServer postgres) : ServerTestBase(po
     #region Conversation Membership
 
     [Fact]
+    public async Task Project_bots_limit_incoming_chats_and_project_chats_stay_out_of_side_chat_pages()
+    {
+        var owner = await SeedPerson("owner");
+        var client = await SignIn(owner);
+        var space = Space(owner.SpaceId);
+        var first = await CreateBot(client, owner.SpaceId, "Sample one");
+        var second = await CreateBot(client, owner.SpaceId, "Sample two");
+        var folder = await PostFor<ProjectSummary>(client, $"{space}/projects",
+            new CreateProjectRequest("Samples", Description: "Draft articles", BotIds: [first.Id]), HttpStatusCode.Created);
+        var address = $"{space}/projects/{folder.Id}";
+        folder.Description.Should().Be("Draft articles");
+        folder.BotIds.Should().Equal(first.Id);
+
+        var side = await PostFor<ThreadSummary>(client, $"{space}/bots/{first.Id}/threads",
+            new CreateThreadRequest("One off"), HttpStatusCode.Created);
+        var chat = await PostFor<ThreadSummary>(client, $"{space}/bots/{first.Id}/threads",
+            new CreateThreadRequest("In project", folder.Id), HttpStatusCode.Created);
+        var page = await GetFor<SideChatPage>(client, $"{space}/bots/{first.Id}/side-chats");
+        page.Chats.Should().ContainSingle().Which.Id.Should().Be(side.Id);
+        (await client.Post($"{space}/bots/{second.Id}/threads", new CreateThreadRequest("Denied", folder.Id)))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var outside = await PostFor<ThreadSummary>(client, $"{space}/bots/{second.Id}/threads",
+            new CreateThreadRequest("Outside"), HttpStatusCode.Created);
+        (await client.Put($"{space}/threads/{outside.Id}/project", new SetThreadProjectRequest(folder.Id)))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var stranger = await SeedPerson("outsider");
+        var foreign = await CreateBot(await SignIn(stranger), stranger.SpaceId, "Elsewhere");
+        (await client.Put(address, new UpdateProjectRequest(BotIds: [foreign.Id]))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var expanded = await PutFor<ProjectSummary>(client, address, new UpdateProjectRequest(BotIds: [first.Id, second.Id]));
+        expanded.BotIds.Should().BeEquivalentTo([first.Id, second.Id]);
+        expanded.Description.Should().Be("Draft articles");
+        var moved = await PutFor<ThreadSummary>(client, $"{space}/threads/{outside.Id}/project", new SetThreadProjectRequest(folder.Id));
+        moved.ProjectId.Should().Be(folder.Id);
+        var unrestricted = await PutFor<ProjectSummary>(client, address, new UpdateProjectRequest(BotIds: []));
+        unrestricted.BotIds.Should().BeNull();
+        (await GetFor<ThreadSummary>(client, $"{space}/threads/{chat.Id}")).ProjectId.Should().Be(folder.Id);
+    }
+
+    [Fact]
     public async Task A_conversation_owner_moves_conversations_between_projects_without_changing_audience_bot_or_model()
     {
         var owner = await SeedPerson("owner");

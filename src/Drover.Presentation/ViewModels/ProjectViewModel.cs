@@ -28,7 +28,7 @@ public sealed partial class ProjectViewModel(
     public const string MissingAction = "Back to projects";
 
     public const string MemberNote =
-        "Owners and admins change a project's name, instructions, and files. You can read them and use the conversations.";
+        "Owners and admins manage the brief, bots and files. You can start chats here.";
 
     public const string NeedsName = "Enter a name for the project.";
 
@@ -92,6 +92,8 @@ public sealed partial class ProjectViewModel(
     private bool nameEdited;
 
     private bool instructionsEdited;
+
+    private readonly HashSet<Guid> selectedBots = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(State), nameof(Name), nameof(Instructions), nameof(HasChanges))]
@@ -160,14 +162,24 @@ public sealed partial class ProjectViewModel(
 
     public string Name => Project?.Name ?? string.Empty;
 
+    public string Description => Project?.Description ?? string.Empty;
+
+    public string DraftDescription { get; set; } = string.Empty;
+
+    public IReadOnlyList<Guid> AssignedBots => Project?.BotIds ?? [];
+
+    public IReadOnlySet<Guid> SelectedBots => selectedBots;
+
     public string Instructions => Project?.Instructions ?? string.Empty;
 
     /// <summary>True when the open sheet holds words the person has not saved yet.</summary>
     public bool HasChanges => !string.Equals(DraftName, Name, StringComparison.Ordinal)
-        || !string.Equals(DraftInstructions, Instructions, StringComparison.Ordinal);
+        || !string.Equals(DraftInstructions, Instructions, StringComparison.Ordinal)
+        || !string.Equals(DraftDescription, Description, StringComparison.Ordinal)
+        || !selectedBots.SetEquals(AssignedBots);
 
     /// <summary>Bots a person can start a conversation with. A paused bot is left out; the server would refuse it.</summary>
-    public IReadOnlyList<BotSummary> ActiveBots => [.. Bots.Where(bot => bot.Status is "active")];
+    public IReadOnlyList<BotSummary> ActiveBots => [.. Bots.Where(bot => bot.Status is "active" && Accepts(bot.Id))];
 
     /// <summary>True on a device, where a file is saved through the system instead of launched in a browser.</summary>
     public bool Delivers => delivery is not null;
@@ -206,6 +218,7 @@ public sealed partial class ProjectViewModel(
             DraftName = string.Empty;
             DraftInstructions = string.Empty;
             Project = null;
+            ResetSettings();
             ConfirmingRemove = false;
             ConfirmingDiscard = false;
             MovingConversations = false;
@@ -294,10 +307,15 @@ public sealed partial class ProjectViewModel(
                 DraftInstructions = found.Instructions ?? string.Empty;
             }
 
+            if (!Editing)
+            {
+                ResetSettings();
+            }
+
             Threads = foundThreads;
             Files = foundFiles;
             Bots = foundBots;
-            Movable = [.. foundOwned.Where(thread => thread.ProjectId != projectId)];
+            Movable = [.. foundOwned.Where(thread => !thread.IsMain && thread.ProjectId != projectId && Accepts(thread.BotId))];
             ownedProjectThreads =
                 [.. foundOwned.Where(thread => thread.ProjectId == projectId).Select(thread => thread.Id)];
         }
@@ -325,6 +343,18 @@ public sealed partial class ProjectViewModel(
         Working = null;
     }
 
+    public void SelectBot(Guid botId, bool include)
+    {
+        if (include)
+        {
+            selectedBots.Add(botId);
+        }
+        else
+        {
+            selectedBots.Remove(botId);
+        }
+    }
+
     public void UpdateDraftName(string value)
     {
         DraftName = value;
@@ -347,6 +377,7 @@ public sealed partial class ProjectViewModel(
 
         DraftName = Name;
         DraftInstructions = Instructions;
+        ResetSettings();
         nameEdited = false;
         instructionsEdited = false;
         Problem = null;
@@ -372,6 +403,7 @@ public sealed partial class ProjectViewModel(
         Problem = null;
         DraftName = Name;
         DraftInstructions = Instructions;
+        ResetSettings();
         nameEdited = false;
         instructionsEdited = false;
         ConfirmingDiscard = false;
@@ -411,13 +443,18 @@ public sealed partial class ProjectViewModel(
             return;
         }
 
+        var request = new UpdateProjectRequest(
+            name.Trim(),
+            instructions ?? string.Empty,
+            DraftDescription == Description ? null : DraftDescription.Trim(),
+            selectedBots.SetEquals(AssignedBots) ? null : [.. selectedBots.Order()]);
         var submittedDraftName = DraftName;
         var submittedDraftInstructions = DraftInstructions;
         await Run(
             Saving,
             async () =>
             {
-                await api.UpdateProject(SpaceId, ProjectId, new(name.Trim(), instructions ?? string.Empty));
+                await api.UpdateProject(SpaceId, ProjectId, request);
                 nameEdited = DraftName != submittedDraftName;
                 instructionsEdited = DraftInstructions != submittedDraftInstructions;
                 Editing = false;
@@ -639,13 +676,18 @@ public sealed partial class ProjectViewModel(
     /// <summary>Starts a conversation with a bot inside this project, then opens it.</summary>
     public async Task Start(Guid botId)
     {
+        if (Working is not null || !ActiveBots.Any(bot => bot.Id == botId))
+        {
+            return;
+        }
+
         Working = Starting;
         Problem = null;
 
         try
         {
             var thread = await api.CreateThread(SpaceId, botId, title: null, ProjectId);
-            navigator.NavigateTo(Addresses.Conversation(thread.Id));
+            navigator.NavigateTo(Addresses.ProjectChat(ProjectId, thread.BotId, thread.Id));
         }
         catch (Exception exception) when (Failures.IsReportable(exception))
         {
@@ -750,6 +792,15 @@ public sealed partial class ProjectViewModel(
 
     private static string UploadedWithoutRefresh(string name) =>
         $"Uploaded {name}. Reopen this project to refresh its files.";
+
+    private void ResetSettings()
+    {
+        DraftDescription = Description;
+        selectedBots.Clear();
+        selectedBots.UnionWith(AssignedBots);
+    }
+
+    private bool Accepts(Guid botId) => AssignedBots.Count == 0 || AssignedBots.Contains(botId);
 
     private bool Current(int ticket) => ticket == loadGeneration;
 

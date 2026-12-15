@@ -276,7 +276,7 @@ public sealed class ThreadRepository(DroverDbContext db)
         int limit,
         CancellationToken cancellationToken) =>
         db.Threads.AsNoTracking()
-            .Where(thread => thread.BotId == botId && !thread.IsMain
+            .Where(thread => thread.BotId == botId && !thread.IsMain && thread.ProjectId == null
                 && thread.Origin != ThreadOrigin.Delegation && thread.ArchivedAt == null)
             .Where(thread => beforeActivityAt == null
                 || thread.LastActivityAt < beforeActivityAt

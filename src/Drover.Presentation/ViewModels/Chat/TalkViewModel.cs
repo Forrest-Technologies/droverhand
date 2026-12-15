@@ -18,6 +18,8 @@ public sealed class TalkViewModel(
 {
     #region Private Fields
 
+    private ProjectSummary? folder;
+
     private const string NewSideChatName = "New side chat";
 
     private const string SideRail = "side";
@@ -326,7 +328,7 @@ public sealed class TalkViewModel(
                     .OrderByDescending(thread => thread.LastActivityAt);
             return
             [
-                .. listed.Select(thread => new SideChatItem(
+                .. listed.Where(thread => thread.ProjectId is null).Select(thread => new SideChatItem(
                     thread.Id,
                     thread.Title ?? NewSideChatName,
                     Addresses.SideChat(thread.BotId, thread.Id),
@@ -358,8 +360,16 @@ public sealed class TalkViewModel(
         var count => $"{count} side chats",
     };
 
+    /// <summary>Old links and notifications can still arrive through a side-chat address.</summary>
+    public Guid? OpenProjectId => ThreadId is { } id
+        ? threads.TryGetValue(id, out var thread) ? thread.ProjectId : address.ProjectId
+        : null;
+
+    public string ProjectName => folder is not null && folder.Id == OpenProjectId ? folder.Name : "Project";
+
     public string SideTitle => Side switch
     {
+        SideView.Chat when OpenProjectId is not null => ProjectName,
         SideView.Chat => threads.GetValueOrDefault(ThreadId!.Value)?.Title ?? "Side chat",
         SideView.Work => $"{WorkName}'s side",
         SideView.New => NewSideChatName,
@@ -371,7 +381,7 @@ public sealed class TalkViewModel(
         _ => "Side chats",
     };
 
-    public bool CanDeleteOpenSideChat => Side is SideView.Chat
+    public bool CanDeleteOpenSideChat => Side is SideView.Chat && OpenProjectId is null
         && ThreadId is { } id && threads.GetValueOrDefault(id) is { IsMain: false, IsShared: false } thread
         && thread.BotId == Shown?.Id;
 
@@ -388,6 +398,7 @@ public sealed class TalkViewModel(
         SideView.Work => $"{WorkName}'s side of work handed to it",
         SideView.Files => $"Files exchanged with {Shown!.Name}",
         SideView.Memory => $"{Shown!.Name}'s notes about you",
+        SideView.Chat when OpenProjectId is not null => $"Project chat with {Shown!.Name} in {ProjectName}",
         _ => $"Side chats with {Shown!.Name}",
     };
 
@@ -405,7 +416,7 @@ public sealed class TalkViewModel(
 
     /// <summary>True when the rail's first control leads to the main conversation.</summary>
     public bool RailCloses =>
-        MainAddressBeforeSideChat is not null
+        (OpenProjectId is null && MainAddressBeforeSideChat is not null)
         || Side is SideView.List or SideView.Summary or SideView.Memory or SideView.Screen or SideView.Files or SideView.Work or SideView.Activity;
 
     /// <summary>The name of the way from a side chat back to the others.</summary>
@@ -517,7 +528,9 @@ public sealed class TalkViewModel(
 
     /// <summary>Where the rail's first control leads.</summary>
     public string RailUp(Guid botId) =>
-        MainAddressBeforeSideChat ?? (RailCloses ? Addresses.Talk(botId) : Addresses.SideChats(botId));
+        OpenProjectId is { } projectId
+            ? Addresses.Project(projectId)
+            : MainAddressBeforeSideChat ?? (RailCloses ? Addresses.Talk(botId) : Addresses.SideChats(botId));
 
     /// <summary>Reads the space again after it could not be read, then does what opening the address does.</summary>
     public Task Retry() => Rendered(ReloadSpace());
@@ -672,6 +685,23 @@ public sealed class TalkViewModel(
         await FollowFormerAddressOnceKnown();
 
         KeepOrRenewSidePane();
+
+        if (OpenProjectId is { } projectId)
+        {
+            Changed();
+            try
+            {
+                var project = await api.GetProject(SpaceId, projectId);
+                if (OpenProjectId == projectId && !gone)
+                {
+                    folder = project;
+                }
+            }
+            catch (Exception exception) when (Failures.IsReportable(exception))
+            {
+                logger.LogWarning(exception, "Could not load the project name for {ProjectId}", projectId);
+            }
+        }
 
         if (Side is SideView.List && Shown is { } shown && !sideChatsLoaded.Contains(shown.Id))
         {
@@ -883,7 +913,13 @@ public sealed class TalkViewModel(
                 return;
             }
 
-            navigator.NavigateTo(thread.IsMain ? Addresses.Talk(thread.BotId) : Addresses.SideChat(thread.BotId, thread.Id), replace: true);
+            var destination = thread switch
+            {
+                { IsMain: true } => Addresses.Talk(thread.BotId),
+                { ProjectId: { } project } => Addresses.ProjectChat(project, thread.BotId, thread.Id),
+                _ => Addresses.SideChat(thread.BotId, thread.Id),
+            };
+            navigator.NavigateTo(destination, replace: true);
         }
         catch (DroverApiException exception) when (exception.StatusCode is HttpStatusCode.NotFound)
         {
@@ -911,7 +947,7 @@ public sealed class TalkViewModel(
     #region Following Signals
 
     private bool IsOnScreen(ThreadSummary thread) =>
-        thread.Id == ThreadId || (thread.IsMain && thread.BotId == Shown?.Id && address.FormerThreadId is null && At is not AtCrew);
+        thread.Id == ThreadId || (thread.IsMain && OpenProjectId is null && thread.BotId == Shown?.Id && address.FormerThreadId is null && At is not AtCrew);
 
     private void Listen()
     {
@@ -1072,7 +1108,7 @@ public sealed class TalkViewModel(
         MainPane = Keep(
             MainPane,
             ref mainPaneKey,
-            ready && !formerMissing && shown is not null && address.FormerThreadId is null ? shown.Id : null,
+            ready && !formerMissing && shown is not null && address.FormerThreadId is null && OpenProjectId is null ? shown.Id : null,
             () => new(shown!)
             {
                 Main = true,
@@ -1156,7 +1192,7 @@ public sealed class TalkViewModel(
             {
                 foreach (var id in ids)
                 {
-                    if (threads.ContainsKey(id))
+                    if (threads.GetValueOrDefault(id) is { ProjectId: null })
                     {
                         count++;
                     }
@@ -1169,7 +1205,7 @@ public sealed class TalkViewModel(
         var total = 0;
         foreach (var thread in threads.Values)
         {
-            if (thread.BotId == shown.Id && !thread.IsMain)
+            if (thread.BotId == shown.Id && !thread.IsMain && thread.ProjectId is null)
             {
                 total++;
             }
@@ -1350,7 +1386,10 @@ public sealed class TalkViewModel(
         {
             var pageIds = sideChatPageIds.GetValueOrDefault(changed.BotId) ?? (sideChatPageIds[changed.BotId] = []);
             pageIds.Remove(changed.Id);
-            pageIds.Insert(0, changed.Id);
+            if (changed.ProjectId is null)
+            {
+                pageIds.Insert(0, changed.Id);
+            }
         }
     }
 

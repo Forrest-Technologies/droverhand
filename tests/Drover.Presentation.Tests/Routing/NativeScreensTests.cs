@@ -44,7 +44,7 @@ public sealed partial class NativeScreensTests
         string[] written =
         [
             Addresses.Home, Addresses.SignIn, Addresses.Setup, Addresses.Share, Addresses.SetupModel, Addresses.SetupBot,
-            Addresses.Bots, Addresses.Projects, Addresses.Project(bot), Addresses.Models, Addresses.Tools, Addresses.Phone, Addresses.Extensions,
+            Addresses.Bots, Addresses.Projects, Addresses.Project(bot), Addresses.ProjectChat(other, bot, other), Addresses.Models, Addresses.Tools, Addresses.Phone, Addresses.Extensions,
             Addresses.Git, Addresses.Computers,
             Addresses.Status, Addresses.Usage, Addresses.Routines, Addresses.BotRoutines(bot), Addresses.Conversation(other),
             Addresses.Talk(bot), Addresses.Summary(bot), Addresses.Memory(bot), Addresses.Screen(bot), Addresses.Activity(bot),

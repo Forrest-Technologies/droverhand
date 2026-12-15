@@ -1036,6 +1036,29 @@ public sealed class TalkViewModelTests : WorkspaceTest
     }
 
     [Fact]
+    public async Task A_project_chat_opens_alone_and_back_returns_to_the_folder()
+    {
+        var project = new ProjectSummary(helperId, "Weekly", "", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+        var chat = Side with { ProjectId = project.Id };
+        Server.Answer("GET", $"{Space}/bots/{botId}/threads", new[] { Thread(null), chat });
+        Server.Answer("GET", $"{Space}/threads/{sideId}", chat);
+        Server.Answer("GET", $"{Space}/threads/{sideId}/messages", Array.Empty<MessageResponse>());
+        Server.Answer("GET", $"{Space}/projects/{project.Id}", project);
+
+        await Go(Addresses.ProjectChat(project.Id, botId, chat.Id));
+
+        await Until(() => Talk.SideTitle.Should().Be(project.Name));
+        Talk.SidePane.Should().NotBeNull();
+        Talk.MainPane.Should().BeNull();
+        Talk.SideChats.Should().BeEmpty();
+        Talk.SideChatsLabel.Should().Be("Side chats");
+        Talk.CanDeleteOpenSideChat.Should().BeFalse();
+        Talk.RailUp(botId).Should().Be(Addresses.Project(project.Id));
+        await StepBack(BackStep.Closed);
+        Navigator.Current.Should().Be(Addresses.Project(project.Id));
+    }
+
+    [Fact]
     public async Task A_step_back_in_a_side_chat_goes_to_the_list_of_them()
     {
         await Go($"/talk/{botId}/side/new");

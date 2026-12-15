@@ -35,15 +35,20 @@ public sealed class ProjectService(
     public Task<Project?> FindProject(Guid id, CancellationToken cancellationToken) =>
         projects.FindProject(id, cancellationToken);
 
-    public async Task<ProjectChange> Create(
+    public Task<ProjectChange> Create(
         string? name,
         string? instructions,
         AuditActor actor,
-        CancellationToken cancellationToken)
-    {
-        var instructionsText = instructions ?? string.Empty;
+        CancellationToken cancellationToken) =>
+        Create(new CreateProjectRequest(name, instructions), actor, cancellationToken);
 
-        if (FindProblem(name, instructionsText) is { } problem)
+    public async Task<ProjectChange> Create(CreateProjectRequest request, AuditActor actor, CancellationToken cancellationToken)
+    {
+        var instructionsText = request.Instructions ?? string.Empty;
+        var description = request.Description?.Trim() ?? string.Empty;
+        var botIds = request.BotIds?.Distinct().Order().ToList() ?? [];
+
+        if (await FindProblem(request.Name, instructionsText, description, botIds, cancellationToken) is { } problem)
         {
             return new ProjectChange(null, problem);
         }
@@ -51,7 +56,9 @@ public sealed class ProjectService(
         var now = time.GetUtcNow();
         var project = new Project
         {
-            Name = name!.Trim(),
+            Name = request.Name!.Trim(),
+            Description = description,
+            BotIds = botIds,
             Instructions = instructionsText,
             CreatedAt = now,
             UpdatedAt = now,
@@ -62,10 +69,17 @@ public sealed class ProjectService(
         return new ProjectChange(project);
     }
 
-    public async Task<ProjectChange> Update(
+    public Task<ProjectChange> Update(
         Guid id,
         string? name,
         string? instructions,
+        AuditActor actor,
+        CancellationToken cancellationToken) =>
+        Update(id, new UpdateProjectRequest(name, instructions), actor, cancellationToken);
+
+    public async Task<ProjectChange> Update(
+        Guid id,
+        UpdateProjectRequest request,
         AuditActor actor,
         CancellationToken cancellationToken)
     {
@@ -74,10 +88,12 @@ public sealed class ProjectService(
             return ProjectChange.NotFound;
         }
 
-        var nextName = name ?? project.Name;
-        var nextInstructions = instructions ?? project.Instructions;
+        var nextName = request.Name ?? project.Name;
+        var nextInstructions = request.Instructions ?? project.Instructions;
+        var description = request.Description?.Trim() ?? project.Description;
+        var botIds = request.BotIds?.Distinct().Order().ToList();
 
-        if (FindProblem(nextName, nextInstructions) is { } problem)
+        if (await FindProblem(nextName, nextInstructions, description, botIds, cancellationToken) is { } problem)
         {
             return new ProjectChange(null, problem);
         }
@@ -85,6 +101,8 @@ public sealed class ProjectService(
         var before = Snapshot(project);
         project.Name = nextName.Trim();
         project.Instructions = nextInstructions;
+        project.Description = description;
+        project.BotIds = botIds ?? project.BotIds;
 
         if (audit.Record(actor, "project.updated", AuditTargets.Project, project.Id, before, Snapshot(project)))
         {
@@ -142,11 +160,26 @@ public sealed class ProjectService(
 
     #region Private Methods
 
-    private static string? FindProblem(string? name, string instructions)
+    private async Task<string?> FindProblem(
+        string? name,
+        string instructions,
+        string description,
+        List<Guid>? botIds,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > Project.MaxNameLength)
         {
             return $"Give the project a name of up to {Project.MaxNameLength} characters.";
+        }
+
+        if (description.Length > Project.MaxDescriptionLength)
+        {
+            return $"Keep the description to {Project.MaxDescriptionLength} characters or fewer.";
+        }
+
+        if (botIds is { Count: > 0 } && await projects.CountAvailableBots(botIds, cancellationToken) != botIds.Count)
+        {
+            return "Choose bots that are still in this space.";
         }
 
         return instructions.Length > Project.MaxInstructionsLength
@@ -159,6 +192,8 @@ public sealed class ProjectService(
         AuditLog.Snapshot(new
         {
             project.Name,
+            project.BotIds,
+            DescriptionSha256 = Sha256Hex(project.Description),
             InstructionsLength = project.Instructions.Length,
             InstructionsSha256 = Sha256Hex(project.Instructions),
         });

@@ -15,6 +15,7 @@ public abstract class WorkspaceTest : IDisposable
         "/talk/{BotId:guid}",
         "/talk/{BotId:guid}/{Rail}",
         "/talk/{BotId:guid}/side/{SideChat}",
+        "/projects/{ProjectId:guid}/chat/{BotId:guid}/{SideChat:guid}",
         "/talk/{BotId:guid}/activity/{ActivityRunId:guid}",
         "/talk/{BotId:guid}/work/{WorkBotId:guid}/{WorkThreadId:guid}",
         "/threads/{FormerThreadId:guid}");

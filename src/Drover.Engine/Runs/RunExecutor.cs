@@ -1320,7 +1320,9 @@ public sealed partial class RunExecutor(
             ServiceMemory = serviceMemory,
             Project = loaded.Project is null
                 ? null
-                : new ProjectBrief(loaded.Project.Id, loaded.Project.Name, loaded.Project.Instructions),
+                : new ProjectBrief(loaded.Project.Id, loaded.Project.Name, string.IsNullOrWhiteSpace(loaded.Project.Description)
+                    ? loaded.Project.Instructions
+                    : $"Project description: {loaded.Project.Description}\n\n{loaded.Project.Instructions}"),
             SpaceInstructions = loaded.Added.Blocks,
             OutputStyle = loaded.Added.Style,
         };

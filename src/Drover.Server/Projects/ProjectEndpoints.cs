@@ -53,8 +53,7 @@ public static class ProjectEndpoints
     {
         var access = context.GetSpaceAccess();
         var change = await projects.Create(
-            request.Name,
-            request.Instructions,
+            request,
             AuditActor.Person(access.UserId),
             context.RequestAborted);
 
@@ -72,8 +71,7 @@ public static class ProjectEndpoints
         var access = context.GetSpaceAccess();
         var change = await projects.Update(
             projectId,
-            request.Name,
-            request.Instructions,
+            request,
             AuditActor.Person(access.UserId),
             context.RequestAborted);
 

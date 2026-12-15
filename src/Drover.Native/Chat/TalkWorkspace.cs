@@ -177,7 +177,7 @@ internal sealed class TalkWorkspace : Grid
 
     private string? railBoxName;
 
-    private (double Width, bool Rail, string At, bool WideRail, double? CrewWidth, double? RailWidth, ThemeFile Theme, bool Black, Visibility Call, Visibility VideoCall, bool HasMenu)? fitState;
+    private (double Width, bool Rail, string At, bool WideRail, bool Project, double? CrewWidth, double? RailWidth, ThemeFile Theme, bool Black, Visibility Call, Visibility VideoCall, bool HasMenu)? fitState;
 
     private bool drawQueued;
 
@@ -870,7 +870,8 @@ internal sealed class TalkWorkspace : Grid
             AutomationProperties.SetName(railBox, model.RailName);
         }
         railUp.Icon = model.RailCloses ? IconName.Close : IconName.ArrowLeft;
-        railUp.Label = model.RailCloses ? model.CloseRailName : model.AllSideChatsName;
+        railUp.Label = model.OpenProjectId is not null ? "Back to project" : model.RailCloses ? model.CloseRailName : model.AllSideChatsName;
+        sideActions.AccessibleLabel = model.OpenProjectId is not null ? "More project chat actions" : "More side chat actions";
         railUp.Address = model.RailUp(shown.Id);
         railBot.Text = model.Side is SideView.Work ? model.WorkName : shown.Name;
         railTitle.Text = model.SideTitle;
@@ -1095,6 +1096,7 @@ internal sealed class TalkWorkspace : Grid
             model.CanShowRail,
             model.At,
             model.HasWideRail,
+            model.OpenProjectId is not null,
             preferredCrewWidth,
             preferredRailWidth,
             ThemeTokens.Current,
@@ -1113,8 +1115,9 @@ internal sealed class TalkWorkspace : Grid
         var railBeside = width >= (double)Styles.Dictionary["DvBreakRail"];
         var rail = model.CanShowRail;
         var at = model.At;
-        var showList = crewBeside || at is "crew";
-        var showMain = crewBeside ? !rail || railBeside || at is not "side" : at is "main";
+        var project = rail && model.OpenProjectId is not null;
+        var showList = !project && (crewBeside || at is "crew");
+        var showMain = !project && (crewBeside ? !rail || railBeside || at is not "side" : at is "main");
         var showRail = rail && (railBeside || at is "side");
         var splitCrew = showList && (showMain || showRail);
         var splitRail = showMain && showRail;
