@@ -16,9 +16,9 @@ public sealed class PhoneNumberRulesTests
     [Fact]
     public void Nanp_976_in_the_subscriber_number_is_allowed()
     {
-        const string number = "+14155550976";
-        PhoneNumberRules.IsEmergencyOrPremiumRate(number).Should().BeFalse();
-        PhoneNumberRules.Refusal(number).Should().BeNull();
+        const string Number = "+14155550976";
+        PhoneNumberRules.IsEmergencyOrPremiumRate(Number).Should().BeFalse();
+        PhoneNumberRules.Refusal(Number).Should().BeNull();
     }
 
     [Theory]
