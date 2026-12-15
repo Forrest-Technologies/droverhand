@@ -26,6 +26,8 @@ public sealed class ListCard : StackPanel
 
     private RowLink? link;
 
+    private DisclosureButton? disclosure;
+
     private Action? opened;
 
     private bool hovered;
@@ -139,6 +141,23 @@ public sealed class ListCard : StackPanel
 
     #endregion
 
+    #region Disclosure
+
+    internal bool DisclosureHasFocus => disclosure?.FocusState is FocusState.Keyboard;
+
+    internal void FocusDisclosure() => disclosure?.TakeFocus();
+
+    /// <summary>Make the summary a single expandable button, leaving the trailing actions outside it.</summary>
+    internal void SetDisclosure(string label, bool expanded, bool enabled, Action<bool> change)
+    {
+        disclosure ??= new();
+        AutomationProperties.SetHelpText(disclosure, Facts ?? string.Empty);
+        disclosure.Show(label, expanded, enabled, change);
+        Apply();
+    }
+
+    #endregion
+
     #region Private Methods
 
     private void Apply()
@@ -211,6 +230,15 @@ public sealed class ListCard : StackPanel
 
         content.VerticalAlignment = VerticalAlignment.Center;
         content.Margin = new(Leading is null ? 0 : gap, 0, Trailing is null ? 0 : gap, 0);
+        if (disclosure is not null)
+        {
+            // Put the inset inside the button so a tap in the padding works too.
+            frame.Padding = new(0);
+            content.Margin = new(0);
+            disclosure.SetSummary(content);
+            content = disclosure;
+        }
+
         Grid.SetColumn(content, 1);
         line.Children.Add(content);
 
@@ -282,6 +310,125 @@ public sealed class ListCard : StackPanel
         }
 
         return false;
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    private sealed class DisclosureButton : PlainButton
+    {
+        #region Private Fields
+
+        private readonly Icon mark = new() { VerticalAlignment = VerticalAlignment.Center };
+
+        private readonly Grid row = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
+
+        private Action<bool>? change;
+
+        #endregion
+
+        #region Constructors
+
+        public DisclosureButton()
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch;
+            HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            MinHeight = Targets.Minimum;
+            Padding = Tokens.Space("DvSpace3", "DvSpace2");
+            Radius = "DvRadiusCard";
+            RingInside = true;
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            row.Children.Add(mark);
+            Content = row;
+            Click += (_, _) => Request(!Expanded);
+            this.WhenShownOrRethemed(() => mark.Foreground = Tokens.Brush(this, "DvText3"));
+        }
+
+        #endregion
+
+        #region Properties
+
+        public bool Expanded { get; private set; }
+
+        #endregion
+
+        #region Public Methods
+
+        public void SetSummary(FrameworkElement summary)
+        {
+            if (row.Children.Count > 1)
+            {
+                row.Children.RemoveAt(1);
+            }
+
+            Grid.SetColumn(summary, 1);
+            row.Children.Add(summary);
+        }
+
+        public void Show(string label, bool expanded, bool enabled, Action<bool> onChange)
+        {
+            change = onChange;
+            IsEnabled = enabled;
+            AutomationProperties.SetName(this, label);
+            mark.NameOfIcon = expanded ? IconName.ChevronDown : IconName.ChevronRight;
+            if (Expanded != expanded)
+            {
+                Expanded = expanded;
+                (FrameworkElementAutomationPeer.FromElement(this) as DisclosurePeer)?.TellOpenChanged();
+            }
+        }
+
+        public void Request(bool expanded)
+        {
+            if (IsEnabled && Expanded != expanded)
+            {
+                change?.Invoke(expanded);
+            }
+        }
+
+        #endregion
+
+        #region Overrides
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new DisclosurePeer(this);
+
+        #endregion
+    }
+
+    private sealed class DisclosurePeer(DisclosureButton button) : ButtonAutomationPeer(button), IExpandCollapseProvider
+    {
+        #region Properties
+
+        public ExpandCollapseState ExpandCollapseState =>
+            button.Expanded ? ExpandCollapseState.Expanded : ExpandCollapseState.Collapsed;
+
+        #endregion
+
+        #region Interface Implementations
+
+        public void Expand() => button.Request(true);
+
+        public void Collapse() => button.Request(false);
+
+        #endregion
+
+        #region Public Methods
+
+        public void TellOpenChanged() => RaisePropertyChangedEvent(
+            ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty,
+            button.Expanded ? ExpandCollapseState.Collapsed : ExpandCollapseState.Expanded,
+            ExpandCollapseState);
+
+        #endregion
+
+        #region Overrides
+
+        protected override object? GetPatternCore(PatternInterface patternInterface) =>
+            patternInterface is PatternInterface.ExpandCollapse ? this : base.GetPatternCore(patternInterface);
+
+        #endregion
     }
 
     #endregion

@@ -298,9 +298,9 @@ public sealed class ModelConnectionsPage : Screen
             catalogList = null;
         }
 
-        // A menu action returns focus to its trigger before refreshing. Keep that same trigger across
-        // the loading state and the result, so the keyboard ring never points at a discarded card.
+        // Keep keyboard focus on the action that started the refresh, through loading and the result.
         var previous = cards;
+        var providerWithFocus = previous.Values.FirstOrDefault(card => card.DisclosureHasFocus);
         var focused = previous.Values.Select(card => card.Trailing).OfType<Menu>()
             .FirstOrDefault(menu => menu.Trigger.FocusState is FocusState.Keyboard);
         cards = [];
@@ -357,7 +357,17 @@ public sealed class ModelConnectionsPage : Screen
             }
         }
 
-        if (focused is not null)
+        if (providerWithFocus is not null)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (providerWithFocus.IsLoaded)
+                {
+                    providerWithFocus.FocusDisclosure();
+                }
+            });
+        }
+        else if (focused is not null)
         {
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -686,7 +696,19 @@ public sealed class ModelConnectionsPage : Screen
         card.Status = connection.LastCheckedAt is { } at
             ? PageParts.Row(badge, Styles.Text($"Checked {at.ToLocalTime():d MMM yyyy, HH:mm}", "DvTextCaption"))
             : badge;
+        var shown = model.ShownCatalog == connection.Id;
         card.Trailing = CardMenu(connection, card.Trailing as Menu);
+        card.SetDisclosure($"Models for {connection.Name}", shown, shown || !model.ChangePending, expand =>
+        {
+            if (expand)
+            {
+                Run(() => model.ShowCatalog(connection));
+            }
+            else
+            {
+                HideCatalog();
+            }
+        });
 
         var beneath = PageParts.Column();
         if (model.OffWords(connection) is { } off)
@@ -701,7 +723,7 @@ public sealed class ModelConnectionsPage : Screen
 
         AddSignIn(beneath, connection);
 
-        if (model.ShownCatalog == connection.Id)
+        if (shown)
         {
             if (model.Catalog is { Count: > 0 } catalog)
             {
@@ -756,39 +778,24 @@ public sealed class ModelConnectionsPage : Screen
         }
     }
 
-    private Menu CardMenu(Drover.Contracts.Models.ModelConnectionSummary connection, Menu? previous)
+    private Menu? CardMenu(Drover.Contracts.Models.ModelConnectionSummary connection, Menu? previous)
     {
         var menu = previous ?? new Menu
         {
             Label = "More",
+            Margin = new(0, 0, Tokens.Number("DvSpace2"), 0),
+            VerticalAlignment = VerticalAlignment.Center,
             TriggerIcon = IconName.More,
             ShowTriggerLabel = false,
         };
         menu.AccessibleLabel = $"More for {connection.Name}";
         menu.Items.Clear();
         var enabled = !model.ChangePending;
-        var shown = model.ShownCatalog == connection.Id;
 
-        var catalog = PageParts.MenuEntry(shown ? IconName.ChevronUp : IconName.Model, shown ? "Hide models" : "View models", () =>
+        // Keep management actions separate from the row that opens the catalog.
+        if (model.CanEdit && model.ShownCatalog == connection.Id)
         {
-            if (shown)
-            {
-                HideCatalog();
-            }
-            else
-            {
-                Run(() => model.ShowCatalog(connection));
-            }
-        }, enabled);
-
-        // In the order of the alphabet, so one is found by its name. Signing out stays last.
-        if (shown)
-        {
-            menu.Items.Add(catalog);
-            if (model.CanEdit)
-            {
-                menu.Items.Add(PageParts.MenuEntry(IconName.Regenerate, "Refresh models", () => Run(() => model.RefreshCatalog(connection)), enabled));
-            }
+            menu.Items.Add(PageParts.MenuEntry(IconName.Regenerate, "Refresh models", () => Run(() => model.RefreshCatalog(connection)), enabled));
         }
 
         if (model.CanEdit && connection.SignIn is null)
@@ -807,18 +814,13 @@ public sealed class ModelConnectionsPage : Screen
             menu.Items.Add(PageParts.MenuEntry(IconName.Check, "Test connection", () => Run(() => model.Test(connection)), enabled));
         }
 
-        if (!shown)
-        {
-            menu.Items.Add(catalog);
-        }
-
         // Signing out removes the caller's own sign-in and asks nothing.
         if (connection.SignIn is { Status: not Drover.Contracts.Models.ModelSignInStatuses.None })
         {
             menu.Items.Add(PageParts.MenuEntry(IconName.Account, "Sign out", () => Run(() => model.SignOut(connection)), enabled, removes: true));
         }
 
-        return menu;
+        return menu.Items.Count > 0 ? menu : null;
     }
 
     private void HideCatalog()
