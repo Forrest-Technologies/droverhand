@@ -145,7 +145,6 @@ public sealed class ToastHost : Grid
         }
 
         message.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = toast.Message });
-        message.Margin = Tokens.Space("DvSpace3", "DvSpace2");
         message.IsHitTestVisible = false;
         AutomationProperties.SetName(message, kind is null ? toast.Message : $"{kind} {toast.Message}");
         AutomationProperties.SetLiveSetting(message, toast.Kind is ToastKind.Error ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
@@ -170,7 +169,12 @@ public sealed class ToastHost : Grid
         });
         SetColumnSpan(surface, row.ColumnDefinitions.Count);
         row.Children.Add(surface);
-        var grip = new Border { Background = Tokens.Transparent, Child = message };
+        var grip = new Border
+        {
+            Background = Tokens.Transparent,
+            Padding = Tokens.Space("DvSpace3", "DvSpace2"),
+            Child = message,
+        };
         row.Children.Add(grip);
         _ = new SwipeDismiss(grip, row, () => model?.Dismiss(toast), up: true);
 
