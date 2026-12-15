@@ -12,8 +12,8 @@ public static class PhoneTools
         Places an outbound phone call through a ready phone provider connected to this space. The number must be E.164.
         The task and optional first sentence are the words the caller may speak. Emergency and premium-rate numbers
         are refused. A paired Companion phone offers provider "cellular" through its SIM. Omit provider when only one
-        ready provider can place calls; otherwise name its kind. On cellular calls, the AI identifies itself. It asks
-        once before continuing unless the phone owner has disabled that check for an already consenting participant.
+        ready provider can place calls; otherwise name its kind. On cellular calls the phone controls the greeting,
+        AI announcement and consent question. Leave these out of the task and first sentence.
         It hangs up after a refusal, a goodbye, or when its task is complete. The bot does not need to ask separately
         before ending the call.
         """;
@@ -510,7 +510,7 @@ public static class PhoneTools
                 "first_sentence": {
                   "type": "string",
                   "maxLength": 300,
-                  "description": "Optional exact first sentence. Cellular calls play it after AI disclosure and consent."
+                  "description": "Optional exact first sentence. On cellular calls give only the reason for calling. The phone handles introductions and consent."
                 },
                 "provider": {
                   "type": "string",

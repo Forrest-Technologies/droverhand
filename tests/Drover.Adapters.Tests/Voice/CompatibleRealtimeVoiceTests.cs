@@ -226,6 +226,24 @@ public sealed class CompatibleRealtimeVoiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_manual_call_asks_for_the_exact_greeting_without_requesting_an_extra_disclosure()
+    {
+        deferredOpening = true;
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var session = await Open(null, new RealtimeVoiceOptions("gpt-realtime-2.1", "marin", "Short.")
+        {
+            OpeningLine = "Hello, is it okay to continue?",
+            DeferOpeningLine = true,
+        });
+
+        await session.BeginConversation(cancellation);
+        await scriptDone.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellation);
+
+        received.ToArray()[1].GetProperty("item").GetProperty("content")[0].GetProperty("text").GetString().Should()
+            .Be("Say exactly this once, then wait for consent: Hello, is it okay to continue?");
+    }
+
+    [Fact]
     public async Task A_deferred_opening_is_validated_then_starts_once_after_the_participant_answers()
     {
         deferredOpening = true;

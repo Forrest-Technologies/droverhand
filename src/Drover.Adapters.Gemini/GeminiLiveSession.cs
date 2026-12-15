@@ -318,7 +318,7 @@ internal sealed class GeminiLiveSession(ClientWebSocket socket) : IRealtimeVoice
     private static string Opening(RealtimeVoiceOptions options, string line) =>
         options.Tools is [{ Name: "end_call" }]
             ? $"Say exactly this once, then listen: {line}"
-            : $"Say this disclosure now, then wait for consent: {line}";
+            : $"Say exactly this once, then wait for consent: {line}";
 
     private static string Guidance(string text)
     {
