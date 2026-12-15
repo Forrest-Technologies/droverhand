@@ -22,6 +22,12 @@ internal sealed class MessageTimeLine : Panel
 
     protected override Size MeasureOverride(Size availableSize)
     {
+        if (Children.Count == 1)
+        {
+            Children[0].Measure(availableSize);
+            return Children[0].DesiredSize;
+        }
+
         if (Children.Count != 2)
         {
             return new(0, 0);
@@ -42,6 +48,12 @@ internal sealed class MessageTimeLine : Panel
 
     protected override Size ArrangeOverride(Size finalSize)
     {
+        if (Children.Count == 1)
+        {
+            Children[0].Arrange(new(0, 0, finalSize.Width, finalSize.Height));
+            return finalSize;
+        }
+
         if (Children.Count != 2)
         {
             return finalSize;
@@ -51,7 +63,8 @@ internal sealed class MessageTimeLine : Panel
         var tail = Children[1].DesiredSize;
         var textTop = inline ? Math.Max(0, (tail.Height - text.Height) / 2) : 0;
         var tailTop = inline ? Math.Max(0, (text.Height - tail.Height) / 2) : text.Height;
-        var tailLeft = Math.Max(0, finalSize.Width - tail.Width);
+        // A caption starts under the reply text. The actions stay together at the trailing edge.
+        var tailLeft = Below ? 0 : Math.Max(0, finalSize.Width - tail.Width);
         Children[0].Arrange(new(0, textTop, Math.Min(finalSize.Width, text.Width), text.Height));
         Children[1].Arrange(new(tailLeft, tailTop, finalSize.Width - tailLeft, tail.Height));
         return finalSize;

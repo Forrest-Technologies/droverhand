@@ -12,9 +12,25 @@ public sealed class ReplyFooterTests
     public void Inline_metrics_use_the_same_totals_and_never_invent_a_price()
     {
         var detail = new RunUsageDetail(Guid.CreateVersion7(), "USD", new UsageFigure(null, 10, 5), null);
-        ReplyUsageViewModel.Metrics(detail).Should().Be("In\u00a010   Out\u00a05");
+        ReplyUsageViewModel.Metrics(detail).Should().Be("In\u00a010\u2003Out\u00a05");
         var team = new RunUsageDetail(detail.RunId, "USD", detail.Own, new UsageFigure(0.02m, 1_040, 200));
-        ReplyUsageViewModel.Metrics(team).Should().Be("In\u00a01,040   Out\u00a0200   USD 0.02");
+        ReplyUsageViewModel.Metrics(team).Should().Be("In\u00a01,040\u2003Out\u00a0200\u2003$0.02");
+    }
+
+    [Fact]
+    public void Speed_and_price_stay_with_their_units_and_partial_costs_stay_in_details()
+    {
+        var detail = new RunUsageDetail(Guid.CreateVersion7(), "EUR", new(0.0012m, 12_345, 200), null)
+        {
+            OutputTokensPerSecond = 42.47,
+        };
+        ReplyUsageViewModel.Metrics(detail).Should().EndWith("42.5\u00a0tok/s\u2003EUR\u00a00.0012");
+        ReplyUsageViewModel.MetricsName(detail).Should().Contain("42.5 output tokens per second");
+        var partial = detail with { Tree = new(0.04m, 13_000, 250, true) };
+        ReplyUsageViewModel.Metrics(partial).Should().EndWith("42.5\u00a0tok/s");
+        ReplyUsageViewModel.MetricsName(partial).Should().NotContain("cost");
+        ReplyUsageViewModel.Metrics(detail with { OutputTokensPerSecond = 0 }).Should().NotContain("tok/s");
+        ReplyUsageViewModel.Metrics(detail with { Own = new(0.00001m, 10, 2) }).Should().Contain("<EUR\u00a00.0001");
     }
 
     [Fact]
@@ -33,7 +49,7 @@ public sealed class ReplyFooterTests
         waiting.SetResult(new RunUsageDetail(id, "USD", new UsageFigure(0.004m, 10, 5), null));
         await Task.WhenAll(inline, opening);
         reads.Should().Be(1);
-        ReplyUsageViewModel.Metrics(usage.Detail!).Should().Contain("under USD 0.01");
+        ReplyUsageViewModel.Metrics(usage.Detail!).Should().Contain("$0.004");
     }
 
     [Fact]

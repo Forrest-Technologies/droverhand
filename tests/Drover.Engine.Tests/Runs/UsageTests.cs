@@ -17,6 +17,32 @@ public sealed class UsageTests(PostgresServer postgres)
     #region Sums
 
     [Fact]
+    public void Reply_rate_counts_only_timed_model_steps_and_excludes_time_between_them()
+    {
+        var first = Start(1, 0);
+        var second = Start(2, 100);
+        UsageService.ModelRate([first, Used(1, 1, 50), Used(1, 4, 900), second, Used(2, 103, 70)])
+            .Should().Be(30);
+        UsageService.ModelRate([first, Used(1, 0, 5), second, Used(3, 101, 10)]).Should().BeNull();
+        UsageService.ModelRate([first, At(RunEventTypes.ToolStarted, 1, new ToolStarted(Guid.NewGuid())),
+            Used(1, 2, 90)]).Should().BeNull();
+        UsageService.ModelRate([first, Used(1, 2, 0)]).Should().BeNull();
+
+        static RunEvent Start(int step, int at) =>
+            At(RunEventTypes.StepStarted, at, new StepChanged(step, Guid.NewGuid()));
+
+        static RunEvent Used(int step, int at, int output) =>
+            At(RunEventTypes.UsageRecorded, at, new UsageRecorded(step, 10, output, 0, null, "USD"));
+
+        static RunEvent At(string type, int at, object payload) => new()
+        {
+            Type = type,
+            CreatedAt = DateTimeOffset.UnixEpoch.AddSeconds(at),
+            Data = JsonElement.Parse(RunEventTypes.Write(payload)),
+        };
+    }
+
+    [Fact]
     public async Task Each_bots_own_figure_and_its_figure_with_the_bots_beneath_it_equal_the_sums_of_the_stored_records()
     {
         await using var world = await RunWorld.Create(postgres, new ScriptedModel());
@@ -81,6 +107,7 @@ public sealed class UsageTests(PostgresServer postgres)
         tree.Tree.Should().Be(await StoredRunSum(world, [root.Id, child.Id, grandchild.Id]));
         middle!.Tree.Should().Be(await StoredRunSum(world, [child.Id, grandchild.Id]), "a run's tree is the runs beneath it, not the whole tree it is in");
         single!.Own.Should().Be(new UsageFigure(0.02m, 20, 2));
+        single.OutputTokensPerSecond.Should().BeNull("a stored cost alone gives no model timing");
         single.Tree.Should().BeNull("a run that handed no work to another has no tree to show");
     }
 
@@ -492,6 +519,7 @@ public sealed class UsageTests(PostgresServer postgres)
                 services.GetRequiredService<BotRepository>(),
                 services.GetRequiredService<RunRepository>(),
                 services.GetRequiredService<ThreadRepository>(),
+                services.GetRequiredService<RunEventRepository>(),
                 time)
             .GetCrewUsage(UsagePeriods.Today, zone, world.UserId, isSpaceAdmin: true, RunWorld.Token));
 
