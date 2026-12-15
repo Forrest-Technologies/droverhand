@@ -66,19 +66,19 @@ internal sealed partial class ScreenChecks
             Require(BoundsIn(name, card).Right <= BoundsIn(state, card).Left + 1,
                 "the name and status should share a wide row");
 
-            const string label = "Models for Sample connection";
+            const string ProviderLabel = "Models for Sample connection";
             var catalog = new TextBlock { Text = "Sample model" };
             var activations = 0;
             void SetOpen(bool open)
             {
                 activations++;
-                card.SetDisclosure(label, open, true, SetOpen);
+                card.SetDisclosure(ProviderLabel, open, true, SetOpen);
                 card.Beneath = open ? catalog : null;
             }
 
-            card.SetDisclosure(label, false, true, SetOpen);
+            card.SetDisclosure(ProviderLabel, false, true, SetOpen);
             var toggle = await Until("the provider button", () => Descendants(card).OfType<PlainButton>()
-                .FirstOrDefault(button => IsShown(button) && AutomationProperties.GetName(button) == label));
+                .FirstOrDefault(button => IsShown(button) && AutomationProperties.GetName(button) == ProviderLabel));
             Require(BoundsIn(toggle, card).Right <= BoundsIn(menu, card).Left + 1, "the provider button overlaps More");
             var peer = FrameworkElementAutomationPeer.CreatePeerForElement(toggle);
             if (peer?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider press
