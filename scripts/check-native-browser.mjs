@@ -4800,9 +4800,18 @@ function shown(page, words) {
 
 async function checkModelCatalog(page, width, theme) {
     const button = name => page.getByRole('button', { name, exact: true });
-    await button('More for Sample connection').press('Enter');
-    await page.getByRole('menuitem', { name: 'View models', exact: true }).dispatchEvent('click');
+    const provider = button('Models for Sample connection');
     const search = page.getByRole('textbox', { name: 'Search models', exact: true });
+    await clickOnCanvas(page, provider);
+    await search.waitFor({ state: 'attached', timeout: 10000 });
+    await button('More for Sample connection').press('Enter');
+    await page.getByRole('menuitem', { name: 'Refresh models', exact: true }).waitFor({ state: 'visible' });
+    assert.equal(await search.count(), 1, 'Managing the connection leaves the catalog open.');
+    await page.keyboard.press('Escape');
+    await page.getByRole('menuitem', { name: 'Refresh models', exact: true }).waitFor({ state: 'detached' });
+    await clickOnCanvas(page, provider);
+    await search.waitFor({ state: 'detached', timeout: 10000 });
+    await provider.press('Enter');
     await search.waitFor({ state: 'attached', timeout: 10000 });
     const first = button(`Edit ${longModelName}`);
     const next = button('Next models');
