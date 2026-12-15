@@ -72,7 +72,7 @@ public static class ConnectorEndpoints
         context.Response.Headers.CacheControl = "private, no-store";
         context.Response.Headers.XContentTypeOptions = "nosniff";
         return previews.Read(access.SpaceId, access.UserId, callId) is { } bytes
-            ? Results.Bytes(bytes, "image/png")
+            ? Results.Bytes(bytes, PictureFormat.MediaType(bytes) ?? PictureFormat.Png)
             : Results.NotFound();
     }
 

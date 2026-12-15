@@ -17,6 +17,9 @@ public sealed class FakeScreen : IScreen
     /// <summary>The start of a PNG and some bytes after it: enough for a library that holds no image code.</summary>
     public static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4, 5, 6, 7, 8];
 
+    /// <summary>The start of a JPEG and some bytes after it, as <see cref="Png"/> is of a PNG.</summary>
+    public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 1, 2, 3, 4, 5, 6, 7, 8];
+
     public const string MailApp = "com.sample.mail";
 
     public const string NotesApp = "com.sample.notes";
@@ -51,6 +54,12 @@ public sealed class FakeScreen : IScreen
     public ScreenField HasKeyboard { get; set; } = ScreenField.Open;
 
     public ScreenCapture Picture { get; set; } = new(Png, 800, 600, Tree);
+
+    /// <summary>What each look asked its picture to be, in order.</summary>
+    public List<ScreenPictureAsk> Asks { get; } = [];
+
+    /// <summary>The picture a look gets for what it asked. With none, every look gets <see cref="Picture"/>.</summary>
+    public Func<ScreenPictureAsk, ScreenCapture>? Sized { get; set; }
 
     public string? HasFocus { get; set; }
 
@@ -113,6 +122,13 @@ public sealed class FakeScreen : IScreen
     {
         Calls.Enqueue(new Touch("capture", window));
         return Task.FromResult(Picture);
+    }
+
+    public Task<ScreenCapture> Capture(string? window, ScreenPictureAsk ask, CancellationToken cancellationToken)
+    {
+        Asks.Add(ask);
+        var captured = Capture(window, cancellationToken);
+        return Sized is null ? captured : Task.FromResult(Sized(ask) with { Tree = Picture.Tree });
     }
 
     public Task<ScreenAct> Click(string window, ScreenTarget target, ScreenButton button, bool twice, bool foreground, CancellationToken cancellationToken) =>

@@ -783,6 +783,63 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_jpeg_reaches_the_waiting_call_and_junk_is_still_refused()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var world = await CreateWorld(clock);
+        var host = world.IdleHost();
+        var broker = host.Services.GetRequiredService<ConnectorBroker>();
+        var connector = await SeedConnector(world, clock.GetUtcNow());
+        var seededCall = await SeedCall(world);
+        var jpeg = SamplePicture(16 * 1024, [0xFF, 0xD8, 0xFF, 0xE0]);
+
+        var waitEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.OnJobWaitEntered = () => waitEntered.TrySetResult();
+
+        var runTask = broker.RunScreenJob(
+            seededCall,
+            connector.Id,
+            ConnectorJobKind.Run,
+            JsonElement.Parse("""{"window":"7","side":512,"quality":60}"""),
+            RunWorld.Token);
+        await waitEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+
+        var claimed = await broker.Claim(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            connector.CredentialStamp,
+            RunWorld.Token);
+        claimed.Outcome.Should().Be(ClaimJobOutcome.Assigned);
+        var size = JsonElement.Parse("""{"width":512,"height":288}""");
+
+        var junk = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            claimed.Job!.Id,
+            new ConnectorJobResultRequest(claimed.Job.ClaimId, size, Picture: SamplePicture(1024, [0x47, 0x49, 0x46, 0x38])),
+            RunWorld.Token);
+        junk.Outcome.Should().Be(JobWriteOutcome.Invalid);
+        junk.Problem.Should().Be("A picture must be a PNG or a JPEG.");
+
+        var submitted = await broker.SubmitResult(
+            world.SpaceId,
+            world.UserId,
+            connector.Id,
+            claimed.Job.Id,
+            new ConnectorJobResultRequest(claimed.Job.ClaimId, size, Picture: jpeg),
+            RunWorld.Token);
+        submitted.Outcome.Should().Be(JobWriteOutcome.Accepted);
+
+        var outcome = await runTask.WaitAsync(TimeSpan.FromSeconds(30), RunWorld.Token);
+        outcome.IsError.Should().BeFalse();
+        outcome.Picture.Should().Equal(jpeg);
+        PictureFormat.MediaType(outcome.Picture).Should().Be(PictureFormat.Jpeg);
+        (await CountAllJobs(world)).Should().Be(0);
+    }
+
+    [Fact]
     public async Task No_waiter_drops_the_bytes_and_fails_the_call()
     {
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -966,7 +1023,7 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
                 Picture: new byte[1024]),
             RunWorld.Token);
         notPng.Outcome.Should().Be(JobWriteOutcome.Invalid);
-        notPng.Problem.Should().Be("A picture must be a PNG.");
+        notPng.Problem.Should().Be("A picture must be a PNG or a JPEG.");
 
         var submitted = await broker.SubmitResult(
             world.SpaceId,
@@ -1139,12 +1196,15 @@ public sealed class ConnectorBrokerTests(PostgresServer postgres)
     }
 
     /// <summary>A sample of <paramref name="length"/> bytes that starts as a PNG does. Not a real picture.</summary>
-    private static byte[] SamplePicture(int length)
+    private static byte[] SamplePicture(int length) =>
+        SamplePicture(length, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+    /// <summary>A sample of <paramref name="length"/> bytes that starts with <paramref name="start"/>. Not a real picture.</summary>
+    private static byte[] SamplePicture(int length, byte[] start)
     {
         var picture = new byte[length];
         new Random(1520).NextBytes(picture);
-        byte[] signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-        signature.CopyTo(picture, 0);
+        start.CopyTo(picture, 0);
         return picture;
     }
 

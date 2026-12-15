@@ -412,6 +412,98 @@ public sealed class CuaDriverScreenTests : IDisposable
     }
 
     [Fact]
+    public async Task A_look_asks_the_driver_for_the_side_it_wants()
+    {
+        fake.Answers(CuaDriverScreen.DesktopStateTool, [], FakeDriver.Png(512, 288));
+        fake.Answers(CuaDriverScreen.WindowStateTool, new JsonObject { ["snapshot_id"] = "s1", ["tree_markdown"] = "- [1] button Send" }, FakeDriver.Png(640, 320));
+        fake.Answers(CuaDriverScreen.ClickTool, new JsonObject { ["effect"] = "confirmed" });
+        await using var screen = await fake.Start();
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var display = await screen.Capture(null, new ScreenPictureAsk(512, null), cancellation);
+        var window = await screen.Capture(Window, new ScreenPictureAsk(640, null), cancellation);
+        await screen.Click(Window, new ScreenTarget(null, 10, 20), ScreenButton.Left, false, false, cancellation);
+        fake.Answers(CuaDriverScreen.WindowStateTool, new JsonObject { ["snapshot_id"] = "s2" }, FakeDriver.Png(256, 128));
+        await screen.Capture(Window, new ScreenPictureAsk(1, null), cancellation);
+
+        (display.Width, display.Height, display.MediaType).Should().Be((512, 288, PictureFormat.Png));
+        (window.Width, window.Height, window.MediaType).Should().Be((640, 320, PictureFormat.Png));
+        window.Picture.Should().Equal(FakeDriver.Png(640, 320), "a picture the driver made at the side asked for is sent as it came");
+        var calls = fake.Calls();
+        ((int)calls[0].Arguments["max_image_dimension"]!).Should().Be(512);
+        ((int)calls[1].Arguments["max_image_dimension"]!).Should().Be(640);
+        ((double)calls[2].Arguments["x"]!, (double)calls[2].Arguments["y"]!).Should().Be((10, 20), "the driver's picture was the one sent");
+        ((int)calls[3].Arguments["max_image_dimension"]!).Should().Be(ConnectorLimits.MinPictureSide, "no side below the least is asked of the driver");
+    }
+
+    [Fact]
+    public async Task A_point_of_a_picture_made_smaller_here_is_a_point_of_the_drivers_own()
+    {
+        fake.Answers(CuaDriverScreen.WindowStateTool, new JsonObject { ["snapshot_id"] = "s1", ["tree_markdown"] = "- [1] button Send" }, FakeDriver.Png(2560, 1280));
+        fake.Answers(CuaDriverScreen.ClickTool, new JsonObject { ["effect"] = "confirmed" });
+        List<int> sides = [];
+        await using var screen = await fake.Start(FakeDriver.Plain with
+        {
+            AsPng = (_, side) =>
+            {
+                sides.Add(side);
+                return new ScreenCapture(FakeDriver.Png(side, side / 2), side, side / 2, null);
+            },
+        });
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var looked = await screen.Capture(Window, new ScreenPictureAsk(640, null), cancellation);
+        await screen.Click(Window, new ScreenTarget(null, 10, 20), ScreenButton.Left, false, false, cancellation);
+
+        sides.Should().Equal(640);
+        (looked.Width, looked.Height).Should().Be((640, 320), "a driver that sent more than was asked has its picture made smaller here");
+        var click = fake.Calls()[^1].Arguments;
+        ((double)click["x"]!, (double)click["y"]!).Should().Be((40, 80), "a point of the smaller picture is a point of the driver's own");
+    }
+
+    [Fact]
+    public async Task A_jpeg_comes_back_when_asked_and_the_png_when_none_can_be_made()
+    {
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 1, 2, 3];
+        fake.Answers(CuaDriverScreen.WindowStateTool, new JsonObject { ["snapshot_id"] = "s1", ["tree_markdown"] = "- [1] button Send" }, FakeDriver.Png(640, 320));
+        fake.Answers(CuaDriverScreen.ClickTool, new JsonObject { ["effect"] = "confirmed" });
+        List<(int Side, int Quality)> asked = [];
+        ScreenCapture? made = new(jpeg, 640, 320, null);
+        await using var screen = await fake.Start(FakeDriver.Plain with
+        {
+            AsJpeg = (_, side, quality) =>
+            {
+                asked.Add((side, quality));
+                return made;
+            },
+        });
+        var cancellation = TestContext.Current.CancellationToken;
+
+        var plain = await screen.Capture(Window, new ScreenPictureAsk(640, null), cancellation);
+        var small = await screen.Capture(Window, new ScreenPictureAsk(640, 70), cancellation);
+        made = null;
+        var unmade = await screen.Capture(Window, new ScreenPictureAsk(640, 70), cancellation);
+        made = new ScreenCapture(jpeg, 600, 300, null);
+        var misSized = await screen.Capture(Window, new ScreenPictureAsk(640, 70), cancellation);
+        made = new ScreenCapture(FakeDriver.Png(640, 320), 640, 320, null);
+        var notJpeg = await screen.Capture(Window, new ScreenPictureAsk(640, 70), cancellation);
+
+        asked.Should().Equal([(640, 70), (640, 70), (640, 70), (640, 70)], "the plain look asked for no JPEG");
+        plain.MediaType.Should().Be(PictureFormat.Png, "no JPEG is made unless one is asked for");
+        plain.Picture.Should().Equal(FakeDriver.Png(640, 320));
+        small.MediaType.Should().Be(PictureFormat.Jpeg);
+        small.Picture.Should().Equal(jpeg);
+        (small.Width, small.Height, small.Tree).Should().Be((640, 320, $"{CuaDriverScreen.TreeHeader}\n- [1] button Send"));
+
+        foreach (var fallback in new[] { unmade, misSized, notJpeg })
+        {
+            fallback.MediaType.Should().Be(PictureFormat.Png, "a look never fails for its encoding");
+            fallback.Picture.Should().Equal(FakeDriver.Png(640, 320));
+            (fallback.Width, fallback.Height).Should().Be((640, 320));
+        }
+    }
+
+    [Fact]
     public async Task A_line_longer_than_is_taken_ends_the_driver()
     {
         fake.Misbehaves(CuaDriverScreen.ScrollTool, "@too-long");

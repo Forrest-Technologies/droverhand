@@ -71,6 +71,27 @@ public sealed class PhonePictureTests
     }
 
     [Theory]
+    [InlineData(1080, 2400, 512, 230, 512)]
+    [InlineData(2400, 1080, 256, 256, 115)]
+    [InlineData(300, 200, 512, 300, 200)]
+    [InlineData(1080, 2400, 5000, 576, 1280)]
+    public void A_picture_asked_smaller_keeps_the_shape_and_its_side(int width, int height, int side, int pictureWidth, int pictureHeight) =>
+        PhonePicture.Scaled(width, height, side).Should().Be(new ScreenSize(pictureWidth, pictureHeight));
+
+    [Fact]
+    public void A_point_of_a_smaller_picture_lands_where_the_larger_one_would()
+    {
+        var window = new PhoneBounds(0, 100, 1080, 2300);
+        var picture = PhonePicture.Scaled(window.Width, window.Height, 512);
+
+        picture.Should().Be(new ScreenSize(251, 512));
+        PhonePicture.OnDisplay(window, picture, 125, 256).Should().Be((540, 1202));
+        PhonePicture.OnDisplay(window, picture, 250, 511).Should().Be((1077, 2297), "the last pixel lands inside the window");
+        PhonePicture.InPicture(window, picture, 540, 1200).Should().Be((125, 256), "a point a tree gives is in the smaller picture's pixels");
+        PhonePicture.OnDisplay(window, picture, 251, 0).Should().BeNull("the larger picture's pixels are outside the smaller one");
+    }
+
+    [Theory]
     [InlineData(-1, 0)]
     [InlineData(0, -1)]
     [InlineData(628, 0)]
