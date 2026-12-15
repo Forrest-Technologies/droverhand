@@ -103,10 +103,10 @@ public sealed partial class ReplyUsageViewModel(Guid runId, Func<Guid, Task<RunU
 
     #region Private Methods
 
-    private static string? Rate(RunUsageDetail usage) => usage.OutputTokensPerSecond switch
+    private static string? Rate(RunUsageDetail usage) => usage.ModelOutputRate switch
     {
         > 0 and < 0.1 => "<0.1",
-        > 0 and < double.PositiveInfinity => usage.OutputTokensPerSecond.Value.ToString("0.#", CultureInfo.InvariantCulture),
+        > 0 and < double.PositiveInfinity => usage.ModelOutputRate.Value.ToString("0.#", CultureInfo.InvariantCulture),
         _ => null,
     };
 

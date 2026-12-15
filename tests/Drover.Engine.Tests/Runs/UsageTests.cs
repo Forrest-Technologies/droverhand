@@ -107,7 +107,7 @@ public sealed class UsageTests(PostgresServer postgres)
         tree.Tree.Should().Be(await StoredRunSum(world, [root.Id, child.Id, grandchild.Id]));
         middle!.Tree.Should().Be(await StoredRunSum(world, [child.Id, grandchild.Id]), "a run's tree is the runs beneath it, not the whole tree it is in");
         single!.Own.Should().Be(new UsageFigure(0.02m, 20, 2));
-        single.OutputTokensPerSecond.Should().BeNull("a stored cost alone gives no model timing");
+        single.ModelOutputRate.Should().BeNull("a stored cost alone gives no model timing");
         single.Tree.Should().BeNull("a run that handed no work to another has no tree to show");
     }
 

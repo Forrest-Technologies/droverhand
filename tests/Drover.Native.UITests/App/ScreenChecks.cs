@@ -639,7 +639,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         };
         var usage = new RunUsageDetail(id, "USD", new UsageFigure(0.004m, 148_180, 33_921), null)
         {
-            OutputTokensPerSecond = 123.4,
+            ModelOutputRate = 123.4,
         };
         var options = new ChatEntryParameters("Sample bot", 0)
         {

@@ -88,7 +88,7 @@ public sealed class UsageService(
         var withBeneath = tree.Count > 1 ? Figure(await usage.SumRuns(tree, currency, cancellationToken)) : null;
         return new RunUsageDetail(runId, currency, Figure(own), withBeneath)
         {
-            OutputTokensPerSecond = own.OutputTokens > 0
+            ModelOutputRate = own.OutputTokens > 0
                 ? ModelRate(await events.ListEventsOfRun(runId, timingEvents, cancellationToken))
                 : null,
         };
