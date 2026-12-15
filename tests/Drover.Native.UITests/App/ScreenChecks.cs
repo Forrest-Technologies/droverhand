@@ -721,17 +721,22 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
         var service = new ToastService(TimeProvider.System);
         using var model = new ToastHostViewModel(service);
-        var screen = new Border();
+        var screen = new Border { Background = Tokens.Transparent, Child = Styles.Text("Sample page") };
         var host = new ToastHost(screen) { Width = 320, Height = 256, Model = model };
         var popup = new Popup { XamlRoot = root.XamlRoot, Child = host, IsOpen = true };
         try
         {
+            await Until("the page to fill its host", () => IsShown(screen) && screen.ActualHeight >= host.Height - 1 ? screen : null);
             service.Show("Sample saved.", ToastKind.Success);
             var message = await Until("the feedback to appear", () => Descendants(host).OfType<TextBlock>()
                 .FirstOrDefault(part => IsShown(part) && AutomationProperties.GetName(part) == "Success Sample saved."));
-            Require(BoundsIn(message, host).Bottom <= BoundsIn(screen, host).Top + 1, "feedback covers the page");
+            await Until("the page to move below the feedback", () =>
+                IsShown(message) && BoundsIn(message, host).Bottom <= BoundsIn(screen, host).Top + 1 ? screen : null);
+            Require(screen.ActualHeight + message.ActualHeight <= host.ActualHeight + 1,
+                $"feedback covers the page ({screen.ActualHeight} + {message.ActualHeight} in {host.ActualHeight})");
             model.Dismiss(service.Toasts.Single());
-            await Until("the page to reclaim the space", () => BoundsIn(screen, host).Top < 1 ? screen : null);
+            await Until("the page to reclaim the space", () =>
+                screen.ActualHeight >= host.Height - 1 && BoundsIn(screen, host).Top < 1 ? screen : null);
         }
         finally
         {
