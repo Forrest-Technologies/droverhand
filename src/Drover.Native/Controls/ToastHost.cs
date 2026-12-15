@@ -1,8 +1,8 @@
 namespace Drover.Native.Controls;
 
 /// <summary>
-/// The screen and its notifications. A pending action has space above the screen, and ordinary feedback floats
-/// below the header without taking pointer input.
+/// Notifications occupy their own space above the page. Their text can be swiped away without
+/// covering an editor or invoking the action beside it.
 /// </summary>
 public sealed class ToastHost : Grid
 {
@@ -13,11 +13,7 @@ public sealed class ToastHost : Grid
     // Keep the slots in the tree. Uno's browser accessibility can leave descendants of a shown-again slot hidden.
     private readonly Grid actionSlot = new();
 
-    private readonly Grid feedbackSlot = new()
-    {
-        IsHitTestVisible = false,
-        VerticalAlignment = VerticalAlignment.Top,
-    };
+    private readonly Grid feedbackSlot = new();
 
     private ToastHostViewModel? model;
 
@@ -34,12 +30,11 @@ public sealed class ToastHost : Grid
     public ToastHost(FrameworkElement screen)
     {
         RowDefinitions.Add(new() { Height = GridLength.Auto });
+        RowDefinitions.Add(new() { Height = GridLength.Auto });
         RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
 
         var inset = Tokens.Number("DvSpace3");
-        var header = Tokens.Number("DvSpace7") + Tokens.Number("DvSpace4");
-        actionSlot.Margin = new(inset, 0, inset, 0);
-        feedbackSlot.Margin = new(inset, header, inset, 0);
+        actionSlot.Margin = feedbackSlot.Margin = new(inset, 0, inset, 0);
         actionSlot.MaxWidth = feedbackSlot.MaxWidth = Tokens.Number("DvToastWidth");
         AutomationProperties.SetName(actionSlot, "Notification action");
 
@@ -47,7 +42,7 @@ public sealed class ToastHost : Grid
         var page = new Grid();
         AutomationProperties.SetName(page, "Current screen");
         page.Children.Add(screen);
-        SetRow(page, 1);
+        SetRow(page, 2);
         SetRow(feedbackSlot, 1);
         Children.Add(page);
         Children.Add(actionSlot);
@@ -155,8 +150,9 @@ public sealed class ToastHost : Grid
         AutomationProperties.SetName(message, kind is null ? toast.Message : $"{kind} {toast.Message}");
         AutomationProperties.SetLiveSetting(message, toast.Kind is ToastKind.Error ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
 
-        // The surface and text have no hit target. Leave the grid background unset so only its buttons can be hit.
-        var row = new Grid();
+        // Only the message is a swipe target. Undo and the keyboard dismissal keep their own buttons.
+        var gap = Tokens.Number("DvSpace1");
+        var row = new Grid { Margin = new(0, gap, 0, gap) };
         row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -174,7 +170,9 @@ public sealed class ToastHost : Grid
         });
         SetColumnSpan(surface, row.ColumnDefinitions.Count);
         row.Children.Add(surface);
-        row.Children.Add(message);
+        var grip = new Border { Background = Tokens.Transparent, Child = message };
+        row.Children.Add(grip);
+        _ = new SwipeDismiss(grip, row, () => model?.Dismiss(toast), up: true);
 
         var act = toast.Action is { } action ? AddActions(row, toast, action) : null;
         slot.Children.Add(row);
@@ -188,8 +186,6 @@ public sealed class ToastHost : Grid
 
     private PlainButton AddActions(Grid row, ToastMessage toast, ToastAction action)
     {
-        var gap = Tokens.Number("DvSpace1");
-        row.Margin = new(0, gap, 0, gap);
         var act = new PlainButton
         {
             Content = action.Label,

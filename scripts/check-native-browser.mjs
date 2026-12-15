@@ -3970,6 +3970,15 @@ async function checkPastedAndDroppedFiles(page, uploadedFiles, width, theme) {
     assert.equal(await field.evaluate(node => document.activeElement === node), true, 'The error leaves focus in the composer.');
     assert.equal(await page.getByRole('button', { name: /^Dismiss:/ }).count(), 0, 'Routine errors need no dismissal.');
     await page.screenshot({ path: path.join(pictures, `toast-error-${width}-${theme}.png`) });
+    if (width === 360) {
+        const x = toastBounds.x + toastBounds.width / 4;
+        const y = toastBounds.y + toastBounds.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + 112, y, { steps: 8 });
+        await page.mouse.up();
+        await pasteFailed.waitFor({ state: 'detached', timeout: 1500 });
+    }
     await pasteFailed.waitFor({ state: 'detached', timeout: 8000 });
     assert.equal(uploadedFiles.length, 2, 'Nothing of a paste that failed is uploaded.');
 

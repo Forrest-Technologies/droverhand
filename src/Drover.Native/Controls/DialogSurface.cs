@@ -65,6 +65,8 @@ internal sealed partial class DialogSurface
         top.Children.Add(title);
         top.Children.Add(close);
         header.Child = top;
+        header.Background = Tokens.Transparent;
+        _ = new SwipeDismiss(header, safeArea, CloseFromBack, down: true);
         header.Padding = Tokens.Space("DvSpace3", "DvSpace1");
         header.BorderThickness = new(0, 0, 0, Tokens.Number("DvBorder"));
 

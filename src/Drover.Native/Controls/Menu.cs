@@ -20,6 +20,8 @@ public sealed class Menu : Grid
 
     private readonly Flyout flyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
 
+    private readonly SwipeDismiss swipe;
+
     private MenuItem? afterClose;
 
     private FrameworkElement? opener;
@@ -42,6 +44,8 @@ public sealed class Menu : Grid
         trigger.Click += (_, _) => OpenAt(trigger);
         Children.Add(trigger);
 
+        list.Background = Tokens.Transparent;
+        swipe = new SwipeDismiss(list, list, Close);
         flyout.Content = list;
         flyout.Opened += (_, _) => FirstFocus()?.TakeFocus();
         flyout.Closed += (_, _) =>
@@ -290,6 +294,11 @@ public sealed class Menu : Grid
     // button as the place to return to.
     private void Choose(object sender, RoutedEventArgs args)
     {
+        if (swipe.Dragging)
+        {
+            return;
+        }
+
         var item = (MenuItem)sender;
         if (item.OpensFlyout)
         {

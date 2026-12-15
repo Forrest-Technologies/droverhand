@@ -84,6 +84,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 #if __IOS__
                 await Step("render call audio offline", CheckIosAudio);
 #endif
+                await Step("notification position and swipe", NotificationSwipe);
                 await Step("sentence rule", SentenceRule);
                 await Step("composer bounds", ComposerBounds);
                 await Step("model picker", ModelPicker);
@@ -708,6 +709,37 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     /// The check server has no speech model. So the Voice page says what voice needs and its link goes to Models, at
     /// both widths the app must work at, and the conversation shows no control of voice: no microphone and no Call.
     /// </summary>
+    private async Task NotificationSwipe()
+    {
+        Require(SwipeDismiss.Reached(100, 2, 360, true, false) && SwipeDismiss.Reached(-100, 2, 360, true, false),
+            "a toast must dismiss to either side");
+        Require(SwipeDismiss.Reached(1, -100, 360, true, false) && SwipeDismiss.Reached(1, 100, 360, false, true),
+            "a toast can go up and a sheet can go down");
+        Require(!SwipeDismiss.Reached(8, 0, 360, true, false) && !SwipeDismiss.Reached(80, 80, 360, false, true)
+            && !SwipeDismiss.Reached(0, 100, 360, false, false), "short, diagonal and scrolling gestures must cancel");
+
+        var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
+        var service = new ToastService(TimeProvider.System);
+        using var model = new ToastHostViewModel(service);
+        var screen = new Border();
+        var host = new ToastHost(screen) { Width = 320, Height = 256, Model = model };
+        var popup = new Popup { XamlRoot = root.XamlRoot, Child = host, IsOpen = true };
+        try
+        {
+            service.Show("Sample saved.", ToastKind.Success);
+            var message = await Until("the feedback to appear", () => Descendants(host).OfType<TextBlock>()
+                .FirstOrDefault(part => IsShown(part) && AutomationProperties.GetName(part) == "Success Sample saved."));
+            Require(BoundsIn(message, host).Bottom <= BoundsIn(screen, host).Top + 1, "feedback covers the page");
+            model.Dismiss(service.Toasts.Single());
+            await Until("the page to reclaim the space", () => BoundsIn(screen, host).Top < 1 ? screen : null);
+        }
+        finally
+        {
+            host.Model = null;
+            popup.IsOpen = false;
+        }
+    }
+
     private async Task VoicePage()
     {
         var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
