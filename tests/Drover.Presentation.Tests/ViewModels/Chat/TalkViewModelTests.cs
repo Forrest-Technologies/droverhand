@@ -1054,6 +1054,14 @@ public sealed class TalkViewModelTests : WorkspaceTest
         Talk.SideChatsLabel.Should().Be("Side chats");
         Talk.CanDeleteOpenSideChat.Should().BeFalse();
         Talk.RailUp(botId).Should().Be(Addresses.Project(project.Id));
+        await Do(() =>
+        {
+            Talk.CloseRailFromKeyboard().Should().BeTrue();
+            return Task.CompletedTask;
+        });
+        Navigator.Current.Should().Be(Addresses.Project(project.Id));
+        await Go(Addresses.ProjectChat(project.Id, botId, chat.Id));
+        await Until(() => Talk.OpenProjectId.Should().Be(project.Id));
         await StepBack(BackStep.Closed);
         Navigator.Current.Should().Be(Addresses.Project(project.Id));
     }

@@ -234,6 +234,7 @@ internal sealed class TalkWorkspace : Grid
             QueueDraw();
         };
         railBox.KeyDown += CloseRailOnEscape;
+        railUp.Click += (_, _) => model.ReturnToProject();
         SizeChanged += (_, _) => FitOrDraw();
         this.WhenShownOrRethemed(Paint);
         Draw();
@@ -872,7 +873,8 @@ internal sealed class TalkWorkspace : Grid
         railUp.Icon = model.RailCloses ? IconName.Close : IconName.ArrowLeft;
         railUp.Label = model.OpenProjectId is not null ? "Back to project" : model.RailCloses ? model.CloseRailName : model.AllSideChatsName;
         sideActions.AccessibleLabel = model.OpenProjectId is not null ? "More project chat actions" : "More side chat actions";
-        railUp.Address = model.RailUp(shown.Id);
+        railUp.Address = model.OpenProjectId is null ? model.RailUp(shown.Id) : null;
+        AutomationProperties.SetAutomationId(railUp, model.OpenProjectId is null ? string.Empty : "ProjectChatBack");
         railBot.Text = model.Side is SideView.Work ? model.WorkName : shown.Name;
         railTitle.Text = model.SideTitle;
         var callPane = model.Side is SideView.Chat or SideView.New ? model.SidePane : null;

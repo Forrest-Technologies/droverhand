@@ -532,6 +532,14 @@ public sealed class TalkViewModel(
             ? Addresses.Project(projectId)
             : MainAddressBeforeSideChat ?? (RailCloses ? Addresses.Talk(botId) : Addresses.SideChats(botId));
 
+    public void ReturnToProject()
+    {
+        if (OpenProjectId is { } projectId)
+        {
+            navigator.ReturnTo(Addresses.Project(projectId));
+        }
+    }
+
     /// <summary>Reads the space again after it could not be read, then does what opening the address does.</summary>
     public Task Retry() => Rendered(ReloadSpace());
 
@@ -593,6 +601,12 @@ public sealed class TalkViewModel(
         if (!CanShowRail || Shown is not { } bot || HasRailDraft)
         {
             return false;
+        }
+
+        if (OpenProjectId is not null)
+        {
+            ReturnToProject();
+            return true;
         }
 
         (railOpener, focusRailOpener) = (Side.Way(), true);

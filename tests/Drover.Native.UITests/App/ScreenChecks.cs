@@ -94,6 +94,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("picker and quick replies", PickerCards);
                 await Step("back", Back);
                 await Step("projects list", ProjectsList);
+                await Step("project chat and return", ProjectChat);
                 await Step("project back", ProjectBack);
                 await Step("target sizes", TargetSizes);
                 await Step("responsive controls", ResponsiveControls);
@@ -1036,6 +1037,29 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         .FirstOrDefault(element => element.Open)
         ?? throw new CheckFailedException("no dialog is open");
 #endif
+
+    private async Task ProjectChat()
+    {
+        var id = settings.ProjectId ?? throw new CheckFailedException("no project for a chat");
+        var navigator = ((App)Application.Current).Services.GetRequiredService<Navigator>();
+        var folder = Addresses.Project(id);
+        navigator.NavigateTo(folder);
+        await Press("NewProjectChat");
+        await Shown("ProjectChatBack");
+        await Shown("ComposerField");
+        var address = navigator.Current;
+        Require(address.StartsWith($"{folder}/chat/", StringComparison.Ordinal), "the project opened a side chat");
+        await Press("ProjectChatBack");
+        await Until("the project without a duplicate history entry", () =>
+            navigator.Current == folder && navigator.Previous != address ? Find("ProjectChatRow") : null);
+        await Press("ProjectChatRow");
+        await Shown("ProjectChatBack");
+        Require(navigator.Current == address, "the project did not reopen the same conversation");
+        navigator.StepBack();
+        await Until("Back to the folder", () => navigator.Current == folder ? Find("ProjectChatRow") : null);
+        navigator.NavigateTo(Addresses.Home);
+        await Shown("CrewRow");
+    }
 
     /// <summary>
     /// The header's back button on a project takes a person to the projects screen, at both widths the app must work

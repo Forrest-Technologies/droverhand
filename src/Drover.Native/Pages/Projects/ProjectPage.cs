@@ -483,6 +483,7 @@ public sealed class ProjectPage : Screen
             IsEnabled = model.Working is null,
             Visibility = active.Count > 0 ? Visibility.Visible : Visibility.Collapsed,
         };
+        AutomationProperties.SetAutomationId(start, "NewProjectChat");
         start.Click += async (_, _) =>
         {
             if (active.Count == 1)
@@ -732,6 +733,7 @@ public sealed class ProjectPage : Screen
         var card = new ListCard
         {
             Title = label,
+            LinkAutomationId = "ProjectChatRow",
             Facts = string.IsNullOrWhiteSpace(thread.Title) ? null : bot?.Name,
             Leading = new Icon { NameOfIcon = IconName.Conversation, VerticalAlignment = VerticalAlignment.Center },
             Status = Styles.Text(thread.LastActivityAt.ToLocalTime().ToString("d", CultureInfo.CurrentCulture), "DvTextCaption"),
