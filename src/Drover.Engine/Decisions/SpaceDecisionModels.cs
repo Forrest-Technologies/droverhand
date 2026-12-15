@@ -34,6 +34,8 @@ public sealed class SpaceDecisionModels(
         return new SpaceDecisionModel(provider.CreateClient(new ModelEndpoint(provider.Kind, address), key, connection.Model), connection.Model, connection.Id)
         {
             Pricing = new ModelPricing { InputPerMillion = connection.InputPricePerMillion },
+            ReadsPictures = provider.ReadsPictures,
+            LocatesInPictures = provider.LocatesInPictures,
         };
     }
 

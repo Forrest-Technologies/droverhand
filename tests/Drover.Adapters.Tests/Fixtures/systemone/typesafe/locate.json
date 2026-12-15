@@ -1,0 +1,48 @@
+{
+  "provenance": "captured",
+  "note": "Captured on 2026-12-15 from a real TypeSafe answer to a request whose state had text fields and one 480x320 PNG under a reference, with two noul and two box questions. The body is as returned except the question names, which are changed to the adapter's wire names (visible to q1, target to q2, step_done to q3, quit to q4); every value is unchanged. Headers were not kept.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "*",
+      "status": 200,
+      "body": {
+        "model": "jev-1.14.0",
+        "answers": {
+          "q4": {
+            "type": "box",
+            "box": {
+              "top": 0.69,
+              "bottom": 0.87,
+              "left": 0.09,
+              "right": 0.38
+            },
+            "confidence": 0.89
+          },
+          "q3": {
+            "type": "noul",
+            "noul": 0.01
+          },
+          "q2": {
+            "type": "box",
+            "box": {
+              "top": 0.69,
+              "bottom": 0.87,
+              "left": 0.63,
+              "right": 0.94
+            },
+            "confidence": 0.28
+          },
+          "q1": {
+            "type": "noul",
+            "noul": 0.99
+          }
+        },
+        "usage": {
+          "input_tokens": 828,
+          "output_tokens": 69
+        }
+      }
+    }
+  ]
+}

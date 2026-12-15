@@ -176,6 +176,7 @@ public static class BotViews
             NeedsReview = view.NeedsReview,
             DefinitionHash = view.Tool.DefinitionHash,
             Reviewed = reviewed is null ? null : new ToolDefinitionSnapshot(reviewed.Title, reviewed.Description, reviewed.InputSchema),
+            Setup = view.Setup,
         };
     }
 

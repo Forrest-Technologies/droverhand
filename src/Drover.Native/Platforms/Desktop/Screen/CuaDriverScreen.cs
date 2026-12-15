@@ -146,25 +146,35 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
     public async Task<string?> Focused(CancellationToken cancellationToken) =>
         (await List(cancellationToken)).Where(window => window.Front is not null).MaxBy(window => window.Front)?.Id;
 
-    public async Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken)
+    public Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken) =>
+        Capture(window, new ScreenPictureAsk(ConnectorLimits.MaxPictureSide, null), cancellationToken);
+
+    /// <summary>
+    /// The driver is asked for the picture at the side wanted. A JPEG is made here from what it sent, and where that
+    /// cannot be done the PNG at that side goes instead: a look never fails for its encoding.
+    /// </summary>
+    public async Task<ScreenCapture> Capture(string? window, ScreenPictureAsk ask, CancellationToken cancellationToken)
     {
+        var side = Math.Clamp(ask.Side, ConnectorLimits.MinPictureSide, ConnectorLimits.MaxPictureSide);
+        var wanted = ask with { Side = side };
+
         if (window is null)
         {
             var display = await Call(
                 DesktopStateTool,
-                new JsonObject { ["max_image_dimension"] = ConnectorLimits.MaxPictureSide },
+                new JsonObject { ["max_image_dimension"] = side },
                 LookLimit,
                 cancellationToken);
-            return Pictured(null, display, null);
+            return Pictured(null, display, null, wanted);
         }
 
-        var (answer, tree) = await WindowState(window, true, cancellationToken);
-        return Pictured(window, answer, tree);
+        var (answer, tree) = await WindowState(window, side, cancellationToken);
+        return Pictured(window, answer, tree, wanted);
     }
 
     public async Task<string?> ReadTree(string window, CancellationToken cancellationToken)
     {
-        var (_, tree) = await WindowState(window, false, cancellationToken);
+        var (_, tree) = await WindowState(window, null, cancellationToken);
         return tree;
     }
 
@@ -426,20 +436,24 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
         return listed;
     }
 
-    /// <summary>Refresh the element snapshot for either kind of look. Only a picture establishes a scale.</summary>
+    /// <summary>
+    /// Refresh the element snapshot for either kind of look: with a picture at most <paramref name="side"/> on its
+    /// longest side, or with none. Only a picture establishes a scale.
+    /// </summary>
     private async Task<(DriverAnswer Answer, string? Tree)> WindowState(
         string window,
-        bool picture,
+        int? side,
         CancellationToken cancellationToken)
     {
+        var picture = side is not null;
         var arguments = Target(window).Arguments();
         arguments["include_screenshot"] = picture;
         arguments["include_accessibility_tree"] = true;
         arguments["tree_format"] = "markdown";
 
-        if (picture)
+        if (side is { } longest)
         {
-            arguments["max_image_dimension"] = ConnectorLimits.MaxPictureSide;
+            arguments["max_image_dimension"] = longest;
         }
 
         var answer = await Call(WindowStateTool, arguments, picture ? LookLimit : CallLimit, cancellationToken);
@@ -475,10 +489,11 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
     }
 
     /// <summary>
-    /// The picture of an answer as a PNG no longer than a picture may be on its longest side. The driver is asked for
-    /// that size; where it sent another, or another format, the system's own picture code makes it one.
+    /// The picture of an answer as a PNG no longer than the side asked for, or a JPEG of it where one was asked for
+    /// and can be made. The driver is asked for that size; where it sent another, or another format, the system's own
+    /// picture code makes it one.
     /// </summary>
-    private ScreenCapture Pictured(string? window, DriverAnswer answer, string? tree)
+    private ScreenCapture Pictured(string? window, DriverAnswer answer, string? tree, ScreenPictureAsk ask)
     {
         if (answer.IsError || answer.Picture is not { Length: > 0 } picture)
         {
@@ -486,11 +501,14 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
         }
 
         var (width, height) = PngSize(picture);
-        var sent = width is >= 1 and <= ConnectorLimits.MaxPictureSide && height is >= 1 and <= ConnectorLimits.MaxPictureSide
+        var png = Math.Min(width, height) >= 1 && Math.Max(width, height) <= ask.Side
             ? new ScreenCapture(picture, width, height, tree)
-            : system.AsPng(picture, ConnectorLimits.MaxPictureSide) is { } made
+            : system.AsPng(picture, ask.Side) is { } made
                 ? made with { Tree = tree }
                 : throw new DriverFailedException("The screen driver's picture could not be read.");
+        var sent = ask.Quality is { } quality && AsJpeg(picture, ask.Side, quality, png) is { } jpeg
+            ? jpeg with { Tree = tree }
+            : png;
 
         if (window is not null)
         {
@@ -502,6 +520,17 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
 
         return sent;
     }
+
+    /// <summary>
+    /// The picture as a JPEG at <paramref name="quality"/>, the same size as the PNG it stands in for, or null where it
+    /// cannot be made so.
+    /// </summary>
+    private ScreenCapture? AsJpeg(byte[] picture, int side, int quality, ScreenCapture png) =>
+        system.AsJpeg?.Invoke(picture, side, quality) is { } jpeg
+        && PictureFormat.MediaType(jpeg.Picture) == PictureFormat.Jpeg
+        && (jpeg.Width, jpeg.Height) == (png.Width, png.Height)
+            ? jpeg with { MediaType = PictureFormat.Jpeg }
+            : null;
 
     /// <summary>
     /// What an action came to, read from the driver's codes. An action it refused for want of the foreground is the
@@ -661,13 +690,15 @@ internal sealed class CuaDriverScreen(DriverProcess driver, ScreenSystem system,
 
 /// <summary>
 /// What the screen asks of the system itself, beside the driver: the name of the program a window belongs to, whether
-/// the computer is locked, whether a program runs as administrator, and a picture made a PNG of a size that can be
-/// sent, and what finds the program a name or a link would start. Read from the system and not from the driver, since
-/// refusals go by them. With no opening, nothing opens by name or link.
+/// the computer is locked, whether a program runs as administrator, and a picture made a PNG, or a JPEG at a quality,
+/// of a size that can be sent, and what finds the program a name or a link would start. Read from the system and not
+/// from the driver, since refusals go by them. With no opening, nothing opens by name or link; with no way to make a
+/// JPEG, a look asked for one gets the PNG.
 /// </summary>
 internal sealed record ScreenSystem(
     Func<int, string?> AppOf,
     Func<CancellationToken, Task<bool>> Locked,
     Func<int, bool> Elevated,
     Func<byte[], int, ScreenCapture?> AsPng,
-    DesktopOpening? Opening = null);
+    DesktopOpening? Opening = null,
+    Func<byte[], int, int, ScreenCapture?>? AsJpeg = null);

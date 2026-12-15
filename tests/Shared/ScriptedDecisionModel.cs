@@ -112,6 +112,10 @@ public sealed class ScriptedDecisionProvider : IDecisionModelProvider
 
     public DecisionAddressRule AddressRule => DecisionAddressRule.Address;
 
+    public bool ReadsPictures => false;
+
+    public bool LocatesInPictures => false;
+
     public ScriptedDecisionModel Model { get; } = new();
 
     public ConnectionTestResult TestResult { get; set; } = ConnectionTestResult.Ok("Connected. Answered in 12 ms.");

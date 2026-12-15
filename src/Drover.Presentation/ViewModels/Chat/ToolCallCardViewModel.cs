@@ -20,6 +20,8 @@ public sealed class ToolCallCardViewModel : ObservableObject
 
     private const int PreviewLength = 240;
 
+    private const string PlanTool = "local.pilot";
+
     private bool open;
 
     private bool forgetting;
@@ -111,8 +113,14 @@ public sealed class ToolCallCardViewModel : ObservableObject
     /// <summary>Why a command could not run, under the card whether it is open or closed.</summary>
     public string? ErrorLine => Card.CommandError;
 
-    /// <summary>The first line a finished command printed, under the card while it is closed.</summary>
-    public string? PreviewLine => Card.CommandError is null && !Open ? OutputPreview : null;
+    /// <summary>
+    /// Under the card while it is closed: the first line a finished command printed, or the step a plan on the
+    /// person's screen is at while it is worked through.
+    /// </summary>
+    public string? PreviewLine => Card.CommandError is null && !Open ? LatestStep ?? OutputPreview : null;
+
+    /// <summary>What the line under the card is, for a person who cannot see where it sits.</summary>
+    public string PreviewLabel => LatestStep is null ? PreviewName : LatestStepName;
 
     /// <summary>The color a success marks the frame's edge with, for a moment.</summary>
     public const string SucceededEdge = "DvOk";
@@ -150,6 +158,33 @@ public sealed class ToolCallCardViewModel : ObservableObject
     public string ForgetName => $"Forget the note: {Card.NoteText}";
 
     public string ChangedSinceLine => MemoryWords.ChangedSince(BotName);
+
+    // A plan on a person's screen prints one short line for each thing it does. While it runs, the last is where it is.
+    private string? LatestStep
+    {
+        get
+        {
+            if (!Card.IsLive || Card.Tool != PlanTool)
+            {
+                return null;
+            }
+
+            for (var index = Card.Output.Count - 1; index >= 0; index--)
+            {
+                var text = Card.Output[index].Text.AsSpan().TrimEnd();
+
+                if (text.Length == 0)
+                {
+                    continue;
+                }
+
+                var line = text[(text.LastIndexOfAny('\r', '\n') + 1)..].Trim();
+                return line.Length <= PreviewLength ? line.ToString() : $"{line[..PreviewLength].TrimEnd()}…";
+            }
+
+            return null;
+        }
+    }
 
     private string? OutputPreview
     {
@@ -252,6 +287,8 @@ public sealed class ToolCallCardViewModel : ObservableObject
     public const string OpenMemory = "Open Memory to see it";
 
     public const string PreviewName = "Command output preview";
+
+    public const string LatestStepName = "Latest step";
 
     #endregion
 

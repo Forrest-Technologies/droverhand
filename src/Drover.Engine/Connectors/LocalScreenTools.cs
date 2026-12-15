@@ -35,6 +35,13 @@ public static class LocalScreenTools
     public const string ClipboardWriteName = "local.clipboard_write";
     public const string NotificationsName = "local.notifications";
 
+    /// <summary>
+    /// The fast lane. It is a screen tool in every rule that says who may use a screen, and it is not one of
+    /// <see cref="Names"/>: it is offered only where the space has a decision model, so the ten can be counted on
+    /// without it.
+    /// </summary>
+    public const string PilotName = "local.pilot";
+
     public const string NeverAPassword =
         "Never type a password. Ask the person in the conversation to type it on their own screen, then continue.";
 
@@ -75,7 +82,10 @@ public static class LocalScreenTools
 
     #region Public Methods
 
-    /// <summary>Registers the ten tools on every server: they need no sandbox provider, only a computer that offers its screen.</summary>
+    /// <summary>
+    /// Registers the ten tools, and the fast lane over them, on every server: they need no sandbox provider, only a
+    /// computer that offers its screen.
+    /// </summary>
     public static IServiceCollection AddLocalScreenTools(this IServiceCollection services)
     {
         services.TryAddSingleton<ScreenDescriber>();
@@ -90,12 +100,16 @@ public static class LocalScreenTools
         services.AddSingleton(provider => ClipboardRead(provider.GetRequiredService<LocalScreens>()));
         services.AddSingleton(provider => ClipboardWrite(provider.GetRequiredService<LocalScreens>()));
         services.AddSingleton(provider => Notifications(provider.GetRequiredService<LocalScreens>()));
+        services.AddOptions<PilotOptions>();
+        services.AddSingleton<PilotWatcher>();
+        services.AddSingleton<LocalPilot>();
+        services.AddSingleton(provider => Pilot(provider.GetRequiredService<LocalScreens>(), provider.GetRequiredService<LocalPilot>()));
         return services;
     }
 
     /// <summary>True for a screen tool, by its name in the catalog or as the model calls it.</summary>
     public static bool IsScreenTool(string name) =>
-        Names.Any(screen => screen == name || BuiltinTool.ModelName(screen) == name);
+        Names.Append(PilotName).Any(screen => screen == name || BuiltinTool.ModelName(screen) == name);
 
     /// <summary>
     /// A screen tool's description for one run: the tool's own words, then the system each computer the run may use
@@ -324,6 +338,54 @@ public static class LocalScreenTools
             [],
             ToolSensitivity.Read,
             screens.Notifications);
+
+    public static BuiltinTool Pilot(LocalScreens screens, LocalPilot pilot) =>
+        Screen(
+            screens,
+            PilotName,
+            "Work through a plan on my computer",
+            $"""
+            Carries out a short plan in one window, fast: a small decision model picks each click, key and scroll
+            from what the screen shows, so you spend one call where local_click and local_type would take many. Use
+            it for routine stretches such as filling a form or stepping through menus. Look at the window first,
+            then write steps that each say what to do (intent) and what the screen shows once it is done (expect).
+            The small model only selects; it cannot write. Text to type comes from a step's inputs, so put every
+            value there. Mark commit true on a step that sends, pays, buys, deletes, submits or publishes: the plan
+            stops before it and you do that step yourself. The result says why it stopped (done, stuck,
+            needs_planner, needs_person, person_took_over, steered, budget, device_gone), at which step, and the
+            screen then. Go on from there with the other screen tools or a new plan. {NeverAPassword} {Untrusted}
+            """,
+            $$"""
+            {{WindowProperty.Trim()}},
+            "goal": { "type": "string", "maxLength": {{PilotPlan.MaxGoalCharacters}}, "description": "What to get done, in one sentence." },
+            "steps": {
+                "type": "array", "minItems": 1, "maxItems": {{PilotPlan.MaxSteps}},
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "maxLength": {{PilotPlan.MaxInputNameCharacters}} },
+                        "intent": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}}, "description": "What to do, in one sentence." },
+                        "expect": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}}, "description": "What the screen shows once the step is done." },
+                        "find": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}}, "description": "What the control looks like, for a screen read by picture: \"the green Play button\"." },
+                        "inputs": {
+                            "type": "object", "additionalProperties": { "type": "string", "maxLength": {{ConnectorLimits.MaxTypedCharacters}} },
+                            "description": "Names and the exact texts this step may type. At most {{PilotPlan.MaxInputs}}."
+                        },
+                        "commit": { "type": "boolean", "description": "True for a step that cannot be undone. The plan stops before it." },
+                        "hint": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}} }
+                    },
+                    "required": ["intent", "expect"]
+                }
+            },
+            "budget": {
+                "type": "object",
+                "properties": { "actions": { "type": "integer", "minimum": 1 }, "seconds": { "type": "integer", "minimum": 1 } },
+                "description": "Fewer actions or seconds than the server allows."
+            }
+            """,
+            ["window", "goal", "steps"],
+            ToolSensitivity.Write,
+            pilot.Run);
 
     #endregion
 

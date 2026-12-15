@@ -31,23 +31,30 @@ public static class PhonePicture
     /// The size of the picture of an area: the area's own shape, its longest side at most
     /// <see cref="ConnectorLimits.MaxPictureSide"/>, never made larger than it is.
     /// </summary>
-    public static ScreenSize Scaled(int width, int height)
+    public static ScreenSize Scaled(int width, int height) => Scaled(width, height, ConnectorLimits.MaxPictureSide);
+
+    /// <summary>
+    /// The size of the picture of an area: the area's own shape, its longest side at most <paramref name="side"/>,
+    /// which is held to <see cref="ConnectorLimits.MaxPictureSide"/>, never made larger than it is.
+    /// </summary>
+    public static ScreenSize Scaled(int width, int height, int side)
     {
         if (width < 1 || height < 1)
         {
             return new ScreenSize(0, 0);
         }
 
+        var most = Math.Clamp(side, 1, ConnectorLimits.MaxPictureSide);
         var longest = Math.Max(width, height);
 
-        if (longest <= ConnectorLimits.MaxPictureSide)
+        if (longest <= most)
         {
             return new ScreenSize(width, height);
         }
 
         return new ScreenSize(
-            Math.Max(1, (int)((long)width * ConnectorLimits.MaxPictureSide / longest)),
-            Math.Max(1, (int)((long)height * ConnectorLimits.MaxPictureSide / longest)));
+            Math.Max(1, (int)((long)width * most / longest)),
+            Math.Max(1, (int)((long)height * most / longest)));
     }
 
     /// <summary>

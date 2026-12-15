@@ -33,6 +33,7 @@ public static partial class ToolCards
         ("local.list_files", new("Listing files on your computer", "Listed files on your computer", "list files on your computer")),
         ("local.browser", new("Using your browser", "Used your browser", "use your browser")),
         ("local.agent", new("Asking an agent on your computer", "Asked an agent on your computer", "ask an agent on your computer")),
+        ("local.pilot", new("Working through a plan on your screen", "Worked through a plan on your screen", ScreenAsk)),
         ("computer.screenshot", new("Taking a screenshot", "Took a screenshot", "take a screenshot")),
         ("computer.click", new("Clicking", "Clicked", "click")),
         ("computer.type", new("Typing", "Typed", "type")),
@@ -400,6 +401,7 @@ public static partial class ToolCards
             "local.read_file" or "local.write_file" or "local.list_files" => Text(values, "path"),
             "local.browser" => OneLine(Text(values, "action")),
             "local.agent" => OneLine(Text(values, "prompt")),
+            "local.pilot" => OneLine(Text(values, "goal")),
             _ => Generic(values),
         };
     }
@@ -457,7 +459,8 @@ public static partial class ToolCards
                 ("Computer", Detail(ToolApprovalRequested.ComputerDetail)),
                 ("What this allows", Detail(ToolApprovalRequested.ConsentDetail)),
             ],
-            "local.windows" or "local.look" or "local.click" or "local.type" or "local.key" or "local.scroll" or "local.open" or "local.clipboard_read" or "local.clipboard_write" or "local.notifications" =>
+            "local.windows" or "local.look" or "local.click" or "local.type" or "local.key" or "local.scroll" or "local.open" or "local.clipboard_read" or "local.clipboard_write" or "local.notifications"
+                or "local.pilot" =>
             [
                 ("What this allows", Detail(ToolApprovalRequested.ConsentDetail)),
             ],

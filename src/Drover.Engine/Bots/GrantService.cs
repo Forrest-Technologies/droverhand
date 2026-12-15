@@ -12,7 +12,8 @@ public sealed record BotToolView(
     bool NeedsReview,
     GrantEffect? Ceiling,
     string? CeilingBotName,
-    bool AlwaysAsks = false);
+    bool AlwaysAsks = false,
+    string? Setup = null);
 
 /// <summary>The result of setting a grant. With neither a tool nor a problem, there is no such bot or tool.</summary>
 public sealed record GrantChange(BotToolView? Tool, string? Problem)
@@ -38,6 +39,8 @@ public sealed class GrantService(
     ToolRepository tools,
     ToolConnectionRepository connections,
     ToolCatalog catalog,
+    DecisionConnectionRepository decisions,
+    IOptions<DeploymentPolicyOptions> deployment,
     AuditLog audit,
     ILogger<GrantService> logger)
 {
@@ -55,10 +58,13 @@ public sealed class GrantService(
         var ceilings = parent is null ? null : await tools.ListEffectiveGrants(parent.Id, cancellationToken);
         var own = (await tools.ListOwnGrants(botId, cancellationToken)).ToDictionary(grant => grant.ToolId);
         var byId = (await connections.ListConnections(cancellationToken)).ToDictionary(connection => connection.Id);
+        var all = await ListAllTools(cancellationToken);
+        var setup = await PilotSetup(all, cancellationToken);
 
-        return [.. (await ListAllTools(cancellationToken)).Select(tool => View(tool, byId, own.GetValueOrDefault(tool.Id), parent, ceilings) with
+        return [.. all.Select(tool => View(tool, byId, own.GetValueOrDefault(tool.Id), parent, ceilings) with
         {
             AlwaysAsks = catalog.AlwaysAsks(tool),
+            Setup = IsPilot(tool) ? setup : null,
         })];
     }
 
@@ -97,13 +103,18 @@ public sealed class GrantService(
 
         var own = (await tools.ListOwnGrants(botId, cancellationToken)).ToDictionary(grant => grant.ToolId);
         var byId = (await connections.ListConnections(cancellationToken)).ToDictionary(connection => connection.Id);
+        var setup = await PilotSetup(wanted.Select(change => all[change.ToolId]), cancellationToken);
         List<BotToolView> changed = [];
 
         foreach (var change in wanted)
         {
             var tool = all[change.ToolId];
             var stored = await Write(bot, tool, own.GetValueOrDefault(tool.Id), change.Effect, actorUserId, cancellationToken);
-            changed.Add(View(tool, byId, stored, parent, ceilings) with { AlwaysAsks = catalog.AlwaysAsks(tool) });
+            changed.Add(View(tool, byId, stored, parent, ceilings) with
+            {
+                AlwaysAsks = catalog.AlwaysAsks(tool),
+                Setup = IsPilot(tool) ? setup : null,
+            });
         }
 
         return new GrantsChange(changed, null);
@@ -177,6 +188,7 @@ public sealed class GrantService(
 
         var own = (await tools.ListOwnGrants(botId, cancellationToken)).ToDictionary(grant => grant.ToolId);
         var byId = (await connections.ListConnections(cancellationToken)).ToDictionary(connection => connection.Id);
+        var setup = await PilotSetup(wanted.Select(change => all[change.ToolId]), cancellationToken);
         List<BotToolView> changed = [];
 
         foreach (var change in wanted)
@@ -186,7 +198,11 @@ public sealed class GrantService(
                 ? GrantEffect.Ask
                 : change.Effect;
             var stored = await Write(bot, tool, own.GetValueOrDefault(tool.Id), effect, actor, allowDirect: false, cancellationToken);
-            changed.Add(View(tool, byId, stored, parent, parentCeilings) with { AlwaysAsks = catalog.AlwaysAsks(tool) });
+            changed.Add(View(tool, byId, stored, parent, parentCeilings) with
+            {
+                AlwaysAsks = catalog.AlwaysAsks(tool),
+                Setup = IsPilot(tool) ? setup : null,
+            });
         }
 
         return new GrantsChange(changed, null);
@@ -298,6 +314,30 @@ public sealed class GrantService(
         return wanted > ceiling
             ? $"{parent.Name} has {subject} set to ask. Raise it on {parent.Name} first."
             : null;
+    }
+
+    private static bool IsPilot(Tool tool) =>
+        tool is { SourceKind: ToolSourceKind.Builtin, Name: LocalScreenTools.PilotName };
+
+    /// <summary>
+    /// What the fast lane of the screen tools still needs before any bot can use it, read only when it is among the
+    /// tools shown: a server that offers it, and a decision model the space connected and that passed its last test.
+    /// </summary>
+    private async Task<string?> PilotSetup(IEnumerable<Tool> shown, CancellationToken cancellationToken)
+    {
+        var rules = deployment.Value.Rules;
+
+        if (!shown.Any(IsPilot))
+        {
+            return null;
+        }
+
+        if (!rules.AllowScreenPilot)
+        {
+            return ToolSetup.ServerOff;
+        }
+
+        return LocalPilot.Ready(rules, await decisions.FindConnection(cancellationToken)) ? null : ToolSetup.DecisionModel;
     }
 
     private static BotToolView View(

@@ -110,21 +110,33 @@ public sealed class PhoneScreen(
     /// </summary>
     public Task<string?> Focused(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 
-    public async Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken)
+    public Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken) =>
+        Capture(window, new ScreenPictureAsk(ConnectorLimits.MaxPictureSide, null), cancellationToken);
+
+    /// <summary>
+    /// The picture at the side asked for, as a JPEG at the quality asked for or a PNG. The tree's points are in the
+    /// pixels of this picture, and a later point is placed by it.
+    /// </summary>
+    public async Task<ScreenCapture> Capture(string? window, ScreenPictureAsk ask, CancellationToken cancellationToken)
     {
+        var mediaType = ask.Quality is null ? PictureFormat.Png : PictureFormat.Jpeg;
+
         if (window is not null)
         {
-            var read = ReadWindow(window, true, cancellationToken);
-            var windowPicture = await Picture(read.Area, read.Picture, cancellationToken);
+            var read = ReadWindow(window, true, ask.Side, cancellationToken);
+            var windowPicture = await Picture(read.Area, read.Picture, ask.Quality, cancellationToken);
             Remember(window, read, true);
-            return new ScreenCapture(windowPicture, read.Picture.Width, read.Picture.Height, read.Tree?.Text);
+            return new ScreenCapture(windowPicture, read.Picture.Width, read.Picture.Height, read.Tree?.Text)
+            {
+                MediaType = mediaType,
+            };
         }
 
         var display = Display();
-        var size = PhonePicture.Scaled(display.Width, display.Height);
-        var displayPicture = await Picture(display, size, cancellationToken);
+        var size = PhonePicture.Scaled(display.Width, display.Height, ask.Side);
+        var displayPicture = await Picture(display, size, ask.Quality, cancellationToken);
 
-        return new ScreenCapture(displayPicture, size.Width, size.Height, null);
+        return new ScreenCapture(displayPicture, size.Width, size.Height, null) { MediaType = mediaType };
     }
 
     /// <summary>
@@ -133,7 +145,7 @@ public sealed class PhoneScreen(
     /// </summary>
     public Task<string?> ReadTree(string window, CancellationToken cancellationToken)
     {
-        var read = ReadWindow(window, false, cancellationToken);
+        var read = ReadWindow(window, false, ConnectorLimits.MaxPictureSide, cancellationToken);
         Remember(window, read, false);
         return Task.FromResult(read.Tree?.Text);
     }
@@ -486,7 +498,7 @@ public sealed class PhoneScreen(
 
     #region The Tree
 
-    private WindowRead ReadWindow(string window, bool includePoints, CancellationToken cancellationToken)
+    private WindowRead ReadWindow(string window, bool includePoints, int side, CancellationToken cancellationToken)
     {
         var shown = Find(window) ?? throw new ConnectorRefusedException(PhonePicture.GoneSentence);
         var area = BoundsOf(shown).Within(Display());
@@ -498,7 +510,7 @@ public sealed class PhoneScreen(
         }
 
         List<AccessibilityNodeInfo> nodes = [];
-        var picture = PhonePicture.Scaled(area.Width, area.Height);
+        var picture = PhonePicture.Scaled(area.Width, area.Height, side);
         var truncated = false;
         var tree = root is null
             ? null
@@ -794,10 +806,11 @@ public sealed class PhoneScreen(
     #region The Picture
 
     /// <summary>
-    /// A picture of one area of the display as PNG, at the size given. Android leaves a window an app marked secure
-    /// black in it. The picture is held only until its bytes are returned.
+    /// A picture of one area of the display at the size given, as a JPEG at <paramref name="quality"/> or a PNG when
+    /// it is null. Android leaves a window an app marked secure black in it. The picture is held only until its bytes
+    /// are returned.
     /// </summary>
-    private async Task<byte[]> Picture(PhoneBounds area, ScreenSize size, CancellationToken cancellationToken)
+    private async Task<byte[]> Picture(PhoneBounds area, ScreenSize size, int? quality, CancellationToken cancellationToken)
     {
         var wait = lastPictureAt + pictureEvery - DateTimeOffset.UtcNow;
 
@@ -820,14 +833,17 @@ public sealed class PhoneScreen(
         var inside = area.Within(new PhoneBounds(0, 0, plain.Width, plain.Height));
         using var cut = Android.Graphics.Bitmap.CreateBitmap(plain, inside.Left, inside.Top, inside.Width, inside.Height);
         using var scaled = Android.Graphics.Bitmap.CreateScaledBitmap(cut, size.Width, size.Height, true);
-        using var png = new MemoryStream();
+        using var written = new MemoryStream();
+        var format = quality is null
+            ? Android.Graphics.Bitmap.CompressFormat.Png!
+            : Android.Graphics.Bitmap.CompressFormat.Jpeg!;
 
-        if (!await scaled.CompressAsync(Android.Graphics.Bitmap.CompressFormat.Png!, 100, png))
+        if (!await scaled.CompressAsync(format, quality ?? 100, written))
         {
             throw new InvalidOperationException("The picture could not be written.");
         }
 
-        return png.ToArray();
+        return written.ToArray();
     }
 
     #endregion

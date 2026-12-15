@@ -31,6 +31,9 @@ public static class ConnectorLimits
     /// <summary>The longest side of a screen picture, so the largest x or y a screen job names is one less.</summary>
     public const int MaxPictureSide = 1280;
 
+    /// <summary>The shortest longest side a look may ask its picture for: a smaller ask is taken as this.</summary>
+    public const int MinPictureSide = 256;
+
     /// <summary>The most characters <c>local.type</c> types in one call, as <c>computer.type</c>.</summary>
     public const int MaxTypedCharacters = FieldLimits.TypedText;
 
@@ -235,7 +238,13 @@ public sealed record LocalScreenJob(
     [property: JsonPropertyName("bot")] string? Bot = null);
 
 
-/// <summary>A normal look may omit the window. A tree read always names one and never requests pixels.</summary>
+/// <summary>
+/// A normal look may omit the window. A tree read always names one and never requests pixels. <see cref="Side"/> is
+/// the longest side the picture is wanted at, in pixels, which the computer holds between
+/// <see cref="ConnectorLimits.MinPictureSide"/> and <see cref="ConnectorLimits.MaxPictureSide"/>; null is the
+/// largest. <see cref="Quality"/> from 1 to 100 asks for a JPEG at that quality, and null for a PNG. A tree read
+/// ignores both, and so does an older computer, which sends its usual PNG.
+/// </summary>
 public sealed record LocalScreenLookJob(
     [property: JsonPropertyName("run")] string Run,
     [property: JsonPropertyName("conversation")] string Conversation,
@@ -244,7 +253,11 @@ public sealed record LocalScreenLookJob(
     [property: JsonPropertyName("treeOnly"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     bool TreeOnly = false,
     [property: JsonPropertyName("find"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? Find = null);
+    string? Find = null,
+    [property: JsonPropertyName("side"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Side = null,
+    [property: JsonPropertyName("quality"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? Quality = null);
 
 
 /// <summary>Matching lines retain their original element ids. No picture coordinates are established.</summary>
@@ -392,12 +405,46 @@ public sealed record LocalScreenLookResult(
 
 /// <summary>
 /// The result of a screen action. A refused action is not an error: <see cref="Done"/> is false and
-/// <see cref="Note"/> is one sentence the bot can act on.
+/// <see cref="Note"/> is one sentence the bot can act on. <see cref="Reason"/> says why in a word of
+/// <see cref="ConnectorRefusalCodes"/>, where the refusal has one.
 /// </summary>
 public sealed record LocalScreenActionResult(
     [property: JsonPropertyName("done")] bool Done,
-    [property: JsonPropertyName("note")] string? Note = null);
+    [property: JsonPropertyName("note")] string? Note = null,
+    [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Reason = null);
 
 
-/// <summary>An error result of any job: the connector's own sentence for the model.</summary>
-public sealed record LocalJobError([property: JsonPropertyName("error")] string Error);
+/// <summary>
+/// An error result of any job: the connector's own sentence for the model, and why in a word of
+/// <see cref="ConnectorRefusalCodes"/> where the refusal has one.
+/// </summary>
+public sealed record LocalJobError(
+    [property: JsonPropertyName("error")] string Error,
+    [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Reason = null);
+
+
+/// <summary>
+/// Why a computer refused a screen job, as a fixed word the server may branch on without reading the sentence. The
+/// sentence stays what a bot reads. A refusal with no code is one none of these covers, or comes from an older
+/// computer that sends none.
+/// </summary>
+public static class ConnectorRefusalCodes
+{
+    #region Constants
+
+    /// <summary>The person paused the screen, or took it back by using the window the bot was in.</summary>
+    public const string Paused = "paused";
+
+    /// <summary>
+    /// Only the person can go on: an app needs their yes or they said no, the computer has no way to ask, the field is
+    /// a password field or one the computer cannot tell, or the computer is locked.
+    /// </summary>
+    public const string NeedsPerson = "needs_person";
+
+    /// <summary>A tree read found no accessibility tree in the window.</summary>
+    public const string NoTree = "no_tree";
+
+    #endregion
+}

@@ -7,12 +7,19 @@ namespace Drover.Engine.Rules;
 /// </summary>
 public delegate Task<SpaceDecisionModel?> FindDecisionModel(Guid spaceId, Guid userId, CancellationToken cancellationToken);
 
-/// <summary>The decision model of a space, as a rule check uses it, and the id of the space's connection to it.</summary>
+/// <summary>
+/// The decision model of a space, as a rule check uses it, and the id of the space's connection to it. Whether its
+/// kind reads pictures and locates in them says what a caller may ask it.
+/// </summary>
 public sealed record SpaceDecisionModel(IDecisionModel Client, string Model, Guid? ConnectionId)
 {
     #region Properties
 
     public ModelPricing Pricing { get; init; } = new();
+
+    public bool ReadsPictures { get; init; }
+
+    public bool LocatesInPictures { get; init; }
 
     #endregion
 }

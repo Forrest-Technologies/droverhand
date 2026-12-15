@@ -30,6 +30,7 @@ This document answers the architecture handoff. It is split into one file per ha
 | 22 | [22-your-own-computer.md](22-your-own-computer.md) | Your own computer: bots see and use a person's screen through the desktop app's connector, and the person always wins |
 | 23 | [23-local-connector.md](23-local-connector.md) | Local connector: pairing a person's own computer over outbound HTTPS, `ConnectorBearer`, and connector-owned switches |
 | 24 | [24-android-companion.md](24-android-companion.md) | The Android companion: a separate app that offers a phone's screen through an accessibility service, as a connector of its own |
+| 25 | [25-screen-pilot.md](25-screen-pilot.md) | Screen pilot: `local.pilot`, where the space's decision model picks each small action of a bot's plan on a person's own screen, and every action still passes the tool gate |
 
 Files that already sit at their final paths: [`/AGENTS.md`](../../AGENTS.md), [`/CODE_STYLE.md`](../../CODE_STYLE.md), [`/.editorconfig`](../../.editorconfig), [`/BannedSymbols.txt`](../../BannedSymbols.txt), and the CI and security workflows under `.github/`.
 

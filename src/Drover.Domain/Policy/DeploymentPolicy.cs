@@ -78,6 +78,14 @@ public sealed record DeploymentPolicy
 
     public const int HostedMaxJudgedChecksPerRun = 200;
 
+    public const int SelfHostedMaxPilotActions = 60;
+
+    public const int HostedMaxPilotActions = 30;
+
+    public const int SelfHostedMaxPilotSeconds = 120;
+
+    public const int HostedMaxPilotSeconds = 60;
+
     public const int SelfHostedMaxBotsPerSpace = 1000;
 
     public const int HostedMaxBotsPerSpace = 100;
@@ -777,6 +785,21 @@ public sealed record DeploymentPolicy
     public int MaxJudgedChecksPerRun { get; init; } = SelfHostedMaxJudgedChecksPerRun;
 
     /// <summary>
+    /// Whether a bot may hand a plan for a person's own screen to the space's decision model, which then picks each
+    /// small action without a turn of the bot's own model. Every action still passes the tool gate, and the computer
+    /// checks each one, but the reads of the screen go to that provider, redacted and bounded, many times a minute.
+    /// On for a self-hosted server; off on the hosted service until the owner has reviewed it. Off, the tool is
+    /// offered to no run and refuses a call.
+    /// </summary>
+    public bool AllowScreenPilot { get; init; } = true;
+
+    /// <summary>The most actions one plan may take on a screen before the bot's own model looks again.</summary>
+    public int MaxPilotActions { get; init; } = SelfHostedMaxPilotActions;
+
+    /// <summary>The most seconds one plan may run before the bot's own model looks again.</summary>
+    public int MaxPilotSeconds { get; init; } = SelfHostedMaxPilotSeconds;
+
+    /// <summary>
     /// The most characters one note a bot keeps about a person may hold. A bot's own setting may only lower it. Notes
     /// are short on purpose: one fact each, few enough to read in full and to give to every run.
     /// </summary>
@@ -1283,6 +1306,20 @@ public sealed record DeploymentPolicy
             policy => policy.MaxJudgedChecksPerRun,
             HostedMaxJudgedChecksPerRun,
             Enforcement.Now("RunRules, before every rule check of a run")),
+        PolicyRule.Permission(
+            nameof(AllowScreenPilot),
+            policy => policy.AllowScreenPilot,
+            Enforcement.Now("RunExecutor, which offers the tool to no run; LocalPilot, on every call")),
+        PolicyRule.Limit(
+            nameof(MaxPilotActions),
+            policy => policy.MaxPilotActions,
+            HostedMaxPilotActions,
+            Enforcement.Now("LocalPilot, on every plan, whatever budget the plan asks for")),
+        PolicyRule.Limit(
+            nameof(MaxPilotSeconds),
+            policy => policy.MaxPilotSeconds,
+            HostedMaxPilotSeconds,
+            Enforcement.Now("LocalPilot, on every plan, whatever budget the plan asks for")),
         PolicyRule.Limit(
             nameof(MaxMemoryNoteCharacters),
             policy => policy.MaxMemoryNoteCharacters,

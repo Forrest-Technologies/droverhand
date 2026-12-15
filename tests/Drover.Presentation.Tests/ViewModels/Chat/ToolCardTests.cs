@@ -89,6 +89,31 @@ public sealed class ToolCardTests
         card.ErrorLine.Should().Be(error);
     }
 
+    [Fact]
+    public void A_plan_on_a_persons_screen_shows_its_goal_and_the_step_it_is_at_while_it_runs()
+    {
+        const string Arguments = """{"window":"w1","goal":"Sample goal","steps":[{"intent":"Sample step","expect":"Sample screen"}]}""";
+        var running = Call("local_pilot", Arguments, "running") with
+        {
+            Pieces = [new("stdout", "s1: click Sample button\n"), new("stdout", "s1: done\ns2: type Sample text\n")],
+        };
+        var quiet = Call("local.pilot", Arguments, "running");
+        var ended = running with { State = "completed", Preview = """{"reason":"done","stepsDone":2,"steps":2}""" };
+
+        var card = Shown(running.ToCard());
+
+        card.Card.Label.Should().Be("Working through a plan on your screen");
+        card.Summary.Should().Be("Sample goal");
+        card.PreviewLine.Should().Be("s2: type Sample text", "the last line printed is where the plan is");
+        card.PreviewLabel.Should().Be(ToolCallCardViewModel.LatestStepName, "the line is named for what it is, not as command output");
+        card.Open = true;
+        card.PreviewLine.Should().BeNull("an open card shows every line itself");
+        Shown(quiet.ToCard()).PreviewLine.Should().BeNull("a plan that has done nothing yet has no step to show");
+        Shown(ended.ToCard()).PreviewLine.Should().BeNull("a finished plan says how it ended in its result");
+        Shown(ended.ToCard()).Card.Label.Should().Be("Worked through a plan on your screen");
+        Shown(Call("sandbox.run", """{"command":"make"}""", "running").ToCard()).PreviewLabel.Should().Be(ToolCallCardViewModel.PreviewName);
+    }
+
     [Theory]
     [InlineData("running", "Running a command", "Running", BadgeKind.Live, null)]
     [InlineData("completed", "Ran a command", "Done", BadgeKind.Ok, "DvOk")]
@@ -263,6 +288,7 @@ public sealed class ToolCardTests
     [InlineData("local_clipboard_read", """{"computer":"Sample laptop"}""")]
     [InlineData("local.clipboard_write", """{"computer":"Sample laptop","text":"milk"}""")]
     [InlineData("local_notifications", """{"computer":"Sample laptop"}""")]
+    [InlineData("local_pilot", """{"computer":"Sample laptop","window":"w1","goal":"Sample goal","steps":[{"intent":"Sample step","expect":"Sample screen"}]}""")]
     public async Task A_bot_asking_to_use_a_persons_screen_says_what_approving_allows_on_which_computer(string tool, string arguments)
     {
         const string Consent =

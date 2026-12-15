@@ -14,12 +14,6 @@ public sealed class ConnectorBroker(
     TimeProvider time,
     ILogger<ConnectorBroker> logger)
 {
-    #region Private Fields
-
-    private static readonly byte[] pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-
-    #endregion
-
     #region Constants
 
     public const int MaxActiveJobsPerConnector = 8;
@@ -353,9 +347,9 @@ public sealed class ConnectorBroker(
 
         var picture = request.Picture;
 
-        if (picture is not null && !picture.AsSpan().StartsWith(pngSignature))
+        if (picture is not null && PictureFormat.MediaType(picture) is null)
         {
-            return JobWriteResult.Invalid("A picture must be a PNG.");
+            return JobWriteResult.Invalid("A picture must be a PNG or a JPEG.");
         }
 
         var offer = picture is null

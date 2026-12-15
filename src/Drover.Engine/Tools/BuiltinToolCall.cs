@@ -81,6 +81,15 @@ public sealed record BuiltinToolCall(
     public Func<JsonElement, JsonElement> RedactJson { get; init; } = value => value;
 
     /// <summary>
+    /// What the tool gate says, now, of a call to another of the run's built-in tools with these arguments: the live
+    /// grant, the approval level, a person's approval where the tool needs one, and the rules. A tool that carries
+    /// out several small actions for the bot asks it before each, so none of them escapes the gate by being part of
+    /// a larger call. It answers for the call as if the model had made it and records what the rules said.
+    /// </summary>
+    public Func<string, JsonElement, CancellationToken, Task<ToolGateDecision>> GateFor { get; init; } =
+        (name, _, _) => Task.FromResult(ToolGateDecision.Refuse($"The tool {name} can be checked this way only inside a run."));
+
+    /// <summary>
     /// Tells the run about a secret a tool handed to a command, such as a git credential, so the run scrubs it from
     /// every later result and event.
     /// </summary>

@@ -41,6 +41,7 @@ public static class DeploymentPolicyExtensions
             .WithoutWrittenRulePatterns()
             .WithBoundedConversationSummaries()
             .WithoutJudgedRules()
+            .WithoutScreenPilot()
             .WithBoundedMemory()
             .WithoutWebTools()
             .WithoutImageGeneration()
@@ -226,6 +227,14 @@ public static class DeploymentPolicyExtensions
             AllowJudgedRules = false,
             MaxJudgedRuleSeconds = DeploymentPolicy.HostedMaxJudgedRuleSeconds,
             MaxJudgedChecksPerRun = DeploymentPolicy.HostedMaxJudgedChecksPerRun,
+        };
+
+    public static DeploymentPolicy WithoutScreenPilot(this DeploymentPolicy policy) =>
+        policy with
+        {
+            AllowScreenPilot = false,
+            MaxPilotActions = DeploymentPolicy.HostedMaxPilotActions,
+            MaxPilotSeconds = DeploymentPolicy.HostedMaxPilotSeconds,
         };
 
     public static DeploymentPolicy WithBoundedMemory(this DeploymentPolicy policy) =>

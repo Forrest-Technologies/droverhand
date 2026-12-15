@@ -34,6 +34,16 @@ public interface IScreen
     /// </summary>
     Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// As <see cref="Capture(string?, CancellationToken)"/>, with the picture's longest side at most
+    /// <see cref="ScreenPictureAsk.Side"/> and, where <see cref="ScreenPictureAsk.Quality"/> is given, a JPEG at that
+    /// quality (<see cref="ScreenCapture.MediaType"/> says which came). A screen that cannot make one sends its usual
+    /// PNG, which is what an implementation that does not override this does. A tree that gives points gives them in
+    /// the pixels of the picture this returns.
+    /// </summary>
+    Task<ScreenCapture> Capture(string? window, ScreenPictureAsk ask, CancellationToken cancellationToken) =>
+        Capture(window, cancellationToken);
+
     /// <summary>Refreshes the window's element ids without capturing or sending pixels.</summary>
     Task<string?> ReadTree(string window, CancellationToken cancellationToken) =>
         throw new ConnectorRefusedException("This screen needs a picture. Use local_look without treeOnly.");
@@ -177,13 +187,24 @@ public readonly record struct ScreenTarget(string? Element, int? X, int? Y);
 
 
 /// <summary>
-/// A picture of a window or of the display as PNG bytes, its size in pixels, and the window's tree as text. Prints
-/// only its size, so the picture and what the screen showed never reach a log.
+/// A picture of a window or of the display, its size in pixels, and the window's tree as text. The bytes are a PNG
+/// unless <see cref="MediaType"/> says <c>image/jpeg</c>. Prints only its size, so the picture and what the screen
+/// showed never reach a log.
 /// </summary>
 public sealed record ScreenCapture(byte[] Picture, int Width, int Height, string? Tree)
 {
+    public string MediaType { get; init; } = PictureFormat.Png;
+
     public override string ToString() => $"{nameof(ScreenCapture)} {{ {Width} by {Height} }}";
 }
+
+
+/// <summary>
+/// How a look wants its picture: its longest side in pixels, within <see cref="ConnectorLimits.MinPictureSide"/> and
+/// <see cref="ConnectorLimits.MaxPictureSide"/>, and a JPEG at <see cref="Quality"/> from 1 to 100, or a PNG when
+/// null. <see cref="ScreenJobs"/> has bounded both before a screen is handed them.
+/// </summary>
+public readonly record struct ScreenPictureAsk(int Side, int? Quality);
 
 
 /// <summary>

@@ -186,8 +186,6 @@ public sealed class ScreenJobs(
     /// <summary>The longest letting go of held keys and buttons may take.</summary>
     public static readonly TimeSpan ReleaseLimit = TimeSpan.FromSeconds(10);
 
-    private static readonly byte[] pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-
     #endregion
 
     #region Properties
@@ -401,7 +399,7 @@ public sealed class ScreenJobs(
 
         if (Enter(asking, bot, caller, action) is { } busy)
         {
-            return Refused(action, busy);
+            return Refused(action, busy.Sentence, busy.Code);
         }
 
         try
@@ -470,7 +468,7 @@ public sealed class ScreenJobs(
     /// ends <see cref="SessionIdle"/> after its last; until then no other conversation or connector gets in. Every run
     /// of the holding conversation is let in: each message the person sends starts a new run there.
     /// </summary>
-    private string? Enter(Holder asking, string bot, ScreenCaller caller, bool action)
+    private Refusal? Enter(Holder asking, string bot, ScreenCaller caller, bool action)
     {
         bool started;
 
@@ -478,12 +476,12 @@ public sealed class ScreenJobs(
         {
             if (disposed)
             {
-                return NoScreenSentence;
+                return new(NoScreenSentence);
             }
 
             if (WhilePaused(asking, caller, action) is { } stopped)
             {
-                return stopped;
+                return new(stopped, ConnectorRefusalCodes.Paused);
             }
 
             var now = time.GetUtcNow();
@@ -498,7 +496,7 @@ public sealed class ScreenJobs(
 
             if (holder != asking)
             {
-                return InUseSentence(caller.Computer, holderBot);
+                return new(InUseSentence(caller.Computer, holderBot));
             }
 
             running++;
@@ -674,7 +672,7 @@ public sealed class ScreenJobs(
             // The person may have paused the screen while this job waited its turn.
             if (WhilePaused(asking, caller, action) is { } stopped)
             {
-                return Refused(action, stopped);
+                return Refused(action, stopped, ConnectorRefusalCodes.Paused);
             }
 
             var job = kind switch
@@ -702,12 +700,12 @@ public sealed class ScreenJobs(
 
             if (await screen.Locked(cancellationToken))
             {
-                return Refused(action, LockedSentence(caller.Computer));
+                return Refused(action, LockedSentence(caller.Computer), ConnectorRefusalCodes.NeedsPerson);
             }
 
             if (job.App is { } app && await Unanswered(asking, bot, caller, app, cancellationToken) is { } unanswered)
             {
-                return Refused(action, unanswered);
+                return Refused(action, unanswered.Sentence, unanswered.Code);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -801,7 +799,9 @@ public sealed class ScreenJobs(
 
         if (string.IsNullOrWhiteSpace(tree))
         {
-            return Error("No accessibility tree was available. Use local_look with a picture.");
+            return Error(
+                "No accessibility tree was available. Use local_look with a picture.",
+                ConnectorRefusalCodes.NoTree);
         }
 
         var truncated = tree.Length > MaxTreeCharacters || tree.Contains(TreeCutLine, StringComparison.Ordinal);
@@ -844,10 +844,23 @@ public sealed class ScreenJobs(
             return new(IncompleteSentence, null);
         }
 
+        var ask = PictureAsk(job);
         return job.Window is not null && WindowRefusal(job.Window) is { } refusal
             ? new(refusal, null)
-            : new(null, stopping => Look(job.Window, stopping));
+            : new(null, stopping => Look(job.Window, ask, stopping));
     }
+
+    /// <summary>
+    /// The picture a look asks for, bounded here whatever the server sent: a side outside the limits is taken as the
+    /// nearest limit, and a quality outside 1 to 100 asks for a PNG.
+    /// </summary>
+    private static ScreenPictureAsk PictureAsk(LocalScreenLookJob job) =>
+        new(
+            Math.Clamp(
+                job.Side ?? ConnectorLimits.MaxPictureSide,
+                ConnectorLimits.MinPictureSide,
+                ConnectorLimits.MaxPictureSide),
+            job.Quality is >= 1 and <= 100 ? job.Quality : null);
 
     /// <summary>
     /// The app whose window keeps the whole screen from being pictured: one that shows secrets or money, wherever on
@@ -862,18 +875,19 @@ public sealed class ScreenJobs(
 
     /// <summary>
     /// The picture, with the window's tree as text. The picture goes out beside the result and is kept nowhere; only
-    /// its size is remembered, to check a later point against.
+    /// the size it came at is remembered, to check a later point against, so a point lands by the picture the server
+    /// saw.
     /// </summary>
-    private async Task<LocalJobOutcome> Look(string? window, CancellationToken cancellationToken)
+    private async Task<LocalJobOutcome> Look(string? window, ScreenPictureAsk ask, CancellationToken cancellationToken)
     {
         if (window is null && await KeptOutOfThePicture(cancellationToken) is { } kept)
         {
             return Error(kept);
         }
 
-        var capture = await screen.Capture(window, cancellationToken);
+        var capture = await screen.Capture(window, ask, cancellationToken);
 
-        if (!CanBeSent(capture))
+        if (!CanBeSent(capture, ask))
         {
             return Error(BadPictureSentence);
         }
@@ -1091,19 +1105,24 @@ public sealed class ScreenJobs(
             {
                 if (StoppedByThePerson())
                 {
-                    return NotDone(TakenBackSentence);
+                    return NotDone(TakenBackSentence, ConnectorRefusalCodes.Paused);
                 }
 
                 var app = await screen.Opener(job.App?.Trim(), link, cancellationToken);
 
-                if ((AppRefusal(app) ?? await Unanswered(asking, bot, caller, app, cancellationToken)) is { } refused)
+                if (AppRefusal(app) is { } refused)
                 {
                     return NotDone(refused);
                 }
 
+                if (await Unanswered(asking, bot, caller, app, cancellationToken) is { } unanswered)
+                {
+                    return NotDone(unanswered.Sentence, unanswered.Code);
+                }
+
                 if (StoppedByThePerson())
                 {
-                    return NotDone(TakenBackSentence);
+                    return NotDone(TakenBackSentence, ConnectorRefusalCodes.Paused);
                 }
 
                 return await screen.Open(app, link, cancellationToken) is ScreenAct.Done
@@ -1180,7 +1199,7 @@ public sealed class ScreenJobs(
             {
                 if (StoppedByThePerson())
                 {
-                    return NotDone(TakenBackSentence);
+                    return NotDone(TakenBackSentence, ConnectorRefusalCodes.Paused);
                 }
 
                 await screen.WriteClipboard(job.Text, cancellationToken);
@@ -1232,12 +1251,13 @@ public sealed class ScreenJobs(
             {
                 if (await TakenBack(window, stop.Token))
                 {
-                    return NotDone(TakenBackSentence);
+                    return NotDone(TakenBackSentence, ConnectorRefusalCodes.Paused);
                 }
 
+                // Each such check is a password field, a field the system cannot tell, or a lock: the person's to end.
                 if (landsWhereItMayNot is not null && await landsWhereItMayNot(stop.Token) is { } field)
                 {
-                    return NotDone(field);
+                    return NotDone(field, ConnectorRefusalCodes.NeedsPerson);
                 }
 
                 var came = await step(foreground, stop.Token);
@@ -1267,7 +1287,7 @@ public sealed class ScreenJobs(
         {
             // Pause stopped the step that was running: that is the person's answer, not a failure.
             logger.LogInformation(stopped, "The person stopped a screen action.");
-            return NotDone(TakenBackSentence);
+            return NotDone(TakenBackSentence, ConnectorRefusalCodes.Paused);
         }
         finally
         {
@@ -1370,14 +1390,14 @@ public sealed class ScreenJobs(
     /// next action finds the answer. Where the person chose to be asked once for the whole screen
     /// (<see cref="ScreenChoices.AskOnceForTheScreen"/>), the question is about the screen and not the app.
     /// </summary>
-    private async Task<string?> Unanswered(Holder asking, string bot, ScreenCaller caller, ScreenWindow window, CancellationToken cancellationToken)
+    private async Task<Refusal?> Unanswered(Holder asking, string bot, ScreenCaller caller, ScreenWindow window, CancellationToken cancellationToken)
     {
         var whole = AsksForTheScreen;
         var identity = ScreenLimits.Identity(window.AppId);
 
         if (identity is null && !whole)
         {
-            return UnidentifiedAppSentence;
+            return new(UnidentifiedAppSentence);
         }
 
         var app = NameOf(window);
@@ -1388,7 +1408,7 @@ public sealed class ScreenJobs(
 
         if (waiting is null || waitForAnswer <= TimeSpan.Zero)
         {
-            return verdict;
+            return ForThePerson(verdict);
         }
 
         try
@@ -1399,11 +1419,16 @@ public sealed class ScreenJobs(
         {
             // The prompt stays open; the bot is told the yes is still needed, and its next action finds the answer.
             logger.LogInformation(unanswered, "The person has not answered the prompt yet.");
-            return verdict;
+            return ForThePerson(verdict);
         }
 
-        return Decide(about, identity, app, subject, question, caller, bot, mayAsk: false).Verdict;
+        var (answered, _) = Decide(about, identity, app, subject, question, caller, bot, mayAsk: false);
+        return ForThePerson(answered);
     }
+
+    /// <summary>A verdict of <see cref="Decide"/>: every sentence it gives is for the person to answer.</summary>
+    private static Refusal? ForThePerson(string? verdict) =>
+        verdict is null ? null : new(verdict, ConnectorRefusalCodes.NeedsPerson);
 
     /// <summary>
     /// What is known now of the person's yes: null when allowed, else the sentence, with the prompt to wait for while
@@ -1723,10 +1748,15 @@ public sealed class ScreenJobs(
         return keys.All(key => key is not null && ScreenKeys.Names.Contains(key)) ? null : UnknownKeySentence;
     }
 
-    /// <summary>A PNG of at most four mebibytes whose sides are within the longest a picture may have.</summary>
-    private static bool CanBeSent(ScreenCapture? capture) =>
+    /// <summary>
+    /// A PNG, or a JPEG where one was asked for, of at most four mebibytes whose sides are within the longest a picture
+    /// may have. Its bytes say which it is, and they must be what the screen said it sent.
+    /// </summary>
+    private static bool CanBeSent(ScreenCapture? capture, ScreenPictureAsk ask) =>
         capture is { Picture: { Length: <= ConnectorLimits.MaxPictureBytes } picture }
-        && picture.AsSpan().StartsWith(pngSignature)
+        && PictureFormat.MediaType(picture) is { } format
+        && format == capture.MediaType
+        && (format == PictureFormat.Png || ask.Quality is not null)
         && capture.Width is >= 1 and <= ConnectorLimits.MaxPictureSide
         && capture.Height is >= 1 and <= ConnectorLimits.MaxPictureSide;
 
@@ -1764,11 +1794,14 @@ public sealed class ScreenJobs(
 
     private static LocalJobOutcome Ok<T>(T result) => new(Json(result), false);
 
-    private static LocalJobOutcome NotDone(string sentence) => Ok(new LocalScreenActionResult(false, sentence));
+    private static LocalJobOutcome NotDone(string sentence, string? code = null) =>
+        Ok(new LocalScreenActionResult(false, sentence, code));
 
-    private static LocalJobOutcome Error(string sentence) => new(Json(new LocalJobError(sentence)), true);
+    private static LocalJobOutcome Error(string sentence, string? code = null) =>
+        new(Json(new LocalJobError(sentence, code)), true);
 
-    private static LocalJobOutcome Refused(bool action, string sentence) => action ? NotDone(sentence) : Error(sentence);
+    private static LocalJobOutcome Refused(bool action, string sentence, string? code = null) =>
+        action ? NotDone(sentence, code) : Error(sentence, code);
 
     #endregion
 
@@ -1783,6 +1816,9 @@ public sealed class ScreenJobs(
 
     /// <summary>An app in a conversation of one space's connector: what the person is asked about once.</summary>
     private readonly record struct Asked(Guid Connector, string Conversation, string App);
+
+    /// <summary>A sentence a job is refused with, and the word of <see cref="ConnectorRefusalCodes"/> for it, if any.</summary>
+    private sealed record Refusal(string Sentence, string? Code = null);
 
     #endregion
 }

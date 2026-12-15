@@ -7,6 +7,7 @@ global using System.Collections.Concurrent;
 global using System.Collections.Generic;
 global using System.Data.Common;
 global using System.IO;
+global using System.IO.Compression;
 global using System.Linq;
 global using System.Net;
 global using System.Net.Http;

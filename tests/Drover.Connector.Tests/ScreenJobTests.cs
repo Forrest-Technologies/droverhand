@@ -1818,6 +1818,211 @@ public sealed class ScreenJobTests : IDisposable
 
     #endregion
 
+    #region The Picture A Look Asks For
+
+    [Theory]
+    [InlineData(null, null, ConnectorLimits.MaxPictureSide, null)]
+    [InlineData(640, 70, 640, 70)]
+    [InlineData(ConnectorLimits.MinPictureSide, 1, ConnectorLimits.MinPictureSide, 1)]
+    [InlineData(ConnectorLimits.MaxPictureSide, 100, ConnectorLimits.MaxPictureSide, 100)]
+    [InlineData(10, 0, ConnectorLimits.MinPictureSide, null)]
+    [InlineData(-5, -1, ConnectorLimits.MinPictureSide, null)]
+    [InlineData(5000, 101, ConnectorLimits.MaxPictureSide, null)]
+    public async Task A_look_hands_the_screen_its_side_and_quality_within_the_limits(int? side, int? quality, int wantedSide, int? wantedQuality)
+    {
+        await Listed();
+
+        var window = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail, Side: side, Quality: quality));
+        var display = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, null, Side: side, Quality: quality));
+
+        window.IsError.Should().BeFalse();
+        display.IsError.Should().BeFalse();
+        screen.Asks.Should().Equal(new ScreenPictureAsk(wantedSide, wantedQuality), new ScreenPictureAsk(wantedSide, wantedQuality));
+    }
+
+    [Fact]
+    public async Task A_look_that_asks_for_nothing_is_what_it_always_was()
+    {
+        await Listed();
+        var request = new LocalScreenLookJob(runA, talkA, FakeScreen.Mail);
+
+        var sent = Json(request);
+        var outcome = await Do(ConnectorJobKinds.ScreenLook, request);
+
+        sent.TryGetProperty("side", out _).Should().BeFalse("an older computer is sent nothing it does not know");
+        sent.TryGetProperty("quality", out _).Should().BeFalse();
+        screen.Asks.Should().Equal(new ScreenPictureAsk(ConnectorLimits.MaxPictureSide, null));
+        outcome.Picture.Should().Equal(FakeScreen.Png);
+        outcome.Result.Deserialize<LocalScreenLookResult>().Should().Be(new LocalScreenLookResult(800, 600, FakeScreen.Tree));
+        outcome.Result.TryGetProperty("reason", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_point_is_checked_against_the_sized_picture_the_server_was_sent()
+    {
+        await Listed();
+        screen.Sized = ask => ask.Quality is null
+            ? new ScreenCapture(FakeScreen.Png, ask.Side, ask.Side * 3 / 4, null)
+            : new ScreenCapture(FakeScreen.Jpeg, ask.Side, ask.Side * 3 / 4, null) { MediaType = PictureFormat.Jpeg };
+
+        var small = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail, Side: 400, Quality: 60));
+
+        small.Picture.Should().Equal(FakeScreen.Jpeg);
+        small.Result.Deserialize<LocalScreenLookResult>().Should().Be(new LocalScreenLookResult(400, 300, FakeScreen.Tree));
+        Done(await Click(x: 399, y: 299)).Should().BeTrue("the last pixel of the smaller picture is inside it");
+        Note(await Click(x: 400, y: 10)).Should().Be("The point (400, 10) is outside the window's last picture, which is 400 by 300 pixels.");
+
+        await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail));
+
+        Done(await Click(x: 1279, y: 959)).Should().BeTrue("the next look's picture is the one a point is in");
+    }
+
+    [Theory]
+    [InlineData("a jpeg nobody asked for")]
+    [InlineData("jpeg bytes said to be a png")]
+    [InlineData("png bytes said to be a jpeg")]
+    public async Task A_picture_that_is_not_what_was_asked_for_is_not_sent(string fault)
+    {
+        await Listed();
+        screen.Sized = _ => fault switch
+        {
+            "a jpeg nobody asked for" => new ScreenCapture(FakeScreen.Jpeg, 800, 600, null) { MediaType = PictureFormat.Jpeg },
+            "jpeg bytes said to be a png" => new ScreenCapture(FakeScreen.Jpeg, 800, 600, null),
+            _ => new ScreenCapture(FakeScreen.Png, 800, 600, null) { MediaType = PictureFormat.Jpeg },
+        };
+        var quality = fault == "a jpeg nobody asked for" ? (int?)null : 80;
+
+        var outcome = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail, Quality: quality));
+
+        Error(outcome).Should().Be(ScreenJobs.BadPictureSentence);
+        outcome.Picture.Should().BeNull();
+        Note(await Click(x: 1, y: 1)).Should().Be(ScreenJobs.NoPictureYetSentence);
+    }
+
+    #endregion
+
+    #region Why It Refused
+
+    [Fact]
+    public async Task A_paused_screen_and_a_screen_taken_back_say_paused()
+    {
+        await Listed();
+        jobs.Pause();
+
+        var takenBack = await Click(element: "e12");
+        var paused = await Keys("enter");
+        var look = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail));
+        var clipboard = await Do(ConnectorJobKinds.ScreenClipboardWrite, new LocalScreenClipboardWriteJob(runA, talkA, "sample"));
+
+        Note(takenBack).Should().Be(ScreenJobs.TakenBackSentence, "the sentence stays what the bot reads");
+        Code(takenBack).Should().Be(ConnectorRefusalCodes.Paused);
+        Code(paused).Should().Be(ConnectorRefusalCodes.Paused);
+        Error(look).Should().Be("Sam paused the screen of Sam's laptop.");
+        Code(look).Should().Be(ConnectorRefusalCodes.Paused);
+        Code(clipboard).Should().Be(ConnectorRefusalCodes.Paused);
+
+        jobs.Resume();
+        await Listed();
+        screen.HasFocus = FakeScreen.Mail;
+        var focused = await Click(element: "e12");
+
+        Note(focused).Should().Be(ScreenJobs.TakenBackSentence);
+        Code(focused).Should().Be(ConnectorRefusalCodes.Paused, "focusing the bot's window is taking the screen back");
+    }
+
+    [Fact]
+    public async Task What_only_the_person_can_answer_says_needs_person()
+    {
+        await Listed();
+        screen.SecureElements.Add("e14");
+        var secure = await Do(ConnectorJobKinds.ScreenType, new LocalScreenTypeJob(runA, talkA, FakeScreen.Mail, "sample-text", "e14"));
+        screen.HasKeyboard = ScreenField.Unknown;
+        var unknown = await Type("sample-text");
+        screen.HasKeyboard = ScreenField.Open;
+        screen.IsLocked = true;
+        var lockedClick = await Click(element: "e12");
+        var lockedList = await Do(ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+        screen.IsLocked = false;
+
+        Note(secure).Should().Be(ScreenJobs.SecureFieldSentence);
+        Code(secure).Should().Be(ConnectorRefusalCodes.NeedsPerson);
+        Note(unknown).Should().Be(ScreenJobs.UnknownFieldSentence);
+        Code(unknown).Should().Be(ConnectorRefusalCodes.NeedsPerson);
+        Note(lockedClick).Should().Be("Sam's laptop is locked.");
+        Code(lockedClick).Should().Be(ConnectorRefusalCodes.NeedsPerson);
+        Error(lockedList).Should().Be("Sam's laptop is locked.");
+        Code(lockedList).Should().Be(ConnectorRefusalCodes.NeedsPerson);
+
+        using var nobody = new ScreenJobs(screen, log, clock);
+        await Do(nobody, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runA, talkA));
+        var cannotAsk = await Click(nobody, FakeScreen.Mail);
+
+        Note(cannotAsk).Should().Be("Mail needs its person's yes, and this computer has no way to ask for it yet.");
+        Code(cannotAsk).Should().Be(ConnectorRefusalCodes.NeedsPerson);
+
+        var prompt = new Prompt();
+        using var asking = Asking(prompt);
+        await Do(asking, ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runB, talkB));
+        var needsYes = await Click(asking, FakeScreen.Mail, runB, talkB);
+        prompt.Answer(ScreenAppAnswer.DontAllow);
+        var notAllowed = await Click(asking, FakeScreen.Mail, runB, talkB);
+        var opened = await Do(asking, ConnectorJobKinds.ScreenOpen, new LocalScreenOpenJob(runB, talkB, "Maps (sample)", null));
+
+        Note(needsYes).Should().Be("A bot needs your yes to use Mail.");
+        Code(needsYes).Should().Be(ConnectorRefusalCodes.NeedsPerson);
+        Note(notAllowed).Should().Be("Sam did not allow Mail in this conversation.");
+        Code(notAllowed).Should().Be(ConnectorRefusalCodes.NeedsPerson);
+        Note(opened).Should().Be("A bot needs your yes to use Maps (sample).");
+        Code(opened).Should().Be(ConnectorRefusalCodes.NeedsPerson, "opening an app is held to the same yes");
+    }
+
+    [Fact]
+    public async Task A_tree_read_that_finds_no_tree_says_no_tree()
+    {
+        await Listed();
+        screen.Picture = screen.Picture with { Tree = null };
+
+        var outcome = await Do(ConnectorJobKinds.ScreenTree, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail, TreeOnly: true));
+
+        Error(outcome).Should().Be("No accessibility tree was available. Use local_look with a picture.");
+        Code(outcome).Should().Be(ConnectorRefusalCodes.NoTree);
+    }
+
+    [Fact]
+    public async Task Every_other_refusal_and_every_answer_carries_no_code()
+    {
+        screen.OnScreen.Add(new ScreenWindow("w-term", "Terminal (sample)", "sam@laptop: ~", "com.sample.terminal"));
+        screen.OnScreen.Add(new ScreenWindow("w-unknown", "Mystery (sample)", "Untitled", null));
+        var list = await List(runA, talkA);
+        var look = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail));
+        var tree = await Do(ConnectorJobKinds.ScreenTree, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail, TreeOnly: true));
+        var done = await Click(element: "e12");
+        var outside = await Click(x: 900, y: 10);
+        var unlisted = await Do(ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runA, talkA, "w-gone", "e1", null, null, "left", false));
+        var refusedApp = await Do(ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runA, talkA, "w-term", "e1", null, null, "left", false));
+        var unidentified = await Do(ConnectorJobKinds.ScreenClick, new LocalScreenClickJob(runA, talkA, "w-unknown", "e1", null, null, "left", false));
+        var keys = await Keys("ctrl", "alt", "delete");
+        var inUse = await Do(ConnectorJobKinds.ScreenWindows, new LocalScreenJob(runB, talkB));
+        screen.NeedForeground.Add(FakeScreen.Mail);
+        var background = await Click(element: "e12");
+        screen.NeedForeground.Clear();
+        screen.OnAction = _ => throw new InvalidOperationException("Sample failure.");
+        var failed = await Click(element: "e12");
+        screen.OnAction = null;
+        screen.Sized = _ => new ScreenCapture([1, 2, 3], 800, 600, null);
+        var badPicture = await Do(ConnectorJobKinds.ScreenLook, new LocalScreenLookJob(runA, talkA, FakeScreen.Mail));
+
+        Done(done).Should().BeTrue();
+        Note(background).Should().Be("Mail cannot be used in the background.");
+        Error(inUse).Should().StartWith("Sam's laptop's screen is in use");
+        Error(failed).Should().Be(ScreenJobs.FailedSentence);
+        Error(badPicture).Should().Be(ScreenJobs.BadPictureSentence);
+        List<LocalJobOutcome> outcomes = [list, look, tree, done, outside, unlisted, refusedApp, unidentified, keys, inUse, background, failed, badPicture];
+        outcomes.Select(Code).Should().OnlyContain(code => code == null, "only the three causes carry a code");
+    }
+
+    #endregion
+
     #region Private Methods
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -1884,6 +2089,10 @@ public sealed class ScreenJobTests : IDisposable
         outcome.IsError.Should().BeTrue();
         return outcome.Result.GetProperty("error").GetString();
     }
+
+    /// <summary>The word of <see cref="ConnectorRefusalCodes"/> a refusal carries, or null for none.</summary>
+    private static string? Code(LocalJobOutcome outcome) =>
+        outcome.Result.TryGetProperty("reason", out var code) ? code.GetString() : null;
 
     private string Site => Directory.CreateDirectory(Path.Combine(temp.Path, "site")).FullName;
 

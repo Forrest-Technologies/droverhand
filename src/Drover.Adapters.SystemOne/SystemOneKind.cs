@@ -3,9 +3,25 @@ namespace Drover.Adapters.SystemOne;
 /// <summary>How a kind sends its key: in which header, and with which word before it, if any.</summary>
 public sealed record SystemOneKeyHeader(string Name, string? Prefix);
 
+/// <summary>How a kind's requests carry pictures, if they carry any.</summary>
+public enum SystemOnePictureWire
+{
+    /// <summary>The kind is not sent pictures.</summary>
+    None,
+
+    /// <summary>
+    /// A top-level <c>assets</c> map of base64 images, each under a fresh reference that the state holds as the
+    /// picture's value, behind a header that opts in to images.
+    /// </summary>
+    Assets,
+
+    /// <summary>A top-level <c>images</c> array of base64 images, shared by every question, in a fixed order.</summary>
+    Images,
+}
+
 /// <summary>
-/// One provider that serves the state-and-questions API. A kind is its address rule, its auth header, and its
-/// envelope, nothing else: the request and the answer are the same wire for every kind. What each kind's provider
+/// One provider that serves the state-and-questions API. A kind is its address rule, its auth header, its envelope,
+/// and how it takes pictures, nothing else: the request and the answer are the same wire for every kind. What each kind's provider
 /// documents is recorded, with the date it was read, in docs/architecture/15-model-providers.md.
 /// </summary>
 public sealed record SystemOneKind
@@ -48,6 +64,14 @@ public sealed record SystemOneKind
     /// <summary>The most questions one request carries. More are sent as several requests.</summary>
     public int MaxQuestionsPerRequest { get; init; } = SystemOneKinds.MaxQuestionsPerRequest;
 
+    /// <summary>How a request of this kind carries pictures, or <see cref="SystemOnePictureWire.None"/>.</summary>
+    public SystemOnePictureWire PictureWire { get; init; }
+
+    public bool ReadsPictures => PictureWire is not SystemOnePictureWire.None;
+
+    /// <summary>Whether the kind answers a <c>box</c> question, which says where something is in a picture.</summary>
+    public bool LocatesInPictures { get; init; }
+
     #endregion
 }
 
@@ -56,13 +80,29 @@ public static class SystemOneKinds
 {
     #region Private Fields
 
+    private static readonly SystemOneKeyHeader bearer = new("Authorization", "Bearer");
+
+    #endregion
+
+    #region Constants
+
     /// <summary>
     /// Cloudflare takes 1 to 64 questions a request, the lowest bound any provider states. The same bound keeps every
     /// other kind's requests to a size a decision model answers quickly.
     /// </summary>
     public const int MaxQuestionsPerRequest = 64;
 
-    private static readonly SystemOneKeyHeader bearer = new("Authorization", "Bearer");
+    /// <summary>
+    /// The most pictures one request carries. The picture bounds are the strictest any kind that reads pictures
+    /// states (Cloudflare's), applied to every kind, so a request that one kind takes is taken by all of them.
+    /// </summary>
+    public const int MaxPictures = 4;
+
+    /// <summary>The most bytes one picture may hold.</summary>
+    public const int MaxPictureBytes = 4 * 1024 * 1024;
+
+    /// <summary>The most bytes the pictures of one request may hold together.</summary>
+    public const int MaxPictureBytesInAll = 8 * 1024 * 1024;
 
     #endregion
 
@@ -76,6 +116,8 @@ public static class SystemOneKinds
         FixedAddress = new("https://api.typesafe.ai/"),
         RequestAddress = (address, _) => Under(address, "v1/systemone"),
         KeyHeader = bearer,
+        PictureWire = SystemOnePictureWire.Assets,
+        LocatesInPictures = true,
     };
 
     /// <summary>A connection gives its account id; its address is the account's under Cloudflare's REST API.</summary>
@@ -90,6 +132,7 @@ public static class SystemOneKinds
         RequestAddress = (address, model) => Under(address, $"ai/run/@cf/cloudflare/{Uri.EscapeDataString(model)}"),
         KeyHeader = bearer,
         Enveloped = true,
+        PictureWire = SystemOnePictureWire.Images,
     };
 
     public static SystemOneKind OpenRouter { get; } = new()
@@ -119,6 +162,7 @@ public static class SystemOneKinds
         RequestAddress = (address, _) => address,
         KeyHeader = bearer,
         KeyRequired = false,
+        PictureWire = SystemOnePictureWire.Images,
     };
 
     public static IReadOnlyList<SystemOneKind> All { get; } = [TypeSafe, CloudflareWorkersAi, OpenRouter, MicrosoftFoundry, Compatible];
