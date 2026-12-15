@@ -1335,6 +1335,23 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         Report($"ui-check capture: model-connection-keyboard-{mode.ToString().ToLowerInvariant()}");
         await Until("the sheet to return to the bottom after the keyboard closes", () =>
             !pane.Visible && BoundsInWindow(panel).Bottom > bottomWithKeyboard + 1 ? panel : null);
+        if (mode is ThemeMode.Light)
+        {
+            var fullHeight = BoundsInWindow(panel).Bottom;
+            var activity = Uno.UI.ContextHelper.Current as Droid.MainActivity
+                ?? throw new CheckFailedException("the Android activity is missing");
+            pane.TryShow();
+            await Until("the keyboard to reopen before switching apps", () =>
+                pane.Visible && BoundsInWindow(panel).Bottom < fullHeight - 1 ? editor : null);
+            Report("ui-check switch: home");
+            await Until("the app to lose focus", () => !activity.HasWindowFocus ? panel : null);
+            Report("ui-check switch: return");
+            await Until("the same activity to regain focus", () => activity.HasWindowFocus ? panel : null);
+            pane.TryHide();
+            await Until("the full sheet after switching apps", () =>
+                IsShown(panel) && Math.Abs(BoundsInWindow(panel).Bottom - fullHeight) <= 1 ? panel : null);
+        }
+
         navigator.StepBack();
         await Until("the model connection sheet to close", () => Find("ModelConnectionName") is null ? root : null);
     }

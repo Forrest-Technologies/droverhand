@@ -37,8 +37,7 @@ internal sealed class AndroidApp : IAppUnderCheck
     {
         await Adb(serial, "shell", "am", "force-stop", Package);
         await Adb(serial, "shell", "pm", "clear", Package);
-        var activity = (await Adb(serial, "shell", "cmd", "package", "resolve-activity", "--brief", Package))
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[^1];
+        var activity = await LauncherActivity(serial);
         string[] start = ["shell", "am", "start", "-W", "-n", activity];
         string[] extras = [.. settings.SelectMany(setting => (string[])["--es", setting.Key, $"'{setting.Value}'"])];
 
@@ -153,6 +152,10 @@ internal sealed class AndroidApp : IAppUnderCheck
     #endregion
 
     #region Private Methods
+
+    private static async Task<string> LauncherActivity(string serial) =>
+        (await Adb(serial, "shell", "cmd", "package", "resolve-activity", "--brief", Package))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[^1];
 
     private static Task<string> Run(string[] arguments, bool withhold) =>
         adbRetry.Run(FindSerial(arguments), () => RunOnce(arguments, withhold));
@@ -369,6 +372,17 @@ internal sealed class AndroidApp : IAppUnderCheck
             if (lines.Any(line => line.StartsWith(Program.ResultPrefix, StringComparison.Ordinal)) || watch.Elapsed > patience)
             {
                 return lines;
+            }
+
+            if (lines.Contains("ui-check switch: home") && captured.Add("home"))
+            {
+                await Adb(serial, "shell", "input", "keyevent", "KEYCODE_HOME");
+            }
+
+            if (lines.Contains("ui-check switch: return") && captured.Add("return"))
+            {
+                await Adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", await LauncherActivity(serial));
             }
 
             foreach (var screenshot in screenshots)

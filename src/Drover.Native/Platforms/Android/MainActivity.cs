@@ -142,13 +142,48 @@ public sealed class MainActivity : Uno.UI.Runtime.Android.ApplicationActivity
         }
     }
 
-#if DROVER_PLAY
     protected override void OnResume()
     {
         base.OnResume();
+        RefreshWindow();
+#if DROVER_PLAY
         _ = updates.Resume(this);
+#endif
     }
 
+    public override void OnWindowFocusChanged(bool hasFocus)
+    {
+        base.OnWindowFocusChanged(hasFocus);
+        if (hasFocus)
+        {
+            RefreshWindow();
+        }
+    }
+
+    // Returning from an update or another app can replace the drawing surface without a size change.
+    // Ask for a fresh frame and insets on the attached window, keeping the current route and edits.
+    private void RefreshWindow()
+    {
+        if (Window?.DecorView is not { } decor)
+        {
+            return;
+        }
+
+        decor.Post(() =>
+        {
+            if (IsFinishing || IsDestroyed || !decor.IsAttachedToWindow)
+            {
+                return;
+            }
+
+            decor.RequestApplyInsets();
+            decor.RequestLayout();
+            decor.PostInvalidateOnAnimation();
+            SafeArea.Refresh();
+        });
+    }
+
+#if DROVER_PLAY
     protected override void OnPause()
     {
         updates.Pause();
