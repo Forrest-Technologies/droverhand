@@ -890,7 +890,7 @@ public sealed class PhoneScreen(
             Math.Clamp(y + (int)Math.Round(point.Dy * side), area.Top, Math.Max(area.Top, area.Bottom - 1)));
     }
 
-    private static Android.Graphics.Path Along(IReadOnlyList<(int X, int Y)> places)
+    private static Android.Graphics.Path Along(List<(int X, int Y)> places)
     {
         var path = new Android.Graphics.Path();
         path.MoveTo(places[0].X, places[0].Y);
