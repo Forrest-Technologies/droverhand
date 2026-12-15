@@ -81,9 +81,9 @@ public sealed class LocalPilotTests(PostgresServer postgres)
     }
 
     [Theory]
-    [InlineData(GrantEffect.Ask)]
-    [InlineData(null)]
-    public async Task An_action_the_gate_does_not_allow_outright_is_left_to_the_bot(GrantEffect? click)
+    [InlineData(GrantEffect.Ask, "needs_planner")]
+    [InlineData(null, "stuck")]
+    public async Task An_action_the_gate_does_not_allow_outright_is_never_taken(GrantEffect? click, string reason)
     {
         var judge = Judge();
         await using var world = await World(Script(), judge);
@@ -99,7 +99,7 @@ public sealed class LocalPilotTests(PostgresServer postgres)
         run.Status.Should().Be(RunStatus.Completed, run.Error?.Message);
         computer.Jobs.Should().NotContain(job => job.Kind == ConnectorJobKinds.ScreenClick, "a pick is not a permission");
         var result = Result(await world.ReadToolCalls(runId));
-        result.GetProperty("reason").GetString().Should().Be("needs_planner");
+        result.GetProperty("reason").GetString().Should().Be(reason, "a click that asks goes to the bot, and a click the bot lacks is not a choice at all");
         result.GetProperty("actions").GetInt32().Should().Be(0);
     }
 

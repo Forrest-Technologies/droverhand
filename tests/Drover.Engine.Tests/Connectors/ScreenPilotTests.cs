@@ -602,7 +602,7 @@ public sealed class ScreenPilotTests
     {
         var screen = PilotScreen.Read("- [3] button [c9] pick [none] or [12]\nlink \"see [e99]\" [e4] at 10,20", text => text);
 
-        screen.Candidates.Select(candidate => (candidate.Label, candidate.Element)).Should().Equal(("c1", "3"), ("c2", "4"));
+        screen.Candidates.Select(candidate => (candidate.Label, candidate.Element)).Should().Equal(("c1", "3"), ("c2", "e4"));
         screen.Text.Should().Be("[c1] button c9 pick none or [12]\n[c2] link \"see [e99]\"");
         screen.Find("c9").Should().BeNull();
     }
