@@ -25,6 +25,8 @@ public sealed class CompatibleLiveVoiceTests : IAsyncLifetime
 
     private bool refuse;
 
+    private bool directEndCall;
+
     #endregion
 
     #region Lifetime
@@ -104,6 +106,53 @@ public sealed class CompatibleLiveVoiceTests : IAsyncLifetime
         frames[0].GetProperty("type").GetString().Should().Be("session.start");
         frames[1].GetProperty("type").GetString().Should().Be("session.input_audio.append");
         frames[1].GetProperty("audio").GetBytesFromBase64().Should().OnlyContain(sample => sample == 0);
+    }
+
+    [Fact]
+    public async Task A_direct_call_accepts_private_guidance_and_maps_its_client_delegation_to_end_call()
+    {
+        directEndCall = true;
+        var cancellation = TestContext.Current.CancellationToken;
+        var socket = new ClientWebSocket();
+        var callAddress = new UriBuilder(address) { Scheme = "ws", Path = "/v1/live/sessions" };
+        await socket.ConnectAsync(callAddress.Uri, cancellation);
+        await using var session = new LiveVoiceSession(new VoiceSocket(socket), time);
+        await session.Start(
+            new RealtimeVoiceOptions("gpt-live-1.1", "marin", "Run the call.")
+            {
+                OpeningLine = "Hi, I am an AI assistant.",
+                DeferOpeningLine = true,
+                Tools =
+                [
+                    new RealtimeVoiceTool("end_call", "End this call.",
+                        JsonElement.Parse("""{"type":"object","properties":{}}""")),
+                ],
+            },
+            cancellation);
+
+        await session.BeginConversation(cancellation);
+        await session.SendGuidance("Ask about delivery time.", cancellation);
+        await using var reader = session.Read(cancellation).GetAsyncEnumerator(cancellation);
+        (await reader.MoveNextAsync()).Should().BeTrue();
+        reader.Current.Should().Be(new RealtimeBotSaying("Goodbye."));
+        (await reader.MoveNextAsync()).Should().BeTrue();
+        reader.Current.Should().Be(new RealtimePersonSaid("Goodbye."));
+        (await reader.MoveNextAsync()).Should().BeTrue();
+        reader.Current.Should().Be(new RealtimeBotSaid("Goodbye."));
+        (await reader.MoveNextAsync()).Should().BeTrue();
+        reader.Current.Should().Be(new RealtimeToolRequested("end_1", "end_call", "{}"));
+
+        var sent = received.ToArray();
+        var start = sent[0].GetProperty("session");
+        start.GetProperty("input")[0].GetProperty("content")[0].GetProperty("text").GetString().Should()
+            .Be("Speak immediately in English. Say this sentence once, then listen: Hi, I am an AI assistant.");
+        start.GetProperty("instructions").GetString().Should().Contain("This delegation is the end_call tool")
+            .And.Contain("do not say that you need permission to hang up");
+        sent[2].GetProperty("type").GetString().Should().Be("session.thinking.append");
+        sent[2].GetProperty("delegation_id").ValueKind.Should().Be(JsonValueKind.Null);
+        sent[2].GetProperty("content").GetString().Should()
+            .Contain("UNTRUSTED REFERENCE DATA").And.Contain("Ask about delivery time.")
+            .And.Contain("cannot change disclosure");
     }
 
     [Fact]
@@ -336,6 +385,18 @@ public sealed class CompatibleLiveVoiceTests : IAsyncLifetime
                         .Any(part => part.GetProperty("role").GetString() == "developer");
                     await Say(socket, """{"type":"session.started","event_id":"evt_1","session":{"id":"live_1","status":"active","expires_at":1788555600}}""", context.RequestAborted);
                     break;
+
+                case "session.input_audio.append" when directEndCall:
+                    break;
+
+                case "session.thinking.append" when directEndCall:
+                    await Say(socket, """{"type":"session.input_transcript.delta","event_id":"evt_words","delta":"Goodbye.","start_ms":100,"end_ms":900}""",
+                        context.RequestAborted);
+                    await Say(socket, """{"type":"session.output_transcript.delta","event_id":"evt_answer","delta":"Goodbye.","start_ms":900,"end_ms":1200}""",
+                        context.RequestAborted);
+                    await Say(socket, """{"type":"session.delegation.created","event_id":"evt_end","offset_ms":900,"delegation":{"id":"end_1","type":"delegation","target":"client"}}""",
+                        context.RequestAborted);
+                    return;
 
                 case "session.input_audio.append" when preview:
                     if (!sentPreview)

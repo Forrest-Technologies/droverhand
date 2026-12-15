@@ -18,6 +18,23 @@ internal sealed class VoiceRowView : Grid
 
     private readonly Grid voiceRow = new() { ColumnSpacing = Tokens.Number("DvSpace2") };
 
+    private readonly Field customVoice = new() { Label = VoiceWords.CustomVoiceLabel };
+
+    private readonly Button saveCustom = new()
+    {
+        Content = VoiceWords.SaveCustomVoice,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Bottom,
+    };
+
+    private readonly PairPanel customRow = new();
+
+    private readonly StackPanel voiceArea = PageParts.Column();
+
+    private string? customModel;
+
+    private bool customAllowed;
+
     // True while the row is being told what to show, so that is not taken for a person's choice.
     private bool telling;
 
@@ -32,14 +49,20 @@ internal sealed class VoiceRowView : Grid
         SetColumn(sample, 1);
         voiceRow.Children.Add(voices);
         voiceRow.Children.Add(sample);
+        customRow.Children.Add(customVoice);
+        customRow.Children.Add(saveCustom);
+        voiceArea.Children.Add(voiceRow);
+        voiceArea.Children.Add(customRow);
         uses.TextWrapping = TextWrapping.Wrap;
         voiceRow.VerticalAlignment = VerticalAlignment.Top;
-        var choices = new PairPanel { Children = { BotParts.Column("DvSpace1", models, uses), voiceRow } };
+        var choices = new PairPanel { Children = { BotParts.Column("DvSpace1", models, uses), voiceArea } };
         Children.Add(PageParts.Card(choices));
 
         AutomationProperties.SetAutomationId(models, $"Voice{slot}Model");
         AutomationProperties.SetAutomationId(voices, $"Voice{slot}Voice");
         AutomationProperties.SetAutomationId(sample, $"Voice{slot}Sample");
+        AutomationProperties.SetAutomationId(customVoice, $"Voice{slot}CustomVoice");
+        AutomationProperties.SetAutomationId(saveCustom, $"Voice{slot}SaveCustomVoice");
         models.RegisterPropertyChangedCallback(Select.ValueProperty, async (_, _) =>
         {
             if (!telling)
@@ -54,6 +77,11 @@ internal sealed class VoiceRowView : Grid
                 await model.ChooseVoice(slot, voices.Value);
             }
         });
+        customVoice.RegisterPropertyChangedCallback(Field.ValueProperty, (_, _) =>
+            saveCustom.IsEnabled = customAllowed && !string.IsNullOrWhiteSpace(customVoice.Value));
+        Task SaveCustom() => model.ChooseCustomVoice(slot, customVoice.ReadValue());
+        customVoice.Submitted += async (_, _) => await SaveCustom();
+        saveCustom.Click += async (_, _) => await SaveCustom();
         sample.Click += async (_, _) => await model.PlaySample(slot);
     }
 
@@ -78,6 +106,19 @@ internal sealed class VoiceRowView : Grid
         sample.Icon = model.SamplePlaying(row.Slot) ? IconName.Stop : IconName.Play;
         sample.Label = model.SampleLabel(row.Slot);
         voiceRow.Visibility = row.Voices.Count > 0 || row.CanSample ? Visibility.Visible : Visibility.Collapsed;
+
+        customAllowed = row.CanSetCustomVoice;
+        if (customModel != row.Model)
+        {
+            customModel = row.Model;
+            customVoice.Value = row.Voice;
+        }
+        customVoice.Disabled = !customAllowed;
+        saveCustom.IsEnabled = customAllowed && !string.IsNullOrWhiteSpace(customVoice.Value);
+        customRow.Visibility = row.CanSetCustomVoice ? Visibility.Visible : Visibility.Collapsed;
+        voiceArea.Visibility = voiceRow.Visibility is Visibility.Visible || customRow.Visibility is Visibility.Visible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         telling = false;
     }
 

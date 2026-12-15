@@ -17,6 +17,9 @@ public sealed record VoiceSettings
     /// <summary>The model that holds a live call.</summary>
     public VoiceChoice? Live { get; init; }
 
+    /// <summary>An explicit SIM call route. Null follows the bot and space live choices.</summary>
+    public VoiceChoice? Cellular { get; init; }
+
     #endregion
 }
 

@@ -13,9 +13,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class CellularPipe {
     private static final int AUDIO = 0;
     private static final int NORMAL_END = 5;
+    private static final int REQUEST_DISCONNECT = 6;
 
     private final ParcelFileDescriptor fd;
     private final AudioBridge bridge;
+    private final Runnable disconnect;
     private final Runnable lost;
     private final Runnable firstAudio;
     private final DataInputStream input;
@@ -23,10 +25,11 @@ final class CellularPipe {
     private final AtomicBoolean stopped = new AtomicBoolean();
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    CellularPipe(ParcelFileDescriptor fd, AudioBridge bridge, Runnable firstAudio, Runnable lost) {
+    CellularPipe(ParcelFileDescriptor fd, AudioBridge bridge, Runnable firstAudio, Runnable disconnect, Runnable lost) {
         this.fd = fd;
         this.bridge = bridge;
         this.firstAudio = firstAudio;
+        this.disconnect = disconnect;
         this.lost = lost;
         input = new DataInputStream(new FileInputStream(fd.getFileDescriptor()));
         output = new FileOutputStream(fd.getFileDescriptor());
@@ -50,6 +53,11 @@ final class CellularPipe {
             byte[] frame = new byte[960];
             while (!stopped.get()) {
                 int type = input.readUnsignedByte();
+                if (type == REQUEST_DISCONNECT) {
+                    if (!sent) throw new IOException();
+                    disconnect.run();
+                    return;
+                }
                 if (type == 1) {
                     bridge.flush();
                 } else if (type == 0) {

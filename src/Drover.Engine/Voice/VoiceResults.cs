@@ -39,7 +39,8 @@ public sealed record VoiceOptionsView(
     VoiceSlotView Live,
     int MaxRecordingBytes,
     int MaxReadAloudCharacters,
-    int MaxCallMinutes);
+    int MaxCallMinutes,
+    VoiceSlotView Cellular);
 
 /// <summary>What recording a call's exchange came to.</summary>
 public enum CallWrite

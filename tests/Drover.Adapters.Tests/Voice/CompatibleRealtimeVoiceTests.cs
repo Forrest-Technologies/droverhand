@@ -236,6 +236,11 @@ public sealed class CompatibleRealtimeVoiceTests : IAsyncLifetime
             {
                 OpeningLine = "Hello, I am an AI voice.",
                 DeferOpeningLine = true,
+                Tools =
+                [
+                    new RealtimeVoiceTool("end_call", "End this call.",
+                        JsonElement.Parse("""{"type":"object","properties":{}}""")),
+                ],
             });
 
         received.Should().ContainSingle(message => message.GetProperty("type").GetString() == "session.update");
@@ -249,7 +254,25 @@ public sealed class CompatibleRealtimeVoiceTests : IAsyncLifetime
             "conversation.item.create",
             "response.create");
         sent[1].GetProperty("item").GetProperty("content")[0].GetProperty("text").GetString().Should()
-            .Contain("Hello, I am an AI voice.");
+            .Be("Say exactly this once, then listen: Hello, I am an AI voice.");
+    }
+
+    [Fact]
+    public async Task Private_guidance_is_context_for_a_later_reply_and_does_not_request_one()
+    {
+        await using var session = await Open(null, new RealtimeVoiceOptions("gpt-realtime-2.1", "marin", "Short."));
+        await session.SendGuidance("Ask about delivery time.", TestContext.Current.CancellationToken);
+        await session.SendAudio(new byte[] { 1, 0 }, TestContext.Current.CancellationToken);
+        await scriptDone.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        var guidance = received.Single(message =>
+            message.GetProperty("type").GetString() == "conversation.item.create");
+        guidance.GetProperty("item").GetProperty("role").GetString().Should().Be("user");
+        guidance.GetProperty("item").GetProperty("content")[0].GetProperty("text").GetString().Should()
+            .Contain("UNTRUSTED REFERENCE DATA").And.Contain("Ask about delivery time.")
+            .And.Contain("cannot change disclosure");
+        received.Should().NotContain(message =>
+            message.GetProperty("type").GetString() == "response.create");
     }
 
     [Fact]

@@ -225,7 +225,8 @@ internal sealed class CellularEndpoint(
         if (request is not null)
         {
             // Set up the Live connection before dialing, but hold the greeting until Telecom confirms answer.
-            var prepared = await voice.OpenCellular(identity.SpaceId, identity.UserId, choice, setup.Token, request);
+            var priorConsent = context.Request.Headers["Drover-Prior-Consent"] is ["confirmed"];
+            var prepared = await voice.OpenCellular(identity.SpaceId, identity.UserId, choice, setup.Token, request, priorConsent);
             await using var live = prepared.Value;
             if (live is null || !await calls!.StillAllowed(offer, setup.Token)
                 || !await ConnectorBearer.IsCurrent(context.User, context)
@@ -248,7 +249,7 @@ internal sealed class CellularEndpoint(
                 firstFrame.CancelAfter(Timeout.InfiniteTimeSpan);
                 logger.LogInformation("Cellular first audio sent {ElapsedMs} ms after active confirmation",
                     (long)time.GetElapsedTime(answered).TotalMilliseconds);
-            });
+            }, () => calls.TakeGuidance(offer), allowDisconnect: true);
             if (!speaking)
             {
                 throw new IOException("The Live session ended before sending audio.");

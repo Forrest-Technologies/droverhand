@@ -1,9 +1,9 @@
 namespace Drover.Presentation.Tests.ViewModels;
 
 /// <summary>
-/// The Voice page: three rows that say Automatic until someone picks, models listed under their connection, a voice
-/// to pick and hear where the slot speaks, the limits behind Advanced, rows a member only reads, and one sentence
-/// with a way forward when nothing is connected.
+/// The Voice page: regular and optional SIM rows that say Automatic until someone picks, models listed under their
+/// connection, a voice to pick and hear where the slot speaks, the limits behind Advanced, rows a member only reads,
+/// and one sentence with a way forward when nothing is connected.
 /// </summary>
 public sealed class VoiceSettingsViewModelTests : VoiceTest
 {
@@ -57,6 +57,93 @@ public sealed class VoiceSettingsViewModelTests : VoiceTest
         var live = model.Rows[2];
         live.CanChooseVoice.Should().BeTrue();
         live.CanSample.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task An_old_server_without_a_SIM_voice_property_still_shows_the_three_regular_rows()
+    {
+        Server.Answer("GET", $"{Space}/voice/options", new
+        {
+            Listen = Filled("sample-whisper"),
+            Speak = Filled("sample-tts"),
+            Live = Filled("sample-realtime"),
+            Limits,
+        });
+        Server.Answer("GET", voices, new List<VoiceOptionResponse>());
+
+        var model = await Opened();
+
+        model.Rows.Select(row => row.Slot).Should().Equal(VoiceSlot.Listen, VoiceSlot.Speak, VoiceSlot.Live);
+    }
+
+    [Fact]
+    public async Task A_new_server_offers_an_independent_SIM_voice_with_custom_ID_and_pinned_sample()
+    {
+        var cellular = CellularAutomatic("sample-cellular", allowCustom: true);
+        Offer(live: Filled("sample-realtime", "space-live-voice"), cellular: cellular);
+        Server.Answer("GET", voices, new List<VoiceOptionResponse>());
+        var model = await Opened();
+
+        var row = model.Rows.Single(row => row.Slot is VoiceSlot.Cellular);
+        row.Title.Should().Be("SIM calls with");
+        row.Models[0].Label.Should().Be("Automatic (follows the bot or space Live voice)");
+        row.Uses.Should().Be("Automatic: follows the bot or space Live voice.");
+        row.CanChooseVoice.Should().BeFalse("the compatible model listed no voices");
+        row.CanSetCustomVoice.Should().BeFalse("Automatic does not predict which bot or space model a call will use");
+        row.CanSample.Should().BeFalse();
+
+        var chosen = Cellular("sample-cellular", allowCustom: true);
+        var pinned = Cellular("sample-cellular", "custom-lav", allowCustom: true);
+        Server.AnswerInTurn("PUT", $"{Space}/voice/cellular",
+            new VoiceOptionsResponse(Empty, Empty, Filled("sample-realtime"), Limits, chosen),
+            new VoiceOptionsResponse(Empty, Empty, Filled("sample-realtime"), Limits, pinned));
+        await model.ChooseModel(VoiceSlot.Cellular, $"{ConnectionId}|sample-cellular");
+
+        row = model.Rows.Single(candidate => candidate.Slot is VoiceSlot.Cellular);
+        row.CanSetCustomVoice.Should().BeTrue();
+        row.CanSample.Should().BeFalse("the model listed no voices and no custom voice has been entered yet");
+        await model.ChooseCustomVoice(VoiceSlot.Cellular, "  custom-lav  ");
+
+        Server.Sent("PUT", $"{Space}/voice/cellular").Should().Equal(
+            $$$"""{"choice":{"connectionId":"{{{ConnectionId}}}","model":"sample-cellular","voice":null}}""",
+            $$$"""{"choice":{"connectionId":"{{{ConnectionId}}}","model":"sample-cellular","voice":"custom-lav"}}""");
+        Server.Sent("PUT", $"{Space}/voice/settings").Should().BeEmpty();
+        row = model.Rows.Single(candidate => candidate.Slot is VoiceSlot.Cellular);
+        row.Voice.Should().Be("custom-lav");
+        row.CanSample.Should().BeTrue();
+
+        Server.AnswerBytes("POST", $"{Space}/voice/live-sample", [1, 2], "audio/pcm");
+        var playing = model.PlaySample(VoiceSlot.Cellular);
+        await Eventually(() => Playback.Playing);
+
+        Server.Sent("POST", $"{Space}/voice/live-sample").Single().Should().Be(
+            $$"""{"connectionId":"{{ConnectionId}}","model":"sample-cellular","voice":"custom-lav"}""");
+        model.SampleLabel(VoiceSlot.Cellular).Should().Be("Stop the SIM voice sample");
+        model.Leave();
+        await playing;
+    }
+
+    [Fact]
+    public async Task SIM_automatic_is_saved_without_changing_regular_voice_settings()
+    {
+        var unavailable = new VoiceSlotResponse(
+            [],
+            new(ConnectionId, "Unavailable connection", "removed-cellular", "custom-lav", false, false, false));
+        Offer(cellular: unavailable);
+        Server.Answer("GET", voices, new List<VoiceOptionResponse>());
+        Server.Answer("PUT", $"{Space}/voice/cellular",
+            new VoiceOptionsResponse(Empty, Empty, Empty, Limits, new([], null)));
+        var model = await Opened();
+
+        var row = model.Rows.Single(row => row.Slot is VoiceSlot.Cellular);
+        row.Uses.Should().Contain("Unavailable connection");
+        row.CanSample.Should().BeFalse();
+        row.Models.Should().ContainSingle("the removed model is unavailable, but Automatic remains available");
+        await model.ChooseModel(VoiceSlot.Cellular, VoiceSettingsViewModel.AutomaticValue);
+
+        Server.Sent("PUT", $"{Space}/voice/cellular").Single().Should().Be("{\"choice\":null}");
+        Server.Sent("PUT", $"{Space}/voice/settings").Should().BeEmpty();
+        model.NothingConnected.Should().BeTrue();
     }
 
     [Fact]
@@ -260,6 +347,17 @@ public sealed class VoiceSettingsViewModelTests : VoiceTest
 
     private VoiceSettingsViewModel Model() =>
         new(Api, Session, Voice, Reader, Capture, Playback, NullLogger<VoiceSettingsViewModel>.Instance);
+
+    private static VoiceSlotResponse Cellular(
+        string model,
+        string? voice = null,
+        bool allowCustom = false) =>
+        new(
+            [new(ConnectionId, "Sample speech", model, false, false, allowCustom)],
+            new(ConnectionId, "Sample speech", model, voice, false, false, false));
+
+    private static VoiceSlotResponse CellularAutomatic(string model, bool allowCustom = false) =>
+        new([new(ConnectionId, "Sample speech", model, false, false, allowCustom)], null);
 
     private async Task<VoiceSettingsViewModel> Opened()
     {

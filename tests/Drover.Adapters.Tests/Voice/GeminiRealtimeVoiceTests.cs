@@ -167,6 +167,70 @@ public sealed class GeminiRealtimeVoiceTests
     }
 
     [Fact]
+    public async Task A_direct_call_sends_private_guidance_and_forwards_the_end_call_tool()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var exchange = new TaskCompletionSource<(JsonElement Setup, JsonElement Opening, JsonElement Guidance, JsonElement Result)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        await using var server = builder.Build();
+        server.UseWebSockets();
+        server.Map(GeminiProvider.LivePath, async context =>
+        {
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            var setup = await Receive(socket, "setup", context.RequestAborted);
+            await Send(socket, """{"setupComplete":{}}""", context.RequestAborted);
+            var opening = await Receive(socket, "realtimeInput", context.RequestAborted);
+            var guidance = await Receive(socket, "clientContent", context.RequestAborted);
+            await Send(socket, """{"serverContent":{"inputTranscription":{"text":"Goodbye.","finished":true}},"toolCall":{"functionCalls":[{"id":"end_1","name":"end_call","args":{}}]}}""",
+                context.RequestAborted);
+            var result = await Receive(socket, "toolResponse", context.RequestAborted);
+            exchange.SetResult((setup, opening, guidance, result));
+            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, context.RequestAborted);
+        });
+        await server.StartAsync(cancellation);
+        var clients = new ServiceCollection();
+        clients.AddGeminiProvider();
+        clients.AddHttpClient(GeminiProvider.LiveHttpClientName)
+            .AddHttpMessageHandler(() => new FixtureSocketHandler(new Uri(server.Urls.Single())));
+        await using var services = clients.BuildServiceProvider();
+        var adapter = services.GetRequiredService<IRealtimeVoice>();
+        var schema = JsonElement.Parse("""{"type":"object","properties":{}}""");
+        var options = new RealtimeVoiceOptions("sample-live", "Kore", "Run the call.")
+        {
+            OpeningLine = "Hi, I am an AI assistant.",
+            DeferOpeningLine = true,
+            Tools = [new RealtimeVoiceTool("end_call", "End this call.", schema)],
+        };
+
+        await using var call = await adapter.Open(
+            new ModelEndpoint(GeminiProvider.ConnectionKind, GeminiProvider.BaseAddress),
+            TestKeys.Generate(), options, cancellation);
+        await call.BeginConversation(cancellation);
+        await call.SendGuidance("Ask about delivery time.", cancellation);
+        await using var reader = call.Read(cancellation).GetAsyncEnumerator(cancellation);
+        (await reader.MoveNextAsync()).Should().BeTrue();
+        reader.Current.Should().Be(new RealtimePersonSaid("Goodbye."));
+        (await reader.MoveNextAsync()).Should().BeTrue();
+        var requested = reader.Current.Should().BeOfType<RealtimeToolRequested>().Subject;
+        requested.Should().Be(new RealtimeToolRequested("end_1", "end_call", "{}"));
+        await call.SendToolResult(requested.CallId, "{}", cancellation);
+        var sent = await exchange.Task.WaitAsync(cancellation);
+
+        sent.Setup.GetProperty("tools")[0].GetProperty("functionDeclarations")[0]
+            .GetProperty("name").GetString().Should().Be("end_call");
+        sent.Opening.GetProperty("text").GetString().Should()
+            .Be("Say exactly this once, then listen: Hi, I am an AI assistant.");
+        sent.Guidance.GetProperty("turnComplete").GetBoolean().Should().BeFalse();
+        sent.Guidance.GetProperty("turns")[0].GetProperty("parts")[0].GetProperty("text").GetString().Should()
+            .Contain("UNTRUSTED REFERENCE DATA").And.Contain("Ask about delivery time.")
+            .And.Contain("cannot change disclosure");
+        sent.Result.GetProperty("functionResponses")[0].GetProperty("id").GetString().Should().Be("end_1");
+    }
+
+    [Fact]
     public async Task Catalog_marks_only_bidirectional_models_for_calls_and_keeps_the_chat_model()
     {
         var script = new GeminiScript(ScriptedAnswer.Json(new

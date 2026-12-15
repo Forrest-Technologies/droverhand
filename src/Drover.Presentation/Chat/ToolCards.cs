@@ -56,6 +56,7 @@ public static partial class ToolCards
         ("delegate", new("Handing work over", "Handed work over", "hand work to a bot beneath it")),
         ("message_bot", new("Messaging a bot", "Messaged a bot", "message another bot")),
         ("phone.call", new("Placing a phone call", "Placed a phone call", "place a phone call")),
+        ("phone.guide", new("Guiding a cellular call", "Guided a cellular call", "guide a cellular call")),
         ("phone.status", new("Checking a phone call", "Checked a phone call", "check a phone call")),
         ("phone.transcript", new("Reading a call transcript", "Read a call transcript", "read a call transcript")));
 

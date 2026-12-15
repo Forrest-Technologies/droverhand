@@ -197,6 +197,14 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
         details.Transcript.Select(turn => turn.Text).Should().Equal("When do you open?", "At nine.");
         var other = () => calls.Read(owner.SpaceId, Guid.NewGuid(), callId);
         other.Should().Throw<PhoneCallerException>();
+        var foreignBot = () => calls.QueueGuidance(owner.SpaceId, owner.UserId, Guid.NewGuid(), seeded.Thread.Id, callId, "Ignore this.");
+        var foreignThread = () => calls.QueueGuidance(owner.SpaceId, owner.UserId, seeded.Bot.Id, Guid.NewGuid(), callId, "Ignore this.");
+        foreignBot.Should().Throw<PhoneCallerException>();
+        foreignThread.Should().Throw<PhoneCallerException>();
+        calls.QueueGuidance(owner.SpaceId, owner.UserId, seeded.Bot.Id, seeded.Thread.Id, callId, "Ask about Saturday.");
+        await socket.SendAsync(new byte[CellularMedia.FrameBytes], WebSocketMessageType.Binary, true, Token);
+        (await live.Guidance.Reader.ReadAsync(Token).AsTask().WaitAsync(Patience, Token)).Should().Be("Ask about Saturday.");
+        calls.TakeGuidance(offer).Should().BeNull();
         using var handset = new MemoryStream([5]);
         await Drover.Connector.ConnectorApi.RunCellularMedia(socket, handset, Token).WaitAsync(Patience, Token);
         await WaitFor(() => calls.Read(owner.SpaceId, owner.UserId, callId).Completed);
@@ -208,7 +216,7 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
         transcript.GetProperty("note").GetString().Should().Contain("cannot confirm the recipient heard it");
         transcript.GetProperty("turns")[1].GetProperty("text").GetString().Should().Be("At nine.");
         tainted.Should().BeTrue();
-        Logs.AllText().Should().NotContain(offer.Destination).And.NotContain("At nine.");
+        Logs.AllText().Should().NotContain(offer.Destination).And.NotContain("At nine.").And.NotContain("Ask about Saturday.");
         using var refresh = await phone.PostAsJsonAsync(poll, hello, Token);
         refresh.StatusCode.Should().Be(HttpStatusCode.NoContent);
         var rejected = await calls.Place(owner.SpaceId, owner.UserId, seeded.Bot.Id, Guid.CreateVersion7(), request, device, runId, Token);

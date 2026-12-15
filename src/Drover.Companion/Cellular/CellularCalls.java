@@ -50,9 +50,11 @@ public final class CellularCalls extends InCallService {
     private static final String CHANNEL = "cellular-test";
     private static final int NOTICE = 47;
     private static Session current;
+    private static boolean accountWritePending;
     private static final String SETTINGS = "cellular-calling";
     private static final String ACCOUNT_COMPONENT = "account-component";
-    private static final String ACCOUNT_ID = "account-id";
+    private static final String LEGACY_ACCOUNT_ID = "account-id";
+    private static final String ACCOUNT_TOKEN = "account-token";
     private static final String SUBSCRIPTION = "subscription-id";
     private static final String SESSION = "session";
 
@@ -387,9 +389,10 @@ public final class CellularCalls extends InCallService {
 
     public static boolean isConfigured(Context context) {
         SharedPreferences settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE);
+        if (!migrateLegacyAccount(settings)) return false;
         return enabled(context) && settings.getString(SESSION, null) != null
             && settings.getString(ACCOUNT_COMPONENT, null) != null
-            && settings.getString(ACCOUNT_ID, null) != null;
+            && settings.getString(ACCOUNT_TOKEN, null) != null;
     }
 
     public static String session(Context context) {
@@ -429,28 +432,65 @@ public final class CellularCalls extends InCallService {
         });
     }
 
-    private static boolean saveAccount(Context context, VoiceSim<PhoneAccountHandle> sim) {
+    private static synchronized boolean saveAccount(Context context, VoiceSim<PhoneAccountHandle> sim) {
         PhoneAccountHandle account = sim.handle;
-        return context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).edit()
+        accountWritePending = !context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).edit()
             .putString(ACCOUNT_COMPONENT, account.getComponentName().flattenToString())
-            .putString(ACCOUNT_ID, account.getId())
+            .putString(ACCOUNT_TOKEN, AccountToken.create(account))
+            .remove(LEGACY_ACCOUNT_ID)
             .putInt(SUBSCRIPTION, sim.subscription)
             .putString(SESSION, UUID.randomUUID().toString()).commit();
+        return !accountWritePending;
     }
 
     private static PhoneAccountHandle selectedAccount(Context context, TelecomManager telecom) {
         SharedPreferences settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE);
+        if (!migrateLegacyAccount(settings)) return null;
         String component = settings.getString(ACCOUNT_COMPONENT, null);
-        String id = settings.getString(ACCOUNT_ID, null);
-        if (component == null || id == null) return null;
+        String token = settings.getString(ACCOUNT_TOKEN, null);
+        if (component == null || token == null) return null;
         ComponentName name = ComponentName.unflattenFromString(component);
         if (name == null) return null;
-        PhoneAccountHandle selected = new PhoneAccountHandle(name, id);
-        if (!telecom.getCallCapablePhoneAccounts().contains(selected)) return null;
+        PhoneAccountHandle selected = null;
+        for (PhoneAccountHandle account : telecom.getCallCapablePhoneAccounts()) {
+            if (name.equals(account.getComponentName()) && AccountToken.matches(token, account)) {
+                if (selected != null) return null;
+                selected = account;
+            }
+        }
+        if (selected == null) return null;
         int idNow = context.getSystemService(TelephonyManager.class).getSubscriptionId(selected);
         if (!SubscriptionManager.isValidSubscriptionId(idNow) || idNow == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
                 || settings.getInt(SUBSCRIPTION, idNow) != idNow) return null;
-        return context.getSystemService(SubscriptionManager.class).isActiveSubscriptionId(idNow) ? selected : null;
+        if (!context.getSystemService(SubscriptionManager.class).isActiveSubscriptionId(idNow)) return null;
+        return selected;
+    }
+
+    // Scrub even when the SIM is absent, permissions were revoked or calling is paused.
+    private static synchronized boolean migrateLegacyAccount(SharedPreferences settings) {
+        String legacy = settings.getString(LEGACY_ACCOUNT_ID, null);
+        if (legacy == null) {
+            // A failed commit still changes Android's in-memory map. Force a fresh disk write
+            // on the next check before allowing any account to be used.
+            if (accountWritePending) {
+                accountWritePending = !settings.edit()
+                    .putBoolean("account-write-retry", !settings.getBoolean("account-write-retry", false)).commit();
+            }
+            return !accountWritePending;
+        }
+        SharedPreferences.Editor update = settings.edit().remove(LEGACY_ACCOUNT_ID);
+        try {
+            String component = settings.getString(ACCOUNT_COMPONENT, null);
+            if (component == null || settings.contains(ACCOUNT_TOKEN)) {
+                update.remove(SESSION);
+            } else {
+                update.putString(ACCOUNT_TOKEN, AccountToken.create(component, legacy));
+            }
+        } catch (RuntimeException unavailable) {
+            update.remove(SESSION);
+        }
+        accountWritePending = !update.commit();
+        return !accountWritePending;
     }
 
     private static boolean permissions(Context context) {
@@ -542,6 +582,7 @@ public final class CellularCalls extends InCallService {
         boolean active;
         boolean audioWritten;
         boolean disconnecting;
+        boolean agentEnding;
         final Runnable timeout = () -> end("Call setup timed out. Check the phone app.");
         final Call.Callback callback = new Call.Callback() {
             @Override public void onStateChanged(Call c, int state) { check(); }
@@ -560,7 +601,7 @@ public final class CellularCalls extends InCallService {
             if (account == null) throw new SecurityException();
             bridge = new AudioBridge(app);
             pipe = new CellularPipe(fd, bridge, () -> main.post(this::firstAudio),
-                () -> main.post(this::pipeLost));
+                () -> main.postDelayed(this::finishConversation, 350), () -> main.post(this::pipeLost));
         }
 
         void firstAudio() {
@@ -713,10 +754,32 @@ public final class CellularCalls extends InCallService {
             }
         }
 
+        // Allow the final buffered syllable to play, then recheck ownership on the main thread.
+        void finishConversation() {
+            if (current != this || disconnecting || agentEnding) return;
+            try {
+                if (!active || !audioWritten || call == null || service.getCalls().size() != 1
+                        || call.getDetails().getState() != Call.STATE_ACTIVE
+                        || !CallOwnership.mayDisconnect(call, service.getCalls(), matches(call))) {
+                    end("Call ownership changed.");
+                    return;
+                }
+                agentEnding = true;
+                pipe.stopMedia();
+                call.disconnect();
+                main.postDelayed(() -> {
+                    if (current == this) end("Call did not disconnect. Check the phone app.");
+                }, 3000);
+            } catch (RuntimeException denied) {
+                end("Android refused to disconnect. Check the phone app.");
+            }
+        }
+
         void telecomEnded() {
             DisconnectCause cause = call == null ? null : call.getDetails().getDisconnectCause();
-            boolean completed = CallOwnership.remoteCompletion(active, audioWritten,
-                cause != null && cause.getCode() == DisconnectCause.REMOTE);
+            boolean completed = CallOwnership.completed(active, audioWritten,
+                cause != null && cause.getCode() == DisconnectCause.REMOTE,
+                cause != null && cause.getCode() == DisconnectCause.LOCAL, agentEnding);
             end(completed ? "Call completed." : "Call ended or changed.", completed);
         }
 
@@ -733,9 +796,13 @@ public final class CellularCalls extends InCallService {
             if (call != null) {
                 call.unregisterCallback(callback);
                 // Telecom restores call audio on hangup. Never unmute while local audio could reach a participant.
-                if (CallOwnership.mayDisconnect(call, service.getCalls(), matches(call))
-                    && call.getDetails().getState() != Call.STATE_DISCONNECTED) {
-                    call.disconnect();
+                try {
+                    if (CallOwnership.mayDisconnect(call, service.getCalls(), matches(call))
+                        && call.getDetails().getState() != Call.STATE_DISCONNECTED) {
+                        call.disconnect();
+                    }
+                } catch (RuntimeException denied) {
+                    message = "Check the phone app to end the call.";
                 }
             }
             show(app, service != null && service.getCalls().size() > 1

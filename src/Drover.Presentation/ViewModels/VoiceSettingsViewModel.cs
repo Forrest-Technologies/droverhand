@@ -1,11 +1,12 @@
 namespace Drover.Presentation.ViewModels;
 
-/// <summary>One of the three things speech does in a space.</summary>
+/// <summary>One of the things speech does in a space.</summary>
 public enum VoiceSlot
 {
     Listen,
     Speak,
     Live,
+    Cellular,
 }
 
 
@@ -37,14 +38,17 @@ public sealed record VoiceRow(VoiceSlot Slot, string Title)
     /// <summary>True where a sample of the voice can be played: a speaking slot with a selected model.</summary>
     public bool CanSample { get; init; }
 
+    /// <summary>True when this cellular model accepts a voice ID that it does not list.</summary>
+    public bool CanSetCustomVoice { get; init; }
+
     #endregion
 }
 
 
 /// <summary>
-/// The Voice page. Its job: choose which model listens, which speaks and which holds live calls, and hear a voice
-/// before choosing it. Each row says Automatic until someone picks. An owner or admin changes the rows; a member
-/// reads them.
+/// The Voice page. Its job: choose which model listens, speaks, holds live calls and speaks through a SIM, and hear
+/// a voice before choosing it. Each row says Automatic until someone picks. An owner or admin changes the rows; a
+/// member reads them.
 /// </summary>
 public sealed class VoiceSettingsViewModel(
     DroverApi api,
@@ -60,6 +64,8 @@ public sealed class VoiceSettingsViewModel(
     private const string SampleKey = "voice-sample";
 
     private const string LiveSampleKey = "live-voice-sample";
+
+    private const string CellularSampleKey = "cellular-voice-sample";
 
     private readonly Dictionary<VoiceSlot, IReadOnlyList<VoiceOptionResponse>> voices = [];
 
@@ -83,7 +89,9 @@ public sealed class VoiceSettingsViewModel(
     public string? SaveProblem { get; private set; }
 
     /// <summary>True when no model of the space, and no speech service of the server, can listen, speak or call.</summary>
-    public bool NothingConnected => loaded && voice.Options is { Listen.Selected: null, Speak.Selected: null, Live.Selected: null };
+    public bool NothingConnected => loaded
+        && voice.Options is { Listen.Selected: null, Speak.Selected: null, Live.Selected: null } options
+        && (options.Cellular is null || (options.Cellular.Sources.Count == 0 && options.Cellular.Selected is null));
 
     public AvatarConnectionViewModel Simli { get; } = new(
         session, logger,
@@ -126,7 +134,7 @@ public sealed class VoiceSettingsViewModel(
     {
         reader.PropertyChanged -= ReaderChanged;
 
-        if (reader.Playing is SampleKey or LiveSampleKey)
+        if (reader.Playing is SampleKey or LiveSampleKey or CellularSampleKey)
         {
             reader.Stop();
         }
@@ -177,12 +185,33 @@ public sealed class VoiceSettingsViewModel(
         return Save(slot, new VoiceChoiceBody(connection, selection.Model, voiceId));
     }
 
-    public bool SamplePlaying(VoiceSlot slot) => reader.Playing == (slot is VoiceSlot.Live ? LiveSampleKey : SampleKey);
+    /// <summary>Saves a voice ID accepted by a compatible self-hosted model even when the model lists no voices.</summary>
+    public Task ChooseCustomVoice(VoiceSlot slot, string voiceId)
+    {
+        if (slot is not VoiceSlot.Cellular
+            || string.IsNullOrWhiteSpace(voiceId)
+            || Rows.FirstOrDefault(row => row.Slot == slot) is not { CanSetCustomVoice: true }
+            || Selected(slot) is not { ConnectionId: { } connection } selection)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Save(slot, new VoiceChoiceBody(connection, selection.Model, voiceId.Trim()));
+    }
+
+    public bool SamplePlaying(VoiceSlot slot) => reader.Playing == slot switch
+    {
+        VoiceSlot.Live => LiveSampleKey,
+        VoiceSlot.Cellular => CellularSampleKey,
+        _ => SampleKey,
+    };
 
     public string SampleLabel(VoiceSlot slot) => (slot, SamplePlaying(slot)) switch
     {
         (VoiceSlot.Live, true) => VoiceWords.StopLiveSample,
         (VoiceSlot.Live, false) => VoiceWords.PlayLiveSample,
+        (VoiceSlot.Cellular, true) => VoiceWords.StopCellularSample,
+        (VoiceSlot.Cellular, false) => VoiceWords.PlayCellularSample,
         (_, true) => VoiceWords.StopSample,
         _ => VoiceWords.PlaySample,
     };
@@ -193,6 +222,12 @@ public sealed class VoiceSettingsViewModel(
         if (Rows.FirstOrDefault(row => row.Slot == slot) is not { CanSample: true } row)
         {
             return Task.CompletedTask;
+        }
+
+        if (slot is VoiceSlot.Cellular && Selected(slot) is { ConnectionId: { } connection } selection)
+        {
+            return reader.PressLiveSample(CellularSampleKey,
+                new LiveSampleRequest(connection, selection.Model, row.Voice.Length > 0 ? row.Voice : null));
         }
 
         return slot is VoiceSlot.Live
@@ -222,7 +257,9 @@ public sealed class VoiceSettingsViewModel(
 
         try
         {
-            voice.Take(await api.SaveVoiceSettings(space, request));
+            voice.Take(slot is VoiceSlot.Cellular
+                ? await api.SaveCellularVoice(space, choice)
+                : await api.SaveVoiceSettings(space, request));
             SaveProblem = null;
             await ListVoices(space);
         }
@@ -247,7 +284,8 @@ public sealed class VoiceSettingsViewModel(
     {
         VoiceSlot.Listen => voice.Options?.Listen,
         VoiceSlot.Speak => voice.Options?.Speak,
-        _ => voice.Options?.Live,
+        VoiceSlot.Live => voice.Options?.Live,
+        _ => voice.Options?.Cellular,
     };
 
     // The voices of the model each speaking slot uses now. A model that lists none, or a provider that fails, leaves
@@ -256,7 +294,7 @@ public sealed class VoiceSettingsViewModel(
     {
         voices.Clear();
 
-        foreach (var slot in (VoiceSlot[])[VoiceSlot.Speak, VoiceSlot.Live])
+        foreach (var slot in (VoiceSlot[])[VoiceSlot.Speak, VoiceSlot.Live, VoiceSlot.Cellular])
         {
             if (Selected(slot) is not { } selection)
             {
@@ -276,14 +314,22 @@ public sealed class VoiceSettingsViewModel(
 
     private void Build()
     {
-        Rows = NothingConnected || voice.Options is null
-            ? []
-            :
+        if (NothingConnected || voice.Options is null)
+        {
+            Rows = [];
+        }
+        else
+        {
+            Rows =
             [
                 Row(VoiceSlot.Listen, VoiceWords.ListensWith),
                 Row(VoiceSlot.Speak, VoiceWords.SpeaksWith),
                 Row(VoiceSlot.Live, VoiceWords.LiveCallsWith),
+                .. (voice.Options.Cellular is null
+                    ? []
+                    : (VoiceRow[])[Row(VoiceSlot.Cellular, VoiceWords.CellularCallsWith)]),
             ];
+        }
         OnPropertyChanged(string.Empty);
     }
 
@@ -293,6 +339,8 @@ public sealed class VoiceSettingsViewModel(
         var selection = filled.Selected;
         var listed = voices.GetValueOrDefault(slot) ?? [];
         var chosen = selection?.Voice;
+        var source = selection is null ? null : filled.Sources.FirstOrDefault(candidate =>
+            candidate.ConnectionId == selection.ConnectionId && candidate.Model == selection.Model);
         IReadOnlyList<ChoiceOption> voiceOptions = [.. listed.Select(option => new ChoiceOption(option.Id, option.Name))];
 
         if (chosen is { Length: > 0 } && !listed.Any(option => option.Id == chosen))
@@ -304,7 +352,7 @@ public sealed class VoiceSettingsViewModel(
         {
             Models =
             [
-                new(AutomaticValue, VoiceWords.Automatic),
+                new(AutomaticValue, slot is VoiceSlot.Cellular ? VoiceWords.CellularAutomatic : VoiceWords.Automatic),
                 .. filled.Sources
                     .Where(source => source.ConnectionId is not null)
                     .OrderBy(source => source.ConnectionName, StringComparer.OrdinalIgnoreCase)
@@ -312,12 +360,18 @@ public sealed class VoiceSettingsViewModel(
                     .Select(source => new ChoiceOption(Value(source.ConnectionId!.Value, source.Model), VoiceWords.Source(source), source.ConnectionName)),
             ],
             Model = selection is { Automatic: false, ConnectionId: { } connection } ? Value(connection, selection.Model) : AutomaticValue,
-            Uses = selection is null ? VoiceWords.NothingForSlot : VoiceWords.Uses(selection),
+            Uses = slot is VoiceSlot.Cellular && selection is null ? VoiceWords.CellularFollowsLive
+                : selection is null ? VoiceWords.NothingForSlot
+                : VoiceWords.Uses(selection),
             Voices = voiceOptions,
             Voice = voiceOptions is [var first, ..] ? chosen ?? first.Value : string.Empty,
             CanChooseVoice = CanEdit && selection?.ConnectionId is not null && listed.Count > 0,
             CanSample = slot is not VoiceSlot.Listen && selection is not null && playback.IsAvailable
-                && (slot is VoiceSlot.Speak || listed.Count > 0 || selection.Voice is not null),
+                && (slot is VoiceSlot.Speak
+                    || slot is VoiceSlot.Cellular && source is not null
+                        && (listed.Count > 0 || selection.Voice is { Length: > 0 })
+                    || slot is VoiceSlot.Live && (listed.Count > 0 || selection.Voice is not null)),
+            CanSetCustomVoice = CanEdit && slot is VoiceSlot.Cellular && source?.AllowCustomVoice == true,
         };
     }
 

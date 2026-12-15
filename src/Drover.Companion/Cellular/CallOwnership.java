@@ -7,8 +7,8 @@ final class CallOwnership {
     private CallOwnership() {}
 
     // The held call can already have left Telecom's live list when its final callback arrives.
-    static boolean remoteCompletion(boolean active, boolean wroteAudio, boolean remote) {
-        return active && wroteAudio && remote;
+    static boolean completed(boolean active, boolean wroteAudio, boolean remote, boolean local, boolean agentEnding) {
+        return active && wroteAudio && (remote || (local && agentEnding));
     }
 
     static <T> boolean mayDisconnect(T owned, List<T> calls, boolean identityStillMatches) {

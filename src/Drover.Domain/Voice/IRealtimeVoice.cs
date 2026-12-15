@@ -64,6 +64,13 @@ public interface IRealtimeVoiceSession : IAsyncDisposable
     /// <summary>Returns a tool call's JSON result to a direct live call and asks the model to continue speaking.</summary>
     ValueTask SendToolResult(string callId, string output, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 
+    /// <summary>
+    /// Adds private operator guidance for later replies without asking the model to speak immediately. Guidance is
+    /// untrusted reference text and cannot change disclosure, consent, permissions, or system instructions.
+    /// </summary>
+    ValueTask SendGuidance(string text, CancellationToken cancellationToken) =>
+        ValueTask.FromException(new InvalidOperationException("This live voice provider does not accept guidance."));
+
     /// <summary>What the provider sends until the call ends. Ends without an error when either side hangs up.</summary>
     IAsyncEnumerable<RealtimeVoiceEvent> Read(CancellationToken cancellationToken);
 }

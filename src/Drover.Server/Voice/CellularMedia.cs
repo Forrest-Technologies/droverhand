@@ -31,6 +31,8 @@ public static class CellularMedia
 
     private const byte FlushOutput = 1;
 
+    private const byte RequestDisconnect = 6;
+
     private const int MaxBufferedFrames = 30_000 / FrameMilliseconds;
 
     private const int MaxCatchupFrames = 2;
@@ -42,14 +44,17 @@ public static class CellularMedia
     /// <summary>
     /// Runs until either endpoint closes, fails or is cancelled. Each socket binary message is exactly one PCM frame.
     /// A one-byte server message with value one tells the device to discard audio queued for playback after barge-in.
+    /// A six requests a disconnect after the final audio. The phone confirms with a normal close.
     /// </summary>
     public static Task Run(
         WebSocket socket,
         IRealtimeVoiceSession voice,
         CancellationToken cancellationToken,
         Action<PhoneCallTurn>? onTurn = null,
-        Action? onFirstAudio = null) =>
-        Run(socket, voice, inputStall, operationStall, TimeProvider.System, cancellationToken, onTurn, onFirstAudio);
+        Action? onFirstAudio = null,
+        Func<string?>? takeGuidance = null,
+        bool allowDisconnect = false) =>
+        Run(socket, voice, inputStall, operationStall, TimeProvider.System, cancellationToken, onTurn, onFirstAudio, takeGuidance, allowDisconnect);
 
     #endregion
 
@@ -79,19 +84,26 @@ public static class CellularMedia
         TimeProvider time,
         CancellationToken cancellationToken,
         Action<PhoneCallTurn>? onTurn = null,
-        Action? onFirstAudio = null)
+        Action? onFirstAudio = null,
+        Func<string?>? takeGuidance = null,
+        bool allowDisconnect = false)
     {
         ArgumentNullException.ThrowIfNull(socket);
         ArgumentNullException.ThrowIfNull(voice);
 
         using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var upstream = Upstream(socket, voice, receiveStall, sendStall, running.Token);
-        var downstream = Downstream(socket, voice, sendStall, time, onTurn, onFirstAudio, running.Token);
+        var upstream = Upstream(socket, voice, receiveStall, sendStall, takeGuidance, running.Token);
+        var downstream = Downstream(socket, voice, sendStall, time, onTurn, onFirstAudio, allowDisconnect, running.Token);
         var first = await Task.WhenAny(upstream, downstream);
 
         try
         {
             await first;
+            if (ReferenceEquals(first, downstream) && await downstream)
+            {
+                // Only the handset can confirm that Telecom actually disconnected.
+                await upstream.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+            }
         }
         finally
         {
@@ -106,6 +118,7 @@ public static class CellularMedia
         IRealtimeVoiceSession voice,
         TimeSpan receiveStall,
         TimeSpan sendStall,
+        Func<string?>? takeGuidance,
         CancellationToken cancellationToken)
     {
         var frame = new byte[FrameBytes];
@@ -127,6 +140,11 @@ public static class CellularMedia
 
                 if (received.MessageType is WebSocketMessageType.Close)
                 {
+                    if (socket.CloseStatus is { } status && status != WebSocketCloseStatus.NormalClosure)
+                    {
+                        throw new IOException("The handset ended the call abnormally.");
+                    }
+
                     return;
                 }
 
@@ -142,6 +160,15 @@ public static class CellularMedia
                 throw new InvalidDataException("A cellular audio message was not one complete PCM frame.");
             }
 
+            if (takeGuidance?.Invoke() is { } advice)
+            {
+                await WithDeadline(
+                    token => voice.SendGuidance(advice, token).AsTask(),
+                    sendStall,
+                    "The live voice provider stopped accepting guidance.",
+                    cancellationToken);
+            }
+
             await WithDeadline(
                 token => voice.SendAudio(frame, token).AsTask(),
                 sendStall,
@@ -150,13 +177,14 @@ public static class CellularMedia
         }
     }
 
-    private static async Task Downstream(
+    private static async Task<bool> Downstream(
         WebSocket socket,
         IRealtimeVoiceSession voice,
         TimeSpan sendStall,
         TimeProvider time,
         Action<PhoneCallTurn>? onTurn,
         Action? onFirstAudio,
+        bool allowDisconnect,
         CancellationToken cancellationToken)
     {
         var frame = new byte[FrameBytes];
@@ -185,6 +213,12 @@ public static class CellularMedia
                         break;
                     case RealtimeFailed failed:
                         throw new ModelProviderException(failed.Failure, failed.Message);
+                    case RealtimeToolRequested { Name: VoiceService.EndCellularCall } end
+                        when allowDisconnect && EmptyArguments(end.Arguments):
+                        _ = QueuePartial(playback, frame, filled);
+                        await playback.Complete();
+                        await Send(socket, new byte[] { RequestDisconnect }, sendStall, cancellationToken);
+                        return true;
                     case RealtimeToolRequested or RealtimeWorkHandedOver:
                         throw ModelProviderException.FromRefusal(
                             "The live voice model requested work that a cellular audio session does not permit.");
@@ -193,6 +227,7 @@ public static class CellularMedia
 
             _ = QueuePartial(playback, frame, filled);
             await playback.Complete();
+            return false;
         }
         catch (Exception problem)
         {
@@ -205,6 +240,13 @@ public static class CellularMedia
 
             throw;
         }
+    }
+
+    private static bool EmptyArguments(string arguments)
+    {
+        var value = arguments.AsSpan().Trim();
+        return arguments.Length <= 64 && value.Length >= 2 && value[0] == '{' && value[^1] == '}'
+            && value[1..^1].Trim().IsEmpty;
     }
 
     private static int QueueAudio(
