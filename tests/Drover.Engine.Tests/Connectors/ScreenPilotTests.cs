@@ -514,7 +514,7 @@ public sealed class ScreenPilotTests
 
         outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
         outcome.StepId.Should().Be("s2", "the step the bot marked commit is still where the plan stops");
-        rig.Model.Requests.Last().State["guidance"].Should().Be("The menu is closed.");
+        rig.Model.Requests[^1].State["guidance"].Should().Be("The menu is closed.");
     }
 
     [Fact]
@@ -678,6 +678,8 @@ public sealed class ScreenPilotTests
 
     private sealed class FakeDevice
     {
+        #region Properties
+
         public List<PilotAction> Acts { get; } = [];
 
         public int Reads { get; private set; }
@@ -687,6 +689,10 @@ public sealed class ScreenPilotTests
         public Func<PilotAnswer>? OnRead { get; set; }
 
         public Func<PilotAction, PilotAnswer>? OnAct { get; set; }
+
+        #endregion
+
+        #region Public Methods
 
         public PilotDevice For(Rig rig) =>
             new(
@@ -705,10 +711,14 @@ public sealed class ScreenPilotTests
                     Acts.Add(action);
                     return Task.FromResult(OnAct?.Invoke(action) ?? new PilotAnswer(true));
                 });
+
+        #endregion
     }
 
     private sealed class Rig
     {
+        #region Properties
+
         public FakeTimeProvider Time { get; } = new();
 
         public FakeDevice Device { get; } = new();
@@ -748,6 +758,10 @@ public sealed class ScreenPilotTests
 
         public List<long> Usage { get; } = [];
 
+        #endregion
+
+        #region Public Methods
+
         public Task<PilotOutcome> Fly(PilotPlan plan)
         {
             Model.Answer = (request, _) => Task.FromResult(Judge?.Invoke(request) ?? Answers(request));
@@ -776,6 +790,8 @@ public sealed class ScreenPilotTests
             };
             return new ScreenPilot(Device.For(this), Options, Time, NullLogger.Instance).Run(plan, context, TestContext.Current.CancellationToken);
         }
+
+        #endregion
     }
 
     #endregion
