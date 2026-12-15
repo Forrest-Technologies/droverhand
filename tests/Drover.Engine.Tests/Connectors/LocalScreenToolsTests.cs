@@ -123,7 +123,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         ScreenToolsOffered(world).Should().BeEmpty("no new bot is granted a screen tool");
         BuiltinTools.GrantedToNewBots.Should().NotContain(LocalScreenTools.Names);
         var tools = host.Services.GetServices<BuiltinTool>().Where(tool => LocalScreenTools.IsScreenTool(tool.Name)).ToList();
-        tools.Select(tool => tool.Name).Should().BeEquivalentTo(LocalScreenTools.Names);
+        tools.Select(tool => tool.Name).Should().BeEquivalentTo([.. LocalScreenTools.Names, LocalScreenTools.PilotName]);
         tools.Should().OnlyContain(tool => tool.Risk == ToolRisk.Risky && tool.HoldsForAPerson && tool.RequiresApprovalForCall != null);
         tools.Where(tool => tool.Sensitivity is ToolSensitivity.Read).Select(tool => tool.Name)
             .Should().BeEquivalentTo(LocalScreenTools.WindowsName, LocalScreenTools.LookName, LocalScreenTools.ClipboardReadName, LocalScreenTools.NotificationsName);
@@ -974,7 +974,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         Action<IServiceCollection>? everyHost = null) =>
         ScreenWorld(postgres, script, vision, rules, everyHost);
 
-    private static async Task<RunWorld> ScreenWorld(
+    internal static async Task<RunWorld> ScreenWorld(
         PostgresServer postgres,
         ScriptedModel script,
         bool vision,
@@ -1077,6 +1077,8 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
             LocalScreenTools.ScrollName => """{"computer":"Sam's laptop","window":"w1","direction":"down"}""",
             LocalScreenTools.OpenName => """{"computer":"Sam's laptop","app":"Maps"}""",
             LocalScreenTools.ClipboardWriteName => """{"computer":"Sam's laptop","text":"hello"}""",
+            LocalScreenTools.PilotName =>
+                """{"computer":"Sam's laptop","window":"w1","goal":"Open settings","steps":[{"intent":"Click Settings","expect":"Settings is open"}]}""",
             _ => """{"computer":"Sam's laptop"}""",
         });
 
@@ -1084,7 +1086,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
     /// A new conversation in which the world's person already allowed this computer's screen for the world's bot, as
     /// their yes to its card leaves it. What the card asks and covers is <see cref="LocalScreenApprovalTests"/>'s.
     /// </summary>
-    private static async Task<Guid> NewAllowedThread(RunWorld world, Connector connector)
+    internal static async Task<Guid> NewAllowedThread(RunWorld world, Connector connector)
     {
         var threadId = await world.NewThread();
         await world.Transact(services =>
@@ -1103,7 +1105,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         return threadId;
     }
 
-    private static Task<Connector> SeedConnector(
+    internal static Task<Connector> SeedConnector(
         RunWorld world,
         string name = "Sam's laptop",
         bool screen = true,

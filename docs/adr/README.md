@@ -64,3 +64,4 @@ One short file per decision that would be expensive to reverse or that an agent 
 | [0047](0047-a-phone-offers-one-folder-chosen-in-the-system-picker.md) | A phone offers one folder, chosen in Android's own folder picker, and no shell | Proposed in its pull request; amends 0044 ("no folders") |
 | [0048](0048-optional-workspace-textures.md) | Optional workspace textures can move gently on this device | Proposed, amends 0020 |
 | [0049](0049-a-browser-pairs-as-a-connector.md) | A browser profile pairs as a connector | Proposed in its pull request, extends 0039 |
+| [0050](0050-a-decision-model-may-pick-screen-actions-from-a-plan.md) | A decision model may pick screen actions from a bot's plan, and every action still passes the tool gate | Proposed in its pull request; amends 0026 |

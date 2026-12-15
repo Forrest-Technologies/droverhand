@@ -36,6 +36,12 @@ public sealed record BotToolEntry(
     /// <summary>The definition a person last accepted, to compare with the one shown, while a review is waiting.</summary>
     public ToolDefinitionSnapshot? Reviewed { get; init; }
 
+    /// <summary>
+    /// What stands between this tool and any use of it, whatever its grant: one of <see cref="ToolSetup"/>'s words,
+    /// or null when nothing does.
+    /// </summary>
+    public string? Setup { get; init; }
+
     #endregion
 }
 

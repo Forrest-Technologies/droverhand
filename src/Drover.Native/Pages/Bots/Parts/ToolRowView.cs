@@ -24,6 +24,10 @@ public sealed class ToolRowView : Border
 
     private readonly TextBlock limit = Warning();
 
+    private readonly TextBlock notOffered = Warning();
+
+    private readonly Link connectModel = new() { Address = ToolsSectionViewModel.DecisionModelAddress, Text = ToolsSectionViewModel.ConnectDecisionModel };
+
     private readonly SegmentedControl grant = new();
 
     private readonly StackPanel review;
@@ -56,7 +60,8 @@ public sealed class ToolRowView : Border
         identifier.TextWrapping = TextWrapping.NoWrap;
         identifier.TextTrimming = TextTrimming.CharacterEllipsis;
         var details = PageParts.Row(identifier, effect);
-        var text = BotParts.Column("DvSpace1", title, details, description, missing, alwaysAsks, limit);
+        AutomationProperties.SetName(connectModel, ToolsSectionViewModel.ConnectDecisionModel);
+        var text = BotParts.Column("DvSpace1", title, details, description, missing, alwaysAsks, limit, notOffered, connectModel);
         grant.OnChanged(() => showing, value => _ = part.Set(this.tool, value));
         accept = BotParts.Action(ToolsSectionViewModel.Accept, () =>
         {
@@ -97,6 +102,8 @@ public sealed class ToolRowView : Border
         missing.Shown(entry.State is "missing").Show(ToolsSectionViewModel.NoLongerListed(group));
         alwaysAsks.Shown(entry.AlwaysAsks);
         limit.Shown(ToolsSectionViewModel.Limit(entry) is not null).Show(ToolsSectionViewModel.Limit(entry));
+        notOffered.Shown(ToolsSectionViewModel.NotOffered(entry) is not null).Show(ToolsSectionViewModel.NotOffered(entry));
+        connectModel.Visibility = ToolsSectionViewModel.NeedsDecisionModel(entry) ? Visibility.Visible : Visibility.Collapsed;
         grant.Label = part.GrantLabel(entry);
         grant.Show(ToolsSectionViewModel.OptionsFor(entry), entry.Grant);
         grant.Disabled = part.Busy == entry.ToolId || part.BusyGroup == group.Name;

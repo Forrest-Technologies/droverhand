@@ -18,6 +18,8 @@ public sealed class ActivityService(RunRepository runs, MessageRepository messag
         .. LocalTools.Names.Select(BuiltinTool.ModelName),
         .. LocalScreenTools.Names,
         .. LocalScreenTools.Names.Select(BuiltinTool.ModelName),
+        LocalScreenTools.PilotName,
+        BuiltinTool.ModelName(LocalScreenTools.PilotName),
     ];
 
     #endregion

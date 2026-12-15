@@ -446,7 +446,7 @@ public sealed class LocalScreens(
     /// of the bot the person talks to there, the root run's bot, which every job carries so the computer can tell
     /// its person who asks: the approval and each app's yes are for that bot and the bots it hands work to.
     /// </summary>
-    private async Task<(Connector Computer, LocalReach Reach, string? Bot)> Choose(BuiltinToolCall call, CancellationToken cancellationToken)
+    internal async Task<(Connector Computer, LocalReach Reach, string? Bot)> Choose(BuiltinToolCall call, CancellationToken cancellationToken)
     {
         var found = await Find(call, cancellationToken, checkApproval: true);
 
@@ -549,9 +549,9 @@ public sealed class LocalScreens(
     private static bool IsNamed(LocalComputer computer, string name) =>
         string.Equals(computer.Connector.Name, name.Trim(), StringComparison.OrdinalIgnoreCase);
 
-    private static string RunOf(LocalReach reach) => reach.RootRunId.ToString("N");
+    internal static string RunOf(LocalReach reach) => reach.RootRunId.ToString("N");
 
-    private static string ConversationOf(LocalReach reach) => reach.RootThreadId.ToString("N");
+    internal static string ConversationOf(LocalReach reach) => reach.RootThreadId.ToString("N");
 
     #endregion
 

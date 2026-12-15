@@ -492,8 +492,17 @@ public sealed partial class RunExecutor(
             LocalScreenPlatformsOf(localReach),
             deployment.Value.Rules.AllowLocalScreen && localReach is not null
                 ? [.. localReach.Browsers.Select(browser => browser.Name)]
-                : []);
+                : [],
+            await PilotReadyFor(services, granted, cancellationToken));
     }
+
+    /// <summary>The space's decision model is read only for a run whose bot holds the fast lane's grant.</summary>
+    private async Task<bool> PilotReadyFor(IServiceProvider services, IReadOnlyList<GrantedTool> granted, CancellationToken cancellationToken) =>
+        deployment.Value.Rules.AllowScreenPilot
+        && granted.Any(tool => tool.Tool.SourceKind is ToolSourceKind.Builtin && tool.Tool.Name == LocalScreenTools.PilotName)
+        && LocalPilot.Ready(
+            deployment.Value.Rules,
+            await services.GetRequiredService<DecisionConnectionRepository>().FindConnection(cancellationToken));
 
     /// <summary>In a shared sandbox the owner's desktop and network settings apply to everyone using it.</summary>
     private static async Task<SandboxSettings?> WorkingSandbox(
@@ -857,6 +866,12 @@ public sealed partial class RunExecutor(
             // listing windows, reading a tree and acting on its elements do not need it.
             if (LocalScreenTools.IsScreenTool(granted.Tool.Name)
                 && loaded.LocalScreenPlatforms.Count == 0)
+            {
+                return null;
+            }
+
+            // The fast lane also needs a server that allows it and a decision model the space has connected.
+            if (granted.Tool.Name == LocalScreenTools.PilotName && !loaded.PilotReady)
             {
                 return null;
             }
@@ -2196,7 +2211,8 @@ public sealed partial class RunExecutor(
         bool LocalUsable,
         bool LocalAgentUsable,
         IReadOnlyList<string> LocalScreenPlatforms,
-        IReadOnlyList<string> BrowserNames);
+        IReadOnlyList<string> BrowserNames,
+        bool PilotReady);
 
     /// <summary>
     /// What is added after the bot's and the project's instructions: the space's enabled blocks and the style of the

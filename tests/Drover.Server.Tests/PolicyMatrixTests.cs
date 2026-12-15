@@ -610,6 +610,31 @@ public abstract class PolicyMatrixTests(PostgresServer postgres, string preset) 
     }
 
     [Fact]
+    public void AllowScreenPilot_decides_whether_a_decision_model_may_work_through_a_plan_on_a_persons_screen()
+    {
+        var rules = Services.GetRequiredService<IOptions<DeploymentPolicyOptions>>().Value.Rules;
+        var allowed = Setting(nameof(DeploymentPolicy.AllowScreenPilot)) == "true";
+        var connected = new DecisionConnection { Kind = "typesafe", Address = "https://decisions.example.test", Model = "sample-model", Status = ConnectionStatus.Ready };
+
+        rules.AllowScreenPilot.Should().Be(allowed);
+        LocalPilot.Ready(rules, connected).Should().Be(allowed && rules.OffersDecisionModel(connected.Kind), "a run is offered the tool only where the rule is on");
+        LocalPilot.Ready(rules, null).Should().BeFalse("a space with no decision model has no fast lane on any server");
+        Services.GetServices<BuiltinTool>().Select(tool => tool.Name).Should().Contain(LocalScreenTools.PilotName, "the tool is in every server's catalog");
+        DeploymentPolicy.Rules.Single(rule => rule.Name == nameof(DeploymentPolicy.AllowScreenPilot)).Enforcement.IsEnforced.Should().BeTrue();
+    }
+
+    [Fact]
+    public void MaxPilotActions_and_MaxPilotSeconds_cap_every_plan()
+    {
+        var rules = Services.GetRequiredService<IOptions<DeploymentPolicyOptions>>().Value.Rules;
+
+        rules.MaxPilotActions.ToString(CultureInfo.InvariantCulture).Should().Be(Setting(nameof(DeploymentPolicy.MaxPilotActions)));
+        rules.MaxPilotSeconds.ToString(CultureInfo.InvariantCulture).Should().Be(Setting(nameof(DeploymentPolicy.MaxPilotSeconds)));
+        DeploymentPolicy.Rules.Where(rule => rule.Name is nameof(DeploymentPolicy.MaxPilotActions) or nameof(DeploymentPolicy.MaxPilotSeconds))
+            .Should().HaveCount(2).And.OnlyContain(rule => rule.Enforcement.IsEnforced);
+    }
+
+    [Fact]
     public async Task SubscriptionSignIn_decides_whether_a_personal_plan_may_be_signed_in_to_and_a_sign_in_open_to_any_app_stays_on()
     {
         var (email, password, _, spaceId) = await SeedPerson("planner");

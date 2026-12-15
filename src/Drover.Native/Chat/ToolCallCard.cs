@@ -383,7 +383,7 @@ public sealed class ToolCallCard : Grid
         }
     }
 
-    // Under the card: why a command could not run, or the first line it printed while the card is closed.
+    // Under the card: why a command could not run, or while the card is closed the first line it printed or the step a plan is at.
     private void DrawUnder()
     {
         var (text, isError) = model.ErrorLine is { } error ? (error, true) : (model.PreviewLine, false);
@@ -392,7 +392,7 @@ public sealed class ToolCallCard : Grid
         under.FontFamily = isError ? Tokens.FontUi : Tokens.FontMono;
         under.Foreground = Tokens.Brush(this, isError ? "DvDanger" : "DvText2");
         underBox.Background = isError ? null : Tokens.Brush(this, "DvBg2");
-        AutomationProperties.SetName(under, isError || text is null ? string.Empty : $"{ToolCallCardViewModel.PreviewName}: {text}");
+        AutomationProperties.SetName(under, isError || text is null ? string.Empty : $"{model.PreviewLabel}: {text}");
     }
 
     // Under a "Remembered" card: the one step that takes the note back, then the line that says it is gone.

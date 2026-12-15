@@ -507,6 +507,31 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task A_tool_that_needs_setup_says_what_is_missing_and_where_to_fix_it()
+    {
+        var pilot = new BotToolEntry(toolId, "local.pilot", "Work through a plan on my computer", "Sample description", "builtin", null, null, "write", "ask", "allow", null, "available");
+        Server.Answer("GET", $"{bot}/tools", (BotToolEntry[])
+        [
+            pilot with { Setup = ToolSetup.DecisionModel },
+            pilot with { ToolId = Guid.Parse("0196f1a0-0000-7000-8000-00000000000b"), Setup = ToolSetup.ServerOff },
+            pilot with { ToolId = Guid.Parse("0196f1a0-0000-7000-8000-00000000000c") },
+        ]);
+        var editor = await OpenEditor();
+        editor.Toggle(Tools, true);
+        var tools = editor.Tools!;
+
+        editor.ToolsPart.Groups.Single(group => group.Name == ToolsSectionViewModel.ComputersGroup).Tools.Should().HaveCount(3, "the plan tool sits with the other tools of a person's own computer");
+        ToolsSectionViewModel.NeedsDecisionModel(tools[0]).Should().BeTrue();
+        ToolsSectionViewModel.NotOffered(tools[0]).Should().BeNull("one line says what is missing");
+        ToolsSectionViewModel.ConnectDecisionModel.Should().Be("To use this, connect a decision model.");
+        ToolsSectionViewModel.DecisionModelAddress.Should().Be(Addresses.Models);
+        ToolsSectionViewModel.NeedsDecisionModel(tools[1]).Should().BeFalse("a link would lead nowhere when the server keeps the tool off");
+        ToolsSectionViewModel.NotOffered(tools[1]).Should().Be("This server does not offer this tool, so no bot can use it.");
+        ToolsSectionViewModel.NeedsDecisionModel(tools[2]).Should().BeFalse();
+        ToolsSectionViewModel.NotOffered(tools[2]).Should().BeNull();
+    }
+
+    [Fact]
     public async Task A_tool_the_parent_lacks_cannot_be_turned_on_and_says_whose_it_is()
     {
         Server.Answer("GET", $"{bot}/tools", (BotToolEntry[])[TimeTool("off", "off", "Sample parent")]);

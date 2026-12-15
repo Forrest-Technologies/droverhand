@@ -1,0 +1,346 @@
+namespace Drover.Engine.Connectors;
+
+/// <summary>
+/// What <c>local.pilot</c> does on the server: reads the plan, finds the computer as every screen tool does, and
+/// runs <see cref="ScreenPilot"/> with that computer's screen jobs for hands and eyes. Each read and each action is
+/// one ordinary job through <see cref="ConnectorBroker"/>, so the computer checks it as it checks a single screen
+/// tool's, and each action first asks the tool gate as a call of <c>local.click</c>, <c>local.type</c>,
+/// <c>local.key</c> or <c>local.scroll</c> with the same arguments would. The pilot holds no grant of its own for
+/// acting: a grant taken away, an approval withdrawn or a rule that says no stops it at the next action. No tenant
+/// scope is open while a job, a decision or the watcher is waited for.
+/// </summary>
+public sealed class LocalPilot(
+    ConnectorBroker broker,
+    LocalScreens screens,
+    FindDecisionModel findDecisionModel,
+    PilotWatcher watcher,
+    IOptions<DeploymentPolicyOptions> deployment,
+    IOptions<PilotOptions> options,
+    TimeProvider time,
+    ILogger<LocalPilot> logger)
+{
+    #region Constants
+
+    public const string TurnedOff =
+        "Handing a plan for a person's screen to a decision model is turned off on this server (deployment rule AllowScreenPilot). Use the screen tools one call at a time.";
+
+    public const string NoDecisionModelSentence =
+        "This space has no decision model connected, so there is no fast lane. Use the screen tools one call at a time.";
+
+    private const int ScrollClicks = 3;
+
+    #endregion
+
+    #region Public Methods
+
+    /// <summary>
+    /// True when a run may be offered the tool: the server allows it and the space's decision model connection passed
+    /// its last test and is of a kind this server offers. Read inside the scope that loads the run.
+    /// </summary>
+    public static bool Ready(DeploymentPolicy rules, DecisionConnection? connection) =>
+        rules.AllowScreenPilot
+        && connection is { Status: ConnectionStatus.Ready }
+        && rules.OffersDecisionModel(connection.Kind);
+
+    public async Task<JsonElement> Run(BuiltinToolCall call, CancellationToken cancellationToken)
+    {
+        var rules = deployment.Value.Rules;
+
+        if (!rules.AllowScreenPilot)
+        {
+            throw new BuiltinToolException(TurnedOff);
+        }
+
+        var plan = PilotPlan.Read(call.Arguments);
+        var (computer, reach, bot) = await screens.Choose(call, cancellationToken);
+
+        if (await FindModel(call, cancellationToken) is null)
+        {
+            throw new BuiltinToolException(NoDecisionModelSentence);
+        }
+
+        // What the screen shows is text and pixels from anywhere, and it shapes this call's result.
+        await call.Taint();
+
+        var seat = new Seat(call, computer, LocalScreens.RunOf(reach), LocalScreens.ConversationOf(reach), bot);
+        var watching = await watcher.Find(call, cancellationToken);
+        var context = new PilotContext
+        {
+            FindModel = token => FindModel(call, token),
+            Offered = () => Offered(call),
+            MayRead = (window, token) => Held(seat, LocalScreenTools.LookName, new JsonObject { ["window"] = window, ["treeOnly"] = true }, token),
+            MayAct = (action, token) => Held(seat, ToolOf(action.Verb), Arguments(action), token),
+            Spend = () => Spend(call),
+            Steered = token => Steered(call, token),
+            Say = line => call.Output(new ToolOutputChunk(ToolOutputChunk.Stdout, $"{line}\n")),
+            Redact = call.Redact,
+            RecordUsage = (model, tokens) => call.RecordModelUsage(new ToolModelUsage(null, model.Model, model.Pricing, tokens, 0)),
+            Watch = watching is null ? null : (state, token) => watcher.Watch(call, watching, state, token),
+            MaxActions = rules.MaxPilotActions,
+            MaxSeconds = rules.MaxPilotSeconds,
+        };
+
+        var outcome = await new ScreenPilot(Device(seat), options.Value, time, logger).Run(plan, context, cancellationToken);
+        logger.LogInformation(
+            "The fast lane of run {RunId} ended {Reason} after {Actions} actions and {Calls} decisions in {Elapsed} ms",
+            call.RunId, outcome.Reason, outcome.Actions, outcome.DecisionCalls, outcome.ElapsedMs);
+        return LocalTools.Result(new
+        {
+            computer = computer.Name,
+            platform = computer.Screen!.Platform,
+            reason = ReasonName(outcome.Reason),
+            step = outcome.StepId,
+            stepsDone = outcome.StepsDone,
+            steps = plan.Steps.Count,
+            actions = outcome.Actions,
+            seconds = Math.Round(outcome.ElapsedMs / 1000.0, 1),
+            note = outcome.Note,
+            screen = outcome.Reason is PilotEnd.Done ? null : outcome.Screen,
+        });
+    }
+
+    /// <summary>The word a result gives for why the fast lane ended. The bot's model reads it and goes on from there.</summary>
+    public static string ReasonName(PilotEnd reason) =>
+        reason switch
+        {
+            PilotEnd.Done => "done",
+            PilotEnd.Stuck => "stuck",
+            PilotEnd.NeedsPlanner => "needs_planner",
+            PilotEnd.NeedsPerson => "needs_person",
+            PilotEnd.PersonTookOver => "person_took_over",
+            PilotEnd.Steered => "steered",
+            PilotEnd.Budget => "budget",
+            _ => "device_gone",
+        };
+
+    #endregion
+
+    #region The Run's Side
+
+    private Task<SpaceDecisionModel?> FindModel(BuiltinToolCall call, CancellationToken cancellationToken) =>
+        findDecisionModel(call.Tenant.SpaceId, call.Tenant.UserId, cancellationToken);
+
+    /// <summary>The verbs whose screen tool this run was offered. The gate still answers for each action.</summary>
+    private static HashSet<PilotVerb> Offered(BuiltinToolCall call) =>
+        Enum.GetValues<PilotVerb>()
+            .Where(verb => verb is not PilotVerb.Wait && call.IsToolOffered(ToolOf(verb)))
+            .ToHashSet();
+
+    private static string ToolOf(PilotVerb verb) =>
+        verb switch
+        {
+            PilotVerb.Click => LocalScreenTools.ClickName,
+            PilotVerb.Type => LocalScreenTools.TypeName,
+            PilotVerb.Enter => LocalScreenTools.KeyName,
+            _ => LocalScreenTools.ScrollName,
+        };
+
+    /// <summary>The action as the arguments of the screen tool it stands for, which is what the gate and the rules read.</summary>
+    private static JsonObject Arguments(PilotAction action)
+    {
+        var arguments = new JsonObject { ["window"] = action.Window };
+
+        switch (action.Verb)
+        {
+            case PilotVerb.Click when action.Element is not null:
+                arguments["element"] = action.Element;
+                break;
+            case PilotVerb.Click:
+                arguments["x"] = action.X;
+                arguments["y"] = action.Y;
+                break;
+            case PilotVerb.Type:
+                arguments["text"] = action.Text;
+                arguments["element"] = action.Element;
+                break;
+            case PilotVerb.Enter:
+                arguments["keys"] = new JsonArray("enter");
+                break;
+            default:
+                arguments["direction"] = action.Verb is PilotVerb.ScrollUp ? "up" : "down";
+                arguments["amount"] = ScrollClicks;
+                break;
+        }
+
+        return arguments;
+    }
+
+    /// <summary>
+    /// Asks the tool gate about one call of a screen tool on this computer. Null when it would run. Anything else,
+    /// a refusal or a wait for a person, is the sentence the bot's model reads: the fast lane asks nobody.
+    /// </summary>
+    private static async Task<string?> Held(Seat seat, string tool, JsonObject arguments, CancellationToken cancellationToken)
+    {
+        arguments["computer"] = seat.Computer.Name;
+        var sent = JsonSerializer.SerializeToElement(arguments);
+        var decision = await seat.Call.GateFor(tool, sent, cancellationToken);
+        var name = BuiltinTool.ModelName(tool);
+
+        if (decision.Verdict is ToolGateVerdict.Refuse)
+        {
+            return decision.Reason ?? $"The tool {name} may not run here.";
+        }
+
+        if (decision.Verdict is ToolGateVerdict.Ask)
+        {
+            return $"A call of {name} waits for a person here, so the fast lane stopped. Call {name} yourself.";
+        }
+
+        // A rule that takes something out of the arguments changed what would be done. The bot decides what then.
+        return decision.Arguments is { } left && !JsonElement.DeepEquals(left, sent)
+            ? $"A rule changed the arguments of {name}, so the fast lane stopped. Call {name} yourself."
+            : null;
+    }
+
+    /// <summary>Each step of a plan counts as one model call of the run, so the run's own limits end a plan too.</summary>
+    private static async Task<string?> Spend(BuiltinToolCall call)
+    {
+        try
+        {
+            await call.BeginModelCall();
+            return null;
+        }
+        catch (BuiltinToolException spent)
+        {
+            return spent.Message;
+        }
+    }
+
+    /// <summary>
+    /// True once the run's person sent it a message meant to steer it: the same messages, read the same way, as the
+    /// run's own model is given before its next call. The fast lane ends so that call comes now.
+    /// </summary>
+    private static Task<bool> Steered(BuiltinToolCall call, CancellationToken cancellationToken) =>
+        call.RootThreadId is not { } thread
+            ? Task.FromResult(false)
+            : call.Tenant.Transact(
+                async services =>
+                    (await services.GetRequiredService<MessageRepository>().ListPendingMessages(thread, cancellationToken))
+                    .Any(message => message.Steers && !message.Withheld && message.AuthorUserId == call.Tenant.UserId),
+                cancellationToken);
+
+    #endregion
+
+    #region The Computer's Side
+
+    private PilotDevice Device(Seat seat) =>
+        new(
+            (window, token) => ReadTree(seat, window, token),
+            (window, token) => Look(seat, window, token),
+            (action, token) => Act(seat, action, token));
+
+    private async Task<PilotAnswer> ReadTree(Seat seat, string window, CancellationToken cancellationToken)
+    {
+        var request = new LocalScreenLookJob(seat.Run, seat.Conversation, window, seat.Bot, TreeOnly: true);
+        var outcome = await broker.RunJob(
+            seat.Call, seat.Computer.Id, ConnectorJobKind.ScreenLook, JsonSerializer.SerializeToElement(request), cancellationToken);
+
+        if (outcome.IsError)
+        {
+            return Refusal(outcome);
+        }
+
+        var result = Read<LocalScreenTreeResult>(outcome);
+        return new PilotAnswer(true) { Tree = result?.Tree, TreeTruncated = result?.Truncated ?? false };
+    }
+
+    /// <summary>
+    /// One picture of the window, at the size and encoding the decision model reads fastest. An older computer sends
+    /// its usual picture, which is used as it is. A picture whose format cannot be told is no picture.
+    /// </summary>
+    private async Task<PilotAnswer> Look(Seat seat, string window, CancellationToken cancellationToken)
+    {
+        var settings = options.Value;
+        var request = new LocalScreenLookJob(seat.Run, seat.Conversation, window, seat.Bot)
+        {
+            Side = Math.Clamp(settings.PictureSide, ConnectorLimits.MinPictureSide, ConnectorLimits.MaxPictureSide),
+            Quality = settings.PictureQuality is >= 1 and <= 100 ? settings.PictureQuality : null,
+        };
+        var outcome = await broker.RunScreenJob(
+            seat.Call, seat.Computer.Id, ConnectorJobKind.ScreenLook, JsonSerializer.SerializeToElement(request), cancellationToken);
+
+        if (outcome.IsError)
+        {
+            return Refusal(outcome);
+        }
+
+        return outcome.Picture is { Length: > 0 } picture
+            && PictureFormat.MediaType(picture) is { } mediaType
+            && PictureFormat.Size(picture) is { } size
+                ? new PilotAnswer(true) { Picture = new DecisionPicture(picture, mediaType), Width = size.Width, Height = size.Height }
+                : new PilotAnswer(true);
+    }
+
+    private async Task<PilotAnswer> Act(Seat seat, PilotAction action, CancellationToken cancellationToken)
+    {
+        var (kind, request) = action.Verb switch
+        {
+            PilotVerb.Click => (
+                ConnectorJobKind.ScreenClick,
+                JsonSerializer.SerializeToElement(new LocalScreenClickJob(
+                    seat.Run, seat.Conversation, action.Window, action.Element, action.X, action.Y, "left", false, seat.Bot))),
+            PilotVerb.Type => (
+                ConnectorJobKind.ScreenType,
+                JsonSerializer.SerializeToElement(new LocalScreenTypeJob(
+                    seat.Run, seat.Conversation, action.Window, action.Text ?? string.Empty, action.Element, seat.Bot))),
+            PilotVerb.Enter => (
+                ConnectorJobKind.ScreenKey,
+                JsonSerializer.SerializeToElement(new LocalScreenKeyJob(seat.Run, seat.Conversation, action.Window, ["enter"], seat.Bot))),
+            _ => (
+                ConnectorJobKind.ScreenScroll,
+                JsonSerializer.SerializeToElement(new LocalScreenScrollJob(
+                    seat.Run,
+                    seat.Conversation,
+                    action.Window,
+                    action.Verb is PilotVerb.ScrollUp ? "up" : "down",
+                    ScrollClicks,
+                    action.Element,
+                    null,
+                    null,
+                    seat.Bot))),
+        };
+        var outcome = await broker.RunJob(seat.Call, seat.Computer.Id, kind, request, cancellationToken);
+
+        if (outcome.IsError)
+        {
+            return Refusal(outcome);
+        }
+
+        var result = Read<LocalScreenActionResult>(outcome);
+        return result is { Done: true }
+            ? new PilotAnswer(true)
+            : new PilotAnswer(false, string.IsNullOrWhiteSpace(result?.Note) ? null : result.Note, result?.Code);
+    }
+
+    /// <summary>The computer's own sentence for why not, and the word a newer one adds.</summary>
+    private static PilotAnswer Refusal(ConnectorJobOutcome outcome)
+    {
+        var error = Read<LocalJobError>(outcome);
+        return new(false, string.IsNullOrWhiteSpace(error?.Error) ? null : error.Error, error?.Code);
+    }
+
+    private static T? Read<T>(ConnectorJobOutcome outcome)
+        where T : class
+    {
+        try
+        {
+            return outcome.Result.ValueKind is JsonValueKind.Object ? outcome.Result.Deserialize<T>() : null;
+        }
+        // A connector that answers with another shape has given no result; the caller reads null as that.
+#pragma warning disable DRV0005
+        catch (JsonException)
+        {
+            return null;
+        }
+#pragma warning restore DRV0005
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    /// <summary>One call's place at one computer: what every job of the call carries.</summary>
+    private sealed record Seat(BuiltinToolCall Call, Connector Computer, string Run, string Conversation, string? Bot);
+
+    #endregion
+}

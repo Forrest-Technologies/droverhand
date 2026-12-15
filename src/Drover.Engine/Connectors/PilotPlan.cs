@@ -1,0 +1,200 @@
+namespace Drover.Engine.Connectors;
+
+/// <summary>
+/// One step of a plan a bot's model wrote for the fast lane. <see cref="Expect"/> is how code learns the step is
+/// done. <see cref="Inputs"/> are the only texts the step may type: a decision model selects, it never writes.
+/// <see cref="Commit"/> marks a step that sends, pays, deletes, submits or publishes; the fast lane stops before it,
+/// and the bot performs it through an ordinary screen tool, where the tool gate and a person's approval apply.
+/// <see cref="Find"/> says what the step's control looks like, for a screen read by picture.
+/// </summary>
+public sealed record PilotStep(
+    string Id,
+    string Intent,
+    string Expect,
+    string? Find,
+    IReadOnlyDictionary<string, string> Inputs,
+    bool Commit,
+    string? Hint);
+
+
+/// <summary>
+/// The plan <c>local.pilot</c> runs: a window to start in, a goal, and ordered steps. Read from the tool's arguments
+/// and bounded here, before anything reaches a computer or a decision model. An input that looks like a secret is
+/// refused: a plan is a tool argument, so it is in the run's events.
+/// </summary>
+public sealed record PilotPlan(string Window, string Goal, IReadOnlyList<PilotStep> Steps, int? Actions, int? Seconds)
+{
+    #region Constants
+
+    public const int MaxSteps = 20;
+
+    public const int MaxGoalCharacters = 500;
+
+    public const int MaxStepCharacters = 300;
+
+    public const int MaxInputs = 8;
+
+    public const int MaxInputNameCharacters = 40;
+
+    public const string SecretInputSentence =
+        $"An input looks like a password or a key. {LocalScreenTools.NeverAPassword}";
+
+    #endregion
+
+    #region Public Methods
+
+    /// <summary>The plan in a call's arguments, or a sentence the model reads that says what is wrong with it.</summary>
+    public static PilotPlan Read(JsonElement arguments)
+    {
+        if (arguments.ValueKind is not JsonValueKind.Object)
+        {
+            throw new BuiltinToolException("The plan is an object with window, goal and steps.");
+        }
+
+        var window = Line(arguments, "window", ConnectorLimits.MaxScreenIdCharacters)
+            ?? throw new BuiltinToolException("The argument window is required: the window's id, from local_windows.");
+        var goal = Line(arguments, "goal", MaxGoalCharacters)
+            ?? throw new BuiltinToolException("The argument goal is required: one sentence that says what to get done.");
+        var steps = arguments.TryGetProperty("steps", out var listed) ? ReadSteps(listed) : [];
+
+        if (steps.Count == 0)
+        {
+            throw new BuiltinToolException($"Give 1 to {MaxSteps} steps.");
+        }
+
+        var budget = arguments.TryGetProperty("budget", out var given) && given.ValueKind is JsonValueKind.Object
+            ? given
+            : default;
+        return new(window, goal, steps, Count(budget, "actions"), Count(budget, "seconds"));
+    }
+
+    /// <summary>
+    /// Steps as a plan or a watcher's correction lists them. A list that is not steps, or one that breaks a bound,
+    /// is refused whole in words.
+    /// </summary>
+    public static IReadOnlyList<PilotStep> ReadSteps(JsonElement listed)
+    {
+        if (listed.ValueKind is not JsonValueKind.Array || listed.GetArrayLength() > MaxSteps)
+        {
+            throw new BuiltinToolException($"Give 1 to {MaxSteps} steps.");
+        }
+
+        List<PilotStep> steps = [];
+
+        foreach (var item in listed.EnumerateArray())
+        {
+            steps.Add(ReadStep(item, steps.Count + 1));
+        }
+
+        return steps.Select(step => step.Id).Distinct(StringComparer.Ordinal).Count() == steps.Count
+            ? steps
+            : throw new BuiltinToolException("Each step needs its own id.");
+    }
+
+    #endregion
+
+    #region Reading A Step
+
+    private static PilotStep ReadStep(JsonElement item, int number)
+    {
+        if (item.ValueKind is not JsonValueKind.Object)
+        {
+            throw new BuiltinToolException($"Step {number} is an object with intent and expect.");
+        }
+
+        var intent = Line(item, "intent", MaxStepCharacters)
+            ?? throw new BuiltinToolException($"Step {number} needs intent: what to do, in one sentence.");
+        var expect = Line(item, "expect", MaxStepCharacters)
+            ?? throw new BuiltinToolException($"Step {number} needs expect: what the screen shows once it is done.");
+        var commit = item.TryGetProperty("commit", out var marked) && marked.ValueKind is JsonValueKind.True;
+        return new(
+            Line(item, "id", MaxInputNameCharacters) ?? $"s{number}",
+            intent,
+            expect,
+            Line(item, "find", MaxStepCharacters),
+            ReadInputs(item, number),
+            commit,
+            Line(item, "hint", MaxStepCharacters));
+    }
+
+    private static Dictionary<string, string> ReadInputs(JsonElement step, int number)
+    {
+        var inputs = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        if (!step.TryGetProperty("inputs", out var given) || given.ValueKind is JsonValueKind.Null)
+        {
+            return inputs;
+        }
+
+        if (given.ValueKind is not JsonValueKind.Object)
+        {
+            throw new BuiltinToolException($"Step {number}: inputs is an object of names and the texts to type.");
+        }
+
+        foreach (var input in given.EnumerateObject())
+        {
+            inputs[InputName(input.Name, number)] = InputText(input.Value, number);
+        }
+
+        return inputs.Count <= MaxInputs
+            ? inputs
+            : throw new BuiltinToolException($"Step {number}: give at most {MaxInputs} inputs.");
+    }
+
+    private static string InputName(string name, int number) =>
+        name.Length is > 0 and <= MaxInputNameCharacters && name.All(character => char.IsAsciiLetterOrDigit(character) || character == '_')
+            ? name
+            : throw new BuiltinToolException(
+                $"Step {number}: name an input with 1 to {MaxInputNameCharacters} letters, digits or underscores.");
+
+    private static string InputText(JsonElement value, int number)
+    {
+        var text = value.ValueKind is JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
+
+        if (text.Length is 0 or > ConnectorLimits.MaxTypedCharacters
+            || text.Any(character => char.IsControl(character) && character is not '\n' and not '\t'))
+        {
+            throw new BuiltinToolException(
+                $"Step {number}: an input is 1 to {ConnectorLimits.MaxTypedCharacters} characters of text to type.");
+        }
+
+        return ClipboardText.LooksSecret(text) ? throw new BuiltinToolException(SecretInputSentence) : text;
+    }
+
+    #endregion
+
+    #region Reading A Value
+
+    /// <summary>A text on one line, trimmed, or null when it is left out. One that is too long is refused.</summary>
+    private static string? Line(JsonElement holder, string name, int limit)
+    {
+        if (!holder.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        var text = value.ValueKind is JsonValueKind.String
+            ? (value.GetString() ?? string.Empty).Trim()
+            : throw new BuiltinToolException($"The argument {name} is text.");
+
+        if (text.Length == 0)
+        {
+            return null;
+        }
+
+        return text.Length > limit || text.Any(char.IsControl)
+            ? throw new BuiltinToolException($"The argument {name} is at most {limit} characters on one line.")
+            : text;
+    }
+
+    private static int? Count(JsonElement holder, string name) =>
+        holder.ValueKind is JsonValueKind.Object
+        && holder.TryGetProperty(name, out var value)
+        && value.ValueKind is JsonValueKind.Number
+        && value.TryGetInt32(out var count)
+        && count > 0
+            ? count
+            : null;
+
+    #endregion
+}

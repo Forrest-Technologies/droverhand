@@ -28,6 +28,8 @@ public static class RunServiceExtensions
             .Configure(options => configuration.GetSection(SandboxControlOptions.Section).Bind(options))
             .ValidateOnStart();
         services.TryAddSingleton<IValidateOptions<SandboxControlOptions>, SandboxControlOptionsValidator>();
+        services.AddOptions<PilotOptions>()
+            .Configure(options => configuration.GetSection(PilotOptions.Section).Bind(options));
         services.AddOptions<FilesOptions>()
             .Configure(options => configuration.GetSection(FilesOptions.Section).Bind(options))
             .ValidateOnStart();

@@ -107,6 +107,17 @@ public sealed class ToolsSectionViewModel(BotEditorViewModel editor, DroverApi a
         _ => null,
     };
 
+    /// <summary>A tool that needs a decision model says so as the link to where one is connected.</summary>
+    public static string ConnectDecisionModel => "To use this, connect a decision model.";
+
+    public static string DecisionModelAddress => Addresses.Models;
+
+    public static bool NeedsDecisionModel(BotToolEntry tool) => tool.Setup is ToolSetup.DecisionModel;
+
+    /// <summary>Why no grant makes this tool usable here, when the answer is not something this screen can fix.</summary>
+    public static string? NotOffered(BotToolEntry tool) =>
+        tool.Setup is ToolSetup.ServerOff ? "This server does not offer this tool, so no bot can use it." : null;
+
     public static IReadOnlyList<SegmentOption<string>> OptionsFor(BotToolEntry tool) =>
     [
         new("off", "Off"),

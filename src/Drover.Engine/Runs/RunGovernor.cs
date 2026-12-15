@@ -457,6 +457,25 @@ public sealed class RunGovernor(
     }
 
     /// <summary>
+    /// The gate's answer for one action a running tool is about to take as another of the run's tools would: the
+    /// same decision a call of that tool by the model gets, under the running call's id. An answer that would ask
+    /// a person is given as it is; the tool treats anything but run as no.
+    /// </summary>
+    private Task<ToolGateDecision> GateFor(ToolCallRequest running, string name, JsonElement arguments, CancellationToken cancellationToken)
+    {
+        var modelName = BuiltinTool.ModelName(name);
+        var inner = running with
+        {
+            ToolName = modelName,
+            ToolId = session.OffersBuiltin(name) ? session.FindToolByModelName(modelName)?.Tool.Id : null,
+            Arguments = arguments,
+            Approved = false,
+            EarlierCallsOfSameTool = 0,
+        };
+        return DecideNow(inner, cancellationToken);
+    }
+
+    /// <summary>
     /// Runs a built-in tool's per-call approval check. Fails closed (returns true) if the check throws, so an error
     /// never silently skips approval.
     /// </summary>
@@ -678,6 +697,7 @@ public sealed class RunGovernor(
             EarlierCallsOfSameTool = toolCall.EarlierCallsOfSameTool,
             Redact = session.Redactor.Redact,
             RedactJson = session.Redactor.Redact,
+            GateFor = (name, arguments, cancellationToken) => GateFor(toolCall, name, arguments, cancellationToken),
             RememberSecret = session.Redactor.Remember,
             IsTainted = () => session.Tainted,
             TaintSource = () => session.TaintSource,
