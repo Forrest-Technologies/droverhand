@@ -122,9 +122,7 @@ public sealed class LocalPilot(
 
     /// <summary>The verbs whose screen tool this run was offered. The gate still answers for each action.</summary>
     private static HashSet<PilotVerb> Offered(BuiltinToolCall call) =>
-        Enum.GetValues<PilotVerb>()
-            .Where(verb => verb is not PilotVerb.Wait && call.IsToolOffered(ToolOf(verb)))
-            .ToHashSet();
+        [.. Enum.GetValues<PilotVerb>().Where(verb => verb is not PilotVerb.Wait && call.IsToolOffered(ToolOf(verb)))];
 
     private static string ToolOf(PilotVerb verb) =>
         verb switch
