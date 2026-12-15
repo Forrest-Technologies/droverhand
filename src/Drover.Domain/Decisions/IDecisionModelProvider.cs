@@ -18,6 +18,18 @@ public interface IDecisionModelProvider
     /// <summary>What a connection of this kind gives to say where its provider is.</summary>
     DecisionAddressRule AddressRule { get; }
 
+    /// <summary>
+    /// Whether a model of this kind is sent pictures (<see cref="DecisionRequest.Pictures"/>). A kind that does not
+    /// refuses a request with a picture before sending it.
+    /// </summary>
+    bool ReadsPictures { get; }
+
+    /// <summary>
+    /// Whether a model of this kind answers a locate question (<see cref="DecisionQuestion.Locate"/>) with a box. A
+    /// kind that does not refuses a request with one before sending it.
+    /// </summary>
+    bool LocatesInPictures { get; }
+
     /// <summary>The address every connection of this kind uses, or null when the connection supplies its own.</summary>
     Uri? FixedAddress => null;
 

@@ -1,0 +1,84 @@
+{
+  "provenance": "hand-written",
+  "note": "hand-written: box answers in the shape of the provider's reference (https://docs.typesafe.ai/api/system-one, read 2026-12-15), one readable and the rest malformed, to show which are read. The values are made up. No real server produced this.",
+  "exchanges": [
+    {
+      "method": "POST",
+      "path": "*",
+      "status": 200,
+      "body": {
+        "model": "jev-1.14.0",
+        "answers": {
+          "q1": {
+            "type": "box",
+            "box": {
+              "top": 0.1,
+              "bottom": 0.4,
+              "left": 0.2,
+              "right": 0.6
+            },
+            "confidence": null
+          },
+          "q2": {
+            "type": "box",
+            "box": {
+              "top": 0.1,
+              "bottom": 0.4,
+              "left": 0.6,
+              "right": 0.2
+            },
+            "confidence": 0.9
+          },
+          "q3": {
+            "type": "box",
+            "box": {
+              "top": 0.1,
+              "bottom": 1.2,
+              "left": 0.2,
+              "right": 0.6
+            },
+            "confidence": 0.9
+          },
+          "q4": {
+            "type": "box",
+            "box": {
+              "top": "0.1",
+              "bottom": 0.4,
+              "left": 0.2,
+              "right": 0.6
+            },
+            "confidence": 0.9
+          },
+          "q5": {
+            "type": "box",
+            "box": {
+              "top": 0.1,
+              "bottom": 0.4,
+              "left": 0.2,
+              "right": 0.6
+            },
+            "confidence": 1.5
+          },
+          "q6": {
+            "type": "box",
+            "confidence": 0.9
+          },
+          "q7": {
+            "type": "box",
+            "box": {
+              "top": 0.3,
+              "bottom": 0.3,
+              "left": 0.2,
+              "right": 0.6
+            },
+            "confidence": 0.9
+          }
+        },
+        "usage": {
+          "input_tokens": 900,
+          "output_tokens": 40
+        }
+      }
+    }
+  ]
+}

@@ -73,6 +73,7 @@ public sealed class FixtureProvenanceTests
             "docker/round_trips_binary.json",
             "docker/runs_a_command.json",
             "docker/stops_at_the_time_limit.json",
+            "typesafe/locate.json",
         ]);
     }
 

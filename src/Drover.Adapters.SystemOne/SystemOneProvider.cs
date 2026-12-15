@@ -31,6 +31,10 @@ public sealed class SystemOneProvider(SystemOneKind kind, IHttpClientFactory cli
 
     public DecisionAddressRule AddressRule => kind.AddressRule;
 
+    public bool ReadsPictures => kind.ReadsPictures;
+
+    public bool LocatesInPictures => kind.LocatesInPictures;
+
     public string? DefaultModel => kind.DefaultModel;
 
     public IReadOnlyList<string> ModelChoices => kind.ModelChoices;
