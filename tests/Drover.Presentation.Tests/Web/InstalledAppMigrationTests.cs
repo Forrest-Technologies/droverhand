@@ -61,6 +61,29 @@ public sealed class InstalledAppMigrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Root_page_observation_survives_a_window_opening_or_closing_during_migration()
+    {
+        moved = true;
+        var context = browser!;
+        var closing = await context.NewPageAsync();
+        IPage? root = null;
+
+        // Change the set of pages while the first snapshot is being visited.
+        var found = await WaitForRootPage(async () =>
+        {
+            await closing.CloseAsync();
+            root = await context.NewPageAsync();
+            await root.GotoAsync($"{Origin}/");
+        });
+
+        found.Should().BeTrue();
+        closing.IsClosed.Should().BeTrue();
+        root.Should().NotBeNull();
+        root!.IsClosed.Should().BeTrue();
+        windows.ContainsKey(root).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task The_installed_app_is_moved_to_the_root_so_it_opens_there_in_its_own_window()
     {
         (await LaunchAt("/")).Should().Contain("is not in the scope", "before the move, the root is outside the installed app");
@@ -164,7 +187,7 @@ public sealed class InstalledAppMigrationTests : IAsyncLifetime
     private void TrackWindow(object? sender, IPage page) => windows.TryAdd(page, 0);
 
     /// <summary>Waits for a window showing the client at the root, and closes it so the next one can be told apart.</summary>
-    private async Task<bool> WaitForRootPage()
+    private async Task<bool> WaitForRootPage(Func<Task>? duringObservation = null)
     {
         var started = TimeProvider.System.GetTimestamp();
 
@@ -172,6 +195,12 @@ public sealed class InstalledAppMigrationTests : IAsyncLifetime
         {
             foreach (var window in windows.Keys)
             {
+                if (duringObservation is not null)
+                {
+                    await duringObservation();
+                    duringObservation = null;
+                }
+
                 if (window.IsClosed)
                 {
                     windows.TryRemove(window, out _);
