@@ -69,15 +69,59 @@ public sealed partial class ReplyUsageViewModel(Guid runId, Func<Guid, Task<RunU
     public static string Metrics(RunUsageDetail usage)
     {
         var figure = usage.Tree ?? usage.Own;
-        var tokens = $"In\u00a0{UsageWords.Tokens(figure.InputTokens)}   Out\u00a0{UsageWords.Tokens(figure.OutputTokens)}";
-        return figure.Cost is { } cost && UsageWords.LeftOut(figure) is null
-            ? $"{tokens}   {UsageWords.Money(cost, usage.Currency)}"
-            : tokens;
+        List<string> parts =
+        [
+            $"In\u00a0{UsageWords.Tokens(figure.InputTokens)}",
+            $"Out\u00a0{UsageWords.Tokens(figure.OutputTokens)}",
+        ];
+        if (Rate(usage) is { } rate)
+        {
+            parts.Add($"{rate}\u00a0tok/s");
+        }
+
+        if (Price(usage, figure) is { } price)
+        {
+            parts.Add(price);
+        }
+
+        return string.Join("\u2003", parts);
+    }
+
+    public static string MetricsName(RunUsageDetail usage)
+    {
+        var figure = usage.Tree ?? usage.Own;
+        var label = $"{UsageWords.Tokens(figure.InputTokens)} tokens in, {UsageWords.Tokens(figure.OutputTokens)} out";
+        if (Rate(usage) is { } rate)
+        {
+            label = $"{label}, {rate} output tokens per second across this bot's model calls";
+        }
+
+        return Price(usage, figure) is { } price ? $"{label}, cost {price}" : label;
     }
 
     #endregion
 
     #region Private Methods
+
+    private static string? Rate(RunUsageDetail usage) => usage.ModelOutputRate switch
+    {
+        > 0 and < 0.1 => "<0.1",
+        > 0 and < double.PositiveInfinity => usage.ModelOutputRate.Value.ToString("0.#", CultureInfo.InvariantCulture),
+        _ => null,
+    };
+
+    private static string? Price(RunUsageDetail usage, UsageFigure figure)
+    {
+        if (figure.Cost is not { } cost || UsageWords.LeftOut(figure) is not null)
+        {
+            return null;
+        }
+
+        var unit = usage.Currency is "USD" ? "$" : $"{usage.Currency}\u00a0";
+        return cost is > 0 and < 0.0001m
+            ? $"<{unit}0.0001"
+            : $"{unit}{cost.ToString("#,0.00##", CultureInfo.InvariantCulture)}";
+    }
 
     private async Task ReadDetail()
     {

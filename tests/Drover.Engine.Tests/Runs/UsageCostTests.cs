@@ -50,6 +50,7 @@ public sealed class UsageCostTests(PostgresServer postgres)
         var detail = await world.Transact(services => services.GetRequiredService<UsageService>()
             .GetRunUsage(runId, world.UserId, true, RunWorld.Token));
         detail!.Own.CachedTokens.Should().Be(cached);
+        detail.ModelOutputRate.Should().BePositive();
         var crew = await world.Transact(services => services.GetRequiredService<UsageService>()
             .GetCrewUsage(UsagePeriods.Week, TimeZoneInfo.Utc, world.UserId, true, RunWorld.Token));
         crew.Crew.Should().ContainSingle().Which.Own.CachedTokens.Should().Be(cached);

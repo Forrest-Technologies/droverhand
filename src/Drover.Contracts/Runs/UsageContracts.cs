@@ -59,7 +59,11 @@ public sealed record BotRunsUsage(Guid BotId, string Currency, IReadOnlyList<Run
 public sealed record UnopenedRuns(int Count, UsageFigure Usage);
 
 /// <summary>What one run used, and with the runs it handed work to. <see cref="Tree"/> is null for a run that handed none.</summary>
-public sealed record RunUsageDetail(Guid RunId, string Currency, UsageFigure Own, UsageFigure? Tree);
+public sealed record RunUsageDetail(Guid RunId, string Currency, UsageFigure Own, UsageFigure? Tree)
+{
+    /// <summary>Output tokens per second across timed model steps of this run, excluding delegated runs.</summary>
+    public double? ModelOutputRate { get; init; }
+}
 
 /// <summary>The periods usage is read for: today, the last 7 days, and the last 30 days, each counted in whole days.</summary>
 public static class UsagePeriods

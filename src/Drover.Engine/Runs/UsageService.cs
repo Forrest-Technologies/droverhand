@@ -11,12 +11,19 @@ public sealed class UsageService(
     BotRepository bots,
     RunRepository runs,
     ThreadRepository threads,
+    RunEventRepository events,
     TimeProvider time)
 {
     #region Private Fields
 
     /// <summary>The currency a period with no calls is shown in, the catalog's own default.</summary>
     private const string DefaultCurrency = "USD";
+
+    private static readonly string[] timingEvents =
+    [
+        RunEventTypes.StepStarted, RunEventTypes.StepDiscarded, RunEventTypes.UsageRecorded,
+        RunEventTypes.ToolStarted, RunEventTypes.RunWaiting,
+    ];
 
     #endregion
 
@@ -79,7 +86,12 @@ public sealed class UsageService(
         var currency = await usage.FindCurrency(tree, cancellationToken) ?? DefaultCurrency;
         var own = await usage.SumRuns([runId], currency, cancellationToken);
         var withBeneath = tree.Count > 1 ? Figure(await usage.SumRuns(tree, currency, cancellationToken)) : null;
-        return new RunUsageDetail(runId, currency, Figure(own), withBeneath);
+        return new RunUsageDetail(runId, currency, Figure(own), withBeneath)
+        {
+            ModelOutputRate = own.OutputTokens > 0
+                ? ModelRate(await events.ListEventsOfRun(runId, timingEvents, cancellationToken))
+                : null,
+        };
     }
 
     /// <summary>
@@ -97,6 +109,36 @@ public sealed class UsageService(
         };
         var start = TimeZoneInfo.ConvertTime(now, zone).Date.AddDays(-days);
         return new DateTimeOffset(start, zone.GetUtcOffset(start)).ToUniversalTime();
+    }
+
+    #endregion
+
+    #region Internal Methods
+
+    // Only the first usage report belongs to the open model step. Further reports can come from tools.
+    // Sum the intervals before dividing so a short call does not carry the same weight as a long one.
+    internal static double? ModelRate(IEnumerable<RunEvent> history)
+    {
+        RunEvent? start = null;
+        var seconds = 0d;
+        var tokens = 0d;
+        foreach (var item in history)
+        {
+            if (item.Type is RunEventTypes.UsageRecorded && start is not null)
+            {
+                var step = RunEventTypes.Read<StepChanged>(start.Data.GetRawText());
+                var used = RunEventTypes.Read<UsageRecorded>(item.Data.GetRawText());
+                if (used.Step == step.Step && used.Output > 0 && item.CreatedAt > start.CreatedAt)
+                {
+                    seconds += (item.CreatedAt - start.CreatedAt).TotalSeconds;
+                    tokens += used.Output;
+                }
+            }
+
+            start = item.Type is RunEventTypes.StepStarted ? item : null;
+        }
+
+        return seconds > 0 ? tokens / seconds : null;
     }
 
     #endregion

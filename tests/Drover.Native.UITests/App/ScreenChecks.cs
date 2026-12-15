@@ -617,7 +617,18 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     private async Task ReplyMetrics()
     {
         var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
-        var reply = new ChatEntry { Width = 280 };
+        foreach (var style in new[] { ConversationStyle.Bubbles, ConversationStyle.Document })
+        {
+            foreach (var width in new[] { 280, 360, 680 })
+            {
+                await CheckReplyMetrics(root, style, width);
+            }
+        }
+    }
+
+    private async Task CheckReplyMetrics(FrameworkElement root, ConversationStyle style, int width)
+    {
+        var reply = new ChatEntry { Width = width };
         var id = Guid.CreateVersion7();
         var message = new ChatMessage("sample", false, "Sample reply")
         {
@@ -626,11 +637,14 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             EndsReply = true,
             FinishesReply = true,
         };
-        var usage = new RunUsageDetail(id, "USD", new UsageFigure(0.02m, 148_180, 33_921), null);
+        var usage = new RunUsageDetail(id, "USD", new UsageFigure(0.004m, 148_180, 33_921), null)
+        {
+            ModelOutputRate = 123.4,
+        };
         var options = new ChatEntryParameters("Sample bot", 0)
         {
             ShowReplyMetrics = true,
-            Style = ConversationStyle.Bubbles,
+            Style = style,
             LoadUsage = _ => Task.FromResult(usage),
         };
         var popup = new Popup { XamlRoot = root.XamlRoot, Child = reply, IsOpen = true };
@@ -640,7 +654,11 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             reply.ShowMetrics();
             var caption = await Until("usage inside the reply", () => Descendants(reply).OfType<TextBlock>()
                 .FirstOrDefault(part => IsShown(part) && part.Text == ReplyUsageViewModel.Metrics(usage)));
-            var bubble = Descendants(reply).OfType<Facet>().First(surface => Descendants(surface).Contains(caption));
+            Require(AutomationProperties.GetName(caption).Contains("123.4 output tokens per second", StringComparison.Ordinal),
+                "the caption did not name the output rate");
+            FrameworkElement bubble = style is ConversationStyle.Bubbles
+                ? Descendants(reply).OfType<Facet>().First(surface => Descendants(surface).Contains(caption))
+                : reply;
             var bounds = BoundsIn(caption, bubble);
             Require(bounds.Left >= -1 && bounds.Right <= bubble.ActualWidth + 1 && bounds.Bottom <= bubble.ActualHeight + 1,
                 "usage extends outside a narrow bubble");

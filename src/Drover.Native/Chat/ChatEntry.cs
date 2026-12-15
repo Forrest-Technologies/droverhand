@@ -120,7 +120,9 @@ public sealed class ChatEntry : ContentControl
 
     private readonly MessageTimeLine messageLine = new();
 
-    private readonly FlowPanel messageTail = new()
+    private readonly MessageTimeLine messageTail = new();
+
+    private readonly FlowPanel actionsAndTime = new()
     {
         Gap = ReplyFooter.ActionGap,
         VerticalAlignment = VerticalAlignment.Center,
@@ -312,7 +314,8 @@ public sealed class ChatEntry : ContentControl
         GotFocus += (_, _) => ShowFocus();
         LostFocus += (_, _) => DispatcherQueue.TryEnqueue(ShowFocus);
         timestamp.Content = timeLabel;
-        messageTail.Children.Add(timestamp);
+        actionsAndTime.Children.Add(timestamp);
+        messageTail.Children.Add(actionsAndTime);
         AutomationProperties.SetAutomationId(timestamp, "MessageTimestamp");
         timestamp.Click += (_, _) => ShowTimestampDetail();
         Loaded += (_, _) => RefreshTimestamp();
@@ -796,10 +799,10 @@ public sealed class ChatEntry : ContentControl
             return footer;
         }
 
-        if (!ReferenceEquals(footer.Parent, messageTail))
+        if (!ReferenceEquals(footer.Parent, actionsAndTime))
         {
             Detach(footer);
-            messageTail.Children.Insert(messageCopy is null ? 0 : 1, footer);
+            actionsAndTime.Children.Insert(messageCopy is null ? 0 : 1, footer);
         }
 
         return null;
@@ -1253,7 +1256,7 @@ public sealed class ChatEntry : ContentControl
         {
             messageMore = new() { Icon = IconName.More, Ink = "DvText2", VerticalAlignment = VerticalAlignment.Center };
             messageMore.Click += (_, _) => OpenMenu(null);
-            messageTail.Children.Insert(messageTail.Children.Count - 1, messageMore);
+            actionsAndTime.Children.Insert(actionsAndTime.Children.Count - 1, messageMore);
         }
 
         messageMore.Label = ChatRows.MoreName(message, parameters.BotName);
@@ -1700,15 +1703,15 @@ public sealed class ChatEntry : ContentControl
             metrics = Styles.Text(null, "DvTextCaption");
             metrics.VerticalAlignment = VerticalAlignment.Center;
             metrics.TextWrapping = TextWrapping.Wrap;
-            metrics.Margin = Tokens.Space("DvSpace1", "DvSpace1");
-            metrics.WhenShownOrRethemed(() => metrics.Foreground = Tokens.Brush(metrics, "DvText2"));
-            messageTail.Children.Insert(messageTail.Children.IndexOf(timestamp), metrics);
+            metrics.Margin = new(0, Tokens.Number("DvSpace1"), 0, 0);
+            metrics.WhenShownOrRethemed(() => metrics.Foreground = Tokens.Brush(metrics, "DvText3"));
+            messageTail.Children.Insert(0, metrics);
         }
 
         messageLine.Below = true;
         metrics.Text = ReplyUsageViewModel.Metrics(detail);
         metrics.Visibility = Visibility.Visible;
-        AutomationProperties.SetName(metrics, $"Tokens used, {metrics.Text}");
+        AutomationProperties.SetName(metrics, ReplyUsageViewModel.MetricsName(detail));
     }
 
     private static FrameworkElement Card(ToolCard tool, ChatEntryParameters parameters) => ChatRows.Shape(tool, parameters.Takeovers) switch
@@ -2069,7 +2072,7 @@ public sealed class ChatEntry : ContentControl
         {
             messageCopy = new() { Ink = "DvText2", VerticalAlignment = VerticalAlignment.Center };
             messageCopy.Text = () => shown?.Text ?? string.Empty;
-            messageTail.Children.Insert(0, messageCopy);
+            actionsAndTime.Children.Insert(0, messageCopy);
         }
 
         return messageCopy;

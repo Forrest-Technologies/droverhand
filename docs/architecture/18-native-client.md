@@ -735,6 +735,9 @@ for the current conversation's allowed catalog. The latest completed reply's inp
 separate usage action. The last assistant message of a finished run is eligible even when it holds only a card or
 tool call, and a usage read that finishes after the line was empty still fills its figures. The composer plus opens
 an anchored flyout without changing the height of the composer.
+When reply metrics are on, the figures move into the reply. The shared usage read includes output tok/s
+from the run's recorded step starts and matching usage reports. A caption and the action group share a row
+where they fit, in both bubble and document layouts.
 A device preference in Appearance hides the bar, skips its usage read, and moves the model action into that flyout.
 
 The conversation's "More" menu ends with "Save conversation as Markdown" and "Save conversation as JSON". The server
