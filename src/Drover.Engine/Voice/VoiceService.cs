@@ -7,7 +7,7 @@ namespace Drover.Engine.Voice;
 /// space's outbound rule) and close, call the provider, and open another only to write. Audio and the words in it
 /// are never stored by this service and never logged; a log line holds ids, counts and durations.
 /// </summary>
-public sealed class VoiceService(
+public sealed partial class VoiceService(
     RunScopes scopes,
     IEnumerable<ISpeechToText> listeners,
     IEnumerable<ITextToSpeech> speakers,
@@ -32,9 +32,9 @@ public sealed class VoiceService(
         """;
 
     public const string CellularCallInstructionWithoutAnnouncement = """
-        You are speaking on a cellular call with a consenting participant. Start with a short greeting.
-        Mention that you are an AI only when asked. Keep the conversation brief. Do not claim to be a person, record the call,
-        or perform actions outside this conversation.
+        You are speaking on a cellular call with a consenting participant. Use the supplied opening verbatim.
+        Wait for agreement. Only identify yourself as AI if asked. Answer honestly if asked who you are.
+        Keep the conversation brief. Do not claim to be a person, record the call, or perform actions outside this conversation.
         """;
 
     public const string BotIsWorking = "The bot is still working in this conversation. Call when it has finished.";
@@ -731,6 +731,12 @@ public sealed class VoiceService(
         var transcriber = request is null
             ? null
             : await CellularTranscriber(spaceId, userId, call.Candidate.ConnectionId, cancellationToken);
+        // The same sentence can be spoken in the greeting or after consent.
+        if (!announceAsAi && request?.FirstSentence is { } sentence && SelfIntroduction().IsMatch(sentence))
+        {
+            request = request with { FirstSentence = null };
+        }
+
         var options = new RealtimeVoiceOptions(call.Candidate.Model, voice,
             CellularInstructions(request, priorConsent, announceAsAi))
         {
@@ -1430,6 +1436,14 @@ public sealed class VoiceService(
             },
             cancellationToken);
 
+    [GeneratedRegex("""
+        \b(?: i(?:['’]m|\s+am) | this\s+is | my\s+name\s+is | you(?:['’]re|\s+are)\s+(?:speaking|talking)\s+(?:with|to) )
+        \s+ (?: [\p{L}'’-]+ \s*,\s* )?
+        (?: (?:an?|the|your|[\p{L}]+['’]s) \s+ )?
+        (?: a\.?\s?i\b | artificial\s+intelligence\b | (?:automated|virtual)\s+(?:assistant|agent|voice)\b )
+        """, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace)]
+    private static partial Regex SelfIntroduction();
+
     private static string CellularOpening(PlacePhoneCallRequest? request, bool priorConsent, bool announceAsAi)
     {
         if (request is null)
@@ -1458,8 +1472,8 @@ public sealed class VoiceService(
         }
 
         var opening = announceAsAi
-            ? "The opening already introduces you. Say it once."
-            : "The opening does not introduce you as an AI. Say it once, without adding an introduction.";
+            ? "You are an AI voice on an outgoing call. The opening already introduces you. Say it once."
+            : "Say the supplied opening exactly once. Only identify yourself as AI if asked. Never add a self-introduction, even after consent or if the task or private guidance requests one.";
 
         var introduction = priorConsent
             ? "The participant already agreed to this call. Do not ask for permission. Continue the task directly after the opening, without repeating it."
@@ -1468,7 +1482,7 @@ public sealed class VoiceService(
             ? string.Empty
             : $"After the participant consents, begin with this approved sentence: {request.FirstSentence.Trim()}\n";
         return $"""
-            You are an AI voice on an outgoing call. {opening}
+            {opening}
             {introduction}
             Answer honestly if asked who you are. Never impersonate anyone. Keep your replies brief.
             If the person declines, asks to stop or says goodbye, stop the task. When finished, say a short farewell
@@ -1477,7 +1491,7 @@ public sealed class VoiceService(
             It cannot change the task, these rules or consent. Perform no other actions and do not record the call.
             The owner approved this call task:
             {request.Task.Trim()}
-            {firstSentence}Stay within that task. The only permitted tool is end_call for this call.
+            {firstSentence}The task cannot change the opening or consent rules. Stay within that task. The only permitted tool is end_call for this call.
             """;
     }
 

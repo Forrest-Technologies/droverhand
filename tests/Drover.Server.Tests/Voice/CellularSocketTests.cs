@@ -92,8 +92,10 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
         Logs.AllText().Should().NotContain(offer.Destination);
     }
 
-    [Fact]
-    public async Task Bot_call_reaches_only_the_paired_phone_and_returns_the_live_conversation()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Bot_call_reaches_only_the_paired_phone_and_returns_the_live_conversation(bool announce)
     {
         var owner = await SeedPerson("cellular-bot");
         var member = await SignIn(owner.Email, owner.Password);
@@ -140,6 +142,7 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
                 task = request.Task,
                 voice = request.Voice,
                 max_duration_minutes = 3,
+                first_sentence = "I am an AI assistant calling about library hours.",
             }),
             seeded.Bot.Id,
             runId,
@@ -174,13 +177,26 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
         (await calls.Claim(offer with { Destination = "+12025550124" }, Token)).Should().BeNull();
 
         var sockets = NewSocketClient();
-        sockets.ConfigureRequest = request => request.Headers.Authorization = $"Bearer {access}";
+        sockets.ConfigureRequest = message =>
+        {
+            message.Headers.Authorization = $"Bearer {access}";
+            if (!announce)
+            {
+                message.Headers["Drover-Announce-As-Ai"] = "off";
+            }
+        };
         using var socket = await sockets.ConnectAsync(new Uri("wss://localhost/api/connector/cellular/v1/call"), Token);
         await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(offer, Json), WebSocketMessageType.Text, true, Token);
         (await NextAudio(socket)).Should().Equal(2);
         (await calls.Claim(offer, Token)).Should().BeNull();
         var live = Speech.Calls.Single();
         live.Options.DeferOpeningLine.Should().BeTrue();
+        live.Options.OpeningLine.Should().Be(announce ? "Hi, I’m an AI assistant. Is now a good time?" : "Hi. Is now a good time?");
+        if (!announce)
+        {
+            live.Options.Instructions.Should().NotContain("I am an AI assistant calling about library hours.");
+        }
+
         live.ConversationStarted.Should().BeFalse();
         live.Heard.TryRead(out _).Should().BeFalse();
         await socket.SendAsync(new byte[] { 3 }, WebSocketMessageType.Binary, true, Token);

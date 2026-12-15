@@ -150,9 +150,9 @@ public sealed class GeminiRealtimeVoiceTests
         await using var services = clients.BuildServiceProvider();
         var adapter = services.GetRequiredService<IRealtimeVoice>();
         var connection = new ModelEndpoint(GeminiProvider.ConnectionKind, GeminiProvider.BaseAddress);
-        var options = new RealtimeVoiceOptions("sample-live", "Kore", "Speak the disclosure.")
+        var options = new RealtimeVoiceOptions("sample-live", "Kore", "Use the supplied greeting.")
         {
-            OpeningLine = "Hello, I am an AI voice.",
+            OpeningLine = "Hello, is it okay to continue?",
             DeferOpeningLine = true,
         };
 
@@ -163,7 +163,7 @@ public sealed class GeminiRealtimeVoiceTests
         await call.BeginConversation(cancellation);
         await call.BeginConversation(cancellation);
 
-        (await sent.Task.WaitAsync(cancellation)).Should().Contain("Hello, I am an AI voice.");
+        (await sent.Task.WaitAsync(cancellation)).Should().Contain("Hello, is it okay to continue?").And.NotContain("disclosure");
     }
 
     [Fact]

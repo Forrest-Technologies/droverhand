@@ -200,6 +200,29 @@ public sealed class CellularLiveVoiceTests(PostgresServer postgres)
         quietDirect.Problem.Should().BeNull();
         voice.Options.OpeningLine.Should().Be($"Hi. {request.FirstSentence}");
         voice.Options.Instructions.Should().Contain("Do not ask for permission").And.NotContain("introduces you");
+        voice.Options.Instructions.Should().Contain("Only identify yourself as AI if asked");
+    }
+
+    [Theory]
+    [InlineData(false, "Hi, I’m an AI assistant calling about the repair.")]
+    [InlineData(true, "This is Atlas, Steven’s AI assistant.")]
+    [InlineData(true, "I am an AI assistant.")]
+    public async Task A_custom_introduction_cannot_restore_the_announcement_after_the_phone_turns_it_off(
+        bool priorConsent, string firstSentence)
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel());
+        await MarkLive(world);
+        var voice = new CellularVoice();
+        var host = world.IdleHost(services => AddVoice(services, voice));
+        var request = new PlacePhoneCallRequest("+12025550100", "Ask about the repair.", "verse", FirstSentence: firstSentence);
+
+        var result = await host.Services.GetRequiredService<VoiceService>().OpenCellular(
+            world.SpaceId, world.UserId, new VoiceChoice(world.ConnectionId, "scripted", "verse"),
+            RunWorld.Token, request, priorConsent, announceAsAi: false);
+
+        result.Problem.Should().BeNull();
+        voice.Options!.OpeningLine.Should().Be(priorConsent ? "Hi. Thanks for taking my call." : "Hi. Is now a good time?");
+        voice.Options.Instructions.Should().NotContain(firstSentence).And.Contain(request.Task);
     }
 
     #endregion
