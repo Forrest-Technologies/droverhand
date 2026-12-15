@@ -191,8 +191,9 @@ public sealed class ShellViewModelTests : IDisposable
         menu.AccessibleLabel.Should().BeNull();
 
         menu.Compact = true;
-        menu.Label.Should().Be("Account");
-        menu.AccessibleLabel.Should().Be("Account for Sample person");
+        menu.Label.Should().Be("Settings");
+        menu.PersonName.Should().Be("Sample person");
+        menu.AccessibleLabel.Should().Be("Settings for Sample person");
     }
 
     [Fact]

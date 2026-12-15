@@ -109,6 +109,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
 #endif
                 await Step("project create", ProjectCreate);
                 await Step("project edit", ProjectEdit);
+                await Step("find settings", FindSettings);
                 await Step("switch the theme", SwitchTheme);
             }
 
@@ -1257,6 +1258,23 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
         navigator.NavigateTo(Addresses.Home);
         await Shown("CrewRow");
         await AtWidth(PhoneWidth);
+    }
+
+    private async Task FindSettings()
+    {
+        var trigger = await Shown("OpenSettings");
+        Require(AutomationProperties.GetName(trigger).StartsWith("Settings", StringComparison.Ordinal),
+            "the dock does not identify Settings");
+        await Press("OpenSettings");
+        var field = await Shown("SettingsSearch");
+        var sheet = Roots().SelectMany(root => Descendants(root).Prepend(root)).OfType<Sheet>()
+            .FirstOrDefault(element => element.Open) ?? throw new CheckFailedException("the settings sheet is not open");
+        await Type("SettingsSearch", "appear");
+        await Until("only Appearance in filtered settings", () =>
+            Roots().SelectMany(root => Descendants(root)).OfType<MenuItem>()
+                .Where(IsShown).Select(AutomationProperties.GetName).SequenceEqual(["Appearance"]) ? field : null);
+        sheet.CloseFromKeyboardForCheck();
+        await Until("the settings sheet to close", () => Find("SettingsSearch") is null ? trigger : null);
     }
 
     #endregion

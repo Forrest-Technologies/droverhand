@@ -5714,7 +5714,7 @@ async function checkCardFits(page, width, controls) {
 }
 
 async function checkAppearance(page, width, theme) {
-    const account = page.getByRole('button', { name: /^(Account for )?Sample person$/ });
+    const account = page.getByRole('button', { name: /^(Settings for )?Sample person$/ });
     // The dock already has a way home. A second bar used to take a whole row above every work screen.
     const home = page.getByRole('button', { name: 'DroverHand', exact: true });
     const title = page.getByRole('heading', { name: 'Bots', exact: true });
@@ -5739,6 +5739,12 @@ async function checkAppearance(page, width, theme) {
         await page.getByRole('link', { name: 'Chats', exact: true }).waitFor({ state: 'hidden' });
     }
     await account.dispatchEvent('click');
+    const search = page.getByRole('textbox', { name: 'Find a setting', exact: true });
+    await search.waitFor({ state: 'attached' });
+    await page.getByRole('heading', { name: 'Preferences', exact: true }).waitFor({ state: 'attached' });
+    await page.screenshot({ path: path.join(pictures, `settings-${width}-${theme}.png`) });
+    await search.fill('appear');
+    await page.getByRole('menuitem', { name: 'Sign out', exact: true }).waitFor({ state: 'detached' });
     await page.getByRole('menuitem', { name: 'Appearance', exact: true }).dispatchEvent('click');
     // The device fields can be attached before the theme choices finish loading.
     await page.getByRole('heading', { name: 'Theme', exact: true }).waitFor({ state: 'attached' });
@@ -5809,7 +5815,7 @@ async function checkChatPreferences(page, width, theme) {
     } else {
         await fillInto(page, field, 'Sample draft');
     }
-    await page.getByRole('button', { name: /^(Account for )?Sample person$/ }).dispatchEvent('click');
+    await page.getByRole('button', { name: /^(Settings for )?Sample person$/ }).dispatchEvent('click');
     await page.getByRole('menuitem', { name: 'Appearance', exact: true }).dispatchEvent('click');
     const heading = page.getByRole('heading', { name: 'Chat on this device', exact: true });
     await heading.waitFor({ state: 'attached', timeout: 8000 });
@@ -6121,7 +6127,7 @@ async function checkPhoneNavLayout(page, width) {
         nav.getByRole('link', { name: 'Projects', exact: true }),
         nav.getByRole('link', { name: 'Bots', exact: true }),
         nav.getByRole('link', { name: 'Tools', exact: true }),
-        nav.getByRole('button', { name: 'Account for Sample person', exact: true }),
+        nav.getByRole('button', { name: 'Settings for Sample person', exact: true }),
     ];
     const boxes = [];
     for (const item of items) {
