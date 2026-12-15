@@ -10,8 +10,6 @@ internal sealed class NativeFilePreviewControl : StackPanel
 
     private readonly NativeFilePreviewViewModel model = new();
 
-    private readonly Button toggle = new() { Content = "Preview", HorizontalAlignment = HorizontalAlignment.Left };
-
     private readonly StatusNote status = new();
 
     private readonly MarkdownView markdown = new() { Visibility = Visibility.Collapsed };
@@ -60,7 +58,7 @@ internal sealed class NativeFilePreviewControl : StackPanel
         Spacing = Tokens.Number("DvSpace2");
         model.ReadPreview = (target, cancellationToken) => api.ReadNativePreview(target.Href, cancellationToken);
 
-        toggle.Click += async (_, _) => await model.Toggle();
+        Toggle.Click += async (_, _) => await model.Toggle();
 
         previousPage.Click += (_, _) => model.PreviousPage();
         nextPage.Click += (_, _) => model.NextPage();
@@ -83,7 +81,6 @@ internal sealed class NativeFilePreviewControl : StackPanel
         pdfPanel.Children.Add(pdfHeader);
         pdfPanel.Children.Add(pdfCard);
 
-        Children.Add(toggle);
         Children.Add(status);
         Children.Add(markdown);
         Children.Add(picture);
@@ -94,6 +91,13 @@ internal sealed class NativeFilePreviewControl : StackPanel
         Unloaded += (_, _) => model.Close();
         this.WhenShownOrRethemed(Draw);
     }
+
+    #endregion
+
+    #region Properties
+
+    /// <summary>Lives beside Show all. Only the open preview needs a full row.</summary>
+    internal InlineAction Toggle { get; } = new(IconName.Expand, "Preview");
 
     #endregion
 
@@ -200,15 +204,17 @@ internal sealed class NativeFilePreviewControl : StackPanel
 
     private void Draw()
     {
+        Toggle.Visibility = model.IsSupported ? Visibility.Visible : Visibility.Collapsed;
         if (!model.IsSupported)
         {
             Visibility = Visibility.Collapsed;
             return;
         }
 
-        Visibility = Visibility.Visible;
-        toggle.Content = model.ButtonLabel;
-        AutomationProperties.SetName(toggle, model.ButtonName);
+        Visibility = model.Open ? Visibility.Visible : Visibility.Collapsed;
+        Toggle.Label = model.ButtonLabel;
+        Toggle.Icon = model.Open ? IconName.Shrink : IconName.Expand;
+        AutomationProperties.SetName(Toggle, model.ButtonName);
         AutomationProperties.SetName(picture, model.File?.Caption ?? model.File?.Name ?? string.Empty);
 
         status.Text = model.Status;
