@@ -112,10 +112,13 @@ public sealed record PilotContext
     public required Func<IReadOnlySet<PilotVerb>> Offered { get; init; }
 
     /// <summary>
-    /// The tool gate's answer for reading the window, asked when a step begins: null to go on, or the sentence that
-    /// says why not.
+    /// The tool gate's answer for reading the window's tree, asked before every read: null to go on, or the sentence
+    /// that says why not.
     /// </summary>
     public Func<string, CancellationToken, Task<string?>> MayRead { get; init; } = (_, _) => Task.FromResult<string?>(null);
+
+    /// <summary>The tool gate's answer for a picture of the window, asked before every one, as <see cref="MayRead"/>.</summary>
+    public Func<string, CancellationToken, Task<string?>> MayLook { get; init; } = (_, _) => Task.FromResult<string?>(null);
 
     /// <summary>
     /// The tool gate's answer for one action, asked before the computer is: null to go on, or the sentence that says
@@ -159,6 +162,9 @@ public sealed record PilotOutcome(PilotEnd Reason, string? StepId, int StepsDone
     public long ElapsedMs { get; init; }
 
     public int DecisionCalls { get; init; }
+
+    /// <summary>True when a picture of the window was asked of the computer, which changes the size its points are read by.</summary>
+    public bool Looked { get; init; }
 
     #endregion
 }

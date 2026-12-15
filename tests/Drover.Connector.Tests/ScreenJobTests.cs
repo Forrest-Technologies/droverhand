@@ -1854,7 +1854,7 @@ public sealed class ScreenJobTests : IDisposable
         screen.Asks.Should().Equal(new ScreenPictureAsk(ConnectorLimits.MaxPictureSide, null));
         outcome.Picture.Should().Equal(FakeScreen.Png);
         outcome.Result.Deserialize<LocalScreenLookResult>().Should().Be(new LocalScreenLookResult(800, 600, FakeScreen.Tree));
-        outcome.Result.TryGetProperty("code", out _).Should().BeFalse();
+        outcome.Result.TryGetProperty("reason", out _).Should().BeFalse();
     }
 
     [Fact]
@@ -2092,7 +2092,7 @@ public sealed class ScreenJobTests : IDisposable
 
     /// <summary>The word of <see cref="ConnectorRefusalCodes"/> a refusal carries, or null for none.</summary>
     private static string? Code(LocalJobOutcome outcome) =>
-        outcome.Result.TryGetProperty("code", out var code) ? code.GetString() : null;
+        outcome.Result.TryGetProperty("reason", out var code) ? code.GetString() : null;
 
     private string Site => Directory.CreateDirectory(Path.Combine(temp.Path, "site")).FullName;
 

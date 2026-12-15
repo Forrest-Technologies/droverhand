@@ -405,14 +405,14 @@ public sealed record LocalScreenLookResult(
 
 /// <summary>
 /// The result of a screen action. A refused action is not an error: <see cref="Done"/> is false and
-/// <see cref="Note"/> is one sentence the bot can act on. <see cref="Code"/> says why in a word of
+/// <see cref="Note"/> is one sentence the bot can act on. <see cref="Reason"/> says why in a word of
 /// <see cref="ConnectorRefusalCodes"/>, where the refusal has one.
 /// </summary>
 public sealed record LocalScreenActionResult(
     [property: JsonPropertyName("done")] bool Done,
     [property: JsonPropertyName("note")] string? Note = null,
-    [property: JsonPropertyName("code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? Code = null);
+    [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Reason = null);
 
 
 /// <summary>
@@ -421,8 +421,8 @@ public sealed record LocalScreenActionResult(
 /// </summary>
 public sealed record LocalJobError(
     [property: JsonPropertyName("error")] string Error,
-    [property: JsonPropertyName("code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? Code = null);
+    [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Reason = null);
 
 
 /// <summary>

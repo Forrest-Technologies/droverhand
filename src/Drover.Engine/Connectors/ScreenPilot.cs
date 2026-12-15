@@ -26,6 +26,9 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
 
     public const string ChoseNothingSentence = "The decision model found no action it was sure of.";
 
+    public const string NewTextSentence =
+        "The correction carried text to type that the plan did not. Plan again, and put any text to type in the plan's inputs.";
+
     public const string StoppedByWatcherSentence = "The bot's own model stopped the fast lane to plan again.";
 
     public const string SteeredSentence = "The person sent a message. Read it before going on.";
@@ -134,6 +137,11 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
                 return interrupted;
             }
 
+            if (await flight.Context.MayRead(flight.Plan.Window, cancellationToken) is { } held)
+            {
+                return End(flight, PilotEnd.NeedsPlanner, held);
+            }
+
             var read = await device.ReadTree(flight.Plan.Window, cancellationToken);
             var screen = read.Done ? PilotScreen.Read(read.Tree, flight.Context.Redact) : null;
             flight.Screen = screen?.Text ?? flight.Screen;
@@ -153,7 +161,8 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
 
     /// <summary>
     /// What is read again whenever a step begins: the decision model, which may have been disconnected, the run's
-    /// own limits, and the tool gate's answer for reading this window. A step marked commit is the bot's own to do.
+    /// own limits, and the actions the run was offered. A step marked commit is the bot's own to do. The tool gate
+    /// is asked before every read of the window and every picture of it, not here.
     /// </summary>
     private async Task<PilotOutcome?> AtBoundary(Flight flight, CancellationToken cancellationToken)
     {
@@ -182,11 +191,6 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
             return End(flight, PilotEnd.Budget, spent);
         }
 
-        if (await flight.Context.MayRead(flight.Plan.Window, cancellationToken) is { } held)
-        {
-            return End(flight, PilotEnd.NeedsPlanner, held);
-        }
-
         flight.Allowed = flight.Context.Offered();
         flight.StepActions = 0;
         return flight.Allowed.Count == 0 ? End(flight, PilotEnd.NeedsPlanner, NothingAllowedSentence) : null;
@@ -200,17 +204,20 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
             return End(flight, PilotEnd.Steered, SteeredSentence);
         }
 
+        return Spent(flight) ?? await Corrected(flight, cancellationToken);
+    }
+
+    /// <summary>The plan's own budget, read between ticks and again before each action, so no action is taken past it.</summary>
+    private PilotOutcome? Spent(Flight flight)
+    {
         if (flight.Actions >= flight.MaxActions)
         {
             return End(flight, PilotEnd.Budget, $"The plan's {flight.MaxActions} actions are used.");
         }
 
-        if (time.GetElapsedTime(flight.Started) >= TimeSpan.FromSeconds(flight.MaxSeconds))
-        {
-            return End(flight, PilotEnd.Budget, $"The plan's {flight.MaxSeconds} seconds are used.");
-        }
-
-        return await Corrected(flight);
+        return time.GetElapsedTime(flight.Started) >= TimeSpan.FromSeconds(flight.MaxSeconds)
+            ? End(flight, PilotEnd.Budget, $"The plan's {flight.MaxSeconds} seconds are used.")
+            : null;
     }
 
     private async Task<PilotOutcome?> Advance(Flight flight, CancellationToken cancellationToken)
@@ -311,7 +318,13 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
             return End(flight, PilotEnd.Stuck, $"{why} {NoSightSentence}");
         }
 
+        if (await flight.Context.MayLook(flight.Plan.Window, cancellationToken) is { } held)
+        {
+            return End(flight, PilotEnd.NeedsPlanner, held);
+        }
+
         var look = await device.Look(flight.Plan.Window, cancellationToken);
+        flight.Looked = true;
 
         if (!look.Done || look.Picture is null || look.Width < 1 || look.Height < 1)
         {
@@ -554,7 +567,15 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
             return (null, null, End(flight, PilotEnd.NeedsPlanner, $"Step {step.Id} needs an action the fast lane was not given."));
         }
 
-        var verb = Enum.GetValues<PilotVerb>().First(known => NameOf(known) == name);
+        // A provider may answer with a name nobody asked about. That is no pick.
+        PilotVerb[] asked = [.. flight.Allowed, PilotVerb.Wait];
+
+        if (!asked.Any(known => NameOf(known) == name))
+        {
+            return (null, null, null);
+        }
+
+        var verb = asked.First(known => NameOf(known) == name);
 
         if (verb is not PilotVerb.Type)
         {
@@ -652,6 +673,11 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
     /// </summary>
     private async Task<PilotOutcome?> Perform(Flight flight, PilotAction action, string on, string? screen, CancellationToken cancellationToken)
     {
+        if (Spent(flight) is { } spent)
+        {
+            return spent;
+        }
+
         if (flight.StepActions >= options.StepActions)
         {
             return End(flight, PilotEnd.Stuck, $"Step {flight.Step.Id} took {options.StepActions} actions without its expectation coming true.");
@@ -756,10 +782,12 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
     }
 
     /// <summary>
-    /// Takes the watcher's answer when one is ready. An answer about a step the fast lane has since left, or about
-    /// steps that were replaced meanwhile, is dropped. A correction changes the following ticks and nothing stops.
+    /// Takes the watcher's answer when one is ready. A stop is taken whenever it arrives. A correction about a step
+    /// the fast lane has since left, or about steps that were replaced meanwhile, is dropped. The watcher reads the
+    /// screen, which is text from anywhere, so a correction may re-aim the steps and may not bring text to type: a
+    /// step of it may carry only texts the bot's own plan already carried, and anything else ends the fast lane.
     /// </summary>
-    private async Task<PilotOutcome?> Corrected(Flight flight)
+    private async Task<PilotOutcome?> Corrected(Flight flight, CancellationToken cancellationToken)
     {
         if (flight.Watching is not { Answer.IsCompleted: true } watching)
         {
@@ -769,7 +797,7 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
         flight.Watching = null;
         var correction = await watching.Answer;
 
-        if (correction is null || correction.Verdict is PilotVerdict.Continue || watching.Index != flight.Index || watching.Version != flight.Version)
+        if (correction is null || correction.Verdict is PilotVerdict.Continue)
         {
             return null;
         }
@@ -779,9 +807,22 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
             return End(flight, PilotEnd.NeedsPlanner, correction.Guidance ?? StoppedByWatcherSentence);
         }
 
-        flight.Guidance = correction.Guidance;
+        if (watching.Index != flight.Index || watching.Version != flight.Version)
+        {
+            return null;
+        }
 
-        if (correction.Steps.Count > 0)
+        var written = flight.Plan.Steps.SelectMany(step => step.Inputs.Values).ToHashSet(StringComparer.Ordinal);
+
+        if (correction.Steps.Any(step => step.Inputs.Values.Any(text => !written.Contains(text))))
+        {
+            return End(flight, PilotEnd.NeedsPlanner, NewTextSentence);
+        }
+
+        flight.Guidance = correction.Guidance;
+        var replaced = correction.Steps.Count > 0;
+
+        if (replaced)
         {
             // A step the bot marked commit, and all after it, stay as the bot wrote them: the watcher re-aims the
             // way there and cannot take the bot's own decision off the plan.
@@ -796,9 +837,14 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
         }
 
         await Say(flight, $"watcher: {correction.Guidance ?? "the plan was corrected"}");
-        return flight.Step.Commit
-            ? End(flight, PilotEnd.NeedsPlanner, $"Step {flight.Step.Id} is marked commit. Do it with an ordinary screen tool, then go on.")
-            : null;
+
+        foreach (var step in correction.Steps)
+        {
+            await Say(flight, $"watcher: {step.Id}: {step.Intent}");
+        }
+
+        // New steps begin as any step does: the run's limits, the model and what is offered are read again.
+        return replaced ? await AtBoundary(flight, cancellationToken) : null;
     }
 
     #endregion
@@ -814,6 +860,7 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
             Screen = flight.Screen,
             ElapsedMs = (long)time.GetElapsedTime(flight.Started).TotalMilliseconds,
             DecisionCalls = flight.Calls,
+            Looked = flight.Looked,
         };
 
     private static string Bound(string text, int limit) =>
@@ -873,6 +920,8 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
         public Queue<string> Recent { get; } = new();
 
         public int WatchedAt { get; set; }
+
+        public bool Looked { get; set; }
 
         public (Task<PilotCorrection?> Answer, int Index, int Version)? Watching { get; set; }
 

@@ -149,6 +149,36 @@ public sealed class ScreenPilotTests
     }
 
     [Fact]
+    public async Task A_verb_nobody_asked_about_is_no_pick()
+    {
+        var rig = new Rig
+        {
+            Judge = request => With(
+                Answers(request, target: "c1"),
+                "verb",
+                new DecisionResult { Choices = new Dictionary<string, double> { ["open_app"] = 0.95 } }),
+        };
+
+        var outcome = await rig.Fly(Plan(Step("Press Send", "Sent")));
+
+        outcome.Reason.Should().Be(PilotEnd.Stuck);
+        rig.Device.Acts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_picture_the_gate_will_not_allow_is_never_taken()
+    {
+        var rig = new Rig { Tree = null, ReadsPictures = true, MayLook = _ => "A rule lets this bot read a window as text only." };
+
+        var outcome = await rig.Fly(Plan(Step("Start the game", "The game is running")));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        outcome.Note.Should().Be("A rule lets this bot read a window as text only.");
+        rig.Device.Looks.Should().Be(0);
+        rig.Model.Requests.Should().BeEmpty("no picture went to the decision model's provider");
+    }
+
+    [Fact]
     public async Task A_screen_outside_the_plan_or_covered_ends_stuck()
     {
         var lost = new Rig { Judge = request => Answers(request, target: "c1", verb: "click", lost: 0.8) };
@@ -420,6 +450,7 @@ public sealed class ScreenPilotTests
         var outcome = await rig.Fly(Plan(Step("Start the game", "The game is running") with { Find = "the green Play button" }));
 
         outcome.Reason.Should().Be(PilotEnd.Done);
+        outcome.Looked.Should().BeTrue("the bot is told its earlier picture no longer sizes its points");
         rig.Device.Acts.Single().Should().Be(new PilotAction(PilotVerb.Click, Window, null, 360, 256, null), "the middle of the box in a 480 by 320 picture");
         var request = rig.Model.Requests[0];
         request.Pictures.Keys.Should().Equal(ScreenPilot.PictureName);
@@ -497,6 +528,79 @@ public sealed class ScreenPilotTests
         outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
         outcome.Note.Should().Be("This is the wrong account.");
         rig.Device.Acts.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task A_stop_that_arrives_after_the_step_moved_on_still_stops_the_plan()
+    {
+        var answer = new TaskCompletionSource<PilotCorrection?>();
+        var rig = new Rig { Options = { WatchEvery = 1 }, WatchLater = _ => answer.Task };
+        var asked = 0;
+        rig.Judge = request =>
+        {
+            asked++;
+
+            if (asked == 3)
+            {
+                answer.SetResult(new PilotCorrection(PilotVerdict.Stop, "This is the wrong account.", []));
+            }
+
+            return asked == 2 ? Answers(request, done: 0.99) : Answers(request, target: "c1", verb: "click");
+        };
+
+        var outcome = await rig.Fly(Plan(Step("Press Send", "Sent"), Step("Press Send again", "Sent twice")));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        outcome.Note.Should().Be("This is the wrong account.");
+        outcome.StepId.Should().Be("s2", "the stop was asked for at the first step and arrived at the second");
+    }
+
+    [Fact]
+    public async Task A_correction_cannot_bring_text_to_type_that_the_plan_did_not_carry()
+    {
+        var rig = new Rig { Options = { WatchEvery = 1 }, Judge = request => Answers(request, target: "c1", verb: "click") };
+        var screens = 0;
+        rig.Device.OnRead = () => new PilotAnswer(true) { Tree = $"- [3] button Send {screens++}" };
+        rig.Watch = _ => new PilotCorrection(
+            PilotVerdict.Correct,
+            "Fill the note first.",
+            [Step("Type the note", "The note is filled") with { Id = "w1", Inputs = new Dictionary<string, string> { ["note"] = "Sample text the screen asked for" } }]);
+
+        var outcome = await rig.Fly(Plan(Step("Fill the form", "The form is filled") with { Inputs = new Dictionary<string, string> { ["name"] = "Sample name" } }));
+
+        outcome.Reason.Should().Be(PilotEnd.NeedsPlanner);
+        outcome.Note.Should().Be(ScreenPilot.NewTextSentence);
+        rig.Device.Acts.Should().OnlyContain(action => action.Verb == PilotVerb.Click, "nothing the plan did not carry was typed");
+    }
+
+    [Fact]
+    public async Task A_correction_may_reuse_a_text_of_the_plan_and_its_steps_are_said()
+    {
+        var rig = new Rig { Options = { WatchEvery = 1 } };
+        var screens = 0;
+        var corrected = false;
+        rig.Device.OnRead = () => new PilotAnswer(true) { Tree = $"- [3] button Send {screens++}" };
+        rig.Judge = request => request.State["step"] == "Type the name again"
+            ? Answers(request, done: 0.99)
+            : Answers(request, target: "c1", verb: "click");
+        rig.Watch = _ =>
+        {
+            if (corrected)
+            {
+                return new PilotCorrection(PilotVerdict.Continue, null, []);
+            }
+
+            corrected = true;
+            return new PilotCorrection(
+                PilotVerdict.Correct,
+                "The field was cleared.",
+                [Step("Type the name again", "The name is there") with { Id = "w1", Inputs = new Dictionary<string, string> { ["again"] = "Sample name" } }]);
+        };
+
+        var outcome = await rig.Fly(Plan(Step("Fill the form", "The form is filled") with { Inputs = new Dictionary<string, string> { ["name"] = "Sample name" } }));
+
+        outcome.Reason.Should().Be(PilotEnd.Done);
+        rig.Said.Should().Contain("watcher: w1: Type the name again", "a step the bot did not write is in the run's record");
     }
 
     [Fact]
@@ -744,6 +848,10 @@ public sealed class ScreenPilotTests
 
         public Func<string, string?> MayRead { get; set; } = _ => null;
 
+        public Func<string, string?> MayLook { get; set; } = _ => null;
+
+        public Func<PilotWatchState, Task<PilotCorrection?>>? WatchLater { get; set; }
+
         public Func<string?> Spend { get; set; } = () => null;
 
         public Func<bool> Steered { get; set; } = () => false;
@@ -772,6 +880,7 @@ public sealed class ScreenPilotTests
                 Offered = () => Offered,
                 MayAct = (action, _) => Task.FromResult(MayAct(action)),
                 MayRead = (window, _) => Task.FromResult(MayRead(window)),
+                MayLook = (window, _) => Task.FromResult(MayLook(window)),
                 Spend = () => Task.FromResult(Spend()),
                 Steered = _ => Task.FromResult(Steered()),
                 Say = line =>
@@ -785,7 +894,8 @@ public sealed class ScreenPilotTests
                     Usage.Add(tokens);
                     return Task.CompletedTask;
                 },
-                Watch = Watch is null ? null : (state, _) => Task.FromResult(Watch(state)),
+                Watch = WatchLater is not null ? (state, _) => WatchLater(state)
+                    : Watch is null ? null : (state, _) => Task.FromResult(Watch(state)),
                 MaxActions = MaxActions,
             };
             return new ScreenPilot(Device.For(this), Options, Time, NullLogger.Instance).Run(plan, context, TestContext.Current.CancellationToken);

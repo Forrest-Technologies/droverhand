@@ -27,6 +27,12 @@ public sealed class LocalPilot(
     public const string NoDecisionModelSentence =
         "This space has no decision model connected, so there is no fast lane. Use the screen tools one call at a time.";
 
+    public const string LabelsSentence =
+        "The labels in brackets belong to this text only. They are not element ids: read the window again to act on it.";
+
+    public const string LookAgainSentence =
+        "The fast lane took its own pictures of this window at another size. Call local_look again before you click by a point.";
+
     private const int ScrollClicks = 3;
 
     #endregion
@@ -69,6 +75,7 @@ public sealed class LocalPilot(
             FindModel = token => FindModel(call, token),
             Offered = () => Offered(call),
             MayRead = (window, token) => Held(seat, LocalScreenTools.LookName, new JsonObject { ["window"] = window, ["treeOnly"] = true }, token),
+            MayLook = (window, token) => Held(seat, LocalScreenTools.LookName, new JsonObject { ["window"] = window }, token),
             MayAct = (action, token) => Held(seat, ToolOf(action.Verb), Arguments(action), token),
             Spend = () => Spend(call),
             Steered = token => Steered(call, token),
@@ -95,7 +102,8 @@ public sealed class LocalPilot(
             actions = outcome.Actions,
             seconds = Math.Round(outcome.ElapsedMs / 1000.0, 1),
             note = outcome.Note,
-            screen = outcome.Reason is PilotEnd.Done ? null : outcome.Screen,
+            screen = outcome.Reason is PilotEnd.Done || outcome.Screen is null ? null : $"{LabelsSentence}\n{outcome.Screen}",
+            beforeAPoint = outcome.Looked ? LookAgainSentence : null,
         });
     }
 
@@ -157,6 +165,12 @@ public sealed class LocalPilot(
             default:
                 arguments["direction"] = action.Verb is PilotVerb.ScrollUp ? "up" : "down";
                 arguments["amount"] = ScrollClicks;
+
+                if (action.Element is not null)
+                {
+                    arguments["element"] = action.Element;
+                }
+
                 break;
         }
 
@@ -307,14 +321,14 @@ public sealed class LocalPilot(
         var result = Read<LocalScreenActionResult>(outcome);
         return result is { Done: true }
             ? new PilotAnswer(true)
-            : new PilotAnswer(false, string.IsNullOrWhiteSpace(result?.Note) ? null : result.Note, result?.Code);
+            : new PilotAnswer(false, string.IsNullOrWhiteSpace(result?.Note) ? null : result.Note, result?.Reason);
     }
 
     /// <summary>The computer's own sentence for why not, and the word a newer one adds.</summary>
     private static PilotAnswer Refusal(ConnectorJobOutcome outcome)
     {
         var error = Read<LocalJobError>(outcome);
-        return new(false, string.IsNullOrWhiteSpace(error?.Error) ? null : error.Error, error?.Code);
+        return new(false, string.IsNullOrWhiteSpace(error?.Error) ? null : error.Error, error?.Reason);
     }
 
     private static T? Read<T>(ConnectorJobOutcome outcome)

@@ -41,7 +41,7 @@ When the tree names no usable element (a game, a canvas, an app that draws its o
 
 ## Every action passes the tool gate
 
-`local.pilot` holds no grant for acting. Before each action it asks the gate (`BuiltinToolCall.GateFor`) exactly what a call of `local.click`, `local.type`, `local.key` or `local.scroll` with the same arguments would be asked: the live grant, the approval level, the person's approval of this screen, and the rules. Before each step it asks the same of `local.look` for the window.
+`local.pilot` holds no grant for acting. Before each action it asks the gate (`BuiltinToolCall.GateFor`) exactly what a call of `local.click`, `local.type`, `local.key` or `local.scroll` with the same arguments would be asked: the live grant, the approval level, the person's approval of this screen, and the rules. Before every read of the window's tree it asks the same of `local.look` with `treeOnly`, and before every picture it asks it of `local.look` without, so a rule that lets a bot read a window as text only also keeps its picture from the decision model's provider. The plan's actions and seconds are checked again just before each action.
 
 - A grant taken away, an approval withdrawn or a rule that says no stops the plan at the next action, in the gate's own words.
 - An answer that would ask a person is a stop too. The fast lane asks nobody.
@@ -108,7 +108,7 @@ Every `WatchEvery` actions the bot's own model is shown the goal, the steps left
 - **correct**, with one sentence of guidance the decision model reads from then on, and optionally new steps for those left;
 - **stop**, which ends the plan `needs_planner`.
 
-The fast lane does not wait for it. An answer about a step already left is dropped. A step the bot marked `commit`, and all after it, stay on the plan whatever the watcher sends. Its request holds the screen's text between markers as data, and its steps pass the same bounds as a plan's. Each look counts as one model call of the run and its usage is recorded against the run.
+The fast lane does not wait for it. A stop is taken whenever it arrives; a correction about a step already left is dropped. The watcher reads the screen, which is text from anywhere, so a correction cannot bring text to type: a step of it may carry only texts the bot's plan already carried, and any other ends the fast lane `needs_planner`. Each step it adds is written to the tool's output, so the run's record holds it. A step the bot marked `commit`, and all after it, stay on the plan whatever the watcher sends. Its request holds the screen's text between markers as data, and its steps pass the same bounds as a plan's. Each look counts as one model call of the run and its usage is recorded against the run.
 
 ## What it costs and what bounds it
 
