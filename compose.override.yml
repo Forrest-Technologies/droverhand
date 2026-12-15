@@ -1,0 +1,65 @@
+# Override for Forrest-Technologies/droverhand compose.yaml (no published images;
+# that file builds from source). Copy to
+# ~/Workspace/TVL/OpenSource/droverhand/develop/compose.override.yml
+# (the update script re-copies it after each pull). From that folder:
+#   docker compose --env-file .env -f compose.yaml -f compose.override.yml up --build -d
+#
+# Turns off bundled Postgres + the volume-secret init job, and points
+# database-init/drover at the Mini's shared Postgres + pgvector on external
+# network tvl-data (alias postgres).
+# Do not layer compose.proxy.yaml: Cloudflare already terminates HTTPS.
+#
+# Upstream database-init depends_on db (service_healthy). That entry is reset
+# so Compose will not wait on a service that is not started.
+#
+# database-init reads passwords from the gitignored secrets bind mounts.
+# The serving process is uid 1654 and receives DROVER_APP_PASSWORD from .env.
+
+services:
+  db:
+    profiles: ["bundled-db"]
+
+  database-init:
+    depends_on:
+      db: !reset
+    environment:
+      Database__Host: postgres
+      Database__Database: drover
+      Database__PasswordFile: /run/secrets/postgres_password
+      Database__OwnerPasswordFile: /run/secrets/owner_password
+      Database__AppPasswordFile: /run/secrets/app_password
+    volumes: !override
+      - ${HOME}/Workspace/TVL/Projects/TVL.LocalInfra/main/secrets/pg_superuser:/run/secrets/postgres_password:ro
+      - ${HOME}/Workspace/TVL/Projects/TVL.LocalInfra/main/secrets/drover_owner:/run/secrets/owner_password:ro
+      - ${HOME}/Workspace/TVL/Projects/TVL.LocalInfra/main/secrets/drover_app:/run/secrets/app_password:ro
+    networks:
+      - tvl-data
+
+  drover:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      Database__Host: postgres
+      Database__Database: drover
+      Database__AppPasswordFile: !reset
+      Database__AppPassword: ${DROVER_APP_PASSWORD:?Set DROVER_APP_PASSWORD in .env}
+      DROVER_PUBLIC_URL: ${DROVER_PUBLIC_URL:-https://drover.terminalvelocitylabs.dev}
+      DROVER_PREVIEW_URL: ${DROVER_PREVIEW_URL:-https://drover-preview.tvlabs.tech}
+      Drover__Proxy__TrustedAddresses__0: ${DROVER_TRUSTED_PROXY:?Set DROVER_TRUSTED_PROXY in .env to the tvl-data gateway}
+      Drover__Policy__Rules__AllowMigrationCredentialInServer: "false"
+      Drover__Models__SignIn__copilot_signin__ClientId: ${DROVER_COPILOT_CLIENT_ID:-}
+      Drover__Models__SignIn__copilot_signin__ClientSecret: ${DROVER_COPILOT_CLIENT_SECRET:-}
+    volumes: !override
+      - drover-app-secrets:/run/secrets:ro
+      - drover-runner-secret:/run/claude-runner:ro
+      - drover-keys:/var/lib/drover/keys
+      - drover-files:/var/lib/drover/files
+    ports: !override
+      - "127.0.0.1:8080:8080"
+    networks:
+      - tvl-data
+
+networks:
+  tvl-data:
+    name: tvl-data
+    external: true
