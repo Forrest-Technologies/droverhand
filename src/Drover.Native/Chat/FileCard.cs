@@ -35,7 +35,7 @@ public sealed class FileCard : Grid
 
     private readonly TextBlock cut = Styles.Text(null, "DvTextSecondary");
 
-    private readonly Button showAll = new() { HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly InlineAction showAll = new(IconName.ChevronDown, "Show all");
 
     private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
 
@@ -52,7 +52,7 @@ public sealed class FileCard : Grid
 
     private readonly StatusNote exported = new();
 
-    private readonly Button openPreview = new() { Content = FileCardViewModel.PreviewFile, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly InlineAction openPreview = new(IconName.Expand, FileCardViewModel.PreviewFile);
 
     private readonly StatusNote previewProblem = new() { Kind = NoteKind.Danger };
 
@@ -70,7 +70,7 @@ public sealed class FileCard : Grid
 
     private readonly Button keepMedia = new();
 
-    private readonly Button playMedia = new() { Content = "Play", HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly InlineAction playMedia = new(IconName.Play, "Play");
 
     private readonly PlaybackView playback;
 
@@ -205,7 +205,9 @@ public sealed class FileCard : Grid
         body.Children.Add(caption);
         card.Body.Content = body;
 
+        card.Actions.Gap = Tokens.Number("DvSpace1");
         card.Actions.Children.Add(showAll);
+        card.Actions.Children.Add(nativePreview.Toggle);
         card.Actions.Children.Add(openPreview);
         card.Actions.Children.Add(playMedia);
         FlowPanel.SetFullRow(nativePreview, true);
@@ -343,7 +345,7 @@ public sealed class FileCard : Grid
         openPreview.Visibility = OperatingSystem.IsBrowser() && model.CanPreview
             ? Visibility.Visible
             : Visibility.Collapsed;
-        openPreview.Content = model.PreviewLabel;
+        openPreview.Label = model.PreviewLabel;
         openPreview.IsEnabled = !model.Previewing;
         AutomationProperties.SetName(openPreview, model.PreviewButtonName);
         previewProblem.Text = model.PreviewProblem;
@@ -567,7 +569,7 @@ public sealed class FileCard : Grid
         preview.Label = model.PreviewName;
         preview.Show(model.PreviewText);
         cut.Text = model.CutNote ?? string.Empty;
-        showAll.Content = model.ShowAllLabel;
+        showAll.Label = model.ShowAllLabel;
         AutomationProperties.SetName(showAll, model.ShowAllName);
 
         // The button goes away once the text is in, so focus moves to the text it brought.

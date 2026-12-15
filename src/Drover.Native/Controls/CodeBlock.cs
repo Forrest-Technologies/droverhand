@@ -28,13 +28,13 @@ public sealed class CodeBlock : Grid
 
     private readonly ScrollViewer body;
 
-    private readonly StackPanel under = new() { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
+    private readonly FlowPanel under = new() { Gap = Tokens.Number("DvSpace1") };
 
-    private readonly Button showAll = new() { Kind = ButtonKind.Quiet };
+    private readonly InlineAction showAll = new(IconName.ChevronDown, "Show all");
 
-    private readonly Button hex = new() { Kind = ButtonKind.Quiet };
+    private readonly InlineAction hex = new(IconName.Command, CodeContent.ShowHex);
 
-    private readonly Button literal = new() { Kind = ButtonKind.Quiet, Content = CodeContent.ShowLiteral };
+    private readonly InlineAction literal = new(IconName.File, CodeContent.ShowLiteral);
 
     private CodeContent? content;
 
@@ -84,7 +84,7 @@ public sealed class CodeBlock : Grid
             FocusVisualMargin = new(Tokens.Number("DvFocusWidth")),
         };
 
-        under.Padding = new(Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"), Tokens.Number("DvSpace1"));
+        under.Margin = new(Tokens.Number("DvSpace2"), 0, Tokens.Number("DvSpace2"), Tokens.Number("DvSpace1"));
         under.Children.Add(hex);
         under.Children.Add(literal);
         under.Children.Add(showAll);
@@ -216,13 +216,13 @@ public sealed class CodeBlock : Grid
         Fit(isText && wraps);
 
         hex.Visibility = shown.Kind is CodeKind.Binary or CodeKind.Bytes ? Visibility.Visible : Visibility.Collapsed;
-        hex.Content = bytesView is CodeBytesView.Hex ? CodeContent.HideHex : CodeContent.ShowHex;
+        hex.Label = bytesView is CodeBytesView.Hex ? CodeContent.HideHex : CodeContent.ShowHex;
         literal.Visibility = shown.Kind is CodeKind.Bytes ? Visibility.Visible : Visibility.Collapsed;
 
         var (drawn, cutTo) = new CodeDrawing(this).Body(shown, wraps, all, bytesView);
         body.Content = drawn;
         showAll.Visibility = cutTo is null ? Visibility.Collapsed : Visibility.Visible;
-        showAll.Content = cutTo ?? string.Empty;
+        showAll.Label = cutTo ?? string.Empty;
         under.Visibility = under.Children.Any(part => part.Visibility is Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
     }
 

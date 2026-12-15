@@ -90,6 +90,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("send a message", SendMessage);
                 await Step("suggested rule card", SuggestedRuleCard);
                 await Step("stop while working", StopWhileWorking);
+                await Step("file actions", FileActions);
                 await Step("cards a bot shows", AgentCards);
                 await Step("picker and quick replies", PickerCards);
                 await Step("back", Back);
@@ -618,6 +619,39 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     private static bool IsRefusal(string words) =>
         Enum.GetValues<FileRefusal>().Where(refusal => refusal is not FileRefusal.None)
             .Any(refusal => words == FileWords.Refused(refusal, "Check bot"));
+
+    private async Task FileActions()
+    {
+        var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
+        var card = new FileCard
+        {
+            Width = 300,
+            File = new SharedFile(Guid.CreateVersion7(), "sample.md", "text/markdown", 5_000, "/files/sample", true,
+                DateTimeOffset.UnixEpoch, Preview: "Sample document"),
+            ReadWhole = _ => Task.FromResult(new FileText("Sample document in full.", false)),
+        };
+        var popup = new Popup { XamlRoot = root.XamlRoot, Child = card, IsOpen = true };
+        try
+        {
+            var expand = await Until("the action to read the full text", () =>
+                Descendants(card).OfType<InlineAction>().FirstOrDefault(action => IsShown(action) && action.Label == "Show all"));
+            var preview = await Until("the action to preview Markdown", () =>
+                Descendants(card).OfType<InlineAction>().FirstOrDefault(action => IsShown(action) && action.Label == "Preview"));
+            Require(AutomationProperties.GetName(expand).Contains("sample.md", StringComparison.Ordinal)
+                && AutomationProperties.GetName(preview).Contains("sample.md", StringComparison.Ordinal), "file actions must name the file");
+            Require(Math.Abs(BoundsIn(expand, card).Top - BoundsIn(preview, card).Top) <= 1,
+                "reading and previewing should share a row");
+            Require(expand.ActualHeight >= Targets.Minimum - 1 && preview.ActualHeight >= Targets.Minimum - 1,
+                "a file action lost its tap target");
+            card.Width = 160;
+            await Until("the preview action to wrap", () =>
+                BoundsIn(preview, card).Top >= BoundsIn(expand, card).Bottom - 1 ? card : null);
+        }
+        finally
+        {
+            popup.IsOpen = false;
+        }
+    }
 
     private async Task Back()
     {
