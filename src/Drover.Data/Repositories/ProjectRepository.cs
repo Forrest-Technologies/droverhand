@@ -12,6 +12,9 @@ public sealed class ProjectRepository(DroverDbContext db)
 
     public void Remove(Project project) => db.Projects.Remove(project);
 
+    public Task<int> CountAvailableBots(List<Guid> ids, CancellationToken cancellationToken) =>
+        db.Bots.CountAsync(bot => ids.Contains(bot.Id) && bot.Status != BotStatus.Removed, cancellationToken);
+
     public Task<List<Project>> ListProjects(CancellationToken cancellationToken) =>
         db.Projects.AsNoTracking()
             .OrderByDescending(project => project.UpdatedAt)

@@ -153,7 +153,7 @@ Notes:
 
 | Table | Class | Key columns |
 | --- | --- | --- |
-| `projects` | Space-owned | `id`, `name`, `instructions`, `created_at`, `updated_at` |
+| `projects` | Space-owned | `id`, `name`, `description`, `bot_ids uuid[]`, `instructions`, `created_at`, `updated_at` |
 | `space_instructions` | Space-owned | `id`, `name`, `text`, `position`, `enabled`, `created_at`, `updated_at` |
 | `user_output_styles` | User-owned | `user_id`, `text`, `updated_at` |
 | `threads` | Space-owned with an audience | `id`, `bot_id`, `project_id null`, `owner_user_id`, `audience_user_id`, `title`, `origin`, `last_activity_at`, `archived_at null`, `is_main`, `summary null`, `summary_through_position null`, `summary_updated_at null`, `model null`, `model_connection_id null`, `reasoning_effort null`, `web_search null`, `context_from_position null` |

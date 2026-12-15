@@ -124,7 +124,7 @@ public sealed class ProjectViewModelTests : ViewModelTest
         Server.Sent("DELETE", $"{filePath}/{fileId}").Should().BeEmpty();
         Server.Sent("POST", $"{space}/bots/{botId}/threads").Single().Should().Contain(projectId.ToString());
         Server.Sent("PUT", $"{space}/threads/{outsideId}/project").Single().Should().Contain(projectId.ToString());
-        Navigator.Current.Should().Be(Addresses.Conversation(threadId));
+        Navigator.Current.Should().Be(Addresses.ProjectChat(projectId, botId, threadId));
     }
 
     [Fact]
@@ -638,6 +638,35 @@ public sealed class ProjectViewModelTests : ViewModelTest
     }
 
     [Fact]
+    public async Task Project_settings_can_be_discarded_or_saved_and_limit_new_and_movable_chats()
+    {
+        var other = Marshal with { Id = thirdBotId, Name = "Scout" };
+        var screen = Make<ProjectViewModel>();
+        Answer(bots: [Marshal, other], own: [Thread(outsideId, thirdBotId, "Outside", null)]);
+        await screen.Open(projectId);
+        screen.StartEditing();
+        screen.SelectBot(botId, true);
+        screen.DraftDescription = "Sample brief";
+        screen.CancelEditing();
+        screen.ConfirmingDiscard.Should().BeTrue();
+        screen.Discard();
+        screen.HasChanges.Should().BeFalse();
+        screen.SelectedBots.Should().BeEmpty();
+
+        screen.StartEditing();
+        screen.DraftDescription = "Sample brief";
+        screen.SelectBot(botId, true);
+        var saved = Weekly with { BotIds = [botId], Description = "Sample brief" };
+        Server.Answer("PUT", projectPath, saved);
+        Server.Answer("GET", projectPath, saved);
+        await screen.Save();
+        Server.Sent("PUT", projectPath).Should().ContainSingle().Which.Should().Contain(botId.ToString()).And.Contain("Sample brief");
+        screen.ActiveBots.Should().ContainSingle().Which.Id.Should().Be(botId);
+        screen.Movable.Should().BeEmpty();
+        screen.HasChanges.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Starting_a_conversation_skips_paused_bots_and_sends_only_the_project()
     {
         var screen = Make<ProjectViewModel>();
@@ -649,7 +678,7 @@ public sealed class ProjectViewModelTests : ViewModelTest
         ProjectViewModel.NoBot.Should().Be("This space has no active bots yet.");
         await screen.Start(botId);
 
-        Navigator.Current.Should().Be(Addresses.Conversation(threadId));
+        Navigator.Current.Should().Be(Addresses.ProjectChat(projectId, botId, threadId));
         var body = Server.Sent("POST", $"{space}/bots/{botId}/threads").Single();
         body.Should().Contain(projectId.ToString());
         body.Should().NotContain("audience");

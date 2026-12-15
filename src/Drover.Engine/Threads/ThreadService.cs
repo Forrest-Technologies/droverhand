@@ -183,6 +183,12 @@ public sealed class ThreadService(
             cancellationToken);
     }
 
+    private async Task<bool> AcceptsBot(Guid projectId, Guid botId, CancellationToken cancellationToken)
+    {
+        var project = await projects.LockProjectForShare(projectId, cancellationToken);
+        return project is not null && (project.BotIds.Count == 0 || project.BotIds.Contains(botId));
+    }
+
     /// <summary>A new private thread with the bot, owned by the caller. Null when the bot or project cannot be used.</summary>
     public async Task<ChatThread?> Create(
         Guid botId,
@@ -196,7 +202,7 @@ public sealed class ThreadService(
             return null;
         }
 
-        if (projectId is { } targetProjectId && await projects.LockProjectForShare(targetProjectId, cancellationToken) is null)
+        if (projectId is { } targetProjectId && !await AcceptsBot(targetProjectId, botId, cancellationToken))
         {
             return null;
         }
@@ -235,7 +241,7 @@ public sealed class ThreadService(
             return new(ProjectMembershipOutcome.Forbidden);
         }
 
-        if (projectId is { } targetProjectId && await projects.LockProjectForShare(targetProjectId, cancellationToken) is null)
+        if (projectId is { } targetProjectId && !await AcceptsBot(targetProjectId, existing.BotId, cancellationToken))
         {
             return new(ProjectMembershipOutcome.NotFound);
         }

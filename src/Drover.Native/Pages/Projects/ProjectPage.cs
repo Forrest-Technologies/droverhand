@@ -20,6 +20,24 @@ public sealed class ProjectPage : Screen
 
     private readonly StackPanel bodyPanel = new() { Spacing = Tokens.Number("DvSpace2") };
 
+    private readonly Tabs sections = new() { Label = "Project", Active = "chats" };
+
+    private readonly TextBlock description = Styles.Text(null, "DvTextSecondary");
+
+    private readonly Field descriptionField = new() { Label = "Description", MaxLength = FieldLimits.ProjectDescription };
+
+    private readonly Disclosure assignments = new() { Title = "Project bots", Dense = true };
+
+    private readonly Field filter = new() { Label = "Find a bot" };
+
+    private readonly Field pickerFilter = new() { Label = "Find a bot" };
+
+    private readonly StackPanel choices = new();
+
+    private readonly StackPanel pickerRows = new() { Spacing = Tokens.Number("DvSpace1") };
+
+    private readonly Sheet picker;
+
     private readonly ScreenHeader header = new()
     {
         Title = "Project",
@@ -27,7 +45,7 @@ public sealed class ProjectPage : Screen
         BackAddress = Addresses.Projects,
     };
 
-    private readonly IconButton editButton = new() { Icon = IconName.Edit, Label = "Edit project" };
+    private readonly IconButton editButton = new() { Icon = IconName.Settings, Label = "Edit project" };
 
     private readonly Menu moreMenu = new()
     {
@@ -102,6 +120,9 @@ public sealed class ProjectPage : Screen
         editButton.Click += (_, _) =>
         {
             model.StartEditing();
+            assignments.Open = false;
+            filter.Value = string.Empty;
+            ShowBots(choosing: false);
             Refresh();
         };
         moreMenu.Items.Add(PageParts.MenuEntry(IconName.Remove, ProjectViewModel.RemoveProject, () =>
@@ -127,6 +148,29 @@ public sealed class ProjectPage : Screen
                 await SaveFromSheet();
             }
         };
+
+        AutomationProperties.SetAutomationId(descriptionField, "ProjectDescriptionField");
+        descriptionField.RegisterPropertyChangedCallback(Field.ValueProperty, (_, _) =>
+        {
+            if (!showing)
+            {
+                model.DraftDescription = descriptionField.Value;
+            }
+        });
+
+        assignments.Body = PageParts.Column(
+            Styles.Text("Choose bots for new chats and moves. Leave all unchecked to allow any bot. Existing chats stay as they are.", "DvTextSecondary"),
+            filter,
+            choices);
+        filter.RegisterPropertyChangedCallback(Field.ValueProperty, (_, _) => ShowBots(choosing: false));
+        pickerFilter.RegisterPropertyChangedCallback(Field.ValueProperty, (_, _) => ShowBots(choosing: true));
+        picker = new Sheet
+        {
+            Title = "New project chat",
+            Body = PageParts.SheetBody(pickerFilter, pickerRows),
+            InitialFocus = pickerFilter,
+        };
+        sections.RegisterPropertyChangedCallback(Tabs.ActiveProperty, (_, _) => ShowSection());
 
         AutomationProperties.SetAutomationId(instructionsField, "ProjectInstructionsField");
         instructionsField.RegisterPropertyChangedCallback(TextArea.ValueProperty, (_, _) =>
@@ -175,7 +219,7 @@ public sealed class ProjectPage : Screen
         editSheet = new Sheet
         {
             Title = "Edit project",
-            Body = PageParts.SheetBody(projectNameField, instructionsField, editNote),
+            Body = PageParts.SheetBody(projectNameField, descriptionField, assignments, instructionsField, editNote),
             Actions = PageParts.Row(cancelEditButton, saveButton),
             InitialFocus = projectNameField,
             Closing = AskBeforeDiscard,
@@ -231,7 +275,12 @@ public sealed class ProjectPage : Screen
         layout.Body.Add(header);
         layout.Body.Add(statusNote);
         layout.Body.Add(statePanel);
+        description.MaxLines = 2;
+        description.TextTrimming = TextTrimming.CharacterEllipsis;
+        layout.Body.Add(description);
+        layout.Body.Add(sections);
         layout.Body.Add(bodyPanel);
+        layout.Body.Add(picker);
         layout.Body.Add(editSheet);
         layout.Body.Add(discardDialog);
         layout.Body.Add(moveDialog);
@@ -292,7 +341,10 @@ public sealed class ProjectPage : Screen
         moreMenu.Visibility = ready && model.CanManage ? Visibility.Visible : Visibility.Collapsed;
         statePanel.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
         statusNote.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
-        bodyPanel.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+        sections.Visibility = bodyPanel.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+        description.Visibility = ready && model.Description.Length > 0 && sections.Active != "brief"
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
         statusNote.Text = model.Editing || model.ConfirmingRemove ? null : model.Working ?? model.Problem;
         statusNote.Kind = model.Working is null ? NoteKind.Danger : NoteKind.Info;
@@ -323,6 +375,11 @@ public sealed class ProjectPage : Screen
             if (projectNameField.Value != model.DraftName)
             {
                 projectNameField.Value = model.DraftName;
+            }
+
+            if (descriptionField.Value != model.DraftDescription)
+            {
+                descriptionField.Value = model.DraftDescription;
             }
 
             if (instructionsField.Value != model.DraftInstructions)
@@ -364,10 +421,29 @@ public sealed class ProjectPage : Screen
             return;
         }
 
+        description.Text = model.Description;
+        sections.Items = [new("chats", "Chats"), new("files", $"Files ({model.Files.Count})"), new("brief", "Brief")];
+        ShowSection();
+    }
+
+    private void ShowSection()
+    {
         bodyPanel.Children.Clear();
-        ShowInstructions();
-        ShowConversations();
-        ShowFiles();
+        description.Visibility = model.Description.Length > 0 && sections.Active != "brief"
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        switch (sections.Active)
+        {
+            case "files":
+                ShowFiles();
+                break;
+            case "brief":
+                ShowInstructions();
+                break;
+            default:
+                ShowConversations();
+                break;
+        }
     }
 
     private void ShowDialogs()
@@ -381,6 +457,15 @@ public sealed class ProjectPage : Screen
 
     private void ShowInstructions()
     {
+        if (model.Description.Length > 0)
+        {
+            bodyPanel.Children.Add(Selectable(model.Description));
+        }
+
+        bodyPanel.Children.Add(PageParts.CardTitle("Project bots"));
+        var names = model.Bots.Where(bot => model.AssignedBots.Contains(bot.Id)).Select(bot => bot.Name);
+        var team = model.AssignedBots.Count == 0 ? "Any active bot" : string.Join(", ", names);
+        bodyPanel.Children.Add(Styles.Text(team.Length == 0 ? "No assigned bots available" : team));
         bodyPanel.Children.Add(PageParts.CardTitle("Instructions"));
         var instructions = model.Instructions;
         bodyPanel.Children.Add(string.IsNullOrWhiteSpace(instructions)
@@ -390,27 +475,48 @@ public sealed class ProjectPage : Screen
 
     private void ShowConversations()
     {
-        var add = new Menu { Label = "New conversation", TriggerIcon = IconName.Plus, ShowTriggerLabel = false };
-        foreach (var bot in model.ActiveBots.OrderBy(bot => bot.Name, StringComparer.CurrentCultureIgnoreCase))
+        var active = model.ActiveBots;
+        var start = new Button
         {
-            add.Items.Add(TaskItem(IconName.Crew, bot.Name, () => model.Start(bot.Id)));
-        }
+            Content = "New chat",
+            Kind = ButtonKind.Primary,
+            IsEnabled = model.Working is null,
+            Visibility = active.Count > 0 ? Visibility.Visible : Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(start, "NewProjectChat");
+        start.Click += async (_, _) =>
+        {
+            if (active.Count == 1)
+            {
+                await Run(() => model.Start(active[0].Id));
+                return;
+            }
 
-        add.Items.Add(PageParts.MenuEntry(IconName.Project, ProjectViewModel.MoveHere, () =>
+            pickerFilter.Value = string.Empty;
+            ShowBots(choosing: true);
+            picker.Open = true;
+        };
+        var move = new Button { Content = "Move here", IsEnabled = model.Working is null };
+        AutomationProperties.SetName(move, ProjectViewModel.MoveHere);
+        move.Click += (_, _) =>
         {
             model.StartMoving();
             Refresh();
-        }));
-        bodyPanel.Children.Add(Heading("Conversations", add));
-
-        if (model.ActiveBots.Count == 0)
+        };
+        bodyPanel.Children.Add(PageParts.Row(start, move));
+        if (active.Count == 1)
         {
-            bodyPanel.Children.Add(Styles.Text(ProjectViewModel.NoBot, "DvTextSecondary"));
+            bodyPanel.Children.Add(Styles.Text($"New chats open with {active[0].Name}.", "DvTextSecondary"));
+        }
+        else if (active.Count == 0)
+        {
+            var problem = model.AssignedBots.Count == 0 ? ProjectViewModel.NoBot : "No assigned bot is active.";
+            bodyPanel.Children.Add(Styles.Text(problem, "DvTextSecondary"));
         }
 
         if (model.Threads.Count == 0)
         {
-            bodyPanel.Children.Add(Styles.Text(ProjectViewModel.NoConversations, "DvTextSecondary"));
+            bodyPanel.Children.Add(Styles.Text("Chats here use the project brief and files. Each chat keeps its own history.", "DvTextSecondary"));
             return;
         }
 
@@ -420,21 +526,91 @@ public sealed class ProjectPage : Screen
         }
     }
 
+    private void ShowBots(bool choosing)
+    {
+        var rows = choosing ? pickerRows : choices;
+        var query = (choosing ? pickerFilter : filter).Value.Trim();
+        var bots = choosing ? model.ActiveBots : model.Bots;
+        rows.Children.Clear();
+        foreach (var bot in bots.OrderBy(bot => bot.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            if (!bot.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            {
+                continue;
+            }
+
+            if (choosing)
+            {
+                var card = new ListCard { Title = bot.Name, Facts = bot.Model };
+                card.Opened += async () =>
+                {
+                    picker.Open = false;
+                    await Run(() => model.Start(bot.Id));
+                };
+                rows.Children.Add(card);
+            }
+            else
+            {
+                var check = new CheckItem(bot.Status is "active" ? bot.Name : $"{bot.Name} (paused)");
+                check.Show(model.SelectedBots.Contains(bot.Id));
+                check.Changed += selected =>
+                {
+                    model.SelectBot(bot.Id, selected);
+                    UpdateSelection();
+                };
+                rows.Children.Add(check);
+            }
+        }
+
+        if (!choosing)
+        {
+            foreach (var id in model.SelectedBots.Where(id => !model.Bots.Any(bot => bot.Id == id)))
+            {
+                var missing = new CheckItem("Unavailable bot");
+                missing.Show(true);
+                missing.Changed += selected =>
+                {
+                    model.SelectBot(id, selected);
+                    UpdateSelection();
+                };
+                rows.Children.Add(missing);
+            }
+
+            UpdateSelection();
+        }
+
+        if (rows.Children.Count == 0)
+        {
+            rows.Children.Add(Styles.Text("No matching bots.", "DvTextSecondary"));
+        }
+    }
+
+    private void UpdateSelection() => assignments.Summary = model.SelectedBots.Count switch
+    {
+        0 => "Any active bot",
+        1 => model.Bots.FirstOrDefault(bot => model.SelectedBots.Contains(bot.Id))?.Name ?? "Unavailable bot",
+        var count => $"{count} bots selected",
+    };
+
     private void ShowFiles()
     {
-        IconButton? add = null;
+        bodyPanel.Children.Add(Styles.Text("Everyone in this space can read these files. Bots can use them in project chats.", "DvTextSecondary"));
+        Button? add = null;
         if (model.CanManage)
         {
-            add = new IconButton
+            add = new Button
             {
-                Icon = IconName.Attach,
-                Label = ProjectViewModel.AddFile,
+                Kind = ButtonKind.Primary,
+                Content = ProjectViewModel.AddFile,
                 IsEnabled = model.Working is null,
             };
             add.Click += async (_, _) => await Run(AddFile);
         }
 
-        bodyPanel.Children.Add(Heading("Files", add));
+        if (add is not null)
+        {
+            bodyPanel.Children.Add(add);
+        }
         if (model.Files.Count == 0)
         {
             bodyPanel.Children.Add(Styles.Text(ProjectViewModel.NoFiles, "DvTextSecondary"));
@@ -553,8 +729,18 @@ public sealed class ProjectPage : Screen
     private ListCard ConversationCard(ThreadSummary thread)
     {
         var label = model.ThreadLabel(thread);
-        var card = new ListCard { Title = label };
-        card.Opened += () => navigator.NavigateTo(Addresses.Conversation(thread.Id));
+        var bot = model.Bots.FirstOrDefault(candidate => candidate.Id == thread.BotId);
+        var card = new ListCard
+        {
+            Title = label,
+            LinkAutomationId = "ProjectChatRow",
+            Facts = string.IsNullOrWhiteSpace(thread.Title) ? null : bot?.Name,
+            Leading = new Icon { NameOfIcon = IconName.Conversation, VerticalAlignment = VerticalAlignment.Center },
+            Status = Styles.Text(thread.LastActivityAt.ToLocalTime().ToString("d", CultureInfo.CurrentCulture), "DvTextCaption"),
+        };
+        card.Opened += () => navigator.NavigateTo(thread is { IsMain: false, ProjectId: { } projectId }
+            ? Addresses.ProjectChat(projectId, thread.BotId, thread.Id)
+            : Addresses.Conversation(thread.Id));
         if (model.CanMoveOut(thread.Id))
         {
             card.Trailing = More(thread.Id, label);
@@ -644,28 +830,6 @@ public sealed class ProjectPage : Screen
         {
             dialog.Open = open;
         }
-    }
-
-    private static Grid Heading(string title, FrameworkElement? action)
-    {
-        var heading = new Grid
-        {
-            ColumnSpacing = Tokens.Number("DvSpace2"),
-            Margin = new(0, Tokens.Number("DvSpace2"), 0, 0),
-        };
-        heading.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-        heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        var name = PageParts.CardTitle(title);
-        name.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(name, 0);
-        heading.Children.Add(name);
-        if (action is not null)
-        {
-            Grid.SetColumn(action, 1);
-            heading.Children.Add(action);
-        }
-
-        return heading;
     }
 
     private static TextBlock Selectable(string text)

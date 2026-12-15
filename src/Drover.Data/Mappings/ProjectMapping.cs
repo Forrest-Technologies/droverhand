@@ -10,6 +10,8 @@ public sealed class ProjectMapping : IEntityTypeConfiguration<Project>
         builder.HasKey(project => project.Id);
         builder.Property(project => project.Id).ValueGeneratedNever();
         builder.Property(project => project.Name).HasMaxLength(Project.MaxNameLength);
+        builder.Property(project => project.Description).HasMaxLength(Project.MaxDescriptionLength);
+        builder.Property(project => project.BotIds).HasDefaultValueSql("'{}'::uuid[]");
         builder.Property(project => project.Instructions).HasMaxLength(Project.MaxInstructionsLength);
         builder.Property(project => project.CreatedAt).HasDefaultValueSql("now()");
         builder.Property(project => project.UpdatedAt).HasDefaultValueSql("now()");

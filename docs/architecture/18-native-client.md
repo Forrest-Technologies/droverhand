@@ -666,8 +666,10 @@ written. The last two to move were the bot editor and the share screen.
 
 Projects have a native list and a native project screen (`ProjectListPage`, `ProjectPage`) with view models in
 `Drover.Presentation` and screenshots from the browser check, which runs locally only for now (#1464). An owner or admin creates a project
-from a dialog and changes its name and instructions in a sheet. Removal and file removal ask first and are reached from
-icon buttons. A member sees no edit or more action and can still open a project, start a conversation with a bot, and
+from a dialog. The folder opens to Chats with separate Files and Brief tabs. Edit project opens a sheet to change the name,
+description, instructions and allowed bots. With one active choice New chat goes straight to it. More than one opens a
+searchable picker. A project conversation uses the whole chat area at `/projects/{projectId}/chat/{botId}/{threadId}`.
+Back returns to the folder. Its bot's list of side chats and count exclude filed conversations. Removal and file removal ask first. A member sees no edit or more action and can still open a project, start a conversation with a bot, and
 move a conversation they own. The server still decides each request. The sheet and dialogs are bound both ways to the
 view model, so a refusal keeps them open with the reason; the named view model tests cover drafts after a failed save.
 Project file downloads use `DroverApi` through `IFileDelivery` on desktop and Android and fall back to `Launcher` only

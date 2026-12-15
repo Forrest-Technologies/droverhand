@@ -81,6 +81,23 @@ public sealed class ProjectRunContextTests(PostgresServer postgres)
     }
 
     [Fact]
+    public async Task A_description_alone_gives_a_project_chat_its_brief()
+    {
+        await using var world = await RunWorld.Create(postgres, new ScriptedModel([new TextOutput("One.")]));
+        world.StartHost();
+        var project = await CreateProject(world, "Weekly");
+        await world.Transact(services => services.GetRequiredService<ProjectService>().Update(
+            project.Id, new Drover.Contracts.Projects.UpdateProjectRequest(Description: "Draft the newsletter."),
+            AuditActor.Person(world.UserId), RunWorld.Token));
+        var thread = await ThreadIn(world, world.BotId, project.Id);
+
+        var id = await world.Post(thread!.Id, "Start.");
+        (await world.WaitForStatus(id, RunStatus.Completed, RunStatus.Failed)).Status.Should().Be(RunStatus.Completed);
+        world.Model.Requests[0].Options.Instructions.Should().Contain(ProjectInstructionSource.Heading)
+            .And.Contain("Weekly").And.Contain("Draft the newsletter.");
+    }
+
+    [Fact]
     public async Task A_project_run_receives_labeled_instructions_and_the_next_execution_reads_them_again()
     {
         var script = new ScriptedModel([new TextOutput("One.")], [new TextOutput("Two.")], [new TextOutput("Three.")]);

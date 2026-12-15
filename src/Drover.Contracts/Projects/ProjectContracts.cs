@@ -6,10 +6,20 @@ public sealed record ProjectSummary(
     string Name,
     string Instructions,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string Description = "",
+    IReadOnlyList<Guid>? BotIds = null);
 
 /// <summary>A new project: a non-blank name and optional shared instructions.</summary>
-public sealed record CreateProjectRequest(string? Name, string? Instructions = null);
+public sealed record CreateProjectRequest(
+    string? Name,
+    string? Instructions = null,
+    string? Description = null,
+    IReadOnlyList<Guid>? BotIds = null);
 
 /// <summary>An edited project: a part left null keeps its stored value.</summary>
-public sealed record UpdateProjectRequest(string? Name = null, string? Instructions = null);
+public sealed record UpdateProjectRequest(
+    string? Name = null,
+    string? Instructions = null,
+    string? Description = null,
+    IReadOnlyList<Guid>? BotIds = null);

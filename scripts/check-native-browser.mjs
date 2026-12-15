@@ -667,7 +667,7 @@ const projectId = '0196f1a0-0000-7000-8000-000000000010';
 const projectFileId = '0196f1a0-0000-7000-8000-0000000000f2';
 const projectOutsideThreadId = '0196f1a0-0000-7000-8000-000000000007';
 const projectSummary = {
-    id: projectId, name: 'Weekly', instructions: 'Ship the note.',
+    id: projectId, name: 'Weekly', instructions: 'Ship the note.', description: 'Sample publication plan', botIds: [botId],
     createdAt: thread.lastActivityAt, updatedAt: thread.lastActivityAt,
 };
 const projectFile = {
@@ -2581,10 +2581,15 @@ try {
                     await page.getByRole('link', { name: 'Back to projects', exact: true }).first().waitFor({ state: 'attached', timeout: 5000 });
                 }
                 if (name === 'project' || name === 'project-member') {
+                    const moveHere = page.getByRole('button', { name: 'Move a conversation here', exact: true });
+                    await moveHere.waitFor({ state: 'attached', timeout: 5000 });
+                    await page.getByText('Brief', { exact: true }).first().dispatchEvent('click');
                     await page.getByRole('heading', { name: 'Instructions', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
-                    await page.getByRole('heading', { name: 'Conversations', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
-                    await page.getByRole('heading', { name: 'Files', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
+                    await page.getByRole('heading', { name: 'Project bots', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
+                    await page.getByText('Files (1)', { exact: true }).first().dispatchEvent('click');
                     await page.getByRole('button', { name: 'Download brief.txt', exact: true }).waitFor({ state: 'attached', timeout: 5000 });
+                    await page.getByText('Chats', { exact: true }).last().dispatchEvent('click');
+                    await moveHere.waitFor({ state: 'attached', timeout: 5000 });
                     assert.equal(await page.getByRole('textbox', { name: 'Name', exact: true }).count(), 0,
                         'a project reads before it edits, so no field is on the page');
                 }
@@ -6276,8 +6281,7 @@ async function checkProjectMoveFlow(page, width, theme) {
         && new URL(reply.url()).pathname === address && reply.ok());
 
     await focusSettled(page);
-    await page.getByRole('button', { name: 'New conversation', exact: true }).dispatchEvent('click');
-    const moveHere = page.getByRole('menuitem', { name: 'Move a conversation here', exact: true });
+    const moveHere = page.getByRole('button', { name: 'Move a conversation here', exact: true });
     await moveHere.waitFor({ state: 'attached', timeout: 5000 });
     await moveHere.dispatchEvent('click');
     const move = page.getByRole('button', { name: 'Move Quarterly planning to this project', exact: true });

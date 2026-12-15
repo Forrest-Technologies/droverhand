@@ -141,9 +141,9 @@ public sealed partial class ProjectListViewModel(
         }
     }
 
-    /// <summary>The first line of a project's instructions, for the line under its name on a card.</summary>
+    /// <summary>Prefer the short description. Older projects can still show an instruction preview.</summary>
     public static string Facts(ProjectSummary project) =>
-        project.Instructions.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        (string.IsNullOrWhiteSpace(project.Description) ? project.Instructions : project.Description).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .FirstOrDefault(string.Empty);
 
     /// <summary>Drops a load that is still in flight, so its answer cannot replace a later one.</summary>

@@ -14,6 +14,7 @@ namespace Drover.Presentation.ViewModels.Chat;
 /// <param name="Held">The request the person took over, on the screen's address, so a reload keeps them holding it.</param>
 /// <param name="ToolSignIn">Set when the app comes back from a tool server's sign-in page: "connected" or "failed".</param>
 /// <param name="ToolSignInConnection">The tool connection that sign-in was for.</param>
+/// <param name="ProjectId">The folder a project chat opened from. The loaded thread determines membership.</param>
 public sealed record TalkAddress(
     Guid? BotId = null,
     string? Rail = null,
@@ -24,7 +25,8 @@ public sealed record TalkAddress(
     Guid? FormerThreadId = null,
     Guid? Held = null,
     string? ToolSignIn = null,
-    Guid? ToolSignInConnection = null)
+    Guid? ToolSignInConnection = null,
+    Guid? ProjectId = null)
 {
     #region Public Methods
 
@@ -39,7 +41,8 @@ public sealed record TalkAddress(
         route.GuidParameter(nameof(FormerThreadId)),
         Guid.TryParse(route.QueryValue("held"), out var held) ? held : null,
         route.QueryValue("tool-sign-in"),
-        Guid.TryParse(route.QueryValue("connection"), out var connection) ? connection : null);
+        Guid.TryParse(route.QueryValue("connection"), out var connection) ? connection : null,
+        route.GuidParameter(nameof(ProjectId)));
 
     #endregion
 }

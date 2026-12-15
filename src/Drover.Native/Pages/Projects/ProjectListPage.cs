@@ -243,13 +243,16 @@ public sealed class ProjectListPage : Screen
     private ListCard ProjectCard(ProjectSummary project)
     {
         var icon = new Icon { NameOfIcon = IconName.Project, Size = 20, VerticalAlignment = VerticalAlignment.Center };
-        icon.WhenShownOrRethemed(() => icon.Foreground = Tokens.Brush(icon, "DvText2"));
+        icon.WhenShownOrRethemed(() => icon.Foreground = Tokens.Brush(icon, "DvEmber"));
         var card = new ListCard
         {
             LinkAutomationId = "ProjectCard",
             Leading = icon,
             Title = project.Name,
             Facts = ProjectListViewModel.Facts(project),
+            Status = project.BotIds is { Count: > 0 } bots
+                ? Styles.Text(bots.Count == 1 ? "1 bot" : $"{bots.Count} bots", "DvTextCaption")
+                : null,
         };
         card.Opened += () => navigator.NavigateTo(Addresses.Project(project.Id));
         return card;

@@ -123,6 +123,9 @@ public static class Addresses
     public static string NewBot(Guid? parentBotId = null) => parentBotId is { } parent ? $"/bots/new?parent={parent}" : "/bots/new";
 
     /// <summary>One project: its instructions, its files, and its conversations.</summary>
+    public static string ProjectChat(Guid projectId, Guid botId, Guid threadId) =>
+        $"{Project(projectId)}/chat/{botId}/{threadId}";
+
     public static string Project(Guid projectId) => $"/projects/{projectId}";
 
     /// <summary>A bot's editor with its Rules section open.</summary>

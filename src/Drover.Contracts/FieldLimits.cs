@@ -35,6 +35,8 @@ public static class FieldLimits
     public const int ProjectName = 200;
 
     /// <summary>What a project is for, the instructions every conversation in it reads.</summary>
+    public const int ProjectDescription = 500;
+
     public const int ProjectInstructions = 32_000;
 
     /// <summary>The name of one block of a space's instructions, as the run's activity and the editor show it.</summary>
