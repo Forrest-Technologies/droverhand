@@ -73,12 +73,14 @@ public sealed partial class AccountMenuViewModel : ObservableObject, IDisposable
 
     #region Properties
 
-    /// <summary>The words on the menu's button: the person's name, or "Account" where there is only room for an icon.</summary>
-    public string Label => Compact ? "Account" : session.Current?.DisplayName ?? "Account";
+    /// <summary>The words on the menu's button: the person's name, or "Settings" where there is only room for an icon.</summary>
+    public string Label => Compact ? "Settings" : PersonName ?? "Settings";
+
+    public string? PersonName => session.Current?.DisplayName;
 
     /// <summary>A fuller name for the compact button, which shows no name.</summary>
     public string? AccessibleLabel =>
-        Compact && session.Current is { } person ? $"Account for {person.DisplayName}" : null;
+        Compact && session.Current is { } person ? $"Settings for {person.DisplayName}" : null;
 
     /// <summary>The status screen is for the people who run the space.</summary>
     public bool ShowsStatus => session.Space?.Role is "owner" or "admin";

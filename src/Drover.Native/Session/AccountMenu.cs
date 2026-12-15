@@ -3,7 +3,7 @@ namespace Drover.Native.Session;
 /// <summary>
 /// The account menu: the way to the appearance choices, the ways to the settings screens, what the app is, and
 /// signing out. In the bar it carries the person's name; compact, in a phone's dock, it is an icon over the word
-/// "Account".
+/// "Settings". The same groups fit a phone sheet and the desktop side panel.
 /// </summary>
 public sealed class AccountMenu : Grid
 {
@@ -11,7 +11,17 @@ public sealed class AccountMenu : Grid
 
     private readonly AccountMenuViewModel model = ActivatorUtilities.CreateInstance<AccountMenuViewModel>(((App)Application.Current).Services);
 
-    private readonly Menu menu = new();
+    private readonly PlainButton trigger = new() { Fill = "DvBg2", Line = "DvLine" };
+
+    private readonly Icon gear = new() { NameOfIcon = IconName.Settings, Size = 20, VerticalAlignment = VerticalAlignment.Center };
+
+    private readonly TextBlock name = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+
+    private Sheet? settings;
+
+    private Field? search;
+
+    private StackPanel? destinations;
 
     // Dialogs are constructed lazily on first open so every page bar and phone dock avoids building unused overlays.
     private Dialog? notifications;
@@ -30,17 +40,19 @@ public sealed class AccountMenu : Grid
 
     private Dialog? about;
 
-    private (bool Git, bool Updates, string UpdatesLabel, bool Status)? itemsShown;
-
-    private bool shapedForDock;
-
     #endregion
 
     #region Constructors
 
     public AccountMenu()
     {
-        Children.Add(menu);
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.Number("DvSpace2") };
+        content.Children.Add(gear);
+        content.Children.Add(name);
+        trigger.Content = content;
+        trigger.Click += (_, _) => OpenSettings();
+        AutomationProperties.SetAutomationId(trigger, "OpenSettings");
+        Children.Add(trigger);
         model.PropertyChanged += (_, _) => Show();
         Unloaded += (_, _) => model.Dispose();
         this.WhenShownOrRethemed(Show);
@@ -64,13 +76,17 @@ public sealed class AccountMenu : Grid
 
     #region Public Methods
 
-    internal void FitLabel(double width) => menu.ConstrainLabel(width);
+    internal void FitLabel(double width)
+    {
+        name.MaxWidth = Math.Max(0, width - trigger.Padding.Left - trigger.Padding.Right
+            - gear.Size - Tokens.Number("DvSpace2") - 2 * Tokens.Number("DvBorder"));
+    }
 
     /// <summary>
     /// Puts the focus on the menu's button, when the menu is showing: where it belongs after the appearance choices,
     /// which the shell shows over the screen, have closed. The ring shows only when the keyboard closed them.
     /// </summary>
-    public bool FocusTrigger(FocusState closedWith) => menu.Trigger.Focus(closedWith);
+    public bool FocusTrigger(FocusState closedWith) => trigger.Focus(closedWith);
 
     #endregion
 
@@ -78,72 +94,135 @@ public sealed class AccountMenu : Grid
 
     private void Show()
     {
-        menu.InDock = Compact;
-        menu.Label = model.Label;
-        menu.AccessibleLabel = model.AccessibleLabel;
-        menu.TriggerIcon = Compact ? IconName.Account : null;
-        menu.HorizontalAlignment = Compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        name.Text = model.Label;
+        AutomationProperties.SetName(trigger, model.AccessibleLabel ?? model.Label);
+        gear.Foreground = trigger.CurrentInk;
+        if (Compact)
+        {
+            ShapeForDock();
+        }
+        else
+        {
+            trigger.HorizontalAlignment = HorizontalAlignment.Left;
+            trigger.Padding = Tokens.Space("DvSpace3", "DvSpace1");
+        }
+
         ShowNotifications();
         ShowUpdates();
         ShowAbout();
-
-        if (Compact && !shapedForDock)
+        if (settings?.Open is true)
         {
-            shapedForDock = true;
-            ShapeForDock();
+            ShowDestinations();
+        }
+    }
+
+    private void OpenSettings()
+    {
+        if (settings is null)
+        {
+            search = new Field { Label = "Find a setting" };
+            AutomationProperties.SetAutomationId(search, "SettingsSearch");
+            destinations = new StackPanel { Spacing = Tokens.Number("DvSpace2") };
+            search.RegisterPropertyChangedCallback(Field.ValueProperty, (_, _) => ShowDestinations());
+            destinations.KeyDown += Move;
+            settings = new Sheet { Title = "Settings", Body = PageParts.Column(search, destinations) };
+            Children.Add(settings);
         }
 
-        var itemsKey = (model.ShowsGit, model.ShowsUpdates, model.UpdatesLabel, model.ShowsStatus);
-        if (itemsShown == itemsKey)
+        search!.Value = string.Empty;
+        ShowDestinations();
+        settings.Open = true;
+    }
+
+    private void ShowDestinations()
+    {
+        if (destinations is null || search is null)
         {
             return;
         }
 
-        itemsShown = itemsKey;
-        menu.Items.Clear();
-
-        // The shell shows the choices, over whichever screen is open, because a choice makes the screen again.
-        // Everyone reads usage: a member reads their own runs, an owner or admin the whole space.
-        List<(string Label, IconName Icon, Action Choose)> choices =
-        [
-            ("About DroverHand", IconName.Info, model.OpenAbout),
+        destinations.Children.Clear();
+        var query = search.Value.Trim();
+        Group("Preferences",
             ("Appearance", IconName.Settings, model.OpenAppearance),
-            (ApprovalsViewModel.ScreenTitle, IconName.Check, () => model.Open(Addresses.Approvals)),
+            ("Notifications", IconName.Speaker, model.OpenNotifications),
+            (VoiceWords.PageTitle, IconName.Microphone, () => model.Open(Addresses.Voice)));
+        Group("Bots and automation",
+            ("Models", IconName.Model, () => model.Open(Addresses.Models)),
             (BotDefaultsViewModel.ScreenTitle, IconName.Crew, () => model.Open(Addresses.BotDefaults)),
+            (InstructionsViewModel.ScreenTitle, IconName.File, () => model.Open(Addresses.Instructions)),
+            (RulesViewModel.ScreenTitle, IconName.StateDone, () => model.Open(Addresses.Rules)),
+            (RoutinesPageViewModel.Heading, IconName.Regenerate, () => model.Open(Addresses.Routines)),
+            (ApprovalsViewModel.ScreenTitle, IconName.Check, () => model.Open(Addresses.Approvals)));
+        Group("Connections",
             (ComputersViewModel.ScreenTitle, IconName.Screen, () => model.Open(Addresses.Computers)),
             ("Extensions", IconName.Box, () => model.Open(Addresses.Extensions)),
-            (InstructionsViewModel.ScreenTitle, IconName.File, () => model.Open(Addresses.Instructions)),
-            ("Models", IconName.Model, () => model.Open(Addresses.Models)),
-            ("Notifications", IconName.Speaker, model.OpenNotifications),
-            (RoutinesPageViewModel.Heading, IconName.Regenerate, () => model.Open(Addresses.Routines)),
-            (RulesViewModel.ScreenTitle, IconName.StateDone, () => model.Open(Addresses.Rules)),
+            model.ShowsGit ? (GitViewModel.ScreenTitle, IconName.Command, () => model.Open(Addresses.Git)) : null);
+        Group("System",
             ("Usage", IconName.StateDoing, () => model.Open(Addresses.Usage)),
-            (VoiceWords.PageTitle, IconName.Microphone, () => model.Open(Addresses.Voice)),
-        ];
+            model.ShowsStatus ? ("Status", IconName.Radio, () => model.Open(Addresses.Status)) : null,
+            model.ShowsUpdates ? (model.UpdatesLabel, IconName.Download, model.OpenUpdates) : null,
+            ("About DroverHand", IconName.Info, model.OpenAbout));
+        Group(model.PersonName ?? "Account", ("Sign out", IconName.ExternalLink, () => _ = model.SignOut()));
 
-        if (model.ShowsGit)
+        if (destinations.Children.Count == 0)
         {
-            choices.Add((GitViewModel.ScreenTitle, IconName.Command, () => model.Open(Addresses.Git)));
+            destinations.Children.Add(Styles.Text("No matching settings.", "DvTextSecondary"));
         }
 
-        if (model.ShowsUpdates)
+        void Group(string title, params (string Label, IconName Icon, Action Choose)?[] entries)
         {
-            choices.Add((model.UpdatesLabel, IconName.Download, model.OpenUpdates));
+            var group = new StackPanel();
+            foreach (var entry in entries)
+            {
+                if (entry is not { } item || (!title.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                    && !item.Label.Contains(query, StringComparison.CurrentCultureIgnoreCase)))
+                {
+                    continue;
+                }
+
+                var row = MenuItem.Marked(item.Icon, item.Label);
+                row.Click += (_, _) =>
+                {
+                    settings!.Open = false;
+                    DispatcherQueue.TryEnqueue(() => item.Choose());
+                };
+                group.Children.Add(row);
+            }
+
+            if (group.Children.Count > 0)
+            {
+                var heading = PageParts.CardTitle(title);
+                heading.Margin = Tokens.Space("DvSpace3", "DvSpace1");
+                group.Children.Insert(0, heading);
+                destinations.Children.Add(group);
+            }
+        }
+    }
+
+    private void Move(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key is not (VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End))
+        {
+            return;
         }
 
-        if (model.ShowsStatus)
+        var rows = destinations!.Children.OfType<StackPanel>().SelectMany(group => group.Children.OfType<MenuItem>()).ToList();
+        var current = rows.FindIndex(row => row.FocusState is not FocusState.Unfocused);
+        if (current < 0)
         {
-            choices.Add(("Status", IconName.Radio, () => model.Open(Addresses.Status)));
+            return;
         }
 
-        // The choices are in the order of the alphabet, so one is found by its name. Signing out ends the session
-        // and stays last.
-        foreach (var (label, icon, choose) in choices.OrderBy(choice => choice.Label, StringComparer.CurrentCultureIgnoreCase))
+        var next = args.Key switch
         {
-            menu.Items.Add(Item(label, icon, choose));
-        }
-
-        menu.Items.Add(Item("Sign out", IconName.ExternalLink, () => _ = model.SignOut()));
+            VirtualKey.Up => (current + rows.Count - 1) % rows.Count,
+            VirtualKey.Down => (current + 1) % rows.Count,
+            VirtualKey.Home => 0,
+            _ => rows.Count - 1,
+        };
+        rows[next].TakeFocus();
+        args.Handled = true;
     }
 
     // The control is made each time the dialog opens, so the device is asked afresh, and let go when it closes.
@@ -244,7 +323,6 @@ public sealed class AccountMenu : Grid
     // In the dock the menu's button is one of five equal cells, with the icon over the word.
     private void ShapeForDock()
     {
-        var trigger = menu.Trigger;
         (trigger.Fill, trigger.HoverFill, trigger.Line, trigger.Ink, trigger.Radius, trigger.RingInside) =
             (null, "DvBg3", null, "DvText2", null, true);
         trigger.MinHeight = PhoneNav.CellHeight;
@@ -269,20 +347,13 @@ public sealed class AccountMenu : Grid
         }
     }
 
-    private static MenuItem Item(string label, IconName icon, Action choose)
-    {
-        var item = MenuItem.Marked(icon, label);
-        item.Selected += (_, _) => choose();
-        return item;
-    }
-
     // The item that opened the dialog is in a closed menu, so the focus goes back to the menu's own button.
     private void NotificationsChanged()
     {
         if (notifications is not null && !notifications.Open && model.NotificationsOpen)
         {
             model.NotificationsOpen = false;
-            menu.ReturnFocusToTrigger();
+            trigger.TakeFocus();
         }
     }
 
@@ -291,7 +362,7 @@ public sealed class AccountMenu : Grid
         if (updates is not null && !updates.Open && model.UpdatesOpen)
         {
             model.UpdatesOpen = false;
-            menu.ReturnFocusToTrigger();
+            trigger.TakeFocus();
         }
     }
 
@@ -300,7 +371,7 @@ public sealed class AccountMenu : Grid
         if (about is not null && !about.Open && model.AboutOpen)
         {
             model.AboutOpen = false;
-            menu.ReturnFocusToTrigger();
+            trigger.TakeFocus();
         }
     }
 
