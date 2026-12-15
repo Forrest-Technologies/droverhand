@@ -178,7 +178,9 @@ public sealed class TextArea : StackPanel
         input.MaxLength = MaxLength;
         input.FontFamily = placeholder.FontFamily = Machine ? Tokens.FontMono : Tokens.FontUi;
         input.FontSize = placeholder.FontSize = size;
-        input.MinHeight = Math.Max(Tokens.Number("DvTargetTouch"), (Rows * line) + (2 * Tokens.Number("DvSpace2")));
+        // The page measures its children with unbounded height. Give the editor's own scroll viewer
+        // a viewport so a long value cannot grow the page past the last line.
+        input.Height = Math.Max(Targets.Minimum, (Rows * line) + input.Padding.Top + input.Padding.Bottom);
         AutomationProperties.SetName(input, Label);
         AutomationProperties.SetHelpText(input, Hint ?? string.Empty);
         Paint();

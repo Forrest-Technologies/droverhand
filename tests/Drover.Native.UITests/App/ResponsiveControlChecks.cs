@@ -65,6 +65,36 @@ internal sealed partial class ScreenChecks
                 && BoundsIn(radio[1], choices).Right <= BoundsIn(radio[2], choices).Left + 1 ? choices : null);
             Require(BoundsIn(name, card).Right <= BoundsIn(state, card).Left + 1,
                 "the name and status should share a wide row");
+
+            const string ProviderLabel = "Models for Sample connection";
+            var catalog = new TextBlock { Text = "Sample model" };
+            var activations = 0;
+            void SetOpen(bool open)
+            {
+                activations++;
+                card.SetDisclosure(ProviderLabel, open, true, SetOpen);
+                card.Beneath = open ? catalog : null;
+            }
+
+            card.SetDisclosure(ProviderLabel, false, true, SetOpen);
+            var toggle = await Until("the provider button", () => Descendants(card).OfType<PlainButton>()
+                .FirstOrDefault(button => IsShown(button) && AutomationProperties.GetName(button) == ProviderLabel));
+            Require(BoundsIn(toggle, card).Right <= BoundsIn(menu, card).Left + 1, "the provider button overlaps More");
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(toggle);
+            if (peer?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider press
+                || peer.GetPattern(PatternInterface.ExpandCollapse) is not IExpandCollapseProvider disclosure)
+            {
+                throw new CheckFailedException("the provider must expose its action and expansion state");
+            }
+
+            press.Invoke();
+            await Until("one press to show the models", () => IsShown(catalog) ? catalog : null);
+            Require(activations == 1 && disclosure.ExpandCollapseState == ExpandCollapseState.Expanded,
+                "the provider should expand once");
+            press.Invoke();
+            await Until("one press to hide the models", () => card.Beneath is null ? card : null);
+            Require(activations == 2 && disclosure.ExpandCollapseState == ExpandCollapseState.Collapsed,
+                "the provider should collapse once");
         }
         finally
         {

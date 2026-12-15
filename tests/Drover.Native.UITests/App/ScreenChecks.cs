@@ -97,6 +97,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("projects list", ProjectsList);
                 await Step("project back", ProjectBack);
                 await Step("target sizes", TargetSizes);
+                await Step("long multiline editor", LongMultilineEditor);
                 await Step("responsive controls", ResponsiveControls);
                 await Step("voice page", VoicePage);
 #if !__ANDROID__ && !__IOS__
@@ -665,6 +666,30 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
     /// height on a device. The card's row carries the height of the link inside its name, so the link itself is not
     /// measured.
     /// </summary>
+    private async Task LongMultilineEditor()
+    {
+        var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
+        var sample = string.Concat(Enumerable.Repeat("Sample instructions that wrap onto the next line. ", 60));
+        var area = new TextArea { Width = 272, Rows = 4, Label = "Sample instructions", Value = sample };
+        var popup = new Popup { XamlRoot = root.XamlRoot, Child = area, IsOpen = true };
+        try
+        {
+            var input = await Until("the instructions to be shown", () =>
+                Descendants(area).OfType<TextBox>().FirstOrDefault(IsShown));
+            var viewport = (area.Rows * input.FontSize * Tokens.Number("DvLeadingText")) + input.Padding.Top + input.Padding.Bottom;
+            Require(input.ActualHeight <= viewport + 1, "a long value grew the editor beyond its rows");
+            input.SelectionStart = input.Text.Length;
+            Require(input.SelectionStart == sample.Length && input.Text == sample, "the end of the text must remain editable");
+            area.Width = 208;
+            await Until("the editor to narrow", () => input.ActualWidth <= area.Width + 1 ? input : null);
+            Require(input.ActualHeight <= viewport + 1 && area.Value == sample, "wrapping changed the editor height or value");
+        }
+        finally
+        {
+            popup.IsOpen = false;
+        }
+    }
+
     private async Task TargetSizes()
     {
         var minimum = OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? 44d : 32d;
