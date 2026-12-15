@@ -1,23 +1,50 @@
 namespace Drover.Presentation.Tests.Rules;
 
 /// <summary>
-/// Proves that touch-first input hit targets stay reachable: Send does not steal focus on a coarse pointer, the facet
-/// paint surface does not eat hits, the browser soft keyboard can receive a real tap on semantic fields, and the iOS
-/// shell keeps the composer above the keyboard.
+/// Proves that touch-first input hit targets stay reachable: composer actions do not steal focus on a coarse pointer,
+/// the facet paint surface does not eat hits, the browser soft keyboard can receive a real tap on semantic fields, and
+/// the iOS shell keeps the composer above the keyboard.
 /// </summary>
 public sealed class TouchInputHitTargetTests
 {
     #region Public Methods
 
     [Fact]
-    public void Composer_send_and_stop_refuse_focus_on_a_coarse_pointer()
+    public void Composer_actions_beside_the_field_refuse_focus_on_a_coarse_pointer()
     {
         var composer = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/Composer.cs").Text;
 
         composer.Should().Contain("Targets.IsCoarse");
         composer.Should().Contain("send.AllowFocusOnInteraction = false");
         composer.Should().Contain("stop.AllowFocusOnInteraction = false");
+        composer.Should().Contain("more.AllowFocusOnInteraction = false");
+        composer.Should().Contain("discard.AllowFocusOnInteraction = false");
+        composer.Should().Contain("removeQuote.AllowFocusOnInteraction = false");
         composer.Should().NotContain("OperatingSystem.IsAndroid()", "Send must keep its place under the finger on iOS too");
+    }
+
+    [Fact]
+    public void Conversation_search_actions_refuse_focus_on_a_coarse_pointer()
+    {
+        var search = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/ConversationSearch.cs").Text;
+
+        search.Should().Contain("Targets.IsCoarse");
+        search.Should().Contain("submit.AllowFocusOnInteraction = false");
+        search.Should().Contain("clear.AllowFocusOnInteraction = false");
+    }
+
+    [Fact]
+    public void Message_list_and_pane_use_the_phone_inset_on_a_narrow_width()
+    {
+        var list = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/MessageList.cs").Text;
+        var pane = Repository.NativeFiles(".cs").Single(file => file.Path == "Chat/ConversationPane.cs").Text;
+
+        list.Should().Contain("FitInsets");
+        list.Should().Contain("DvBreakPhone");
+        list.Should().Contain("DvSpace2");
+        pane.Should().Contain("FitInsets");
+        pane.Should().Contain("DvBreakPhone");
+        pane.Should().Contain("DvSpace2");
     }
 
     [Fact]

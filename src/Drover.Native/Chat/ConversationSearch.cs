@@ -68,6 +68,12 @@ public sealed class ConversationSearch : StackPanel
         this.model = model;
         Spacing = Tokens.Number("DvSpace1");
         Padding = new(0, 0, 0, Tokens.Number("DvSpace1"));
+        if (Targets.IsCoarse)
+        {
+            // Both actions share one slot. Dismissing the keyboard on touch-down can move it before the tap lands.
+            submit.AllowFocusOnInteraction = false;
+            clear.AllowFocusOnInteraction = false;
+        }
 
         var box = new Grid { ColumnSpacing = Tokens.Number("DvSpace1") };
         box.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
@@ -117,6 +123,7 @@ public sealed class ConversationSearch : StackPanel
         });
         failed.Action += async (_, _) => await model.Retry();
         nothing.Action += (_, _) => ClearAndStay();
+        nothing.SizeChanged += (_, _) => RefreshEmptyBounds();
         older.Click += async (_, _) => await model.SearchOlder();
 
         model.PropertyChanged += (_, _) => Draw();
@@ -170,14 +177,30 @@ public sealed class ConversationSearch : StackPanel
         ShowSearchActions();
         failed.Visibility = Shown(screen.ShowsFailed);
         failed.Cause = model.Problem ?? ConversationSearchViewModel.FailedTitle;
+        var showingEmpty = screen.ShowsNothing && nothing.Visibility != Visibility.Visible;
         nothing.Visibility = Shown(screen.ShowsNothing);
         nothing.Title = model.NothingTitle;
         nothing.Cause = model.NothingExplanation;
+        if (showingEmpty)
+        {
+            RefreshEmptyBounds();
+        }
+
         older.Visibility = Shown(model.CanSearchOlder);
         results.Visibility = Shown(screen.ShowsResults);
         Say(model.Status);
         ShowHits(screen.ShowsResults ? model.Hits : []);
         ActiveChanged?.Invoke();
+    }
+
+    // The browser can place Clear before the empty message wraps. Refresh only that panel so the field keeps focus.
+    private void RefreshEmptyBounds()
+    {
+        if (OperatingSystem.IsBrowser() && nothing.Visibility is Visibility.Visible)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () => SemanticTree.PutBack(nothing));
+        }
     }
 
     // A quiet search leaves the crew a single field. A changed query can be submitted by touch

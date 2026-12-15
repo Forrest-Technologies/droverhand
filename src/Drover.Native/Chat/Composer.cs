@@ -123,10 +123,13 @@ public sealed class Composer : Grid
         IconOnly(send, IconName.Send, SendLabel);
         if (Targets.IsCoarse)
         {
-            // Moving focus on touch-down hides the keyboard and moves Send before the finger lifts. On a foldable
-            // phone that also resizes the safe area, the button leaves the finger before Click can fire.
+            // Moving focus on touch-down hides the keyboard and moves the control before the finger lifts. On a
+            // foldable phone that also resizes the safe area, the control leaves the finger before Click can fire.
             send.AllowFocusOnInteraction = false;
             stop.AllowFocusOnInteraction = false;
+            more.AllowFocusOnInteraction = false;
+            discard.AllowFocusOnInteraction = false;
+            removeQuote.AllowFocusOnInteraction = false;
         }
 
         microphoneMark = IconOnly(microphone, IconName.Microphone, VoiceWords.Record);

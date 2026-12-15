@@ -25,7 +25,7 @@ public sealed class ConversationPane : Grid
     // One state for a conversation that could not be read, kept while it is read again so the button keeps the focus.
     private readonly EmptyState loadFailed = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 
-    private readonly Border center = new() { Padding = new(Tokens.Number("DvSpace4")) };
+    private readonly Border center = new();
 
     private readonly Border readBox = new();
 
@@ -57,7 +57,14 @@ public sealed class ConversationPane : Grid
 #endif
         composer = new(list.Display) { Picker = picker };
         status = new() { Picker = picker };
-        SizeChanged += (_, change) => composer.FitHeight(change.NewSize.Height);
+        SizeChanged += (_, change) =>
+        {
+            composer.FitHeight(change.NewSize.Height);
+            if (change.PreviousSize.Width != change.NewSize.Width)
+            {
+                FitInsets();
+            }
+        };
         status.ReadingWidth = composer.MaxWidth;
         composer.RegisterPropertyChangedCallback(MaxWidthProperty, (_, _) => status.ReadingWidth = composer.MaxWidth);
         statusHost.Child = status;
@@ -72,8 +79,8 @@ public sealed class ConversationPane : Grid
         AutomationProperties.SetLiveSetting(loading, AutomationLiveSetting.Polite);
 
         readBox.Child = readHint;
-        readBox.Padding = Tokens.Space("DvSpace4", "DvSpace3");
         readBox.BorderThickness = new(0, Tokens.Number("DvBorder"), 0, 0);
+        FitInsets();
         SetRow(composer, 1);
         SetRow(readBox, 1);
         SetRow(statusHost, 2);
@@ -170,6 +177,14 @@ public sealed class ConversationPane : Grid
     #endregion
 
     #region Private Methods
+
+    // Match the composer's phone inset so empty and read-only chrome share the same edge as the message list.
+    private void FitInsets()
+    {
+        var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
+        var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
+        center.Padding = readBox.Padding = new(inline);
+    }
 
     private void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
     {

@@ -5576,7 +5576,8 @@ async function checkConversationSearch(page, width) {
     await typeSearch(page, searchBox, 'zebra');
     const nothing = page.getByRole('heading', { name: 'Nothing matches “zebra”', exact: true });
     await nothing.waitFor({ state: 'attached', timeout: 10000 });
-    await page.getByRole('button', { name: 'Clear the search', exact: true }).last().dispatchEvent('click');
+    // Exercise the drawn button at its accessible position after the explanation wraps.
+    await clickOnCanvas(page, page.getByRole('button', { name: 'Clear the search', exact: true }).last());
     await nothing.waitFor({ state: 'detached', timeout: 10000 });
 
     await typeSearch(page, searchBox, 'lighthouse');

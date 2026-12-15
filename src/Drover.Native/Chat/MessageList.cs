@@ -161,7 +161,7 @@ public sealed class MessageList : Grid
         failure.Retry += async (_, _) => await (model?.Retry() ?? Task.CompletedTask);
 
         ApplyWidth();
-        column.Padding = new(Tokens.Number("DvSpace3"));
+        FitInsets();
         AutomationProperties.SetAutomationId(earlier, "MessageListEarlier");
         AutomationProperties.SetAutomationId(newest, "MessageListNewest");
         earlier.Click += (_, _) => ShowEarlier();
@@ -177,6 +177,7 @@ public sealed class MessageList : Grid
         // The column sits at the foot of the view while it is shorter than the view, and grows upward from there.
         floor.Children.Add(column);
         scroller.Content = floor;
+        SizeChanged += (_, _) => FitInsets();
         scroller.SizeChanged += (_, _) =>
         {
             floor.MinHeight = scroller.ActualHeight;
@@ -207,7 +208,6 @@ public sealed class MessageList : Grid
             ShowDay();
         };
 
-        liveEdge.Padding = new(Tokens.Number("DvSpace3"), 0, Tokens.Number("DvSpace3"), 0);
         live.HorizontalAlignment = HorizontalAlignment.Left;
         live.VerticalAlignment = VerticalAlignment.Bottom;
         liveEdge.Children.Add(live);
@@ -221,7 +221,6 @@ public sealed class MessageList : Grid
         SetRow(newestRow, 2);
         SetRow(liveEdge, 3);
         Children.Add(scroller);
-        newestRow.Padding = Tokens.Space("DvSpace3", "DvSpace1");
         newestRow.Children.Add(newest);
         newestRow.SizeChanged += (_, _) => RefreshJumpBounds();
         Children.Add(newestRow);
@@ -569,6 +568,18 @@ public sealed class MessageList : Grid
         {
             column.MaxWidth = liveEdge.MaxWidth = newestRow.MaxWidth = width;
         }
+    }
+
+    // Match the composer's phone inset so Jump, the live edge and the bubbles share one vertical edge on a Duo outer.
+    private void FitInsets()
+    {
+        var phone = ActualWidth > 0 && ActualWidth < (double)Styles.Dictionary["DvBreakPhone"];
+        var inline = Tokens.Number(phone ? "DvSpace2" : "DvSpace3");
+        var block = Tokens.Number("DvSpace3");
+        var jumpBlock = Tokens.Number("DvSpace1");
+        column.Padding = new(inline, block, inline, block);
+        liveEdge.Padding = new(inline, 0, inline, 0);
+        newestRow.Padding = new(inline, jumpBlock, inline, jumpBlock);
     }
 
     private void DisplayChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
