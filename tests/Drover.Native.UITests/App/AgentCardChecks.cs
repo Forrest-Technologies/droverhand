@@ -494,11 +494,11 @@ internal sealed partial class ScreenChecks
             Invoke(open);
             await Until("the takeover handler", () => openedScreen ? takeover : null);
 
-            var expand = CardAction(text, "Show all");
+            var expand = FileAction(text, "Show all");
             Require(expand.IsEnabled, "Show all should be enabled");
             Invoke(expand);
             await Until("the text file read handler", () => read ? text : null);
-            var play = CardAction(audio, "Play");
+            var play = FileAction(audio, "Play");
             Require(play.IsEnabled, "Play should be enabled");
             Require(Words(image).Contains("Sample chart."), "the image card shows its caption");
             Require(Words(text).Contains("Sample notes."), "the text card shows its caption");
@@ -603,6 +603,9 @@ internal sealed partial class ScreenChecks
 
     private static Button CardAction(DependencyObject card, string label) =>
         Descendants(card).OfType<Button>().Single(button => IsShown(button) && button.Content as string == label);
+
+    private static InlineAction FileAction(DependencyObject card, string label) =>
+        Descendants(card).OfType<InlineAction>().Single(action => IsShown(action) && action.Label == label);
 
     private static bool Clear(Brush? brush) => brush is SolidColorBrush solid && solid.Color.A == 0;
 
