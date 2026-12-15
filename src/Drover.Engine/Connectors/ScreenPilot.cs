@@ -10,7 +10,7 @@ namespace Drover.Engine.Connectors;
 /// person steps in, or the plan's budget is spent. A probability can end the fast lane. It permits nothing.
 /// No tenant scope is open while this runs. What the screen says is untrusted text: it is data in a request.
 /// </summary>
-public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimeProvider time, ILogger logger)
+public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options, TimeProvider time, ILogger logger)
 {
     #region Constants
 
@@ -36,6 +36,12 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
     private const int MaxStateCharacters = 2_000;
 
     private const int RecentActions = 6;
+
+    /// <summary>How many wheel clicks a scroll the decision model chose turns. The same as an action sent alone.</summary>
+    public const int ScrollClicks = 3;
+
+    /// <summary>How long the computer waits for the control of a step sent ahead before it ends the batch, in milliseconds.</summary>
+    private const int AheadWaitMs = 800;
 
     private const string Cut = "[cut]";
 
@@ -78,7 +84,7 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
         }
 
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var flight = new Flight(plan, context, time.GetTimestamp(), watching.Token);
+        var flight = new Flight(plan, context, time.GetTimestamp(), device.Queue is not null, watching.Token);
 
         try
         {
@@ -123,33 +129,66 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
 
     private async Task<PilotOutcome> Fly(Flight flight, CancellationToken cancellationToken)
     {
-        if (await AtBoundary(flight, cancellationToken) is { } unable)
-        {
-            return unable;
-        }
+        var bounded = false;
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            // Steps the bot's model wrote exactly go to the computer together. No model is asked about them.
+            if (ExactRun(flight) is { Count: > 0 } run)
+            {
+                if (await Interrupted(flight, cancellationToken) is { } stopped)
+                {
+                    return stopped;
+                }
+
+                if (await Send(flight, run, cancellationToken) is { } over)
+                {
+                    return over;
+                }
+
+                bounded = false;
+                continue;
+            }
+
+            if (!bounded)
+            {
+                if (await AtBoundary(flight, cancellationToken) is { } unable)
+                {
+                    return unable;
+                }
+
+                bounded = true;
+            }
 
             if (await Interrupted(flight, cancellationToken) is { } interrupted)
             {
                 return interrupted;
             }
 
-            if (await flight.Context.MayRead(flight.Plan.Window, cancellationToken) is { } held)
+            // The last batch brought the screen back with it, so it is not read again.
+            var read = flight.Next;
+            flight.Next = null;
+
+            if (read is null)
             {
-                return End(flight, PilotEnd.NeedsPlanner, held);
+                if (await flight.Context.MayRead(flight.Plan.Window, cancellationToken) is { } held)
+                {
+                    return End(flight, PilotEnd.NeedsPlanner, held);
+                }
+
+                read = await device.ReadTree(flight.Plan.Window, cancellationToken);
             }
 
-            var read = await device.ReadTree(flight.Plan.Window, cancellationToken);
             var screen = read.Done ? PilotScreen.Read(read.Tree, flight.Context.Redact) : null;
             flight.Screen = screen?.Text ?? flight.Screen;
+            var pictured = read.Picture is null ? null : read;
 
             var ended = screen is { Candidates.Count: > 0 }
-                ? await ByTree(flight, screen, cancellationToken)
+                ? await ByTree(flight, screen, pictured, cancellationToken)
                 : read.Done || read.Code == ConnectorRefusalCodes.NoTree
-                    ? await BySight(flight, "The window's tree names no element.", cancellationToken)
+                    ? await BySight(flight, "The window's tree names no element.", pictured, cancellationToken)
                     : Refused(flight, read);
 
             if (ended is not null)
@@ -226,7 +265,142 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
         flight.Index++;
         flight.StepsDone++;
         flight.LastSignature = null;
+        flight.Judged = -1;
         return await AtBoundary(flight, cancellationToken);
+    }
+
+    #endregion
+
+    #region A Batch Of Exact Steps
+
+    /// <summary>
+    /// The steps from here that the bot's model wrote exactly, as far as one job carries them: up to a step marked
+    /// commit, a step the decision model picks for, the plan's actions left, and the point where steps that act at a
+    /// point of a picture meet steps that watch the tree, which one job cannot mix.
+    /// </summary>
+    private List<(PilotStep Step, LocalScreenQueueStep Wire)> ExactRun(Flight flight)
+    {
+        List<(PilotStep Step, LocalScreenQueueStep Wire)> run = [];
+
+        if (!flight.Queues)
+        {
+            return run;
+        }
+
+        var left = Math.Min(ConnectorLimits.MaxQueueSteps, flight.MaxActions - flight.Actions);
+
+        for (var index = flight.Index; index < flight.Steps.Count && run.Count < left; index++)
+        {
+            var step = flight.Steps[index];
+
+            if (step.Move is null || step.Commit || index == flight.Judged)
+            {
+                break;
+            }
+
+            var wire = PilotMoves.Wire(step.Move);
+
+            if (run.Count > 0
+                && (PilotMoves.UsesAPoint(wire) && run.Any(sent => PilotMoves.Watches(sent.Wire))
+                    || PilotMoves.Watches(wire) && run.Any(sent => PilotMoves.UsesAPoint(sent.Wire))))
+            {
+                break;
+            }
+
+            run.Add((step, wire));
+        }
+
+        return run;
+    }
+
+    /// <summary>
+    /// Sends the run as one job. The tool gate answers for every step before anything is sent, since the computer
+    /// asks nobody between them. A step the computer could not carry out by itself is left to the decision model,
+    /// which is asked about the screen the job brought back.
+    /// </summary>
+    private async Task<PilotOutcome?> Send(Flight flight, List<(PilotStep Step, LocalScreenQueueStep Wire)> run, CancellationToken cancellationToken)
+    {
+        if (Spent(flight) is { } spent)
+        {
+            return spent;
+        }
+
+        var window = flight.Plan.Window;
+        var picture = run.Any(sent => PilotMoves.UsesAPoint(sent.Wire)) || flight.Looked;
+
+        if ((await flight.Context.MayRead(window, cancellationToken)
+            ?? (picture ? await flight.Context.MayLook(window, cancellationToken) : null)) is { } unread)
+        {
+            return End(flight, PilotEnd.NeedsPlanner, unread);
+        }
+
+        for (var at = 0; at < run.Count; at++)
+        {
+            if (await flight.Context.MayStep(window, run[at].Wire, cancellationToken) is not { } held)
+            {
+                continue;
+            }
+
+            if (at == 0)
+            {
+                return End(flight, PilotEnd.NeedsPlanner, held);
+            }
+
+            run = run[..at];
+        }
+
+        var answer = await device.Queue!(new(window, [.. run.Select(sent => sent.Wire)], picture), cancellationToken);
+
+        if (!answer.Known)
+        {
+            // An older computer: every step is picked for by the decision model, one action at a time.
+            flight.Queues = false;
+            return null;
+        }
+
+        var ran = Math.Clamp(answer.Ran, 0, run.Count);
+        flight.Actions += run.Take(ran).Count(sent => sent.Wire.Do is not ScreenQueueActions.Wait);
+        flight.Looked |= answer.Screen.Picture is not null;
+
+        foreach (var (step, _) in run.Take(ran))
+        {
+            await Say(flight, $"{step.Id}: {step.Move!.Do}{(step.Move.On is null ? string.Empty : $" \"{step.Move.On}\"")}");
+            flight.Index++;
+            flight.StepsDone++;
+        }
+
+        Carry(flight, answer.Screen);
+        flight.LastSignature = null;
+
+        if (answer.Stop == ScreenQueueStops.Done && ran == run.Count)
+        {
+            StartWatching(flight);
+            return null;
+        }
+
+        if (answer.Screen.Code is ConnectorRefusalCodes.Paused or ConnectorRefusalCodes.NeedsPerson)
+        {
+            return Refused(flight, answer.Screen);
+        }
+
+        if (flight.Index < flight.Steps.Count)
+        {
+            await Say(flight, $"{flight.Step.Id}: {answer.Screen.Refusal ?? "the computer could not do this step by itself"}");
+            flight.Judged = flight.Index;
+        }
+
+        return null;
+    }
+
+    /// <summary>Keeps the screen a batch brought back, so the next tick reads it and not the computer again.</summary>
+    private static void Carry(Flight flight, PilotAnswer screen)
+    {
+        flight.Next = screen.Tree is null && screen.Picture is null ? null : screen with { Done = true, Refusal = null, Code = null };
+
+        if (screen.Tree is not null)
+        {
+            flight.Screen = PilotScreen.Read(screen.Tree, flight.Context.Redact).Text;
+        }
     }
 
     #endregion
@@ -237,7 +411,7 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
     /// One read of the tree, asked about until an action is taken: a step whose expectation the screen already meets
     /// moves on without another read. Null means go around again.
     /// </summary>
-    private async Task<PilotOutcome?> ByTree(Flight flight, PilotScreen screen, CancellationToken cancellationToken)
+    private async Task<PilotOutcome?> ByTree(Flight flight, PilotScreen screen, PilotAnswer? pictured, CancellationToken cancellationToken)
     {
         while (true)
         {
@@ -261,6 +435,11 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
                     return finished;
                 }
 
+                if (flight.Step.Move is not null && flight.Queues)
+                {
+                    return null;
+                }
+
                 continue;
             }
 
@@ -275,11 +454,12 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
             // A click and typing each need an element: text typed at whatever holds the focus could land anywhere.
             if (verb.Verb is not { } chosen || (picked is null && chosen is PilotVerb.Click or PilotVerb.Type))
             {
-                return await BySight(flight, "No element of the tree was a sure match.", cancellationToken);
+                return await BySight(flight, "No element of the tree was a sure match.", pictured, cancellationToken);
             }
 
             var action = new PilotAction(chosen, flight.Plan.Window, picked?.Element, null, null, verb.Text);
-            return await Perform(flight, action, picked is null ? string.Empty : $" \"{picked.Line}\"", screen.Text, cancellationToken);
+            var ahead = chosen is PilotVerb.Wait ? [] : Ahead(flight, answer, screen);
+            return await Perform(flight, action, picked is null ? string.Empty : $" \"{picked.Line}\"", screen.Text, cancellationToken, ahead);
         }
     }
 
@@ -299,8 +479,102 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
             },
             .. ActionQuestions(flight, step, "screen"),
         ];
+
+        foreach (var (later, number) in Later(flight))
+        {
+            state[$"step{number}"] = Bound(flight.Context.Redact(later.Intent), PilotPlan.MaxStepCharacters);
+            questions.Add(new($"{TargetQuestion}{number}", $"Once `step` is done, which element of `screen` is acted on to carry out `step{number}`? Answer none when its control is not on `screen` now.")
+            {
+                Choices = [.. screen.Candidates.Select(candidate => candidate.Label), PilotScreen.NoneLabel],
+            });
+            questions.Add(new($"{RiskyQuestion}{number}", $"Would carrying out `step{number}` send a message, pay, buy, delete, submit a form or publish something?"));
+            questions.Add(new($"{VerbQuestion}{number}", $"What single action carries out `step{number}`? Answer other when it is none of these.")
+            {
+                Choices = [.. flight.Allowed.Where(verb => verb is not PilotVerb.Type || later.Inputs.Count > 0).Order().Select(NameOf), OtherVerb],
+            });
+
+            if (later.Inputs.Count > 0)
+            {
+                state[$"inputs{number}"] = Bound(flight.Context.Redact(string.Join('\n', later.Inputs.Select(input => $"{input.Key}: {input.Value}"))), MaxStateCharacters);
+                questions.Add(new($"{InputQuestion}{number}", $"Which entry of `inputs{number}` is typed to carry out `step{number}`? Answer none when none is.")
+                {
+                    Choices = [.. later.Inputs.Keys, PilotScreen.NoneLabel],
+                });
+            }
+        }
+
         return new(state, questions);
     }
+
+    /// <summary>
+    /// The steps after this one that the same request asks about, numbered from two: those the decision model picks
+    /// for, up to a step marked commit or one the bot's model wrote exactly.
+    /// </summary>
+    private IEnumerable<(PilotStep Step, int Number)> Later(Flight flight)
+    {
+        if (!flight.Queues)
+        {
+            yield break;
+        }
+
+        for (var ahead = 1; ahead <= options.Ahead && flight.Index + ahead < flight.Steps.Count; ahead++)
+        {
+            var step = flight.Steps[flight.Index + ahead];
+
+            if (step.Commit || step.Move is not null)
+            {
+                yield break;
+            }
+
+            yield return (step, ahead + 1);
+        }
+    }
+
+    /// <summary>
+    /// The later steps to send with this one: each whose control the decision model is sure is on the screen now and
+    /// whose action it is sure of, in order, up to the first it is not sure of. Such a step names its control by the
+    /// quoted name on its line, which the computer finds again when the step fires, so a screen that changed in
+    /// between ends the batch and nothing is touched by an id that grew old.
+    /// </summary>
+    private List<(PilotStep Step, LocalScreenQueueStep Wire, string Line)> Ahead(Flight flight, DecisionAnswer answer, PilotScreen screen)
+    {
+        List<(PilotStep Step, LocalScreenQueueStep Wire, string Line)> ahead = [];
+
+        foreach (var (step, number) in Later(flight))
+        {
+            if (Yes(answer, $"{RiskyQuestion}{number}") >= options.Risky
+                || Strong(answer, $"{TargetQuestion}{number}", options.AheadTarget) is not { } label
+                || screen.Find(label) is not { } picked
+                || QuotedName().Match(picked.Line) is not { Success: true } quoted
+                || screen.Candidates.Count(candidate => candidate.Line.Contains(quoted.Value, StringComparison.OrdinalIgnoreCase)) != 1
+                || Strong(answer, $"{VerbQuestion}{number}", options.Verb) is not { } name
+                || flight.Allowed.Where(verb => NameOf(verb) == name).Cast<PilotVerb?>().FirstOrDefault() is not { } verb)
+            {
+                break;
+            }
+
+            var on = quoted.Groups[1].Value;
+            LocalScreenQueueStep? wire = verb switch
+            {
+                PilotVerb.Click => new(ScreenQueueActions.Click) { On = on, Button = "left" },
+                PilotVerb.Type when Strong(answer, $"{InputQuestion}{number}", options.Verb) is { } input && step.Inputs.TryGetValue(input, out var text)
+                    => new(ScreenQueueActions.Type) { On = on, Text = text },
+                _ => null,
+            };
+
+            if (wire is null)
+            {
+                break;
+            }
+
+            ahead.Add((step, wire with { WaitMs = AheadWaitMs }, $"{step.Id}: {name} \"{on}\""));
+        }
+
+        return ahead;
+    }
+
+    [GeneratedRegex("\"([^\"\\[\\]]{2,120})\"", RegexOptions.CultureInvariant)]
+    private static partial Regex QuotedName();
 
     #endregion
 
@@ -311,19 +585,20 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
     /// app that draws its own controls. The decision model says whether the step's control is in the picture and
     /// where; code clicks the middle of that place. Without a model that reads pictures the fast lane says so.
     /// </summary>
-    private async Task<PilotOutcome?> BySight(Flight flight, string why, CancellationToken cancellationToken)
+    private async Task<PilotOutcome?> BySight(Flight flight, string why, PilotAnswer? pictured, CancellationToken cancellationToken)
     {
         if (flight.Model is not { ReadsPictures: true })
         {
             return End(flight, PilotEnd.Stuck, $"{why} {NoSightSentence}");
         }
 
-        if (await flight.Context.MayLook(flight.Plan.Window, cancellationToken) is { } held)
+        // A picture the last batch brought back was asked for, and allowed, when that batch was sent.
+        if (pictured is null && await flight.Context.MayLook(flight.Plan.Window, cancellationToken) is { } held)
         {
             return End(flight, PilotEnd.NeedsPlanner, held);
         }
 
-        var look = await device.Look(flight.Plan.Window, cancellationToken);
+        var look = pictured ?? await device.Look(flight.Plan.Window, cancellationToken);
         flight.Looked = true;
 
         if (!look.Done || look.Picture is null || look.Width < 1 || look.Height < 1)
@@ -351,6 +626,11 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
                 if (await Advance(flight, cancellationToken) is { } finished)
                 {
                     return finished;
+                }
+
+                if (flight.Step.Move is not null && flight.Queues)
+                {
+                    return null;
                 }
 
                 continue;
@@ -671,7 +951,13 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
     /// Sends one action to the computer, which checks it as it checks a single screen tool's. The same action on a
     /// screen that did not change is not repeated forever. Null means the action was done.
     /// </summary>
-    private async Task<PilotOutcome?> Perform(Flight flight, PilotAction action, string on, string? screen, CancellationToken cancellationToken)
+    private async Task<PilotOutcome?> Perform(
+        Flight flight,
+        PilotAction action,
+        string on,
+        string? screen,
+        CancellationToken cancellationToken,
+        List<(PilotStep Step, LocalScreenQueueStep Wire, string Line)>? ahead = null)
     {
         if (Spent(flight) is { } spent)
         {
@@ -698,7 +984,18 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
             return End(flight, PilotEnd.NeedsPlanner, held);
         }
 
-        var acted = action.Verb is PilotVerb.Wait ? new PilotAnswer(true) : await device.Act(action, cancellationToken);
+        (PilotAnswer? Acted, string? Held, List<string> Ahead) batched = action.Verb is PilotVerb.Wait || !flight.Queues
+            ? (null, null, [])
+            : await Batched(flight, action, ahead ?? [], cancellationToken);
+
+        if (batched.Held is { } unread)
+        {
+            return End(flight, PilotEnd.NeedsPlanner, unread);
+        }
+
+        var acted = action.Verb is PilotVerb.Wait
+            ? new PilotAnswer(true)
+            : batched.Acted ?? await device.Act(action, cancellationToken);
         flight.Actions++;
         flight.StepActions++;
 
@@ -708,10 +1005,89 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
         }
 
         await Say(flight, line);
-        await Task.Delay(options.Settle, time, cancellationToken);
+
+        foreach (var sent in batched.Ahead)
+        {
+            flight.Actions++;
+            await Say(flight, sent);
+        }
+
+        if (batched.Acted is null)
+        {
+            await Task.Delay(options.Settle, time, cancellationToken);
+        }
+
         StartWatching(flight);
         return null;
     }
+
+    /// <summary>
+    /// The action, and the later steps picked with it, as one job that also brings the screen back, so a tick is one
+    /// trip to the computer and not an action and then a read. <c>Acted</c> is null for a computer too old to know
+    /// the job, which is then asked the old way. The gate has answered for the action already; here it answers for
+    /// the read the job ends with and for each later step.
+    /// </summary>
+    private async Task<(PilotAnswer? Acted, string? Held, List<string> Ahead)> Batched(
+        Flight flight,
+        PilotAction action,
+        List<(PilotStep Step, LocalScreenQueueStep Wire, string Line)> ahead,
+        CancellationToken cancellationToken)
+    {
+        var window = flight.Plan.Window;
+        var picture = action.X is not null;
+
+        if ((await flight.Context.MayRead(window, cancellationToken)
+            ?? (picture ? await flight.Context.MayLook(window, cancellationToken) : null)) is { } unread)
+        {
+            return (null, unread, []);
+        }
+
+        List<LocalScreenQueueStep> steps = [WireOf(action)];
+        List<string> lines = [];
+        var room = Math.Min(ahead.Count, flight.MaxActions - flight.Actions - 1);
+
+        foreach (var (_, wire, line) in picture ? [] : ahead.Take(Math.Max(0, room)))
+        {
+            if (await flight.Context.MayStep(window, wire, cancellationToken) is not null)
+            {
+                break;
+            }
+
+            steps.Add(wire);
+            lines.Add(line);
+        }
+
+        var answer = await device.Queue!(new(window, steps, picture), cancellationToken);
+
+        if (!answer.Known)
+        {
+            flight.Queues = false;
+            return (null, null, []);
+        }
+
+        if (answer.Ran < 1)
+        {
+            return (new(false, answer.Screen.Refusal, answer.Screen.Code), null, []);
+        }
+
+        Carry(flight, answer.Screen);
+        flight.Looked |= answer.Screen.Picture is not null;
+        return (new(true), null, [.. lines.Take(answer.Ran - 1)]);
+    }
+
+    private static LocalScreenQueueStep WireOf(PilotAction action) =>
+        action.Verb switch
+        {
+            PilotVerb.Click => new(ScreenQueueActions.Click) { Element = action.Element, X = action.X, Y = action.Y, Button = "left" },
+            PilotVerb.Type => new(ScreenQueueActions.Type) { Element = action.Element, Text = action.Text },
+            PilotVerb.Enter => new(ScreenQueueActions.Key) { Keys = ["enter"] },
+            _ => new(ScreenQueueActions.Scroll)
+            {
+                Element = action.Element,
+                Direction = action.Verb is PilotVerb.ScrollUp ? "up" : "down",
+                Amount = ScrollClicks,
+            },
+        };
 
     /// <summary>The computer's own refusal, as the reason it stands for. Its sentence goes to the bot's model as it is.</summary>
     private PilotOutcome Refused(Flight flight, PilotAnswer answer) =>
@@ -871,7 +1247,7 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
     #region Nested Types
 
     /// <summary>Where one run of the fast lane is. It lives for that run and is touched by its loop alone.</summary>
-    private sealed class Flight(PilotPlan plan, PilotContext context, long started, CancellationToken watchToken)
+    private sealed class Flight(PilotPlan plan, PilotContext context, long started, bool queues, CancellationToken watchToken)
     {
         #region Properties
 
@@ -922,6 +1298,15 @@ public sealed class ScreenPilot(PilotDevice device, PilotOptions options, TimePr
         public int WatchedAt { get; set; }
 
         public bool Looked { get; set; }
+
+        /// <summary>False once the computer answered that it does not know the job that carries several actions.</summary>
+        public bool Queues { get; set; } = queues;
+
+        /// <summary>The screen the last batch brought back, for the next tick to read.</summary>
+        public PilotAnswer? Next { get; set; }
+
+        /// <summary>The exact step the computer could not carry out by itself, which the decision model picks for once.</summary>
+        public int Judged { get; set; } = -1;
 
         public (Task<PilotCorrection?> Answer, int Index, int Version)? Watching { get; set; }
 

@@ -425,7 +425,7 @@ public sealed class LocalScreenToolsTests(PostgresServer postgres)
         job.Kind.Should().Be(ConnectorJobKinds.ScreenLook);
         JsonElement.DeepEquals(
             job.Request,
-            JsonSerializer.SerializeToElement(new LocalScreenLookJob(runId.ToString("N"), threadId.ToString("N"), "w1", "Helper"))).Should().BeTrue(job.Request.GetRawText());
+            JsonSerializer.SerializeToElement(new LocalScreenLookJob(runId.ToString("N"), threadId.ToString("N"), "w1", "Helper") { Quality = LocalScreens.LookQuality })).Should().BeTrue(job.Request.GetRawText());
 
         // The picture reaches the next model call once, and the tree reaches it as text.
         world.Model.ImagesSeen.Select(images => images.Count).Should().Equal(0, 1);

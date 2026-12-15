@@ -345,15 +345,23 @@ public static class LocalScreenTools
             PilotName,
             "Work through a plan on my computer",
             $"""
-            Carries out a short plan in one window, fast: a small decision model picks each click, key and scroll
-            from what the screen shows, so you spend one call where local_click and local_type would take many. Use
-            it for routine stretches such as filling a form or stepping through menus. Look at the window first,
-            then write steps that each say what to do (intent) and what the screen shows once it is done (expect).
-            The small model only selects; it cannot write. Text to type comes from a step's inputs, so put every
-            value there. Mark commit true on a step that sends, pays, buys, deletes, submits or publishes: the plan
-            stops before it and you do that step yourself. The result says why it stopped (done, stuck,
-            needs_planner, needs_person, person_took_over, steered, budget, device_gone), at which step, and the
-            screen then. Go on from there with the other screen tools or a new plan. {NeverAPassword} {Untrusted}
+            Carries out a plan in one window, fast, without you in between. Use it whenever the next stretch is more
+            than two actions: one call here replaces a look, a turn of yours and a call for every action. Look at
+            the window once, then write the steps.
+            Write a step exactly when you know what to do: do (tap, double_tap, right_click, long_press, hold,
+            swipe, drag, pinch_in, pinch_out, touch, type, key, scroll, wait), where (on, the text the control
+            shows, or x and y in the last picture), and what the screen shows when it is time (see) or stops showing
+            (gone). The computer carries out exact steps by itself, each the moment the screen shows what it
+            watches for, and waits at most waitMs for that. When a wait runs out or a control is not found, it stops
+            there and a small decision model looks at the screen and picks the action for that step.
+            A step with no do says what to do in words (intent) and what the screen shows once it is done (expect):
+            the decision model picks each click, key and scroll for it, and sends several at once when their
+            controls are already on the screen.
+            For a game or an app that draws its own controls, act by x and y, and use hold with ms to keep a finger
+            down. Text to type comes only from a step's inputs. Mark commit true on a step that sends, pays, buys,
+            deletes, submits or publishes: the plan stops before it and you do that step yourself. The result says
+            why it stopped (done, stuck, needs_planner, needs_person, person_took_over, steered, budget,
+            device_gone), at which step, and the screen then, so you need no look to go on. {NeverAPassword} {Untrusted}
             """,
             $$"""
             {{WindowProperty.Trim()}},
@@ -372,9 +380,48 @@ public static class LocalScreenTools
                             "description": "Names and the exact texts this step may type. At most {{PilotPlan.MaxInputs}}."
                         },
                         "commit": { "type": "boolean", "description": "True for a step that cannot be undone. The plan stops before it." },
-                        "hint": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}} }
+                        "hint": { "type": "string", "maxLength": {{PilotPlan.MaxStepCharacters}} },
+                        "do": { "type": "string", "enum": [{{string.Join(", ", PilotMoves.All.Select(move => $"\"{move}\""))}}], "description": "The exact action. Leave it out to let the decision model pick." },
+                        "on": { "type": "string", "maxLength": {{ConnectorLimits.MaxWatchCharacters}}, "description": "Text the control shows. The computer finds the control by it when the step fires." },
+                        "x": { "type": "integer", "minimum": 0, "description": "A point in the last picture's pixels, with y, for a screen that has no tree." },
+                        "y": { "type": "integer", "minimum": 0 },
+                        "toOn": { "type": "string", "maxLength": {{ConnectorLimits.MaxWatchCharacters}}, "description": "Where a swipe or drag ends, by the text there." },
+                        "toX": { "type": "integer", "minimum": 0 },
+                        "toY": { "type": "integer", "minimum": 0 },
+                        "direction": { "type": "string", "enum": ["up", "down", "left", "right"], "description": "For a scroll, or a swipe that names no end." },
+                        "ms": { "type": "integer", "minimum": 1, "maximum": {{ConnectorLimits.MaxTouchMs}}, "description": "How long a hold, swipe, drag, pinch or wait lasts." },
+                        "see": { "type": "string", "maxLength": {{ConnectorLimits.MaxWatchCharacters}}, "description": "Text the screen must show before the step acts." },
+                        "gone": { "type": "string", "maxLength": {{ConnectorLimits.MaxWatchCharacters}}, "description": "Text the screen must no longer show before the step acts." },
+                        "waitMs": { "type": "integer", "minimum": 0, "maximum": {{ConnectorLimits.MaxQueueWaitMs}}, "description": "How long to wait for see, gone and on before stopping to ask the decision model. {{PilotMoves.DefaultWaitMs}} when left out." },
+                        "input": { "type": "string", "description": "For type: the name of the entry of inputs to type." },
+                        "keys": { "type": "array", "items": { "type": "string" }, "maxItems": {{ConnectorLimits.MaxKeysAtOnce}}, "description": "For key: the keys pressed together, named as local_key names them." },
+                        "amount": { "type": "integer", "minimum": 1, "maximum": {{ConnectorLimits.MaxScrollClicks}} },
+                        "fingers": {
+                            "type": "array", "maxItems": {{ConnectorLimits.MaxStrokes}},
+                            "description": "For touch: each finger's path. All fingers are down together.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "points": {
+                                        "type": "array", "minItems": 1, "maxItems": {{ConnectorLimits.MaxStrokePoints}},
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "on": { "type": "string" }, "x": { "type": "integer" }, "y": { "type": "integer" },
+                                                "dx": { "type": "number", "minimum": -1, "maximum": 1, "description": "Moves the point by this share of the window's shorter side." },
+                                                "dy": { "type": "number", "minimum": -1, "maximum": 1 }
+                                            }
+                                        }
+                                    },
+                                    "ms": { "type": "integer", "minimum": 1 },
+                                    "startMs": { "type": "integer", "minimum": 0 },
+                                    "holdMs": { "type": "integer", "minimum": 0 }
+                                },
+                                "required": ["points", "ms"]
+                            }
+                        }
                     },
-                    "required": ["intent", "expect"]
+                    "required": ["intent"]
                 }
             },
             "budget": {

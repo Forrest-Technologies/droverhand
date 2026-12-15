@@ -33,7 +33,7 @@ public sealed class LocalPilot(
     public const string LookAgainSentence =
         "The fast lane took its own pictures of this window at another size. Call local_look again before you click by a point.";
 
-    private const int ScrollClicks = 3;
+    private const int ScrollClicks = ScreenPilot.ScrollClicks;
 
     #endregion
 
@@ -77,6 +77,7 @@ public sealed class LocalPilot(
             MayRead = (window, token) => Held(seat, LocalScreenTools.LookName, new JsonObject { ["window"] = window, ["treeOnly"] = true }, token),
             MayLook = (window, token) => Held(seat, LocalScreenTools.LookName, new JsonObject { ["window"] = window }, token),
             MayAct = (action, token) => Held(seat, ToolOf(action.Verb), Arguments(action), token),
+            MayStep = (window, step, token) => HeldStep(seat, window, step, token),
             Spend = () => Spend(call),
             Steered = token => Steered(call, token),
             Say = line => call.Output(new ToolOutputChunk(ToolOutputChunk.Stdout, $"{line}\n")),
@@ -102,7 +103,7 @@ public sealed class LocalPilot(
             actions = outcome.Actions,
             seconds = Math.Round(outcome.ElapsedMs / 1000.0, 1),
             note = outcome.Note,
-            screen = outcome.Reason is PilotEnd.Done || outcome.Screen is null ? null : $"{LabelsSentence}\n{outcome.Screen}",
+            screen = outcome.Screen is null ? null : $"{LabelsSentence}\n{outcome.Screen}",
             beforeAPoint = outcome.Looked ? LookAgainSentence : null,
         });
     }
@@ -204,6 +205,39 @@ public sealed class LocalPilot(
             : null;
     }
 
+    /// <summary>
+    /// Asks the tool gate about one step of a batch as the call of the screen tool it stands for: a click or a touch
+    /// as local_click, typing as local_type, keys as local_key, a scroll as local_scroll. A wait touches nothing and
+    /// is not asked about. A step whose tool the run was not offered does not run.
+    /// </summary>
+    private static async Task<string?> HeldStep(Seat seat, string window, LocalScreenQueueStep step, CancellationToken cancellationToken)
+    {
+        if (step.Do is ScreenQueueActions.Wait)
+        {
+            return null;
+        }
+
+        var tool = step.Do switch
+        {
+            ScreenQueueActions.Type => LocalScreenTools.TypeName,
+            ScreenQueueActions.Key => LocalScreenTools.KeyName,
+            ScreenQueueActions.Scroll => LocalScreenTools.ScrollName,
+            _ => LocalScreenTools.ClickName,
+        };
+
+        if (!seat.Call.IsToolOffered(tool))
+        {
+            return $"This bot was not given {BuiltinTool.ModelName(tool)}, which a step of the plan needs.";
+        }
+
+        // Everything the step would do is in what the gate and its rules read, under the names the step uses.
+        var arguments = JsonSerializer.SerializeToNode(step)!.AsObject();
+        arguments.Remove("do");
+        arguments.Remove("waitMs");
+        arguments["window"] = window;
+        return await Held(seat, tool, arguments, cancellationToken);
+    }
+
     /// <summary>Each step of a plan counts as one model call of the run, so the run's own limits end a plan too.</summary>
     private static async Task<string?> Spend(BuiltinToolCall call)
     {
@@ -239,7 +273,54 @@ public sealed class LocalPilot(
         new(
             (window, token) => ReadTree(seat, window, token),
             (window, token) => Look(seat, window, token),
-            (action, token) => Act(seat, action, token));
+            (action, token) => Act(seat, action, token))
+        {
+            Queue = (batch, token) => Queue(seat, batch, token),
+        };
+
+    /// <summary>
+    /// Sends a batch as one job and reads what it came to. A result that is not a queue's comes from a computer too
+    /// old to know the job, or from a refusal before anything ran; a refusal with its word is kept as one.
+    /// </summary>
+    private async Task<PilotBatchAnswer> Queue(Seat seat, PilotBatch batch, CancellationToken cancellationToken)
+    {
+        var settings = options.Value;
+        var request = new LocalScreenQueueJob(seat.Run, seat.Conversation, batch.Window, batch.Steps, seat.Bot)
+        {
+            SettleMs = (int)Math.Clamp(settings.Settle.TotalMilliseconds, 0, 2000),
+            Picture = batch.Picture,
+            Side = batch.Picture ? Math.Clamp(settings.PictureSide, ConnectorLimits.MinPictureSide, ConnectorLimits.MaxPictureSide) : null,
+            Quality = batch.Picture && settings.PictureQuality is >= 1 and <= 100 ? settings.PictureQuality : null,
+        };
+        var payload = JsonSerializer.SerializeToElement(request);
+        var outcome = batch.Picture
+            ? await broker.RunScreenJob(seat.Call, seat.Computer.Id, ConnectorJobKind.ScreenClick, payload, cancellationToken)
+            : await broker.RunJob(seat.Call, seat.Computer.Id, ConnectorJobKind.ScreenClick, payload, cancellationToken);
+
+        if (outcome.IsError)
+        {
+            var refused = Refusal(outcome);
+            return new(refused.Code is not null, 0, ScreenQueueStops.Refused, refused);
+        }
+
+        if (!outcome.Result.TryGetProperty("stop", out _) || Read<LocalScreenQueueResult>(outcome) is not { } result)
+        {
+            var other = Read<LocalScreenActionResult>(outcome);
+            return new(other?.Reason is not null, 0, ScreenQueueStops.Refused, new(false, other?.Note, other?.Reason));
+        }
+
+        var screen = new PilotAnswer(result.Stop == ScreenQueueStops.Done, string.IsNullOrWhiteSpace(result.Note) ? null : result.Note, result.Reason)
+        {
+            Tree = result.Tree,
+            TreeTruncated = result.Truncated,
+        };
+
+        return outcome.Picture is { Length: > 0 } picture
+            && PictureFormat.MediaType(picture) is { } mediaType
+            && PictureFormat.Size(picture) is { } size
+                ? new(true, result.Ran, result.Stop, screen with { Picture = new DecisionPicture(picture, mediaType), Width = size.Width, Height = size.Height })
+                : new(true, result.Ran, result.Stop, screen);
+    }
 
     private async Task<PilotAnswer> ReadTree(Seat seat, string window, CancellationToken cancellationToken)
     {

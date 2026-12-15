@@ -934,6 +934,8 @@ public sealed class ConnectorBroker(
             && request.TryGetProperty("treeOnly", out var tree) && tree.ValueKind is JsonValueKind.True
                 => ConnectorJobKinds.ScreenTree,
         ConnectorJobKind.ScreenLook => ConnectorJobKinds.ScreenLook,
+        ConnectorJobKind.ScreenClick when request.ValueKind is JsonValueKind.Object
+            && request.TryGetProperty("steps", out _) => ConnectorJobKinds.ScreenQueue,
         ConnectorJobKind.ScreenClick => ConnectorJobKinds.ScreenClick,
         ConnectorJobKind.ScreenType => ConnectorJobKinds.ScreenType,
         ConnectorJobKind.ScreenKey when request.ValueKind is JsonValueKind.Object

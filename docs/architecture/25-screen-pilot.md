@@ -19,11 +19,17 @@ The split of work is fixed:
 | Field | Meaning |
 | --- | --- |
 | `intent` | What to do, in one sentence. Required. |
-| `expect` | What the screen shows once the step is done. Required: it is how code learns the step is over. |
+| `expect` | What the screen shows once the step is done. Required for a step without `do`: it is how code learns the step is over. |
 | `inputs` | Names and the exact texts the step may type. The only source of typed text. |
 | `find` | What the control looks like, for a screen read by picture. |
 | `commit` | True for a step that sends, pays, buys, deletes, submits or publishes. The fast lane stops before it. |
 | `hint`, `id` | A note for the decision model, and a name for the step in the result. |
+| `do` | An exact move, when the bot already knows it: `tap`, `double_tap`, `right_click`, `long_press`, `hold`, `swipe`, `drag`, `pinch_in`, `pinch_out`, `touch`, `type`, `key`, `scroll`, `wait`. A step with `do` is run by the device with no decision request. |
+| `on`, `x` and `y` | Where: the words on the control, or a point in the last picture of the window. With neither, a touch lands in the middle of the window. |
+| `toOn`, `toX` and `toY`, `direction` | Where a `drag` or `swipe` ends, or which way it goes. |
+| `ms`, `fingers` | How long a `hold`, `long_press`, `swipe`, `drag` or `wait` lasts, and the fingers of a `touch` (1 to 5). |
+| `see`, `gone`, `waitMs` | Words the window must show, or must no longer show, before the move is made, and how long the device waits for that (2000 ms when not given, 30 s at most). |
+| `input`, `keys`, `amount` | Which of the step's `inputs` a `type` writes, the keys of a `key`, and the clicks of a `scroll`. |
 
 `PilotPlan` bounds everything when the call arrives: 20 steps, 300 characters a sentence, 8 inputs a step. An input that looks like a password or a key is refused, as `local.type` refuses to be the way a password is typed: a plan is a tool argument, so it is in the run's events.
 
@@ -39,9 +45,25 @@ The split of work is fixed:
 
 When the tree names no usable element (a game, a canvas, an app that draws its own controls), the tick is done **by sight**: one picture, and the decision model says whether the step's control is in it and where. Code clicks the middle of that place.
 
+## A batch on the device
+
+A round trip to the server for every action is most of what made the first version slow, so actions travel in batches. One `screen_queue` job carries up to 24 steps. The computer runs them in order with no server between them, and answers once: how many ran, why it stopped (`done`, `timeout`, `ambiguous`, `refused`), and the screen as it is afterwards, as a tree or as a picture. `ScreenJobs` checks each step exactly as it checks the same action sent as its own job: the app's yes, pause, the session's holder, a password field, its limits. A refusal ends the batch there.
+
+A step may wait before it acts. `see` and `gone` are words the window's tree must show or must have lost; the computer reads the tree every 80 ms and acts the moment the condition holds. `on` names a control by its words, so the computer finds it on the screen it has now and never by an id from an older read. When the wait runs out, or the words name two controls, the batch stops and the rest of it is not run. A batch does not mix steps by picture point with steps that watch the tree, because a tree read drops the picture a point is placed by.
+
+Three things use it:
+
+- **Exact steps.** Consecutive steps with `do` go as one batch with no decision request. A step the computer could not do alone comes back to the decision model with the screen the batch returned. An exact step is counted done when the computer ran it; the decision model is not asked to confirm it.
+- **One trip per judged action.** A chosen action goes as a batch of one that also returns the screen, so a tick is one device trip and not a read and an action.
+- **Steps ahead.** The request that picks this step's action also asks about the next steps (`Ahead`). Those the decision model is confident are on the screen now (`AheadTarget`) and not risky ride in the same batch, named by their words and given 800 ms to appear. A `commit` step is never in a batch.
+
+A computer that does not know `screen_queue` answers without a stop word, and the fast lane goes back to one job per action for the rest of the plan.
+
+Touches are `IScreen.Touch`: up to five fingers, each a path of up to 16 points with a start time, a hold and a duration. A phone performs them as one gesture. A desktop screen refuses them in words for now.
+
 ## Every action passes the tool gate
 
-`local.pilot` holds no grant for acting. Before each action it asks the gate (`BuiltinToolCall.GateFor`) exactly what a call of `local.click`, `local.type`, `local.key` or `local.scroll` with the same arguments would be asked: the live grant, the approval level, the person's approval of this screen, and the rules. Before every read of the window's tree it asks the same of `local.look` with `treeOnly`, and before every picture it asks it of `local.look` without, so a rule that lets a bot read a window as text only also keeps its picture from the decision model's provider. The plan's actions and seconds are checked again just before each action.
+`local.pilot` holds no grant for acting. Before each action it asks the gate (`BuiltinToolCall.GateFor`) exactly what a call of `local.click`, `local.type`, `local.key` or `local.scroll` with the same arguments would be asked: the live grant, the approval level, the person's approval of this screen, and the rules. Before every read of the window's tree it asks the same of `local.look` with `treeOnly`, and before every picture it asks it of `local.look` without, so a rule that lets a bot read a window as text only also keeps its picture from the decision model's provider. The plan's actions and seconds are checked again just before each action. Every step of a batch is asked before the batch is sent, each as its own call; a step the gate holds ends the batch before it, and nothing the gate has not answered for leaves the server. Between the steps of a batch the gate is not asked again ([ADR 0051](../adr/0051-a-batch-of-screen-actions-is-gated-before-it-is-sent.md)). A touch is asked as `local.click`.
 
 - A grant taken away, an approval withdrawn or a rule that says no stops the plan at the next action, in the gate's own words.
 - An answer that would ask a person is a stop too. The fast lane asks nobody.
@@ -84,6 +106,7 @@ The computer's refusal sentences are for a bot to read. The fast lane branches o
 | `DecisionTimeout` | 10 s | One decision request. |
 | `PictureSide`, `PictureQuality` | 1024, 80 | The picture asked of the computer. |
 | `GridSide` | 6 | The grid a picture is read through when the model cannot give a box. |
+| `Ahead`, `AheadTarget` | 3, 0.80 | How many following steps one request also asks about, and the least probability for one of them to ride in the same batch. |
 
 A provider's own confidence says how peaked an answer is, not whether it is right, so only the probabilities are read. The defaults are starting values set by reasoning and one live check, not by measurement. They are configuration, so a server can change them without a build.
 
@@ -135,10 +158,12 @@ A call hands its work to the conversation's run ([21-phone-calls.md](21-phone-ca
 
 ## Measuring it
 
-`tests/Drover.Engine.Tests/Connectors/ScreenPilotTests.cs` drives the loop with a scripted decision model and a scripted device and asserts every way it ends. Nothing measures accuracy or latency against a real decision model yet: a replay bench over recorded screens, with an owner-only live variant across picture sizes, is not built.
+`tests/Drover.Engine.Tests/Connectors/ScreenPilotTests.cs` drives the loop with a scripted decision model and a scripted device and asserts every way it ends; `tests/Drover.Connector.Tests/ScreenQueueTests.cs` runs batches against a scripted screen. Nothing measures accuracy or latency against a real decision model yet: a replay bench over recorded screens, with an owner-only live variant across picture sizes, is not built.
 
 ## Limits of this version
 
-- Sight works at one picture per decision. Menus, forms and turn-based screens, not fast action.
+- The computer watches words in the tree, not pixels. On a screen with no tree (a game), a batch is timed moves by point that ends with one picture, then one decision. It cannot react to what a picture shows between two moves.
+- A desktop has no touch, drag or hold yet; a phone has all of them. A gesture is reachable only as a plan step, not as a tool of its own.
 - Picture and locate support at providers is early and unmeasured here. A weak answer ends the fast lane; it never acts.
-- One window per plan. Drag, right click, key chords and opening apps stay with the ordinary tools.
+- One window per plan. Opening apps stays with the ordinary tools.
+- Nothing here has been timed on a real device with a real decision model.

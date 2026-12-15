@@ -56,6 +56,7 @@ The refresh token is kept in a file in the companion's own storage, encrypted wi
 | `screen_windows` | The phone lists usable windows first and prioritizes the active one within each group. It also checks the active application window when the window list lags a switch. A missing root can be recovered only for the same window id. The keyboard, split divider and companion's one-pixel overlay stay out. Protected windows have `usable: false` and no title. Older companions omit `usable`. After Home, the companion checks for the default launcher for up to one second. It marks an application window from the resolved Home package with `isHome` when allowed. The server turns these fields into `access` and `role` for the model. Each action checks the current policy again. |
 | `screen_tree` | Read the named window’s accessibility nodes and refresh element ids without points, a screenshot or the screenshot rate limit. Optional `find` filters the lines on the phone. |
 | `screen_repeat` | Press `page_up` or `page_down` several times, checking for interruption between presses. |
+| `screen_queue` | Several steps in order, each checked as its own job, some waiting for words to appear or go ([25-screen-pilot.md](25-screen-pilot.md)). A `touch` step is one `GestureDescription`: up to five strokes at once, so a tap, a long press, a hold, a swipe, a drag (a hold continued into a move) and a pinch are all it. |
 | `screen_look` | The whole display through `AccessibilityService.takeScreenshot`, cut to the window, scaled so its longest side is at most the job's `side` (1280 when it names none), as PNG, or as JPEG (`Bitmap.CompressFormat.Jpeg`) at the job's `quality` when it names one; and the window's node tree as text, its points in that picture's pixels. With no window: the display, no tree |
 | `screen_click` | An element: the node's own click action, or its nearest clickable parent's. A point: a tap gesture. `right` is a long press. `middle` is refused in words. `double` taps twice |
 | `screen_type` | The field's set-text action with what it holds now and the piece added. Into the element named, or the one that has the keyboard |
@@ -72,7 +73,7 @@ The refresh token is kept in a file in the companion's own storage, encrypted wi
 
 **Opening an app.** A bot opens an app or a link with `local.open`, then lists the windows to use it. It can still press `super` for Home and tap the app in the launcher, which is an app like any other and asks for its yes. The companion declares queries for launchable apps, Home and web link handlers.
 
-**The picture.** `takeScreenshot` is the service's own capability (`canTakeScreenshot`), given when the person turns the service on. It needs Android 11, which is therefore the oldest system the companion installs on. Android leaves a window an app marked secure black in that picture, so what a bank or a password field chose to hide is hidden from the bot as well. Android allows one picture a second; a look that comes sooner waits for it.
+**The picture.** `takeScreenshot` is the service's own capability (`canTakeScreenshot`), given when the person turns the service on. It needs Android 11, which is therefore the oldest system the companion installs on. Android leaves a window an app marked secure black in that picture, so what a bank or a password field chose to hide is hidden from the bot as well. Android allows one picture a second on Android 11 and three a second from Android 12; a look that comes sooner waits for it (1100 ms and 350 ms apart).
 
 MediaProjection, which issue 1604 names, is not used. It asks its own question every session, Android offers no way for a person to answer it once, it needs a foreground service of its own kind, and it pictures secure windows no better. See the ADR.
 
@@ -159,7 +160,7 @@ It asks for the network, for notifications (and for no storage permission: a fol
 
 ## What is not in this layer
 
-The hand-over from the DroverHand app; dragging, pinching and held touches; a second display; a work profile's apps; tablets' desktop windows beyond what `getWindows` lists; an ADB path for developers (issue 1604 names it as optional); iOS, which has no way for one app to control others.
+The hand-over from the DroverHand app; dragging, pinching and held touches as tools of their own (a plan's steps have them); a second display; a work profile's apps; tablets' desktop windows beyond what `getWindows` lists; an ADB path for developers (issue 1604 names it as optional); iOS, which has no way for one app to control others.
 
 ## What is not checked yet
 

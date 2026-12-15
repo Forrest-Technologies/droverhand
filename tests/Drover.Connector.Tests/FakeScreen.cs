@@ -61,6 +61,12 @@ public sealed class FakeScreen : IScreen
     /// <summary>The picture a look gets for what it asked. With none, every look gets <see cref="Picture"/>.</summary>
     public Func<ScreenPictureAsk, ScreenCapture>? Sized { get; set; }
 
+    /// <summary>The tree each read of it gets, by how many reads there have been. With none, every read gets the picture's.</summary>
+    public Func<int, string?>? OnTree { get; set; }
+
+    /// <summary>True for a screen that takes no touches, as a desktop is.</summary>
+    public bool NoTouch { get; set; }
+
     public string? HasFocus { get; set; }
 
     public bool IsLocked { get; set; }
@@ -76,7 +82,7 @@ public sealed class FakeScreen : IScreen
     /// <summary>Every call of any member but <see cref="Size"/>, in order.</summary>
     public ConcurrentQueue<Touch> Calls { get; } = new();
 
-    public IEnumerable<Touch> Actions => Calls.Where(call => call.Name is "click" or "type" or "key" or "scroll" or "open");
+    public IEnumerable<Touch> Actions => Calls.Where(call => call.Name is "click" or "type" or "key" or "scroll" or "open" or "touch");
 
     public int Releases => Calls.Count(call => call.Name == "release");
 
@@ -115,8 +121,22 @@ public sealed class FakeScreen : IScreen
     public Task<string?> ReadTree(string window, CancellationToken cancellationToken)
     {
         Calls.Enqueue(new Touch("tree", window));
-        return Task.FromResult(Picture.Tree);
+        return Task.FromResult(OnTree is null ? Picture.Tree : OnTree(Calls.Count(call => call.Name == "tree")));
     }
+
+    Task<ScreenAct> IScreen.Touch(string window, IReadOnlyList<ScreenStroke> strokes, bool foreground, CancellationToken cancellationToken) =>
+        NoTouch
+            ? throw new ConnectorRefusedException(IScreen.NoTouchSentence)
+            : Action(
+                new Touch(
+                    "touch",
+                    window,
+                    string.Join(
+                        " | ",
+                        strokes.Select(stroke =>
+                            $"{string.Join(">", stroke.Points.Select(point => $"{point.Target.Element}{point.Target.X},{point.Target.Y}{(point.Dx == 0 && point.Dy == 0 ? string.Empty : FormattableString.Invariant($"+{point.Dx:0.##},{point.Dy:0.##}"))}"))} {stroke.StartMs}/{stroke.HoldMs}/{stroke.Ms}")),
+                    foreground),
+                cancellationToken);
 
     public Task<ScreenCapture> Capture(string? window, CancellationToken cancellationToken)
     {

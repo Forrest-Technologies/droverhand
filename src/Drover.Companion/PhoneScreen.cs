@@ -56,8 +56,9 @@ public sealed class PhoneScreen(
     /// <summary>How far in from the display's edges a swipe stays, so it is never Back, Home or the notifications.</summary>
     private const int EdgeShare = 10;
 
-    /// <summary>Android gives an accessibility service one picture a second.</summary>
-    private static readonly TimeSpan pictureEvery = TimeSpan.FromMilliseconds(1100);
+    /// <summary>Android 12 and later give an accessibility service three pictures a second, Android 11 one.</summary>
+    private static readonly TimeSpan pictureEvery =
+        TimeSpan.FromMilliseconds(OperatingSystem.IsAndroidVersionAtLeast(31) ? 350 : 1100);
 
     private static readonly TimeSpan homeWindowRetryEvery = TimeSpan.FromMilliseconds(50);
 
@@ -284,6 +285,63 @@ public sealed class PhoneScreen(
         var ((fromX, fromY), (toX, toY)) = PhoneSwipe.For(area, x, y, direction, clicks);
         await Gesture(window, fromX, fromY, toX, toY, SwipeMilliseconds, false, cancellationToken);
         return ScreenAct.Done;
+    }
+
+    /// <summary>
+    /// Sends one touch of one or more fingers, all down together. One finger that holds still first is sent as two
+    /// parts of one stroke, so the app sees a long press that then moves, which is what a drag is.
+    /// </summary>
+    public async Task<ScreenAct> Touch(string window, IReadOnlyList<ScreenStroke> strokes, bool foreground, CancellationToken cancellationToken)
+    {
+        var area = AreaOf(window).Within(Inside(Display()));
+        List<PhoneWindowBox> boxes = [.. OnScreen().Select(shown => new PhoneWindowBox($"{WindowPrefix}{shown.Id}", BoundsOf(shown), shown.Layer))];
+        List<List<(int X, int Y)>> fingers = [];
+
+        foreach (var stroke in strokes)
+        {
+            List<(int X, int Y)> places = [.. stroke.Points.Select(point => Place(window, area, point))];
+
+            if (places.Select(place => PhonePicture.NotTheWindows(boxes, window, place.X, place.Y)).FirstOrDefault(refused => refused is not null) is { } refusal)
+            {
+                throw new ConnectorRefusedException(refusal);
+            }
+
+            fingers.Add(places);
+        }
+
+        if (strokes is [{ HoldMs: > 0 } dragged] && fingers[0].Count > 1)
+        {
+            using var still = Along([fingers[0][0]]);
+            using var moving = Along(fingers[0]);
+            var held = new GestureDescription.StrokeDescription(still, 0, dragged.HoldMs, true);
+            await Send([held], cancellationToken);
+            await Send([held.ContinueStroke(moving, 0, dragged.Ms, false)!], cancellationToken);
+            return ScreenAct.Done;
+        }
+
+        List<Android.Graphics.Path> paths = [];
+
+        try
+        {
+            List<GestureDescription.StrokeDescription> sent = [];
+
+            for (var finger = 0; finger < strokes.Count; finger++)
+            {
+                var path = Along(fingers[finger]);
+                paths.Add(path);
+                sent.Add(new GestureDescription.StrokeDescription(path, strokes[finger].StartMs, strokes[finger].HoldMs + strokes[finger].Ms));
+            }
+
+            await Send(sent, cancellationToken);
+            return ScreenAct.Done;
+        }
+        finally
+        {
+            foreach (var path in paths)
+            {
+                path.Dispose();
+            }
+        }
     }
 
     public Task<ScreenWindow> Opener(string? app, Uri? link, CancellationToken cancellationToken)
@@ -787,6 +845,56 @@ public sealed class PhoneScreen(
         if (twice)
         {
             builder.AddStroke(new GestureDescription.StrokeDescription(path, milliseconds + 120, milliseconds));
+        }
+
+        var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var callback = new GestureEnd(sent);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!service.DispatchGesture(builder.Build()!, callback, null))
+        {
+            throw new ConnectorRefusedException(NotTakenSentence);
+        }
+
+        await PhoneGesture.WaitForCompletion(sent.Task, cancellationToken);
+    }
+
+    /// <summary>
+    /// Where a finger's place lies on the display: its target, or the middle of the window with none, moved by its
+    /// share of the window's shorter side and kept inside the window.
+    /// </summary>
+    private (int X, int Y) Place(string window, PhoneBounds area, ScreenTouchPoint point)
+    {
+        var (x, y) = point.Target is { Element: null, X: null }
+            ? ((area.Left + area.Right) / 2, (area.Top + area.Bottom) / 2)
+            : Point(window, point.Target);
+        var side = Math.Min(area.Width, area.Height);
+        return (
+            Math.Clamp(x + (int)Math.Round(point.Dx * side), area.Left, Math.Max(area.Left, area.Right - 1)),
+            Math.Clamp(y + (int)Math.Round(point.Dy * side), area.Top, Math.Max(area.Top, area.Bottom - 1)));
+    }
+
+    private static Android.Graphics.Path Along(IReadOnlyList<(int X, int Y)> places)
+    {
+        var path = new Android.Graphics.Path();
+        path.MoveTo(places[0].X, places[0].Y);
+
+        // A path of one place still needs a line, as a tap's does.
+        foreach (var (x, y) in places.Count == 1 ? places : places.Skip(1))
+        {
+            path.LineTo(x, y);
+        }
+
+        return path;
+    }
+
+    private async Task Send(IReadOnlyList<GestureDescription.StrokeDescription> strokes, CancellationToken cancellationToken)
+    {
+        using var builder = new GestureDescription.Builder();
+
+        foreach (var stroke in strokes)
+        {
+            builder.AddStroke(stroke);
         }
 
         var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
