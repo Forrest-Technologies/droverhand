@@ -328,7 +328,7 @@ public sealed class PhoneScreen(
                 if (!moved)
                 {
                     // The finger is still down from the hold. Lift it where it is, whatever stopped the move.
-                    await Lift(held, still);
+                    _ = await Lift(held, still);
                 }
             }
 
@@ -926,16 +926,20 @@ public sealed class PhoneScreen(
     }
 
     /// <summary>Ends a stroke that was left to continue, so no finger stays on the screen.</summary>
-    private async Task Lift(GestureDescription.StrokeDescription held, Android.Graphics.Path where)
+    private async Task<bool> Lift(GestureDescription.StrokeDescription held, Android.Graphics.Path where)
     {
         try
         {
             await Send([held.ContinueStroke(where, 0, 1, false)!], CancellationToken.None);
+            return true;
         }
+        // Android already ended the touch: a gesture it cancels lifts its fingers, so there is nothing left to do.
+#pragma warning disable DRV0005
         catch (ConnectorRefusedException)
         {
-            // Android already ended the touch: a gesture it cancels lifts its fingers.
+            return false;
         }
+#pragma warning restore DRV0005
     }
 
     #endregion
