@@ -278,5 +278,51 @@ public sealed class CellularSocketTests(PostgresServer postgres) : VoiceTestBase
         calls.Ready(owner.SpaceId, owner.UserId).Should().BeFalse();
     }
 
+    [Fact]
+    public async Task A_phone_can_turn_off_the_AI_announcement_for_its_calls()
+    {
+        var owner = await SeedPerson("cellular-announce");
+        var member = await SignIn(owner.Email, owner.Password);
+        var seeded = await SeedBotWithSpeech(member, owner.SpaceId, owner.UserId);
+        var pairing = await Read<ConnectorPairingResponse>(await member.Post($"{Space(owner.SpaceId)}/connectors/pairing"));
+        using var phone = NewOutsideClient();
+        using var paired = await phone.PostAsJsonAsync("/api/connector/pair",
+            new PairConnectorRequest(pairing.Code, "Test phone", "android", "1.0.0"), Token);
+        var credential = await Read<JsonElement>(paired);
+        var access = credential.GetProperty("accessToken").GetString();
+        phone.DefaultRequestHeaders.Authorization = new("Bearer", access);
+        var grant = Services.GetRequiredService<IConfiguration>().GetSection("Drover:Cellular");
+        grant["SpaceId"] = owner.SpaceId.ToString();
+        grant["UserId"] = owner.UserId.ToString();
+        grant["ConnectorId"] = credential.GetProperty("connectorId").GetGuid().ToString();
+        grant["ConnectionId"] = seeded.Connection.Id.ToString();
+        grant["RequestId"] = Guid.CreateVersion7().ToString();
+        grant["Model"] = "realtime-1";
+        grant["Voice"] = "verse";
+        grant["VerifiedBuild"] = "fixture";
+        grant["Destination"] = "+12025550123";
+        grant["Ledger"] = KeyRingPath;
+        grant["ExpiresAt"] = Time.GetUtcNow().AddMinutes(5).ToString("O");
+        grant["Enabled"] = "true";
+
+        var offer = await Read<CellularOffer>(await phone.GetAsync("/api/connector/cellular/v1/offer", Token));
+        var sockets = NewSocketClient();
+        sockets.ConfigureRequest = request =>
+        {
+            request.Headers.Authorization = $"Bearer {access}";
+            request.Headers["Drover-Announce-As-Ai"] = "off";
+        };
+        using var socket = await sockets.ConnectAsync(new Uri("wss://localhost/api/connector/cellular/v1/media"), Token);
+        await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(offer, Json), WebSocketMessageType.Text, true, Token);
+        (await NextAudio(socket)).Should().Equal(2);
+        await socket.SendAsync(new byte[] { 3 }, WebSocketMessageType.Binary, true, Token);
+        (await NextAudio(socket)).Should().Equal(4);
+
+        var call = Speech.Calls.Single();
+        call.Options.OpeningLine.Should().Be("Hello, I am calling on someone's behalf. Is it okay to continue?");
+        call.Options.Instructions.Should().Be(VoiceService.CellularCallInstructionWithoutAnnouncement);
+        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Token);
+    }
+
     #endregion
 }

@@ -19,6 +19,8 @@ internal static class CellularSession
 
     private const string PriorConsentSession = "prior-consent-session";
 
+    private const string AnnounceAsAiKey = "announce-as-ai";
+
     private const string LastRequest = "last-bot-request";
 
     #endregion
@@ -43,6 +45,14 @@ internal static class CellularSession
 
         editor?.Apply();
     }
+
+    public static bool AnnounceAsAi(Context context) =>
+        context.GetSharedPreferences(Settings, FileCreationMode.Private)?.GetBoolean(AnnounceAsAiKey, true) != false;
+
+    public static void SetAnnounceAsAi(Context context, bool announce) =>
+        context.GetSharedPreferences(Settings, FileCreationMode.Private)?.Edit()
+            ?.PutBoolean(AnnounceAsAiKey, announce)
+            ?.Apply();
 
     public static bool Enabled(Context context) => Session(context) is not null;
 
@@ -264,7 +274,8 @@ internal static class CellularSession
                 && await tokens.Load(ending.Token) is { } paired
                 && paired.ConnectorId == credential.ConnectorId && paired.Origin == credential.Origin)
             {
-                await api.RunCellular(offer, pipe, ending.Token, AskBeforeContinuing(context));
+                await api.RunCellular(offer, pipe, ending.Token, AskBeforeContinuing(context),
+                    AnnounceAsAi(context));
             }
         }
         finally

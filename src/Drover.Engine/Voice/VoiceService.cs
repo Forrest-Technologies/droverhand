@@ -31,6 +31,12 @@ public sealed class VoiceService(
         Keep the conversation brief. Do not claim to be a person, record the call, or perform actions outside this conversation.
         """;
 
+    public const string CellularCallInstructionWithoutAnnouncement = """
+        You are speaking on a cellular call with a consenting participant. Start with a short greeting.
+        Mention that you are an AI only when asked. Keep the conversation brief. Do not claim to be a person, record the call,
+        or perform actions outside this conversation.
+        """;
+
     public const string BotIsWorking = "The bot is still working in this conversation. Call when it has finished.";
 
     /// <summary>What every note about work still going on starts with, so the voice can tell it from the answer.</summary>
@@ -690,7 +696,8 @@ public sealed class VoiceService(
         VoiceChoice choice,
         CancellationToken cancellationToken,
         PlacePhoneCallRequest? request = null,
-        bool priorConsent = false)
+        bool priorConsent = false,
+        bool announceAsAi = true)
     {
         if (choice.Voice is not { Length: > 0 and <= MaxVoiceLength } voice
             || string.IsNullOrWhiteSpace(voice)
@@ -724,9 +731,10 @@ public sealed class VoiceService(
         var transcriber = request is null
             ? null
             : await CellularTranscriber(spaceId, userId, call.Candidate.ConnectionId, cancellationToken);
-        var options = new RealtimeVoiceOptions(call.Candidate.Model, voice, CellularInstructions(request, priorConsent))
+        var options = new RealtimeVoiceOptions(call.Candidate.Model, voice,
+            CellularInstructions(request, priorConsent, announceAsAi))
         {
-            OpeningLine = CellularOpening(request, priorConsent),
+            OpeningLine = CellularOpening(request, priorConsent, announceAsAi),
             Tools = request is null ? [] :
             [
                 new RealtimeVoiceTool(
@@ -1422,29 +1430,36 @@ public sealed class VoiceService(
             },
             cancellationToken);
 
-    private static string CellularOpening(PlacePhoneCallRequest? request, bool priorConsent)
+    private static string CellularOpening(PlacePhoneCallRequest? request, bool priorConsent, bool announceAsAi)
     {
         if (request is null)
         {
-            return "Hello, I am an AI voice calling on someone's behalf. Is it okay to continue?";
+            return announceAsAi
+                ? "Hello, I am an AI voice calling on someone's behalf. Is it okay to continue?"
+                : "Hello, I am calling on someone's behalf. Is it okay to continue?";
         }
 
+        var greeting = announceAsAi ? "Hi, I’m an AI assistant." : "Hi.";
         if (!priorConsent)
         {
-            return "Hi, I’m an AI assistant. Is now a good time?";
+            return $"{greeting} Is now a good time?";
         }
 
         return string.IsNullOrWhiteSpace(request.FirstSentence)
-            ? "Hi, I’m an AI assistant. Thanks for taking my call."
-            : $"Hi, I’m an AI assistant. {request.FirstSentence.Trim()}";
+            ? $"{greeting} Thanks for taking my call."
+            : $"{greeting} {request.FirstSentence.Trim()}";
     }
 
-    private static string CellularInstructions(PlacePhoneCallRequest? request, bool priorConsent)
+    private static string CellularInstructions(PlacePhoneCallRequest? request, bool priorConsent, bool announceAsAi)
     {
         if (request is null)
         {
-            return CellularCallInstruction;
+            return announceAsAi ? CellularCallInstruction : CellularCallInstructionWithoutAnnouncement;
         }
+
+        var opening = announceAsAi
+            ? "The opening already introduces you. Say it once."
+            : "The opening does not introduce you as an AI. Say it once, without adding an introduction.";
 
         var introduction = priorConsent
             ? "The participant already agreed to this call. Do not ask for permission. Continue the task directly after the opening, without repeating it."
@@ -1453,7 +1468,7 @@ public sealed class VoiceService(
             ? string.Empty
             : $"After the participant consents, begin with this approved sentence: {request.FirstSentence.Trim()}\n";
         return $"""
-            You are an AI voice on an outgoing call. The opening already introduces you. Say it once.
+            You are an AI voice on an outgoing call. {opening}
             {introduction}
             Answer honestly if asked who you are. Never impersonate anyone. Keep your replies brief.
             If the person declines, asks to stop or says goodbye, stop the task. When finished, say a short farewell

@@ -222,11 +222,13 @@ internal sealed class CellularEndpoint(
         CancellationToken token)
     {
         var choice = new VoiceChoice(offer.ConnectionId, offer.Model, offer.Voice);
+        var announceAsAi = context.Request.Headers["Drover-Announce-As-Ai"] is not ["off"];
         if (request is not null)
         {
             // Set up the Live connection before dialing, but hold the greeting until Telecom confirms answer.
             var priorConsent = context.Request.Headers["Drover-Prior-Consent"] is ["confirmed"];
-            var prepared = await voice.OpenCellular(identity.SpaceId, identity.UserId, choice, setup.Token, request, priorConsent);
+            var prepared = await voice.OpenCellular(identity.SpaceId, identity.UserId, choice, setup.Token,
+                request, priorConsent, announceAsAi);
             await using var live = prepared.Value;
             if (live is null || !await calls!.StillAllowed(offer, setup.Token)
                 || !await ConnectorBearer.IsCurrent(context.User, context)
@@ -260,7 +262,8 @@ internal sealed class CellularEndpoint(
 
         if (await Dial(context, offer, socket, setup))
         {
-            var result = await voice.OpenCellular(identity.SpaceId, identity.UserId, choice, setup.Token);
+            var result = await voice.OpenCellular(identity.SpaceId, identity.UserId, choice, setup.Token,
+                announceAsAi: announceAsAi);
             await using var session = result.Value;
             if (session is not null)
             {

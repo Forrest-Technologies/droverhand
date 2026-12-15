@@ -246,8 +246,11 @@ public sealed class MainActivity : Activity
             if (cellularEnabled)
             {
                 Toggle("Ask before continuing",
-                    "The AI introduces itself once. Turn this off only for people who already agreed to AI calls. Applies to the next call.",
+                    "Ask whether now is a good time before continuing. Turn this off only for people who already agreed to AI calls. Applies to the next call.",
                     CellularSession.AskBeforeContinuing(this), ask => CellularSession.SetAskBeforeContinuing(this, ask));
+                Toggle("Announce as AI",
+                    "The AI says it is an AI when the call starts. Turn off for people who already know. Applies to the next call.",
+                    CellularSession.AnnounceAsAi(this), announce => CellularSession.SetAnnounceAsAi(this, announce));
             }
 
             if (cellularConfigured)
