@@ -10,7 +10,7 @@ public sealed partial class DroverApi
         return await response.ReadValueUnless<AppearanceSetting>(HttpStatusCode.NotFound, cancellationToken);
     }
 
-    public Task SetAppearance(AppearanceSetting setting, CancellationToken cancellationToken = default) =>
+    public Task SetAppearance(AppearanceUpdate setting, CancellationToken cancellationToken = default) =>
         SendForNothing(HttpMethod.Put, "api/account/appearance", setting, cancellationToken);
 
     #endregion

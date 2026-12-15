@@ -29,12 +29,15 @@ public static class AppearanceEndpoints
             : TypedResults.NotFound();
 
     private static async Task<Results<NoContent, ValidationProblem>> Set(
-        AppearanceSetting setting,
+        AppearanceUpdate update,
         HttpContext context,
-        AppearanceService appearance) =>
-        await appearance.Set(context.User.GetUserId(), setting, context.RequestAborted)
+        AppearanceService appearance)
+    {
+        var setting = new AppearanceSetting(update.ThemeId, update.Mode, update.Accent, update.Liveness);
+        return await appearance.Set(context.User.GetUserId(), setting, context.RequestAborted)
             ? TypedResults.NoContent()
             : TypedResults.ValidationProblem(AppearanceService.ValidationErrors(setting));
+    }
 
     #endregion
 }
