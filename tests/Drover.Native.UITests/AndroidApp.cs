@@ -371,6 +371,17 @@ internal sealed class AndroidApp : IAppUnderCheck
                 return lines;
             }
 
+            if (lines.Contains("ui-check switch: home") && captured.Add("home"))
+            {
+                await Adb(serial, "shell", "input", "keyevent", "KEYCODE_HOME");
+            }
+
+            if (lines.Contains("ui-check switch: return") && captured.Add("return"))
+            {
+                await Adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-p", Package);
+            }
+
             foreach (var screenshot in screenshots)
             {
                 if (lines.Contains($"ui-check capture: {screenshot}") && captured.Add(screenshot))
