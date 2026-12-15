@@ -20,6 +20,8 @@ public sealed record ChatEntryParameters(string BotName, int BotHue)
 
     public MessageTimeFormat TimeFormat { get; init; }
 
+    public bool ShowReplyMetrics { get; init; }
+
     public ConversationStyle? Style { get; init; }
 
     /// <summary>True inside work handed to another bot: no head beside each message, the card has it.</summary>
@@ -254,6 +256,12 @@ public sealed class ChatEntry : ContentControl
 
     private Guid? usageRun;
 
+    private ReplyUsageViewModel? usageModel;
+
+    private TextBlock? metrics;
+
+    private Guid? metricsRun;
+
     private bool moment;
 
     private ConversationStyle? laidStyle;
@@ -350,6 +358,14 @@ public sealed class ChatEntry : ContentControl
 
         (shown, with, moment, newest) = (message, parameters, isMoment, isNewest);
         RefreshTimestamp();
+        if (!parameters.ShowReplyMetrics || metricsRun != message.RunId || !ChatRows.OffersUsage(message, parameters.LoadUsage is not null)
+            || message.Streaming || message.FromPerson)
+        {
+            metricsRun = null;
+            metrics?.Visibility = Visibility.Collapsed;
+            messageLine.Below = false;
+        }
+
         var wanted = ChatRows.Shape(message, parameters.Compact);
         var hasOutreach = !message.FromPerson && message.Outreach is not null;
 
@@ -386,6 +402,23 @@ public sealed class ChatEntry : ContentControl
     #endregion
 
     #region Internal Methods
+
+    /// <summary>Called by the list for visible rows only. A late read cannot label a different reply.</summary>
+    internal void ShowMetrics()
+    {
+        if (with is not { ShowReplyMetrics: true, LoadUsage: not null } options
+            || shown is not { Streaming: false, FromPerson: false, RunId: { } id } message
+            || !ChatRows.OffersUsage(message, true) || metricsRun == id)
+        {
+            return;
+        }
+
+        metricsRun = id;
+        if (UsageFor(message, options) is { } usage)
+        {
+            _ = ReadMetrics(id, usage);
+        }
+    }
 
     internal static bool SameLedger(IReadOnlyList<LedgerStep>? a, IReadOnlyList<LedgerStep>? b)
     {
@@ -1343,7 +1376,7 @@ public sealed class ChatEntry : ContentControl
             }
         }
 
-        ShowUsage(message, parameters, bar);
+        bar.Model = UsageFor(message, parameters);
         bar.OnRegenerate = parameters.Regenerate is not null ? Act : null;
         var parts = precomputedParts ?? ChatRows.FooterParts(
             message,
@@ -1634,19 +1667,48 @@ public sealed class ChatEntry : ContentControl
 
     // One view model for a run, kept while the reply is of that run: its words arrive again with the model that wrote
     // them, and what was read must not be lost with the first of them.
-    private void ShowUsage(ChatMessage message, ChatEntryParameters parameters, ReplyFooter bar)
+    private ReplyUsageViewModel? UsageFor(ChatMessage message, ChatEntryParameters parameters)
     {
         var offered = ChatRows.OffersUsage(message, parameters.LoadUsage is not null) ? message.RunId : null;
 
         if (offered != usageRun)
         {
             usageRun = offered;
-            bar.Model = offered is { } runId
+            usageModel = offered is { } runId
                 ? new(runId, parameters.LoadUsage!, Log.For<ReplyFooter>(), message.Model)
                 : null;
         }
 
-        bar.Model?.Model = message.Model;
+        usageModel?.Model = message.Model;
+        return usageModel;
+    }
+
+    private async Task ReadMetrics(Guid id, ReplyUsageViewModel usage)
+    {
+        if (usage.Detail is null)
+        {
+            await usage.Read();
+        }
+
+        if (id != metricsRun || usage.Detail is not { } detail || detail.RunId != id)
+        {
+            return;
+        }
+
+        if (metrics is null)
+        {
+            metrics = Styles.Text(null, "DvTextCaption");
+            metrics.VerticalAlignment = VerticalAlignment.Center;
+            metrics.TextWrapping = TextWrapping.Wrap;
+            metrics.Margin = Tokens.Space("DvSpace1", "DvSpace1");
+            metrics.WhenShownOrRethemed(() => metrics.Foreground = Tokens.Brush(metrics, "DvText2"));
+            messageTail.Children.Insert(messageTail.Children.IndexOf(timestamp), metrics);
+        }
+
+        messageLine.Below = true;
+        metrics.Text = ReplyUsageViewModel.Metrics(detail);
+        metrics.Visibility = Visibility.Visible;
+        AutomationProperties.SetName(metrics, $"Tokens used, {metrics.Text}");
     }
 
     private static FrameworkElement Card(ToolCard tool, ChatEntryParameters parameters) => ChatRows.Shape(tool, parameters.Takeovers) switch

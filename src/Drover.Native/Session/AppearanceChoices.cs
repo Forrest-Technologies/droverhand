@@ -124,6 +124,9 @@ public sealed class AppearanceChoices : StackPanel
         var status = new Switch { Label = ConversationDisplaySettings.StatusBarLabel, Value = chat.ShowStatusBar };
         status.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) => chat.ShowStatusBar = status.Value);
         group.Children.Add(status);
+        var metrics = new Switch { Label = "Show tokens and cost on replies", Value = chat.ShowReplyMetrics };
+        metrics.RegisterPropertyChangedCallback(Switch.ValueProperty, (_, _) => chat.ShowReplyMetrics = metrics.Value);
+        group.Children.Add(metrics);
         return group;
     }
 

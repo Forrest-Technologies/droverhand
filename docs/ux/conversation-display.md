@@ -4,7 +4,7 @@ Issues: #862 (the status line), #863 (how much of a bot's work shows), #594 (whi
 
 Wording follows the [copy guide](copy-guide.md).
 
-**The principle:** the conversation holds what was said and what a person must act on. Facts about a reply (which model, how long, how many tokens, what it cost) are extras. They never appear as cards or rows between messages. They sit in one quiet line under the composer, and a person can turn that line off.
+**The principle:** the conversation holds what was said and what a person must act on. Facts about a reply (which model, how long, how many tokens, what it cost) are extras. They never appear as cards or rows between messages. By default the newest figures sit under the composer. In Settings → Appearance → Chat on this device, **Show tokens and cost on replies** moves them into each visible finished reply. Its caption shares the wrapping line with the time, uses the same totals as the detailed view and omits unavailable or partial prices. Older replies load figures only when visible and eligible. The detail button shares that request. The status bar has a separate switch so the model and live state can stay in view.
 
 ## What moves out of the conversation
 
@@ -95,6 +95,7 @@ The planned **Conversation** group on the Settings screen (#600) will also hold 
 
 | Setting (stored name) | Location | Control and label | Default |
 | --- | --- | --- | --- |
+| `drover.conversation.reply-metrics` | Appearance | `Switch` for tokens and cost on replies | Off |
 | `drover.conversation.status-line` | Appearance | `Switch`: `Show conversation status bar` | On |
 | `drover.conversation.status-line.model` | Settings, Conversation, under the switch above, shown when it is on | `Switch`: `Model` | On |
 | `drover.conversation.status-line.time` | the same | `Switch`: `Time and model calls` | On |

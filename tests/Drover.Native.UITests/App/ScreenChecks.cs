@@ -88,6 +88,7 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
                 await Step("composer bounds", ComposerBounds);
                 await Step("model picker", ModelPicker);
                 await Step("send a message", SendMessage);
+                await Step("reply metrics", ReplyMetrics);
                 await Step("suggested rule card", SuggestedRuleCard);
                 await Step("stop while working", StopWhileWorking);
                 await Step("cards a bot shows", AgentCards);
@@ -608,6 +609,45 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             "the control mode line",
             () => WindowSays("Clicks and keys go to the sandbox.") ? window.Content : null);
         Report("ui-check wait: drag the sandbox picture");
+    }
+
+    private async Task ReplyMetrics()
+    {
+        var root = window.Content as FrameworkElement ?? throw new CheckFailedException("the window has no content");
+        var reply = new ChatEntry { Width = 280 };
+        var id = Guid.CreateVersion7();
+        var message = new ChatMessage("sample", false, "Sample reply")
+        {
+            At = DateTimeOffset.UnixEpoch,
+            RunId = id,
+            EndsReply = true,
+            FinishesReply = true,
+        };
+        var usage = new RunUsageDetail(id, "USD", new UsageFigure(0.02m, 148_180, 33_921), null);
+        var options = new ChatEntryParameters("Sample bot", 0)
+        {
+            ShowReplyMetrics = true,
+            Style = ConversationStyle.Bubbles,
+            LoadUsage = _ => Task.FromResult(usage),
+        };
+        var popup = new Popup { XamlRoot = root.XamlRoot, Child = reply, IsOpen = true };
+        try
+        {
+            reply.Show(message, options, isNewest: false);
+            reply.ShowMetrics();
+            var caption = await Until("usage inside the reply", () => Descendants(reply).OfType<TextBlock>()
+                .FirstOrDefault(part => IsShown(part) && part.Text == ReplyUsageViewModel.Metrics(usage)));
+            var bubble = Descendants(reply).OfType<Facet>().First(surface => Descendants(surface).Contains(caption));
+            var bounds = BoundsIn(caption, bubble);
+            Require(bounds.Left >= -1 && bounds.Right <= bubble.ActualWidth + 1 && bounds.Bottom <= bubble.ActualHeight + 1,
+                "usage extends outside a narrow bubble");
+            reply.Show(message, options with { ShowReplyMetrics = false }, isNewest: false);
+            Require(!IsShown(caption), "turning off reply usage left the caption behind");
+        }
+        finally
+        {
+            popup.IsOpen = false;
+        }
     }
 
     private bool WindowSays(string words) =>

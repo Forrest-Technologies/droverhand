@@ -4,8 +4,7 @@ namespace Drover.Native.Chat;
 /// The controls of a finished reply: copy the reply, read it aloud, the usage of the reply, ask for
 /// another, and switch between its versions. Read aloud is there only where something can speak; while the reply is
 /// being read it is Stop. "Usage for this reply" opens a popover of the model that wrote it and what it used
-/// (<see cref="UsagePopover"/>); no model, tokens or cost are written under the reply. What a reply used is read only
-/// when that is pressed: a conversation with many replies makes no request until a person opens one.
+/// (<see cref="UsagePopover"/>). The optional caption in ChatEntry shares that same read.
 /// </summary>
 public sealed class ReplyFooter : Grid
 {

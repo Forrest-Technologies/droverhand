@@ -4,12 +4,14 @@ namespace Drover.Presentation.ViewModels.Chat;
 /// What a finished reply used, behind the reply's one action "Usage for this reply" and behind the status line under
 /// the composer: the model that wrote it and, once read, the tokens and the cost, shown in a popover. The status
 /// line reads the newest reply's once, when it first shows that reply (<see cref="ConversationStatusViewModel"/>); a
-/// reply's own action reads only when pressed, so a conversation with many replies makes no request for them.
+/// reply's detail action shares its request with optional metrics on visible messages.
 /// </summary>
 public sealed partial class ReplyUsageViewModel(Guid runId, Func<Guid, Task<RunUsageDetail>> load, ILogger logger, string? model = null)
     : ObservableObject
 {
     #region Private Fields
+
+    private Task? reading;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Lines), nameof(IsAdding))]
@@ -61,7 +63,23 @@ public sealed partial class ReplyUsageViewModel(Guid runId, Func<Guid, Task<RunU
     }
 
     [RelayCommand]
-    public async Task Read()
+    public Task Read() => reading is { IsCompleted: false } pending ? pending : reading = ReadDetail();
+
+    /// <summary>Short labels and exact counts. Partial totals belong in the detail view with their explanation.</summary>
+    public static string Metrics(RunUsageDetail usage)
+    {
+        var figure = usage.Tree ?? usage.Own;
+        var tokens = $"In\u00a0{UsageWords.Tokens(figure.InputTokens)}   Out\u00a0{UsageWords.Tokens(figure.OutputTokens)}";
+        return figure.Cost is { } cost && UsageWords.LeftOut(figure) is null
+            ? $"{tokens}   {UsageWords.Money(cost, usage.Currency)}"
+            : tokens;
+    }
+
+    #endregion
+
+    #region Private Methods
+
+    private async Task ReadDetail()
     {
         Problem = null;
 

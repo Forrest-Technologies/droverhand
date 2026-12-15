@@ -42,6 +42,8 @@ public sealed class ConversationDisplaySettings(
 
     public const string StatusBarLabel = "Show conversation status bar";
 
+    private const string ReplyMetricsKey = "drover.conversation.reply-metrics";
+
     private const string MessageTimesKey = "drover.conversation.message-times";
 
     private const string LayoutKey = "drover.conversation.layout";
@@ -57,6 +59,8 @@ public sealed class ConversationDisplaySettings(
     private const int RecentLimit = 5;
 
     private bool? showStatusBar;
+
+    private bool? showReplyMetrics;
 
     private MessageTimeFormat? messageTimes;
 
@@ -95,6 +99,28 @@ public sealed class ConversationDisplaySettings(
                 catch (InvalidOperationException exception)
                 {
                     logger.LogWarning(exception, "The conversation status bar preference could not be saved");
+                }
+
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public bool ShowReplyMetrics
+    {
+        get => showReplyMetrics ??= LoadReplyMetrics();
+        set
+        {
+            if (value != ShowReplyMetrics)
+            {
+                showReplyMetrics = value;
+                try
+                {
+                    device.Write(ReplyMetricsKey, value ? "on" : "off");
+                }
+                catch (InvalidOperationException exception)
+                {
+                    logger.LogWarning(exception, "The reply usage preference could not be saved");
                 }
 
                 OnPropertyChanged();
@@ -220,6 +246,19 @@ public sealed class ConversationDisplaySettings(
         }
 
         OnPropertyChanged(property);
+    }
+
+    private bool LoadReplyMetrics()
+    {
+        try
+        {
+            return device.Read(ReplyMetricsKey) is "on";
+        }
+        catch (InvalidOperationException exception)
+        {
+            logger.LogWarning(exception, "The reply usage preference could not be read");
+            return false;
+        }
     }
 
     private bool LoadStatusBar()

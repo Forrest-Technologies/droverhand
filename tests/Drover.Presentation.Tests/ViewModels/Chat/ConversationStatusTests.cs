@@ -70,6 +70,29 @@ public sealed class ConversationStatusTests
     }
 
     [Fact]
+    public void Reply_metrics_are_opt_in_and_replace_only_the_usage_part_of_the_status_bar()
+    {
+        var device = new MemorySettings();
+        var settings = new ConversationDisplaySettings(device, NullLogger<ConversationDisplaySettings>.Instance);
+        settings.ShowReplyMetrics.Should().BeFalse();
+        settings.ShowReplyMetrics = true;
+
+        var saved = new ConversationDisplaySettings(device, NullLogger<ConversationDisplaySettings>.Instance);
+        saved.ShowReplyMetrics.Should().BeTrue();
+        var status = new ConversationStatusViewModel { MetricsOnReplies = saved.ShowReplyMetrics };
+        var facts = new ConversationStatusFacts([Finished("a", run, Model)], Model: "Chosen model");
+        status.Show(facts, Read(), NullLogger.Instance);
+        status.Line.Should().Be("Chosen model");
+        status.Usage.Should().BeNull();
+        asked.Should().BeEmpty();
+
+        status.MetricsOnReplies = false;
+        status.Show(facts, Read(), NullLogger.Instance);
+        asked.Should().Equal(run);
+        status.Line.Should().Contain("USD 0.02");
+    }
+
+    [Fact]
     public void Turning_off_the_bar_hides_it_and_skips_the_latest_reply_usage_read()
     {
         var device = new MemorySettings();
