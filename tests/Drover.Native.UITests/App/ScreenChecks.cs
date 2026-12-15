@@ -730,8 +730,11 @@ internal sealed partial class ScreenChecks(Window window, CheckSettings settings
             service.Show("Sample saved.", ToastKind.Success);
             var message = await Until("the feedback to appear", () => Descendants(host).OfType<TextBlock>()
                 .FirstOrDefault(part => IsShown(part) && AutomationProperties.GetName(part) == "Success Sample saved."));
-            await Until("the page to move below the feedback", () =>
-                IsShown(message) && BoundsIn(message, host).Bottom <= BoundsIn(screen, host).Top + 1 ? screen : null);
+            host.UpdateLayout();
+            var feedback = BoundsIn(message, host);
+            var page = BoundsIn(screen, host);
+            Require(feedback.Bottom <= page.Top + 1,
+                $"feedback covers the page: feedback {feedback.Y}+{feedback.Height}, page {page.Y}+{page.Height}, host {host.ActualHeight}");
             Require(screen.ActualHeight + message.ActualHeight <= host.ActualHeight + 1,
                 $"feedback covers the page ({screen.ActualHeight} + {message.ActualHeight} in {host.ActualHeight})");
             model.Dismiss(service.Toasts.Single());

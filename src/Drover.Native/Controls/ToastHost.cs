@@ -30,7 +30,6 @@ public sealed class ToastHost : Grid
     public ToastHost(FrameworkElement screen)
     {
         RowDefinitions.Add(new() { Height = GridLength.Auto });
-        RowDefinitions.Add(new() { Height = GridLength.Auto });
         RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
 
         var inset = Tokens.Number("DvSpace3");
@@ -42,11 +41,12 @@ public sealed class ToastHost : Grid
         var page = new Grid();
         AutomationProperties.SetName(page, "Current screen");
         page.Children.Add(screen);
-        SetRow(page, 2);
-        SetRow(feedbackSlot, 1);
+        var notifications = new StackPanel();
+        notifications.Children.Add(actionSlot);
+        notifications.Children.Add(feedbackSlot);
+        SetRow(page, 1);
+        Children.Add(notifications);
         Children.Add(page);
-        Children.Add(actionSlot);
-        Children.Add(feedbackSlot);
 
         actionSlot.GettingFocus += (_, args) =>
         {
