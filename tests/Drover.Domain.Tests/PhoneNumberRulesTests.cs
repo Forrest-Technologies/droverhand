@@ -5,6 +5,23 @@ public sealed class PhoneNumberRulesTests
     #region Public Methods
 
     [Theory]
+    [InlineData("+14159761234")]
+    [InlineData("+12129761234")]
+    public void Nanp_976_exchange_numbers_are_refused(string number)
+    {
+        PhoneNumberRules.IsEmergencyOrPremiumRate(number).Should().BeTrue();
+        PhoneNumberRules.Refusal(number).Should().Be(PhoneCallerFailure.Refused);
+    }
+
+    [Fact]
+    public void Nanp_976_in_the_subscriber_number_is_allowed()
+    {
+        const string number = "+14155550976";
+        PhoneNumberRules.IsEmergencyOrPremiumRate(number).Should().BeFalse();
+        PhoneNumberRules.Refusal(number).Should().BeNull();
+    }
+
+    [Theory]
     [InlineData("+14155552671")]
     [InlineData("+447911123456")]
     [InlineData("+6125550123")]
