@@ -32,6 +32,52 @@ public sealed class ModelConnectionRepository(DroverDbContext db)
             .OrderBy(connection => connection.Id)
             .FirstOrDefaultAsync(cancellationToken);
 
+    public async Task<ModelConnection?> LockConnection(Guid id, CancellationToken cancellationToken) =>
+        (await db.ModelConnections.FromSql($"SELECT * FROM model_connections WHERE id = {id} FOR UPDATE")
+            .ToListAsync(cancellationToken)).SingleOrDefault();
+
+    public Task<int> CountBots(Guid id, CancellationToken cancellationToken) =>
+        db.Bots.FromSql($"""
+            SELECT * FROM bots WHERE model_connection_id = {id}
+                OR sandbox_settings -> 'screen_reader' ->> 'model_connection_id' = {id.ToString()}
+                OR voice -> 'speak' ->> 'connection_id' = {id.ToString()}
+                OR voice -> 'live' ->> 'connection_id' = {id.ToString()}
+            """).CountAsync(cancellationToken);
+
+    public async Task<bool> IsDefault(Guid spaceId, Guid id, CancellationToken cancellationToken)
+    {
+        var settings = await db.Spaces.Where(space => space.Id == spaceId).Select(space => space.Settings)
+            .SingleAsync(cancellationToken);
+        var defaults = settings.BotDefaults;
+        return defaults.ModelConnectionId == id || defaults.Voice?.Speak?.ConnectionId == id
+            || defaults.Voice?.Live?.ConnectionId == id || settings.Voice?.Listen?.ConnectionId == id
+            || settings.Voice?.Speak?.ConnectionId == id || settings.Voice?.Live?.ConnectionId == id
+            || settings.Voice?.Cellular?.ConnectionId == id;
+    }
+
+    public async Task Remove(ModelConnection connection, CancellationToken cancellationToken)
+    {
+        var id = connection.Id;
+        await db.ModelCatalog.Where(entry => entry.ModelConnectionId == id).ExecuteDeleteAsync(cancellationToken);
+        await db.UsageRecords.Where(record => record.ModelConnectionId == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(record => record.ModelConnectionId, (Guid?)null), cancellationToken);
+        await db.Threads.Where(thread => thread.ModelConnectionId == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(thread => thread.ModelConnectionId, (Guid?)null)
+                .SetProperty(thread => thread.Model, (string?)null), cancellationToken);
+        db.ModelConnections.Remove(connection);
+    }
+
+    // Other people's credentials are invisible under row security. The foreign key still protects them.
+    public static bool HasOtherSignIns(Exception failure) =>
+        failure is DbUpdateException
+        {
+            InnerException: PostgresException
+            {
+                SqlState: PostgresErrorCodes.ForeignKeyViolation,
+                ConstraintName: "fk_model_connection_credentials_model_connections_space_id_mod",
+            },
+        };
+
     public void Add(ModelConnection connection) => db.ModelConnections.Add(connection);
 
     public void Add(ModelCatalogEntry entry) => db.ModelCatalog.Add(entry);

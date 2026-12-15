@@ -149,6 +149,54 @@ public sealed class ModelConnectionService(
         return new ConnectionChange(connection, null);
     }
 
+    public async Task<ConnectionChange> Delete(Guid id, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var work = await scope.Begin(cancellationToken);
+        var connection = await connections.LockConnection(id, cancellationToken);
+        if (connection is null)
+        {
+            return ConnectionChange.NotFound;
+        }
+
+        var count = await connections.CountBots(id, cancellationToken);
+        if (count > 0)
+        {
+            return ConnectionChange.Invalid(count == 1
+                ? "1 bot uses this connection. Choose another model for it first."
+                : $"{count} bots use this connection. Choose another model for them first.");
+        }
+
+        if (await connections.IsDefault(connection.SpaceId, id, cancellationToken))
+        {
+            return ConnectionChange.Invalid("Choose another default model for this space first.");
+        }
+
+        if (await signIns.GetCredential(id, userId, cancellationToken) is { } own)
+        {
+            signIns.Remove(own);
+            await vault.Delete(own.SecretId, cancellationToken);
+        }
+
+        if (connection.SecretId is { } key)
+        {
+            await vault.Delete(key, cancellationToken);
+        }
+
+        await connections.Remove(connection, cancellationToken);
+        audit.Record(userId, "model.connection_removed", AuditTargets.ModelConnection, id,
+            AuditLog.Snapshot(new { connection.Kind }), null);
+        try
+        {
+            await work.Commit(cancellationToken);
+            return new ConnectionChange(connection, null);
+        }
+        catch (Exception exception) when (ModelConnectionRepository.HasOtherSignIns(exception))
+        {
+            logger.LogInformation("Saved sign-ins prevented removal of model connection {ConnectionId}", id);
+            return ConnectionChange.Invalid("Ask other members to remove their saved sign-ins first.");
+        }
+    }
+
     /// <summary>Stores a new key and removes the old one. The connection goes back to pending until it is tested again.</summary>
     public async Task<ConnectionChange> ReplaceKey(Guid connectionId, string apiKey, CancellationToken cancellationToken)
     {

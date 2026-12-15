@@ -244,6 +244,19 @@ public sealed partial class ModelConnectionsViewModel(
         }
     }
 
+    public Task Remove(ModelConnectionSummary connection) =>
+        Change(connection, async () =>
+        {
+            await api.DeleteModelConnection(SpaceId, connection.Id);
+            if (ShownCatalog == connection.Id)
+            {
+                HideCatalog();
+            }
+
+            Connections = [.. Connections!.Where(item => item.Id != connection.Id)];
+            Say(false, $"Removed {connection.Name}.");
+        });
+
     /// <summary>Signs the caller out of their own sign-in, with no confirmation, and reads the list again.</summary>
     public Task SignOut(ModelConnectionSummary connection) =>
         Change(connection, async () =>
