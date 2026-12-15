@@ -4,7 +4,6 @@ namespace Drover.Contracts.Appearance;
 /// A theme, mode, accent, and liveness that follow a person's account across devices. The liveness says how a working
 /// bot shows it works: the trail, the ticker, the live edge, or one of the combinations of them offered.
 /// </summary>
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AppearanceSetting(string ThemeId, string Mode, string Accent = "theme", string Liveness = "trail-ticker")
 {
     #region Private Fields

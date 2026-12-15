@@ -40,6 +40,17 @@ public sealed class AppearanceViewModelTests : ViewModelTest, IDisposable
     }
 
     [Fact]
+    public async Task SignIn_ignores_unknown_fields_in_server_appearance_response()
+    {
+        Server.Answer("GET", Path, new { themeId = "night-yard", mode = "light", accent = "green", future = true });
+
+        Session.Begin(Person);
+
+        await Eventually(() => theme.Choice == new ThemeChoice("night-yard", ThemeMode.Light, "green"));
+        Server.Requests.Should().NotContain(request => request.Method == "PUT" && request.Path == Path);
+    }
+
+    [Fact]
     public async Task NoSavedChoice_UsesDefaultTheme()
     {
         Server.Answer("GET", Path, HttpStatusCode.NotFound);

@@ -442,7 +442,7 @@ public sealed partial class AppearanceViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static AppearanceSetting ToSetting(ThemeChoice choice) =>
+    private static AppearanceUpdate ToSetting(ThemeChoice choice) =>
         new(choice.ThemeId, choice.Mode.ToString().ToLowerInvariant(), choice.Accent, choice.Liveness);
 
     #endregion
