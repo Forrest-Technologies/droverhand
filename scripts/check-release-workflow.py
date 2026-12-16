@@ -1,5 +1,8 @@
 from pathlib import Path
 import re
+import subprocess
+from tempfile import TemporaryDirectory
+from textwrap import dedent
 
 
 workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -359,6 +362,7 @@ release_tags = (
     ("v0.1.0-android-preview.16", False),
     ("v1.2.3", True),
     ("v1.2.3-preview.1", True),
+    ("v1.2.3-ios-preview.1", True),
 )
 for tag, expected in release_tags:
     actual = tags_match(tag, tag_patterns)
@@ -367,3 +371,91 @@ for tag, expected in release_tags:
         raise SystemExit(
             f"Tag filter {tag_patterns} gives {actual} for {tag}, expected {expected}."
         )
+
+
+# Execute the actual workflow shell against two branches with different tips.
+def run_step(job, step, directory, **env):
+    body = parsed[job].split(f"id: {step}\n", 1)[1].split("        run: |\n", 1)[1]
+    script = dedent(body.split("\n      - ", 1)[0])
+    output = Path(directory) / "output"
+    output.write_text("", encoding="utf-8")
+    result = subprocess.run(
+        ["bash", "-e", "-c", script], cwd=directory, capture_output=True, text=True,
+        env={"GITHUB_OUTPUT": str(output), **env},
+    )
+    return result.returncode, dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+with TemporaryDirectory() as directory:
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=directory, text=True).strip()
+
+    git("init", "-q")
+    for branch in ("main", "develop", "unmerged"):
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--allow-empty", "-qm", branch)
+        git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+
+    ios_tag = "v1.2.3-ios-preview.4"
+    for tag, commit, protected, expected in (
+        (ios_tag, "origin/develop", "true", "ios"),
+        (ios_tag, "origin/develop", "false", None),
+        ("v1.2.3-ios-preview.x", "origin/develop", "true", None),
+        ("v1.2.3", "origin/develop", "true", None),
+        ("v1.2.3-preview.4", "origin/develop", "true", None),
+        ("v1.2.3", "origin/main", "true", "full"),
+        ("v1.2.3-preview.4", "origin/main", "true", "full"),
+        (ios_tag, "origin/main", "true", "ios"),
+        (ios_tag, "HEAD", "true", None),
+    ):
+        status, outputs = run_step(
+            "metadata", "version", directory, GITHUB_REF_NAME=tag, GITHUB_REF_TYPE="tag",
+            GITHUB_EVENT_NAME="push",
+            GITHUB_REF_PROTECTED=protected, GITHUB_SHA=git("rev-parse", commit),
+        )
+        if expected is None:
+            if status == 0:
+                raise SystemExit(f"Unexpectedly accepted {tag} at {commit} ({protected}).")
+        elif status or outputs != {
+            "scope": expected, "version": tag[1:], "channel": "preview" if "-" in tag else "stable"
+        }:
+            raise SystemExit(f"Wrong release metadata for {tag}: {outputs}")
+
+    status, outputs = run_step(
+        "metadata", "version", directory, GITHUB_EVENT_NAME="workflow_dispatch",
+        GITHUB_REF_TYPE="branch", REQUESTED_VERSION="1.2.3",
+    )
+    if status or outputs.get("scope") != "full":
+        raise SystemExit("Manual branch runs must still build the unsigned packages.")
+
+    status, _ = run_step(
+        "metadata", "version", directory, GITHUB_EVENT_NAME="workflow_dispatch",
+        GITHUB_REF_TYPE="tag", GITHUB_REF_NAME=ios_tag, GITHUB_REF_PROTECTED="true",
+        GITHUB_SHA=git("rev-parse", "origin/develop"),
+    )
+    if status == 0:
+        raise SystemExit("Manual dispatch on an iOS tag must fail.")
+
+    names = sorted(set(re.findall(r"secrets\.(IOS_\w+)", parsed["ios-testflight"])))
+    for scope, count, expected in (("ios", 0, 1), ("full", 0, 0), ("ios", 5, 1), ("ios", 6, 0)):
+        status, outputs = run_step(
+            "ios-testflight", "signing", directory, SCOPE=scope,
+            **{name: "present" for name in names[:count]},
+        )
+        if status != expected or (outputs.get("enabled") == "true") != (count == 6):
+            raise SystemExit(f"Wrong signing decision for {scope} with {count} secrets.")
+
+for name in (
+    "source",
+    "linux-build",
+    "windows-build",
+    "macos-build",
+    "connector-build",
+    "linux-finalize",
+    "windows-finalize",
+    "macos-finalize",
+    "update-feed",
+    "publish",
+):
+    if "needs.metadata.outputs.scope == 'full'" not in parsed[name]:
+        raise SystemExit(f"{name} must be excluded from iOS previews.")

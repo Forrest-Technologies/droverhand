@@ -9,7 +9,7 @@
 | [`/.editorconfig`](../../.editorconfig) | Written and tested, see below |
 | [`/BannedSymbols.txt`](../../BannedSymbols.txt) | Written and tested |
 | `.github/workflows/ci.yml`, `security.yml`, `.github/dependabot.yml` | Live since step 1. Linted clean with zizmor (pedantic) and actionlint before the first run. |
-| `.github/workflows/release.yml` | Live. Runs only for a stable `vMAJOR.MINOR.PATCH` tag, on a GitHub-hosted runner, behind the `release` environment's required reviewer. |
+| `.github/workflows/release.yml` | Manual branch builds are unsigned. Version tags use GitHub-hosted runners and require `release` environment approval for signing. |
 | [`framework-canary.yml`](drafts/workflows/framework-canary.yml) | Draft. Goes live with the agent framework step. |
 
 ## Style enforcement
@@ -154,7 +154,7 @@ Two more settings the checks themselves depend on, found on the first pull reque
 | `native.yml` | Called by `ci.yml` | The native client: Android builds and emulator checks, iOS simulator checks on pushes and same-repository PRs, desktop builds on Linux, macOS, and Windows, and the browser publish with its voice check under the server's content security policy. The browser smoke check (`scripts/check-native-browser.mjs`) is switched off in CI for now and runs locally only (#1464). |
 | `security.yml` | Pull request, push to `main` and `develop`, weekly | CodeQL, dependency review, secret scan, workflow lint, Dockerfile lint |
 | `android-preview.yml` | Pull request affecting Android, push to protected `develop` or `main`, legacy Android preview tag | Build APK; protected pushes sign in the Android environment and publish a prerelease from `develop` or stable APK from `main`. Android releases do not change the desktop latest-release pointer. |
-| `release.yml` | Version tag | Verify the tag is on `main`, build, test, SBOM, source archive, provenance and SBOM attestations, GitHub release. No images. |
+| `release.yml` | Version tag | Full releases on `main` build, test, attest and publish a GitHub release. Protected `vX.Y.Z-ios-preview.N` tags on `develop` run only the [iOS TestFlight path](../ios-release.md). |
 | `framework-canary.yml` | Weekly, and on demand | Move the agent framework packages to their newest versions, prerelease included, run the conformance and engine tests, and open an issue if they fail |
 
 Every third-party action is pinned to a full commit SHA with its version in a comment. The SHAs in the drafts were read from each action's repository on 2026-11-11. Every workflow starts from `permissions: {}` and grants per job. Checkouts set `persist-credentials: false`. No workflow uses `pull_request_target`.
