@@ -464,6 +464,43 @@ public sealed class BotEditorViewModelTests : ViewModelTest
     }
 
     [Fact]
+
+    public async Task Tool_permissions_can_be_found_by_their_displayed_name_identifier_or_description()
+
+    {
+        var clock = TimeTool("allow", "allow", null);
+        var call = clock with
+        {
+            ToolId = Guid.Parse("0196f1a0-0000-7000-8000-0000000000c1"),
+            Name = "phone.call",
+            Title = "Place a phone call",
+            Description = "Calls a contact from the chosen SIM.",
+        };
+        Server.Answer("GET", $"{bot}/tools", (BotToolEntry[])[clock, call]);
+        var editor = await OpenEditor();
+        editor.Toggle(Tools, true);
+        var part = editor.ToolsPart;
+
+        ToolsSectionViewModel.SearchLabel.Should().Be("Search permissions");
+        part.Search("PLACE A PHONE");
+        part.Groups.SelectMany(group => group.Tools).Should().ContainSingle().Which.Should().Be(call);
+        part.GroupDetail(part.Groups.Single()).Should().Be("1 match");
+
+        part.Search("phone.call");
+        part.Groups.SelectMany(group => group.Tools).Should().ContainSingle().Which.Should().Be(call);
+
+        part.Search("chosen sim");
+        part.Groups.SelectMany(group => group.Tools).Should().ContainSingle().Which.Should().Be(call);
+
+        part.Search("calendar");
+        part.Groups.Should().BeEmpty();
+        part.NoMatches.Should().Contain("calendar").And.Contain("name or description");
+
+        part.Search(string.Empty);
+        part.Groups.SelectMany(group => group.Tools).Should().HaveCount(2);
+    }
+
+    [Fact]
     public void Phone_call_grant_uses_plain_choices_for_asking_or_calling()
     {
         var phone = TimeTool("off", "allow", null) with

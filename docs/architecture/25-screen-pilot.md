@@ -144,13 +144,13 @@ A box comes back even when the thing asked for is not in the picture, so a yes o
 
 ## The watcher
 
-Every `WatchEvery` actions the bot's own model is shown the goal, the steps left, the actions taken and the screen as text, off the hot path (`PilotWatcher`). It answers one of three things:
+The fast lane resolves the watcher connection on its first background check. Every `WatchEvery` actions the bot's own model is shown the goal, the steps left, the actions taken and the screen as text, off the hot path (`PilotWatcher`). It answers one of three things:
 
 - **continue**, the usual answer;
 - **correct**, with one sentence of guidance the decision model reads from then on, and optionally new steps for those left;
 - **stop**, which ends the plan `needs_planner`.
 
-The fast lane does not wait for it. A stop is taken whenever it arrives; a correction about a step already left is dropped. The watcher reads the screen, which is text from anywhere, so a correction cannot bring text to type: a step of it may carry only texts the bot's plan already carried, and any other ends the fast lane `needs_planner`. Each step it adds is written to the tool's output, so the run's record holds it. A step the bot marked `commit`, and all after it, stay on the plan whatever the watcher sends. Its request holds the screen's text between markers as data, and its steps pass the same bounds as a plan's. Each look counts as one model call of the run and its usage is recorded against the run.
+The fast lane keeps working while the watcher thinks. A guidance-only correction goes into the next decision request, including a request to judge lines during collection. A replacement invalidates choices made for the previous steps. A stop prevents new dispatches once the server sees it. The device may finish a batch already sent, subject to its own stop and pause checks. A correction about a step already left is dropped. The watcher reads the screen, which is text from anywhere, so a correction cannot bring text to type: a step of it may carry only texts the bot's plan already carried, and any other ends the fast lane `needs_planner`. Each step it adds is written to the tool's output, so the run's record holds it. A step the bot marked `commit`, and all after it, stay on the plan whatever the watcher sends. Its request holds the screen's text between markers as data, and its steps pass the same bounds as a plan's. Each look counts as one model call of the run and its usage is recorded against the run.
 
 ## What it costs and what bounds it
 
@@ -165,7 +165,7 @@ A read of the screen goes to the space's decision model provider, redacted by th
 
 ## Offering
 
-`RunExecutor` offers `local.pilot` when the screen tools are offered, the bot holds its grant, `AllowScreenPilot` is on, and the space's decision model connection passed its last test. It is a screen tool in every rule about who may use a screen (`LocalScreenTools.IsScreenTool`): the same approval, the same person. It is not one of the ten in `LocalScreenTools.Names`, which are always offered together.
+Fast computer use defaults to off. A space admin can enable it once for the space. `RunExecutor` offers `local.pilot` when a screen is available, the bot has `local.look`, `AllowScreenPilot` is on, and the space's decision model connection passed its last test. The plan call checks the live `local.look` grant and the same screen approval as its individual tools. Existing pilot grant rows have no effect. Turning the setting off prevents new plans from starting. To stop a plan in progress, use the run's stop control or pause screen access on the device. Each planned read and action still checks the grant and rules for its own screen tool.
 
 A run that is offered the tool is also told, in its instructions (`LocalScreenTools.PilotRunGuidance`), that work on the person's screen goes through it: open, read once, then one plan, with the single screen tools kept for a step the fast lane handed back. A run without the tool is told nothing of it.
 

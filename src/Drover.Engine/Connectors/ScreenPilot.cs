@@ -139,9 +139,17 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             // Steps the bot's model wrote exactly go to the computer together. No model is asked about them.
             if (ExactRun(flight) is { Count: > 0 } run)
             {
+                var version = flight.Version;
+
                 if (await Interrupted(flight, cancellationToken) is { } stopped)
                 {
                     return stopped;
+                }
+
+                if (flight.Version != version)
+                {
+                    bounded = false;
+                    continue;
                 }
 
                 if (await Send(flight, run, cancellationToken) is { } over)
@@ -489,17 +497,24 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
                 return failed;
             }
 
+            var version = flight.Version;
+
+            if (await Interrupted(flight, cancellationToken) is { } stopped)
+            {
+                return stopped;
+            }
+
+            if (flight.Version != version)
+            {
+                return null;
+            }
+
             var full = flight.Collected.Count >= PilotCollect.MaxKept || flight.Unsure.Count >= PilotCollect.MaxKept;
 
             // A scroll that showed nothing new reached the end of what the window lists.
             if (screens >= collect.Screens || full || (fresh.Count == 0 && screens > 1))
             {
                 break;
-            }
-
-            if (await Interrupted(flight, cancellationToken) is { } stopped)
-            {
-                return stopped;
             }
 
             if (await Onward(flight, cancellationToken) is { } ended)
@@ -525,6 +540,12 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             ["keep"] = Bound(flight.Context.Redact(collect.Keep), PilotPlan.MaxStepCharacters),
             ["lines"] = string.Join('\n', lines.Select((line, index) => $"{KeepQuestion}{index + 1}: {line}")),
         };
+
+        if (flight.Guidance is not null)
+        {
+            state["guidance"] = Bound(flight.Context.Redact(flight.Guidance), PilotPlan.MaxStepCharacters);
+        }
+
         List<DecisionQuestion> questions =
         [
             .. lines.Select((_, index) => new DecisionQuestion(
@@ -634,11 +655,22 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         while (true)
         {
             var step = flight.Step;
+            var version = flight.Version;
             var (answer, failed) = await Ask(flight, TreeRequest(flight, step, screen), cancellationToken);
 
             if (answer is null)
             {
                 return failed;
+            }
+
+            if (await Corrected(flight, cancellationToken) is { } interrupted)
+            {
+                return interrupted;
+            }
+
+            if (flight.Version != version)
+            {
+                continue;
             }
 
             if (Trouble(flight, answer) is { } trouble)
@@ -828,11 +860,22 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
         while (true)
         {
             var step = flight.Step;
+            var version = flight.Version;
             var (answer, failed) = await Ask(flight, SightRequest(flight, step, look.Picture), cancellationToken);
 
             if (answer is null)
             {
                 return failed;
+            }
+
+            if (await Corrected(flight, cancellationToken) is { } interrupted)
+            {
+                return interrupted;
+            }
+
+            if (flight.Version != version)
+            {
+                continue;
             }
 
             if (Trouble(flight, answer) is { } trouble)
@@ -897,6 +940,18 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
             if (clicked is not null)
             {
                 return clicked;
+            }
+
+            var version = flight.Version;
+
+            if (await Corrected(flight, cancellationToken) is { } interrupted)
+            {
+                return interrupted;
+            }
+
+            if (flight.Version != version)
+            {
+                return null;
             }
         }
 
@@ -1355,6 +1410,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
     {
         if (flight.Context.Watch is not { } watch
             || flight.Watching is not null
+            || flight.Index >= flight.Steps.Count
             || flight.Trace.Count == 0
             || options.WatchEvery < 1
             || flight.Actions - flight.WatchedAt < options.WatchEvery)
@@ -1375,7 +1431,7 @@ public sealed partial class ScreenPilot(PilotDevice device, PilotOptions options
     {
         try
         {
-            return await watch(state, cancellationToken);
+            return await watch(state, cancellationToken).WaitAsync(cancellationToken);
         }
         catch (Exception exception)
         {

@@ -69,7 +69,7 @@ public sealed class LocalPilot(
         await call.Taint();
 
         var seat = new Seat(call, computer, LocalScreens.RunOf(reach), LocalScreens.ConversationOf(reach), bot);
-        var watching = await watcher.Find(call, cancellationToken);
+        Task<PilotWatcher.Watching?>? watching = null;
         var context = new PilotContext
         {
             FindModel = token => FindModel(call, token),
@@ -83,7 +83,11 @@ public sealed class LocalPilot(
             Say = line => call.Output(new ToolOutputChunk(ToolOutputChunk.Stdout, $"{line}\n")),
             Redact = call.Redact,
             RecordUsage = (model, tokens) => call.RecordModelUsage(new ToolModelUsage(null, model.Model, model.Pricing, tokens, 0)),
-            Watch = watching is null ? null : (state, token) => watcher.Watch(call, watching, state, token),
+            Watch = async (state, token) =>
+            {
+                var ready = await (watching ??= watcher.Find(call, token));
+                return ready is null ? null : await watcher.Watch(call, ready, state, token);
+            },
             MaxActions = rules.MaxPilotActions,
             MaxSeconds = rules.MaxPilotSeconds,
         };

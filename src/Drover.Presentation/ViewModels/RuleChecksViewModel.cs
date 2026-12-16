@@ -17,8 +17,17 @@ public sealed class RuleChecksViewModel(DroverApi api, SessionState session, ILo
 
     public DecisionModelKindResponse? Provider { get; private set; }
 
-    public bool CanEdit => State is { JudgedRulesAllowed: true } && loadedSpace is not null
+    public bool FastComputerUse => State?.FastComputerUse == true;
+
+    public bool CanManage => loadedSpace is not null
         && session.Space is { Role: "owner" or "admin" } space && space.Id == loadedSpace;
+
+    public bool CanEdit => CanManage
+        && State is { JudgedRulesAllowed: true } or { FastComputerUseAllowed: true };
+
+    public bool CanChangeFastComputerUse => CanManage
+        && State is { } state
+        && (state.FastComputerUse || state.FastComputerUseAllowed && Connection is { Status: "ready" });
 
     public bool CanConfigure => CanEdit && State is { Kinds.Count: > 0 }
         && Connection is not { Status: "ready" };
@@ -44,9 +53,17 @@ public sealed class RuleChecksViewModel(DroverApi api, SessionState session, ILo
         _ => null,
     };
 
-    public string? Disclosure => Provider is { } provider
-        ? $"A check sends the action a bot is about to take, your recent messages in that conversation, and the rule to {provider.DisplayName}."
-        : null;
+    public string? Disclosure => Provider is not { } provider
+        ? null
+        : State switch
+        {
+            { JudgedRulesAllowed: true, FastComputerUseAllowed: true } =>
+                $"Rule checks send the action, recent messages, and rule to {provider.DisplayName}. Fast computer use sends screen content when turned on.",
+            { FastComputerUseAllowed: true } =>
+                $"Fast computer use sends screen content to {provider.DisplayName} when turned on.",
+            _ =>
+                $"A check sends the action a bot is about to take, your recent messages in that conversation, and the rule to {provider.DisplayName}.",
+        };
 
     public string Address { get; set; } = string.Empty;
 
@@ -72,6 +89,8 @@ public sealed class RuleChecksViewModel(DroverApi api, SessionState session, ILo
 
     public string? Problem { get; private set; }
 
+    public string? FastComputerUseProblem { get; private set; }
+
     public string? TestMessage { get; private set; }
 
     public string DisconnectWords => State?.JudgedRules switch
@@ -80,6 +99,17 @@ public sealed class RuleChecksViewModel(DroverApi api, SessionState session, ILo
         > 1 and var count => $"{count:N0} rules will stop being checked.",
         _ => "No rules will stop being checked.",
     };
+
+    public const string FastComputerUseLabel = "Fast computer use";
+
+    public const string FastComputerUseAbout =
+        "Sends screen content to the configured decision model while the bot watches and corrects routine choices.";
+
+    public const string FastComputerUseNeedsModel = "Connect and test a decision model to turn this on.";
+
+    public const string FastComputerUseServerOff = "Fast computer use is turned off on this server.";
+
+    public const string FastComputerUseMember = "An owner or admin can change this for the space.";
 
     #endregion
 
@@ -164,6 +194,37 @@ public sealed class RuleChecksViewModel(DroverApi api, SessionState session, ILo
     public Task Test() => !CanTest
         ? Task.CompletedTask
         : Change("Testing the decision model.", space => TestConnection(space));
+
+    public async Task SetFastComputerUse(bool enabled)
+    {
+        if (!CanManage || Busy || loadedSpace is not { } space || enabled == FastComputerUse
+            || (enabled && (State is not { FastComputerUseAllowed: true } || Connection is not { Status: "ready" })))
+        {
+            return;
+        }
+
+        Busy = true;
+        BusyWords = enabled ? "Turning on fast computer use." : "Turning off fast computer use.";
+        FastComputerUseProblem = null;
+        try
+        {
+            var saved = await api.SetFastComputerUse(space, new(enabled));
+            if (State is { } state)
+            {
+                State = state with { FastComputerUse = saved.Enabled };
+            }
+        }
+        catch (Exception failure) when (Failures.IsReportable(failure))
+        {
+            logger.LogWarning("Fast computer use could not be changed ({ExceptionType})", failure.GetType().Name);
+            FastComputerUseProblem = Failures.Sentence(failure, "Check that the server is running.");
+        }
+        finally
+        {
+            BusyWords = null;
+            Busy = false;
+        }
+    }
 
     public void OpenReplacement()
     {

@@ -427,6 +427,8 @@ public sealed class RunGovernor(
         {
             GrantEffect.Allow => ToolGateDecision.Run,
             GrantEffect.Ask => ToolGateDecision.Ask,
+            _ when LocalScreenTools.IsPilot(tool.Tool) => ToolGateDecision.Refuse(
+                "Check the space's Fast computer use setting and this bot's Read screen permission."),
             _ => ToolGateDecision.Refuse($"This bot has no grant for the tool {toolCall.ToolName}."),
         };
 
@@ -434,7 +436,10 @@ public sealed class RunGovernor(
         // that asks, refuses it before any card: the person decided this tool asks nobody and runs nothing unasked.
         if (granting.Verdict is ToolGateVerdict.Ask && tool.Builtin is { HoldsForAPerson: true } && !toolCall.Approved)
         {
-            return ToolGateDecision.Refuse($"This bot's grant for the tool {toolCall.ToolName} asks first, and this tool runs only when it is allowed. A person can allow it on the bot's Tools tab.");
+            return LocalScreenTools.IsPilot(tool.Tool)
+                ? ToolGateDecision.Refuse(
+                    "This run needs approval before it can start fast computer use. Check the bot's Read screen permission.")
+                : ToolGateDecision.Refuse($"This bot's grant for the tool {toolCall.ToolName} asks first, and this tool runs only when it is allowed. A person can allow it on the bot's Tools tab.");
         }
 
         var heldForAPerson = false;
@@ -570,7 +575,24 @@ public sealed class RunGovernor(
     private async Task<(BotStatus? Status, GrantEffect? Effect)> ReadLive(IServiceProvider services, RunTool tool, CancellationToken cancellationToken)
     {
         var current = await services.GetRequiredService<BotRepository>().FindBot(bot.Id, cancellationToken);
-        var granted = await services.GetRequiredService<ToolRepository>().FindEffectiveGrant(bot.Id, tool.Tool.Id, cancellationToken);
+        var grantTool = tool;
+
+        if (LocalScreenTools.IsPilot(tool.Tool))
+        {
+            var look = session.FindToolByModelName(BuiltinTool.ModelName(LocalScreenTools.LookName));
+
+            if (look?.Builtin?.Name != LocalScreenTools.LookName
+                || await services.GetRequiredService<AccountRepository>()
+                    .GetSpace(session.Tenant.SpaceId, cancellationToken) is not { Settings.FastComputerUse: true })
+            {
+                return (current?.Status, null);
+            }
+
+            grantTool = look;
+        }
+
+        var granted = await services.GetRequiredService<ToolRepository>()
+            .FindEffectiveGrant(bot.Id, grantTool.Tool.Id, cancellationToken);
 
         // Read for this call alone and passed along, never kept on the session: calls that only read run side by side.
         var level = current is null

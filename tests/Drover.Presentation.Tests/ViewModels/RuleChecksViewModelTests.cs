@@ -38,7 +38,7 @@ public sealed class RuleChecksViewModelTests : IDisposable
         model.KeyLabel.Should().Be("API key");
         model.ShowsAddress.Should().BeFalse();
         model.ShowsAccount.Should().BeFalse();
-        model.Disclosure.Should().EndWith("to TypeSafe.");
+        model.Disclosure.Should().Contain("to TypeSafe").And.Contain("screen content");
         model.Key = SampleKey();
 
         model.ChooseProvider("cloudflare_workers_ai");
@@ -49,7 +49,7 @@ public sealed class RuleChecksViewModelTests : IDisposable
         model.ShowsAddress.Should().BeFalse();
         model.ShowsAccount.Should().BeTrue();
         model.ModelChoices.Should().Equal("clef-flash", "clef");
-        model.Disclosure.Should().EndWith("to Cloudflare Workers AI.");
+        model.Disclosure.Should().Contain("to Cloudflare Workers AI").And.Contain("screen content");
         model.Account = "test-account";
 
         model.ChooseProvider("microsoft_foundry");
@@ -136,13 +136,65 @@ public sealed class RuleChecksViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Policy_off_shows_one_line_and_no_button()
+    public async Task Fast_computer_use_can_connect_and_test_a_model_when_judged_rules_are_off()
     {
-        var model = OpenModel(connection: Connection("ready"), allowed: false);
+        var model = OpenModel(allowed: false);
+        server.Answer("PUT", path, Connection("pending"));
+        var ready = Connection("ready");
+        server.Answer("POST", $"{path}/test", new DecisionModelTestResponse(true, null, "Connected.", ready));
         await model.Load();
 
+        model.OpenConfiguration();
+        model.Key = SampleKey();
+        await model.ConnectAndTest();
+
         model.State!.JudgedRulesAllowed.Should().BeFalse();
-        await AssertReadOnly(model);
+        server.Sent("PUT", path).Should().ContainSingle();
+        server.Sent("POST", $"{path}/test").Should().ContainSingle();
+        model.Connection.Should().Be(ready);
+        model.CanChangeFastComputerUse.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Fast_computer_use_is_one_space_setting_and_needs_a_ready_model_to_turn_on()
+    {
+        var model = OpenModel(connection: Connection("pending"));
+        await model.Load();
+
+        model.FastComputerUse.Should().BeFalse();
+        model.CanChangeFastComputerUse.Should().BeFalse();
+        await model.SetFastComputerUse(true);
+        server.Sent("PUT", $"{path}/fast-computer-use").Should().BeEmpty();
+
+        server.Answer("GET", path,
+            new DecisionModelState(Connection("ready"), 0, kinds, true, FastComputerUseAllowed: true));
+        await model.Load();
+        server.Answer("PUT", $"{path}/fast-computer-use", new FastComputerUseSetting(true));
+
+        await model.SetFastComputerUse(true);
+
+        model.FastComputerUse.Should().BeTrue();
+        var request = JsonNode.Parse(server.Sent("PUT", $"{path}/fast-computer-use").Should().ContainSingle().Subject)!;
+        request["enabled"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Server_policy_blocks_enabling_but_an_existing_opt_in_can_be_turned_off()
+    {
+        var blocked = OpenModel(connection: Connection("ready"), pilotAllowed: false);
+        await blocked.Load();
+
+        blocked.CanChangeFastComputerUse.Should().BeFalse();
+        await blocked.SetFastComputerUse(true);
+        server.Sent("PUT", $"{path}/fast-computer-use").Should().BeEmpty();
+
+        var enabled = OpenModel(connection: Connection("ready"), fastComputerUse: true, pilotAllowed: false);
+        await enabled.Load();
+        server.Answer("PUT", $"{path}/fast-computer-use", new FastComputerUseSetting(false));
+
+        enabled.CanChangeFastComputerUse.Should().BeTrue();
+        await enabled.SetFastComputerUse(false);
+        enabled.FastComputerUse.Should().BeFalse();
     }
 
     [Fact]
@@ -150,7 +202,8 @@ public sealed class RuleChecksViewModelTests : IDisposable
     {
         var model = OpenModel(connection: Connection("ready"));
         await model.Load();
-        server.Answer("GET", path, new DecisionModelState(Connection("ready"), 2, kinds, true));
+        server.Answer("GET", path,
+            new DecisionModelState(Connection("ready"), 2, kinds, true, FastComputerUseAllowed: true));
         server.Answer("DELETE", path, HttpStatusCode.NoContent);
 
         await model.OpenDisconnect();
@@ -195,12 +248,17 @@ public sealed class RuleChecksViewModelTests : IDisposable
 
     #region Private Methods
 
-    private RuleChecksViewModel OpenModel(string role = "owner", DecisionModelResponse? connection = null, bool allowed = true)
+    private RuleChecksViewModel OpenModel(
+        string role = "owner",
+        DecisionModelResponse? connection = null,
+        bool allowed = true,
+        bool fastComputerUse = false,
+        bool pilotAllowed = true)
     {
         var api = server.CreateApi();
         var session = new SessionState(api, new ShareInbox());
         session.Begin(Samples.Session(role));
-        server.Answer("GET", path, new DecisionModelState(connection, 0, kinds, allowed));
+        server.Answer("GET", path, new DecisionModelState(connection, 0, kinds, allowed, fastComputerUse, pilotAllowed));
         return new(api, session, NullLogger<RuleChecksViewModel>.Instance);
     }
 
@@ -210,10 +268,12 @@ public sealed class RuleChecksViewModelTests : IDisposable
         model.CanConfigure.Should().BeFalse();
         model.CanTest.Should().BeFalse();
         model.CanReplaceKey.Should().BeFalse();
+        model.CanChangeFastComputerUse.Should().BeFalse();
         model.OpenConfiguration();
         model.OpenReplacement();
         await model.OpenDisconnect();
         await model.Test();
+        await model.SetFastComputerUse(true);
 
         model.Editing.Should().BeFalse();
         model.Replacing.Should().BeFalse();

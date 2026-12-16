@@ -47,14 +47,15 @@ public static class LocalScreenTools
     /// model drives one call at a time only where the fast lane handed a step back.
     /// </summary>
     public const string PilotRunGuidance = """
-        This space has a fast decision model, so work on the person's own screen goes through local_pilot, always.
+        Fast computer use is on. Use local_pilot for routine work on the person's own screen.
         Do not click, type, press keys, scroll or read screen after screen one call at a time: that is slow, and the
         person is waiting. Open the app or link, read the window once to learn it, then hand everything that follows
         to one local_pilot call: exact steps where you know the control, steps in words where you do not, and a
         collect step for anything to find or compare in a list, a feed or search results. When several computers
         are connected, name the one you mean in computer on the first call. Use the single screen tools only for
         the one step local_pilot handed back (a commit step, needs_planner, needs_person), then go back to
-        local_pilot for the rest.
+        local_pilot for the rest. If the plan tool is unavailable or held by approval, use the ordinary screen
+        tools under their own permissions.
         """;
 
     public const string NeverAPassword =
@@ -121,6 +122,9 @@ public static class LocalScreenTools
         services.AddSingleton(provider => Pilot(provider.GetRequiredService<LocalScreens>(), provider.GetRequiredService<LocalPilot>()));
         return services;
     }
+
+    public static bool IsPilot(Tool tool) =>
+        tool is { SourceKind: ToolSourceKind.Builtin, Name: PilotName };
 
     /// <summary>True for a screen tool, by its name in the catalog or as the model calls it.</summary>
     public static bool IsScreenTool(string name) =>

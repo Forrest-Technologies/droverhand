@@ -39,8 +39,6 @@ public sealed class GrantService(
     ToolRepository tools,
     ToolConnectionRepository connections,
     ToolCatalog catalog,
-    DecisionConnectionRepository decisions,
-    IOptions<DeploymentPolicyOptions> deployment,
     AuditLog audit,
     ILogger<GrantService> logger)
 {
@@ -59,12 +57,10 @@ public sealed class GrantService(
         var own = (await tools.ListOwnGrants(botId, cancellationToken)).ToDictionary(grant => grant.ToolId);
         var byId = (await connections.ListConnections(cancellationToken)).ToDictionary(connection => connection.Id);
         var all = await ListAllTools(cancellationToken);
-        var setup = await PilotSetup(all, cancellationToken);
 
         return [.. all.Select(tool => View(tool, byId, own.GetValueOrDefault(tool.Id), parent, ceilings) with
         {
             AlwaysAsks = catalog.AlwaysAsks(tool),
-            Setup = IsPilot(tool) ? setup : null,
         })];
     }
 
@@ -103,7 +99,6 @@ public sealed class GrantService(
 
         var own = (await tools.ListOwnGrants(botId, cancellationToken)).ToDictionary(grant => grant.ToolId);
         var byId = (await connections.ListConnections(cancellationToken)).ToDictionary(connection => connection.Id);
-        var setup = await PilotSetup(wanted.Select(change => all[change.ToolId]), cancellationToken);
         List<BotToolView> changed = [];
 
         foreach (var change in wanted)
@@ -113,7 +108,6 @@ public sealed class GrantService(
             changed.Add(View(tool, byId, stored, parent, ceilings) with
             {
                 AlwaysAsks = catalog.AlwaysAsks(tool),
-                Setup = IsPilot(tool) ? setup : null,
             });
         }
 
@@ -188,7 +182,6 @@ public sealed class GrantService(
 
         var own = (await tools.ListOwnGrants(botId, cancellationToken)).ToDictionary(grant => grant.ToolId);
         var byId = (await connections.ListConnections(cancellationToken)).ToDictionary(connection => connection.Id);
-        var setup = await PilotSetup(wanted.Select(change => all[change.ToolId]), cancellationToken);
         List<BotToolView> changed = [];
 
         foreach (var change in wanted)
@@ -201,7 +194,6 @@ public sealed class GrantService(
             changed.Add(View(tool, byId, stored, parent, parentCeilings) with
             {
                 AlwaysAsks = catalog.AlwaysAsks(tool),
-                Setup = IsPilot(tool) ? setup : null,
             });
         }
 
@@ -316,30 +308,6 @@ public sealed class GrantService(
             : null;
     }
 
-    private static bool IsPilot(Tool tool) =>
-        tool is { SourceKind: ToolSourceKind.Builtin, Name: LocalScreenTools.PilotName };
-
-    /// <summary>
-    /// What the fast lane of the screen tools still needs before any bot can use it, read only when it is among the
-    /// tools shown: a server that offers it, and a decision model the space connected and that passed its last test.
-    /// </summary>
-    private async Task<string?> PilotSetup(IEnumerable<Tool> shown, CancellationToken cancellationToken)
-    {
-        var rules = deployment.Value.Rules;
-
-        if (!shown.Any(IsPilot))
-        {
-            return null;
-        }
-
-        if (!rules.AllowScreenPilot)
-        {
-            return ToolSetup.ServerOff;
-        }
-
-        return LocalPilot.Ready(rules, await decisions.FindConnection(cancellationToken)) ? null : ToolSetup.DecisionModel;
-    }
-
     private static BotToolView View(
         Tool tool,
         Dictionary<Guid, ToolConnection> connections,
@@ -362,7 +330,9 @@ public sealed class GrantService(
     /// <summary>Built-in tools first, then the tools of connections. Built-ins a space lacks are added on the way.</summary>
     private async Task<List<Tool>> ListAllTools(CancellationToken cancellationToken) =>
         [
-            .. (await catalog.EnsureBuiltins(cancellationToken)).OrderBy(tool => tool.Name, StringComparer.Ordinal),
+            .. (await catalog.EnsureBuiltins(cancellationToken))
+                .Where(tool => !LocalScreenTools.IsPilot(tool))
+                .OrderBy(tool => tool.Name, StringComparer.Ordinal),
             .. await tools.ListConnectionTools(cancellationToken),
         ];
 

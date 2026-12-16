@@ -16,6 +16,8 @@ public static class DecisionModelEndpoints
         scoped.MapGet("/", Read).WithName("GetDecisionModel");
         scoped.MapPut("/", Set).RequireSpaceRole(MembershipRole.Admin).WithName("SetDecisionModel");
         scoped.MapPut("/key", ReplaceKey).RequireSpaceRole(MembershipRole.Admin).WithName("ReplaceDecisionModelKey");
+        scoped.MapPut("/fast-computer-use", SetFastComputerUse).RequireSpaceRole(MembershipRole.Admin)
+            .WithName("SetFastComputerUse");
         scoped.MapDelete("/", Disconnect).RequireSpaceRole(MembershipRole.Admin).WithName("DisconnectDecisionModel");
 
         var calling = space.MapGroup("/decision-model");
@@ -34,7 +36,27 @@ public static class DecisionModelEndpoints
             view.Connection is { } connection ? ToResponse(connection, view.Kinds) : null,
             view.JudgedRules,
             [.. view.Kinds.Select(ToKind)],
-            view.JudgedRulesAllowed));
+            view.JudgedRulesAllowed,
+            view.FastComputerUse,
+            view.FastComputerUseAllowed));
+    }
+
+    private static async Task<Results<Ok<FastComputerUseSetting>, NotFound, ProblemHttpResult>> SetFastComputerUse(
+        FastComputerUseSetting request,
+        HttpContext context,
+        DecisionConnectionService decisions)
+    {
+        var access = context.GetSpaceAccess();
+        var change = await decisions.SetFastComputerUse(request.Enabled, access.UserId, context.RequestAborted);
+
+        if (change.Problem is { } problem)
+        {
+            return TypedResults.Problem(title: problem, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        return change.Enabled is { } enabled
+            ? TypedResults.Ok(new FastComputerUseSetting(enabled))
+            : TypedResults.NotFound();
     }
 
     private static async Task<Results<Ok<DecisionModelResponse>, ProblemHttpResult>> Set(

@@ -11,6 +11,10 @@ public sealed class ToolsSectionView : EditorPart
 
     private readonly TextBlock hint = BotParts.Hint(ToolsSectionViewModel.Hint);
 
+    private readonly SearchBox search = new() { Label = ToolsSectionViewModel.SearchLabel, Id = "PermissionSearch" };
+
+    private readonly TextBlock noMatches = BotParts.Hint();
+
     private readonly StatusNote problem = new() { Kind = NoteKind.Danger };
 
     private readonly HiddenStatus announcement = new();
@@ -30,6 +34,10 @@ public sealed class ToolsSectionView : EditorPart
     private readonly Select approvals;
 
     private readonly TextBlock approvalAbout = BotParts.Hint();
+
+    private readonly Dictionary<string, bool> openBeforeSearch = [];
+
+    private bool searching;
 
     #endregion
 
@@ -52,7 +60,15 @@ public sealed class ToolsSectionView : EditorPart
         AutomationProperties.SetAutomationId(allBots, "ChangeSpaceApprovals");
         Parts.Add(BotParts.Column("DvSpace1", approvals, approvalAbout, allBots));
 
-        foreach (var child in new UIElement[] { cannotCall, loading, hint, problem, groups, noConnections })
+        search.ValueChanged += (_, _) =>
+        {
+            if (!Showing)
+            {
+                Editor.ToolsPart.Search(search.Value);
+            }
+        };
+
+        foreach (var child in new UIElement[] { cannotCall, loading, hint, search, problem, noMatches, groups, noConnections })
         {
             Parts.Add(child);
         }
@@ -78,23 +94,30 @@ public sealed class ToolsSectionView : EditorPart
             shown.Shown(listed);
         }
 
-        noConnections.Shown(listed && part.NoConnectionsShown);
+        var shownGroups = listed ? part.Groups : [];
+        noConnections.Shown(listed && !part.Searching && part.NoConnectionsShown);
+        search.Shown(listed);
+        noMatches.Shown(listed && part.Searching && shownGroups.Count == 0);
 
         if (listed)
         {
+            search.Value = part.SearchWords;
             problem.Show(part.Problem);
             announcement.Say(part.Announcement);
-            ShowGroups(part);
+            noMatches.Show(part.NoMatches);
+            groups.Shown(shownGroups.Count > 0);
+            ShowGroups(part, shownGroups);
         }
     }
 
     // Built-in tools first, then a group for each connection; each group keeps whether it is open while it stays. A group
     // of tools that can be set together starts with the row that sets them all.
-    private void ShowGroups(ToolsSectionViewModel part)
+    private void ShowGroups(ToolsSectionViewModel part, IReadOnlyList<ToolsSectionViewModel.ToolGroup> shownGroups)
     {
+        PreserveOpenGroups(part.Searching);
         List<UIElement> shown = [];
 
-        foreach (var group in part.Groups)
+        foreach (var group in shownGroups)
         {
             if (!groupViews.TryGetValue(group.Name, out var view))
             {
@@ -102,7 +125,11 @@ public sealed class ToolsSectionView : EditorPart
                 groupViews[group.Name] = view;
             }
 
-            view.Show(group.Name, ToolsSectionViewModel.Count(group));
+            view.Show(group.Name, part.GroupDetail(group));
+            if (part.Searching)
+            {
+                view.Open = true;
+            }
             List<UIElement> body = [];
 
             if (group.Tools.Count == 0)
@@ -117,7 +144,7 @@ public sealed class ToolsSectionView : EditorPart
                 body.Add(empty);
             }
 
-            if (ToolsSectionViewModel.OffersQuick(group))
+            if (!part.Searching && ToolsSectionViewModel.OffersQuick(group))
             {
                 if (!quickRows.TryGetValue(group.Name, out var quick))
                 {
@@ -158,6 +185,36 @@ public sealed class ToolsSectionView : EditorPart
         {
             groups.Fill(shown);
         }
+    }
+
+    private void PreserveOpenGroups(bool nowSearching)
+    {
+        if (searching == nowSearching)
+        {
+            return;
+        }
+
+        if (nowSearching)
+        {
+            foreach (var (name, view) in groupViews)
+            {
+                openBeforeSearch[name] = view.Open;
+            }
+        }
+        else
+        {
+            foreach (var (name, open) in openBeforeSearch)
+            {
+                if (groupViews.TryGetValue(name, out var view))
+                {
+                    view.Open = open;
+                }
+            }
+
+            openBeforeSearch.Clear();
+        }
+
+        searching = nowSearching;
     }
 
     #endregion
