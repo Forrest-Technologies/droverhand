@@ -4968,15 +4968,16 @@ async function checkRuleChecks(page, width, theme, finishTest) {
         const saved = page.waitForResponse(response => response.request().method() === 'PUT'
             && new URL(response.url()).pathname.endsWith('/decision-model/fast-computer-use'));
         if (enabled) {
-            await fastMode.click();
+            const box = await showOnCanvas(page, fastMode);
+            await page.mouse.click(box.x + 20, box.y + box.height / 2);
         } else {
             await fastMode.press('Space');
         }
         const response = await saved;
         assert(response.ok());
         assert.deepEqual(response.request().postDataJSON(), { enabled });
-        await shown(page, enabled ? 'Turning on fast computer use.' : 'Turning off fast computer use.')
-            .waitFor({ state: 'detached' });
+        await fastMode.and(page.locator(`[aria-pressed="${enabled}"][aria-disabled="false"]`))
+            .waitFor({ state: 'attached' });
     }
     await capture('connected');
     await button('Replace key').press('Enter');

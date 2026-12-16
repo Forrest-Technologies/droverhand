@@ -302,9 +302,8 @@ internal sealed class RuleChecksSection : Grid
         fastComputerUse.IsEnabled = model.CanChangeFastComputerUse && !model.Busy;
         SetText(fastComputerUseAbout, FastComputerUseWords());
         fastComputerUseProblem.Text = model.FastComputerUseProblem;
-        SetText(fastComputerUseBusy, model.BusyWords?.Contains("fast computer use", StringComparison.Ordinal) == true
-            ? model.BusyWords
-            : null);
+        var savingFastComputerUse = model.BusyWords?.Contains("fast computer use", StringComparison.Ordinal) == true;
+        SetText(fastComputerUseBusy, savingFastComputerUse ? model.BusyWords : null);
         refreshingFastComputerUse = false;
 
         var connection = model.State is { JudgedRulesAllowed: true } or { FastComputerUseAllowed: true }
@@ -324,7 +323,7 @@ internal sealed class RuleChecksSection : Grid
         testResult.Text = dialogOpen ? null : model.TestMessage;
         SetText(busy, model.State is null && model.LoadProblem is null
             ? "Loading rule checks."
-            : dialogOpen ? null : model.BusyWords);
+            : dialogOpen || savingFastComputerUse ? null : model.BusyWords);
 
         ShowAction(retry, model.LoadProblem is not null);
         ShowAction(connect, model.CanConfigure && connection is null);
