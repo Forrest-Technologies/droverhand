@@ -136,17 +136,23 @@ public sealed class RuleChecksViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Policy_off_shows_one_line_and_no_button()
+    public async Task Fast_computer_use_can_connect_and_test_a_model_when_judged_rules_are_off()
     {
-        var model = OpenModel(connection: Connection("ready"), allowed: false);
+        var model = OpenModel(allowed: false);
+        server.Answer("PUT", path, Connection("pending"));
+        var ready = Connection("ready");
+        server.Answer("POST", $"{path}/test", new DecisionModelTestResponse(true, null, "Connected.", ready));
         await model.Load();
 
+        model.OpenConfiguration();
+        model.Key = SampleKey();
+        await model.ConnectAndTest();
+
         model.State!.JudgedRulesAllowed.Should().BeFalse();
-        model.CanEdit.Should().BeFalse();
-        model.CanManageConnection.Should().BeTrue();
-        model.CanTest.Should().BeTrue("fast computer use still needs the decision model connection");
-        model.CanChangeFastComputerUse.Should()
-            .BeTrue("the fast computer setting does not grant a tool or depend on judged rules");
+        server.Sent("PUT", path).Should().ContainSingle();
+        server.Sent("POST", $"{path}/test").Should().ContainSingle();
+        model.Connection.Should().Be(ready);
+        model.CanChangeFastComputerUse.Should().BeTrue();
     }
 
     [Fact]

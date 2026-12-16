@@ -2329,11 +2329,12 @@ try {
                     const permissionSearch = page.getByRole('textbox', { name: 'Search permissions', exact: true });
                     await permissionSearch.fill('file writer');
                     await page.getByText('Sample file writer', { exact: true }).waitFor({ state: 'attached' });
-                    assert.equal(await page.getByText('Sample current time', { exact: true }).count(), 0);
+                    await page.getByText('Sample current time', { exact: true }).waitFor({ state: 'detached' });
                     await permissionSearch.fill('not a permission');
                     await page.getByText('No permissions match “not a permission”. Try another name or description.', { exact: true })
                         .waitFor({ state: 'attached' });
-                    await permissionSearch.fill('');
+                    await permissionSearch.press('ControlOrMeta+a');
+                    await permissionSearch.press('Backspace');
                     await page.getByText('Sample current time', { exact: true }).waitFor({ state: 'attached' });
                     await page.getByRole('button', { name: 'Sample tools, 1 of 2 on', exact: true }).dispatchEvent('click');
                     const serverTools = page.getByRole('group', { name: 'Every tool in Sample tools for Sample bot', exact: true });

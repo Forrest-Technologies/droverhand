@@ -22,22 +22,20 @@ public sealed class RuleChecksViewModel(DroverApi api, SessionState session, ILo
     public bool CanManage => loadedSpace is not null
         && session.Space is { Role: "owner" or "admin" } space && space.Id == loadedSpace;
 
-    public bool CanEdit => CanManage && State is { JudgedRulesAllowed: true };
-
-    public bool CanManageConnection => CanManage
+    public bool CanEdit => CanManage
         && State is { JudgedRulesAllowed: true } or { FastComputerUseAllowed: true };
 
     public bool CanChangeFastComputerUse => CanManage
         && State is { } state
         && (state.FastComputerUse || state.FastComputerUseAllowed && Connection is { Status: "ready" });
 
-    public bool CanConfigure => CanManageConnection && State is { Kinds.Count: > 0 }
+    public bool CanConfigure => CanEdit && State is { Kinds.Count: > 0 }
         && Connection is not { Status: "ready" };
 
-    public bool CanTest => CanManageConnection && State is { Connection: { } connection } state
+    public bool CanTest => CanEdit && State is { Connection: { } connection } state
         && state.Kinds.Any(kind => kind.Kind == connection.Kind);
 
-    public bool CanReplaceKey => CanManageConnection && State is { Connection: { } connection } state
+    public bool CanReplaceKey => CanEdit && State is { Connection: { } connection } state
         && state.Kinds.Any(kind => kind.Kind == connection.Kind && kind.KeyRule is "required" or "optional");
 
     public bool ShowsAddress => Provider?.AddressRule is "address";
@@ -257,7 +255,7 @@ public sealed class RuleChecksViewModel(DroverApi api, SessionState session, ILo
                 TestMessage = null;
             }
 
-            ConfirmingDisconnect = CanManageConnection && Connection is not null;
+            ConfirmingDisconnect = CanEdit && Connection is not null;
         });
 
     public Task Disconnect() => !ConfirmingDisconnect

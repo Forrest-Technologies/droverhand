@@ -144,7 +144,7 @@ A box comes back even when the thing asked for is not in the picture, so a yes o
 
 ## The watcher
 
-Every `WatchEvery` actions the bot's own model is shown the goal, the steps left, the actions taken and the screen as text, off the hot path (`PilotWatcher`). It answers one of three things:
+The fast lane resolves the watcher connection on its first background check. Every `WatchEvery` actions the bot's own model is shown the goal, the steps left, the actions taken and the screen as text, off the hot path (`PilotWatcher`). It answers one of three things:
 
 - **continue**, the usual answer;
 - **correct**, with one sentence of guidance the decision model reads from then on, and optionally new steps for those left;
